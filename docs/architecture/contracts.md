@@ -791,3 +791,617 @@ public enum LineBreakKind : byte { None, Allowed, Mandatory }
 - Itemization: split the text where the primary face has no glyph (via `Font.TryGetGlyph`), find a fallback face with `IFontSystem.MatchForCodePoint`, and by Unicode script.
 - Font discovery: HarfBuzz has no font enumeration. The implementation uses SkiaSharp's `SKFontManager.Default` (`MatchFamily`, `MatchCharacter`) to find installed fonts and `SKTypeface.OpenStream` to read their bytes into `FontFace.Data`. This is an implementation detail of `Text.HarfBuzz` (allowed: the rule is about contract signatures), so `Text.HarfBuzz` references SkiaSharp too. A later own font discovery (fontconfig files on Linux, the Fonts folder or DirectWrite on Windows) replaces it without touching the contract.
 - Line breaking: neither HarfBuzzSharp nor SkiaSharp exposes UAX #14. `ILineBreaker`'s first implementation is therefore our own UAX #14 implementation (pair table plus the line break property data from the Unicode Character Database), placed in `Text.HarfBuzz` for M1 and tested against the Unicode `LineBreakTest.txt` (see Q17).
+
+### 4.5 Layout (`ManagedWebEngine.Layout.Abstractions`)
+
+Project location: `src/Rendering/ManagedWebEngine.Layout.Abstractions`. References: `Dom`, `Css.Abstractions`, `Text.Abstractions`, `Images.Abstractions` (`ImageId`), `Paint.Abstractions` (for the paint phase, 4.5.4).
+
+Layout has no third-party building block (plan: "What remains to be built ourselves is mainly layout"). Its only implementation is `ManagedWebEngine.Layout` (own). The contract is still split into types so that the formatting contexts can be built as separate work packages against the Abstractions (section 7).
+
+#### 4.5.1 Entry point
+
+```csharp
+namespace ManagedWebEngine.Layout;
+
+public interface ILayoutEngine
+{
+    // Builds the box tree from the styled DOM and lays it out into fragments. Synchronous, engine thread.
+    // Requires IStyleEngine.UpdateStyles to have run.
+    FragmentTree Layout(Document document, in LayoutEnvironment environment);
+}
+
+public readonly record struct LayoutEnvironment(Size ViewportCssPx, float DevicePixelRatio);
+
+public interface IReplacedContent                     // implemented by Core: what layout needs to know about images
+{
+    // Natural size in CSS px and the image handle, if decoded. False while loading or broken.
+    bool TryGetImage(Element element, out Size naturalSize, out ImageId image);
+}
+```
+
+`ILayoutEngine`'s implementation receives its services in its constructor:
+
+```csharp
+public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IReplacedContent ReplacedContent);
+```
+
+#### 4.5.2 Box tree and formatting contexts
+
+```csharp
+public abstract class Box
+{
+    public Node? Node { get; }                      // null for anonymous boxes
+    public ComputedStyle Style { get; }
+    public Box? Parent { get; }
+    public IReadOnlyList<Box> Children { get; }
+}
+
+public sealed class BlockContainerBox : Box { public bool EstablishesBfc { get; } public bool ChildrenAreInline { get; } }
+public sealed class InlineBox : Box { }               // <span>, <a>, ...
+public sealed class TextBox : Box { public string Text { get; } }   // whitespace not yet collapsed
+public sealed class LineBreakBox : Box { }            // <br>
+public sealed class ReplacedBox : Box { public ImageId? Image { get; } public Size NaturalSize { get; } }   // <img>
+public sealed class FlexContainerBox : Box { }
+public sealed class TableWrapperBox : Box { }         // holds the table box and captions
+public sealed class TableBox : Box { }
+public sealed class TableRowGroupBox : Box { } /* TableRowBox, TableCellBox, TableColumnBox, TableColumnGroupBox, TableCaptionBox */
+public sealed class ListMarkerBox : Box { public string? Text { get; } }
+
+public interface IFormattingContext
+{
+    // Lays out the box's contents under the given constraints. Pure function of box, constraints and the
+    // results of child layouts; it does not keep state between calls.
+    LayoutResult Layout(Box box, in ConstraintSpace space, ILayoutContext context);
+
+    // Min-content and max-content inline size, for shrink-to-fit, flex basis and table column widths.
+    IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context);
+}
+
+public readonly record struct ConstraintSpace(
+    float AvailableInlineSize,                       // definite width the box may use
+    float? AvailableBlockSize,                       // null = indefinite height
+    float PercentageResolutionInlineSize,
+    float? PercentageResolutionBlockSize)
+{
+    public bool IsFixedInlineSize { get; init; }     // the parent dictates the width (flex item, table cell)
+    public bool IsFixedBlockSize { get; init; }
+}
+
+public readonly record struct IntrinsicSizes(float MinContent, float MaxContent);
+
+public sealed record LayoutResult(BoxFragment Fragment)
+{
+    public float? FirstBaseline { get; init; }       // for inline-block, flex and table baseline alignment
+    public float? LastBaseline { get; init; }
+    public float CollapsedMarginBefore { get; init; } // block margin collapsing through the boundary
+    public float CollapsedMarginAfter { get; init; }
+}
+
+public interface ILayoutContext
+{
+    // Lays out a child box with the formatting context its style selects (dispatcher).
+    LayoutResult LayoutChild(Box child, in ConstraintSpace space);
+    IntrinsicSizes GetIntrinsicSizes(Box child);
+    IFontSystem Fonts { get; }
+    ITextShaper Shaper { get; }
+    ILineBreaker LineBreaker { get; }
+    LayoutEnvironment Environment { get; }
+}
+```
+
+The formatting contexts of M1 and who builds them (section 7): block flow (`BlockFormattingContext`: block boxes, margins and margin collapsing, `width`/`height`/min/max, `box-sizing`, `overflow` clipping, list markers), inline flow (`InlineFormattingContext`: whitespace collapsing, `text-transform`, shaping, line breaking, line boxes, `text-align`, `vertical-align`, `line-height`, inline-block atoms, replaced elements), flex (`FlexFormattingContext`: the CSS Flexbox algorithm, single and multi line), table (`TableFormattingContext`: anonymous table box fix-up, auto and fixed table layout, `colspan`/`rowspan`, `border-spacing`, `border-collapse`). Floats and positioned layout are not listed (see Q7).
+
+#### 4.5.3 Fragment output
+
+```csharp
+public sealed class FragmentTree
+{
+    public BoxFragment Root { get; }                 // the initial containing block
+    public Size DocumentSize { get; }                // scrollable size
+}
+
+public abstract class Fragment
+{
+    public Point Offset { get; }                     // relative to the parent fragment's border box
+    public Size Size { get; }
+    public Node? Node { get; }                       // for hit testing and later DevTools; never read by paint
+}
+
+public sealed class BoxFragment : Fragment
+{
+    public Box Box { get; }
+    public ComputedStyle Style { get; }
+    public Edges Border { get; }
+    public Edges Padding { get; }
+    public IReadOnlyList<Fragment> Children { get; }
+    public bool ClipsOverflow { get; }
+}
+
+public sealed class LineFragment : Fragment { public IReadOnlyList<Fragment> Children { get; } public float Baseline { get; } }
+public sealed class TextFragment : Fragment
+{
+    public ComputedStyle Style { get; }
+    public GlyphRun Glyphs { get; }                  // already shaped; slice of the run for this line
+    public float Baseline { get; }
+}
+public sealed class ImageFragment : Fragment { public ComputedStyle Style { get; } public ImageId Image { get; } public Rect ContentRect { get; } }
+```
+
+Fragments are immutable once produced. M1 throws the box and fragment trees away and rebuilds them on every layout.
+
+#### 4.5.4 Paint phase (fragments to display list)
+
+```csharp
+public interface IPaintPhase
+{
+    // Walks the fragment tree in CSS painting order (CSS 2.2 Appendix E) and produces the display list for the viewport.
+    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx);
+}
+```
+
+> **Refinement:** the plan has no project for the step between layout and the paint backend. Painting order is engine logic, not backend logic, so it lives with layout in `ManagedWebEngine.Layout`, and the backend only executes a flat display list.
+
+- **Sync:** yes. **Errors:** layout never throws for content; a box it cannot lay out (unknown display value) is laid out as block. A missing image lays out as a zero-size or `width`/`height`-sized replaced box.
+
+**First implementation: `ManagedWebEngine.Layout`** (own, `src/Rendering`).
+
+### 4.6 Paint (`ManagedWebEngine.Paint.Abstractions`)
+
+Project location: `src/Rendering/ManagedWebEngine.Paint.Abstractions`. References: `Dom` (primitives), `Text.Abstractions` (`FontFaceId`, `IFontSystem`), `Images.Abstractions` (`ImageId`, `Bitmap`).
+
+#### 4.6.1 Display list
+
+```csharp
+namespace ManagedWebEngine.Paint;
+
+public sealed record DisplayList(IReadOnlyList<DisplayItem> Items, Size ViewportCssPx);
+
+public abstract record DisplayItem;                  // coordinates: CSS px in viewport space (scroll already applied)
+public sealed record FillRect(Rect Rect, Color Color) : DisplayItem;
+public sealed record FillRoundedRect(Rect Rect, CornerRadii Radii, Color Color) : DisplayItem;
+public sealed record DrawBorder(Rect Rect, Edges Widths, BorderSide Top, BorderSide Right, BorderSide Bottom, BorderSide Left, CornerRadii Radii) : DisplayItem;
+public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color) : DisplayItem;
+public sealed record DrawLine(Point From, Point To, float Thickness, Color Color, LineStyle Style) : DisplayItem;   // text decoration
+public sealed record DrawImage(ImageId Image, Rect Source, Rect Destination, ImageSampling Sampling) : DisplayItem;
+public sealed record DrawImageTiled(ImageId Image, Rect Area, Rect Tile, TileRepeat Repeat) : DisplayItem;          // background-repeat
+public sealed record PushClip(Rect Rect, CornerRadii Radii) : DisplayItem;
+public sealed record PopClip : DisplayItem;
+public sealed record PushOpacity(float Opacity) : DisplayItem;
+public sealed record PopOpacity : DisplayItem;
+
+public readonly record struct BorderSide(Color Color, BorderLineStyle Style);   // Solid, Dashed, Dotted, Double, Groove, Ridge, Inset, Outset
+public enum ImageSampling : byte { Smooth, Pixelated }
+```
+
+The display list is plain data (records of primitives and ids). That keeps it serializable, so a later out-of-process compositor or GPU process can receive it unchanged, and it lets contract tests compare display lists as values.
+
+#### 4.6.2 Backend
+
+```csharp
+public interface IPaintBackend
+{
+    IRenderSurface CreateSurface(PixelSize size);
+    // Rasterizes the display list onto the surface, scaled by devicePixelRatio. Synchronous.
+    void Render(DisplayList list, IRenderSurface surface, float devicePixelRatio, IPaintResources resources);
+}
+
+public interface IRenderSurface : IDisposable
+{
+    PixelSize Size { get; }
+    // Copies the pixels as BGRA8, premultiplied alpha, rows top to bottom.
+    void ReadPixels(Span<byte> destination, int stride);
+}
+
+public interface IPaintResources
+{
+    FontFace GetFont(FontFaceId id);                 // from IFontSystem
+    Bitmap GetImage(ImageId id);                     // from Core's image cache
+}
+```
+
+- **Sync:** yes. **Errors:** an unknown font or image id is a programming error (`KeyNotFoundException` from the resources); a display list is always renderable.
+- **Pixel format:** BGRA8 premultiplied everywhere (surface, frames, decoded images). It is the native format of Skia on little-endian machines and of Avalonia's `WriteableBitmap`, so no conversion happens on the way.
+
+> **Refinement:** the plan's engine edge "Out: pixels onto a Skia surface" becomes "out: frames of BGRA8 pixels" in the contract (section 5). The Skia surface exists inside `Paint.Skia`; no host sees a Skia type. See Q9.
+
+**First implementation: `ManagedWebEngine.Paint.Skia`** (`src/Rendering`). `CreateSurface` calls `SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul))`. `Render` takes `surface.Canvas`, scales by the device pixel ratio and maps items: `FillRect`/`FillRoundedRect` to `DrawRect`/`DrawRoundRect` with an `SKPaint`; `DrawBorder` to paths per side; `DrawGlyphs` to an `SKTextBlobBuilder.AllocatePositionedRun(SKFont, count)` filled with glyph ids and positions, then `DrawText(SKTextBlob, ...)`, where the `SKFont` wraps an `SKTypeface.FromData(SKData, index)` created once per `FontFaceId` from `FontFace.Data` and cached; `DrawImage` to `DrawImage(SKImage, src, dest, sampling)` with an `SKImage` created once per `ImageId` from the `Bitmap` pixels (`SKImage.FromPixels`) and cached; `PushClip`/`PopClip` to `Save`/`ClipRect`/`ClipRoundRect`/`Restore`; `PushOpacity` to `SaveLayer` with alpha. `ReadPixels` calls `SKSurface.ReadPixels` into the destination.
+
+### 4.7 Images (`ManagedWebEngine.Images.Abstractions`)
+
+Project location: `src/Rendering/ManagedWebEngine.Images.Abstractions`. References: `Dom` (primitives).
+
+> **Deviation:** the plan lists images under the module "Graphics" but has no project for them in the repo structure. This document adds `ManagedWebEngine.Images.Abstractions` and `ManagedWebEngine.Images.Skia` under `src/Rendering` (see Q15).
+
+```csharp
+namespace ManagedWebEngine.Images;
+
+public interface IImageDecoder
+{
+    // Reads only the header: format and natural size. Null if the format is not recognised.
+    ImageInfo? Probe(ReadOnlySpan<byte> data);
+
+    // Decodes the first frame. Null if the data is broken or the format unsupported (a broken image is not an exception).
+    Bitmap? Decode(ReadOnlySpan<byte> data, string? mimeTypeHint);
+}
+
+public readonly record struct ImageInfo(string Format, int Width, int Height, bool IsAnimated);   // "png", "jpeg", "gif", "webp", "bmp", "ico"
+
+public sealed class Bitmap                          // immutable after creation, safe to share across threads
+{
+    public int Width { get; }
+    public int Height { get; }
+    public int Stride { get; }
+    public ReadOnlyMemory<byte> Pixels { get; }     // BGRA8, premultiplied
+    public Bitmap(int width, int height, int stride, byte[] pixels);
+}
+
+public readonly record struct ImageId(int Value);    // assigned by Core's image cache
+```
+
+- **Sync:** yes, CPU-bound. Core runs decoding off the engine thread; the resulting `Bitmap` is immutable and handed over.
+- **Animated images:** first frame only in M1 (`IsAnimated` reports it). SVG images are not in M1.
+
+**First implementation: `ManagedWebEngine.Images.Skia`** (`src/Rendering`). `Probe` and `Decode` use `SKCodec.Create(SKData)` over the bytes; `SKCodec.Info` gives width and height, `EncodedFormat` the format, `FrameCount > 1` animation. `Decode` allocates the pixel array and calls `SKCodec.GetPixels(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul), IntPtr)` into it (pinned); a result other than `Success`/`IncompleteInput` returns `null`. Skia's codecs cover PNG, JPEG, GIF, WebP, BMP, ICO.
+
+### 4.8 Core (`ManagedWebEngine.Core`)
+
+Project location: `src/Core/ManagedWebEngine.Core`. References: `Dom`, every `*.Abstractions` of section 4, `Host.Abstractions`. No implementation project.
+
+Core has no abstraction project of its own (plan: Core is "pipeline, event loop, wiring"); it is the consumer of all contracts and the engine side of the host messages.
+
+```csharp
+namespace ManagedWebEngine.Core;
+
+public sealed record EngineServices                  // composition root input; no DI container (principle 2)
+{
+    public required IHttpTransport Http { get; init; }
+    public required IHtmlParser Html { get; init; }
+    public required ICssParser CssParser { get; init; }
+    public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }
+    public required IFontSystem Fonts { get; init; }
+    public required ITextShaper Shaper { get; init; }
+    public required ILineBreaker LineBreaker { get; init; }
+    public required Func<LayoutServices, ILayoutEngine> Layout { get; init; }
+    public required IPaintPhase PaintPhase { get; init; }
+    public required IPaintBackend Paint { get; init; }
+    public required IImageDecoder Images { get; init; }
+}
+
+public static class InProcessEngine
+{
+    // Starts an engine in this process and returns the host's end of the message channel (section 5).
+    public static IEngineConnection Start(EngineServices services);
+}
+```
+
+Inside Core (not contracts, listed so the wiring work package knows its scope):
+
+- **Event loop skeleton.** One engine thread per page with a task queue and a `SynchronizationContext` that posts continuations back to it, so `await` inside Core returns to the engine thread. After each task, if the document has dirty flags and the host has acknowledged the previous frame, a rendering update runs: `UpdateStyles` → `Layout` → `BuildDisplayList` → `Render` → frame delivery.
+- **Resource loader.** `http`/`https` through `IHttpTransport`, following up to 20 redirects; `file:` from the file system (needed by the headless host's reference pages); `data:` decoded in Core; `about:blank`. Charset from `Content-Type` goes to the parser as `TransportEncoding`.
+- **Pipeline for one navigation.** Load the document bytes → `IHtmlParser.ParseDocument` (off the engine thread) → hand over the document → collect `<style>` and `<link rel=stylesheet>` in document order, fetch linked sheets and `@import` targets, parse with `ICssParser` → `IStyleEngine.SetStyleSheets` (UA sheet first) → first rendering update → fetch and decode `<img src>` and `background-image` URLs in parallel (decoding off the engine thread), each finished image marks layout dirty → load state `Complete` when the document, all style sheets and all images are done or failed.
+- **UA style sheet.** The HTML standard's "Rendering" section as an embedded CSS resource in Core.
+- **Image cache.** Assigns `ImageId`s, implements `IReplacedContent` and `IPaintResources`.
+- **Viewport scrolling** from wheel events, if Q8 says so.
+
+### 4.9 Host (`ManagedWebEngine.Host.Abstractions`)
+
+Project location: `src/Hosts/ManagedWebEngine.Host.Abstractions`. References: **nothing** (not even `Dom`), so the messages stay plain data and a host does not need the engine's assemblies to talk to an engine in another process later.
+
+```csharp
+namespace ManagedWebEngine.Host;
+
+public interface IEngineConnection : IAsyncDisposable
+{
+    ValueTask SendAsync(HostMessage message, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<EngineMessage> ReadMessagesAsync(CancellationToken cancellationToken = default);   // one reader
+    IFrameBuffers Frames { get; }
+}
+
+public interface IFrameBuffers
+{
+    // Pixels of a delivered frame. Valid until the host sends FrameAck for it.
+    ReadOnlySpan<byte> GetPixels(FrameBufferHandle handle);
+}
+```
+
+The messages are in section 5. Hosts of M1:
+
+- **`ManagedWebEngine.Host.Headless`** (`src/Hosts`): a library plus a console program. `HeadlessRenderer.RenderToPngAsync(string url, int width, int height, float scale, string outputPath)` creates a page, navigates, waits for `LoadState.Complete` and the next `FrameReady`, and writes the frame as PNG. The console program wraps it (`--url`, `--width`, `--height`, `--out`). Used by the render screenshot tests (section 8).
+  > **Refinement:** the plan describes the headless host as "no window, CDP only". CDP is not in M1; in M1 the headless host renders PNGs. CDP is added to the same host later.
+- **`ManagedWebEngine.Host.Demo`** (`src/Hosts`): an Avalonia desktop app, one window with an address bar (text box and Go button) and the page view below. On `FrameReady` it copies the pixels into a `WriteableBitmap` (BGRA8 premultiplied, `Lock()` then copy into the locked framebuffer's address), invalidates the view and sends `FrameAck`. Window size changes send `Resize` with the size in device pixels (`Bounds` times `RenderScaling`). Pointer, wheel and key events of the view are translated into input messages. The title bar shows `TitleChanged`. Short name for HuAIBridge: `mwe-demo`. The host ticket adds its build command and output folder to `CLAUDE.md`.
+- `Host.Avalonia` (the control for Vandle) is not in M1.
+
+---
+
+## 5. Engine to host messages
+
+All messages are sealed records with only these member types: `int`, `long`, `float`, `bool`, `string`, enums defined in `Host.Abstractions`, `byte[]` (only where noted), and other message records. No `Stream`, no delegates, no interfaces, no references to engine objects (`Node`, `Document`, `Bitmap`), no `Uri` (URLs are strings). Every message carries the `PageId` it belongs to, so several pages (tabs) can share one connection later.
+
+```csharp
+public readonly record struct PageId(int Value);
+public readonly record struct NavigationId(long Value);
+
+public abstract record HostMessage(PageId Page);
+public abstract record EngineMessage(PageId Page);
+```
+
+### 5.1 Host to engine
+
+| Message | Fields | Meaning |
+|---|---|---|
+| `CreatePage` | `Page`, `int Width`, `int Height`, `float DeviceScale` | New page with a viewport in device pixels. |
+| `ClosePage` | `Page` | Releases the page and its frame buffers. |
+| `Navigate` | `Page`, `NavigationId Navigation`, `string Url` | Starts a navigation; the host picks the id so it can match replies. |
+| `Reload` | `Page`, `NavigationId Navigation` | Navigates to the current URL again. |
+| `Stop` | `Page` | Cancels the running navigation and outstanding loads. |
+| `Resize` | `Page`, `int Width`, `int Height`, `float DeviceScale` | New viewport size in device pixels and device pixel ratio. |
+| `PointerInput` | `Page`, `PointerAction Action` (Move, Down, Up, Leave), `float X`, `float Y` (device px), `MouseButton Button`, `MouseButtons Buttons`, `Modifiers Modifiers`, `long TimestampMs` | Mouse and pen. |
+| `WheelInput` | `Page`, `float X`, `float Y`, `float DeltaX`, `float DeltaY`, `WheelDeltaMode Mode` (Pixel, Line, Page), `Modifiers Modifiers`, `long TimestampMs` | Scroll wheel and touchpad. |
+| `KeyInput` | `Page`, `KeyAction Action` (Down, Up), `string Key` (DOM `key`), `string Code` (DOM `code`), `Modifiers Modifiers`, `bool Repeat`, `long TimestampMs` | Keys, DOM `KeyboardEvent` names so no host key enum leaks in. |
+| `TextInput` | `Page`, `string Text` | Committed text (after IME). |
+| `FrameAck` | `Page`, `long FrameId` | The host is done with the frame's buffer; the engine may reuse it and may send the next frame. |
+
+### 5.2 Engine to host
+
+| Message | Fields | Meaning |
+|---|---|---|
+| `PageCreated` | `Page` | The page exists and accepts messages. |
+| `NavigationStarted` | `Page`, `NavigationId Navigation`, `string Url` | |
+| `NavigationCommitted` | `Page`, `NavigationId Navigation`, `string Url` (after redirects), `int HttpStatus` | The new document replaces the old one. |
+| `NavigationFailed` | `Page`, `NavigationId Navigation`, `string Url`, `NavigationError Error` (NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other), `string Message` | The engine shows nothing new; the host shows the error. |
+| `LoadStateChanged` | `Page`, `NavigationId Navigation`, `LoadState State` (Loading, Interactive, Complete) | Interactive: document parsed and first frame painted; Complete: style sheets and images done. |
+| `TitleChanged` | `Page`, `string Title` | |
+| `FrameReady` | `Page`, `long FrameId`, `int Width`, `int Height`, `float DeviceScale`, `FrameBufferHandle Buffer` | A new frame; pixels via `IFrameBuffers.GetPixels(Buffer)`. |
+| `EngineFault` | `Page`, `string Message` | An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging. |
+
+```csharp
+public readonly record struct FrameBufferHandle(int BufferIndex, int Stride, long ByteLength);   // pixel format is always BGRA8 premultiplied
+```
+
+### 5.3 Asynchrony and ordering
+
+- Both directions are queues: `SendAsync` returns once the message is queued, never after the engine processed it. Replies are separate messages, matched by `PageId`, `NavigationId` and `FrameId`.
+- Order is preserved per direction. There are no request/response calls and no callbacks across the boundary.
+- Back-pressure for frames: the engine sends at most one unacknowledged `FrameReady` per page (M1; two with triple buffering later). If the page changes while a frame is unacknowledged, the engine renders once more after the `FrameAck`, so the host always ends with the latest state and a slow host never builds up a backlog.
+
+### 5.4 How a frame reaches the host
+
+- **In-process now.** The engine owns a small pool of pixel buffers per page (two `byte[]` of `Stride * Height`). It renders into the surface, copies the pixels into a free pool buffer (`IRenderSurface.ReadPixels`), and sends `FrameReady` with the buffer's index. `IFrameBuffers.GetPixels` returns a span over that array. The buffer stays untouched until `FrameAck`. The in-process connection is two `System.Threading.Channels` channels; messages are passed as objects without serializing, which is fine because they are plain data.
+- **Over shared memory later.** With a process boundary, the pool becomes one shared memory segment per page (a memory-mapped file: named on Windows, an `memfd`/`/dev/shm` file on Linux) with the same slots. `FrameBufferHandle.BufferIndex` addresses the slot; the host's `IFrameBuffers` maps the segment once and returns spans into it. The messages travel serialized over a pipe. Neither the message records nor the host code change: only the `IEngineConnection` implementation is swapped. Zero-copy (rendering straight into the shared slot) is a later optimisation of the same shape.
+- **Serializability is tested now** (section 8): a contract test serializes every message type to bytes and back and checks it is equal, and fails for any member type outside the allowed list. The wire format of the later IPC is not decided in M1 (see Q10).
+
+---
+
+## 6. Project dependency graph
+
+```
+ManagedWebEngine.Dom                      (no references)
+
+ManagedWebEngine.Net.Abstractions        → Dom
+ManagedWebEngine.Html.Abstractions       → Dom
+ManagedWebEngine.Css.Abstractions        → Dom
+ManagedWebEngine.Text.Abstractions       → Dom
+ManagedWebEngine.Images.Abstractions     → Dom
+ManagedWebEngine.Paint.Abstractions      → Dom, Text.Abstractions, Images.Abstractions
+ManagedWebEngine.Layout.Abstractions     → Dom, Css.Abstractions, Text.Abstractions, Images.Abstractions, Paint.Abstractions
+ManagedWebEngine.Host.Abstractions       (no references)
+
+ManagedWebEngine.Net.HttpClient          → Net.Abstractions, Dom
+ManagedWebEngine.Html.AngleSharp         → Html.Abstractions, Dom                         + AngleSharp
+ManagedWebEngine.Css.AngleSharp          → Css.Abstractions, Dom                          + AngleSharp, AngleSharp.Css
+ManagedWebEngine.Css.Cascade             → Css.Abstractions, Dom
+ManagedWebEngine.Text.HarfBuzz           → Text.Abstractions, Dom                         + HarfBuzzSharp, SkiaSharp (font discovery)
+ManagedWebEngine.Images.Skia             → Images.Abstractions, Dom                       + SkiaSharp
+ManagedWebEngine.Paint.Skia              → Paint.Abstractions, Text.Abstractions, Images.Abstractions, Dom   + SkiaSharp
+ManagedWebEngine.Layout                  → Layout.Abstractions, Css.Abstractions, Text.Abstractions, Images.Abstractions, Paint.Abstractions, Dom
+
+ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions
+
+ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only)
+ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only) + Avalonia
+```
+
+Rules (checked by a test in the foundation that reads the project references, or by review until then):
+
+1. An `*.Abstractions` project references only `Dom` and other `*.Abstractions`; never an implementation, never a NuGet package (except BCL packages).
+2. **An implementation references only its own abstraction, `Dom`, and the abstractions of the contracts it consumes.** It never references another implementation and never `Core`. (**Refinement** of the ticket's rule "only their abstraction plus Dom/Core abstractions": there is no `Core.Abstractions`; Core is a consumer. The layout and paint implementations consume other contracts and therefore reference those abstractions.)
+3. Third-party packages appear only in implementation projects and hosts.
+4. `Core` references abstractions only; which implementation is used is decided by the host through `EngineServices`.
+5. Hosts reference `Core` and the implementations only in their composition root (a few lines building `EngineServices`); the rest of the host code uses `Host.Abstractions` only.
+6. No cycles. `Dom` and `Host.Abstractions` are the two roots.
+
+---
+
+## 7. Work packages of the first milestone
+
+Every work package (WP) below is one ticket. Each lists its project(s), what it needs, and what it delivers. "Needs" names only Abstractions and the DOM, never another WP's implementation code, except the last two integration steps, where that dependency is the point and is stated.
+
+| WP | Ticket | Projects | Needs | Delivers |
+|---|---|---|---|---|
+| 0 | **Foundation** | solution, `Directory.Build.props`, all `*.Abstractions` of section 4, `Host.Abstractions`, `Dom` (complete implementation incl. primitives, name table, dirty flags), `tests/ManagedWebEngine.Contracts.Tests` (base classes, no implementations yet), `tests/ManagedWebEngine.Dom.Tests`, the dependency-rule test | this document | Everything the other WPs compile against. |
+| 1 | Net.HttpClient | `Net.HttpClient` + its contract tests | Net.Abstractions | `IHttpTransport` |
+| 2 | Html.AngleSharp | `Html.AngleSharp` + contract tests + `tests/ManagedWebEngine.Conformance.Html5Lib` with `report.md` | Html.Abstractions, Dom | `IHtmlParser`, html5lib percentage |
+| 3 | Css.AngleSharp | `Css.AngleSharp` + contract tests | Css.Abstractions | `ICssParser` |
+| 4 | Css.Cascade | `Css.Cascade` + contract tests | Css.Abstractions, Dom; uses a test `ICssParser` double built from hand-written `StyleSheet` objects | `IStyleEngine`, `ComputedStyle` computation, presentational hints |
+| 5 | Text.HarfBuzz | `Text.HarfBuzz` + contract tests (incl. `LineBreakTest.txt`) | Text.Abstractions | `IFontSystem`, `ITextShaper`, `ILineBreaker` |
+| 6 | Images.Skia | `Images.Skia` + contract tests (PngSuite subset as fixtures) | Images.Abstractions | `IImageDecoder` |
+| 7 | Paint.Skia | `Paint.Skia` + contract tests | Paint.Abstractions; fonts through a test `IPaintResources` with a test font file | `IPaintBackend` |
+| 8 | Layout: box tree, dispatcher, block flow | `Layout` (box tree builder, `ILayoutEngine`, `ILayoutContext` dispatcher, `BlockFormattingContext`, list markers) | Layout/Css/Text Abstractions, Dom; styles set by hand (`ElementStyle` objects), text through a fixed-advance test shaper | `ILayoutEngine` for block content |
+| 9 | Layout: inline flow | `Layout/Inline` | Layout/Text Abstractions; hand-built box trees, test shaper and line breaker | `InlineFormattingContext` |
+| 10 | Layout: flexbox | `Layout/Flex` | Layout Abstractions; hand-built box trees, children laid out through a test `ILayoutContext` returning fixed sizes | `FlexFormattingContext` |
+| 11 | Layout: tables | `Layout/Table` | as WP 10 | `TableFormattingContext` |
+| 12 | Paint phase | `Layout/Paint` | Layout + Paint Abstractions; hand-built fragment trees | `IPaintPhase` (display lists, compared as values) |
+| 13 | Core wiring | `Core` | all Abstractions, Host.Abstractions; every contract replaced by test doubles | event loop, loader, pipeline, image cache, UA sheet, in-process connection |
+| 14 | Host.Headless | `Host.Headless` | Host.Abstractions; a scripted fake `IEngineConnection` for its tests | PNG rendering library and CLI |
+| 15 | Host.Demo | `Host.Demo` | Host.Abstractions; the same fake connection | Avalonia window, address bar, frame display, input forwarding, `CLAUDE.md` entry |
+| 16 | **Milestone integration** | composition roots of both hosts, `tests/ManagedWebEngine.Render.Tests` with reference pages | **all of WP 1–15** (explicit) | real pages rendering, render screenshots |
+
+Parallelism:
+
+- WP 0 first, alone.
+- After WP 0, **WP 1 to 15 can all run in parallel**: each one compiles only against the Abstractions and the DOM and tests with test doubles or hand-built inputs. WP 9 to 12 live in the same project as WP 8 but in their own folders, and `ILayoutContext` (an Abstraction) is the only thing they call across; if WP 8 is not merged yet, the WP creates the `ManagedWebEngine.Layout` project itself and the merge only combines project file entries.
+- WP 16 last. It is the only place where real implementations meet; problems found there come back to the owning WP as tickets.
+- The test doubles (a fixed-advance shaper, a scripted engine connection, a test `ILayoutContext`) live in `tests/ManagedWebEngine.TestDoubles`, created by WP 0, so parallel WPs do not write them twice.
+
+---
+
+## 8. Test strategy
+
+All test projects use xUnit v3 and live under `tests/`. `dotnet test` runs everything except the conformance projects.
+
+### 8.1 Contract tests (`tests/ManagedWebEngine.Contracts.Tests`)
+
+One abstract test class per contract, with all tests as `[Fact]`s against an abstract factory; one small derived class per implementation. xUnit runs the inherited facts for every derived class, so every implementation runs the same suite and the report shows results per implementation:
+
+```csharp
+public abstract class HtmlParserContract
+{
+    protected abstract IHtmlParser CreateParser();
+
+    [Fact]
+    public void Parses_minimal_document_into_html_head_body() { /* ... */ }
+
+    [Fact]
+    public void Utf8_bom_wins_over_transport_encoding() { /* ... */ }
+}
+
+public sealed class AngleSharpHtmlParserContract : HtmlParserContract
+{
+    protected override IHtmlParser CreateParser() => new AngleSharpHtmlParser();
+}
+```
+
+When `Html.Native` arrives, it adds one derived class and inherits the whole suite. WP 0 writes the abstract classes with a first set of tests from this document; each implementation WP adds its derived class and extends the abstract tests where it finds gaps. Also in this project: the message serializability test of section 5.4 and the "no third-party type in a public contract signature" test (reflection over the public surface of every `*.Abstractions`, `Dom` and `Host.Abstractions` assembly against an allow-list of namespaces: `System`, `System.Collections.Generic`, `System.Threading`, `System.Threading.Tasks`, `System.IO`, `ManagedWebEngine.*`).
+
+### 8.2 Unit tests per project
+
+`tests/ManagedWebEngine.<Project>.Tests` for internals that are not part of a contract: the DOM's mutation algorithms and dirty flags, AngleSharp-to-DOM conversion, selector matching and cascade details, each formatting context, Core's event loop and loader, the PNG encoder of the headless host (Q14).
+
+### 8.3 Render screenshots (`tests/ManagedWebEngine.Render.Tests`)
+
+- Reference pages as HTML fixtures next to the tests, grouped by feature: `fixtures/block/`, `fixtures/inline/`, `fixtures/flex/`, `fixtures/table/`, `fixtures/text/`, `fixtures/images/`, `fixtures/backgrounds-borders/`, plus one page per milestone demo.
+- Each test renders one page through `Host.Headless` at a fixed viewport (800×600, scale 1) with the font system restricted to bundled test fonts (a constructor option of `Text.HarfBuzz`, so results do not depend on the fonts installed on the machine) and writes `<results>/<feature>/<page>.png`.
+- M1 assertions: the PNG exists, is not blank, and a few probe pixels at known positions have the expected colour. Comparison against committed reference images is a later decision (see Q12).
+- Started in WP 16; until then each layout and paint WP tests on display lists and fragments as values.
+
+### 8.4 html5lib-tests (`tests/ManagedWebEngine.Conformance.Html5Lib`)
+
+- Runs the tree-construction tests (`tree-construction/*.dat`) against every `IHtmlParser`, in both scripting modes where the test file asks for it, including the document-fragment cases. Tokenizer tests are not in M1 (no tokenizer contract, see Q13).
+- Output: `report.md` with passed/total and the percentage overall and per `.dat` file, written by the run and committed by the WP at each change, so the number is visible in the repository and its history is the curve over time.
+- Not part of the regular `dotnet test` run (CLAUDE.md: conformance suites run in their own tickets).
+- How the test data gets into the run is Q11.
+
+---
+
+## 9. Open questions and deviations
+
+### 9.1 Open questions for the person
+
+Each question has options, the consequence of each, and a recommendation. The sketches above follow the recommendation.
+
+**Q1. DOM threading model.**
+- (a) Single-threaded per page, ownership transfer allowed before attachment (section 2.7). Fast, no locks; parallel style later works only during the read-only rendering phase.
+- (b) Thread-safe DOM with locks. Any thread may read and write, but every node access pays for synchronisation, on the hottest path of the engine.
+- (c) Immutable/persistent DOM snapshots for style and layout. Allows rendering in parallel with script, at the cost of copying and a much more complex DOM.
+- Recommendation: (a), as every major engine does; it matches the HTML event loop model.
+
+**Q2. How style and layout access the DOM.**
+- (a) Direct references to the concrete sealed classes (section 3.1). Fastest; the DOM is not swappable.
+- (b) Interfaces over the DOM (`IElement`-style). Allows other DOM implementations, costs an interface call per read.
+- (c) Integer handles into node arrays. Prepares a shared-memory DOM, costs a lookup per read and loses type safety.
+- Recommendation: (a); the plan makes the DOM the core, not a swappable module.
+
+**Q3. Where computed style is stored.**
+- (a) One `object?` slot on `Element`, read through a typed accessor (section 2.5). One load and a type check per read.
+- (b) A side table (dictionary from element to style) owned by the style engine. Keeps the DOM free of style concerns, costs a hash lookup per read.
+- Recommendation: (a).
+
+**Q4. Where the cascade lives.**
+- (a) Its own project `Css.Cascade` implementing `IStyleEngine`; AngleSharp only parses (section 4.3). The cascade is written once and kept when `Css.Native` replaces the parser; adds a project the plan does not list.
+- (b) Cascade inside `Css.AngleSharp`. Matches the plan's project list; `Css.Native` must later re-implement or copy the cascade.
+- Recommendation: (a).
+
+**Q5. Unit of layout coordinates.**
+- (a) `float` CSS px everywhere. Simple and fast; tiny rounding drift on very long pages.
+- (b) Fixed point (e.g. 1/64 px in an `int`, as Blink's `LayoutUnit`). Exact sums, no drift; one more own numeric type in every layout signature.
+- Recommendation: (a) for M1; the change to (b) is mechanical inside `Layout` as long as the fragment output stays `float`.
+
+**Q6. URL type.**
+- (a) Own `Url` class whose M1 implementation wraps `System.Uri` internally. Quick; some WHATWG URL edge cases are wrong until an own parser exists.
+- (b) Own `Url` with a full WHATWG URL parser in WP 0. Correct from the start; makes the foundation ticket considerably bigger.
+- (c) `System.Uri` directly in the contracts. No own type; non-WHATWG behaviour becomes part of every contract.
+- Recommendation: (a); the type is ours, so the parser can be replaced later without touching contracts.
+
+**Q7. CSS and layout scope of M1 beyond the ticket's list (block, inline, flex, tables).** Real static pages often use these:
+- (a) Floats and clear. (b) Absolute, fixed and relative positioning. (c) `::before`/`::after` with string content. (d) `calc()` and custom properties (`var()`). (e) Web fonts via `@font-face`.
+- Options: keep M1 strictly to the ticket's list (computed style carries `position`/`float` anyway, layout treats them as static/none, the rest is dropped), or add any of (a)–(e) as extra work packages.
+- Recommendation: keep M1 to the list, but include (c) and relative positioning, which are small; plan floats and absolute positioning as the first post-M1 layout tickets.
+
+**Q8. Interaction in M1.**
+- (a) No interaction: the page renders at the top, input messages are accepted and ignored.
+- (b) Viewport scrolling with the wheel (and arrow/page keys) in the demo window. Small effort in Core and the paint phase.
+- (c) (b) plus following links on click (hit testing on fragments, navigation, address bar update).
+- Recommendation: (b); a demo window that cannot scroll shows only the top of a page.
+
+**Q9. The engine's output edge.**
+- (a) Frames of BGRA8 pixels in own buffers (section 5.4); hosts never see Skia. Works across processes; costs one copy per frame in-process.
+- (b) The plan's wording literally: the host hands a Skia surface into the engine. No copy in-process, but a SkiaSharp type in the host contract, which cannot cross a process boundary.
+- Recommendation: (a); the plan's own rule (message-capable host contracts) requires it.
+
+**Q10. Wire format for the later process boundary.**
+- (a) Decide now (System.Text.Json or an own binary format). Fixes it before it is used.
+- (b) Decide when the process boundary is built; M1 only proves serializability with a test-local serializer.
+- Recommendation: (b).
+
+**Q11. How html5lib-tests data gets into the repository's test run.**
+- (a) Git submodule of `html5lib/html5lib-tests` at a pinned commit. Exact version, easy updates; contributors need `git submodule update`.
+- (b) Download of a pinned commit archive at test time. No submodule; the conformance run needs network.
+- (c) Copy of the files into the repo. Simple, but CLAUDE.md allows only fixtures of the automated tests as test data.
+- Recommendation: (a).
+
+**Q12. Render screenshots: compare against references or not.**
+- (a) M1 only produces PNGs plus probe-pixel assertions (section 8.3). Cheap; regressions are seen by people, not by tests.
+- (b) Commit reference PNGs and compare with a tolerance. Catches regressions automatically; references must be regenerated on every intended change.
+- Recommendation: (a) in M1, (b) once layout stabilises.
+
+**Q13. HTML parser scope: streaming and tokenizer contract.**
+- (a) Whole-document parsing and no tokenizer contract in M1 (section 4.2). Simple; html5lib tokenizer tests wait.
+- (b) Add an incremental parse session (feed bytes as they arrive) now. Faster first paint on slow networks; a bigger contract and a harder adapter on top of AngleSharp.
+- (c) Add a tokenizer contract now. html5lib tokenizer tests in M1; a contract only tests use.
+- Recommendation: (a).
+
+**Q14. PNG encoding in the headless host.**
+- (a) A small own PNG encoder (zlib from the BCL's `ZLibStream`, CRC-32 table). No native dependency in the host, deterministic bytes for screenshot comparison.
+- (b) SkiaSharp's encoder (`SKImage.Encode`). No own code; ties the headless host to SkiaSharp even when the paint backend changes.
+- Recommendation: (a).
+
+**Q15. Images project.**
+- (a) `Images.Abstractions` + `Images.Skia` under `src/Rendering` (section 4.7).
+- (b) Under a new `src/Graphics` folder, matching the plan's module name "Graphics".
+- (c) Image decoding as part of the paint contract. One project less; ties decoding to the paint backend.
+- Recommendation: (a) or (b) equally; (a) keeps everything of the rendering path together.
+
+**Q16. Bidirectional text in M1.**
+- (a) LTR layout only; runs can be shaped RTL when `direction: rtl` is set, but no UAX #9 reordering. Hebrew/Arabic paragraphs render with wrong order.
+- (b) Add an own UAX #9 implementation (Text) and reordering in inline layout. Correct mixed-direction text; another sizable work package.
+- Recommendation: (a) for M1, (b) right after.
+
+**Q17. Where the own UAX #14 line breaker lives.**
+- (a) Inside `Text.HarfBuzz` for M1 (section 4.4). No extra project; a future text implementation has to move or copy it.
+- (b) In its own project (e.g. `Text.Unicode`) as a separate implementation of `ILineBreaker`. Reusable by any text implementation; one project more than the plan lists.
+- Recommendation: (b) if the person agrees to one more project, else (a).
+
+### 9.2 Deviations from and refinements of the plan
+
+| Where | Plan | This document | Why |
+|---|---|---|---|
+| 1, 2.8 | Dom holds "core types of all contracts" | primitives in namespace `ManagedWebEngine.Primitives` in the Dom assembly | clean DOM namespace |
+| 4.1 | Net: HTTP transport and TLS contract | no TLS contract in M1; transport does not follow redirects | nothing can implement TLS yet; Fetch handles redirects |
+| 4.3 | `Css.Abstractions`, `Css.AngleSharp`, `Css.Native` | plus `Css.Cascade` (Q4) | cascade must run on our DOM |
+| 4.4 | Text.HarfBuzz | uses SkiaSharp for font discovery; own UAX #14 (Q17) | HarfBuzz has neither |
+| 4.5.4 | no project between layout and paint backend | paint phase in `Layout` | painting order is engine logic |
+| 4.6, 5 | "Out: pixels onto a Skia surface" | out: BGRA8 frames in own buffers (Q9) | host contract must be message-capable |
+| 4.7 | images under "Graphics", no project | `Images.Abstractions`, `Images.Skia` (Q15) | needed for M1 |
+| 4.9 | Headless: "no window, CDP only" | M1 Headless renders PNG; CDP later | CDP is out of M1's scope |
+| 6 | implementations reference only their abstraction plus Dom/Core abstractions (ticket) | plus the abstractions of contracts they consume; no Core.Abstractions exists | layout and paint consume other contracts |
+| 7 | — | `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Render.Tests` | shared doubles for parallel WPs; render screenshots |
