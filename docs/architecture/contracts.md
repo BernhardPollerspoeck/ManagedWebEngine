@@ -1,0 +1,1517 @@
+# ManagedWebEngine: Contracts of the first milestone
+
+Status: design for review, no code exists yet. As of: 2026-11-30.
+
+This document fixes the own DOM, every contract of the first milestone, the messages between engine and host, the project dependency graph and the cut into work packages. The foundation ticket implements the Abstractions and the DOM from it; the work packages in section 7 implement the rest.
+
+Input: `browser-engine-plan.md` (cited as "the plan") and the rules in `CLAUDE.md`. Where this document refines or deviates from the plan (or from `CLAUDE.md`), it says so in a box marked **Refinement** or **Deviation**; all of them are collected again in section 9.2. Decisions the plan leaves open are not settled silently: they are listed in section 9.1 with options and a recommendation. The sketches below use the recommended option and are marked "(see Q*n*)" where an open question decides them.
+
+**First milestone (M1):** a static page (HTML, CSS, text, images, no JavaScript) renders in an Avalonia demo window with an address bar, and as PNG in a headless host. Layout covers block, inline, flexbox and tables. html5lib-tests come with the HTML parser. First implementations: AngleSharp (HTML, CSS), HarfBuzzSharp (text), SkiaSharp (paint, image decoding), the runtime's HttpClient (net), Avalonia (demo host). Stack: .NET 11 (`net11.0`), C#, xUnit v3.
+
+The C# below are signature sketches: they fix names, shapes, ownership and sync/async. Doc comments, argument validation, `IDisposable` plumbing and obvious overloads are left out. Members marked `// M1: unused` exist so that the shape does not change later; implementations may ignore them in M1.
+
+Building block versions checked for this document (NuGet cache, public API read by reflection): AngleSharp 1.5.0, AngleSharp.Css 1.0.0-beta.157, HarfBuzzSharp 8.3.1.5, SkiaSharp 3.119.4 (4.x exists too). For Avalonia only the version in the cache (12.1.3) was noted; its API was **not** checked by reflection, the demo host description (section 4.9) relies on its long-standing `WriteableBitmap` API and the Host.Demo work package verifies it. The foundation ticket pins the versions.
+
+---
+
+## 1. Principles
+
+These are the rules of the plan (section "Architecture and modularity") as they apply to the contracts.
+
+1. **One abstraction project per module, one or more implementations.** A contract lives in `ManagedWebEngine.<Module>.Abstractions`. An implementation lives in `ManagedWebEngine.<Module>.<Implementation>`. The abstraction projects are the boundaries of the work packages: a worker gets one contract and its contract tests.
+2. **Own types in the contracts.** No public member of an `*.Abstractions` project, of `ManagedWebEngine.Dom` or of the host messages uses a type from a third-party library: not as a parameter, return type, property, generic argument, base type, attribute or exception. These types must never appear in a contract:
+   - AngleSharp and AngleSharp.Css: `IDocument`, `IHtmlDocument`, `INode`, `IElement`, `IAttr`, `HtmlParser`, `HtmlParserOptions`, `HtmlToken`, `TextSource`, `ICssStyleSheet`, `ICssRule`, `ICssStyleRule`, `ICssStyleDeclaration`, `ICssProperty`, `ICssValue`, `ISelector`, `Priority`, `CssParser`, any `AngleSharp.*` type.
+   - SkiaSharp: `SKCanvas`, `SKSurface`, `SKBitmap`, `SKImage`, `SKPixmap`, `SKCodec`, `SKTypeface`, `SKFont`, `SKFontManager`, `SKPaint`, `SKColor`, `SKRect`, `SKPoint`, `SKMatrix`, `SKPath`, `SKTextBlob`, `SKData`, any `SkiaSharp.*` type.
+   - HarfBuzzSharp: `Blob`, `Face`, `Font`, `Buffer`, `GlyphInfo`, `GlyphPosition`, `Feature`, `Script`, `Direction`, `Language`, any `HarfBuzzSharp.*` type.
+   - Avalonia: `Bitmap`, `WriteableBitmap`, `Visual`, `Control`, `KeyEventArgs`, `PointerEventArgs`, `Key`, `KeyModifiers`, `PixelSize`, `Size`, `Point`, `Rect`, any `Avalonia.*` type.
+   - Jint (later): `Engine`, `JsValue`, `ObjectInstance`, any `Jint.*` type.
+   - Any other NuGet package type, including `Microsoft.Extensions.*` (no DI container types in contracts).
+
+   Allowed in contracts are the engine's own types and these BCL types: primitives, `string`, `ReadOnlySpan<T>`/`Span<T>`, `ReadOnlyMemory<T>`/`Memory<T>`, arrays of the above, `IReadOnlyList<T>`/`IReadOnlyDictionary<TKey,TValue>`, `Task`/`ValueTask`, `CancellationToken`, `IAsyncEnumerable<T>`, `Stream` (in-process contracts only), `TimeSpan`, `DateTimeOffset`, `Exception` subclasses defined by us. `System.Uri`, `System.Text.Encoding`, `HttpRequestMessage`/`HttpResponseMessage`/`HttpHeaders` are **not** used in contracts: they would bind every later implementation to the semantics of one BCL implementation (URLs see Q6, encodings are WHATWG labels as `string`).
+3. **The DOM is the core, not a module.** `ManagedWebEngine.Dom` is one concrete implementation, not an interface with swappable implementations. Everything else docks onto it. Because it is concrete, the fine seams (style and layout reading the DOM, later the JS bindings) are plain non-virtual calls. Shared primitive types of all contracts (geometry, colour, URL) live in the same assembly, because the plan says the Dom project holds the "core types of all contracts" (**Refinement:** they get their own namespace `ManagedWebEngine.Primitives` inside the Dom assembly so the DOM namespace stays clean).
+4. **Coarse seams are easy, fine seams decide performance.** Coarse seams (network, parser: bytes in, DOM out, paint backend: display list in, pixels out, image decoder, hosts) are interfaces called a few times per page; an interface call, an allocation per call and a copy across the seam are fine there. Fine seams (DOM to style, DOM to layout, later JS to DOM) are called millions of times per page; there the contract uses concrete sealed classes, direct references, struct enumerators and no allocation per call (section 3).
+5. **Engine to host is message-capable.** Everything between engine and host is asynchronous and serializable: plain data records, no live object references, no callbacks, no streams (section 5). This is the one decision the plan says cannot be retrofitted.
+6. **Sync where CPU-bound, async where I/O-bound.** Network and the engine-host channel are asynchronous (`Task`/`ValueTask`, `IAsyncEnumerable`). Parsing, style, layout, shaping, decoding and painting are synchronous methods; the caller (Core) decides on which thread they run. A contract never blocks on I/O inside a synchronous method.
+7. **Error handling, uniformly:**
+   - Malformed content (HTML, CSS, a broken image, an unknown property) is never an exception. Parsers recover as the specifications say; problems are reported as data (parse error lists, `null`/failed results).
+   - I/O failures (network) are an exception of our own type with an error kind (`NetException`), never a third-party or `HttpRequestException` leaking through.
+   - Cancellation is always `OperationCanceledException` through the passed `CancellationToken`.
+   - Programming errors (null arguments, wrong thread, use after dispose) throw the usual `ArgumentException`, `InvalidOperationException`, `ObjectDisposedException`.
+   - DOM mutation errors throw `DomException` with the specification's error name (section 2.4), so bindings can map it to a JS `DOMException` later.
+8. **Implementations are swappable by contract tests.** Every contract gets contract tests in `tests/ManagedWebEngine.Contracts.Tests` that run against every implementation (section 8). An implementation is done when they pass.
+
+---
+
+## 2. Own DOM (`ManagedWebEngine.Dom`)
+
+Project: `src/Core/ManagedWebEngine.Dom`. Namespace `ManagedWebEngine.Dom` (nodes) and `ManagedWebEngine.Primitives` (shared types, section 2.8). No dependencies.
+
+The DOM follows the WHATWG DOM standard in names and semantics, restricted to what M1 needs plus what keeps the shape stable for the JS bindings later. It is the only place where the document tree exists: AngleSharp's tree is converted into it and thrown away (section 4.2).
+
+### 2.1 Node types
+
+```csharp
+namespace ManagedWebEngine.Dom;
+
+public enum NodeType : ushort   // values as in the DOM standard
+{
+    Element = 1, Text = 3, CDataSection = 4, ProcessingInstruction = 7, Comment = 8,
+    Document = 9, DocumentType = 10, DocumentFragment = 11,
+}
+
+public abstract class Node
+{
+    public NodeType NodeType { get; }
+    public abstract string NodeName { get; }
+    public Document? OwnerDocument { get; }         // as in the DOM standard: null for a Document
+    public Document NodeDocument { get; }           // the standard's "node document": never null, a Document returns itself; what the engine uses
+
+    // Tree links: plain fields behind non-virtual properties (fine seam, section 3).
+    public Node? ParentNode { get; }
+    public Element? ParentElement { get; }
+    public Node? FirstChild { get; }
+    public Node? LastChild { get; }
+    public Node? PreviousSibling { get; }
+    public Node? NextSibling { get; }
+    public bool HasChildNodes { get; }
+    public ChildNodeEnumerable ChildNodes { get; }  // struct enumerable, no allocation
+    public bool IsConnected { get; }                // in a Document's tree
+
+    public virtual string? NodeValue { get; set; }
+    public virtual string? TextContent { get; set; }
+
+    // Tree mutation (section 2.3)
+    public Node AppendChild(Node node);
+    public Node InsertBefore(Node node, Node? child);
+    public Node RemoveChild(Node child);
+    public Node ReplaceChild(Node node, Node child);
+    public void Remove();
+    public bool Contains(Node? other);
+
+    // Invalidation state (section 2.6)
+    public NodeFlags Flags { get; }
+}
+
+public readonly struct ChildNodeEnumerable { public ChildNodeEnumerator GetEnumerator(); public int Count { get; } }
+public struct ChildNodeEnumerator { public Node Current { get; } public bool MoveNext(); }
+
+public sealed class Document : Node
+{
+    public Url Url { get; }
+    public string CharacterSet { get; set; }        // WHATWG encoding name, e.g. "UTF-8"; set by the parser (read-only for script later)
+    public string ContentType { get; }              // "text/html" in M1
+    public DocumentMode Mode { get; set; }          // set by the parser (quirks)
+    public void MarkLayoutDirty();                   // sets LayoutDirty on the document; DOM mutations call it, Core calls it e.g. after an image finished loading
+    public void ClearLayoutDirty();                  // called by Core after a layout pass
+    public DocumentType? Doctype { get; }
+    public Element? DocumentElement { get; }
+    public Element? Head { get; }
+    public Element? Body { get; }
+    public string Title { get; }                    // text of the first <title>
+
+    public Document(Url url, string contentType = "text/html");
+
+    public Element CreateElement(string localName);                       // HTML namespace, lower-cased
+    public Element CreateElementNS(string? namespaceUri, string qualifiedName);
+    public Text CreateTextNode(string data);
+    public Comment CreateComment(string data);
+    public DocumentFragment CreateDocumentFragment();
+    public DocumentType CreateDocumentType(string name, string publicId, string systemId);
+    public ProcessingInstruction CreateProcessingInstruction(string target, string data);
+
+    public Element? GetElementById(string id);       // backed by an id map, O(1)
+
+    public IDomMutationListener? MutationListener { get; set; }            // section 2.6
+    public object? EngineData { get; set; }          // per-document slot for Core (e.g. style sheets); one owner
+}
+
+public enum DocumentMode : byte { NoQuirks, LimitedQuirks, Quirks }
+
+public sealed class DocumentType : Node
+{
+    public string Name { get; }
+    public string PublicId { get; }
+    public string SystemId { get; }
+}
+
+public sealed class DocumentFragment : Node { }
+
+public abstract class CharacterData : Node
+{
+    public string Data { get; set; }
+    public int Length { get; }
+    public void AppendData(string data);
+    public void ReplaceData(int offset, int count, string data);
+}
+
+public class Text : CharacterData { }               // not sealed: CDataSection derives
+public sealed class CDataSection : Text { }          // only in foreign content (SVG/MathML)
+public sealed class Comment : CharacterData { }
+public sealed class ProcessingInstruction : CharacterData { public string Target { get; } }
+```
+
+### 2.2 Elements, attributes, namespaces
+
+```csharp
+public static class Namespaces
+{
+    public const string Html   = "http://www.w3.org/1999/xhtml";
+    public const string Svg    = "http://www.w3.org/2000/svg";
+    public const string MathML = "http://www.w3.org/1998/Math/MathML";
+    public const string XLink  = "http://www.w3.org/1999/xlink";
+    public const string Xml    = "http://www.w3.org/XML/1998/namespace";
+    public const string Xmlns  = "http://www.w3.org/2000/xmlns/";
+}
+
+public class Element : Node
+{
+    public string? NamespaceUri { get; }
+    public string? Prefix { get; }
+    public string LocalName { get; }                 // interned, see below
+    public string TagName { get; }                   // upper-cased qualified name for HTML elements
+    public bool IsHtml { get; }                      // NamespaceUri == Namespaces.Html, cached
+
+    // Attributes
+    public AttributeList Attributes { get; }
+    public string? GetAttribute(string qualifiedName);
+    public string? GetAttributeNS(string? namespaceUri, string localName);
+    public void SetAttribute(string qualifiedName, string value);
+    public void SetAttributeNS(string? namespaceUri, string qualifiedName, string value);
+    public bool RemoveAttribute(string qualifiedName);
+    public bool HasAttribute(string qualifiedName);
+
+    // Cached for selector matching (fine seam)
+    public string? Id { get; }                       // value of the id attribute, interned
+    public ClassList ClassList { get; }              // split class attribute, interned tokens
+
+    public Element? FirstElementChild { get; }
+    public Element? NextElementSibling { get; }
+    public Element? PreviousElementSibling { get; }
+
+    // Style slot (section 2.5): written only by the style engine
+    public object? StyleData { get; set; }
+}
+
+public sealed class TemplateElement : Element        // <template> in the HTML namespace
+{
+    public DocumentFragment Content { get; }         // owned by an inert template document
+}
+
+public readonly record struct Attribute(string? NamespaceUri, string? Prefix, string LocalName, string Value)
+{
+    public string QualifiedName { get; }
+}
+
+public sealed class AttributeList                     // compact array, insertion order kept
+{
+    public int Count { get; }
+    public Attribute this[int index] { get; }
+    public AttributeEnumerator GetEnumerator();       // struct enumerator
+}
+
+public readonly struct ClassList
+{
+    public int Count { get; }
+    public string this[int index] { get; }
+    public bool Contains(string className);           // ordinal; quirks-mode case folding by the caller
+}
+```
+
+Decisions inside the DOM (technical, no open question):
+
+- **One `Element` class in M1**, plus `TemplateElement` (the parser and html5lib-tests need template contents as a separate fragment). Per-interface classes (`HTMLImageElement`, ...) arrive with the Web APIs. `Document.CreateElement*` then goes through an element factory keyed by namespace and local name; adding that later does not change any signature above.
+- **Attributes are values, not nodes.** `Attr` nodes (DOM standard) are created lazily by the bindings later; style and layout never need them. This keeps attribute lookup an array scan without allocations.
+- **Names are interned.** Local names, attribute names, ids and class tokens go through a process-wide name table (`DomNames.Intern(string)`), pre-seeded with all names from the HTML, SVG and MathML specifications, exposed as constants (`HtmlNames.Div`, `HtmlNames.Img`, ...). Ordinal string equality is always correct; reference equality is an allowed fast path for interned names. Selector matching uses it.
+- **The name table is the one thread-safe part of the DOM** and the explicit exception to the "no locks, no concurrent collections" rule of section 2.7: parsers on worker threads and the engine threads of several pages intern names at the same time. The seeded well-known names are a frozen, read-only set (lock-free reads); names not in it go into a `ConcurrentDictionary<string, string>` (lock-free reads, synchronized inserts). Interning is called while building nodes, never on the style or layout hot path, which only compares the already interned strings.
+- **Namespaces** follow the DOM standard. HTML elements created by the HTML parser are in `Namespaces.Html`; `<svg>` and `<math>` subtrees get their namespaces and the parser's attribute adjustments (needed by html5lib-tests, not rendered in M1).
+
+### 2.3 Tree mutation API
+
+Mutation methods follow the DOM standard's algorithms ("pre-insert", "remove", "replace", "adopt") including their validity checks. The parser uses the same public API as everyone else; there is no hidden parser-only insertion path that skips invalidation, except that the parser may insert into a `Document` before it is handed to Core (see threading, section 2.7), when no listener is attached.
+
+- Inserting a node that has a parent removes it from the old parent first. Inserting a `DocumentFragment` moves its children.
+- A node from another `Document` is adopted (its `NodeDocument` changes).
+- `TextContent` setter replaces all children with one `Text` node.
+- `Element.SetAttribute` for `id` and `class` updates the cached `Id`, `ClassList` and the document's id map.
+
+### 2.4 Errors
+
+```csharp
+public sealed class DomException : Exception
+{
+    public string Name { get; }      // "HierarchyRequestError", "NotFoundError", "InvalidCharacterError", "NamespaceError", ...
+    public DomException(string name, string message);
+}
+```
+
+### 2.5 How style data and layout boxes attach to nodes
+
+- **Style data attaches to elements, through one slot.** `Element.StyleData` (type `object?`) holds the computed style of that element, written only by the style engine and read through the typed accessor `ElementStyle.Of(element)` in `Css.Abstractions` (section 4.3). The slot is typed `object` because `Dom` cannot reference `Css.Abstractions` (that would be a cycle); the cast to a sealed class is one type-handle compare. Text nodes have no slot: they use their parent element's style. (See Q3 for the alternative, a side table.)
+- **Layout boxes deliberately do not attach to nodes in M1.** The box tree and the fragment tree point to their nodes (`Box.Node`, `Fragment.Node`), not the other way round. M1 lays out the whole document after every change, so it never needs node-to-box lookups. Incremental layout and later APIs such as `getBoundingClientRect` and hit-testing from script add a `LayoutData` slot on `Node`; adding a field does not change any existing signature.
+- **The JS wrapper slot** (`Node.ScriptWrapper`) is not added in M1, see section 3.3.
+
+### 2.6 Change notification and dirty flags
+
+Two mechanisms, both synchronous, both cheap when nothing listens:
+
+1. **Dirty flags on the nodes**, set by the DOM itself on every mutation, read and cleared by the style engine and Core.
+
+```csharp
+[Flags]
+public enum NodeFlags : ushort
+{
+    None = 0,
+    StyleDirty      = 1 << 0,   // this element's computed style must be recomputed
+    ChildStyleDirty = 1 << 1,   // some descendant has StyleDirty (set on all ancestors up to the document)
+    SubtreeStyleDirty = 1 << 2, // whole subtree must be recomputed (e.g. inherited property, class change with descendant selectors)
+    LayoutDirty     = 1 << 3,   // M1: set on the Document only ("layout everything")
+}
+
+public abstract partial class Node
+{
+    public void MarkStyleDirty();            // sets StyleDirty and ChildStyleDirty on ancestors
+    public void MarkSubtreeStyleDirty();
+    public void ClearStyleFlags();           // called by the style engine after recomputing
+}
+```
+
+   Rules the DOM applies: inserting or removing a child marks the parent `SubtreeStyleDirty` (conservative: covers `:empty`, `:first-child`, sibling combinators); changing `id`, `class` or `style` marks the element `SubtreeStyleDirty`; changing any other attribute marks it `StyleDirty`; changing text data marks the document `LayoutDirty`. Every mutation marks the document `LayoutDirty`. These rules are deliberately coarse in M1; finer invalidation (selector-based invalidation sets) is a later refinement of the style engine, not of the DOM contract.
+
+2. **One mutation listener per document**, for Core (to schedule a rendering update) and later for `MutationObserver`, the inspector and the accessibility tree:
+
+```csharp
+public interface IDomMutationListener
+{
+    void ChildrenChanged(Node parent, Node? addedOrNull, Node? removedOrNull, Node? previousSibling, Node? nextSibling);
+    void AttributeChanged(Element element, string? namespaceUri, string localName, string? oldValue);
+    void CharacterDataChanged(CharacterData node, string oldValue);
+}
+```
+
+   The listener is called after the mutation completed. It must not mutate the DOM. It is `null` while the parser builds a document that is not yet handed to a page.
+
+### 2.7 Threading assumptions (see Q1)
+
+- A `Document` and all its nodes are **single-threaded**: they belong to exactly one thread at a time, the engine thread of the page that owns them (section 4.8). No locks, no `volatile`, no concurrent collections inside the DOM.
+- **Ownership transfer** is allowed while a document is not attached to a page: the parser may build a `Document` on a worker thread and hand the finished object to the engine thread. After the handover only the engine thread touches it.
+- Style, layout and paint (display list building) run on the engine thread in M1 and read the DOM while nothing mutates it (the event loop runs them between tasks). Parallel styling later would rely on the same guarantee: the DOM is read-only during the rendering update.
+- Debug builds check thread affinity on mutation (`Document.VerifyAccess()`); release builds do not.
+- The one exception is the process-wide name table (section 2.2), which is thread-safe by design.
+
+### 2.8 Shared primitives (`ManagedWebEngine.Primitives`, in the Dom assembly)
+
+```csharp
+namespace ManagedWebEngine.Primitives;
+
+public readonly record struct Point(float X, float Y);
+public readonly record struct Size(float Width, float Height);
+public readonly record struct Rect(float X, float Y, float Width, float Height);       // CSS px (see Q5)
+public readonly record struct Edges(float Top, float Right, float Bottom, float Left);   // margins, borders, padding
+public readonly record struct CornerRadii(Size TopLeft, Size TopRight, Size BottomRight, Size BottomLeft);
+public readonly record struct PixelSize(int Width, int Height);                          // device pixels
+public readonly record struct Color(byte R, byte G, byte B, byte A);                    // sRGB, straight alpha
+
+public sealed class Url : IEquatable<Url>                                               // see Q6
+{
+    public static bool TryParse(string input, Url? baseUrl, out Url? url);
+    public string Href { get; }        // serialized absolute URL
+    public string Scheme { get; }      // "https", "http", "file", "data", "about"
+    public string Host { get; }
+    public int? Port { get; }
+    public string Path { get; }
+    public string Query { get; }
+    public string Fragment { get; }
+    public override string ToString();  // Href
+}
+```
+
+---
+
+## 3. Fine seams
+
+### 3.1 How style and layout read the DOM: direct references (see Q2)
+
+Style and layout get the `Document` and walk it through the concrete classes: `node.FirstChild`, `node.NextSibling`, `element.LocalName`, `element.Id`, `element.ClassList`, `element.GetAttribute(...)`, `ElementStyle.Of(element)`. No interface over the DOM (`IElement`-style), no integer handles, no copying into a second tree for styling.
+
+Reasoning:
+
+- **Cost per call.** Selector matching does several DOM reads per element per candidate rule; on a large page that is millions of reads per style pass. A sealed class with field-backed, non-virtual properties is inlined by RyuJIT to one memory load. An interface call is an indirect call that the JIT can only devirtualize with guarded devirtualization, and a handle (`int` index into arrays) adds a bounds check and a table lookup per read and loses type safety.
+- **No benefit of handles in .NET.** In C++ engines handles protect against dangling pointers; the GC already rules those out. Handles would matter for a DOM shared across processes, which the plan does not foresee (the process boundary is between engine and host, and later between renderer processes, each with its own DOM).
+- **Swappability is not lost.** The DOM is the core, not a swappable module (principle 3). The swappable parts are the producers of the DOM (parser) and its consumers' algorithms (style engine, layout), and they all speak the same concrete DOM.
+- **Allocation-free traversal.** Child enumeration uses struct enumerators; `ClassList` and `AttributeList` index into arrays; names are interned so comparisons are reference compares in the hot path.
+
+What style and layout must not do: mutate the DOM, keep references to nodes beyond the next rendering update without the DOM's knowledge (the box tree is rebuilt in M1), or rely on `IDomMutationListener` (that is Core's).
+
+### 3.2 DOM to style to layout
+
+- The style engine writes `Element.StyleData` and clears the style flags.
+- Layout reads `ElementStyle.Of(element)` directly from the slot (no interface call per element) and builds its own box tree. Text content is read from `Text.Data`.
+- Paint never reads the DOM: it reads fragments, and fragments carry their computed style and a back-reference to the node only for hit testing.
+
+### 3.3 How the JS-to-DOM bindings will dock on later (not designed in full)
+
+The plan puts the bindings in `ManagedWebEngine.Bindings`, Jint first (`Script.Jint`), the own IL engine later (`Script.IL`). The DOM above does not block either:
+
+- **Identity.** A JS wrapper must be the same object every time a node is handed to script. The bindings ticket adds `public object? ScriptWrapper { get; set; }` to `Node` (one field, no signature change elsewhere). With Jint the wrapper is an `ObjectInstance` subclass per WebIDL interface; with the IL engine it is a generated class. The DOM stores it as `object` and never looks into it, so no Jint type enters the DOM.
+- **Semantics.** All DOM operations already are plain C# methods with the standard's names and algorithms, throwing `DomException` with the standard's error names. Bindings map 1:1: generated from WebIDL, each binding is a thin method that converts arguments and calls the DOM method. For the IL engine, these calls are direct calls the JIT can inline; this is why the DOM uses concrete classes (section 3.1).
+- **Interfaces as classes.** `HTMLElement` subclasses come in through the element factory (section 2.2). `EventTarget` becomes the base class of `Node` when events arrive; since no other assembly derives from `Node`, introducing it is source-compatible.
+- **Lifetime.** Wrapper and node reference each other; the .NET GC collects cycles, so no reference counting or weak tables are needed.
+- **Threading.** Script runs on the page's engine thread (section 4.8), the same thread that owns the DOM (section 2.7), so bindings need no locks.
+- **Mutation observers** build on `IDomMutationListener` (section 2.6).
+
+---
+
+## 4. Module contracts of the first milestone
+
+Each subsection names: project, types and interfaces, sync/async, error handling, first implementation and how its building block fills the contract.
+
+### 4.1 Net (`ManagedWebEngine.Net.Abstractions`)
+
+Project location: `src/Net/ManagedWebEngine.Net.Abstractions`. References: `Dom` (for `Url`).
+
+```csharp
+namespace ManagedWebEngine.Net;
+
+public interface IHttpTransport
+{
+    // Sends one request. Does not follow redirects, does not store cookies, does decode Content-Encoding.
+    Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken);
+}
+
+public sealed record HttpRequest(Url Url, string Method, HeaderList Headers)
+{
+    public ReadOnlyMemory<byte> Body { get; init; }          // empty for GET
+    public TimeSpan? Timeout { get; init; }
+    public RequestDestination Destination { get; init; }     // document, style, image, font (for Accept defaults, priorities later)
+}
+
+public enum RequestDestination : byte { Document, Style, Image, Font, Other }
+
+public sealed class HttpResponse : IAsyncDisposable
+{
+    public required Url Url { get; init; }                   // the URL that was requested
+    public required int Status { get; init; }
+    public required string StatusText { get; init; }
+    public required HeaderList Headers { get; init; }
+    public required HttpProtocol Protocol { get; init; }
+    public required Stream Body { get; init; }               // decoded body, read once; disposing the response releases the connection
+}
+
+public enum HttpProtocol : byte { Http10, Http11, Http2, Http3 }
+
+public sealed class HeaderList                                // ordered, case-insensitive names, duplicates kept
+{
+    public void Add(string name, string value);
+    public string? Get(string name);                          // combined with ", " as in Fetch
+    public IReadOnlyList<KeyValuePair<string, string>> All { get; }
+}
+
+public sealed class NetException : Exception
+{
+    public NetErrorKind Kind { get; }
+    public NetException(NetErrorKind kind, string message, Exception? inner = null);
+}
+
+public enum NetErrorKind : byte { NameResolution, ConnectionRefused, ConnectionReset, Timeout, Tls, Protocol, UnsupportedScheme, Other }
+```
+
+- **Async:** yes. The body is a `Stream` so large responses can be read incrementally; the in-process contract allows `Stream` (it is not a host message).
+- **Errors:** any HTTP status is a normal response (404 included). Transport failures throw `NetException`; cancellation throws `OperationCanceledException`.
+- **Redirects are not followed by the transport** (refinement): the Fetch standard handles redirects above the transport (later for CORS, mixed content and the redirect count), so Core's resource loader follows them (section 4.8).
+- **Schemes:** only `http` and `https`. `file:`, `data:` and `about:blank` are handled by Core's loader, not by a transport.
+- **Proxy:** the plan wants a route per tab or per request. M1 needs none; a `ProxyRoute? Proxy` property on `HttpRequest` comes with the proxy ticket (additive).
+- **TLS contract:** not created in M1. The plan's second network contract ("secure connection") only matters once the own HTTP stack exists, because HttpClient does not accept an injected TLS implementation (plan, "Networking"). A placeholder interface would have no implementation and no caller, so it is left out until `Net.Native` starts.
+
+**First implementation: `ManagedWebEngine.Net.HttpClient`** (`src/Net`). One `System.Net.Http.HttpClient` over a `SocketsHttpHandler` with `AllowAutoRedirect = false`, `UseCookies = false`, `AutomaticDecompression = DecompressionMethods.All`. `SendAsync` maps `HttpRequest` to an `HttpRequestMessage` (method, URL from `Url.Href`, headers, `ByteArrayContent` for the body), sends with `HttpCompletionOption.ResponseHeadersRead`, maps `HttpResponseMessage.StatusCode`, `ReasonPhrase`, response and content headers and `Version` (1.0/1.1/2.0/3.0) to `HttpResponse`, and passes the content stream through. `HttpRequestException.HttpRequestError` (NameResolutionError, ConnectionError, SecureConnectionError, ...) maps to `NetErrorKind`; a timeout `TaskCanceledException` without a cancelled token maps to `NetErrorKind.Timeout`. No `System.Net.Http` type leaves the project.
+
+### 4.2 Html (`ManagedWebEngine.Html.Abstractions`)
+
+Project location: `src/Html/ManagedWebEngine.Html.Abstractions`. References: `Dom`.
+
+```csharp
+namespace ManagedWebEngine.Html;
+
+public interface IHtmlParser
+{
+    // Bytes plus encoding hint in, finished Document out. Synchronous, CPU-bound.
+    HtmlParseResult ParseDocument(ReadOnlySpan<byte> bytes, in HtmlParseOptions options);
+
+    // The HTML fragment parsing algorithm (innerHTML later; html5lib "document-fragment" tests now).
+    IReadOnlyList<Node> ParseFragment(string markup, Element context, in HtmlParseOptions options);
+}
+
+public readonly record struct HtmlParseOptions(Url DocumentUrl)
+{
+    public string? TransportEncoding { get; init; }      // charset label from Content-Type, e.g. "iso-8859-1"
+    public bool ScriptingEnabled { get; init; }          // affects <noscript>; false in M1 (no JS)
+    public bool CollectErrors { get; init; }             // fill HtmlParseResult.Errors
+}
+
+public sealed record HtmlParseResult(Document Document, string Encoding, EncodingConfidence Confidence)
+{
+    public IReadOnlyList<HtmlParseError> Errors { get; init; } = [];
+}
+
+public enum EncodingConfidence : byte { Tentative, Certain, Irrelevant }
+
+public readonly record struct HtmlParseError(int Line, int Column, string Code);   // WHATWG parse error codes, e.g. "eof-in-tag"
+```
+
+- **Sync:** yes. Core calls it off the engine thread and takes ownership of the returned document (section 2.7). Streaming (incremental) parsing is not in M1 (see Q13).
+- **Encoding:** the parser owns the WHATWG encoding sniffing: BOM, then `TransportEncoding`, then the `<meta charset>` prescan, then the default `windows-1252`. Encoding names are WHATWG labels as strings.
+- **Errors:** never throws on markup. Parse errors are data in `Errors` when asked for.
+- **The result** has `Document.Mode` (quirks) set and `<template>` contents in `TemplateElement.Content`.
+
+**First implementation: `ManagedWebEngine.Html.AngleSharp`** (`src/Html`). AngleSharp's `HtmlParser` builds its own tree; the adapter converts it into our DOM and drops it:
+
+- Decoding: `new TextSource(stream, encoding)` takes a `Stream` over the bytes and the encoding from the transport label (resolved via `CodePagesEncodingProvider` for legacy encodings); AngleSharp handles BOM and `<meta charset>` switching inside `TextSource`. The encoding actually used is read back after parsing (`IDocument.CharacterSet`).
+- Parsing: `new HtmlParser(new HtmlParserOptions { IsScripting = options.ScriptingEnabled })`, `ParseDocument(TextSource)`; fragments via `ParseFragment(string, IElement context)` with a context element created in a throw-away AngleSharp document. Parse errors arrive through the parser's `Error` event and are mapped to `HtmlParseError`.
+- Conversion: one depth-first walk over `IDocument` creating our nodes with `Document.CreateElementNS`, `SetAttributeNS`, `CreateTextNode`, `CreateComment`, `CreateDocumentType`, and copying `IHtmlTemplateElement.Content` into `TemplateElement.Content`. `IDocument.CompatMode`/quirks maps to `Document.Mode`.
+- Cost: the tree is allocated twice. That is accepted for M1; `Html.Native` later builds our DOM directly.
+
+### 4.3 Css (`ManagedWebEngine.Css.Abstractions`)
+
+Project location: `src/Css/ManagedWebEngine.Css.Abstractions`. References: `Dom`.
+
+The module has two contracts (see Q4):
+
+- **`ICssParser`**, a coarse seam: CSS text in, our own stylesheet model out. First implementation: `Css.AngleSharp`.
+- **`IStyleEngine`**, the cascade: our stylesheet model plus our DOM in, computed styles on the elements out. It runs only on our own types (selector matching on our DOM is impossible with AngleSharp, whose `ISelector.Match` takes an AngleSharp `IElement`), so its first implementation is our own code from day one, `ManagedWebEngine.Css.Cascade`.
+
+> **Deviation:** the plan lists `Css.Abstractions`, `Css.AngleSharp` and `Css.Native`. This document adds `ManagedWebEngine.Css.Cascade` as the first (and own) implementation of `IStyleEngine`, so the cascade is not written twice. Decided in Q4.
+
+#### 4.3.1 Stylesheet model and parser
+
+```csharp
+namespace ManagedWebEngine.Css;
+
+public interface ICssParser
+{
+    StyleSheet ParseStyleSheet(string text, in CssParseOptions options);
+    DeclarationBlock ParseDeclarations(string text, in CssParseOptions options);   // style="" attribute
+    SelectorList? ParseSelector(string text);                                      // null if invalid (querySelector later)
+}
+
+public readonly record struct CssParseOptions(Url BaseUrl, CssOrigin Origin)
+{
+    public DocumentMode Mode { get; init; }            // quirks: unitless lengths, case-insensitive class/id
+}
+
+public enum CssOrigin : byte { UserAgent, User, Author }
+
+public sealed record StyleSheet(IReadOnlyList<CssRule> Rules, Url BaseUrl, CssOrigin Origin);
+
+public abstract record CssRule;
+public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule;
+public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rules) : CssRule;
+public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule;       // Core fetches and parses the target
+// @font-face, @keyframes, @supports, @layer: not in M1 (see Q7); the parser drops them.
+
+public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations);
+public readonly record struct Declaration(PropertyId Property, CssValue Value, bool Important);
+
+public enum PropertyId : ushort { /* every longhand listed in 4.3.3; shorthands are expanded by the parser */ }
+```
+
+Specified values, own types:
+
+```csharp
+public abstract record CssValue;
+public sealed record CssKeyword(Keyword Value) : CssValue;              // enum of all keywords used by supported properties
+public sealed record CssWideKeyword(WideKeyword Value) : CssValue;      // initial, inherit, unset
+public sealed record CssLength(float Value, LengthUnit Unit) : CssValue;
+public sealed record CssPercentage(float Value) : CssValue;
+public sealed record CssNumber(float Value) : CssValue;
+public sealed record CssInteger(int Value) : CssValue;
+public sealed record CssColorValue(Color Value) : CssValue;              // named, hex, rgb(), hsl() resolved; currentcolor is a CssKeyword
+public sealed record CssString(string Value) : CssValue;
+public sealed record CssUrl(Url Value) : CssValue;
+public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separator) : CssValue;   // font-family, background layers
+public sealed record CssCustomIdent(string Value) : CssValue;             // family names
+
+public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q }
+```
+
+Selectors and media queries, own types:
+
+```csharp
+public sealed record SelectorList(IReadOnlyList<ComplexSelector> Selectors);
+public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, IReadOnlyList<Combinator> Combinators)
+{
+    public Specificity Specificity { get; }
+    public PseudoElement PseudoElement { get; }                // None, Before, After (see Q7)
+}
+public sealed record CompoundSelector(IReadOnlyList<SimpleSelector> Simple);
+public enum Combinator : byte { Descendant, Child, NextSibling, SubsequentSibling }
+
+public abstract record SimpleSelector;
+public sealed record TypeSelector(string? NamespaceUri, string LocalName) : SimpleSelector;   // "*" = universal
+public sealed record IdSelector(string Id) : SimpleSelector;
+public sealed record ClassSelector(string ClassName) : SimpleSelector;
+public sealed record AttributeSelector(string LocalName, AttributeMatch Match, string? Value, bool CaseInsensitive) : SimpleSelector;
+public sealed record PseudoClassSelector(PseudoClass Kind, NthPattern? Nth, SelectorList? Argument) : SimpleSelector;   // :not(), :is(), :where(), :nth-child(an+b of S)
+
+public enum AttributeMatch : byte { Exists, Equals, Includes, DashMatch, Prefix, Suffix, Substring }
+public enum PseudoClass : byte { Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
+    NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus, Unknown }
+public readonly record struct NthPattern(int A, int B);
+public readonly record struct Specificity(int Ids, int Classes, int Types) : IComparable<Specificity>;
+public enum PseudoElement : byte { None, Before, After, Unknown }
+
+public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);       // empty = all
+public sealed record MediaQuery(bool Not, string MediaType, IReadOnlyList<MediaFeature> Features);
+public sealed record MediaFeature(string Name, MediaComparison Comparison, CssValue? Value);   // width, min-width, max-width, height, orientation, prefers-color-scheme
+```
+
+Dynamic pseudo-classes (`:hover`, `:active`, `:focus`, `:visited`) parse but never match in M1 (no interaction state); `:link` and `:any-link` match `<a href>`. A rule with an `Unknown` pseudo-class or pseudo-element is dropped, as the selector grammar says.
+
+- **Sync:** yes. **Errors:** never throws; invalid declarations and rules are dropped (CSS error recovery).
+
+**First implementation: `ManagedWebEngine.Css.AngleSharp`** (`src/Css`). `new CssParser(new CssParserOptions { ... })`, `ParseStyleSheet(string)` returns `ICssStyleSheet` whose `Rules` hold `ICssStyleRule` (`Selector`, `Style`), media rules and import rules. The adapter maps:
+
+- Selectors through `ISelector.Accept(ISelectorVisitor)`: the visitor's callbacks (`Type`, `Id`, `Class`, `Attribute(name, op, value)`, `PseudoClass`, `PseudoElement`, `Child(name, step, offset, selector)`, `Combinator(selectors, symbols)`, `Many`, `List`) build our `SelectorList`. Specificity is recomputed by our types, not taken from AngleSharp's `Priority`.
+- Declarations through `ICssStyleDeclaration` (enumerable of `ICssProperty`): AngleSharp expands shorthands to longhands; each `ICssProperty.Name` maps to `PropertyId`, `IsImportant` to `Important`, and `RawValue` to our `CssValue` by its public value classes (`CssLengthValue` with `Value` and `Type`, `CssPercentageValue`, `CssNumberValue`, `CssIntegerValue`, `CssColorValue`, `CssIdentifierValue`, `CssStringValue`, `CssUrlValue`, `CssListValue<T>`, `CssTupleValue`). Values the adapter cannot map (for example `calc()` as `CssCalcValue`, `var()` as `CssVarValue` in M1) drop the declaration, see Q7.
+- Media queries from the media rule's media list (media type and features) to `MediaQueryList`.
+- The work package verifies each property mapping with a contract test (CSS text in, expected own declaration out), so gaps in AngleSharp's value model show up as failing tests, not as silent differences.
+
+#### 4.3.2 Style engine (cascade)
+
+```csharp
+public interface IStyleEngine
+{
+    // Replaces the style sheets that apply to the document: UA, then user, then author sheets in document order.
+    void SetStyleSheets(Document document, IReadOnlyList<StyleSheet> sheets);
+
+    // Recomputes the styles of all elements with style dirty flags (all elements on first call),
+    // writes them to Element.StyleData and clears the flags. Synchronous, engine thread.
+    void UpdateStyles(Document document, in StyleEnvironment environment);
+}
+
+public readonly record struct StyleEnvironment(Size ViewportCssPx, float DevicePixelRatio)
+{
+    public float DefaultFontSizePx { get; init; } = 16;
+    public ColorScheme PreferredColorScheme { get; init; }     // for prefers-color-scheme media queries
+}
+
+public enum ColorScheme : byte { Light, Dark }
+
+public sealed class ElementStyle                                // the content of Element.StyleData
+{
+    public ComputedStyle Style { get; }
+    public ComputedStyle? Before { get; }                       // ::before, null if content is none (see Q7)
+    public ComputedStyle? After { get; }
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null);
+    public static ElementStyle? Of(Element element);            // typed read of the slot, no interface call
+}
+```
+
+Writing the slot is a plain assignment, `element.StyleData = new ElementStyle(...)`. In the engine only the style engine does it; tests of layout (section 7) do it by hand to set up styled DOMs without a cascade.
+
+What the style engine does, in this order: collects rules from the sheets (evaluating `@media` against `StyleEnvironment`), matches selectors right-to-left against our DOM (using `Id`, `ClassList`, interned names and a rule hash by id/class/tag), adds the `style` attribute's declarations (parsed with `ICssParser.ParseDeclarations`, which the engine receives in its constructor) and the HTML presentational hints (`width`/`height` on `img`, `td`, `table`; `bgcolor`; `align`; `border`, `cellpadding`, `cellspacing` on tables; `<font color size face>`; `hidden`) as author-level declarations with specificity zero, cascades by origin, importance, specificity and order, resolves inheritance and computes values (em/rem/vw to px, keywords to enums, `currentcolor`). Identical computed styles may be shared between elements (one immutable instance).
+
+The UA style sheet (the HTML standard's "Rendering" section) is CSS text owned by Core and passed in as a `StyleSheet` with origin `UserAgent` (section 4.8).
+
+#### 4.3.3 Computed style
+
+One sealed, immutable record with typed, init-only properties; no string lookups on the hot path. It covers what block, inline, flex and table layout and paint need in M1. Lengths are CSS px (`float`); percentages stay percentages until layout resolves them.
+
+```csharp
+public readonly record struct LengthPercentage(float Value, bool IsPercentage);
+public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);     // Auto, Length, Percentage
+public readonly record struct MaxSize(float Value, LengthKind Kind);                  // None, Length, Percentage
+public enum LengthKind : byte { Auto, Length, Percentage, None }
+
+public sealed record ComputedStyle
+{
+    // Construction: start from Initial (every property at its CSS initial value) and use `with`.
+    // The cascade builds styles this way; tests build them the same way by hand.
+    public static ComputedStyle Initial { get; }
+
+    // Style of an anonymous box (anonymous block, anonymous table parts, anonymous flex item, list marker):
+    // inherited properties from the parent, all others initial, with the given display. CSS 2.2 §9.2.1.1.
+    public static ComputedStyle CreateAnonymous(ComputedStyle parent, Display display);
+
+    // Style of a child that is not an element (text): the parent's inherited properties.
+    public static ComputedStyle InheritFrom(ComputedStyle parent);
+
+    // Box generation and positioning
+    public Display Display { get; init; }                // outer/inner pair, see below
+    public Position Position { get; init; }              // Static, Relative, Absolute, Fixed, Sticky (see Q7)
+    public Float Float { get; init; }                    // None, Left, Right (see Q7)
+    public Clear Clear { get; init; }
+    public LengthPercentageAuto Top { get; init; } /* Right, Bottom, Left */
+    public int? ZIndex { get; init; }                    // null = auto
+    public Visibility Visibility { get; init; }
+    public float Opacity { get; init; }
+    public Overflow OverflowX { get; init; } /* OverflowY */
+
+    // Box model
+    public BoxSizing BoxSizing { get; init; }
+    public LengthPercentageAuto Width { get; init; } /* Height */
+    public LengthPercentageAuto MinWidth { get; init; } /* MinHeight; Auto = 0 except for flex items */
+    public MaxSize MaxWidth { get; init; } /* MaxHeight */
+    public LengthPercentageAuto MarginTop { get; init; } /* MarginRight, MarginBottom, MarginLeft */
+    public LengthPercentage PaddingTop { get; init; } /* PaddingRight, PaddingBottom, PaddingLeft */
+    public float BorderTopWidth { get; init; } /* ...Right, Bottom, Left; 0 if style none/hidden */
+    public BorderStyle BorderTopStyle { get; init; } /* ... */
+    public Color BorderTopColor { get; init; } /* ... */
+    public LengthPercentage BorderTopLeftRadius { get; init; } /* the four corners, horizontal and vertical radius */
+
+    // Fonts and text
+    public IReadOnlyList<string> FontFamily { get; init; }   // generic families as "serif", "sans-serif", "monospace", ...
+    public float FontSize { get; init; }
+    public int FontWeight { get; init; }                     // 1..1000
+    public FontStyle FontStyle { get; init; }                // Normal, Italic, Oblique
+    public LineHeight LineHeight { get; init; }              // Normal, Number, Length
+    public Color Color { get; init; }
+    public TextAlign TextAlign { get; init; }                // Start, End, Left, Right, Center, Justify
+    public TextDecorationLine TextDecorationLine { get; init; }  // flags: Underline, Overline, LineThrough
+    public Color TextDecorationColor { get; init; }
+    public TextDecorationStyle TextDecorationStyle { get; init; }
+    public TextTransform TextTransform { get; init; }
+    public LengthPercentage TextIndent { get; init; }
+    public WhiteSpaceCollapse WhiteSpaceCollapse { get; init; }   // Collapse, Preserve, PreserveBreaks, BreakSpaces
+    public TextWrapMode TextWrapMode { get; init; }               // Wrap, NoWrap (white-space longhands)
+    public WordBreak WordBreak { get; init; }
+    public OverflowWrap OverflowWrap { get; init; }
+    public float LetterSpacing { get; init; } /* WordSpacing */
+    public VerticalAlign VerticalAlign { get; init; }             // keyword or length/percentage; also used by table cells
+    public Direction Direction { get; init; }                     // Ltr, Rtl (see Q16)
+
+    // Backgrounds (M1: one layer)
+    public Color BackgroundColor { get; init; }
+    public Url? BackgroundImage { get; init; }                    // url() only; gradients later
+    public BackgroundRepeat BackgroundRepeat { get; init; }
+    public LengthPercentage BackgroundPositionX { get; init; } /* BackgroundPositionY */
+    public BackgroundSize BackgroundSize { get; init; }
+
+    // Lists
+    public ListStyleType ListStyleType { get; init; }             // None, Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman
+    public ListStylePosition ListStylePosition { get; init; }
+
+    // Flexbox
+    public FlexDirection FlexDirection { get; init; }
+    public FlexWrap FlexWrap { get; init; }
+    public JustifyContent JustifyContent { get; init; }
+    public AlignItems AlignItems { get; init; }
+    public AlignSelf AlignSelf { get; init; }
+    public AlignContent AlignContent { get; init; }
+    public float FlexGrow { get; init; } /* FlexShrink */
+    public LengthPercentageAuto FlexBasis { get; init; }          // Auto = use width/height; content keyword later
+    public int Order { get; init; }
+    public LengthPercentage RowGap { get; init; } /* ColumnGap */
+
+    // Tables
+    public BorderCollapse BorderCollapse { get; init; }
+    public float BorderSpacingHorizontal { get; init; } /* BorderSpacingVertical */
+    public TableLayout TableLayout { get; init; }
+    public CaptionSide CaptionSide { get; init; }
+    public EmptyCells EmptyCells { get; init; }
+    public int ColumnSpan { get; init; } /* RowSpan: from the colspan/rowspan attributes, carried here so layout does not read attributes */
+
+    // Generated content (only on Before/After styles)
+    public string? Content { get; init; }                         // M1: string content only (see Q7)
+
+    // Replaced elements
+    public ObjectFit ObjectFit { get; init; }
+}
+
+public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem)
+{
+    public static readonly Display None;      // Outside = None
+    public static readonly Display Contents;
+}
+public enum DisplayOutside : byte { None, Contents, Block, Inline, TableRowGroup, TableHeaderGroup, TableFooterGroup,
+    TableRow, TableCell, TableColumnGroup, TableColumn, TableCaption }
+public enum DisplayInside : byte { Flow, FlowRoot, Flex, Table }
+```
+
+The property enums (`Position`, `Float`, `BorderStyle`, ...) hold the keywords of the respective specifications. Which properties are inherited is part of the type (used by `CreateAnonymous` and `InheritFrom`), so the cascade and the layout's box generation agree on it. The record's generated equality compares `FontFamily` by reference, so `ComputedStyle` overrides `Equals`/`GetHashCode` to compare it by content; then identical styles can be shared. **Blockification** (children of a flex container, `float`, absolute positioning, CSS Display §2.7) happens at computed-value time, so it is the style engine's job: layout sees the blockified `Display`. Properties outside this list are not computed in M1; adding one later is additive.
+
+### 4.4 Text (`ManagedWebEngine.Text.Abstractions`)
+
+Project location: `src/Rendering/ManagedWebEngine.Text.Abstractions`. References: `Dom` (primitives).
+
+```csharp
+namespace ManagedWebEngine.Text;
+
+public interface IFontSystem
+{
+    // Best face for the family list; walks the list, then the generic family, then the system default. Never null.
+    FontFace Match(in FontQuery query);
+
+    // A face that has a glyph for the code point, for fallback. Null if no installed face has one.
+    FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language);
+
+    // Faces from bytes (web fonts later; test fonts now).
+    FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0);
+
+    FontFace Get(FontFaceId id);
+}
+
+public readonly record struct FontQuery(IReadOnlyList<string> Families, int Weight, FontSlant Slant, int Stretch = 100);
+public enum FontSlant : byte { Upright, Italic, Oblique }
+public readonly record struct FontFaceId(int Value);
+
+public sealed class FontFace
+{
+    public FontFaceId Id { get; }
+    public string FamilyName { get; }
+    public int Weight { get; }
+    public FontSlant Slant { get; }
+    public ReadOnlyMemory<byte> Data { get; }              // the font file bytes; shared, never copied per use
+    public int CollectionIndex { get; }
+    public int UnitsPerEm { get; }
+    public FontMetrics GetMetrics(float sizePx);           // ascent, descent, line gap, x-height, cap height, underline position/thickness
+}
+
+public readonly record struct FontMetrics(float Ascent, float Descent, float LineGap, float XHeight, float CapHeight,
+    float UnderlineOffset, float UnderlineThickness);
+
+public interface ITextShaper
+{
+    // Itemizes the text by font fallback and script, shapes each run. Text is one paragraph-level segment of one style.
+    ShapedText Shape(ReadOnlySpan<char> text, in ShapeOptions options);
+}
+
+public readonly record struct ShapeOptions(FontQuery Font, float SizePx, TextDirection Direction)
+{
+    public string? Language { get; init; }                 // BCP 47, from lang=""
+    public float LetterSpacing { get; init; }
+    public float WordSpacing { get; init; }
+}
+
+public enum TextDirection : byte { Ltr, Rtl }
+
+public sealed record ShapedText(IReadOnlyList<GlyphRun> Runs, float Width);
+
+public sealed record GlyphRun(
+    FontFaceId Font, float SizePx, int TextStart, int TextLength,
+    ushort[] GlyphIds, float[] Advances, Point[] Offsets, int[] Clusters,   // Clusters: text index of each glyph
+    float Width);
+
+public interface ILineBreaker
+{
+    // UAX #14 line break opportunities: result[i] says whether a break is allowed before text[i].
+    void FindBreakOpportunities(ReadOnlySpan<char> text, string? language, Span<LineBreakKind> result);
+}
+
+public enum LineBreakKind : byte { None, Allowed, Mandatory }
+```
+
+- **Sync:** yes, all three. **Thread safety:** `IFontSystem` is thread-safe (fonts are shared across pages); `ITextShaper` and `ILineBreaker` instances are used by one engine thread each.
+- **Errors:** missing fonts are not errors: `Match` always returns a face; a code point without any face shapes as `.notdef` (glyph 0) of the primary face. A broken font file passed to `Load` throws `FontLoadException` (own type).
+- **Fonts across Text and Paint:** glyph runs carry a `FontFaceId`, not a font object of a library. The paint backend resolves the id through `IFontSystem.Get` and builds its own typeface from `FontFace.Data` and `CollectionIndex`, so glyph ids from shaping match glyph ids at paint time because both sides read the same font file.
+- **Whitespace collapsing, `text-transform` and bidi reordering are not the text module's job:** collapsing and transform are done by inline layout before shaping; bidi reordering is not in M1 (see Q16), only the run direction is passed.
+
+**First implementation: `ManagedWebEngine.Text.HarfBuzz`** (`src/Rendering`).
+
+- Shaping with HarfBuzzSharp: `Blob` over the pinned `FontFace.Data` (`new Blob(IntPtr, int, MemoryMode.ReadOnly)`), `new Face(blob, index)`, `new Font(face)` with `SetScale` to the size in 26.6 or units-per-em scale; per run a `Buffer` with `AddUtf16(ReadOnlySpan<char>, start, length)`, `Direction`, `Script`, `Language` (or `GuessSegmentProperties()`), `ClusterLevel = MonotoneCharacters`, then `Font.Shape(buffer, features)`. `GlyphInfos` give glyph id (`Codepoint`) and `Cluster`, `GlyphPositions` give `XAdvance`, `XOffset`, `YOffset`. Metrics from `Font.TryGetHorizontalFontExtents` and the OS/2 table.
+- Itemization: split the text where the primary face has no glyph (via `Font.TryGetGlyph`), find a fallback face with `IFontSystem.MatchForCodePoint`, and by Unicode script.
+- Font discovery: HarfBuzz has no font enumeration. The implementation uses SkiaSharp's `SKFontManager.Default` (`MatchFamily`, `MatchCharacter`) to find installed fonts and `SKTypeface.OpenStream` to read their bytes into `FontFace.Data`. This is an implementation detail of `Text.HarfBuzz` (allowed: the rule is about contract signatures), so `Text.HarfBuzz` references SkiaSharp too. A later own font discovery (fontconfig files on Linux, the Fonts folder or DirectWrite on Windows) replaces it without touching the contract.
+- Line breaking: neither HarfBuzzSharp nor SkiaSharp exposes UAX #14. `ILineBreaker`'s first implementation is therefore our own UAX #14 implementation (pair table plus the line break property data from the Unicode Character Database), placed in `Text.HarfBuzz` for M1 and tested against the Unicode `LineBreakTest.txt` (see Q17).
+
+### 4.5 Layout (`ManagedWebEngine.Layout.Abstractions`)
+
+Project location: `src/Rendering/ManagedWebEngine.Layout.Abstractions`. References: `Dom`, `Css.Abstractions`, `Text.Abstractions`, `Images.Abstractions` (`ImageId`), `Paint.Abstractions` (for the paint phase, 4.5.4).
+
+Layout has no third-party building block (plan: "What remains to be built ourselves is mainly layout"). Its only implementation is `ManagedWebEngine.Layout` (own). The contract is still split into types so that the formatting contexts can be built as separate work packages against the Abstractions (section 7).
+
+#### 4.5.1 Entry point
+
+```csharp
+namespace ManagedWebEngine.Layout;
+
+public interface ILayoutEngine
+{
+    // Builds the box tree from the styled DOM and lays it out into fragments. Synchronous, engine thread.
+    // Requires IStyleEngine.UpdateStyles to have run.
+    FragmentTree Layout(Document document, in LayoutEnvironment environment);
+}
+
+public readonly record struct LayoutEnvironment(Size ViewportCssPx, float DevicePixelRatio);
+
+public interface IImageLookup                          // implemented by Core's image cache: what layout needs to know about images
+{
+    // Image of a replaced element (<img>): natural size in CSS px and the handle, if decoded. False while loading or broken.
+    bool TryGetImage(Element element, out Size naturalSize, out ImageId image);
+
+    // Image of a CSS url() (background-image), resolved against nothing: the Url in ComputedStyle is already absolute.
+    bool TryGetImage(Url url, out Size naturalSize, out ImageId image);
+}
+```
+
+Images reach the display list only through layout. The box tree builder (WP 8) is the only caller of `IImageLookup`: it resolves `<img>` into `ReplacedBox.Image`/`NaturalSize` and `background-image` into `Box.Background`. The formatting contexts and the dispatcher copy these into the fragments (`ImageFragment` for `<img>`, `BoxFragment.Background` for `background-image`, section 4.5.3) and never call the lookup. The paint phase gets no lookup of its own; it works only on fragments. An image that is still loading or broken resolves to nothing: a replaced box keeps its `width`/`height`-given size, a background shows only its colour; when the image arrives, Core marks layout dirty (section 4.8) and the next pass picks it up.
+
+`ILayoutEngine`'s implementation receives its services in its constructor:
+
+```csharp
+public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IImageLookup Images,
+    FormattingContextSet FormattingContexts);                     // section 4.5.2
+```
+
+#### 4.5.2 Box tree and formatting contexts
+
+```csharp
+public abstract class Box
+{
+    protected Box(Node? node, ComputedStyle style, BackgroundImage? background = null);
+    public Node? Node { get; }                      // null for anonymous boxes
+    public ComputedStyle Style { get; }
+    public BackgroundImage? Background { get; }     // Style.BackgroundImage resolved by the box tree builder through IImageLookup;
+                                                    // null if none, loading or broken. Contexts copy it into the BoxFragment.
+    public Box? Parent { get; }
+    public IReadOnlyList<Box> Children { get; }
+    public void AppendChild(Box child);             // used by the box tree builder and by tests; formatting contexts never call it
+
+    // Which formatting context lays out this box's contents; the dispatcher picks the context from it.
+    public abstract FormattingContextKind ContentFormattingContext { get; }
+}
+
+public enum FormattingContextKind : byte
+{
+    Block, Inline, Flex, Table,   // laid out by the matching context of FormattingContextSet
+    Atom,                         // ReplacedBox, ListMarkerBox: laid out by the dispatcher itself (see "Atoms" below)
+    Internal,                     // TextBox, LineBreakBox, InlineBox, table-internal boxes: laid out inside their parent's
+                                  // context, never passed to LayoutChild (doing so throws InvalidOperationException)
+}
+
+// Every concrete box type has a public constructor (node, style, plus its own values), so tests build box trees by hand.
+public sealed class BlockContainerBox : Box        // ContentFormattingContext = Inline if ChildrenAreInline, else Block
+{
+    public BlockContainerBox(Node? node, ComputedStyle style, bool childrenAreInline, bool establishesBfc);
+    public bool ChildrenAreInline { get; }
+    public bool EstablishesBfc { get; }
+}
+public sealed class InlineBox : Box { }               // Internal: <span>, <a>, ...; laid out by the inline context of its block container
+public sealed class TextBox : Box { public string Text { get; } }   // Internal; whitespace not yet collapsed
+public sealed class LineBreakBox : Box { }            // Internal: <br>
+public sealed class ReplacedBox : Box { public ImageId? Image { get; } public Size? NaturalSize { get; } }   // Atom: <img>, resolved through IImageLookup by the builder
+public sealed class FlexContainerBox : Box { }        // Flex
+public sealed class TableWrapperBox : Box { }         // Table: the whole table, i.e. the table box plus its captions
+public sealed class TableBox : Box { }                // Internal: the grid, laid out by the table context as part of the wrapper
+public sealed class TableRowGroupBox : Box { } /* TableRowBox, TableColumnBox, TableColumnGroupBox: Internal */
+public sealed class TableCellBox : Box { }            // Block or Inline by its children, like a block container; the table context lays out its contents through LayoutChild
+public sealed class TableCaptionBox : Box { }         // Block or Inline by its children; the table context lays it out through LayoutChild
+public sealed class ListMarkerBox : Box { public string Text { get; } }   // Atom: outside marker ("•", "1."); inside markers are generated as TextBox
+
+// The formatting contexts the dispatcher may use, one per kind. The host's composition root (WP 17) fills it
+// through EngineServices with the real contexts; a test fills the kinds it does not test with stubs from tests/ManagedWebEngine.TestDoubles.
+public sealed record FormattingContextSet(IFormattingContext Block, IFormattingContext Inline, IFormattingContext Flex, IFormattingContext Table);
+
+public interface IFormattingContext
+{
+    // Lays out the box's contents under the given constraints. Pure function of box, constraints and the
+    // results of child layouts; it does not keep state between calls.
+    LayoutResult Layout(Box box, in ConstraintSpace space, ILayoutContext context);
+
+    // Min-content and max-content inline size, for shrink-to-fit, flex basis and table column widths.
+    IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context);
+}
+
+public readonly record struct ConstraintSpace(
+    float AvailableInlineSize,                       // definite width the box may use; with IsFixedInlineSize: the box's border-box width
+    float? AvailableBlockSize,                       // null = indefinite height; with IsFixedBlockSize: the box's border-box height
+    float PercentageResolutionInlineSize,            // the containing block's width
+    float? PercentageResolutionBlockSize)            // the containing block's height, null if indefinite
+{
+    public bool IsFixedInlineSize { get; init; }     // the parent dictates the width (block in flow, flex item, table cell)
+    public bool IsFixedBlockSize { get; init; }      // the parent dictates the height (stretched flex item, table cell height)
+}
+
+// The CSS box model, resolved the same way by every context (CSS 2.2 §8, §10). Delivered and unit-tested by WP 0, so the
+// four parallel contexts do not each re-implement it and cannot diverge. Plain static code inside Layout.Abstractions.
+public readonly record struct BoxEdges(Edges Margin, Edges Border, Edges Padding, AutoMargins AutoMargins);
+[Flags] public enum AutoMargins : byte { None = 0, Top = 1, Right = 2, Bottom = 4, Left = 8 }   // auto margins resolve to 0 here; the context distributes them
+
+public static class BoxModel
+{
+    // Margins, borders and padding; percentages against the containing block's width (also for vertical edges, as CSS says).
+    public static BoxEdges ResolveEdges(ComputedStyle style, float percentageBaseInlineSize);
+
+    // Border-box width from width/min-width/max-width and box-sizing; null if width is auto (the context decides).
+    public static float? ResolveInlineSize(ComputedStyle style, in BoxEdges edges, float percentageBaseInlineSize);
+    public static float ClampInlineSize(ComputedStyle style, in BoxEdges edges, float borderBoxInlineSize, float percentageBaseInlineSize);
+
+    // Border-box height from height/min-height/max-height and box-sizing, given the content height the context measured.
+    public static float ResolveBlockSize(ComputedStyle style, in BoxEdges edges, float contentBlockSize, float? percentageBaseBlockSize);
+}
+
+public readonly record struct IntrinsicSizes(float MinContent, float MaxContent);
+
+public sealed record LayoutResult(BoxFragment Fragment)
+{
+    public float? FirstBaseline { get; init; }       // for inline-block, flex and table baseline alignment
+    public float? LastBaseline { get; init; }
+    public float CollapsedMarginBefore { get; init; } // block margin collapsing through the boundary
+    public float CollapsedMarginAfter { get; init; }
+}
+
+public interface ILayoutContext
+{
+    // Lays out a child box with the context from FormattingContextSet that matches child.ContentFormattingContext (dispatcher).
+    LayoutResult LayoutChild(Box child, in ConstraintSpace space);
+    IntrinsicSizes GetIntrinsicSizes(Box child);
+    IFontSystem Fonts { get; }
+    ITextShaper Shaper { get; }
+    ILineBreaker LineBreaker { get; }
+    LayoutEnvironment Environment { get; }
+}
+```
+
+**Who generates boxes.** The box tree builder (part of `ILayoutEngine`'s implementation, WP 8) is the only owner of box generation. It produces a complete, valid box tree before any formatting context runs:
+
+- one box per element by its computed `Display` (`display: none` makes none, `contents` makes none but keeps the children);
+- anonymous block boxes around inline content next to blocks, and the block-in-inline split (CSS 2.2 §9.2.1.1);
+- the anonymous table objects of CSS Tables §3.9 ("table fix-up": missing table, row group, row and cell boxes, the table wrapper box);
+- anonymous flex items around runs of text directly inside a flex container (the blockification of element children is already in the computed style, section 4.3.3);
+- `::before`/`::after` boxes from `ElementStyle.Before`/`After`, and list marker boxes for `display: list-item`;
+- anonymous boxes get their style from `ComputedStyle.CreateAnonymous`, text boxes from `ComputedStyle.InheritFrom`.
+
+Formatting contexts receive finished boxes and never change the tree.
+
+**Who sizes what.** Both sides use `BoxModel`, so they compute the same edges:
+
+- The parent's context resolves the child's margins (`BoxModel.ResolveEdges`, auto margins by its own rules: centring in block flow, free space in flex) and, where the parent decides it (blocks in flow, flex items, table cells), the child's border-box width, which it passes as `AvailableInlineSize` with `IsFixedInlineSize`. It positions the returned fragment.
+- The child's context (picked by the dispatcher) resolves the child's own borders and padding with the same `BoxModel.ResolveEdges`, lays out the contents inside them, determines the border-box height with `BoxModel.ResolveBlockSize` (unless `IsFixedBlockSize`) and returns the child's `BoxFragment` with `Border`, `Padding`, `Background` and `Size` filled. If the width is not fixed (shrink-to-fit, e.g. inline-block), it uses `BoxModel.ResolveInlineSize` and its own intrinsic sizes.
+
+**Atoms.** The dispatcher (WP 8) lays out boxes of kind `Atom` itself, so no formatting context has to know how and none depends on another's code:
+
+- `ReplacedBox`: replaced element sizing of CSS 2.2 §10.3.2, §10.4, §10.6.2 and §10.7 (natural size and aspect ratio combined with `width`, `height`, min/max, `box-sizing`; 300×150 default without natural size), then `object-fit`. Returns a `BoxFragment` for the border box with one `ImageFragment` child for the content box (no child if the image is loading or broken). `GetIntrinsicSizes` returns the resolved width as both min- and max-content.
+- `ListMarkerBox`: shapes the marker text with the box's style and returns a `BoxFragment` with one `TextFragment` child; the block context places it outside the list item's first line.
+- Every context that meets an atom (a block-level `<img>` in block flow, an `<img>` as flex item or in a table cell, an inline `<img>` or inline-block on a line) calls `LayoutChild` and only positions the result. Inline-blocks are kind `Block`/`Inline` (block containers), not atoms, and go through the matching context like any other child.
+
+The formatting contexts of M1 and who builds them (section 7): block flow (`BlockFormattingContext`: block-level children, margins and margin collapsing, `width`/`height`/min/max, `box-sizing`, `overflow` clipping, list marker placement), inline flow (`InlineFormattingContext`: whitespace collapsing, `text-transform`, shaping, line breaking, line boxes, `text-align`, `vertical-align`, `line-height`, placing atomic inlines (inline-blocks and inline replaced elements, laid out through `LayoutChild`) on lines), flex (`FlexFormattingContext`: the CSS Flexbox algorithm, single and multi line), table (`TableFormattingContext`, laying out a `TableWrapperBox`: the wrapper's width (shrink-to-fit of the table), captions sized to the table and placed by `caption-side` (their contents through `LayoutChild`), auto and fixed table layout of the grid on the fixed-up box tree, `colspan`/`rowspan`, `border-spacing`, `border-collapse`, cell contents through `LayoutChild` with fixed sizes). Each implements `IFormattingContext` and depends only on Layout.Abstractions; none of them knows another's class. Floats and positioned layout are not listed (see Q7).
+
+#### 4.5.3 Fragment output
+
+```csharp
+public sealed class FragmentTree
+{
+    public FragmentTree(BoxFragment root, Size documentSize);
+    public BoxFragment Root { get; }                 // the initial containing block
+    public Size DocumentSize { get; }                // scrollable size
+}
+
+public abstract class Fragment
+{
+    public Point Offset { get; }                     // relative to the parent fragment's border box
+    public Size Size { get; }
+    public Node? Node { get; }                       // for hit testing and later DevTools; never read by paint
+}
+
+public sealed class BoxFragment : Fragment
+{
+    public Box Box { get; }
+    public ComputedStyle Style { get; }
+    public Edges Border { get; }
+    public Edges Padding { get; }
+    public IReadOnlyList<Fragment> Children { get; }
+    public bool ClipsOverflow { get; }
+    public BackgroundImage? Background { get; }     // copied from Box.Background by the context that builds the fragment
+}
+
+public sealed record BackgroundImage(ImageId Image, Size NaturalSize);   // position, size and repeat come from Style; the paint phase computes the tiles
+
+public sealed class LineFragment : Fragment { public IReadOnlyList<Fragment> Children { get; } public float Baseline { get; } }
+public sealed class TextFragment : Fragment
+{
+    public ComputedStyle Style { get; }
+    public GlyphRun Glyphs { get; }                  // already shaped; slice of the run for this line
+    public float Baseline { get; }
+}
+public sealed class ImageFragment : Fragment { public ComputedStyle Style { get; } public ImageId Image { get; } public Rect ContentRect { get; } }
+```
+
+Every fragment type has a public constructor taking all its properties, so the paint phase's tests (WP 13) build fragment trees by hand. Fragments are immutable once produced. M1 throws the box and fragment trees away and rebuilds them on every layout.
+
+#### 4.5.4 Paint phase (fragments to display list)
+
+```csharp
+public interface IPaintPhase
+{
+    // Walks the fragment tree in CSS painting order (CSS 2.2 Appendix E) and produces the display list for the viewport.
+    // Needs nothing but the fragments: images are already resolved to ImageIds (ImageFragment, BoxFragment.Background).
+    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx);
+}
+```
+
+> **Refinement:** the plan has no project for the step between layout and the paint backend. Painting order is engine logic, not backend logic, so it lives with layout in `ManagedWebEngine.Layout`, and the backend only executes a flat display list.
+
+- **Sync:** yes. **Errors:** layout never throws for content; a box it cannot lay out (unknown display value) is laid out as block. A missing image lays out as a zero-size or `width`/`height`-sized replaced box.
+
+**First implementation: `ManagedWebEngine.Layout`** (own, `src/Rendering`).
+
+### 4.6 Paint (`ManagedWebEngine.Paint.Abstractions`)
+
+Project location: `src/Rendering/ManagedWebEngine.Paint.Abstractions`. References: `Dom` (primitives), `Text.Abstractions` (`FontFaceId`, `IFontSystem`), `Images.Abstractions` (`ImageId`, `Bitmap`).
+
+#### 4.6.1 Display list
+
+```csharp
+namespace ManagedWebEngine.Paint;
+
+public sealed record DisplayList(IReadOnlyList<DisplayItem> Items, Size ViewportCssPx);
+
+public abstract record DisplayItem;                  // coordinates: CSS px in viewport space (scroll already applied)
+public sealed record FillRect(Rect Rect, Color Color) : DisplayItem;
+public sealed record FillRoundedRect(Rect Rect, CornerRadii Radii, Color Color) : DisplayItem;
+public sealed record DrawBorder(Rect Rect, Edges Widths, BorderSide Top, BorderSide Right, BorderSide Bottom, BorderSide Left, CornerRadii Radii) : DisplayItem;
+public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color) : DisplayItem;
+public sealed record DrawLine(Point From, Point To, float Thickness, Color Color, LineStyle Style) : DisplayItem;   // text decoration
+public sealed record DrawImage(ImageId Image, Rect Source, Rect Destination, ImageSampling Sampling) : DisplayItem;
+public sealed record DrawImageTiled(ImageId Image, Rect Area, Rect Tile, TileRepeat Repeat) : DisplayItem;          // background-repeat
+public sealed record PushClip(Rect Rect, CornerRadii Radii) : DisplayItem;
+public sealed record PopClip : DisplayItem;
+public sealed record PushOpacity(float Opacity) : DisplayItem;
+public sealed record PopOpacity : DisplayItem;
+
+public readonly record struct BorderSide(Color Color, BorderLineStyle Style);   // Solid, Dashed, Dotted, Double, Groove, Ridge, Inset, Outset
+public enum ImageSampling : byte { Smooth, Pixelated }
+```
+
+The display list is plain data (records of primitives and ids). That keeps it serializable, so a later out-of-process compositor or GPU process can receive it unchanged, and it lets contract tests compare display lists as values.
+
+#### 4.6.2 Backend
+
+```csharp
+public interface IPaintBackend
+{
+    IRenderSurface CreateSurface(PixelSize size);
+    // Rasterizes the display list onto the surface, scaled by devicePixelRatio. Synchronous.
+    void Render(DisplayList list, IRenderSurface surface, float devicePixelRatio, IPaintResources resources);
+}
+
+public interface IRenderSurface : IDisposable
+{
+    PixelSize Size { get; }
+    // Copies the pixels as BGRA8, premultiplied alpha, rows top to bottom.
+    void ReadPixels(Span<byte> destination, int stride);
+}
+
+public interface IPaintResources
+{
+    FontFace GetFont(FontFaceId id);                 // from IFontSystem
+    Bitmap GetImage(ImageId id);                     // from Core's image cache
+}
+```
+
+- **Sync:** yes. **Errors:** an unknown font or image id is a programming error (`KeyNotFoundException` from the resources); a display list is always renderable.
+- **Pixel format:** BGRA8 premultiplied everywhere (surface, frames, decoded images). It is the native format of Skia on little-endian machines and of Avalonia's `WriteableBitmap`, so no conversion happens on the way.
+
+> **Refinement:** the plan's engine edge "Out: pixels onto a Skia surface" becomes "out: frames of BGRA8 pixels" in the contract (section 5). The Skia surface exists inside `Paint.Skia`; no host sees a Skia type. See Q9.
+
+**First implementation: `ManagedWebEngine.Paint.Skia`** (`src/Rendering`). `CreateSurface` calls `SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul))`. `Render` takes `surface.Canvas`, scales by the device pixel ratio and maps items: `FillRect`/`FillRoundedRect` to `DrawRect`/`DrawRoundRect` with an `SKPaint`; `DrawBorder` to paths per side; `DrawGlyphs` to an `SKTextBlobBuilder.AllocatePositionedRun(SKFont, count)` filled with glyph ids and positions, then `DrawText(SKTextBlob, ...)`, where the `SKFont` wraps an `SKTypeface.FromData(SKData, index)` created once per `FontFaceId` from `FontFace.Data` and cached; `DrawImage` to `DrawImage(SKImage, src, dest, sampling)` with an `SKImage` created once per `ImageId` from the `Bitmap` pixels (`SKImage.FromPixels`) and cached; `PushClip`/`PopClip` to `Save`/`ClipRect`/`ClipRoundRect`/`Restore`; `PushOpacity` to `SaveLayer` with alpha. `ReadPixels` calls `SKSurface.ReadPixels` into the destination.
+
+### 4.7 Images (`ManagedWebEngine.Images.Abstractions`)
+
+Project location: `src/Rendering/ManagedWebEngine.Images.Abstractions`. References: `Dom` (primitives).
+
+> **Deviation:** the plan lists images under the module "Graphics" but has no project for them in the repo structure. This document adds `ManagedWebEngine.Images.Abstractions` and `ManagedWebEngine.Images.Skia` under `src/Rendering` (see Q15).
+
+```csharp
+namespace ManagedWebEngine.Images;
+
+public interface IImageDecoder
+{
+    // Reads only the header: format and natural size. Null if the format is not recognised.
+    ImageInfo? Probe(ReadOnlySpan<byte> data);
+
+    // Decodes the first frame. Null if the data is broken or the format unsupported (a broken image is not an exception).
+    Bitmap? Decode(ReadOnlySpan<byte> data, string? mimeTypeHint);
+}
+
+public readonly record struct ImageInfo(string Format, int Width, int Height, bool IsAnimated);   // "png", "jpeg", "gif", "webp", "bmp", "ico"
+
+public sealed class Bitmap                          // immutable after creation, safe to share across threads
+{
+    public int Width { get; }
+    public int Height { get; }
+    public int Stride { get; }
+    public ReadOnlyMemory<byte> Pixels { get; }     // BGRA8, premultiplied
+    public Bitmap(int width, int height, int stride, byte[] pixels);
+}
+
+public readonly record struct ImageId(int Value);    // assigned by Core's image cache
+```
+
+- **Sync:** yes, CPU-bound. Core runs decoding off the engine thread; the resulting `Bitmap` is immutable and handed over.
+- **Animated images:** first frame only in M1 (`IsAnimated` reports it). SVG images are not in M1.
+
+**First implementation: `ManagedWebEngine.Images.Skia`** (`src/Rendering`). `Probe` and `Decode` use `SKCodec.Create(SKData)` over the bytes; `SKCodec.Info` gives width and height, `EncodedFormat` the format, `FrameCount > 1` animation. `Decode` allocates the pixel array and calls `SKCodec.GetPixels(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul), IntPtr)` into it (pinned); a result other than `Success`/`IncompleteInput` returns `null`. Skia's codecs cover PNG, JPEG, GIF, WebP, BMP, ICO.
+
+### 4.8 Core (`ManagedWebEngine.Core`)
+
+Project location: `src/Core/ManagedWebEngine.Core`. References: `Dom`, every `*.Abstractions` of section 4, `Host.Abstractions`. No implementation project.
+
+Core has no abstraction project of its own (plan: Core is "pipeline, event loop, wiring"); it is the consumer of all contracts and the engine side of the host messages.
+
+```csharp
+namespace ManagedWebEngine.Core;
+
+public sealed record EngineServices                  // composition root input; no DI container (principle 2)
+{
+    public required IHttpTransport Http { get; init; }
+    public required IHtmlParser Html { get; init; }
+    public required ICssParser CssParser { get; init; }
+    public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }
+    public required IFontSystem Fonts { get; init; }
+    public required ITextShaper Shaper { get; init; }
+    public required ILineBreaker LineBreaker { get; init; }
+    public required Func<LayoutServices, ILayoutEngine> Layout { get; init; }
+    public required FormattingContextSet FormattingContexts { get; init; }
+    public required IPaintPhase PaintPhase { get; init; }
+    public required IPaintBackend Paint { get; init; }
+    public required IImageDecoder Images { get; init; }
+}
+
+public static class InProcessEngine
+{
+    // Starts an engine in this process and returns the host's end of the message channel (section 5).
+    public static IEngineConnection Start(EngineServices services);
+}
+```
+
+Inside Core (not contracts, listed so the wiring work package knows its scope):
+
+- **Event loop skeleton.** One engine thread per page with a task queue and a `SynchronizationContext` that posts continuations back to it, so `await` inside Core returns to the engine thread. After each task, if the document has dirty flags and the host has acknowledged the previous frame, a rendering update runs: `UpdateStyles` → `Layout` → `BuildDisplayList` → `Render` → frame delivery.
+- **Resource loader.** `http`/`https` through `IHttpTransport`, following up to 20 redirects; `file:` from the file system (needed by the headless host's reference pages); `data:` decoded in Core; `about:blank`. Charset from `Content-Type` goes to the parser as `TransportEncoding`.
+- **Pipeline for one navigation.** Load the document bytes → `IHtmlParser.ParseDocument` (off the engine thread) → hand over the document → collect `<style>` and `<link rel=stylesheet>` in document order, fetch linked sheets and `@import` targets, parse with `ICssParser` → `IStyleEngine.SetStyleSheets` (UA sheet first) → first rendering update → fetch and decode `<img src>` and `background-image` URLs in parallel (decoding off the engine thread), each finished image calls `Document.MarkLayoutDirty()` → load state `Complete` when the document, all style sheets and all images are done or failed.
+- **UA style sheet.** The HTML standard's "Rendering" section as an embedded CSS resource in Core.
+- **Image cache.** Assigns `ImageId`s, implements `IImageLookup` and `IPaintResources`.
+- **Viewport scrolling** from wheel events, if Q8 says so.
+
+### 4.9 Host (`ManagedWebEngine.Host.Abstractions`)
+
+Project location: `src/Hosts/ManagedWebEngine.Host.Abstractions`. References: **nothing** (not even `Dom`), so the messages stay plain data and a host does not need the engine's assemblies to talk to an engine in another process later.
+
+```csharp
+namespace ManagedWebEngine.Host;
+
+public interface IEngineConnection : IAsyncDisposable
+{
+    ValueTask SendAsync(HostMessage message, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<EngineMessage> ReadMessagesAsync(CancellationToken cancellationToken = default);   // one reader
+    IFrameBuffers Frames { get; }
+}
+
+public interface IFrameBuffers
+{
+    // Pixels of a delivered frame. Valid until the host sends FrameAck for it.
+    ReadOnlySpan<byte> GetPixels(FrameBufferHandle handle);
+}
+```
+
+The messages are in section 5. Hosts of M1:
+
+- **`ManagedWebEngine.Host.Headless`** (`src/Hosts`): a library plus a console program. `HeadlessRenderer.RenderToPngAsync(string url, int width, int height, float scale, string outputPath)` creates a page, navigates, waits for `LoadState.Complete` and the next `FrameReady`, and writes the frame as PNG. The console program wraps it (`--url`, `--width`, `--height`, `--out`). Used by the render screenshot tests (section 8).
+  > **Refinement:** the plan describes the headless host as "no window, CDP only". CDP is not in M1; in M1 the headless host renders PNGs. CDP is added to the same host later.
+- **`ManagedWebEngine.Host.Demo`** (`src/Hosts`): an Avalonia desktop app, one window with an address bar (text box and Go button) and the page view below. On `FrameReady` it copies the pixels into a `WriteableBitmap` (BGRA8 premultiplied, `Lock()` then copy into the locked framebuffer's address), invalidates the view and sends `FrameAck`. Window size changes send `Resize` with the size in device pixels (`Bounds` times `RenderScaling`). Pointer, wheel and key events of the view are translated into input messages. The title bar shows `TitleChanged`. Short name for HuAIBridge: `mwe-demo`. The host ticket adds its build command and output folder to `CLAUDE.md`.
+- `Host.Avalonia` (the control for Vandle) is not in M1.
+
+---
+
+## 5. Engine to host messages
+
+All messages are sealed records with only these member types: `int`, `long`, `float`, `bool`, `string`, enums defined in `Host.Abstractions`, `byte[]` (only where noted), and other message records. No `Stream`, no delegates, no interfaces, no references to engine objects (`Node`, `Document`, `Bitmap`), no `Uri` (URLs are strings). Every message carries the `PageId` it belongs to, so several pages (tabs) can share one connection later.
+
+```csharp
+public readonly record struct PageId(int Value);
+public readonly record struct NavigationId(long Value);
+
+public abstract record HostMessage(PageId Page);
+public abstract record EngineMessage(PageId Page);
+```
+
+### 5.1 Host to engine
+
+| Message | Fields | Meaning |
+|---|---|---|
+| `CreatePage` | `Page`, `int Width`, `int Height`, `float DeviceScale` | New page with a viewport in device pixels. |
+| `ClosePage` | `Page` | Releases the page and its frame buffers. |
+| `Navigate` | `Page`, `NavigationId Navigation`, `string Url` | Starts a navigation; the host picks the id so it can match replies. |
+| `Reload` | `Page`, `NavigationId Navigation` | Navigates to the current URL again. |
+| `Stop` | `Page` | Cancels the running navigation and outstanding loads. |
+| `Resize` | `Page`, `int Width`, `int Height`, `float DeviceScale` | New viewport size in device pixels and device pixel ratio. |
+| `PointerInput` | `Page`, `PointerAction Action` (Move, Down, Up, Leave), `float X`, `float Y` (device px), `MouseButton Button`, `MouseButtons Buttons`, `Modifiers Modifiers`, `long TimestampMs` | Mouse and pen. |
+| `WheelInput` | `Page`, `float X`, `float Y`, `float DeltaX`, `float DeltaY`, `WheelDeltaMode Mode` (Pixel, Line, Page), `Modifiers Modifiers`, `long TimestampMs` | Scroll wheel and touchpad. |
+| `KeyInput` | `Page`, `KeyAction Action` (Down, Up), `string Key` (DOM `key`), `string Code` (DOM `code`), `Modifiers Modifiers`, `bool Repeat`, `long TimestampMs` | Keys, DOM `KeyboardEvent` names so no host key enum leaks in. |
+| `TextInput` | `Page`, `string Text` | Committed text (after IME). |
+| `FrameAck` | `Page`, `long FrameId` | The host is done with the frame's buffer; the engine may reuse it and may send the next frame. |
+
+### 5.2 Engine to host
+
+| Message | Fields | Meaning |
+|---|---|---|
+| `PageCreated` | `Page` | The page exists and accepts messages. |
+| `NavigationStarted` | `Page`, `NavigationId Navigation`, `string Url` | |
+| `NavigationCommitted` | `Page`, `NavigationId Navigation`, `string Url` (after redirects), `int HttpStatus` | The new document replaces the old one. |
+| `NavigationFailed` | `Page`, `NavigationId Navigation`, `string Url`, `NavigationError Error` (NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other), `string Message` | The engine shows nothing new; the host shows the error. |
+| `LoadStateChanged` | `Page`, `NavigationId Navigation`, `LoadState State` (Loading, Interactive, Complete) | Interactive: document parsed and first frame painted; Complete: style sheets and images done. |
+| `TitleChanged` | `Page`, `string Title` | |
+| `FrameReady` | `Page`, `long FrameId`, `int Width`, `int Height`, `float DeviceScale`, `FrameBufferHandle Buffer` | A new frame; pixels via `IFrameBuffers.GetPixels(Buffer)`. |
+| `EngineFault` | `Page`, `string Message` | An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging. |
+
+```csharp
+public readonly record struct FrameBufferHandle(int BufferIndex, int Stride, long ByteLength);   // pixel format is always BGRA8 premultiplied
+```
+
+### 5.3 Asynchrony and ordering
+
+- Both directions are queues: `SendAsync` returns once the message is queued, never after the engine processed it. Replies are separate messages, matched by `PageId`, `NavigationId` and `FrameId`.
+- Order is preserved per direction. There are no request/response calls and no callbacks across the boundary.
+- Back-pressure for frames: the engine sends at most one unacknowledged `FrameReady` per page (M1; two with triple buffering later). If the page changes while a frame is unacknowledged, the engine renders once more after the `FrameAck`, so the host always ends with the latest state and a slow host never builds up a backlog.
+
+### 5.4 How a frame reaches the host
+
+- **In-process now.** The engine owns a small pool of pixel buffers per page (two `byte[]` of `Stride * Height`). It renders into the surface, copies the pixels into a free pool buffer (`IRenderSurface.ReadPixels`), and sends `FrameReady` with the buffer's index. `IFrameBuffers.GetPixels` returns a span over that array. The buffer stays untouched until `FrameAck`. The in-process connection is two `System.Threading.Channels` channels; messages are passed as objects without serializing, which is fine because they are plain data.
+- **Over shared memory later.** With a process boundary, the pool becomes one shared memory segment per page (a memory-mapped file: named on Windows, an `memfd`/`/dev/shm` file on Linux) with the same slots. `FrameBufferHandle.BufferIndex` addresses the slot; the host's `IFrameBuffers` maps the segment once and returns spans into it. The messages travel serialized over a pipe. Neither the message records nor the host code change: only the `IEngineConnection` implementation is swapped. Zero-copy (rendering straight into the shared slot) is a later optimisation of the same shape.
+- **Serializability is tested now** (section 8): a contract test serializes every message type to bytes and back and checks it is equal, and fails for any member type outside the allowed list. The wire format of the later IPC is not decided in M1 (see Q10).
+
+---
+
+## 6. Project dependency graph
+
+```
+ManagedWebEngine.Dom                      (no references)
+
+ManagedWebEngine.Net.Abstractions        → Dom
+ManagedWebEngine.Html.Abstractions       → Dom
+ManagedWebEngine.Css.Abstractions        → Dom
+ManagedWebEngine.Text.Abstractions       → Dom
+ManagedWebEngine.Images.Abstractions     → Dom
+ManagedWebEngine.Paint.Abstractions      → Dom, Text.Abstractions, Images.Abstractions
+ManagedWebEngine.Layout.Abstractions     → Dom, Css.Abstractions, Text.Abstractions, Images.Abstractions, Paint.Abstractions
+ManagedWebEngine.Host.Abstractions       (no references)
+
+ManagedWebEngine.Net.HttpClient          → Net.Abstractions, Dom
+ManagedWebEngine.Html.AngleSharp         → Html.Abstractions, Dom                         + AngleSharp
+ManagedWebEngine.Css.AngleSharp          → Css.Abstractions, Dom                          + AngleSharp, AngleSharp.Css
+ManagedWebEngine.Css.Cascade             → Css.Abstractions, Dom
+ManagedWebEngine.Text.HarfBuzz           → Text.Abstractions, Dom                         + HarfBuzzSharp, SkiaSharp (font discovery)
+ManagedWebEngine.Images.Skia             → Images.Abstractions, Dom                       + SkiaSharp
+ManagedWebEngine.Paint.Skia              → Paint.Abstractions, Text.Abstractions, Images.Abstractions, Dom   + SkiaSharp
+ManagedWebEngine.Layout                  → Layout.Abstractions, Css.Abstractions, Text.Abstractions, Images.Abstractions, Paint.Abstractions, Dom
+
+ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions
+
+ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only)
+ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only) + Avalonia
+```
+
+Rules (checked by a test in the foundation that reads the project references, or by review until then):
+
+1. An `*.Abstractions` project references only `Dom` and other `*.Abstractions`; never an implementation, never a NuGet package (except BCL packages).
+2. **An implementation references only its own abstraction, `Dom`, and the abstractions of the contracts it consumes.** It never references another implementation and never `Core`. (**Refinement** of the ticket's rule "only their abstraction plus Dom/Core abstractions": there is no `Core.Abstractions`; Core is a consumer. The layout and paint implementations consume other contracts and therefore reference those abstractions.)
+3. Third-party packages appear only in implementation projects and hosts.
+4. `Core` references abstractions only; which implementation is used is decided by the host through `EngineServices`.
+5. Hosts reference `Core` and the implementations only in their composition root (a few lines building `EngineServices`); the rest of the host code uses `Host.Abstractions` only.
+6. No cycles. `Dom` and `Host.Abstractions` are the two roots.
+
+---
+
+## 7. Work packages of the first milestone
+
+Every work package (WP) below is one ticket. Each lists its project(s), what it needs, and what it delivers. "Needs" names only Abstractions, the DOM and the shared test doubles of WP 0, never another WP's implementation code, except the integration step WP 17, where that dependency is the point and is stated.
+
+| WP | Ticket | Projects | Needs | Delivers |
+|---|---|---|---|---|
+| 0 | **Foundation** | solution, `Directory.Build.props`, all `*.Abstractions` of section 4 (incl. `ComputedStyle.Initial`/`CreateAnonymous`/`InheritFrom`, box and fragment types with their constructors, `FormattingContextSet`), `Host.Abstractions`, `Dom` (complete implementation incl. primitives, thread-safe name table, dirty flags), `BoxModel` in Layout.Abstractions with unit tests, `tests/ManagedWebEngine.Contracts.Tests` (abstract base classes, no implementations yet), `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Dom.Tests`, the dependency-rule test | this document | Everything the other WPs compile and test against. |
+| 1 | Net.HttpClient | `Net.HttpClient` + its contract tests | Net.Abstractions | `IHttpTransport` |
+| 2 | Html.AngleSharp | `Html.AngleSharp` + contract tests + `tests/ManagedWebEngine.Conformance.Html5Lib` with `report.md` | Html.Abstractions, Dom | `IHtmlParser`, html5lib percentage |
+| 3 | Css.AngleSharp | `Css.AngleSharp` + contract tests | Css.Abstractions | `ICssParser` |
+| 4 | Css.Cascade | `Css.Cascade` + contract tests | Css.Abstractions, Dom; a test `ICssParser` double returning hand-written `StyleSheet` objects | `IStyleEngine`: matching, cascade, computed values, blockification, presentational hints |
+| 5 | Text.HarfBuzz | `Text.HarfBuzz` + contract tests (incl. `LineBreakTest.txt`) | Text.Abstractions | `IFontSystem`, `ITextShaper`, `ILineBreaker`; a constructor option of the font system that turns off system fonts and maps the generic families to given font files (used by the render tests, section 8.3) |
+| 6 | Images.Skia | `Images.Skia` + contract tests (PngSuite subset as fixtures) | Images.Abstractions | `IImageDecoder` |
+| 7 | Paint.Skia | `Paint.Skia` + contract tests, screenshots of hand-built display lists | Paint.Abstractions; fonts and images through a test `IPaintResources` with a test font file | `IPaintBackend` |
+| 8 | Layout: box tree and dispatcher | `Layout` (box tree builder with all box generation of section 4.5.2 incl. resolving images through `IImageLookup` into `ReplacedBox` and `Box.Background`, `ILayoutEngine`, `ILayoutContext` dispatcher over `FormattingContextSet`, layout of atoms: replaced sizing and list markers) | Layout/Css/Text/Images Abstractions, Dom; styled DOMs set up by hand (`ElementStyle` from `ComputedStyle.Initial with { ... }`); stub formatting contexts from the test doubles that return fixed-size fragments | `ILayoutEngine`; box trees and atom fragments checked as values |
+| 9 | Layout: block flow | `Layout/Block` | Layout Abstractions; hand-built box trees; child layout through a test `ILayoutContext` (fixed sizes for inline content) | `BlockFormattingContext` |
+| 10 | Layout: inline flow | `Layout/Inline` | Layout/Text Abstractions; hand-built box trees, the fixed-advance test shaper and a test line breaker | `InlineFormattingContext` |
+| 11 | Layout: flexbox | `Layout/Flex` | Layout Abstractions; hand-built box trees, children through a test `ILayoutContext` returning fixed sizes | `FlexFormattingContext` |
+| 12 | Layout: tables | `Layout/Table` | as WP 11; box trees already fixed up (as WP 8 will produce them) | `TableFormattingContext` incl. the table wrapper and captions |
+| 13 | Paint phase | `Layout/Paint` | Layout + Paint Abstractions; hand-built fragment trees (incl. `ImageFragment` and `BoxFragment.Background`) | `IPaintPhase` (display lists, compared as values) |
+| 14 | Core wiring | `Core` | all Abstractions, Host.Abstractions; every contract replaced by test doubles | event loop, loader, pipeline, image cache (`IImageLookup`, `IPaintResources`), UA sheet, in-process connection |
+| 15 | Host.Headless | `Host.Headless` | Host.Abstractions; a scripted fake `IEngineConnection` that delivers synthetic frames | PNG rendering library and CLI; a screenshot of a synthetic frame |
+| 16 | Host.Demo | `Host.Demo` | Host.Abstractions; the same fake connection | Avalonia window, address bar, frame display, input forwarding, a window screenshot with a synthetic frame, `CLAUDE.md` entry |
+| 17 | **Milestone integration** | composition roots of both hosts (building `EngineServices` incl. the real `FormattingContextSet`), `tests/ManagedWebEngine.Render.Tests` with reference pages | **all of WP 1–16** (explicit) | real pages rendering, render screenshots |
+
+Parallelism:
+
+- WP 0 first, alone.
+- After WP 0, **WP 1 to 16 can all run in parallel**. Each one compiles only against the Abstractions and the DOM and tests with the test doubles of WP 0 or hand-built inputs.
+- The layout WPs 8 to 13 share the project `ManagedWebEngine.Layout`, each in its own folder. They meet only through Layout.Abstractions: the dispatcher (WP 8) knows the formatting contexts only as `IFormattingContext` entries of `FormattingContextSet`; each context (WP 9 to 12) calls other contexts only through `ILayoutContext.LayoutChild`; no WP references another WP's class. Box generation belongs to WP 8 alone, so the contexts can rely on a complete box tree and their tests build such trees by hand. Whichever layout WP starts first creates the project; later merges only combine project file entries.
+- WP 17 last. It is the only place where real implementations meet; problems found there come back to the owning WP as tickets.
+- The test doubles live in `tests/ManagedWebEngine.TestDoubles`, created by WP 0, so parallel WPs do not write them twice: a fixed-advance text shaper and font system, a line breaker that breaks at spaces, stub formatting contexts returning fixed-size fragments, a test `ILayoutContext`, a test `IImageLookup`/`IPaintResources`, and a scripted `IEngineConnection`.
+
+---
+
+## 8. Test strategy
+
+All test projects use xUnit v3 and live under `tests/`. `dotnet test` runs everything except the conformance projects.
+
+### 8.1 Contract tests (`tests/ManagedWebEngine.Contracts.Tests`)
+
+One abstract test class per contract, with all tests as `[Fact]`s against an abstract factory; one small derived class per implementation. xUnit runs the inherited facts for every derived class, so every implementation runs the same suite and the report shows results per implementation:
+
+```csharp
+public abstract class HtmlParserContract
+{
+    protected abstract IHtmlParser CreateParser();
+
+    [Fact]
+    public void Parses_minimal_document_into_html_head_body() { /* ... */ }
+
+    [Fact]
+    public void Utf8_bom_wins_over_transport_encoding() { /* ... */ }
+}
+
+public sealed class AngleSharpHtmlParserContract : HtmlParserContract
+{
+    protected override IHtmlParser CreateParser() => new AngleSharpHtmlParser();
+}
+```
+
+When `Html.Native` arrives, it adds one derived class and inherits the whole suite. WP 0 writes the abstract classes with a first set of tests from this document; each implementation WP adds its derived class and extends the abstract tests where it finds gaps. Also in this project: the message serializability test of section 5.4 and the "no third-party type in a public contract signature" test (reflection over the public surface of every `*.Abstractions`, `Dom` and `Host.Abstractions` assembly against an allow-list of namespaces: `System`, `System.Collections.Generic`, `System.Threading`, `System.Threading.Tasks`, `System.IO`, `ManagedWebEngine.*`).
+
+### 8.2 Unit tests per project
+
+`tests/ManagedWebEngine.<Project>.Tests` for internals that are not part of a contract: the DOM's mutation algorithms and dirty flags, AngleSharp-to-DOM conversion, selector matching and cascade details, each formatting context, Core's event loop and loader, the PNG encoder of the headless host (Q14).
+
+### 8.3 Render screenshots (`tests/ManagedWebEngine.Render.Tests`)
+
+- Reference pages as HTML fixtures next to the tests, grouped by feature: `fixtures/block/`, `fixtures/inline/`, `fixtures/flex/`, `fixtures/table/`, `fixtures/text/`, `fixtures/images/`, `fixtures/backgrounds-borders/`, plus one page per milestone demo.
+- Each test renders one page through `Host.Headless` at a fixed viewport (800×600, scale 1) with the font system restricted to bundled test fonts (the constructor option of `Text.HarfBuzz` that WP 5 delivers, so results do not depend on the fonts installed on the machine) and writes `<results>/<feature>/<page>.png`.
+- M1 assertions: the PNG exists, is not blank, and a few probe pixels at known positions have the expected colour. Comparison against committed reference images is a later decision (see Q12).
+- Started in WP 17, the first point where a whole page can become pixels.
+- Before that, the WPs that produce pixels on their own write screenshots too: WP 7 (hand-built display lists rendered by `Paint.Skia`, `<results>/paint/<case>.png`), WP 15 (a synthetic frame written as PNG) and WP 16 (the demo window with a synthetic frame, through Avalonia's headless test platform; the WP verifies that it works with Avalonia 12).
+- The layout WPs (8 to 13) and Core (14) change what a person will see, but cannot produce pixels without the other WPs' implementations; they test box trees, fragments and display lists as values. **This deviates from CLAUDE.md** (#1120: every ticket that changes rendering, layout or paint adds screenshot tests); see Q18 and section 9.2.
+
+### 8.4 html5lib-tests (`tests/ManagedWebEngine.Conformance.Html5Lib`)
+
+- Runs the tree-construction tests (`tree-construction/*.dat`) against every `IHtmlParser`, in both scripting modes where the test file asks for it, including the document-fragment cases. Tokenizer tests are not in M1 (no tokenizer contract, see Q13).
+- Output: `report.md` with passed/total and the percentage overall and per `.dat` file, written by the run and committed by the WP at each change, so the number is visible in the repository and its history is the curve over time.
+- Not part of the regular `dotnet test` run (CLAUDE.md: conformance suites run in their own tickets).
+- How the test data gets into the run is Q11.
+
+---
+
+## 9. Open questions and deviations
+
+### 9.1 Open questions for the person
+
+Each question has options, the consequence of each, and a recommendation. The sketches above follow the recommendation.
+
+**Q1. DOM threading model.**
+- (a) Single-threaded per page, ownership transfer allowed before attachment (section 2.7). Fast, no locks; parallel style later works only during the read-only rendering phase.
+- (b) Thread-safe DOM with locks. Any thread may read and write, but every node access pays for synchronisation, on the hottest path of the engine.
+- (c) Immutable/persistent DOM snapshots for style and layout. Allows rendering in parallel with script, at the cost of copying and a much more complex DOM.
+- Recommendation: (a), as every major engine does; it matches the HTML event loop model.
+
+**Q2. How style and layout access the DOM.**
+- (a) Direct references to the concrete sealed classes (section 3.1). Fastest; the DOM is not swappable.
+- (b) Interfaces over the DOM (`IElement`-style). Allows other DOM implementations, costs an interface call per read.
+- (c) Integer handles into node arrays. Prepares a shared-memory DOM, costs a lookup per read and loses type safety.
+- Recommendation: (a); the plan makes the DOM the core, not a swappable module.
+
+**Q3. Where computed style is stored.**
+- (a) One `object?` slot on `Element`, read through a typed accessor (section 2.5). One load and a type check per read.
+- (b) A side table (dictionary from element to style) owned by the style engine. Keeps the DOM free of style concerns, costs a hash lookup per read.
+- Recommendation: (a).
+
+**Q4. Where the cascade lives.**
+- (a) Its own project `Css.Cascade` implementing `IStyleEngine`; AngleSharp only parses (section 4.3). The cascade is written once and kept when `Css.Native` replaces the parser; adds a project the plan does not list.
+- (b) Cascade inside `Css.AngleSharp`. Matches the plan's project list; `Css.Native` must later re-implement or copy the cascade.
+- Recommendation: (a).
+
+**Q5. Unit of layout coordinates.**
+- (a) `float` CSS px everywhere. Simple and fast; tiny rounding drift on very long pages.
+- (b) Fixed point (e.g. 1/64 px in an `int`, as Blink's `LayoutUnit`). Exact sums, no drift; one more own numeric type in every layout signature.
+- Recommendation: (a) for M1; the change to (b) is mechanical inside `Layout` as long as the fragment output stays `float`.
+
+**Q6. URL type.**
+- (a) Own `Url` class whose M1 implementation wraps `System.Uri` internally. Quick; some WHATWG URL edge cases are wrong until an own parser exists.
+- (b) Own `Url` with a full WHATWG URL parser in WP 0. Correct from the start; makes the foundation ticket considerably bigger.
+- (c) `System.Uri` directly in the contracts. No own type; non-WHATWG behaviour becomes part of every contract.
+- Recommendation: (a); the type is ours, so the parser can be replaced later without touching contracts.
+
+**Q7. CSS and layout scope of M1 beyond the ticket's list (block, inline, flex, tables).** Real static pages often use these:
+- (a) Floats and clear. (b) Absolute, fixed and relative positioning. (c) `::before`/`::after` with string content. (d) `calc()` and custom properties (`var()`). (e) Web fonts via `@font-face`.
+- Options: keep M1 strictly to the ticket's list (computed style carries `position`/`float` anyway, layout treats them as static/none, the rest is dropped), or add any of (a)–(e) as extra work packages.
+- Recommendation: keep M1 to the list, but include (c) and relative positioning, which are small; plan floats and absolute positioning as the first post-M1 layout tickets.
+
+**Q8. Interaction in M1.**
+- (a) No interaction: the page renders at the top, input messages are accepted and ignored.
+- (b) Viewport scrolling with the wheel (and arrow/page keys) in the demo window. Small effort in Core and the paint phase.
+- (c) (b) plus following links on click (hit testing on fragments, navigation, address bar update).
+- Recommendation: (b); a demo window that cannot scroll shows only the top of a page.
+
+**Q9. The engine's output edge.**
+- (a) Frames of BGRA8 pixels in own buffers (section 5.4); hosts never see Skia. Works across processes; costs one copy per frame in-process.
+- (b) The plan's wording literally: the host hands a Skia surface into the engine. No copy in-process, but a SkiaSharp type in the host contract, which cannot cross a process boundary.
+- Recommendation: (a); the plan's own rule (message-capable host contracts) requires it.
+
+**Q10. Wire format for the later process boundary.**
+- (a) Decide now (System.Text.Json or an own binary format). Fixes it before it is used.
+- (b) Decide when the process boundary is built; M1 only proves serializability with a test-local serializer.
+- Recommendation: (b).
+
+**Q11. How html5lib-tests data gets into the repository's test run.**
+- (a) Git submodule of `html5lib/html5lib-tests` at a pinned commit. Exact version, easy updates; contributors need `git submodule update`.
+- (b) Download of a pinned commit archive at test time. No submodule; the conformance run needs network.
+- (c) Copy of the files into the repo. Simple, but CLAUDE.md allows only fixtures of the automated tests as test data.
+- Recommendation: (a).
+
+**Q12. Render screenshots: compare against references or not.**
+- (a) M1 only produces PNGs plus probe-pixel assertions (section 8.3). Cheap; regressions are seen by people, not by tests.
+- (b) Commit reference PNGs and compare with a tolerance. Catches regressions automatically; references must be regenerated on every intended change.
+- Recommendation: (a) in M1, (b) once layout stabilises.
+
+**Q13. HTML parser scope: streaming and tokenizer contract.**
+- (a) Whole-document parsing and no tokenizer contract in M1 (section 4.2). Simple; html5lib tokenizer tests wait.
+- (b) Add an incremental parse session (feed bytes as they arrive) now. Faster first paint on slow networks; a bigger contract and a harder adapter on top of AngleSharp.
+- (c) Add a tokenizer contract now. html5lib tokenizer tests in M1; a contract only tests use.
+- Recommendation: (a).
+
+**Q14. PNG encoding in the headless host.**
+- (a) A small own PNG encoder (zlib from the BCL's `ZLibStream`, CRC-32 table). No native dependency in the host, deterministic bytes for screenshot comparison.
+- (b) SkiaSharp's encoder (`SKImage.Encode`). No own code; ties the headless host to SkiaSharp even when the paint backend changes.
+- Recommendation: (a).
+
+**Q15. Images project.**
+- (a) `Images.Abstractions` + `Images.Skia` under `src/Rendering` (section 4.7).
+- (b) Under a new `src/Graphics` folder, matching the plan's module name "Graphics".
+- (c) Image decoding as part of the paint contract. One project less; ties decoding to the paint backend.
+- Recommendation: (a) or (b) equally; (a) keeps everything of the rendering path together.
+
+**Q16. Bidirectional text in M1.**
+- (a) LTR layout only; runs can be shaped RTL when `direction: rtl` is set, but no UAX #9 reordering. Hebrew/Arabic paragraphs render with wrong order.
+- (b) Add an own UAX #9 implementation (Text) and reordering in inline layout. Correct mixed-direction text; another sizable work package.
+- Recommendation: (a) for M1, (b) right after.
+
+**Q17. Where the own UAX #14 line breaker lives.**
+- (a) Inside `Text.HarfBuzz` for M1 (section 4.4). No extra project; a future text implementation has to move or copy it.
+- (b) In its own project (e.g. `Text.Unicode`) as a separate implementation of `ILineBreaker`. Reusable by any text implementation; one project more than the plan lists.
+- Recommendation: (b) if the person agrees to one more project, else (a).
+
+**Q18. Screenshots before the integration step (deviation from CLAUDE.md).** CLAUDE.md (#1120) asks every ticket that changes rendering, layout, paint or a host's window for screenshot tests. Until WP 17 no page can become pixels, because that needs the implementations of all WPs together.
+- (a) As in section 8.3: Paint.Skia, Host.Headless and Host.Demo write screenshots of their own output (display lists, synthetic frames); the layout WPs and Core test values only, and the full render screenshots start in WP 17. Keeps all WPs parallel; CLAUDE.md gets an exception for these WPs until WP 17 is merged.
+- (b) The layout WPs also write screenshots, by rendering their fragments through the paint phase and Paint.Skia. They then depend on WP 7 and WP 13 code, so they can no longer run in parallel with them.
+- (c) Move all screenshot work to WP 17, including Paint.Skia's and the hosts'. Simplest, but the WPs that could show pixels do not.
+- Recommendation: (a). Host.Demo's window screenshot needs Avalonia's headless test package (`Avalonia.Headless`, MIT) as a test-only dependency.
+
+### 9.2 Deviations from and refinements of the plan and of CLAUDE.md
+
+| Where | Plan | This document | Why |
+|---|---|---|---|
+| 1, 2.8 | Dom holds "core types of all contracts" | primitives in namespace `ManagedWebEngine.Primitives` in the Dom assembly | clean DOM namespace |
+| 4.1 | Net: HTTP transport and TLS contract | no TLS contract in M1; transport does not follow redirects | nothing can implement TLS yet; Fetch handles redirects |
+| 4.3 | `Css.Abstractions`, `Css.AngleSharp`, `Css.Native` | plus `Css.Cascade` (Q4) | cascade must run on our DOM |
+| 4.4 | Text.HarfBuzz | uses SkiaSharp for font discovery; own UAX #14 (Q17) | HarfBuzz has neither |
+| 4.5.4 | no project between layout and paint backend | paint phase in `Layout` | painting order is engine logic |
+| 4.6, 5 | "Out: pixels onto a Skia surface" | out: BGRA8 frames in own buffers (Q9) | host contract must be message-capable |
+| 4.7 | images under "Graphics", no project | `Images.Abstractions`, `Images.Skia` (Q15) | needed for M1 |
+| 4.9 | Headless: "no window, CDP only" | M1 Headless renders PNG; CDP later | CDP is out of M1's scope |
+| 6 | implementations reference only their abstraction plus Dom/Core abstractions (ticket) | plus the abstractions of contracts they consume; no Core.Abstractions exists | layout and paint consume other contracts |
+| 7 | — | `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Render.Tests` | shared doubles for parallel WPs; render screenshots |
+| 4.3.3, 4.5.2 | abstraction projects hold the contract | two small pieces of shared static code live in Abstractions: `ComputedStyle.Initial`/`CreateAnonymous`/`InheritFrom` and `BoxModel` (delivered by WP 0) | the cascade, the box tree builder and the four parallel formatting contexts must compute these identically |
+| 7, 8.3 | CLAUDE.md (#1120): every rendering, layout, paint or host window ticket adds screenshot tests | layout WPs 8–13 and Core (WP 14) test values only; full render screenshots start with WP 17 (Q18) | no pixels exist before the implementations meet |
