@@ -841,7 +841,7 @@ public interface IImageLookup                          // implemented by Core's 
 }
 ```
 
-Images reach the display list only through layout: layout asks `IImageLookup` and writes the resolved `ImageId` and natural size into the fragments (`ImageFragment` for `<img>`, `BoxFragment.Background` for `background-image`, section 4.5.3). The paint phase gets no lookup of its own; it works only on fragments. An image that is still loading or broken resolves to nothing: a replaced box keeps its `width`/`height`-given size, a background shows only its colour; when the image arrives, Core marks layout dirty (section 4.8) and the next pass picks it up.
+Images reach the display list only through layout. The box tree builder (WP 8) is the only caller of `IImageLookup`: it resolves `<img>` into `ReplacedBox.Image`/`NaturalSize` and `background-image` into `Box.Background`. The formatting contexts and the dispatcher copy these into the fragments (`ImageFragment` for `<img>`, `BoxFragment.Background` for `background-image`, section 4.5.3) and never call the lookup. The paint phase gets no lookup of its own; it works only on fragments. An image that is still loading or broken resolves to nothing: a replaced box keeps its `width`/`height`-given size, a background shows only its colour; when the image arrives, Core marks layout dirty (section 4.8) and the next pass picks it up.
 
 `ILayoutEngine`'s implementation receives its services in its constructor:
 
@@ -855,9 +855,11 @@ public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILine
 ```csharp
 public abstract class Box
 {
-    protected Box(Node? node, ComputedStyle style);
+    protected Box(Node? node, ComputedStyle style, BackgroundImage? background = null);
     public Node? Node { get; }                      // null for anonymous boxes
     public ComputedStyle Style { get; }
+    public BackgroundImage? Background { get; }     // Style.BackgroundImage resolved by the box tree builder through IImageLookup;
+                                                    // null if none, loading or broken. Contexts copy it into the BoxFragment.
     public Box? Parent { get; }
     public IReadOnlyList<Box> Children { get; }
     public void AppendChild(Box child);             // used by the box tree builder and by tests; formatting contexts never call it
@@ -866,7 +868,13 @@ public abstract class Box
     public abstract FormattingContextKind ContentFormattingContext { get; }
 }
 
-public enum FormattingContextKind : byte { Block, Inline, Flex, Table, None }   // None: text, line break, replaced, marker (atoms)
+public enum FormattingContextKind : byte
+{
+    Block, Inline, Flex, Table,   // laid out by the matching context of FormattingContextSet
+    Atom,                         // ReplacedBox, ListMarkerBox: laid out by the dispatcher itself (see "Atoms" below)
+    Internal,                     // TextBox, LineBreakBox, InlineBox, table-internal boxes: laid out inside their parent's
+                                  // context, never passed to LayoutChild (doing so throws InvalidOperationException)
+}
 
 // Every concrete box type has a public constructor (node, style, plus its own values), so tests build box trees by hand.
 public sealed class BlockContainerBox : Box        // ContentFormattingContext = Inline if ChildrenAreInline, else Block
@@ -875,15 +883,17 @@ public sealed class BlockContainerBox : Box        // ContentFormattingContext =
     public bool ChildrenAreInline { get; }
     public bool EstablishesBfc { get; }
 }
-public sealed class InlineBox : Box { }               // <span>, <a>, ...; laid out by the inline context of its block container
-public sealed class TextBox : Box { public string Text { get; } }   // whitespace not yet collapsed
-public sealed class LineBreakBox : Box { }            // <br>
-public sealed class ReplacedBox : Box { public ImageId? Image { get; } public Size NaturalSize { get; } }   // <img>, resolved through IImageLookup
+public sealed class InlineBox : Box { }               // Internal: <span>, <a>, ...; laid out by the inline context of its block container
+public sealed class TextBox : Box { public string Text { get; } }   // Internal; whitespace not yet collapsed
+public sealed class LineBreakBox : Box { }            // Internal: <br>
+public sealed class ReplacedBox : Box { public ImageId? Image { get; } public Size? NaturalSize { get; } }   // Atom: <img>, resolved through IImageLookup by the builder
 public sealed class FlexContainerBox : Box { }        // Flex
-public sealed class TableWrapperBox : Box { }         // Block: holds the table box and captions
-public sealed class TableBox : Box { }                // Table
-public sealed class TableRowGroupBox : Box { } /* TableRowBox, TableCellBox (Block or Inline like a block container), TableColumnBox, TableColumnGroupBox, TableCaptionBox */
-public sealed class ListMarkerBox : Box { public string? Text { get; } }
+public sealed class TableWrapperBox : Box { }         // Table: the whole table, i.e. the table box plus its captions
+public sealed class TableBox : Box { }                // Internal: the grid, laid out by the table context as part of the wrapper
+public sealed class TableRowGroupBox : Box { } /* TableRowBox, TableColumnBox, TableColumnGroupBox: Internal */
+public sealed class TableCellBox : Box { }            // Block or Inline by its children, like a block container; the table context lays out its contents through LayoutChild
+public sealed class TableCaptionBox : Box { }         // Block or Inline by its children; the table context lays it out through LayoutChild
+public sealed class ListMarkerBox : Box { public string Text { get; } }   // Atom: outside marker ("•", "1."); inside markers are generated as TextBox
 
 // The formatting contexts the dispatcher may use, one per kind. The host's composition root (WP 17) fills it
 // through EngineServices with the real contexts; a test fills the kinds it does not test with stubs from tests/ManagedWebEngine.TestDoubles.
@@ -900,13 +910,31 @@ public interface IFormattingContext
 }
 
 public readonly record struct ConstraintSpace(
-    float AvailableInlineSize,                       // definite width the box may use
-    float? AvailableBlockSize,                       // null = indefinite height
-    float PercentageResolutionInlineSize,
-    float? PercentageResolutionBlockSize)
+    float AvailableInlineSize,                       // definite width the box may use; with IsFixedInlineSize: the box's border-box width
+    float? AvailableBlockSize,                       // null = indefinite height; with IsFixedBlockSize: the box's border-box height
+    float PercentageResolutionInlineSize,            // the containing block's width
+    float? PercentageResolutionBlockSize)            // the containing block's height, null if indefinite
 {
-    public bool IsFixedInlineSize { get; init; }     // the parent dictates the width (flex item, table cell)
-    public bool IsFixedBlockSize { get; init; }
+    public bool IsFixedInlineSize { get; init; }     // the parent dictates the width (block in flow, flex item, table cell)
+    public bool IsFixedBlockSize { get; init; }      // the parent dictates the height (stretched flex item, table cell height)
+}
+
+// The CSS box model, resolved the same way by every context (CSS 2.2 §8, §10). Delivered and unit-tested by WP 0, so the
+// four parallel contexts do not each re-implement it and cannot diverge. Plain static code inside Layout.Abstractions.
+public readonly record struct BoxEdges(Edges Margin, Edges Border, Edges Padding, AutoMargins AutoMargins);
+[Flags] public enum AutoMargins : byte { None = 0, Top = 1, Right = 2, Bottom = 4, Left = 8 }   // auto margins resolve to 0 here; the context distributes them
+
+public static class BoxModel
+{
+    // Margins, borders and padding; percentages against the containing block's width (also for vertical edges, as CSS says).
+    public static BoxEdges ResolveEdges(ComputedStyle style, float percentageBaseInlineSize);
+
+    // Border-box width from width/min-width/max-width and box-sizing; null if width is auto (the context decides).
+    public static float? ResolveInlineSize(ComputedStyle style, in BoxEdges edges, float percentageBaseInlineSize);
+    public static float ClampInlineSize(ComputedStyle style, in BoxEdges edges, float borderBoxInlineSize, float percentageBaseInlineSize);
+
+    // Border-box height from height/min-height/max-height and box-sizing, given the content height the context measured.
+    public static float ResolveBlockSize(ComputedStyle style, in BoxEdges edges, float contentBlockSize, float? percentageBaseBlockSize);
 }
 
 public readonly record struct IntrinsicSizes(float MinContent, float MaxContent);
@@ -942,15 +970,25 @@ public interface ILayoutContext
 
 Formatting contexts receive finished boxes and never change the tree.
 
-**Who sizes what.** The parent's formatting context resolves a child's margins, borders, padding and (where the parent decides it, as for blocks in flow, flex items and table cells) its border-box inline size, and passes that size with `IsFixedInlineSize`. The child's context (picked by the dispatcher) lays out the child's contents and returns the child's `BoxFragment`, with its block size where the parent did not fix it.
+**Who sizes what.** Both sides use `BoxModel`, so they compute the same edges:
 
-The formatting contexts of M1 and who builds them (section 7): block flow (`BlockFormattingContext`: block-level children, margins and margin collapsing, `width`/`height`/min/max, `box-sizing`, `overflow` clipping, list marker placement), inline flow (`InlineFormattingContext`: whitespace collapsing, `text-transform`, shaping, line breaking, line boxes, `text-align`, `vertical-align`, `line-height`, inline-block atoms, replaced elements), flex (`FlexFormattingContext`: the CSS Flexbox algorithm, single and multi line), table (`TableFormattingContext`: auto and fixed table layout on the fixed-up box tree, `colspan`/`rowspan`, `border-spacing`, `border-collapse`). Each implements `IFormattingContext` and depends only on Layout.Abstractions; none of them knows another's class. Floats and positioned layout are not listed (see Q7).
+- The parent's context resolves the child's margins (`BoxModel.ResolveEdges`, auto margins by its own rules: centring in block flow, free space in flex) and, where the parent decides it (blocks in flow, flex items, table cells), the child's border-box width, which it passes as `AvailableInlineSize` with `IsFixedInlineSize`. It positions the returned fragment.
+- The child's context (picked by the dispatcher) resolves the child's own borders and padding with the same `BoxModel.ResolveEdges`, lays out the contents inside them, determines the border-box height with `BoxModel.ResolveBlockSize` (unless `IsFixedBlockSize`) and returns the child's `BoxFragment` with `Border`, `Padding`, `Background` and `Size` filled. If the width is not fixed (shrink-to-fit, e.g. inline-block), it uses `BoxModel.ResolveInlineSize` and its own intrinsic sizes.
+
+**Atoms.** The dispatcher (WP 8) lays out boxes of kind `Atom` itself, so no formatting context has to know how and none depends on another's code:
+
+- `ReplacedBox`: replaced element sizing of CSS 2.2 §10.3.2, §10.4, §10.6.2 and §10.7 (natural size and aspect ratio combined with `width`, `height`, min/max, `box-sizing`; 300×150 default without natural size), then `object-fit`. Returns a `BoxFragment` for the border box with one `ImageFragment` child for the content box (no child if the image is loading or broken). `GetIntrinsicSizes` returns the resolved width as both min- and max-content.
+- `ListMarkerBox`: shapes the marker text with the box's style and returns a `BoxFragment` with one `TextFragment` child; the block context places it outside the list item's first line.
+- Every context that meets an atom (a block-level `<img>` in block flow, an `<img>` as flex item or in a table cell, an inline `<img>` or inline-block on a line) calls `LayoutChild` and only positions the result. Inline-blocks are kind `Block`/`Inline` (block containers), not atoms, and go through the matching context like any other child.
+
+The formatting contexts of M1 and who builds them (section 7): block flow (`BlockFormattingContext`: block-level children, margins and margin collapsing, `width`/`height`/min/max, `box-sizing`, `overflow` clipping, list marker placement), inline flow (`InlineFormattingContext`: whitespace collapsing, `text-transform`, shaping, line breaking, line boxes, `text-align`, `vertical-align`, `line-height`, placing atomic inlines (inline-blocks and inline replaced elements, laid out through `LayoutChild`) on lines), flex (`FlexFormattingContext`: the CSS Flexbox algorithm, single and multi line), table (`TableFormattingContext`, laying out a `TableWrapperBox`: the wrapper's width (shrink-to-fit of the table), captions sized to the table and placed by `caption-side` (their contents through `LayoutChild`), auto and fixed table layout of the grid on the fixed-up box tree, `colspan`/`rowspan`, `border-spacing`, `border-collapse`, cell contents through `LayoutChild` with fixed sizes). Each implements `IFormattingContext` and depends only on Layout.Abstractions; none of them knows another's class. Floats and positioned layout are not listed (see Q7).
 
 #### 4.5.3 Fragment output
 
 ```csharp
 public sealed class FragmentTree
 {
+    public FragmentTree(BoxFragment root, Size documentSize);
     public BoxFragment Root { get; }                 // the initial containing block
     public Size DocumentSize { get; }                // scrollable size
 }
@@ -970,7 +1008,7 @@ public sealed class BoxFragment : Fragment
     public Edges Padding { get; }
     public IReadOnlyList<Fragment> Children { get; }
     public bool ClipsOverflow { get; }
-    public BackgroundImage? Background { get; }     // resolved by layout through IImageLookup; null if none, loading or broken
+    public BackgroundImage? Background { get; }     // copied from Box.Background by the context that builds the fragment
 }
 
 public sealed record BackgroundImage(ImageId Image, Size NaturalSize);   // position, size and repeat come from Style; the paint phase computes the tiles
@@ -1278,19 +1316,19 @@ Every work package (WP) below is one ticket. Each lists its project(s), what it 
 
 | WP | Ticket | Projects | Needs | Delivers |
 |---|---|---|---|---|
-| 0 | **Foundation** | solution, `Directory.Build.props`, all `*.Abstractions` of section 4 (incl. `ComputedStyle.Initial`/`CreateAnonymous`/`InheritFrom`, box and fragment types with their constructors, `FormattingContextSet`), `Host.Abstractions`, `Dom` (complete implementation incl. primitives, thread-safe name table, dirty flags), `tests/ManagedWebEngine.Contracts.Tests` (abstract base classes, no implementations yet), `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Dom.Tests`, the dependency-rule test | this document | Everything the other WPs compile and test against. |
+| 0 | **Foundation** | solution, `Directory.Build.props`, all `*.Abstractions` of section 4 (incl. `ComputedStyle.Initial`/`CreateAnonymous`/`InheritFrom`, box and fragment types with their constructors, `FormattingContextSet`), `Host.Abstractions`, `Dom` (complete implementation incl. primitives, thread-safe name table, dirty flags), `BoxModel` in Layout.Abstractions with unit tests, `tests/ManagedWebEngine.Contracts.Tests` (abstract base classes, no implementations yet), `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Dom.Tests`, the dependency-rule test | this document | Everything the other WPs compile and test against. |
 | 1 | Net.HttpClient | `Net.HttpClient` + its contract tests | Net.Abstractions | `IHttpTransport` |
 | 2 | Html.AngleSharp | `Html.AngleSharp` + contract tests + `tests/ManagedWebEngine.Conformance.Html5Lib` with `report.md` | Html.Abstractions, Dom | `IHtmlParser`, html5lib percentage |
 | 3 | Css.AngleSharp | `Css.AngleSharp` + contract tests | Css.Abstractions | `ICssParser` |
 | 4 | Css.Cascade | `Css.Cascade` + contract tests | Css.Abstractions, Dom; a test `ICssParser` double returning hand-written `StyleSheet` objects | `IStyleEngine`: matching, cascade, computed values, blockification, presentational hints |
-| 5 | Text.HarfBuzz | `Text.HarfBuzz` + contract tests (incl. `LineBreakTest.txt`) | Text.Abstractions | `IFontSystem`, `ITextShaper`, `ILineBreaker` |
+| 5 | Text.HarfBuzz | `Text.HarfBuzz` + contract tests (incl. `LineBreakTest.txt`) | Text.Abstractions | `IFontSystem`, `ITextShaper`, `ILineBreaker`; a constructor option of the font system that turns off system fonts and maps the generic families to given font files (used by the render tests, section 8.3) |
 | 6 | Images.Skia | `Images.Skia` + contract tests (PngSuite subset as fixtures) | Images.Abstractions | `IImageDecoder` |
 | 7 | Paint.Skia | `Paint.Skia` + contract tests, screenshots of hand-built display lists | Paint.Abstractions; fonts and images through a test `IPaintResources` with a test font file | `IPaintBackend` |
-| 8 | Layout: box tree and dispatcher | `Layout` (box tree builder with all box generation of section 4.5.2, `ILayoutEngine`, `ILayoutContext` dispatcher over `FormattingContextSet`) | Layout/Css/Text/Images Abstractions, Dom; styled DOMs set up by hand (`ElementStyle` from `ComputedStyle.Initial with { ... }`); stub formatting contexts from the test doubles that return fixed-size fragments | `ILayoutEngine`; box trees checked as values |
+| 8 | Layout: box tree and dispatcher | `Layout` (box tree builder with all box generation of section 4.5.2 incl. resolving images through `IImageLookup` into `ReplacedBox` and `Box.Background`, `ILayoutEngine`, `ILayoutContext` dispatcher over `FormattingContextSet`, layout of atoms: replaced sizing and list markers) | Layout/Css/Text/Images Abstractions, Dom; styled DOMs set up by hand (`ElementStyle` from `ComputedStyle.Initial with { ... }`); stub formatting contexts from the test doubles that return fixed-size fragments | `ILayoutEngine`; box trees and atom fragments checked as values |
 | 9 | Layout: block flow | `Layout/Block` | Layout Abstractions; hand-built box trees; child layout through a test `ILayoutContext` (fixed sizes for inline content) | `BlockFormattingContext` |
 | 10 | Layout: inline flow | `Layout/Inline` | Layout/Text Abstractions; hand-built box trees, the fixed-advance test shaper and a test line breaker | `InlineFormattingContext` |
 | 11 | Layout: flexbox | `Layout/Flex` | Layout Abstractions; hand-built box trees, children through a test `ILayoutContext` returning fixed sizes | `FlexFormattingContext` |
-| 12 | Layout: tables | `Layout/Table` | as WP 11; box trees already fixed up (as WP 8 will produce them) | `TableFormattingContext` |
+| 12 | Layout: tables | `Layout/Table` | as WP 11; box trees already fixed up (as WP 8 will produce them) | `TableFormattingContext` incl. the table wrapper and captions |
 | 13 | Paint phase | `Layout/Paint` | Layout + Paint Abstractions; hand-built fragment trees (incl. `ImageFragment` and `BoxFragment.Background`) | `IPaintPhase` (display lists, compared as values) |
 | 14 | Core wiring | `Core` | all Abstractions, Host.Abstractions; every contract replaced by test doubles | event loop, loader, pipeline, image cache (`IImageLookup`, `IPaintResources`), UA sheet, in-process connection |
 | 15 | Host.Headless | `Host.Headless` | Host.Abstractions; a scripted fake `IEngineConnection` that delivers synthetic frames | PNG rendering library and CLI; a screenshot of a synthetic frame |
@@ -1342,7 +1380,7 @@ When `Html.Native` arrives, it adds one derived class and inherits the whole sui
 ### 8.3 Render screenshots (`tests/ManagedWebEngine.Render.Tests`)
 
 - Reference pages as HTML fixtures next to the tests, grouped by feature: `fixtures/block/`, `fixtures/inline/`, `fixtures/flex/`, `fixtures/table/`, `fixtures/text/`, `fixtures/images/`, `fixtures/backgrounds-borders/`, plus one page per milestone demo.
-- Each test renders one page through `Host.Headless` at a fixed viewport (800×600, scale 1) with the font system restricted to bundled test fonts (a constructor option of `Text.HarfBuzz`, so results do not depend on the fonts installed on the machine) and writes `<results>/<feature>/<page>.png`.
+- Each test renders one page through `Host.Headless` at a fixed viewport (800×600, scale 1) with the font system restricted to bundled test fonts (the constructor option of `Text.HarfBuzz` that WP 5 delivers, so results do not depend on the fonts installed on the machine) and writes `<results>/<feature>/<page>.png`.
 - M1 assertions: the PNG exists, is not blank, and a few probe pixels at known positions have the expected colour. Comparison against committed reference images is a later decision (see Q12).
 - Started in WP 17, the first point where a whole page can become pixels.
 - Before that, the WPs that produce pixels on their own write screenshots too: WP 7 (hand-built display lists rendered by `Paint.Skia`, `<results>/paint/<case>.png`), WP 15 (a synthetic frame written as PNG) and WP 16 (the demo window with a synthetic frame, through Avalonia's headless test platform; the WP verifies that it works with Avalonia 12).
@@ -1475,4 +1513,5 @@ Each question has options, the consequence of each, and a recommendation. The sk
 | 4.9 | Headless: "no window, CDP only" | M1 Headless renders PNG; CDP later | CDP is out of M1's scope |
 | 6 | implementations reference only their abstraction plus Dom/Core abstractions (ticket) | plus the abstractions of contracts they consume; no Core.Abstractions exists | layout and paint consume other contracts |
 | 7 | — | `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Render.Tests` | shared doubles for parallel WPs; render screenshots |
+| 4.3.3, 4.5.2 | abstraction projects hold the contract | two small pieces of shared static code live in Abstractions: `ComputedStyle.Initial`/`CreateAnonymous`/`InheritFrom` and `BoxModel` (delivered by WP 0) | the cascade, the box tree builder and the four parallel formatting contexts must compute these identically |
 | 7, 8.3 | CLAUDE.md (#1120): every rendering, layout, paint or host window ticket adds screenshot tests | layout WPs 8–13 and Core (WP 14) test values only; full render screenshots start with WP 17 (Q18) | no pixels exist before the implementations meet |
