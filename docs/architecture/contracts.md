@@ -4,13 +4,13 @@ Status: design for review, no code exists yet. As of: 2026-11-30.
 
 This document fixes the own DOM, every contract of the first milestone, the messages between engine and host, the project dependency graph and the cut into work packages. The foundation ticket implements the Abstractions and the DOM from it; the work packages in section 7 implement the rest.
 
-Input: `browser-engine-plan.md` (cited as "the plan") and the rules in `CLAUDE.md`. Where this document refines or deviates from the plan, it says so in a box marked **Refinement** or **Deviation**; all of them are collected again in section 9.2. Decisions the plan leaves open are not settled silently: they are listed in section 9.1 with options and a recommendation. The sketches below use the recommended option and are marked "(see Q*n*)" where an open question decides them.
+Input: `browser-engine-plan.md` (cited as "the plan") and the rules in `CLAUDE.md`. Where this document refines or deviates from the plan (or from `CLAUDE.md`), it says so in a box marked **Refinement** or **Deviation**; all of them are collected again in section 9.2. Decisions the plan leaves open are not settled silently: they are listed in section 9.1 with options and a recommendation. The sketches below use the recommended option and are marked "(see Q*n*)" where an open question decides them.
 
 **First milestone (M1):** a static page (HTML, CSS, text, images, no JavaScript) renders in an Avalonia demo window with an address bar, and as PNG in a headless host. Layout covers block, inline, flexbox and tables. html5lib-tests come with the HTML parser. First implementations: AngleSharp (HTML, CSS), HarfBuzzSharp (text), SkiaSharp (paint, image decoding), the runtime's HttpClient (net), Avalonia (demo host). Stack: .NET 11 (`net11.0`), C#, xUnit v3.
 
 The C# below are signature sketches: they fix names, shapes, ownership and sync/async. Doc comments, argument validation, `IDisposable` plumbing and obvious overloads are left out. Members marked `// M1: unused` exist so that the shape does not change later; implementations may ignore them in M1.
 
-Building block versions checked for this document (NuGet cache, public API by reflection): AngleSharp 1.5.0, AngleSharp.Css 1.0.0-beta.157, HarfBuzzSharp 8.3.1.5, SkiaSharp 3.119.4 (4.x exists too), Avalonia 12.1.3. The foundation ticket pins the versions.
+Building block versions checked for this document (NuGet cache, public API read by reflection): AngleSharp 1.5.0, AngleSharp.Css 1.0.0-beta.157, HarfBuzzSharp 8.3.1.5, SkiaSharp 3.119.4 (4.x exists too). For Avalonia only the version in the cache (12.1.3) was noted; its API was **not** checked by reflection, the demo host description (section 4.9) relies on its long-standing `WriteableBitmap` API and the Host.Demo work package verifies it. The foundation ticket pins the versions.
 
 ---
 
@@ -63,7 +63,8 @@ public abstract class Node
 {
     public NodeType NodeType { get; }
     public abstract string NodeName { get; }
-    public Document OwnerDocument { get; }          // a Document returns itself
+    public Document? OwnerDocument { get; }         // as in the DOM standard: null for a Document
+    public Document NodeDocument { get; }           // the standard's "node document": never null, a Document returns itself; what the engine uses
 
     // Tree links: plain fields behind non-virtual properties (fine seam, section 3).
     public Node? ParentNode { get; }
@@ -97,9 +98,11 @@ public struct ChildNodeEnumerator { public Node Current { get; } public bool Mov
 public sealed class Document : Node
 {
     public Url Url { get; }
-    public string CharacterSet { get; }             // WHATWG encoding name, e.g. "UTF-8"
+    public string CharacterSet { get; set; }        // WHATWG encoding name, e.g. "UTF-8"; set by the parser (read-only for script later)
     public string ContentType { get; }              // "text/html" in M1
     public DocumentMode Mode { get; set; }          // set by the parser (quirks)
+    public void MarkLayoutDirty();                   // sets LayoutDirty on the document; DOM mutations call it, Core calls it e.g. after an image finished loading
+    public void ClearLayoutDirty();                  // called by Core after a layout pass
     public DocumentType? Doctype { get; }
     public Element? DocumentElement { get; }
     public Element? Head { get; }
@@ -219,6 +222,7 @@ Decisions inside the DOM (technical, no open question):
 - **One `Element` class in M1**, plus `TemplateElement` (the parser and html5lib-tests need template contents as a separate fragment). Per-interface classes (`HTMLImageElement`, ...) arrive with the Web APIs. `Document.CreateElement*` then goes through an element factory keyed by namespace and local name; adding that later does not change any signature above.
 - **Attributes are values, not nodes.** `Attr` nodes (DOM standard) are created lazily by the bindings later; style and layout never need them. This keeps attribute lookup an array scan without allocations.
 - **Names are interned.** Local names, attribute names, ids and class tokens go through a process-wide name table (`DomNames.Intern(string)`), pre-seeded with all names from the HTML, SVG and MathML specifications, exposed as constants (`HtmlNames.Div`, `HtmlNames.Img`, ...). Ordinal string equality is always correct; reference equality is an allowed fast path for interned names. Selector matching uses it.
+- **The name table is the one thread-safe part of the DOM** and the explicit exception to the "no locks, no concurrent collections" rule of section 2.7: parsers on worker threads and the engine threads of several pages intern names at the same time. The seeded well-known names are a frozen, read-only set (lock-free reads); names not in it go into a `ConcurrentDictionary<string, string>` (lock-free reads, synchronized inserts). Interning is called while building nodes, never on the style or layout hot path, which only compares the already interned strings.
 - **Namespaces** follow the DOM standard. HTML elements created by the HTML parser are in `Namespaces.Html`; `<svg>` and `<math>` subtrees get their namespaces and the parser's attribute adjustments (needed by html5lib-tests, not rendered in M1).
 
 ### 2.3 Tree mutation API
@@ -226,7 +230,7 @@ Decisions inside the DOM (technical, no open question):
 Mutation methods follow the DOM standard's algorithms ("pre-insert", "remove", "replace", "adopt") including their validity checks. The parser uses the same public API as everyone else; there is no hidden parser-only insertion path that skips invalidation, except that the parser may insert into a `Document` before it is handed to Core (see threading, section 2.7), when no listener is attached.
 
 - Inserting a node that has a parent removes it from the old parent first. Inserting a `DocumentFragment` moves its children.
-- A node from another `Document` is adopted (its `OwnerDocument` changes).
+- A node from another `Document` is adopted (its `NodeDocument` changes).
 - `TextContent` setter replaces all children with one `Text` node.
 - `Element.SetAttribute` for `id` and `class` updates the cached `Id`, `ClassList` and the document's id map.
 
@@ -292,6 +296,7 @@ public interface IDomMutationListener
 - **Ownership transfer** is allowed while a document is not attached to a page: the parser may build a `Document` on a worker thread and hand the finished object to the engine thread. After the handover only the engine thread touches it.
 - Style, layout and paint (display list building) run on the engine thread in M1 and read the DOM while nothing mutates it (the event loop runs them between tasks). Parallel styling later would rely on the same guarantee: the DOM is read-only during the rendering update.
 - Debug builds check thread affinity on mutation (`Document.VerifyAccess()`); release builds do not.
+- The one exception is the process-wide name table (section 2.2), which is thread-safe by design.
 
 ### 2.8 Shared primitives (`ManagedWebEngine.Primitives`, in the Dom assembly)
 
@@ -595,9 +600,12 @@ public sealed class ElementStyle                                // the content o
     public ComputedStyle Style { get; }
     public ComputedStyle? Before { get; }                       // ::before, null if content is none (see Q7)
     public ComputedStyle? After { get; }
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null);
     public static ElementStyle? Of(Element element);            // typed read of the slot, no interface call
 }
 ```
+
+Writing the slot is a plain assignment, `element.StyleData = new ElementStyle(...)`. In the engine only the style engine does it; tests of layout (section 7) do it by hand to set up styled DOMs without a cascade.
 
 What the style engine does, in this order: collects rules from the sheets (evaluating `@media` against `StyleEnvironment`), matches selectors right-to-left against our DOM (using `Id`, `ClassList`, interned names and a rule hash by id/class/tag), adds the `style` attribute's declarations (parsed with `ICssParser.ParseDeclarations`, which the engine receives in its constructor) and the HTML presentational hints (`width`/`height` on `img`, `td`, `table`; `bgcolor`; `align`; `border`, `cellpadding`, `cellspacing` on tables; `<font color size face>`; `hidden`) as author-level declarations with specificity zero, cascades by origin, importance, specificity and order, resolves inheritance and computes values (em/rem/vw to px, keywords to enums, `currentcolor`). Identical computed styles may be shared between elements (one immutable instance).
 
@@ -605,7 +613,7 @@ The UA style sheet (the HTML standard's "Rendering" section) is CSS text owned b
 
 #### 4.3.3 Computed style
 
-One sealed, immutable class with typed properties; no string lookups on the hot path. It covers what block, inline, flex and table layout and paint need in M1. Lengths are CSS px (`float`); percentages stay percentages until layout resolves them.
+One sealed, immutable record with typed, init-only properties; no string lookups on the hot path. It covers what block, inline, flex and table layout and paint need in M1. Lengths are CSS px (`float`); percentages stay percentages until layout resolves them.
 
 ```csharp
 public readonly record struct LengthPercentage(float Value, bool IsPercentage);
@@ -613,88 +621,99 @@ public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind)
 public readonly record struct MaxSize(float Value, LengthKind Kind);                  // None, Length, Percentage
 public enum LengthKind : byte { Auto, Length, Percentage, None }
 
-public sealed class ComputedStyle
+public sealed record ComputedStyle
 {
+    // Construction: start from Initial (every property at its CSS initial value) and use `with`.
+    // The cascade builds styles this way; tests build them the same way by hand.
+    public static ComputedStyle Initial { get; }
+
+    // Style of an anonymous box (anonymous block, anonymous table parts, anonymous flex item, list marker):
+    // inherited properties from the parent, all others initial, with the given display. CSS 2.2 §9.2.1.1.
+    public static ComputedStyle CreateAnonymous(ComputedStyle parent, Display display);
+
+    // Style of a child that is not an element (text): the parent's inherited properties.
+    public static ComputedStyle InheritFrom(ComputedStyle parent);
+
     // Box generation and positioning
-    public Display Display { get; }                // outer/inner pair, see below
-    public Position Position { get; }              // Static, Relative, Absolute, Fixed, Sticky (see Q7)
-    public Float Float { get; }                    // None, Left, Right (see Q7)
-    public Clear Clear { get; }
-    public LengthPercentageAuto Top { get; } /* Right, Bottom, Left */
-    public int? ZIndex { get; }                    // null = auto
-    public Visibility Visibility { get; }
-    public float Opacity { get; }
-    public Overflow OverflowX { get; } /* OverflowY */
+    public Display Display { get; init; }                // outer/inner pair, see below
+    public Position Position { get; init; }              // Static, Relative, Absolute, Fixed, Sticky (see Q7)
+    public Float Float { get; init; }                    // None, Left, Right (see Q7)
+    public Clear Clear { get; init; }
+    public LengthPercentageAuto Top { get; init; } /* Right, Bottom, Left */
+    public int? ZIndex { get; init; }                    // null = auto
+    public Visibility Visibility { get; init; }
+    public float Opacity { get; init; }
+    public Overflow OverflowX { get; init; } /* OverflowY */
 
     // Box model
-    public BoxSizing BoxSizing { get; }
-    public LengthPercentageAuto Width { get; } /* Height */
-    public LengthPercentageAuto MinWidth { get; } /* MinHeight; Auto = 0 except for flex items */
-    public MaxSize MaxWidth { get; } /* MaxHeight */
-    public LengthPercentageAuto MarginTop { get; } /* MarginRight, MarginBottom, MarginLeft */
-    public LengthPercentage PaddingTop { get; } /* PaddingRight, PaddingBottom, PaddingLeft */
-    public float BorderTopWidth { get; } /* ...Right, Bottom, Left; 0 if style none/hidden */
-    public BorderStyle BorderTopStyle { get; } /* ... */
-    public Color BorderTopColor { get; } /* ... */
-    public LengthPercentage BorderTopLeftRadius { get; } /* the four corners, horizontal and vertical radius */
+    public BoxSizing BoxSizing { get; init; }
+    public LengthPercentageAuto Width { get; init; } /* Height */
+    public LengthPercentageAuto MinWidth { get; init; } /* MinHeight; Auto = 0 except for flex items */
+    public MaxSize MaxWidth { get; init; } /* MaxHeight */
+    public LengthPercentageAuto MarginTop { get; init; } /* MarginRight, MarginBottom, MarginLeft */
+    public LengthPercentage PaddingTop { get; init; } /* PaddingRight, PaddingBottom, PaddingLeft */
+    public float BorderTopWidth { get; init; } /* ...Right, Bottom, Left; 0 if style none/hidden */
+    public BorderStyle BorderTopStyle { get; init; } /* ... */
+    public Color BorderTopColor { get; init; } /* ... */
+    public LengthPercentage BorderTopLeftRadius { get; init; } /* the four corners, horizontal and vertical radius */
 
     // Fonts and text
-    public IReadOnlyList<string> FontFamily { get; }   // generic families as "serif", "sans-serif", "monospace", ...
-    public float FontSize { get; }
-    public int FontWeight { get; }                     // 1..1000
-    public FontStyle FontStyle { get; }                // Normal, Italic, Oblique
-    public LineHeight LineHeight { get; }              // Normal, Number, Length
-    public Color Color { get; }
-    public TextAlign TextAlign { get; }                // Start, End, Left, Right, Center, Justify
-    public TextDecorationLine TextDecorationLine { get; }  // flags: Underline, Overline, LineThrough
-    public Color TextDecorationColor { get; }
-    public TextDecorationStyle TextDecorationStyle { get; }
-    public TextTransform TextTransform { get; }
-    public LengthPercentage TextIndent { get; }
-    public WhiteSpaceCollapse WhiteSpaceCollapse { get; }   // Collapse, Preserve, PreserveBreaks, BreakSpaces
-    public TextWrapMode TextWrapMode { get; }               // Wrap, NoWrap (white-space longhands)
-    public WordBreak WordBreak { get; }
-    public OverflowWrap OverflowWrap { get; }
-    public float LetterSpacing { get; } /* WordSpacing */
-    public VerticalAlign VerticalAlign { get; }             // keyword or length/percentage; also used by table cells
-    public Direction Direction { get; }                     // Ltr, Rtl (see Q16)
+    public IReadOnlyList<string> FontFamily { get; init; }   // generic families as "serif", "sans-serif", "monospace", ...
+    public float FontSize { get; init; }
+    public int FontWeight { get; init; }                     // 1..1000
+    public FontStyle FontStyle { get; init; }                // Normal, Italic, Oblique
+    public LineHeight LineHeight { get; init; }              // Normal, Number, Length
+    public Color Color { get; init; }
+    public TextAlign TextAlign { get; init; }                // Start, End, Left, Right, Center, Justify
+    public TextDecorationLine TextDecorationLine { get; init; }  // flags: Underline, Overline, LineThrough
+    public Color TextDecorationColor { get; init; }
+    public TextDecorationStyle TextDecorationStyle { get; init; }
+    public TextTransform TextTransform { get; init; }
+    public LengthPercentage TextIndent { get; init; }
+    public WhiteSpaceCollapse WhiteSpaceCollapse { get; init; }   // Collapse, Preserve, PreserveBreaks, BreakSpaces
+    public TextWrapMode TextWrapMode { get; init; }               // Wrap, NoWrap (white-space longhands)
+    public WordBreak WordBreak { get; init; }
+    public OverflowWrap OverflowWrap { get; init; }
+    public float LetterSpacing { get; init; } /* WordSpacing */
+    public VerticalAlign VerticalAlign { get; init; }             // keyword or length/percentage; also used by table cells
+    public Direction Direction { get; init; }                     // Ltr, Rtl (see Q16)
 
     // Backgrounds (M1: one layer)
-    public Color BackgroundColor { get; }
-    public Url? BackgroundImage { get; }                    // url() only; gradients later
-    public BackgroundRepeat BackgroundRepeat { get; }
-    public LengthPercentage BackgroundPositionX { get; } /* BackgroundPositionY */
-    public BackgroundSize BackgroundSize { get; }
+    public Color BackgroundColor { get; init; }
+    public Url? BackgroundImage { get; init; }                    // url() only; gradients later
+    public BackgroundRepeat BackgroundRepeat { get; init; }
+    public LengthPercentage BackgroundPositionX { get; init; } /* BackgroundPositionY */
+    public BackgroundSize BackgroundSize { get; init; }
 
     // Lists
-    public ListStyleType ListStyleType { get; }             // None, Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman
-    public ListStylePosition ListStylePosition { get; }
+    public ListStyleType ListStyleType { get; init; }             // None, Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman
+    public ListStylePosition ListStylePosition { get; init; }
 
     // Flexbox
-    public FlexDirection FlexDirection { get; }
-    public FlexWrap FlexWrap { get; }
-    public JustifyContent JustifyContent { get; }
-    public AlignItems AlignItems { get; }
-    public AlignSelf AlignSelf { get; }
-    public AlignContent AlignContent { get; }
-    public float FlexGrow { get; } /* FlexShrink */
-    public LengthPercentageAuto FlexBasis { get; }          // Auto = use width/height; content keyword later
-    public int Order { get; }
-    public LengthPercentage RowGap { get; } /* ColumnGap */
+    public FlexDirection FlexDirection { get; init; }
+    public FlexWrap FlexWrap { get; init; }
+    public JustifyContent JustifyContent { get; init; }
+    public AlignItems AlignItems { get; init; }
+    public AlignSelf AlignSelf { get; init; }
+    public AlignContent AlignContent { get; init; }
+    public float FlexGrow { get; init; } /* FlexShrink */
+    public LengthPercentageAuto FlexBasis { get; init; }          // Auto = use width/height; content keyword later
+    public int Order { get; init; }
+    public LengthPercentage RowGap { get; init; } /* ColumnGap */
 
     // Tables
-    public BorderCollapse BorderCollapse { get; }
-    public float BorderSpacingHorizontal { get; } /* BorderSpacingVertical */
-    public TableLayout TableLayout { get; }
-    public CaptionSide CaptionSide { get; }
-    public EmptyCells EmptyCells { get; }
-    public int ColumnSpan { get; } /* RowSpan: from the colspan/rowspan attributes, carried here so layout does not read attributes */
+    public BorderCollapse BorderCollapse { get; init; }
+    public float BorderSpacingHorizontal { get; init; } /* BorderSpacingVertical */
+    public TableLayout TableLayout { get; init; }
+    public CaptionSide CaptionSide { get; init; }
+    public EmptyCells EmptyCells { get; init; }
+    public int ColumnSpan { get; init; } /* RowSpan: from the colspan/rowspan attributes, carried here so layout does not read attributes */
 
     // Generated content (only on Before/After styles)
-    public string? Content { get; }                         // M1: string content only (see Q7)
+    public string? Content { get; init; }                         // M1: string content only (see Q7)
 
     // Replaced elements
-    public ObjectFit ObjectFit { get; }
+    public ObjectFit ObjectFit { get; init; }
 }
 
 public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem)
@@ -707,7 +726,7 @@ public enum DisplayOutside : byte { None, Contents, Block, Inline, TableRowGroup
 public enum DisplayInside : byte { Flow, FlowRoot, Flex, Table }
 ```
 
-The property enums (`Position`, `Float`, `BorderStyle`, ...) hold the keywords of the respective specifications. Properties outside this list are not computed in M1; adding one later is additive.
+The property enums (`Position`, `Float`, `BorderStyle`, ...) hold the keywords of the respective specifications. Which properties are inherited is part of the type (used by `CreateAnonymous` and `InheritFrom`), so the cascade and the layout's box generation agree on it. The record's generated equality compares `FontFamily` by reference, so `ComputedStyle` overrides `Equals`/`GetHashCode` to compare it by content; then identical styles can be shared. **Blockification** (children of a flex container, `float`, absolute positioning, CSS Display §2.7) happens at computed-value time, so it is the style engine's job: layout sees the blockified `Display`. Properties outside this list are not computed in M1; adding one later is additive.
 
 ### 4.4 Text (`ManagedWebEngine.Text.Abstractions`)
 
@@ -812,17 +831,23 @@ public interface ILayoutEngine
 
 public readonly record struct LayoutEnvironment(Size ViewportCssPx, float DevicePixelRatio);
 
-public interface IReplacedContent                     // implemented by Core: what layout needs to know about images
+public interface IImageLookup                          // implemented by Core's image cache: what layout needs to know about images
 {
-    // Natural size in CSS px and the image handle, if decoded. False while loading or broken.
+    // Image of a replaced element (<img>): natural size in CSS px and the handle, if decoded. False while loading or broken.
     bool TryGetImage(Element element, out Size naturalSize, out ImageId image);
+
+    // Image of a CSS url() (background-image), resolved against nothing: the Url in ComputedStyle is already absolute.
+    bool TryGetImage(Url url, out Size naturalSize, out ImageId image);
 }
 ```
+
+Images reach the display list only through layout: layout asks `IImageLookup` and writes the resolved `ImageId` and natural size into the fragments (`ImageFragment` for `<img>`, `BoxFragment.Background` for `background-image`, section 4.5.3). The paint phase gets no lookup of its own; it works only on fragments. An image that is still loading or broken resolves to nothing: a replaced box keeps its `width`/`height`-given size, a background shows only its colour; when the image arrives, Core marks layout dirty (section 4.8) and the next pass picks it up.
 
 `ILayoutEngine`'s implementation receives its services in its constructor:
 
 ```csharp
-public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IReplacedContent ReplacedContent);
+public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IImageLookup Images,
+    FormattingContextSet FormattingContexts);                     // section 4.5.2
 ```
 
 #### 4.5.2 Box tree and formatting contexts
@@ -830,22 +855,39 @@ public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILine
 ```csharp
 public abstract class Box
 {
+    protected Box(Node? node, ComputedStyle style);
     public Node? Node { get; }                      // null for anonymous boxes
     public ComputedStyle Style { get; }
     public Box? Parent { get; }
     public IReadOnlyList<Box> Children { get; }
+    public void AppendChild(Box child);             // used by the box tree builder and by tests; formatting contexts never call it
+
+    // Which formatting context lays out this box's contents; the dispatcher picks the context from it.
+    public abstract FormattingContextKind ContentFormattingContext { get; }
 }
 
-public sealed class BlockContainerBox : Box { public bool EstablishesBfc { get; } public bool ChildrenAreInline { get; } }
-public sealed class InlineBox : Box { }               // <span>, <a>, ...
+public enum FormattingContextKind : byte { Block, Inline, Flex, Table, None }   // None: text, line break, replaced, marker (atoms)
+
+// Every concrete box type has a public constructor (node, style, plus its own values), so tests build box trees by hand.
+public sealed class BlockContainerBox : Box        // ContentFormattingContext = Inline if ChildrenAreInline, else Block
+{
+    public BlockContainerBox(Node? node, ComputedStyle style, bool childrenAreInline, bool establishesBfc);
+    public bool ChildrenAreInline { get; }
+    public bool EstablishesBfc { get; }
+}
+public sealed class InlineBox : Box { }               // <span>, <a>, ...; laid out by the inline context of its block container
 public sealed class TextBox : Box { public string Text { get; } }   // whitespace not yet collapsed
 public sealed class LineBreakBox : Box { }            // <br>
-public sealed class ReplacedBox : Box { public ImageId? Image { get; } public Size NaturalSize { get; } }   // <img>
-public sealed class FlexContainerBox : Box { }
-public sealed class TableWrapperBox : Box { }         // holds the table box and captions
-public sealed class TableBox : Box { }
-public sealed class TableRowGroupBox : Box { } /* TableRowBox, TableCellBox, TableColumnBox, TableColumnGroupBox, TableCaptionBox */
+public sealed class ReplacedBox : Box { public ImageId? Image { get; } public Size NaturalSize { get; } }   // <img>, resolved through IImageLookup
+public sealed class FlexContainerBox : Box { }        // Flex
+public sealed class TableWrapperBox : Box { }         // Block: holds the table box and captions
+public sealed class TableBox : Box { }                // Table
+public sealed class TableRowGroupBox : Box { } /* TableRowBox, TableCellBox (Block or Inline like a block container), TableColumnBox, TableColumnGroupBox, TableCaptionBox */
 public sealed class ListMarkerBox : Box { public string? Text { get; } }
+
+// The formatting contexts the dispatcher may use, one per kind. The host's composition root (WP 17) fills it
+// through EngineServices with the real contexts; a test fills the kinds it does not test with stubs from tests/ManagedWebEngine.TestDoubles.
+public sealed record FormattingContextSet(IFormattingContext Block, IFormattingContext Inline, IFormattingContext Flex, IFormattingContext Table);
 
 public interface IFormattingContext
 {
@@ -879,7 +921,7 @@ public sealed record LayoutResult(BoxFragment Fragment)
 
 public interface ILayoutContext
 {
-    // Lays out a child box with the formatting context its style selects (dispatcher).
+    // Lays out a child box with the context from FormattingContextSet that matches child.ContentFormattingContext (dispatcher).
     LayoutResult LayoutChild(Box child, in ConstraintSpace space);
     IntrinsicSizes GetIntrinsicSizes(Box child);
     IFontSystem Fonts { get; }
@@ -889,7 +931,20 @@ public interface ILayoutContext
 }
 ```
 
-The formatting contexts of M1 and who builds them (section 7): block flow (`BlockFormattingContext`: block boxes, margins and margin collapsing, `width`/`height`/min/max, `box-sizing`, `overflow` clipping, list markers), inline flow (`InlineFormattingContext`: whitespace collapsing, `text-transform`, shaping, line breaking, line boxes, `text-align`, `vertical-align`, `line-height`, inline-block atoms, replaced elements), flex (`FlexFormattingContext`: the CSS Flexbox algorithm, single and multi line), table (`TableFormattingContext`: anonymous table box fix-up, auto and fixed table layout, `colspan`/`rowspan`, `border-spacing`, `border-collapse`). Floats and positioned layout are not listed (see Q7).
+**Who generates boxes.** The box tree builder (part of `ILayoutEngine`'s implementation, WP 8) is the only owner of box generation. It produces a complete, valid box tree before any formatting context runs:
+
+- one box per element by its computed `Display` (`display: none` makes none, `contents` makes none but keeps the children);
+- anonymous block boxes around inline content next to blocks, and the block-in-inline split (CSS 2.2 §9.2.1.1);
+- the anonymous table objects of CSS Tables §3.9 ("table fix-up": missing table, row group, row and cell boxes, the table wrapper box);
+- anonymous flex items around runs of text directly inside a flex container (the blockification of element children is already in the computed style, section 4.3.3);
+- `::before`/`::after` boxes from `ElementStyle.Before`/`After`, and list marker boxes for `display: list-item`;
+- anonymous boxes get their style from `ComputedStyle.CreateAnonymous`, text boxes from `ComputedStyle.InheritFrom`.
+
+Formatting contexts receive finished boxes and never change the tree.
+
+**Who sizes what.** The parent's formatting context resolves a child's margins, borders, padding and (where the parent decides it, as for blocks in flow, flex items and table cells) its border-box inline size, and passes that size with `IsFixedInlineSize`. The child's context (picked by the dispatcher) lays out the child's contents and returns the child's `BoxFragment`, with its block size where the parent did not fix it.
+
+The formatting contexts of M1 and who builds them (section 7): block flow (`BlockFormattingContext`: block-level children, margins and margin collapsing, `width`/`height`/min/max, `box-sizing`, `overflow` clipping, list marker placement), inline flow (`InlineFormattingContext`: whitespace collapsing, `text-transform`, shaping, line breaking, line boxes, `text-align`, `vertical-align`, `line-height`, inline-block atoms, replaced elements), flex (`FlexFormattingContext`: the CSS Flexbox algorithm, single and multi line), table (`TableFormattingContext`: auto and fixed table layout on the fixed-up box tree, `colspan`/`rowspan`, `border-spacing`, `border-collapse`). Each implements `IFormattingContext` and depends only on Layout.Abstractions; none of them knows another's class. Floats and positioned layout are not listed (see Q7).
 
 #### 4.5.3 Fragment output
 
@@ -915,7 +970,10 @@ public sealed class BoxFragment : Fragment
     public Edges Padding { get; }
     public IReadOnlyList<Fragment> Children { get; }
     public bool ClipsOverflow { get; }
+    public BackgroundImage? Background { get; }     // resolved by layout through IImageLookup; null if none, loading or broken
 }
+
+public sealed record BackgroundImage(ImageId Image, Size NaturalSize);   // position, size and repeat come from Style; the paint phase computes the tiles
 
 public sealed class LineFragment : Fragment { public IReadOnlyList<Fragment> Children { get; } public float Baseline { get; } }
 public sealed class TextFragment : Fragment
@@ -927,7 +985,7 @@ public sealed class TextFragment : Fragment
 public sealed class ImageFragment : Fragment { public ComputedStyle Style { get; } public ImageId Image { get; } public Rect ContentRect { get; } }
 ```
 
-Fragments are immutable once produced. M1 throws the box and fragment trees away and rebuilds them on every layout.
+Every fragment type has a public constructor taking all its properties, so the paint phase's tests (WP 13) build fragment trees by hand. Fragments are immutable once produced. M1 throws the box and fragment trees away and rebuilds them on every layout.
 
 #### 4.5.4 Paint phase (fragments to display list)
 
@@ -935,6 +993,7 @@ Fragments are immutable once produced. M1 throws the box and fragment trees away
 public interface IPaintPhase
 {
     // Walks the fragment tree in CSS painting order (CSS 2.2 Appendix E) and produces the display list for the viewport.
+    // Needs nothing but the fragments: images are already resolved to ImageIds (ImageFragment, BoxFragment.Background).
     DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx);
 }
 ```
@@ -1062,6 +1121,7 @@ public sealed record EngineServices                  // composition root input; 
     public required ITextShaper Shaper { get; init; }
     public required ILineBreaker LineBreaker { get; init; }
     public required Func<LayoutServices, ILayoutEngine> Layout { get; init; }
+    public required FormattingContextSet FormattingContexts { get; init; }
     public required IPaintPhase PaintPhase { get; init; }
     public required IPaintBackend Paint { get; init; }
     public required IImageDecoder Images { get; init; }
@@ -1078,9 +1138,9 @@ Inside Core (not contracts, listed so the wiring work package knows its scope):
 
 - **Event loop skeleton.** One engine thread per page with a task queue and a `SynchronizationContext` that posts continuations back to it, so `await` inside Core returns to the engine thread. After each task, if the document has dirty flags and the host has acknowledged the previous frame, a rendering update runs: `UpdateStyles` → `Layout` → `BuildDisplayList` → `Render` → frame delivery.
 - **Resource loader.** `http`/`https` through `IHttpTransport`, following up to 20 redirects; `file:` from the file system (needed by the headless host's reference pages); `data:` decoded in Core; `about:blank`. Charset from `Content-Type` goes to the parser as `TransportEncoding`.
-- **Pipeline for one navigation.** Load the document bytes → `IHtmlParser.ParseDocument` (off the engine thread) → hand over the document → collect `<style>` and `<link rel=stylesheet>` in document order, fetch linked sheets and `@import` targets, parse with `ICssParser` → `IStyleEngine.SetStyleSheets` (UA sheet first) → first rendering update → fetch and decode `<img src>` and `background-image` URLs in parallel (decoding off the engine thread), each finished image marks layout dirty → load state `Complete` when the document, all style sheets and all images are done or failed.
+- **Pipeline for one navigation.** Load the document bytes → `IHtmlParser.ParseDocument` (off the engine thread) → hand over the document → collect `<style>` and `<link rel=stylesheet>` in document order, fetch linked sheets and `@import` targets, parse with `ICssParser` → `IStyleEngine.SetStyleSheets` (UA sheet first) → first rendering update → fetch and decode `<img src>` and `background-image` URLs in parallel (decoding off the engine thread), each finished image calls `Document.MarkLayoutDirty()` → load state `Complete` when the document, all style sheets and all images are done or failed.
 - **UA style sheet.** The HTML standard's "Rendering" section as an embedded CSS resource in Core.
-- **Image cache.** Assigns `ImageId`s, implements `IReplacedContent` and `IPaintResources`.
+- **Image cache.** Assigns `ImageId`s, implements `IImageLookup` and `IPaintResources`.
 - **Viewport scrolling** from wheel events, if Q8 says so.
 
 ### 4.9 Host (`ManagedWebEngine.Host.Abstractions`)
@@ -1214,34 +1274,36 @@ Rules (checked by a test in the foundation that reads the project references, or
 
 ## 7. Work packages of the first milestone
 
-Every work package (WP) below is one ticket. Each lists its project(s), what it needs, and what it delivers. "Needs" names only Abstractions and the DOM, never another WP's implementation code, except the last two integration steps, where that dependency is the point and is stated.
+Every work package (WP) below is one ticket. Each lists its project(s), what it needs, and what it delivers. "Needs" names only Abstractions, the DOM and the shared test doubles of WP 0, never another WP's implementation code, except the integration step WP 17, where that dependency is the point and is stated.
 
 | WP | Ticket | Projects | Needs | Delivers |
 |---|---|---|---|---|
-| 0 | **Foundation** | solution, `Directory.Build.props`, all `*.Abstractions` of section 4, `Host.Abstractions`, `Dom` (complete implementation incl. primitives, name table, dirty flags), `tests/ManagedWebEngine.Contracts.Tests` (base classes, no implementations yet), `tests/ManagedWebEngine.Dom.Tests`, the dependency-rule test | this document | Everything the other WPs compile against. |
+| 0 | **Foundation** | solution, `Directory.Build.props`, all `*.Abstractions` of section 4 (incl. `ComputedStyle.Initial`/`CreateAnonymous`/`InheritFrom`, box and fragment types with their constructors, `FormattingContextSet`), `Host.Abstractions`, `Dom` (complete implementation incl. primitives, thread-safe name table, dirty flags), `tests/ManagedWebEngine.Contracts.Tests` (abstract base classes, no implementations yet), `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Dom.Tests`, the dependency-rule test | this document | Everything the other WPs compile and test against. |
 | 1 | Net.HttpClient | `Net.HttpClient` + its contract tests | Net.Abstractions | `IHttpTransport` |
 | 2 | Html.AngleSharp | `Html.AngleSharp` + contract tests + `tests/ManagedWebEngine.Conformance.Html5Lib` with `report.md` | Html.Abstractions, Dom | `IHtmlParser`, html5lib percentage |
 | 3 | Css.AngleSharp | `Css.AngleSharp` + contract tests | Css.Abstractions | `ICssParser` |
-| 4 | Css.Cascade | `Css.Cascade` + contract tests | Css.Abstractions, Dom; uses a test `ICssParser` double built from hand-written `StyleSheet` objects | `IStyleEngine`, `ComputedStyle` computation, presentational hints |
+| 4 | Css.Cascade | `Css.Cascade` + contract tests | Css.Abstractions, Dom; a test `ICssParser` double returning hand-written `StyleSheet` objects | `IStyleEngine`: matching, cascade, computed values, blockification, presentational hints |
 | 5 | Text.HarfBuzz | `Text.HarfBuzz` + contract tests (incl. `LineBreakTest.txt`) | Text.Abstractions | `IFontSystem`, `ITextShaper`, `ILineBreaker` |
 | 6 | Images.Skia | `Images.Skia` + contract tests (PngSuite subset as fixtures) | Images.Abstractions | `IImageDecoder` |
-| 7 | Paint.Skia | `Paint.Skia` + contract tests | Paint.Abstractions; fonts through a test `IPaintResources` with a test font file | `IPaintBackend` |
-| 8 | Layout: box tree, dispatcher, block flow | `Layout` (box tree builder, `ILayoutEngine`, `ILayoutContext` dispatcher, `BlockFormattingContext`, list markers) | Layout/Css/Text Abstractions, Dom; styles set by hand (`ElementStyle` objects), text through a fixed-advance test shaper | `ILayoutEngine` for block content |
-| 9 | Layout: inline flow | `Layout/Inline` | Layout/Text Abstractions; hand-built box trees, test shaper and line breaker | `InlineFormattingContext` |
-| 10 | Layout: flexbox | `Layout/Flex` | Layout Abstractions; hand-built box trees, children laid out through a test `ILayoutContext` returning fixed sizes | `FlexFormattingContext` |
-| 11 | Layout: tables | `Layout/Table` | as WP 10 | `TableFormattingContext` |
-| 12 | Paint phase | `Layout/Paint` | Layout + Paint Abstractions; hand-built fragment trees | `IPaintPhase` (display lists, compared as values) |
-| 13 | Core wiring | `Core` | all Abstractions, Host.Abstractions; every contract replaced by test doubles | event loop, loader, pipeline, image cache, UA sheet, in-process connection |
-| 14 | Host.Headless | `Host.Headless` | Host.Abstractions; a scripted fake `IEngineConnection` for its tests | PNG rendering library and CLI |
-| 15 | Host.Demo | `Host.Demo` | Host.Abstractions; the same fake connection | Avalonia window, address bar, frame display, input forwarding, `CLAUDE.md` entry |
-| 16 | **Milestone integration** | composition roots of both hosts, `tests/ManagedWebEngine.Render.Tests` with reference pages | **all of WP 1–15** (explicit) | real pages rendering, render screenshots |
+| 7 | Paint.Skia | `Paint.Skia` + contract tests, screenshots of hand-built display lists | Paint.Abstractions; fonts and images through a test `IPaintResources` with a test font file | `IPaintBackend` |
+| 8 | Layout: box tree and dispatcher | `Layout` (box tree builder with all box generation of section 4.5.2, `ILayoutEngine`, `ILayoutContext` dispatcher over `FormattingContextSet`) | Layout/Css/Text/Images Abstractions, Dom; styled DOMs set up by hand (`ElementStyle` from `ComputedStyle.Initial with { ... }`); stub formatting contexts from the test doubles that return fixed-size fragments | `ILayoutEngine`; box trees checked as values |
+| 9 | Layout: block flow | `Layout/Block` | Layout Abstractions; hand-built box trees; child layout through a test `ILayoutContext` (fixed sizes for inline content) | `BlockFormattingContext` |
+| 10 | Layout: inline flow | `Layout/Inline` | Layout/Text Abstractions; hand-built box trees, the fixed-advance test shaper and a test line breaker | `InlineFormattingContext` |
+| 11 | Layout: flexbox | `Layout/Flex` | Layout Abstractions; hand-built box trees, children through a test `ILayoutContext` returning fixed sizes | `FlexFormattingContext` |
+| 12 | Layout: tables | `Layout/Table` | as WP 11; box trees already fixed up (as WP 8 will produce them) | `TableFormattingContext` |
+| 13 | Paint phase | `Layout/Paint` | Layout + Paint Abstractions; hand-built fragment trees (incl. `ImageFragment` and `BoxFragment.Background`) | `IPaintPhase` (display lists, compared as values) |
+| 14 | Core wiring | `Core` | all Abstractions, Host.Abstractions; every contract replaced by test doubles | event loop, loader, pipeline, image cache (`IImageLookup`, `IPaintResources`), UA sheet, in-process connection |
+| 15 | Host.Headless | `Host.Headless` | Host.Abstractions; a scripted fake `IEngineConnection` that delivers synthetic frames | PNG rendering library and CLI; a screenshot of a synthetic frame |
+| 16 | Host.Demo | `Host.Demo` | Host.Abstractions; the same fake connection | Avalonia window, address bar, frame display, input forwarding, a window screenshot with a synthetic frame, `CLAUDE.md` entry |
+| 17 | **Milestone integration** | composition roots of both hosts (building `EngineServices` incl. the real `FormattingContextSet`), `tests/ManagedWebEngine.Render.Tests` with reference pages | **all of WP 1–16** (explicit) | real pages rendering, render screenshots |
 
 Parallelism:
 
 - WP 0 first, alone.
-- After WP 0, **WP 1 to 15 can all run in parallel**: each one compiles only against the Abstractions and the DOM and tests with test doubles or hand-built inputs. WP 9 to 12 live in the same project as WP 8 but in their own folders, and `ILayoutContext` (an Abstraction) is the only thing they call across; if WP 8 is not merged yet, the WP creates the `ManagedWebEngine.Layout` project itself and the merge only combines project file entries.
-- WP 16 last. It is the only place where real implementations meet; problems found there come back to the owning WP as tickets.
-- The test doubles (a fixed-advance shaper, a scripted engine connection, a test `ILayoutContext`) live in `tests/ManagedWebEngine.TestDoubles`, created by WP 0, so parallel WPs do not write them twice.
+- After WP 0, **WP 1 to 16 can all run in parallel**. Each one compiles only against the Abstractions and the DOM and tests with the test doubles of WP 0 or hand-built inputs.
+- The layout WPs 8 to 13 share the project `ManagedWebEngine.Layout`, each in its own folder. They meet only through Layout.Abstractions: the dispatcher (WP 8) knows the formatting contexts only as `IFormattingContext` entries of `FormattingContextSet`; each context (WP 9 to 12) calls other contexts only through `ILayoutContext.LayoutChild`; no WP references another WP's class. Box generation belongs to WP 8 alone, so the contexts can rely on a complete box tree and their tests build such trees by hand. Whichever layout WP starts first creates the project; later merges only combine project file entries.
+- WP 17 last. It is the only place where real implementations meet; problems found there come back to the owning WP as tickets.
+- The test doubles live in `tests/ManagedWebEngine.TestDoubles`, created by WP 0, so parallel WPs do not write them twice: a fixed-advance text shaper and font system, a line breaker that breaks at spaces, stub formatting contexts returning fixed-size fragments, a test `ILayoutContext`, a test `IImageLookup`/`IPaintResources`, and a scripted `IEngineConnection`.
 
 ---
 
@@ -1282,7 +1344,9 @@ When `Html.Native` arrives, it adds one derived class and inherits the whole sui
 - Reference pages as HTML fixtures next to the tests, grouped by feature: `fixtures/block/`, `fixtures/inline/`, `fixtures/flex/`, `fixtures/table/`, `fixtures/text/`, `fixtures/images/`, `fixtures/backgrounds-borders/`, plus one page per milestone demo.
 - Each test renders one page through `Host.Headless` at a fixed viewport (800×600, scale 1) with the font system restricted to bundled test fonts (a constructor option of `Text.HarfBuzz`, so results do not depend on the fonts installed on the machine) and writes `<results>/<feature>/<page>.png`.
 - M1 assertions: the PNG exists, is not blank, and a few probe pixels at known positions have the expected colour. Comparison against committed reference images is a later decision (see Q12).
-- Started in WP 16; until then each layout and paint WP tests on display lists and fragments as values.
+- Started in WP 17, the first point where a whole page can become pixels.
+- Before that, the WPs that produce pixels on their own write screenshots too: WP 7 (hand-built display lists rendered by `Paint.Skia`, `<results>/paint/<case>.png`), WP 15 (a synthetic frame written as PNG) and WP 16 (the demo window with a synthetic frame, through Avalonia's headless test platform; the WP verifies that it works with Avalonia 12).
+- The layout WPs (8 to 13) and Core (14) change what a person will see, but cannot produce pixels without the other WPs' implementations; they test box trees, fragments and display lists as values. **This deviates from CLAUDE.md** (#1120: every ticket that changes rendering, layout or paint adds screenshot tests); see Q18 and section 9.2.
 
 ### 8.4 html5lib-tests (`tests/ManagedWebEngine.Conformance.Html5Lib`)
 
@@ -1391,7 +1455,13 @@ Each question has options, the consequence of each, and a recommendation. The sk
 - (b) In its own project (e.g. `Text.Unicode`) as a separate implementation of `ILineBreaker`. Reusable by any text implementation; one project more than the plan lists.
 - Recommendation: (b) if the person agrees to one more project, else (a).
 
-### 9.2 Deviations from and refinements of the plan
+**Q18. Screenshots before the integration step (deviation from CLAUDE.md).** CLAUDE.md (#1120) asks every ticket that changes rendering, layout, paint or a host's window for screenshot tests. Until WP 17 no page can become pixels, because that needs the implementations of all WPs together.
+- (a) As in section 8.3: Paint.Skia, Host.Headless and Host.Demo write screenshots of their own output (display lists, synthetic frames); the layout WPs and Core test values only, and the full render screenshots start in WP 17. Keeps all WPs parallel; CLAUDE.md gets an exception for these WPs until WP 17 is merged.
+- (b) The layout WPs also write screenshots, by rendering their fragments through the paint phase and Paint.Skia. They then depend on WP 7 and WP 13 code, so they can no longer run in parallel with them.
+- (c) Move all screenshot work to WP 17, including Paint.Skia's and the hosts'. Simplest, but the WPs that could show pixels do not.
+- Recommendation: (a). Host.Demo's window screenshot needs Avalonia's headless test package (`Avalonia.Headless`, MIT) as a test-only dependency.
+
+### 9.2 Deviations from and refinements of the plan and of CLAUDE.md
 
 | Where | Plan | This document | Why |
 |---|---|---|---|
@@ -1405,3 +1475,4 @@ Each question has options, the consequence of each, and a recommendation. The sk
 | 4.9 | Headless: "no window, CDP only" | M1 Headless renders PNG; CDP later | CDP is out of M1's scope |
 | 6 | implementations reference only their abstraction plus Dom/Core abstractions (ticket) | plus the abstractions of contracts they consume; no Core.Abstractions exists | layout and paint consume other contracts |
 | 7 | — | `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Render.Tests` | shared doubles for parallel WPs; render screenshots |
+| 7, 8.3 | CLAUDE.md (#1120): every rendering, layout, paint or host window ticket adds screenshot tests | layout WPs 8–13 and Core (WP 14) test values only; full render screenshots start with WP 17 (Q18) | no pixels exist before the implementations meet |
