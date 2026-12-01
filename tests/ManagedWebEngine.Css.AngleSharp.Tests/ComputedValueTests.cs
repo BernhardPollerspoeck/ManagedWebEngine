@@ -193,6 +193,13 @@ public sealed class ComputedValueTests
     }
 
     [Fact]
+    public void Flex_basis_content_is_kept()
+    {
+        Assert.Equal(LengthKind.Content, StyledDocument.Declarations("flex-basis: content").FlexBasis.Kind);
+        Assert.Equal(LengthKind.Auto, StyledDocument.Declarations("flex-basis: auto").FlexBasis.Kind);
+    }
+
+    [Fact]
     public void Table_properties()
     {
         var style = StyledDocument.Declarations(

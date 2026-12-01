@@ -117,12 +117,14 @@ public sealed class TableFixUpTests
     {
         var page = new LayoutHarness();
         var table = page.Add(page.Body, "table", Table);
-        page.Add(table, "td", Cell);
+        page.Add(table, "td", Cell with { Height = Px(50) });
         var after = page.Add(page.Body, "div", BlockStyle with { Height = Px(10) });
 
         var tree = page.Layout();
 
-        Assert.Equal(50, tree.BoxOf(table).Height);
+        var wrapper = tree.BoxesOf(table)[0];
+        Assert.IsType<TableWrapperBox>(((BoxFragment)wrapper.Fragment).Box);
+        Assert.Equal(50, wrapper.Height);
         Assert.Equal(50, tree.BoxOf(after).Y);
     }
 }

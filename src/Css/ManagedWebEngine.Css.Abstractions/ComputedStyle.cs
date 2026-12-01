@@ -187,7 +187,7 @@ public sealed record ComputedStyle
     public float FlexGrow { get; init; }
     public float FlexShrink { get; init; } = 1;
 
-    /// <summary>Auto = use width/height; content keyword later.</summary>
+    /// <summary>Auto = use width/height; Content = the content size (flex-basis: content).</summary>
     public LengthPercentageAuto FlexBasis { get; init; }
     public int Order { get; init; }
     public LengthPercentage RowGap { get; init; }
@@ -259,13 +259,14 @@ public sealed record ComputedStyle
 
 public readonly record struct LengthPercentage(float Value, bool IsPercentage);
 
-/// <summary>Kind Auto, Length or Percentage.</summary>
+/// <summary>Kind Auto, Length or Percentage; FlexBasis may also be Content.</summary>
 public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);
 
 /// <summary>Kind None, Length or Percentage.</summary>
 public readonly record struct MaxSize(float Value, LengthKind Kind);
 
-public enum LengthKind : byte { Auto, Length, Percentage, None }
+/// <summary>Content occurs only in <see cref="ComputedStyle.FlexBasis"/> (flex-basis: content).</summary>
+public enum LengthKind : byte { Auto, Length, Percentage, None, Content }
 
 /// <summary>One corner of border-radius: horizontal and vertical radius.</summary>
 public readonly record struct CornerRadius(LengthPercentage Horizontal, LengthPercentage Vertical);

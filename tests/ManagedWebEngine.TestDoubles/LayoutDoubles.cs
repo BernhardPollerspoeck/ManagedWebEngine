@@ -70,6 +70,8 @@ public sealed class TestLayoutContext(Size defaultChildSize, LayoutEnvironment e
         var size = _sizes.GetValueOrDefault(child, defaultChildSize);
         return new IntrinsicSizes(size.Width, size.Width);
     }
+
+    public IntrinsicSizes GetContentIntrinsicSizes(Box child) => GetIntrinsicSizes(child);
 }
 
 /// <summary>Images known by element or URL, for <see cref="IImageLookup"/> and <see cref="IPaintResources"/>.</summary>

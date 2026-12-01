@@ -1,4 +1,8 @@
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Html;
+using ManagedWebEngine.Net;
 
 namespace ManagedWebEngine.Core.Tests;
 
@@ -16,19 +20,171 @@ public sealed class InProcessEngineTests
     }
 
     [Fact]
-    public async Task Navigate_fails_cleanly_until_navigation_is_wired()
+    public async Task Navigate_to_an_unsupported_scheme_fails_and_shows_the_error_page()
     {
         await using var connection = InProcessEngine.Start(Fakes.Services());
         var page = new PageId(1);
         var navigation = new NavigationId(7);
 
         await connection.SendAsync(new CreatePage(page, 800, 600, 1), TestContext.Current.CancellationToken);
-        await connection.SendAsync(new Navigate(page, navigation, "https://example.test/"), TestContext.Current.CancellationToken);
+        await connection.SendAsync(new Navigate(page, navigation, "gopher://example.test/"), TestContext.Current.CancellationToken);
 
-        await ReadOneAsync(connection);
+        Assert.IsType<PageCreated>(await ReadOneAsync(connection));
+        Assert.Equal(new NavigationStarted(page, navigation, "gopher://example.test/"), await ReadOneAsync(connection));
+        Assert.Equal(new LoadStateChanged(page, navigation, LoadState.Loading), await ReadOneAsync(connection));
         var failed = Assert.IsType<NavigationFailed>(await ReadOneAsync(connection));
-        Assert.Equal(navigation, failed.Navigation);
-        Assert.Equal("https://example.test/", failed.Url);
+        Assert.Equal(NavigationError.UnsupportedScheme, failed.Error);
+        Assert.Equal("gopher://example.test/", failed.Url);
+        Assert.IsType<TitleChanged>(await ReadOneAsync(connection));
+        Assert.IsType<DocumentSizeChanged>(await ReadOneAsync(connection));
+        var frame = Assert.IsType<FrameReady>(await ReadOneAsync(connection));
+        Assert.Equal((800, 600), (frame.Width, frame.Height));
+        Assert.Equal(new LoadStateChanged(page, navigation, LoadState.Interactive), await ReadOneAsync(connection));
+    }
+
+    [Fact]
+    public async Task Complete_is_followed_by_a_frame_and_resize_renders_a_frame_of_the_new_size()
+    {
+        await using var connection = InProcessEngine.Start(Fakes.Services());
+        var page = new PageId(1);
+        var navigation = new NavigationId(1);
+        await connection.SendAsync(new CreatePage(page, 800, 600, 1), TestContext.Current.CancellationToken);
+        await connection.SendAsync(new Navigate(page, navigation, "data:text/html,<p>hi"), TestContext.Current.CancellationToken);
+
+        var committed = await ReadUntilAsync<NavigationCommitted>(connection, page);
+        Assert.Equal(200, committed.HttpStatus);
+        await ReadUntilAsync<LoadStateChanged>(connection, page, m => m.State == LoadState.Complete);
+        var afterComplete = await ReadUntilAsync<FrameReady>(connection, page);
+        await connection.SendAsync(new Resize(page, 400, 300, 2), TestContext.Current.CancellationToken);
+        await connection.SendAsync(new FrameAck(page, afterComplete.FrameId), TestContext.Current.CancellationToken);
+        var resized = await ReadUntilAsync<FrameReady>(connection, page);
+
+        Assert.Equal((400, 300, 2f), (resized.Width, resized.Height, resized.DeviceScale));
+        Assert.True(resized.FrameId > afterComplete.FrameId);
+    }
+
+    [Fact]
+    public async Task No_frame_and_no_interactive_before_the_linked_style_sheet_is_applied()
+    {
+        var log = new List<string>();
+        var sheet = new SlowStyleSheet();
+        var services = Fakes.Services() with
+        {
+            Http = sheet,
+            Html = new LinkingParser(),
+            CssParser = new EmptyCssParser(),
+            StyleEngine = _ => new Fakes.StyleEngine(log),
+        };
+        await using var connection = InProcessEngine.Start(services);
+        var page = new PageId(1);
+        var navigation = new NavigationId(1);
+        await connection.SendAsync(new CreatePage(page, 800, 600, 1), TestContext.Current.CancellationToken);
+        await connection.SendAsync(new Navigate(page, navigation, "data:text/html,linked"), TestContext.Current.CancellationToken);
+
+        await ReadUntilAsync<NavigationCommitted>(connection, page);
+        await sheet.Requested.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var early = await ReadForAsync(connection, TimeSpan.FromMilliseconds(500));
+
+        Assert.DoesNotContain(early, m => m is FrameReady or LoadStateChanged { State: LoadState.Interactive });
+
+        sheet.Release();
+        await ReadUntilAsync<FrameReady>(connection, page);
+        Assert.Equal("sheets", log[0]);
+    }
+
+    /// <summary>Every message that arrives within the time span.</summary>
+    private static async Task<List<EngineMessage>> ReadForAsync(IEngineConnection connection, TimeSpan duration)
+    {
+        var messages = new List<EngineMessage>();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(duration);
+        try
+        {
+            await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+            {
+                messages.Add(message);
+            }
+        }
+        catch (OperationCanceledException) when (!TestContext.Current.CancellationToken.IsCancellationRequested)
+        {
+        }
+
+        return messages;
+    }
+
+    /// <summary>Parses anything into a document whose head links https://example.test/site.css.</summary>
+    private sealed class LinkingParser : IHtmlParser
+    {
+        public HtmlParseResult ParseDocument(ReadOnlySpan<byte> bytes, in HtmlParseOptions options)
+        {
+            var document = new Document(options.DocumentUrl);
+            var html = document.AppendChild(document.CreateElement("html"));
+            var head = html.AppendChild(document.CreateElement("head"));
+            var link = document.CreateElement("link");
+            link.SetAttribute("rel", "stylesheet");
+            link.SetAttribute("href", "https://example.test/site.css");
+            head.AppendChild(link);
+            html.AppendChild(document.CreateElement("body"));
+            return new HtmlParseResult(document, "UTF-8", EncodingConfidence.Irrelevant);
+        }
+
+        public IReadOnlyList<Node> ParseFragment(string markup, Element context, in HtmlParseOptions options) => throw new NotSupportedException();
+    }
+
+    private sealed class EmptyCssParser : ICssParser
+    {
+        public StyleSheet ParseStyleSheet(string text, in CssParseOptions options) => new([], options.BaseUrl, options.Origin);
+
+        public DeclarationBlock ParseDeclarations(string text, in CssParseOptions options) => new([]);
+
+        public SelectorList? ParseSelector(string text) => null;
+    }
+
+    /// <summary>Answers the style sheet request only after <see cref="Release"/>.</summary>
+    private sealed class SlowStyleSheet : IHttpTransport
+    {
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Requested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release() => _release.SetResult();
+
+        public async Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
+        {
+            Requested.TrySetResult();
+            await _release.Task.WaitAsync(cancellationToken);
+            var headers = new HeaderList();
+            headers.Add("Content-Type", "text/css");
+            return new HttpResponse
+            {
+                Url = request.Url,
+                Status = 200,
+                StatusText = "OK",
+                Headers = headers,
+                Protocol = HttpProtocol.Http11,
+                Body = new MemoryStream("p { }"u8.ToArray()),
+            };
+        }
+    }
+
+    /// <summary>Reads messages, acknowledging every frame that is skipped, until one of type T (matching the filter) arrives.</summary>
+    private static async Task<T> ReadUntilAsync<T>(IEngineConnection connection, PageId page, Func<T, bool>? filter = null)
+        where T : EngineMessage
+    {
+        while (true)
+        {
+            var message = await ReadOneAsync(connection);
+            if (message is T match && (filter is null || filter(match)))
+            {
+                return match;
+            }
+
+            Assert.IsNotType<EngineFault>(message);
+            if (message is FrameReady frame)
+            {
+                await connection.SendAsync(new FrameAck(page, frame.FrameId), TestContext.Current.CancellationToken);
+            }
+        }
     }
 
     [Fact]

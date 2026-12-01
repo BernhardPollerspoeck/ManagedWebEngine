@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Images</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  .frame { display: inline-block; padding: 8px; border: 1px solid #9ca3af; background-color: #f9fafb; }
+  .tiled { height: 80px; margin-top: 16px; background-image: url(tile-20x20.png); border: 1px solid #93c5fd; }
+</style>
+</head>
+<body>
+<h1>Images</h1>
+<p>An &lt;img&gt; at its natural size (200 × 120), fetched and decoded by the engine:</p>
+<div class="frame"><img src="landscape-200x120.png" alt="A landscape"></div>
+<p>The same image scaled to a width of 100 px: <img src="landscape-200x120.png" width="100" alt="A small landscape"></p>
+<p>A CSS background image, repeated:</p>
+<div class="tiled"></div>
+</body>
+</html>

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Table: an old-style page layout table</title>
+<style>
+  body { margin: 0; background: #fff; font-family: serif; }
+</style>
+</head>
+<body>
+<table width="100%" cellspacing="0" cellpadding="8" border="0">
+  <tr>
+    <td colspan="2" bgcolor="#336699"><font color="#ffffff" size="5">My Home Page</font></td>
+  </tr>
+  <tr>
+    <td width="160" valign="top" bgcolor="#dddddd">
+      <a href="#">Home</a><br><a href="#">News</a><br><a href="#">Links</a><br><a href="#">Guestbook</a>
+    </td>
+    <td valign="top">
+      <h2>Welcome</h2>
+      <p>This page is laid out with a table, the way pages were built before CSS layout: a header row across both
+      columns, a fixed-width navigation column on the left and the content taking the rest of the width.</p>
+      <p>The navigation cell is 160px wide; the content cell gets everything else of the 100% wide table.</p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center" bgcolor="#eeeeee"><small>Last updated: today</small></td>
+  </tr>
+</table>
+</body>
+</html>

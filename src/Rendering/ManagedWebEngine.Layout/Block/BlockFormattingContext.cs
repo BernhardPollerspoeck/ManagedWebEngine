@@ -33,8 +33,8 @@ public sealed class BlockFormattingContext : IFormattingContext
         // CSS 2.2 §8.3.1: the last child's bottom margin collapses through only with an auto height and a zero min-height.
         // A percentage against an indefinite containing block height behaves as auto (and as zero for min-height).
         var indefiniteBase = space.PercentageResolutionBlockSize is null;
-        var heightIsAuto = style.Height.Kind == LengthKind.Auto || (style.Height.Kind == LengthKind.Percentage && indefiniteBase);
-        var minHeightIsZero = style.MinHeight.Kind == LengthKind.Auto || style.MinHeight.Value == 0
+        var heightIsAuto = space.IsContentBlockSize || style.Height.Kind == LengthKind.Auto || (style.Height.Kind == LengthKind.Percentage && indefiniteBase);
+        var minHeightIsZero = space.IsContentBlockSize || style.MinHeight.Kind == LengthKind.Auto || style.MinHeight.Value == 0
             || (style.MinHeight.Kind == LengthKind.Percentage && indefiniteBase);
         var collapseBottom = !establishesBfc && edges.Border.Bottom == 0 && edges.Padding.Bottom == 0
             && heightIsAuto && minHeightIsZero && !space.IsFixedBlockSize;
@@ -156,6 +156,20 @@ public sealed class BlockFormattingContext : IFormattingContext
     public IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context)
     {
         ArgumentNullException.ThrowIfNull(box);
+        var (min, max) = ContentSizes(box, context);
+        return LayoutHelpers.ApplyOwnWidth(box.Style, min, max);
+    }
+
+    public IntrinsicSizes ComputeContentIntrinsicSizes(Box box, ILayoutContext context)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        var (min, max) = ContentSizes(box, context);
+        return LayoutHelpers.ApplyExtras(box.Style, min, max);
+    }
+
+    // The min-content and max-content widths of the block-level children's margin boxes.
+    private static (float Min, float Max) ContentSizes(Box box, ILayoutContext context)
+    {
         ArgumentNullException.ThrowIfNull(context);
         var min = 0f;
         var max = 0f;
@@ -172,7 +186,7 @@ public sealed class BlockFormattingContext : IFormattingContext
             max = Math.Max(max, sizes.MaxContent + margins);
         }
 
-        return LayoutHelpers.ApplyOwnWidth(box.Style, min, max);
+        return (min, max);
     }
 
     // CSS 2.2 §10.3.3: auto margins share the free space; both auto centres; over-constrained (ltr) ignores margin-right.

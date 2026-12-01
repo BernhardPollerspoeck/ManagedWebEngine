@@ -121,8 +121,9 @@ public sealed class BoxTreeBuilder
         }
 
         BuildContent(element, style, children);
+        // A flex item establishes an independent formatting context (CSS Flexbox 1 §4).
         var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow
-            || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible;
+            || parentStyle.Display.Inside == DisplayInside.Flex || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible;
         output.Add(CreateBlockContainer(element, style, children, establishesBfc, background));
     }
 

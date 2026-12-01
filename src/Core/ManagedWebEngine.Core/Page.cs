@@ -1,0 +1,452 @@
+using System.Text;
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Html;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Net;
+using ManagedWebEngine.Paint;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Core;
+
+/// <summary>
+/// One page on the engine thread: navigation (load, parse, style sheets, images), the load state, and the rendering
+/// update with frame delivery (design sections 4.8 and 5). Every member runs on the engine thread.
+/// </summary>
+internal sealed class Page : IDisposable
+{
+    private const int MaxImportDepth = 5;
+
+    private readonly PageId _id;
+    private readonly EngineServices _services;
+    private readonly InProcessConnection _connection;
+    private readonly ResourceLoader _loader;
+    private readonly ImageCache _images;
+    private readonly IStyleEngine _styleEngine;
+    private readonly RenderingPipeline _pipeline;
+
+    private CancellationTokenSource? _loading;
+    private NavigationId _navigation;
+    private string? _currentUrl;
+    private Document? _document;
+    private bool _needsFrame;
+    private bool _loadsDone;
+    private bool _interactiveSent;
+    private bool _completeSent;
+
+    private IRenderSurface? _surface;
+    private long _frameId;
+    private FrameBufferHandle? _unackedFrame;
+    private Size _documentSize;
+
+    public Page(PageId id, int width, int height, float deviceScale, EngineServices services, InProcessConnection connection)
+    {
+        _id = id;
+        _services = services;
+        _connection = connection;
+        Width = width;
+        Height = height;
+        DeviceScale = deviceScale;
+        _loader = new ResourceLoader(services.Http);
+        _images = new ImageCache(services.Fonts);
+        _styleEngine = services.StyleEngine(services.CssParser);
+        var layout = services.Layout(new LayoutServices(services.Fonts, services.Shaper, services.LineBreaker, _images,
+            services.FormattingContexts));
+        _pipeline = new RenderingPipeline(_styleEngine, layout, services.PaintPhase, services.Paint, _images);
+    }
+
+    public int Width { get; private set; }
+
+    public int Height { get; private set; }
+
+    public float DeviceScale { get; private set; }
+
+    private StyleEnvironment StyleEnvironment =>
+        new(new Size(Width / DeviceScale, Height / DeviceScale), DeviceScale);
+
+    public void Resize(int width, int height, float deviceScale)
+    {
+        Width = width;
+        Height = height;
+        DeviceScale = deviceScale;
+        _needsFrame = true;
+    }
+
+    public void Navigate(NavigationId navigation, string url)
+    {
+        Stop();
+        var loading = new CancellationTokenSource();
+        _loading = loading;
+        _navigation = navigation;
+        _currentUrl = url;
+        _ = NavigateAsync(navigation, url, loading.Token);
+    }
+
+    public void Reload(NavigationId navigation)
+    {
+        if (_currentUrl is { } url)
+        {
+            Navigate(navigation, url);
+        }
+    }
+
+    /// <summary>Cancels the running navigation and its outstanding loads.</summary>
+    public void Stop()
+    {
+        _loading?.Cancel();
+        _loading?.Dispose();
+        _loading = null;
+    }
+
+    public void Acknowledge(long frameId)
+    {
+        if (frameId == _frameId && _unackedFrame is { } buffer)
+        {
+            _connection.FrameBuffers.Release(buffer);
+            _unackedFrame = null;
+        }
+    }
+
+    /// <summary>
+    /// The rendering update, run after every task of the engine thread: renders and delivers a frame if the page changed and
+    /// the host acknowledged the previous frame. Load state Complete goes out right before the frame that shows it.
+    /// </summary>
+    public void RenderIfNeeded()
+    {
+        if (_document is not { } document || _unackedFrame is not null || Width <= 0 || Height <= 0)
+        {
+            return;
+        }
+
+        if (!_needsFrame && !RenderingPipeline.NeedsUpdate(document))
+        {
+            return;
+        }
+
+        _needsFrame = false;
+        if (_loadsDone && _interactiveSent && !_completeSent)
+        {
+            _completeSent = true;
+            Publish(new LoadStateChanged(_id, _navigation, LoadState.Complete));
+        }
+
+        var size = new PixelSize(Width, Height);
+        if (_surface is null || _surface.Size != size)
+        {
+            _surface?.Dispose();
+            _surface = _services.Paint.CreateSurface(size);
+        }
+
+        var stride = Width * 4;
+        var handle = _connection.FrameBuffers.Allocate(stride, Height);
+        var documentSize = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride);
+        if (documentSize != _documentSize)
+        {
+            _documentSize = documentSize;
+            Publish(new DocumentSizeChanged(_id, documentSize.Width, documentSize.Height));
+        }
+
+        _frameId++;
+        _unackedFrame = handle;
+        Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle));
+
+        if (!_interactiveSent)
+        {
+            _interactiveSent = true;
+            Publish(new LoadStateChanged(_id, _navigation, LoadState.Interactive));
+            // Complete, if already reached, goes out with the next frame.
+            _needsFrame |= _loadsDone;
+        }
+    }
+
+    public void Dispose()
+    {
+        Stop();
+        _surface?.Dispose();
+        _surface = null;
+        if (_unackedFrame is { } buffer)
+        {
+            _connection.FrameBuffers.Release(buffer);
+            _unackedFrame = null;
+        }
+    }
+
+    private void Publish(EngineMessage message) => _connection.Publish(message);
+
+    private async Task NavigateAsync(NavigationId navigation, string urlText, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Publish(new NavigationStarted(_id, navigation, urlText));
+            Publish(new LoadStateChanged(_id, navigation, LoadState.Loading));
+
+            if (!Url.TryParse(urlText, null, out var url))
+            {
+                await ShowErrorAsync(navigation, urlText, null, NavigationError.InvalidUrl, "The address is not a valid URL.",
+                    cancellationToken);
+                return;
+            }
+
+            LoadedResource resource;
+            try
+            {
+                resource = await _loader.LoadAsync(url!, RequestDestination.Document, cancellationToken);
+            }
+            catch (NetException exception)
+            {
+                await ShowErrorAsync(navigation, urlText, url, ErrorOf(exception.Kind), exception.Message, cancellationToken);
+                return;
+            }
+
+            if (!IsHtml(resource.MimeType))
+            {
+                await ShowErrorAsync(navigation, urlText, resource.Url, NavigationError.Other,
+                    $"The content type \"{resource.MimeType ?? "unknown"}\" cannot be shown.", cancellationToken);
+                return;
+            }
+
+            var options = new HtmlParseOptions(resource.Url) { TransportEncoding = resource.Charset };
+            var parsed = await Task.Run(() => _services.Html.ParseDocument(resource.Body, options), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            Publish(new NavigationCommitted(_id, navigation, resource.Url.Href, resource.Status));
+            await ShowDocumentAsync(parsed.Document, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            Publish(new NavigationFailed(_id, navigation, urlText, NavigationError.Cancelled, "The navigation was cancelled."));
+        }
+        catch (Exception exception)
+        {
+            Publish(new EngineFault(_id, $"Navigation to {urlText} failed: {exception.Message}"));
+        }
+    }
+
+    /// <summary>Reports the failure and shows the engine's own error page in place of the document.</summary>
+    private async Task ShowErrorAsync(NavigationId navigation, string urlText, Url? url, NavigationError error, string message,
+        CancellationToken cancellationToken)
+    {
+        Publish(new NavigationFailed(_id, navigation, urlText, error, message));
+        Url.TryParse("about:blank", null, out var blank);
+        var bytes = ErrorPage.Build(urlText, "This page cannot be shown", message);
+        var parsed = await Task.Run(() => _services.Html.ParseDocument(bytes, new HtmlParseOptions(url ?? blank!)), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        await ShowDocumentAsync(parsed.Document, cancellationToken);
+    }
+
+    /// <summary>
+    /// Hands the document to the page: style sheets first, then the document becomes the page's (so the first rendering
+    /// update already has its sheets), then images; Complete when all are done. Until then the previous document stays.
+    /// </summary>
+    private async Task ShowDocumentAsync(Document document, CancellationToken cancellationToken)
+    {
+        var baseUrl = BaseUrlOf(document);
+        Publish(new TitleChanged(_id, document.Title));
+
+        var sheets = await LoadStyleSheetsAsync(document, baseUrl, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        _styleEngine.SetStyleSheets(document, sheets);
+
+        _document = document;
+        _documentSize = default;
+        _loadsDone = false;
+        _interactiveSent = false;
+        _completeSent = false;
+        _images.Clear();
+        _images.BaseUrl = baseUrl;
+        _needsFrame = true;
+
+        // The computed styles name the background images; the first rendering update runs while the images load.
+        _styleEngine.UpdateStyles(document, StyleEnvironment);
+        var imageUrls = CollectImageUrls(document, baseUrl);
+        await Task.WhenAll(imageUrls.Select(url => LoadImageAsync(document, url, cancellationToken)));
+        cancellationToken.ThrowIfCancellationRequested();
+
+        _loadsDone = true;
+        _needsFrame = true;
+    }
+
+    private async Task<IReadOnlyList<StyleSheet>> LoadStyleSheetsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
+    {
+        // <style> and <link rel=stylesheet> in document order; linked sheets load in parallel.
+        var pending = new List<Task<List<StyleSheet>>>();
+        foreach (var element in Elements(document))
+        {
+            if (element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
+            {
+                var sheet = ParseSheet(element.TextContent ?? string.Empty, baseUrl, document.Mode);
+                pending.Add(WithImportsAsync(sheet, document.Mode, 0, cancellationToken));
+            }
+            else if (element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)
+                && element.GetAttribute("href") is { Length: > 0 } href && Url.TryParse(href, baseUrl, out var url))
+            {
+                pending.Add(LoadSheetAsync(url!, document.Mode, 0, cancellationToken));
+            }
+        }
+
+        var sheets = new List<StyleSheet>();
+        foreach (var task in pending)
+        {
+            sheets.AddRange(await task);
+        }
+
+        return sheets;
+    }
+
+    /// <summary>A linked or imported sheet with its imports before it; empty if it cannot be loaded.</summary>
+    private async Task<List<StyleSheet>> LoadSheetAsync(Url url, DocumentMode mode, int depth, CancellationToken cancellationToken)
+    {
+        LoadedResource resource;
+        try
+        {
+            resource = await _loader.LoadAsync(url, RequestDestination.Style, cancellationToken);
+        }
+        catch (NetException)
+        {
+            return [];
+        }
+
+        if (resource.Status is < 200 or >= 300)
+        {
+            return [];
+        }
+
+        var sheet = ParseSheet(DecodeText(resource.Body, resource.Charset), resource.Url, mode);
+        return await WithImportsAsync(sheet, mode, depth, cancellationToken);
+    }
+
+    private async Task<List<StyleSheet>> WithImportsAsync(StyleSheet sheet, DocumentMode mode, int depth, CancellationToken cancellationToken)
+    {
+        var result = new List<StyleSheet>();
+        if (depth < MaxImportDepth)
+        {
+            var imports = sheet.Rules.OfType<ImportRule>().Select(rule => LoadSheetAsync(rule.Url, mode, depth + 1, cancellationToken)).ToList();
+            foreach (var import in imports)
+            {
+                result.AddRange(await import);
+            }
+        }
+
+        result.Add(sheet);
+        return result;
+    }
+
+    private StyleSheet ParseSheet(string text, Url baseUrl, DocumentMode mode) =>
+        _services.CssParser.ParseStyleSheet(text, new CssParseOptions(baseUrl, CssOrigin.Author) { Mode = mode });
+
+    private async Task LoadImageAsync(Document document, Url url, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var resource = await _loader.LoadAsync(url, RequestDestination.Image, cancellationToken);
+            if (resource.Status is < 200 or >= 300)
+            {
+                return;
+            }
+
+            var bitmap = await Task.Run(() => _services.Images.Decode(resource.Body, resource.MimeType), cancellationToken);
+            if (bitmap is null || cancellationToken.IsCancellationRequested || _document != document)
+            {
+                return;
+            }
+
+            _images.Add(url, bitmap);
+            document.MarkLayoutDirty();
+        }
+        catch (NetException)
+        {
+            // A broken image stays broken; the load still counts as done.
+        }
+    }
+
+    private static List<Url> CollectImageUrls(Document document, Url baseUrl)
+    {
+        var urls = new List<Url>();
+        foreach (var element in Elements(document))
+        {
+            if (element.LocalName == HtmlNames.Img && ImageCache.ResolveSource(element, baseUrl) is { } source)
+            {
+                urls.Add(source);
+            }
+
+            if (ElementStyle.Of(element)?.Style.BackgroundImage is { } background)
+            {
+                urls.Add(background);
+            }
+        }
+
+        return urls.Distinct().ToList();
+    }
+
+    private static Url BaseUrlOf(Document document)
+    {
+        foreach (var element in Elements(document))
+        {
+            if (element.LocalName == HtmlNames.Base && element.GetAttribute("href") is { Length: > 0 } href
+                && Url.TryParse(href, document.Url, out var url))
+            {
+                return url!;
+            }
+        }
+
+        return document.Url;
+    }
+
+    /// <summary>The HTML elements of the document in tree order.</summary>
+    private static IEnumerable<Element> Elements(Node root)
+    {
+        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Element element)
+            {
+                if (element.IsHtml)
+                {
+                    yield return element;
+                }
+
+                foreach (var descendant in Elements(element))
+                {
+                    yield return descendant;
+                }
+            }
+        }
+    }
+
+    private static bool IsStyleSheetLink(Element link) =>
+        link.GetAttribute("rel") is { } rel
+        && rel.Split((char[])[' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries)
+            .Any(token => token.Equals("stylesheet", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsPrintOnly(Element element) =>
+        element.GetAttribute("media") is { } media && media.Trim().Equals("print", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsHtml(string? mimeType) => mimeType is null or "text/html" or "application/xhtml+xml";
+
+    private static string DecodeText(byte[] bytes, string? charset)
+    {
+        var encoding = Encoding.UTF8;
+        if (charset is not null)
+        {
+            try
+            {
+                encoding = Encoding.GetEncoding(charset);
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+
+        using var reader = new StreamReader(new MemoryStream(bytes), encoding, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+    }
+
+    private static NavigationError ErrorOf(NetErrorKind kind) => kind switch
+    {
+        NetErrorKind.NameResolution => NavigationError.NameResolution,
+        NetErrorKind.ConnectionRefused or NetErrorKind.ConnectionReset => NavigationError.ConnectionFailed,
+        NetErrorKind.Timeout => NavigationError.Timeout,
+        NetErrorKind.Tls => NavigationError.Tls,
+        NetErrorKind.UnsupportedScheme => NavigationError.UnsupportedScheme,
+        _ => NavigationError.Other,
+    };
+}

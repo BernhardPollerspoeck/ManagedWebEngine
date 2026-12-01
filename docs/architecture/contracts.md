@@ -623,7 +623,7 @@ One sealed, immutable record with typed, init-only properties; no string lookups
 public readonly record struct LengthPercentage(float Value, bool IsPercentage);
 public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);     // Auto, Length, Percentage
 public readonly record struct MaxSize(float Value, LengthKind Kind);                  // None, Length, Percentage
-public enum LengthKind : byte { Auto, Length, Percentage, None }
+public enum LengthKind : byte { Auto, Length, Percentage, None, Content }   // Content only in FlexBasis
 
 public sealed record ComputedStyle
 {
@@ -704,7 +704,7 @@ public sealed record ComputedStyle
     public AlignSelf AlignSelf { get; init; }
     public AlignContent AlignContent { get; init; }
     public float FlexGrow { get; init; } /* FlexShrink */
-    public LengthPercentageAuto FlexBasis { get; init; }          // Auto = use width/height; content keyword later
+    public LengthPercentageAuto FlexBasis { get; init; }          // Auto = use width/height; Content = flex-basis: content
     public int Order { get; init; }
     public LengthPercentage RowGap { get; init; } /* ColumnGap */
 
@@ -918,6 +918,8 @@ public interface IFormattingContext
 
     // Min-content and max-content inline size, for shrink-to-fit, flex basis and table column widths.
     IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context);
+    // The contents' sizes plus borders and padding, without the box's own width/min-width/max-width (flex item content size, #1129).
+    IntrinsicSizes ComputeContentIntrinsicSizes(Box box, ILayoutContext context) => ComputeIntrinsicSizes(box, context);
 }
 
 public readonly record struct ConstraintSpace(
@@ -928,6 +930,7 @@ public readonly record struct ConstraintSpace(
 {
     public bool IsFixedInlineSize { get; init; }     // the parent dictates the width (block in flow, flex item, table cell)
     public bool IsFixedBlockSize { get; init; }      // the parent dictates the height (stretched flex item, table cell height)
+    public bool IsContentBlockSize { get; init; }    // the parent measures the content height: height/min/max ignored (column flex item, #1129)
 }
 
 // The CSS box model, resolved the same way by every context (CSS 2.2 §8, §10). Delivered and unit-tested by WP 0, so the
@@ -971,6 +974,7 @@ public interface ILayoutContext
     // Lays out a child box with the context from FormattingContextSet that matches child.ContentFormattingContext (dispatcher).
     LayoutResult LayoutChild(Box child, in ConstraintSpace space);
     IntrinsicSizes GetIntrinsicSizes(Box child);
+    IntrinsicSizes GetContentIntrinsicSizes(Box child);   // ComputeContentIntrinsicSizes of the child's context (#1129)
     IFontSystem Fonts { get; }
     ITextShaper Shaper { get; }
     ILineBreaker LineBreaker { get; }
@@ -1576,3 +1580,14 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 4.5.2 | `LayoutResult.CollapsedMarginBefore`/`After` as `float` | `CollapsedMargins(Positive, Negative)` with `Value` and `With(...)`; they hold the contents' margins without the box's own | one number loses the largest positive and the most negative margin when margins of mixed signs collapse through two or more nested boxes (decided by the person in #1128) |
 | 4.5.2 | table fix-up by the box tree builder | built in #1128 as designed: `TableWrapperBox` (captions, then the `TableBox`), anonymous rows and cells, anonymous tables around misparented table parts (inline-level inside an inline box); both the wrapper and the table box carry the table element's style | the table ticket relies on fixed-up box trees (decided by the person in #1128) |
 
+
+### 9.5 Changes found while wiring the pipeline and the headless host (#1131)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.9, 5.2 | the headless host knows only the viewport | new engine message `DocumentSizeChanged(Page, float Width, float Height)`: the scrollable size in CSS px, sent before the frame that shows it | `--full-page` needs the document height; the host resizes the viewport to it |
+| 4.9 | `RenderToPngAsync(url, width, height, scale, outputPath)`, console `--url` | plus `fullPage` and a cancellation token, returns `HeadlessRenderResult` (error, PNG written); console `render <url-or-file> --out ... [--width] [--height] [--scale] [--full-page]` | #1131 defines the command; a failed load still writes the error page |
+| 5.2 | `NavigationFailed`: the engine shows nothing new | the engine reports `NavigationFailed` and renders its own error page, with load states and frames as for a document | #1131: the error page is rendered by the engine itself |
+| 5.2 | `LoadStateChanged(Complete)` when style sheets and images are done | sent right before the frame that shows the complete state, so a host that waits for Complete always gets one more frame | the headless host takes the first frame after Complete |
+| 8.3 | `tests/ManagedWebEngine.Render.Tests` with fixtures next to it, 800×600 | the autotest script renders `tests/reference-pages/<feature>/*.html` through the headless console at 1024×768, full page; the end-to-end pixel checks are in `tests/ManagedWebEngine.Host.Headless.Tests` | #1131 defines the render step and the folders |
+| 7 | WP 17 composition root with the real `FormattingContextSet` | flex and table entries use the block context until their tickets are merged | the flex and table contexts run in parallel with #1131 |

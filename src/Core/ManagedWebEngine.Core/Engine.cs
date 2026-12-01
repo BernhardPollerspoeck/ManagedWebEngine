@@ -3,20 +3,20 @@ using ManagedWebEngine.Host;
 namespace ManagedWebEngine.Core;
 
 /// <summary>
-/// The engine side of the host messages. Skeleton: owns the engine thread and the pages and answers the page
-/// lifecycle messages. Navigation, loading, the rendering update and input are the Core wiring work package's (WP 14).
+/// The engine side of the host messages: owns the engine thread and the pages, dispatches the host messages to them and
+/// runs the rendering update after every task (design sections 4.8 and 5). Input messages are accepted and ignored.
 /// </summary>
 internal sealed class Engine : IAsyncDisposable
 {
     private readonly InProcessConnection _connection;
     private readonly EngineThread _thread;
-    private readonly Dictionary<PageId, PageState> _pages = [];
+    private readonly Dictionary<PageId, Page> _pages = [];
 
     public Engine(EngineServices services, InProcessConnection connection)
     {
         Services = services;
         _connection = connection;
-        _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: null, onError: ReportFault);
+        _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: RenderPages, onError: ReportFault);
     }
 
     public EngineServices Services { get; }
@@ -26,6 +26,15 @@ internal sealed class Engine : IAsyncDisposable
 
     public ValueTask DisposeAsync()
     {
+        _thread.Post(() =>
+        {
+            foreach (var page in _pages.Values)
+            {
+                page.Dispose();
+            }
+
+            _pages.Clear();
+        });
         _thread.Dispose();
         _thread.Join(TimeSpan.FromSeconds(5));
         return ValueTask.CompletedTask;
@@ -36,23 +45,32 @@ internal sealed class Engine : IAsyncDisposable
         switch (message)
         {
             case CreatePage create:
-                _pages[create.Page] = new PageState(create.Width, create.Height, create.DeviceScale);
+                _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, Services, _connection);
                 _connection.Publish(new PageCreated(create.Page));
                 break;
 
-            case ClosePage close:
-                _pages.Remove(close.Page);
+            case ClosePage close when _pages.Remove(close.Page, out var closed):
+                closed.Dispose();
                 break;
 
             case Resize resize when _pages.TryGetValue(resize.Page, out var page):
-                page.Width = resize.Width;
-                page.Height = resize.Height;
-                page.DeviceScale = resize.DeviceScale;
+                page.Resize(resize.Width, resize.Height, resize.DeviceScale);
                 break;
 
-            case Navigate navigate when _pages.ContainsKey(navigate.Page):
-                _connection.Publish(new NavigationFailed(navigate.Page, navigate.Navigation, navigate.Url, NavigationError.Other,
-                    "This engine build cannot load pages yet: navigation comes with the Core wiring."));
+            case Navigate navigate when _pages.TryGetValue(navigate.Page, out var page):
+                page.Navigate(navigate.Navigation, navigate.Url);
+                break;
+
+            case Reload reload when _pages.TryGetValue(reload.Page, out var page):
+                page.Reload(reload.Navigation);
+                break;
+
+            case Stop stop when _pages.TryGetValue(stop.Page, out var page):
+                page.Stop();
+                break;
+
+            case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):
+                page.Acknowledge(ack.FrameId);
                 break;
 
             case FrameAck:
@@ -64,15 +82,21 @@ internal sealed class Engine : IAsyncDisposable
         }
     }
 
+    private void RenderPages()
+    {
+        foreach (var (id, page) in _pages)
+        {
+            try
+            {
+                page.RenderIfNeeded();
+            }
+            catch (Exception exception)
+            {
+                _connection.Publish(new EngineFault(id, $"The rendering update failed: {exception.Message}"));
+            }
+        }
+    }
+
     private void ReportFault(Exception exception) =>
         _connection.Publish(new EngineFault(new PageId(0), exception.Message));
-
-    private sealed class PageState(int width, int height, float deviceScale)
-    {
-        public int Width { get; set; } = width;
-
-        public int Height { get; set; } = height;
-
-        public float DeviceScale { get; set; } = deviceScale;
-    }
 }

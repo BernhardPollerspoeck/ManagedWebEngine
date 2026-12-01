@@ -1,14 +1,16 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout.Block;
+using ManagedWebEngine.Layout.Flex;
 using ManagedWebEngine.Layout.Inline;
+using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.TestDoubles;
 
 namespace ManagedWebEngine.Layout.Tests;
 
 /// <summary>
-/// Styled DOMs built by hand (no cascade) and laid out with the real block and inline contexts, the fixed-advance font
+/// Styled DOMs built by hand (no cascade) and laid out with the real block, inline, flex and table contexts, the fixed-advance font
 /// (16px text: 8px per character, ascent 12.8, descent 3.2, normal line-height 16) and the space line breaker.
 /// </summary>
 internal sealed class LayoutHarness
@@ -64,8 +66,7 @@ internal sealed class LayoutHarness
 
     public static FormattingContextSet Contexts()
     {
-        var stub = new FixedSizeFormattingContext(new Size(50, 50));
-        return new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), stub, stub);
+        return new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), new FlexFormattingContext(), new TableFormattingContext());
     }
 
     public LayoutServices Services()

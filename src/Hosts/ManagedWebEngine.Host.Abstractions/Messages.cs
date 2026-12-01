@@ -75,6 +75,12 @@ public sealed record TitleChanged(PageId Page, string Title) : EngineMessage(Pag
 public sealed record FrameReady(PageId Page, long FrameId, int Width, int Height, float DeviceScale, FrameBufferHandle Buffer)
     : EngineMessage(Page);
 
+/// <summary>
+/// The document's scrollable size in CSS px changed; sent before the frame that shows it. A host that renders the whole page
+/// (headless full-page screenshots) resizes the viewport to it.
+/// </summary>
+public sealed record DocumentSizeChanged(PageId Page, float Width, float Height) : EngineMessage(Page);
+
 /// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
 

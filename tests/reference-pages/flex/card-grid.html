@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flex: wrapping grid of cards</title>
+<style>
+  body { margin: 0; padding: 16px; font-family: sans-serif; background: #fff; }
+  .grid { display: flex; flex-wrap: wrap; gap: 16px; }
+  .card { flex: 1 1 200px; display: flex; flex-direction: column; padding: 12px; border: 1px solid #aab; background: #f6f6fa; }
+  .card h2 { margin: 0 0 8px; font-size: 18px; }
+  .card p { margin: 0; flex-grow: 1; }
+  .card .more { margin-top: 12px; align-self: flex-start; padding: 4px 8px; background: #4a8; color: #fff; }
+</style>
+</head>
+<body>
+<div class="grid">
+  <div class="card"><h2>One</h2><p>Short text.</p><span class="more">More</span></div>
+  <div class="card"><h2>Two</h2><p>A longer text that wraps over a few lines, so this card is the tallest of its row and the others stretch to it.</p><span class="more">More</span></div>
+  <div class="card"><h2>Three</h2><p>Medium length text in a card.</p><span class="more">More</span></div>
+  <div class="card"><h2>Four</h2><p>Cards wrap to the next line when the row is full and grow to fill it.</p><span class="more">More</span></div>
+  <div class="card"><h2>Five</h2><p>The "More" buttons sit at the bottom of every card.</p><span class="more">More</span></div>
+</div>
+</body>
+</html>

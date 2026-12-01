@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flex: column layout</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; font-family: sans-serif; }
+  header, footer { padding: 12px 16px; background: #234; color: #fff; }
+  .middle { flex: 1; display: flex; }
+  aside { width: 180px; padding: 12px; background: #dde; }
+  main { flex: 1; padding: 12px 16px; }
+  .reverse { display: flex; flex-direction: column-reverse; gap: 4px; }
+  .reverse div { padding: 4px; background: #fc9; }
+</style>
+</head>
+<body>
+<header>Header</header>
+<div class="middle">
+  <aside>Sidebar with a fixed width of 180px.</aside>
+  <main>
+    <p>The main area grows to fill the height between header and footer (flex: 1 in a column container) and the width next to the sidebar.</p>
+    <div class="reverse"><div>first in source, last on screen</div><div>second</div><div>third in source, first on screen</div></div>
+  </main>
+</div>
+<footer>Footer at the bottom of the viewport</footer>
+</body>
+</html>

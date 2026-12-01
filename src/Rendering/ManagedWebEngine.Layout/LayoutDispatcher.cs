@@ -64,6 +64,24 @@ public sealed class LayoutDispatcher : ILayoutContext
         }
     }
 
+    public IntrinsicSizes GetContentIntrinsicSizes(Box child)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        switch (child)
+        {
+            case ReplacedBox replaced:
+                // The natural size (through the ratio from a definite height), without width, min-width and max-width.
+                var sizing = replaced.Style with { Width = default, MinWidth = default, MaxWidth = new MaxSize(0, LengthKind.None) };
+                var probe = new ReplacedBox(replaced.Node, sizing, replaced.Image, replaced.NaturalSize);
+                var width = LayoutReplaced(probe, new ConstraintSpace(0, null, 0, null)).Fragment.Size.Width;
+                return new IntrinsicSizes(width, width);
+            case ListMarkerBox:
+                return GetIntrinsicSizes(child);
+            default:
+                return ContextOf(child).ComputeContentIntrinsicSizes(child, this);
+        }
+    }
+
     // CSS Sizing 3 §5.2.2: a percentage width or max-width of a replaced element behaves as auto/none for the
     // max-content contribution, and makes the min-content contribution zero (the content box is compressible).
     private static IntrinsicSizes ReplacedIntrinsicSizes(ReplacedBox box)
@@ -96,6 +114,13 @@ public sealed class LayoutDispatcher : ILayoutContext
     // height (or the width/height attributes when the CSS value is auto), min/max and box-sizing; 300×150 without a natural size.
     private static LayoutResult LayoutReplaced(ReplacedBox box, in ConstraintSpace space)
     {
+        if (space.IsContentBlockSize && !space.IsFixedBlockSize)
+        {
+            // The content height: as if height, min-height and max-height were auto.
+            var sizing = box.Style with { Height = default, MinHeight = default, MaxHeight = new MaxSize(0, LengthKind.None) };
+            box = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize, box.Background);
+        }
+
         var style = box.Style;
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var extrasW = edges.Border.Left + edges.Border.Right + edges.Padding.Left + edges.Padding.Right;
