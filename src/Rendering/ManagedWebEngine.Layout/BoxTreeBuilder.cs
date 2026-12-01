@@ -123,7 +123,8 @@ public sealed class BoxTreeBuilder
         BuildContent(element, style, children);
         // A flex item establishes an independent formatting context (CSS Flexbox 1 §4).
         var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow
-            || parentStyle.Display.Inside == DisplayInside.Flex || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible;
+            || parentStyle.Display.Inside == DisplayInside.Flex || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible
+            || IsOutOfFlow(style);
         output.Add(CreateBlockContainer(element, style, children, establishesBfc, background));
     }
 
@@ -502,11 +503,17 @@ public sealed class BoxTreeBuilder
     private BackgroundImage? ResolveBackground(ComputedStyle style) =>
         style.BackgroundImage is { } url && _images.TryGetImage(url, out var size, out var image) ? new BackgroundImage(image, size) : null;
 
+    // An absolutely positioned or fixed box is out of flow: it neither splits inline boxes nor makes its siblings
+    // block-level; its parent's formatting context only records its static position (see Positioned/PositionedLayout).
     internal static bool IsBlockLevel(Box box) => box switch
     {
         InlineBox or TextBox or LineBreakBox or ListMarkerBox => false,
+        _ when IsOutOfFlow(box.Style) => false,
         _ => box.Style.Display.Outside != DisplayOutside.Inline,
     };
+
+    /// <summary>position: absolute or fixed (CSS 2.2 §9.6).</summary>
+    internal static bool IsOutOfFlow(ComputedStyle style) => style.Position is Position.Absolute or Position.Fixed;
 
     private static bool IsCollapsibleWhiteSpace(Box box) =>
         box is TextBox text && text.Style.WhiteSpaceCollapse == WhiteSpaceCollapse.Collapse

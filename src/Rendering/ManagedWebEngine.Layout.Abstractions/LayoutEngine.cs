@@ -20,6 +20,13 @@ public interface ILayoutEngine
     /// Content clipped away by an overflow-clipping box is not hit.
     /// </summary>
     Node? HitTest(FragmentTree fragments, Point pointCssPx);
+
+    /// <summary>
+    /// <see cref="HitTest(FragmentTree, Point)"/> with the viewport scrolled to <paramref name="scrollCssPx"/>: fixed boxes
+    /// (laid out against the viewport at scroll position 0) are found where they are painted, moved by the scroll position.
+    /// Positioned boxes are found above in-flow content. The default ignores the scroll position.
+    /// </summary>
+    Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scrollCssPx) => HitTest(fragments, pointCssPx);
 }
 
 public readonly record struct LayoutEnvironment(Size ViewportCssPx, float DevicePixelRatio);

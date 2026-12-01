@@ -5,11 +5,12 @@ using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Layout.Inline;
 
-internal enum InlineItemKind : byte { Text, Open, Close, Atomic, ForcedBreak, Marker }
+internal enum InlineItemKind : byte { Text, Open, Close, Atomic, ForcedBreak, Marker, OutOfFlow }
 
 /// <summary>
 /// One item of a block container's inline content in order: a text run (white space collapsed, transformed and shaped),
-/// the start or end of an inline box, an atomic inline, a forced break or an outside list marker.
+/// the start or end of an inline box, an atomic inline, a forced break, an outside list marker or an absolutely positioned box
+/// (which only keeps its static position).
 /// </summary>
 internal sealed class InlineItem(InlineItemKind kind, Box box)
 {
@@ -47,6 +48,12 @@ internal static class InlineItemCollector
 
     private static void Add(Box box, List<InlineItem> items, ref bool afterSpace)
     {
+        if (BoxTreeBuilder.IsOutOfFlow(box.Style) && box is not (TextBox or InlineBox or LineBreakBox))
+        {
+            items.Add(new InlineItem(InlineItemKind.OutOfFlow, box));
+            return;
+        }
+
         switch (box)
         {
             case TextBox text:

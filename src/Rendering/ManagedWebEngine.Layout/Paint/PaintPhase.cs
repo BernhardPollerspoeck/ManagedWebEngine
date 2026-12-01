@@ -11,18 +11,20 @@ namespace ManagedWebEngine.Layout.Paint;
 /// <item>the backgrounds and borders of its block-level descendants, in tree order;</item>
 /// <item>its inline content in tree order: inline box backgrounds and borders, text with its decorations, replaced images,
 /// list markers, and atomic inlines (inline-blocks) painted atomically;</item>
-/// <item>descendants that are relatively positioned or have an opacity below 1, in tree order, each painted atomically
-/// (opacity as a group).</item>
+/// <item>descendants that are positioned (relative, absolute, fixed; the z-index: auto layer of step 8) or have an opacity
+/// below 1, in tree order, each painted atomically (opacity as a group).</item>
 /// </list>
-/// Overflow clipping wraps a box's descendants in a clip of its padding box, also for descendants painted later in step 4.
-/// z-index ordering, floats and absolute positioning are not part of M1.
+/// Overflow clipping wraps a box's descendants in a clip of its padding box, also for descendants painted later in step 4;
+/// an absolutely positioned box is clipped only by its containing block, a fixed box by none (CSS 2.2 §11.1.1). Fixed boxes
+/// are laid out against the viewport at scroll position 0 and painted moved by the scroll position, so they stay put.
+/// z-index ordering and floats are not part of M1.
 /// </summary>
 public sealed class PaintPhase : IPaintPhase
 {
     public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx)
     {
         ArgumentNullException.ThrowIfNull(fragments);
-        var builder = new Builder();
+        var builder = new Builder(new Point(viewportCssPx.X, viewportCssPx.Y));
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, []);
@@ -35,9 +37,15 @@ public sealed class PaintPhase : IPaintPhase
     /// <summary>A box painted in step 4, with the clips and decorations in effect where it sits in the tree.</summary>
     private sealed record Deferred(BoxFragment Box, Point Position, PushClip[] Clips, Decoration[] Decorations);
 
-    private sealed class Builder
+    private sealed class Builder(Point scroll)
     {
         private List<PushClip> _clips = [];
+
+        /// <summary>The overflow clip of the box painted by the current PaintStackingContext call, if it is positioned.</summary>
+        private PushClip? _positionedRootClip;
+
+        /// <summary>Inside a fixed box: its descendants already move with the scroll position.</summary>
+        private bool _insideFixed;
 
         public List<DisplayItem> Items { get; } = [];
 
@@ -51,12 +59,20 @@ public sealed class PaintPhase : IPaintPhase
             }
 
             var savedClips = _clips;
+            var savedRootClip = _positionedRootClip;
+            var savedInsideFixed = _insideFixed;
             _clips = [];
+            _positionedRootClip = null;
+            _insideFixed |= box.Style.Position == Position.Fixed;
             var deferred = new List<Deferred>();
             var inner = WithOwnDecoration(decorations, box.Style);
 
             PaintBoxDecorations(box, position);
             PushOverflowClip(box, position);
+            if (box.ClipsOverflow && box.Style.Position != Position.Static)
+            {
+                _positionedRootClip = _clips[^1];
+            }
             PaintBlockBackgrounds(box, position, deferred, inner);
             PopOverflowClip(box);
             PushOverflowClip(box, position);
@@ -74,6 +90,8 @@ public sealed class PaintPhase : IPaintPhase
             }
 
             _clips = savedClips;
+            _positionedRootClip = savedRootClip;
+            _insideFixed = savedInsideFixed;
             if (opacity < 1)
             {
                 Items.Add(new PopOpacity());
@@ -93,7 +111,7 @@ public sealed class PaintPhase : IPaintPhase
                 var position = PositionOf(box, parent, parentPosition);
                 if (IsPaintedAtomically(box))
                 {
-                    deferred.Add(new Deferred(box, position, [.. _clips], decorations));
+                    deferred.Add(Defer(box, position, decorations));
                     continue;
                 }
 
@@ -158,7 +176,7 @@ public sealed class PaintPhase : IPaintPhase
                     var position = Add(Add(parentPosition, box.Offset), RelativeOffset(box.Style, parentSize));
                     if (IsPaintedAtomically(box))
                     {
-                        deferred.Add(new Deferred(box, position, [.. _clips], decorations));
+                        deferred.Add(Defer(box, position, decorations));
                     }
                     else if (box.Box is InlineBox)
                     {
@@ -180,6 +198,23 @@ public sealed class PaintPhase : IPaintPhase
                     }
 
                     break;
+            }
+        }
+
+        // A box for step 4 with the clips and decorations that apply to it: an absolutely positioned box only gets the clip of
+        // its containing block (the positioned box being painted, the nearest positioned ancestor) and no decorations, a fixed
+        // box neither and moves with the scroll position.
+        private Deferred Defer(BoxFragment box, Point position, Decoration[] decorations)
+        {
+            switch (box.Style.Position)
+            {
+                case Position.Absolute:
+                    return new Deferred(box, position, _positionedRootClip is { } clip ? [clip] : [], []);
+                case Position.Fixed:
+                    var moved = _insideFixed ? position : Add(position, scroll);
+                    return new Deferred(box, moved, [], []);
+                default:
+                    return new Deferred(box, position, [.. _clips], decorations);
             }
         }
 
@@ -379,7 +414,8 @@ public sealed class PaintPhase : IPaintPhase
         }
     }
 
-    private static bool IsPaintedAtomically(BoxFragment box) => box.Style.Position == Position.Relative || box.Style.Opacity < 1;
+    private static bool IsPaintedAtomically(BoxFragment box) =>
+        box.Style.Position is Position.Relative or Position.Absolute or Position.Fixed || box.Style.Opacity < 1;
 
     private static Point PositionOf(BoxFragment box, BoxFragment parent, Point parentPosition) =>
         Add(Add(parentPosition, box.Offset), RelativeOffset(box.Style, parent.Size));

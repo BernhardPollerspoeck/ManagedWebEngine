@@ -1,6 +1,8 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Primitives;
 
+using ManagedWebEngine.Layout.Positioned;
+
 namespace ManagedWebEngine.Layout.Block;
 
 /// <summary>
@@ -52,6 +54,13 @@ public sealed class BlockFormattingContext : IFormattingContext
             if (child is ListMarkerBox listMarker)
             {
                 marker = listMarker;
+                continue;
+            }
+
+            if (BoxTreeBuilder.IsOutOfFlow(child.Style))
+            {
+                // Out of flow: only its static position, where the next in-flow box would start (CSS 2.2 §10.6.4).
+                children.Add(PositionedLayout.Placeholder(child, new Point(contentLeft, contentTop + y + pending.Value)));
                 continue;
             }
 
@@ -175,7 +184,7 @@ public sealed class BlockFormattingContext : IFormattingContext
         var max = 0f;
         foreach (var child in box.Children)
         {
-            if (child is ListMarkerBox)
+            if (child is ListMarkerBox || BoxTreeBuilder.IsOutOfFlow(child.Style))
             {
                 continue;
             }
