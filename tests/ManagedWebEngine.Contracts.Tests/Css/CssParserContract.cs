@@ -70,6 +70,17 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Dynamic_state_pseudo_classes()
+    {
+        var list = CreateParser().ParseSelector(":hover, :active, :focus, :focus-visible, :focus-within");
+
+        Assert.NotNull(list);
+        Assert.Equal(
+            [PseudoClass.Hover, PseudoClass.Active, PseudoClass.Focus, PseudoClass.FocusVisible, PseudoClass.FocusWithin],
+            list.Selectors.Select(s => ((PseudoClassSelector)s.Compounds[0].Simple[0]).Kind));
+    }
+
+    [Fact]
     public void Nth_child_carries_its_pattern()
     {
         var odd = (PseudoClassSelector)Single(CreateParser().ParseSelector("li:nth-child(odd)")).Compounds[0].Simple[1];
