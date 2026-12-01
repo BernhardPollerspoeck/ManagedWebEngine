@@ -70,6 +70,10 @@ public enum PropertyId : ushort
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, AlignContent, FlexGrow, FlexShrink, FlexBasis, Order,
     RowGap, ColumnGap,
 
+    // Grid
+    GridTemplateColumns, GridTemplateRows, GridTemplateAreas, GridAutoColumns, GridAutoRows, GridAutoFlow,
+    GridRowStart, GridRowEnd, GridColumnStart, GridColumnEnd, JustifyItems, JustifySelf,
+
     // Tables
     BorderCollapse, BorderSpacing, TableLayout, CaptionSide, EmptyCells,
 

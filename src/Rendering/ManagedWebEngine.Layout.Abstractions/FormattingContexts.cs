@@ -7,7 +7,8 @@ namespace ManagedWebEngine.Layout;
 /// The formatting contexts the dispatcher may use, one per kind. The host's composition root fills it with the real
 /// contexts; a test fills the kinds it does not test with stubs.
 /// </summary>
-public sealed record FormattingContextSet(IFormattingContext Block, IFormattingContext Inline, IFormattingContext Flex, IFormattingContext Table);
+public sealed record FormattingContextSet(IFormattingContext Block, IFormattingContext Inline, IFormattingContext Flex, IFormattingContext Table,
+    IFormattingContext Grid);
 
 public interface IFormattingContext
 {

@@ -6,6 +6,7 @@ using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
+using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Table;
@@ -38,7 +39,8 @@ public static class HeadlessEngine
             Shaper = new HarfBuzzTextShaper(fonts),
             LineBreaker = new UnicodeLineBreaker(),
             Layout = services => new LayoutEngine(services),
-            FormattingContexts = new FormattingContextSet(block, inline, new FlexFormattingContext(), new TableFormattingContext()),
+            FormattingContexts = new FormattingContextSet(block, inline, new FlexFormattingContext(), new TableFormattingContext(),
+                new GridFormattingContext()),
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
             Images = new SkiaImageDecoder(),

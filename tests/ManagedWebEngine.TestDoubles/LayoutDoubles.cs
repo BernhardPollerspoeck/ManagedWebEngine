@@ -23,7 +23,7 @@ public sealed class FixedSizeFormattingContext(Size size) : IFormattingContext
     public static FormattingContextSet AllOf(Size size)
     {
         var stub = new FixedSizeFormattingContext(size);
-        return new FormattingContextSet(stub, stub, stub, stub);
+        return new FormattingContextSet(stub, stub, stub, stub, stub);
     }
 }
 

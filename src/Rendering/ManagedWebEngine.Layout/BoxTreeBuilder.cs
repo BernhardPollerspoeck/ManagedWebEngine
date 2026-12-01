@@ -95,6 +95,18 @@ public sealed class BoxTreeBuilder
             return;
         }
 
+        if (display.Inside == DisplayInside.Grid)
+        {
+            var grid = new GridContainerBox(element, style, background);
+            foreach (var item in BuildFlexItems(element, style))
+            {
+                grid.AppendChild(item);
+            }
+
+            output.Add(grid);
+            return;
+        }
+
         if (display.Inside == DisplayInside.Table)
         {
             output.Add(CreateTable(element, style, BuildContentList(element, style), background));
@@ -121,9 +133,9 @@ public sealed class BoxTreeBuilder
         }
 
         BuildContent(element, style, children);
-        // A flex item establishes an independent formatting context (CSS Flexbox 1 §4).
+        // A flex or grid item establishes an independent formatting context (CSS Flexbox 1 §4, CSS Grid 1 §6.2).
         var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow
-            || parentStyle.Display.Inside == DisplayInside.Flex || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible;
+            || parentStyle.Display.Inside is DisplayInside.Flex or DisplayInside.Grid || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible;
         output.Add(CreateBlockContainer(element, style, children, establishesBfc, background));
     }
 
@@ -195,6 +207,7 @@ public sealed class BoxTreeBuilder
         output.Add(current);
     }
 
+    // The items of a flex or grid container: runs of inline-level children go into anonymous block containers.
     private List<Box> BuildFlexItems(Element element, ComputedStyle style)
     {
         var children = WrapTableParts(style, BuildContentList(element, style), inlineParent: false);

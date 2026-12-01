@@ -56,7 +56,7 @@ public sealed class BlockFormattingContext : IFormattingContext
             }
 
             var childEdges = BoxModel.ResolveEdges(child.Style, contentWidth);
-            var fixedWidth = child is BlockContainerBox or FlexContainerBox;
+            var fixedWidth = child is BlockContainerBox or FlexContainerBox or GridContainerBox;
             var margin = childEdges.Margin;
             float childWidth = contentWidth - margin.Left - margin.Right;
             if (fixedWidth)

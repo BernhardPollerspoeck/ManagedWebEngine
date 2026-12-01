@@ -61,6 +61,9 @@ public enum FormattingContextKind : byte
     /// <summary>Laid out by the table context.</summary>
     Table,
 
+    /// <summary>Laid out by the grid context.</summary>
+    Grid,
+
     /// <summary>ReplacedBox, ListMarkerBox: laid out by the dispatcher itself.</summary>
     Atom,
 
@@ -136,6 +139,12 @@ public sealed class ReplacedBox : Box
 public sealed class FlexContainerBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
 {
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Flex;
+}
+
+/// <summary>Grid: its children are the grid items (CSS Grid 1 §6.1), text runs wrapped in anonymous block containers.</summary>
+public sealed class GridContainerBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Grid;
 }
 
 /// <summary>Table: the whole table, i.e. the table box plus its captions.</summary>

@@ -107,6 +107,7 @@ public sealed class LayoutDispatcher : ILayoutContext
         FormattingContextKind.Inline => _contexts.Inline,
         FormattingContextKind.Flex => _contexts.Flex,
         FormattingContextKind.Table => _contexts.Table,
+        FormattingContextKind.Grid => _contexts.Grid,
         _ => throw new InvalidOperationException($"A {child.GetType().Name} is laid out by its parent's formatting context."),
     };
 

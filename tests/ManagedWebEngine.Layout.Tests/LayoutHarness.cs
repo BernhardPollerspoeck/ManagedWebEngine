@@ -2,6 +2,7 @@ using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
+using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Primitives;
@@ -66,7 +67,8 @@ internal sealed class LayoutHarness
 
     public static FormattingContextSet Contexts()
     {
-        return new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), new FlexFormattingContext(), new TableFormattingContext());
+        return new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), new FlexFormattingContext(), new TableFormattingContext(),
+            new GridFormattingContext());
     }
 
     public LayoutServices Services()
