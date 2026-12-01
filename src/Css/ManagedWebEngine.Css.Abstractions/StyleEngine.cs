@@ -6,7 +6,11 @@ namespace ManagedWebEngine.Css;
 /// <summary>The cascade: stylesheet model plus DOM in, computed styles on the elements out. Synchronous, engine thread.</summary>
 public interface IStyleEngine
 {
-    /// <summary>Replaces the style sheets that apply to the document: UA, then user, then author sheets in document order.</summary>
+    /// <summary>
+    /// Replaces the page's style sheets that apply to the document: user, then author sheets in document order (with the
+    /// fetched targets of @import before the sheet that imports them). The style engine brings and applies its own
+    /// user-agent style sheet first (#1125, design 9.3); a sheet passed with origin UserAgent still cascades as UA.
+    /// </summary>
     void SetStyleSheets(Document document, IReadOnlyList<StyleSheet> sheets);
 
     /// <summary>

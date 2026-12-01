@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
+  </ItemGroup>
+</Project>

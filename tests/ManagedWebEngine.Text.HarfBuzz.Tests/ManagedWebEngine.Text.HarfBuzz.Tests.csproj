@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
+  </ItemGroup>
+</Project>

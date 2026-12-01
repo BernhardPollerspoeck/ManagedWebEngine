@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The html5lib tree-construction suite: a console program, not an xUnit project, so failing conformance tests
+    never fail the test run. tests/run-autotest.sh runs it and puts the numbers into report.md.
+  -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Conformance.Html5Lib</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3.mtp-v2" />
+    <Using Remove="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Html\ManagedWebEngine.Html.AngleSharp\ManagedWebEngine.Html.AngleSharp.csproj" />
+  </ItemGroup>
+</Project>

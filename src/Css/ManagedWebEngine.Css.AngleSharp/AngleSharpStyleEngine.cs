@@ -1,0 +1,220 @@
+using System.Runtime.CompilerServices;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Css.AngleSharp;
+
+/// <summary>
+/// <see cref="IStyleEngine"/>: the own user-agent style sheet (embedded, after the Rendering section of the HTML standard),
+/// the given sheets and the style attributes, cascaded by origin, importance, specificity and order, inherited and computed
+/// into <see cref="ComputedStyle"/> on <see cref="Element.StyleData"/>. The user-agent sheet always comes first; callers pass
+/// the page's sheets (and the targets of @import, fetched by the caller, before the sheet that imports them).
+/// </summary>
+public sealed class AngleSharpStyleEngine : IStyleEngine
+{
+    private readonly ICssParser _parser;
+    private readonly StyleSheet _userAgentSheet;
+    private readonly ConditionalWeakTable<Document, DocumentState> _documents = [];
+
+    public AngleSharpStyleEngine(ICssParser parser)
+    {
+        ArgumentNullException.ThrowIfNull(parser);
+        _parser = parser;
+        _userAgentSheet = parser.ParseStyleSheet(UserAgentStyleSheet.Text, new CssParseOptions(UserAgentStyleSheet.BaseUrl, CssOrigin.UserAgent));
+    }
+
+    public void SetStyleSheets(Document document, IReadOnlyList<StyleSheet> sheets)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(sheets);
+        var state = _documents.GetOrCreateValue(document);
+        state.Sheets = [_userAgentSheet, .. sheets];
+        state.Rules = null;
+        document.MarkSubtreeStyleDirty();
+    }
+
+    public void UpdateStyles(Document document, in StyleEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var state = _documents.GetOrCreateValue(document);
+        state.Sheets ??= [_userAgentSheet];
+        var full = !state.Updated || state.Environment != environment;
+        if (state.Rules is null || state.Environment != environment)
+        {
+            state.Rules = new RuleSet(state.Sheets, environment);
+            full = true;
+        }
+
+        state.Environment = environment;
+        state.Updated = true;
+        var context = new StyleContext(environment, document.DocumentElement is { } root ? root : null);
+        if (full || (document.Flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
+        {
+            UpdateChildren(document, null, full || (document.Flags & NodeFlags.SubtreeStyleDirty) != 0, state.Rules, context);
+        }
+
+        document.ClearStyleFlags();
+    }
+
+    // The DOM's dirty flags are coarse (design 2.6), so the engine is conservative itself: a dirty element is recomputed
+    // with its whole subtree (attribute selectors with descendant or child combinators), and every following sibling with
+    // its subtree is recomputed too (sibling combinators look at preceding siblings).
+    private void UpdateChildren(Node parentNode, ComputedStyle? parentStyle, bool forced, RuleSet rules, StyleContext context)
+    {
+        var siblingDirty = false;
+        foreach (var child in parentNode.ChildNodes)
+        {
+            if (child is Element element)
+            {
+                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+                Update(element, parentStyle, forced || siblingDirty, rules, context);
+                siblingDirty |= dirty;
+            }
+        }
+    }
+
+    private void Update(Element element, ComputedStyle? parent, bool forced, RuleSet rules, StyleContext context)
+    {
+        var flags = element.Flags;
+        var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+        var old = ElementStyle.Of(element);
+        var changed = false;
+        if (subtree || old is null)
+        {
+            var style = Compute(element, parent, rules, context);
+            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After);
+            element.StyleData = changed ? style : old;
+        }
+
+        if (subtree || changed || (flags & NodeFlags.ChildStyleDirty) != 0)
+        {
+            // A changed parent style can change inherited values and em-based lengths of every child.
+            UpdateChildren(element, ElementStyle.Of(element)!.Style, subtree || changed, rules, context);
+        }
+
+        element.ClearStyleFlags();
+    }
+
+    private ElementStyle Compute(Element element, ComputedStyle? parent, RuleSet rules, StyleContext context)
+    {
+        var matched = rules.Match(element);
+        var styleAttribute = element.GetAttribute("style") is { } text && element.IsHtml
+            ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
+            : null;
+        var style = StyleComputer.Compute(element, parent, Cascade(matched, PseudoElement.None, styleAttribute), context, isPseudo: false);
+        return new ElementStyle(
+            style,
+            ComputePseudo(element, style, matched, PseudoElement.Before, context),
+            ComputePseudo(element, style, matched, PseudoElement.After, context));
+    }
+
+    private static ComputedStyle? ComputePseudo(Element element, ComputedStyle style, List<MatchedRule> matched, PseudoElement pseudo, StyleContext context)
+    {
+        if (!matched.Exists(m => m.Selector.PseudoElement == pseudo) || style.Display == Display.None)
+        {
+            return null;
+        }
+
+        var computed = StyleComputer.Compute(element, style, Cascade(matched, pseudo, null), context, isPseudo: true);
+        return computed.Content is null || computed.Display == Display.None ? null : computed;
+    }
+
+    // CSS Cascade 4, 6.1: origin and importance, then the style attribute, specificity and order.
+    // The winning declaration per property is the last one in this order.
+    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? styleAttribute)
+    {
+        var entries = new List<(int Rank, bool StyleAttribute, Specificity Specificity, int Order, int Index, Declaration Declaration)>();
+        foreach (var rule in matched)
+        {
+            if (rule.Selector.PseudoElement != pseudo)
+            {
+                continue;
+            }
+
+            var declarations = rule.Declarations.Declarations;
+            for (var i = 0; i < declarations.Count; i++)
+            {
+                entries.Add((Rank(rule.Origin, declarations[i].Important), false, rule.Selector.Specificity, rule.Order, i, declarations[i]));
+            }
+        }
+
+        if (styleAttribute is not null)
+        {
+            var declarations = styleAttribute.Declarations;
+            for (var i = 0; i < declarations.Count; i++)
+            {
+                entries.Add((Rank(CssOrigin.Author, declarations[i].Important), true, default, int.MaxValue, i, declarations[i]));
+            }
+        }
+
+        entries.Sort((a, b) =>
+        {
+            var result = a.Rank.CompareTo(b.Rank);
+            if (result == 0)
+            {
+                result = a.StyleAttribute.CompareTo(b.StyleAttribute);
+            }
+
+            if (result == 0)
+            {
+                result = a.Specificity.CompareTo(b.Specificity);
+            }
+
+            if (result == 0)
+            {
+                result = a.Order.CompareTo(b.Order);
+            }
+
+            return result == 0 ? a.Index.CompareTo(b.Index) : result;
+        });
+
+        var winners = new Dictionary<PropertyId, CssValue>();
+        foreach (var entry in entries)
+        {
+            winners[entry.Declaration.Property] = entry.Declaration.Value;
+        }
+
+        return winners;
+    }
+
+    private static int Rank(CssOrigin origin, bool important) => (origin, important) switch
+    {
+        (CssOrigin.UserAgent, false) => 0,
+        (CssOrigin.User, false) => 1,
+        (CssOrigin.Author, false) => 2,
+        (CssOrigin.Author, true) => 3,
+        (CssOrigin.User, true) => 4,
+        _ => 5,
+    };
+
+    private sealed class DocumentState
+    {
+        public IReadOnlyList<StyleSheet>? Sheets { get; set; }
+
+        public RuleSet? Rules { get; set; }
+
+        public StyleEnvironment Environment { get; set; }
+
+        public bool Updated { get; set; }
+    }
+}
+
+internal readonly record struct MatchedRule(ComplexSelector Selector, DeclarationBlock Declarations, CssOrigin Origin, int Order);
+
+internal sealed record StyleContext(StyleEnvironment Environment, Element? Root);
+
+/// <summary>The embedded user-agent style sheet.</summary>
+internal static class UserAgentStyleSheet
+{
+    public static readonly Url BaseUrl = Url.TryParse("about:blank", null, out var url) ? url! : throw new InvalidOperationException();
+
+    public static string Text { get; } = Load();
+
+    private static string Load()
+    {
+        using var stream = typeof(UserAgentStyleSheet).Assembly.GetManifestResourceStream("ManagedWebEngine.Css.AngleSharp.UserAgent.css")
+            ?? throw new InvalidOperationException("The user-agent style sheet is missing.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+}

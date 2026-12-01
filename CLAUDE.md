@@ -10,6 +10,7 @@ ManagedWebEngine is an embeddable browser engine in managed .NET, delivered as a
 
 - .NET 11 (`net11.0`), C#.
 - xUnit v3 for all test projects.
+- SkiaSharp (paint backend, image decoding) with native assets for Linux (`NoDependencies`) and Windows; its version follows the Avalonia version of the demo host (see `Directory.Packages.props`).
 
 ## Layout
 
@@ -21,11 +22,23 @@ Directory.Packages.props              central package management: every package 
 src/Core/ManagedWebEngine.Dom         own DOM (namespace ManagedWebEngine.Dom) and the shared primitives (ManagedWebEngine.Primitives)
 src/Core/ManagedWebEngine.Core        pipeline, event loop and wiring; references only Dom and the Abstractions
 src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Net, Html, Css, Text, Images, Paint, Layout, Host)
-src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (next epic)
+src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (Images.Skia, Paint.Skia, ...)
+src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
+src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL)
+src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
+src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/ and Inline/ formatting contexts; its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
+tests/ManagedWebEngine.Net.HttpClient.Tests   unit tests of the HttpClient transport (test handler, no network)
 tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
+tests/ManagedWebEngine.<Module>.<Implementation>.Tests   unit tests of an implementation (Text.HarfBuzz, Text.Unicode)
+tests/ManagedWebEngine.Paint.Skia.Tests  unit tests of the Skia paint backend: display lists rendered to PNG, pixels compared
+tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
+tests/reference-pages/<feature>/     self-written HTML reference pages with their own images, rendered by the headless ticket
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
+tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML parser (encoding sniffing, conversion)
+tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt
+tests/data/html5lib-tests             vendored html5lib tree-construction .dat files with LICENSE and upstream commit (README)
 tests/run-autotest.sh                 the automated test suite (see below)
 docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages
 ```
@@ -58,18 +71,20 @@ tests/run-autotest.sh            # results in artifacts/autotest
 ```
 
 - It builds the solution in Release, runs every test project with a TRX report per project into `artifacts/autotest/trx/`, keeps the console output in `artifacts/autotest/dotnet-test.log` and writes `artifacts/autotest/report.md`: per test project the passed, failed and skipped counts and the names of the failed tests.
-- Exit code 0 means every test passed. A failing test or a failed build makes it non-zero.
+- Then it runs the html5lib tree-construction suite (`tests/ManagedWebEngine.Conformance.Html5Lib`) against `IHtmlParser`: per-test results in `artifacts/autotest/html5lib/` (`results.tsv`, `failures.txt`, `per-file.md`) and in `report.md` the line "html5lib tree-construction: N of M passed (x %)" with the change against `tests/ManagedWebEngine.Conformance.Html5Lib/baseline.txt`. Tests marked `#script-on` count as skipped. When a change moves the pass count, update `baseline.txt` to the new count in the same ticket.
+- Exit code 0 means every test passed. A failing test or a failed build makes it non-zero. Failing html5lib conformance tests do not change the exit code.
 - Every test runs in the agent container (no Docker, no services, no secrets). A test that cannot must be left out by name in the script, and `report.md` must say which one and why.
-- Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. Until a renderer exists, `report.md` says "No renderer yet, no render screenshots".
+- Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. The script passes the folder to the tests in the environment variable `MANAGEDWEBENGINE_SCREENSHOTS` (without it, tests write below their output folder), and `report.md` lists the screenshots written. Until the milestone integration, only `tests/ManagedWebEngine.Paint.Skia.Tests` writes some (hand-built display lists, `screenshots/paint/`).
 
 ## Test rules
 
 - Every ticket that changes behaviour adds or updates unit tests (xUnit v3).
 - Every ticket that adds or changes a contract (a `*.Abstractions` project) adds contract tests in `tests/ManagedWebEngine.Contracts.Tests`. They run against every implementation of that contract: one abstract test class per contract, one small derived class per implementation (see `Text/LineBreakerContract.cs`).
 - Every ticket that changes what a person sees (rendering, layout, paint, a host's window) adds or updates automated tests with screenshots: rendered PNGs of reference pages, written to `<results>/screenshots/<feature>/`. The HTML test pages live as fixtures next to the tests. Until the milestone integration (WP 17), the layout work packages and Core test values only (`docs/architecture/contracts.md`, section 8.3 and Q18).
-- The conformance suites (WPT, test262, html5lib, Acid) do not belong in every ticket. They come in their own tickets and are not part of every test run.
+- The conformance suites (WPT, test262, Acid) do not belong in every ticket. They come in their own tickets and are not part of every test run. Exception (#1124): html5lib tree-construction runs in every autotest run, as a percentage that never fails the run.
 - Every ticket that changes behaviour runs the automated test suite (above) before it is done.
 - Never delete, skip or weaken a test to make a build pass.
+- Text tests use only the embedded fonts: `new HarfBuzzFontSystem(useSystemFonts: false)`, so results do not depend on the fonts installed on the machine. Render tests that need other fonts map the generic families to font files with its `genericFamilyFiles` option.
 
 ## Architecture rules (from the plan)
 

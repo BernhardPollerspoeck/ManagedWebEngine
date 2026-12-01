@@ -47,10 +47,31 @@ public sealed record LayoutResult(BoxFragment Fragment)
 
     public float? LastBaseline { get; init; }
 
-    /// <summary>Block margin collapsing through the boundary.</summary>
-    public float CollapsedMarginBefore { get; init; }
+    /// <summary>
+    /// Block margin collapsing through the boundary: the margins of the contents that collapse through the box's top edge,
+    /// without the box's own margins (the parent resolves those).
+    /// </summary>
+    public CollapsedMargins CollapsedMarginBefore { get; init; }
 
-    public float CollapsedMarginAfter { get; init; }
+    /// <summary>The same through the box's bottom edge; an empty box reports the same set as before.</summary>
+    public CollapsedMargins CollapsedMarginAfter { get; init; }
+}
+
+/// <summary>
+/// A set of adjoining margins (CSS 2.2 §8.3.1), kept as its largest positive and its most negative margin, so that
+/// collapsing stays exact however many margins meet and in whatever order.
+/// </summary>
+public readonly record struct CollapsedMargins(float Positive, float Negative)
+{
+    /// <summary>The collapsed margin: largest positive plus most negative.</summary>
+    public float Value => Positive + Negative;
+
+    /// <summary>The set with one more margin.</summary>
+    public CollapsedMargins With(float margin) => new(Math.Max(Positive, margin), Math.Min(Negative, margin));
+
+    /// <summary>The union of two sets.</summary>
+    public CollapsedMargins With(CollapsedMargins other) =>
+        new(Math.Max(Positive, other.Positive), Math.Min(Negative, other.Negative));
 }
 
 /// <summary>What a formatting context gets from the dispatcher.</summary>

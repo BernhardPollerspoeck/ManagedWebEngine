@@ -1,0 +1,203 @@
+using System.Globalization;
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Text;
+
+namespace ManagedWebEngine.Layout;
+
+/// <summary>
+/// The <see cref="ILayoutContext"/> the formatting contexts get: picks the context of <see cref="FormattingContextSet"/>
+/// by the child's kind and lays out atoms (replaced elements, list markers) itself (design section 4.5.2, "Atoms").
+/// The extension point for further formatting contexts is <see cref="FormattingContextSet"/>: a flex or table context
+/// is one entry there, picked by <see cref="Box.ContentFormattingContext"/>.
+/// </summary>
+public sealed class LayoutDispatcher : ILayoutContext
+{
+    private readonly FormattingContextSet _contexts;
+
+    public LayoutDispatcher(FormattingContextSet contexts, IFontSystem fonts, ITextShaper shaper, ILineBreaker lineBreaker,
+        LayoutEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(contexts);
+        ArgumentNullException.ThrowIfNull(fonts);
+        ArgumentNullException.ThrowIfNull(shaper);
+        ArgumentNullException.ThrowIfNull(lineBreaker);
+        _contexts = contexts;
+        Fonts = fonts;
+        Shaper = shaper;
+        LineBreaker = lineBreaker;
+        Environment = environment;
+    }
+
+    public IFontSystem Fonts { get; }
+
+    public ITextShaper Shaper { get; }
+
+    public ILineBreaker LineBreaker { get; }
+
+    public LayoutEnvironment Environment { get; }
+
+    public LayoutResult LayoutChild(Box child, in ConstraintSpace space)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        return child switch
+        {
+            ReplacedBox replaced => LayoutReplaced(replaced, space),
+            ListMarkerBox marker => LayoutMarker(marker),
+            _ => ContextOf(child).Layout(child, space, this),
+        };
+    }
+
+    public IntrinsicSizes GetIntrinsicSizes(Box child)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        switch (child)
+        {
+            case ReplacedBox replaced:
+                return ReplacedIntrinsicSizes(replaced);
+            case ListMarkerBox marker:
+                var markerWidth = LayoutMarker(marker).Fragment.Size.Width;
+                return new IntrinsicSizes(markerWidth, markerWidth);
+            default:
+                return ContextOf(child).ComputeIntrinsicSizes(child, this);
+        }
+    }
+
+    // CSS Sizing 3 §5.2.2: a percentage width or max-width of a replaced element behaves as auto/none for the
+    // max-content contribution, and makes the min-content contribution zero (the content box is compressible).
+    private static IntrinsicSizes ReplacedIntrinsicSizes(ReplacedBox box)
+    {
+        var style = box.Style;
+        var percentageWidth = style.Width.Kind == LengthKind.Percentage;
+        var percentageMaxWidth = style.MaxWidth.Kind == LengthKind.Percentage;
+        var sizing = style with
+        {
+            Width = percentageWidth ? default : style.Width,
+            MaxWidth = percentageMaxWidth ? new MaxSize(0, LengthKind.None) : style.MaxWidth,
+            MinWidth = style.MinWidth.Kind == LengthKind.Percentage ? default : style.MinWidth,
+        };
+        var probe = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize);
+        var max = LayoutReplaced(probe, new ConstraintSpace(0, null, 0, null)).Fragment.Size.Width;
+        var min = percentageWidth || percentageMaxWidth ? LayoutHelpers.FixedInlineExtras(style) : max;
+        return new IntrinsicSizes(min, max);
+    }
+
+    private IFormattingContext ContextOf(Box child) => child.ContentFormattingContext switch
+    {
+        FormattingContextKind.Block => _contexts.Block,
+        FormattingContextKind.Inline => _contexts.Inline,
+        FormattingContextKind.Flex => _contexts.Flex,
+        FormattingContextKind.Table => _contexts.Table,
+        _ => throw new InvalidOperationException($"A {child.GetType().Name} is laid out by its parent's formatting context."),
+    };
+
+    // Replaced element sizing, CSS 2.2 §10.3.2, §10.4, §10.6.2, §10.7: natural size and ratio combined with width,
+    // height (or the width/height attributes when the CSS value is auto), min/max and box-sizing; 300×150 without a natural size.
+    private static LayoutResult LayoutReplaced(ReplacedBox box, in ConstraintSpace space)
+    {
+        var style = box.Style;
+        var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
+        var extrasW = edges.Border.Left + edges.Border.Right + edges.Padding.Left + edges.Padding.Right;
+        var extrasH = edges.Border.Top + edges.Border.Bottom + edges.Padding.Top + edges.Padding.Bottom;
+        var element = box.Node as Element;
+        var natural = box.NaturalSize;
+        float? ratio = natural is { Width: > 0, Height: > 0 } n ? n.Width / n.Height : null;
+
+        var cssWidth = BoxModel.ResolveInlineSize(style, edges, space.PercentageResolutionInlineSize);
+        var attrWidth = cssWidth is null ? Attribute(element, AttributeNames.Width) : null;
+        var cssHeightDefinite = style.Height.Kind == LengthKind.Length
+            || (style.Height.Kind == LengthKind.Percentage && space.PercentageResolutionBlockSize is not null);
+        var attrHeight = cssHeightDefinite ? null : Attribute(element, AttributeNames.Height);
+        var hasWidth = space.IsFixedInlineSize || cssWidth is not null || attrWidth is not null;
+        var hasHeight = (space.IsFixedBlockSize && space.AvailableBlockSize is not null) || cssHeightDefinite || attrHeight is not null;
+
+        float borderWidth;
+        float contentHeight;
+        if (hasWidth)
+        {
+            borderWidth = space.IsFixedInlineSize ? space.AvailableInlineSize
+                : cssWidth ?? BoxModel.ClampInlineSize(style, edges, attrWidth!.Value + extrasW, space.PercentageResolutionInlineSize);
+            contentHeight = attrHeight ?? (ratio is { } r ? (borderWidth - extrasW) / r : natural?.Height ?? 150);
+        }
+        else
+        {
+            contentHeight = attrHeight ?? natural?.Height ?? 150;
+            var contentWidth = hasHeight && ratio is { } r && !cssHeightDefinite ? contentHeight * r
+                : natural?.Width ?? 300;
+            if (cssHeightDefinite && ratio is { } r2)
+            {
+                contentWidth = (BoxModel.ResolveBlockSize(style, edges, 0, space.PercentageResolutionBlockSize) - extrasH) * r2;
+            }
+
+            borderWidth = BoxModel.ClampInlineSize(style, edges, contentWidth + extrasW, space.PercentageResolutionInlineSize);
+            if (ratio is { } r3 && !hasHeight)
+            {
+                contentHeight = (borderWidth - extrasW) / r3;
+            }
+        }
+
+        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, contentHeight);
+        if (!hasWidth && ratio is { } r4 && !hasHeight && Math.Abs(borderHeight - extrasH - contentHeight) > 0.001f)
+        {
+            // max-height/min-height changed the height: keep the ratio.
+            borderWidth = BoxModel.ClampInlineSize(style, edges, (borderHeight - extrasH) * r4 + extrasW, space.PercentageResolutionInlineSize);
+        }
+
+        var content = new Rect(edges.Border.Left + edges.Padding.Left, edges.Border.Top + edges.Padding.Top,
+            Math.Max(0, borderWidth - extrasW), Math.Max(0, borderHeight - extrasH));
+        IReadOnlyList<Fragment> children = box.Image is { } image
+            ? [new ImageFragment(new Point(content.X, content.Y), new Size(content.Width, content.Height), box.Node, style, image,
+                ObjectFit(style.ObjectFit, natural, content.Width, content.Height))]
+            : [];
+        var fragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
+            children, LayoutHelpers.ClipsOverflow(style), box.Background);
+        return new LayoutResult(fragment) { FirstBaseline = borderHeight, LastBaseline = borderHeight };
+    }
+
+    // The rectangle the image is drawn into, relative to the content box; object-position is the centre.
+    private static Rect ObjectFit(ObjectFit fit, Size? natural, float width, float height)
+    {
+        if (fit == Css.ObjectFit.Fill || natural is not { Width: > 0, Height: > 0 } n)
+        {
+            return new Rect(0, 0, width, height);
+        }
+
+        var contain = Math.Min(width / n.Width, height / n.Height);
+        var scale = fit switch
+        {
+            Css.ObjectFit.Contain => contain,
+            Css.ObjectFit.Cover => Math.Max(width / n.Width, height / n.Height),
+            Css.ObjectFit.ScaleDown => Math.Min(1, contain),
+            _ => 1,
+        };
+        var w = n.Width * scale;
+        var h = n.Height * scale;
+        return new Rect((width - w) / 2, (height - h) / 2, w, h);
+    }
+
+    private static float? Attribute(Element? element, string name) =>
+        element?.GetAttribute(name) is { } value
+        && float.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && number >= 0
+            ? number
+            : null;
+
+    // An outside list marker: the shaped marker text in a box of its content-area height.
+    private LayoutResult LayoutMarker(ListMarkerBox box)
+    {
+        var style = box.Style;
+        var shaped = Shaper.Shape(box.Text, LayoutHelpers.ShapeOptionsOf(style));
+        var metrics = LayoutHelpers.MetricsOf(style, Fonts);
+        var height = metrics.Ascent + metrics.Descent;
+        var children = new List<Fragment>();
+        var x = 0f;
+        foreach (var run in shaped.Runs)
+        {
+            children.Add(new TextFragment(new Point(x, 0), new Size(run.Width, height), null, style, run, metrics.Ascent));
+            x += run.Width;
+        }
+
+        var fragment = new BoxFragment(default, new Size(shaped.Width, height), box, style, default, default, children, false, null);
+        return new LayoutResult(fragment) { FirstBaseline = metrics.Ascent, LastBaseline = metrics.Ascent };
+    }
+}

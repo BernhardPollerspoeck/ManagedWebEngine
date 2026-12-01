@@ -18,6 +18,13 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Host.IEngineConnection).Assembly,
     ];
 
+    /// <summary>The implementations: their public surface follows the same rule (no third-party type).</summary>
+    public static readonly Assembly[] Implementations =
+    [
+        typeof(ManagedWebEngine.Html.AngleSharp.AngleSharpHtmlParser).Assembly,
+        typeof(ManagedWebEngine.Css.AngleSharp.AngleSharpCssParser).Assembly,
+    ];
+
     public static string RepositoryRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)

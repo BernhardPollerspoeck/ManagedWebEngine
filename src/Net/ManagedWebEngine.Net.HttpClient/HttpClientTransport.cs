@@ -1,0 +1,214 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Security.Authentication;
+
+namespace ManagedWebEngine.Net.HttpClient;
+
+/// <summary>
+/// <see cref="IHttpTransport"/> on the runtime's HttpClient (design section 4.1): one shared client over a
+/// <see cref="SocketsHttpHandler"/> that follows no redirects, stores no cookies and decodes gzip, deflate and br.
+/// Only http and https; every transport failure is a <see cref="NetException"/>, no System.Net type leaves this class.
+/// </summary>
+public sealed class HttpClientTransport : IHttpTransport, IDisposable
+{
+    /// <summary>
+    /// The User-Agent sent when a request names none: the "Chrome/…" and "Safari/…" compatibility tokens every browser
+    /// carries, plus the engine's own token (plan, "Networking").
+    /// </summary>
+    public const string UserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 ManagedWebEngine/0.1";
+
+    /// <summary>The time a request may take until its response headers arrive when it sets no <see cref="HttpRequest.Timeout"/>.</summary>
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(100);
+
+    private readonly System.Net.Http.HttpClient _client;
+
+    public HttpClientTransport()
+        : this(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.All,
+        })
+    {
+    }
+
+    // For unit tests that replace the network with a test handler.
+    internal HttpClientTransport(HttpMessageHandler handler)
+    {
+        _client = new System.Net.Http.HttpClient(handler)
+        {
+            // Timeouts are per request (HttpRequest.Timeout), see SendAsync.
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan,
+            DefaultRequestVersion = HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+        };
+    }
+
+    /// <inheritdoc/>
+    public async Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Url.Scheme is not ("http" or "https"))
+        {
+            throw new NetException(NetErrorKind.UnsupportedScheme, $"The HTTP transport does not fetch '{request.Url.Scheme}:' URLs.");
+        }
+
+        using var message = CreateMessage(request);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(request.Timeout ?? DefaultTimeout);
+
+        HttpResponseMessage? response = null;
+        try
+        {
+            response = await _client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            return new HttpResponse
+            {
+                Url = request.Url,
+                Status = (int)response.StatusCode,
+                StatusText = response.ReasonPhrase ?? string.Empty,
+                Headers = MapHeaders(response),
+                Protocol = MapProtocol(response.Version),
+                Body = new ResponseBodyStream(body, response),
+            };
+        }
+        catch (Exception exception) when (exception is not NetException)
+        {
+            response?.Dispose();
+            if (exception is OperationCanceledException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (timeout.IsCancellationRequested)
+                {
+                    throw new NetException(NetErrorKind.Timeout, $"No response from {request.Url.Href} within the timeout.");
+                }
+            }
+
+            throw MapException(exception, request.Url.Href);
+        }
+    }
+
+    /// <summary>Disposes the shared client and closes its connections.</summary>
+    public void Dispose() => _client.Dispose();
+
+    private static HttpRequestMessage CreateMessage(HttpRequest request)
+    {
+        var message = new HttpRequestMessage(new HttpMethod(request.Method), request.Url.Href);
+        if (!request.Body.IsEmpty)
+        {
+            message.Content = new ReadOnlyMemoryContent(request.Body);
+        }
+
+        foreach (var (name, value) in request.Headers.All)
+        {
+            if (!message.Headers.TryAddWithoutValidation(name, value))
+            {
+                // Content headers (Content-Type, ...) belong to the content, even when the body is empty.
+                message.Content ??= new ReadOnlyMemoryContent(ReadOnlyMemory<byte>.Empty);
+                if (!message.Content.Headers.TryAddWithoutValidation(name, value))
+                {
+                    throw new ArgumentException($"The header '{name}' cannot be sent.", nameof(request));
+                }
+            }
+        }
+
+        if (request.Headers.Get("User-Agent") is null)
+        {
+            message.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+        }
+
+        if (request.Headers.Get("Accept") is null)
+        {
+            message.Headers.TryAddWithoutValidation("Accept", DefaultAccept(request.Destination));
+        }
+
+        return message;
+    }
+
+    // The Accept defaults of the Fetch standard per destination.
+    private static string DefaultAccept(RequestDestination destination) => destination switch
+    {
+        RequestDestination.Document => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        RequestDestination.Style => "text/css,*/*;q=0.1",
+        RequestDestination.Image => "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
+        _ => "*/*",
+    };
+
+    private static HeaderList MapHeaders(HttpResponseMessage response)
+    {
+        var headers = new HeaderList();
+        Add(response.Headers.NonValidated);
+        Add(response.Content.Headers.NonValidated);
+        return headers;
+
+        void Add(HttpHeadersNonValidated source)
+        {
+            foreach (var (name, values) in source)
+            {
+                foreach (var value in values)
+                {
+                    headers.Add(name, value);
+                }
+            }
+        }
+    }
+
+    private static HttpProtocol MapProtocol(Version version) => (version.Major, version.Minor) switch
+    {
+        (1, 0) => HttpProtocol.Http10,
+        (2, _) => HttpProtocol.Http2,
+        (3, _) => HttpProtocol.Http3,
+        _ => HttpProtocol.Http11,
+    };
+
+    internal static NetException MapException(Exception exception, string url)
+    {
+        var kind = exception switch
+        {
+            HttpRequestException http => FromError(http.HttpRequestError, exception),
+            HttpIOException io => FromError(io.HttpRequestError, exception),
+            InvalidDataException => NetErrorKind.Protocol,
+            _ => FromSocket(exception) ?? NetErrorKind.Other,
+        };
+
+        return new NetException(kind, $"{url}: {exception.Message}", new TransportFailure(exception));
+    }
+
+    private static NetErrorKind FromError(HttpRequestError error, Exception exception) => error switch
+    {
+        HttpRequestError.NameResolutionError => NetErrorKind.NameResolution,
+        HttpRequestError.ConnectionError => FromSocket(exception) ?? NetErrorKind.ConnectionRefused,
+        HttpRequestError.SecureConnectionError => NetErrorKind.Tls,
+        HttpRequestError.ResponseEnded => NetErrorKind.ConnectionReset,
+        HttpRequestError.HttpProtocolError or HttpRequestError.InvalidResponse
+            or HttpRequestError.ConfigurationLimitExceeded or HttpRequestError.VersionNegotiationError
+            or HttpRequestError.ExtendedConnectNotSupported => NetErrorKind.Protocol,
+        _ => FromSocket(exception) ?? (Find<AuthenticationException>(exception) is not null ? NetErrorKind.Tls : NetErrorKind.Other),
+    };
+
+    private static NetErrorKind? FromSocket(Exception exception) => Find<SocketException>(exception)?.SocketErrorCode switch
+    {
+        SocketError.ConnectionRefused => NetErrorKind.ConnectionRefused,
+        SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown => NetErrorKind.ConnectionReset,
+        SocketError.TimedOut => NetErrorKind.Timeout,
+        SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain => NetErrorKind.NameResolution,
+        null => null,
+        _ => NetErrorKind.Other,
+    };
+
+    private static T? Find<T>(Exception? exception)
+        where T : Exception
+    {
+        for (; exception is not null; exception = exception.InnerException)
+        {
+            if (exception is T match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+}

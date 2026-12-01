@@ -476,9 +476,9 @@ Project location: `src/Css/ManagedWebEngine.Css.Abstractions`. References: `Dom`
 The module has two contracts (see Q4):
 
 - **`ICssParser`**, a coarse seam: CSS text in, our own stylesheet model out. First implementation: `Css.AngleSharp`.
-- **`IStyleEngine`**, the cascade: our stylesheet model plus our DOM in, computed styles on the elements out. It runs only on our own types (selector matching on our DOM is impossible with AngleSharp, whose `ISelector.Match` takes an AngleSharp `IElement`), so its first implementation is our own code from day one, `ManagedWebEngine.Css.Cascade`.
+- **`IStyleEngine`**, the cascade: our stylesheet model plus our DOM in, computed styles on the elements out. It runs only on our own types (selector matching on our DOM is impossible with AngleSharp, whose `ISelector.Match` takes an AngleSharp `IElement`), so its first implementation is our own code from day one. Since #1125 it lives in `ManagedWebEngine.Css.AngleSharp` (`AngleSharpStyleEngine`), next to the parser, see section 9.3.
 
-> **Deviation:** the plan lists `Css.Abstractions`, `Css.AngleSharp` and `Css.Native`. This document adds `ManagedWebEngine.Css.Cascade` as the first (and own) implementation of `IStyleEngine`, so the cascade is not written twice. Decided in Q4.
+> **Deviation:** the plan lists `Css.Abstractions`, `Css.AngleSharp` and `Css.Native`. This document first added `ManagedWebEngine.Css.Cascade` (Q4); #1125 put the style engine into `Css.AngleSharp` instead, as the person decided (section 9.3).
 
 #### 4.3.1 Stylesheet model and parser
 
@@ -530,6 +530,7 @@ public sealed record CssString(string Value) : CssValue;
 public sealed record CssUrl(Url Value) : CssValue;
 public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separator) : CssValue;   // font-family, background layers
 public sealed record CssCustomIdent(string Value) : CssValue;             // family names
+public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;   // calc() on lengths: the sum of its terms, one per unit (#1125)
 
 public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q }
 ```
@@ -572,7 +573,7 @@ Dynamic pseudo-classes (`:hover`, `:active`, `:focus`, `:visited`) parse but nev
 **First implementation: `ManagedWebEngine.Css.AngleSharp`** (`src/Css`). `new CssParser(new CssParserOptions { ... })`, `ParseStyleSheet(string)` returns `ICssStyleSheet` whose `Rules` hold `ICssStyleRule` (`Selector`, `Style`), media rules and import rules. The adapter maps:
 
 - Selectors through `ISelector.Accept(ISelectorVisitor)`: the visitor's callbacks (`Type`, `Id`, `Class`, `Attribute(name, op, value)`, `PseudoClass`, `PseudoElement`, `Child(name, step, offset, selector)`, `Combinator(selectors, symbols)`, `Many`, `List`) build our `SelectorList`. Specificity is recomputed by our types, not taken from AngleSharp's `Priority`.
-- Declarations through `ICssStyleDeclaration` (enumerable of `ICssProperty`): AngleSharp expands shorthands to longhands; each `ICssProperty.Name` maps to `PropertyId`, `IsImportant` to `Important`, and `RawValue` to our `CssValue` by its public value classes (`CssLengthValue` with `Value` and `Type`, `CssPercentageValue`, `CssNumberValue`, `CssIntegerValue`, `CssColorValue`, `CssIdentifierValue`, `CssStringValue`, `CssUrlValue`, `CssListValue<T>`, `CssTupleValue`). Values the adapter cannot map (for example `calc()` as `CssCalcValue`, `var()` as `CssVarValue` in M1) drop the declaration, see Q7.
+- Declarations through `ICssStyleDeclaration` (enumerable of `ICssProperty`): AngleSharp expands shorthands to longhands; each `ICssProperty.Name` maps to `PropertyId`, `IsImportant` to `Important`, and `RawValue` to our `CssValue` by its public value classes (`CssLengthValue` with `Value` and `Type`, `CssPercentageValue`, `CssNumberValue`, `CssIntegerValue`, `CssColorValue`, `CssIdentifierValue`, `CssStringValue`, `CssUrlValue`, `CssListValue<T>`, `CssTupleValue`). Values the adapter cannot map (for example `var()` as `CssVarValue`, or `calc()` with percentages in M1) drop the declaration, see Q7; `calc()` on lengths becomes `CssCalc` (#1125).
 - Media queries from the media rule's media list (media type and features) to `MediaQueryList`.
 - The work package verifies each property mapping with a contract test (CSS text in, expected own declaration out), so gaps in AngleSharp's value model show up as failing tests, not as silent differences.
 
@@ -581,7 +582,8 @@ Dynamic pseudo-classes (`:hover`, `:active`, `:focus`, `:visited`) parse but nev
 ```csharp
 public interface IStyleEngine
 {
-    // Replaces the style sheets that apply to the document: UA, then user, then author sheets in document order.
+    // Replaces the page's style sheets: user, then author sheets in document order. The engine applies its own
+    // embedded UA sheet first (#1125, section 9.3).
     void SetStyleSheets(Document document, IReadOnlyList<StyleSheet> sheets);
 
     // Recomputes the styles of all elements with style dirty flags (all elements on first call),
@@ -952,8 +954,16 @@ public sealed record LayoutResult(BoxFragment Fragment)
 {
     public float? FirstBaseline { get; init; }       // for inline-block, flex and table baseline alignment
     public float? LastBaseline { get; init; }
-    public float CollapsedMarginBefore { get; init; } // block margin collapsing through the boundary
-    public float CollapsedMarginAfter { get; init; }
+    public CollapsedMargins CollapsedMarginBefore { get; init; } // block margin collapsing through the boundary: the contents'
+    public CollapsedMargins CollapsedMarginAfter { get; init; }  // margins without the box's own (the parent resolves those)
+}
+
+// A set of adjoining margins (CSS 2.2 §8.3.1) as its largest positive and most negative margin; Value = Positive + Negative.
+public readonly record struct CollapsedMargins(float Positive, float Negative)
+{
+    public float Value { get; }
+    public CollapsedMargins With(float margin);
+    public CollapsedMargins With(CollapsedMargins other);
 }
 
 public interface ILayoutContext
@@ -1296,7 +1306,6 @@ ManagedWebEngine.Host.Abstractions       (no references)
 ManagedWebEngine.Net.HttpClient          → Net.Abstractions, Dom
 ManagedWebEngine.Html.AngleSharp         → Html.Abstractions, Dom                         + AngleSharp
 ManagedWebEngine.Css.AngleSharp          → Css.Abstractions, Dom                          + AngleSharp, AngleSharp.Css
-ManagedWebEngine.Css.Cascade             → Css.Abstractions, Dom
 ManagedWebEngine.Text.HarfBuzz           → Text.Abstractions, Dom                         + HarfBuzzSharp, SkiaSharp (font discovery)
 ManagedWebEngine.Text.Unicode            → Text.Abstractions, Dom
 ManagedWebEngine.Images.Skia             → Images.Abstractions, Dom                       + SkiaSharp
@@ -1403,6 +1412,7 @@ When `Html.Native` arrives, it adds one derived class and inherits the whole sui
 - Output: `report.md` with passed/total and the percentage overall and per `.dat` file, written by the run and committed by the WP at each change, so the number is visible in the repository and its history is the curve over time.
 - Not part of the regular `dotnet test` run (CLAUDE.md: conformance suites run in their own tickets).
 - How the test data gets into the run is Q11.
+- **As built (#1124):** the ticket decided differently from Q11 and 8.4: the `.dat` files are vendored under `tests/data/html5lib-tests/` (with the MIT LICENSE and the upstream commit in its README; upstream moved the tree-construction tests to WPT after that commit), the runner is a console program run by `tests/run-autotest.sh` in every autotest run, and `report.md` of the results folder shows passed/total, the percentage and the change against the committed `baseline.txt`; the per-file table is `html5lib/per-file.md` in the results folder. Tests marked `#script-on` count as skipped; the others run with scripting off only.
 
 ---
 
@@ -1552,4 +1562,17 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 4.8 | Core skeleton | engine thread with task queue and `SynchronizationContext`, in-process connection over two channels, frame buffer pool, rendering pipeline call order; `CreatePage`/`ClosePage`/`Resize` handled; `Navigate` answers `NavigationFailed` until WP 14 wires loading | WP 14 implements the rest against this skeleton |
 | 5.1 | `MouseButton`, `MouseButtons`, `Modifiers` named only | `MouseButton` = None, Left, Middle, Right, Back, Forward; `MouseButtons` and `Modifiers` (Shift, Control, Alt, Meta) as flags | the sketch left them open |
 | 7, 8.1 | WP 0 writes the abstract contract test classes of every contract | WP 0 writes the pattern with two contracts (line breaker, shaper) against the test doubles; the other abstract classes come with the first implementation of each contract | tests without an implementation never run and cannot be checked |
+| 4.3, 6, 7 | `IStyleEngine` in its own project `Css.Cascade` (Q4 a), WP 3 and WP 4 separate | the style engine `AngleSharpStyleEngine` lives in `Css.AngleSharp` next to the parser; it uses the parser only through `ICssParser` | the person decided on #1125: "do as the ticket says" |
+| 4.3.2, 4.8 | UA style sheet owned by Core and passed in as the first sheet | embedded in `Css.AngleSharp`; the style engine always applies it first, `SetStyleSheets` takes the page's sheets (sheets with origin `UserAgent` from callers still cascade as UA) | #1125, as the ticket says; Core (WP 14) passes no UA sheet |
+| 4.3.1, Q7 | `calc()` not in M1 | `CssCalc(Terms)` for `calc()` on lengths (sums, products and quotients with numbers); with percentages it is still dropped, the computed style has no type for "percentage plus length" | #1125 lists calc() on lengths; the person decided "do as the ticket says" |
+| 4.3.2 | presentational hints (`bgcolor`, `align`, table `border`/`cellpadding`/`cellspacing`, `<font>`, `width`/`height` attributes) | only `hidden` (through the UA sheet) and `colspan`/`rowspan` (into `ColumnSpan`/`RowSpan`) | #1125 does not list the hints; they come with their own ticket |
+| 4.5.4, 4.6.1 | `DrawImage.Source` in image pixels | for a replaced image the paint phase leaves `Source` empty, and `Paint.Skia` reads an empty `Source` as the whole image (#1127) | `ImageFragment` does not carry the image's natural size |
+| 4.5.4 | text decorations from font metrics | the paint phase places underline (0.1 em below the baseline), line-through (0.3 em above) and thickness (1/16 em, at least 1 px) from the font size (#1127) | the paint phase gets nothing but the fragments, so no `FontMetrics` |
+
+### 9.4 Changes found while implementing block and inline layout (#1128)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.5.2 | `LayoutResult.CollapsedMarginBefore`/`After` as `float` | `CollapsedMargins(Positive, Negative)` with `Value` and `With(...)`; they hold the contents' margins without the box's own | one number loses the largest positive and the most negative margin when margins of mixed signs collapse through two or more nested boxes (decided by the person in #1128) |
+| 4.5.2 | table fix-up by the box tree builder | built in #1128 as designed: `TableWrapperBox` (captions, then the `TableBox`), anonymous rows and cells, anonymous tables around misparented table parts (inline-level inside an inline box); both the wrapper and the table box carry the table element's style | the table ticket relies on fixed-up box trees (decided by the person in #1128) |
 

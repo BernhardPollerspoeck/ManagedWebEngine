@@ -57,3 +57,8 @@ public sealed class SpaceLineBreakerContract : LineBreakerContract
 {
     protected override ILineBreaker CreateLineBreaker() => new TestDoubles.SpaceLineBreaker();
 }
+
+public sealed class UnicodeLineBreakerContract : LineBreakerContract
+{
+    protected override ILineBreaker CreateLineBreaker() => new ManagedWebEngine.Text.Unicode.UnicodeLineBreaker();
+}
