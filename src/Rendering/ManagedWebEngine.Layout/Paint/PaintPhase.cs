@@ -134,7 +134,7 @@ public sealed class PaintPhase : IPaintPhase
                     continue;
                 }
 
-                var position = PositionOf(box, parent, parentPosition);
+                var position = PositionOf(box, parentPosition);
                 switch (StackingContexts.Classify(box, parent))
                 {
                     case StackingKind.Float:
@@ -164,7 +164,7 @@ public sealed class PaintPhase : IPaintPhase
                             break;
                         }
 
-                        var position = PositionOf(box, parent, parentPosition);
+                        var position = PositionOf(box, parentPosition);
                         PushOverflowClip(box, position);
                         PaintForeground(box, position, WithOwnDecoration(decorations, box.Style));
                         PopOverflowClip(box);
@@ -173,18 +173,18 @@ public sealed class PaintPhase : IPaintPhase
                         var linePosition = Add(parentPosition, line.Offset);
                         foreach (var item in line.Children)
                         {
-                            PaintInline(item, line.Size, linePosition, decorations);
+                            PaintInline(item, linePosition, decorations);
                         }
 
                         break;
                     default:
-                        PaintInline(child, parent.Size, parentPosition, decorations);
+                        PaintInline(child, parentPosition, decorations);
                         break;
                 }
             }
         }
 
-        private void PaintInline(Fragment fragment, Size parentSize, Point parentPosition, Decoration[] decorations)
+        private void PaintInline(Fragment fragment, Point parentPosition, Decoration[] decorations)
         {
             switch (fragment)
             {
@@ -197,13 +197,13 @@ public sealed class PaintPhase : IPaintPhase
                 case LineFragment line:
                     foreach (var item in line.Children)
                     {
-                        PaintInline(item, line.Size, Add(parentPosition, line.Offset), decorations);
+                        PaintInline(item, Add(parentPosition, line.Offset), decorations);
                     }
 
                     break;
                 // Positioned boxes and stacking contexts are painted in a layer of their stacking context.
                 case BoxFragment box when StackingContexts.Classify(box, null) is not (StackingKind.Positioned or StackingKind.StackingContext):
-                    var position = Add(Add(parentPosition, box.Offset), RelativeOffset(box.Style, parentSize));
+                    var position = PositionOf(box, parentPosition);
                     if (box.Box is InlineBox)
                     {
                         PaintBoxDecorations(box, position);
@@ -211,7 +211,7 @@ public sealed class PaintPhase : IPaintPhase
                         PushOverflowClip(box, position);
                         foreach (var item in box.Children)
                         {
-                            PaintInline(item, box.Size, position, inner);
+                            PaintInline(item, position, inner);
                         }
 
                         PopOverflowClip(box);
@@ -431,23 +431,8 @@ public sealed class PaintPhase : IPaintPhase
             Shrink(outer.BottomLeft, b.Left, b.Bottom)));
     }
 
-    private static Point PositionOf(BoxFragment box, BoxFragment parent, Point parentPosition) =>
-        Add(Add(parentPosition, box.Offset), RelativeOffset(box.Style, parent.Size));
-
-    /// <summary>CSS 2.2 §9.4.3: left wins over right, top over bottom; percentages of the containing block (the parent's size).</summary>
-    internal static Point RelativeOffset(ComputedStyle style, Size containingBlock)
-    {
-        if (style.Position != Position.Relative)
-        {
-            return default;
-        }
-
-        var x = style.Left.Kind != LengthKind.Auto ? Resolve(style.Left, containingBlock.Width)
-            : style.Right.Kind != LengthKind.Auto ? -Resolve(style.Right, containingBlock.Width) : 0;
-        var y = style.Top.Kind != LengthKind.Auto ? Resolve(style.Top, containingBlock.Height)
-            : style.Bottom.Kind != LengthKind.Auto ? -Resolve(style.Bottom, containingBlock.Height) : 0;
-        return new Point(x, y);
-    }
+    /// <summary>Fragment offsets are final: layout already applied relative positioning to them.</summary>
+    private static Point PositionOf(BoxFragment box, Point parentPosition) => Add(parentPosition, box.Offset);
 
     internal static Decoration[] WithOwnDecoration(Decoration[] inherited, ComputedStyle style)
     {

@@ -89,7 +89,7 @@ public abstract class PaintPhaseContract
     }
 
     [Fact]
-    public void Relative_offset_moves_the_box_and_its_descendants()
+    public void Relative_offset_is_already_in_the_fragment_offset_and_not_applied_again()
     {
         var inner = Box(new Point(5, 5), new Size(10, 10), Block(Blue));
         var style = Block(Red) with
@@ -98,7 +98,8 @@ public abstract class PaintPhaseContract
             Left = new LengthPercentageAuto(10, LengthKind.Percentage),
             Bottom = new LengthPercentageAuto(4, LengthKind.Length),
         };
-        var moved = Box(new Point(0, 0), new Size(20, 20), style, [inner]);
+        // Layout has placed the box at its offset position (left 10% of 100, bottom 4).
+        var moved = Box(new Point(10, -4), new Size(20, 20), style, [inner]);
         var root = Box(default, new Size(100, 100), ComputedStyle.Initial, [moved]);
 
         var items = Build(root);

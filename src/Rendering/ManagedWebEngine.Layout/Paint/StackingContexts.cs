@@ -79,7 +79,7 @@ internal static class StackingContexts
             clips.Add(clip);
         }
 
-        Walk(context.Children, ParentOf(context), context.Size, position, clips, decorations, entries);
+        Walk(context.Children, ParentOf(context), position, clips, decorations, entries);
         return new StackingLayers(
             [.. entries.Where(e => e.ZIndex < 0).OrderBy(e => e.ZIndex)],
             [.. entries.Where(e => e.ZIndex == 0)],
@@ -93,18 +93,18 @@ internal static class StackingContexts
         return HitStackingContext(root, root.Offset, point);
     }
 
-    private static void Walk(IReadOnlyList<Fragment> children, BoxFragment? parent, Size containingBlock, Point origin,
-        List<PushClip> clips, Decoration[] decorations, List<StackingEntry> entries)
+    private static void Walk(IReadOnlyList<Fragment> children, BoxFragment? parent, Point origin, List<PushClip> clips,
+        Decoration[] decorations, List<StackingEntry> entries)
     {
         foreach (var child in children)
         {
             switch (child)
             {
                 case LineFragment line:
-                    Walk(line.Children, null, line.Size, Add(origin, line.Offset), clips, decorations, entries);
+                    Walk(line.Children, null, Add(origin, line.Offset), clips, decorations, entries);
                     break;
                 case BoxFragment box:
-                    var position = Add(Add(origin, box.Offset), PaintPhase.RelativeOffset(box.Style, containingBlock));
+                    var position = Add(origin, box.Offset);
                     var kind = Classify(box, parent);
                     if (kind is StackingKind.StackingContext or StackingKind.Positioned)
                     {
@@ -125,7 +125,7 @@ internal static class StackingContexts
                         clips.Add(clip);
                     }
 
-                    Walk(box.Children, ParentOf(box), box.Size, position, clips, inner, entries);
+                    Walk(box.Children, ParentOf(box), position, clips, inner, entries);
                     if (clip is not null)
                     {
                         clips.RemoveAt(clips.Count - 1);
@@ -145,7 +145,7 @@ internal static class StackingContexts
         }
 
         var inside = Contains(position, box.Size, point);
-        if ((inside || !box.ClipsOverflow) && HitChildren(box.Children, ParentOf(box), box.Size, position, point) is { } flow)
+        if ((inside || !box.ClipsOverflow) && HitChildren(box.Children, ParentOf(box), position, point) is { } flow)
         {
             return flow;
         }
@@ -184,7 +184,7 @@ internal static class StackingContexts
     private static Node? HitBox(BoxFragment box, Point position, Point point)
     {
         var inside = Contains(position, box.Size, point);
-        if ((inside || !box.ClipsOverflow) && HitChildren(box.Children, ParentOf(box), box.Size, position, point) is { } node)
+        if ((inside || !box.ClipsOverflow) && HitChildren(box.Children, ParentOf(box), position, point) is { } node)
         {
             return node;
         }
@@ -192,16 +192,16 @@ internal static class StackingContexts
         return inside ? box.Node : null;
     }
 
-    private static Node? HitChildren(IReadOnlyList<Fragment> children, BoxFragment? parent, Size containingBlock, Point origin, Point point)
+    private static Node? HitChildren(IReadOnlyList<Fragment> children, BoxFragment? parent, Point origin, Point point)
     {
         for (var i = children.Count - 1; i >= 0; i--)
         {
             var node = children[i] switch
             {
-                LineFragment line => HitChildren(line.Children, null, line.Size, Add(origin, line.Offset), point),
+                LineFragment line => HitChildren(line.Children, null, Add(origin, line.Offset), point),
                 // Positioned boxes and stacking contexts are hit through the layers of their stacking context.
                 BoxFragment box when Classify(box, parent) is StackingKind.StackingContext or StackingKind.Positioned => null,
-                BoxFragment box => HitBox(box, Add(Add(origin, box.Offset), PaintPhase.RelativeOffset(box.Style, containingBlock)), point),
+                BoxFragment box => HitBox(box, Add(origin, box.Offset), point),
                 var leaf => Contains(Add(origin, leaf.Offset), leaf.Size, point) ? leaf.Node : null,
             };
             if (node is not null)
