@@ -8,13 +8,14 @@ public sealed class PublicSurfaceTests
     private static readonly string[] AllowedNamespaces =
         ["System", "System.Collections.Generic", "System.Threading", "System.Threading.Tasks", "System.IO"];
 
-    public static TheoryData<string> AssemblyNames() => [.. ContractAssemblies.All.Select(a => a.GetName().Name!)];
+    public static TheoryData<string> AssemblyNames() =>
+        [.. ContractAssemblies.All.Concat(ContractAssemblies.Implementations).Select(a => a.GetName().Name!)];
 
     [Theory]
     [MemberData(nameof(AssemblyNames))]
     public void Public_signatures_use_only_own_and_allowed_bcl_types(string assemblyName)
     {
-        var assembly = ContractAssemblies.All.Single(a => a.GetName().Name == assemblyName);
+        var assembly = ContractAssemblies.All.Concat(ContractAssemblies.Implementations).Single(a => a.GetName().Name == assemblyName);
         var violations = new List<string>();
 
         foreach (var type in assembly.GetExportedTypes())

@@ -13,6 +13,12 @@ dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress 
   --results-directory "$results/trx" --report-xunit-trx 2>&1 | tee "$results/dotnet-test.log"
 status=${PIPESTATUS[0]}
 
+# The html5lib tree-construction suite: its numbers go into report.md, its failures never change the exit code.
+dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release -- \
+  tests/data/html5lib-tests/tree-construction "$results/html5lib" tests/ManagedWebEngine.Conformance.Html5Lib/baseline.txt \
+  2>&1 | tee "$results/html5lib.log"
+html5lib_status=${PIPESTATUS[0]}
+
 report="$results/report.md"
 {
   echo "# Automated tests"
@@ -44,10 +50,18 @@ report="$results/report.md"
     echo "No test results: the build or the test run failed before any test ran. See \`dotnet-test.log\`."
     echo
   fi
+  if [ "$html5lib_status" -eq 0 ] && [ -f "$results/html5lib/report-section.md" ]; then
+    cat "$results/html5lib/report-section.md"
+  else
+    echo "## html5lib"
+    echo
+    echo "The html5lib suite did not run (exit code $html5lib_status). See \`html5lib.log\`."
+  fi
+  echo
   echo "## Left out"
   echo
   echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
-  echo "The conformance suites (WPT, test262, html5lib, Acid) run in their own tickets, not here."
+  echo "Of the conformance suites only html5lib tree-construction runs here; WPT, test262 and Acid come in their own tickets."
   echo
   echo "## Screenshots"
   echo

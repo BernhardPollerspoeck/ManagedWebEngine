@@ -1403,6 +1403,7 @@ When `Html.Native` arrives, it adds one derived class and inherits the whole sui
 - Output: `report.md` with passed/total and the percentage overall and per `.dat` file, written by the run and committed by the WP at each change, so the number is visible in the repository and its history is the curve over time.
 - Not part of the regular `dotnet test` run (CLAUDE.md: conformance suites run in their own tickets).
 - How the test data gets into the run is Q11.
+- **As built (#1124):** the ticket decided differently from Q11 and 8.4: the `.dat` files are vendored under `tests/data/html5lib-tests/` (with the MIT LICENSE and the upstream commit in its README; upstream moved the tree-construction tests to WPT after that commit), the runner is a console program run by `tests/run-autotest.sh` in every autotest run, and `report.md` of the results folder shows passed/total, the percentage and the change against the committed `baseline.txt`; the per-file table is `html5lib/per-file.md` in the results folder. Tests marked `#script-on` count as skipped; the others run with scripting off only.
 
 ---
 
