@@ -14,11 +14,17 @@ internal static class WoffDecoder
     private const int HeaderSize = 44;
     private const int EntrySize = 20;
 
+    /// <summary>The largest decoded font accepted, so a file that claims huge tables cannot exhaust memory.</summary>
+    internal const int MaxSfntSize = 64 * 1024 * 1024;
+
     public static bool IsWoff(ReadOnlySpan<byte> data) => data.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(data) == WoffSignature;
 
     public static bool IsWoff2(ReadOnlySpan<byte> data) => data.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(data) == Woff2Signature;
 
-    /// <summary>The OpenType bytes of a WOFF 1.0 file; a malformed file throws <see cref="FontLoadException"/>.</summary>
+    /// <summary>
+    /// The OpenType bytes of a WOFF 1.0 file. A malformed file (truncated, tables outside the file, lengths that do not
+    /// add up to totalSfntSize, or a decoded size above <see cref="MaxSfntSize"/>) throws <see cref="FontLoadException"/>.
+    /// </summary>
     public static byte[] Decode(ReadOnlySpan<byte> woff)
     {
         if (!IsWoff(woff) || woff.Length < HeaderSize)
@@ -31,6 +37,24 @@ internal static class WoffDecoder
         if (numTables == 0 || HeaderSize + numTables * EntrySize > woff.Length)
         {
             throw new FontLoadException("The WOFF table directory is truncated.");
+        }
+
+        var totalSfntSize = BinaryPrimitives.ReadUInt32BigEndian(woff[16..]);
+        if (totalSfntSize > MaxSfntSize)
+        {
+            throw new FontLoadException($"The WOFF file claims a decoded size of {totalSfntSize} bytes, more than the {MaxSfntSize} accepted.");
+        }
+
+        // The decoded file: the table directory and every table padded to four bytes, at most totalSfntSize (WOFF 1.0, 5).
+        long decodedSize = 12 + numTables * 16;
+        for (var i = 0; i < numTables; i++)
+        {
+            decodedSize += (BinaryPrimitives.ReadUInt32BigEndian(woff[(HeaderSize + i * EntrySize + 12)..]) + 3L) & ~3L;
+        }
+
+        if (decodedSize > totalSfntSize)
+        {
+            throw new FontLoadException("The WOFF table lengths do not fit totalSfntSize.");
         }
 
         var tables = new (uint Tag, uint Checksum, byte[] Data)[numTables];
@@ -88,7 +112,7 @@ internal static class WoffDecoder
             using var zlib = new ZLibStream(new MemoryStream(compressed.ToArray()), CompressionMode.Decompress);
             zlib.ReadExactly(result);
         }
-        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or IOException)
         {
             throw new FontLoadException("A WOFF table cannot be inflated.", ex);
         }

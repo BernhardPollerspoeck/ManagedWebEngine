@@ -64,35 +64,68 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
         {
             foreach (var family in query.Families)
             {
-                if (_familyFiles.TryGetValue(family, out var files) && Best(files, query) is { } given)
-                {
-                    return given.Face;
-                }
-
-                foreach (var name in GenericFamily(family) ?? [family])
-                {
-                    if (Find(name, query) is { } face)
-                    {
-                        return face;
-                    }
-                }
-            }
-
-            if (_familyFiles.TryGetValue("sans-serif", out var sansSerif) && Best(sansSerif, query) is { } givenDefault)
-            {
-                return givenDefault.Face;
-            }
-
-            foreach (var name in SansSerif)
-            {
-                if (Find(name, query) is { } face)
+                if (MatchFamilyLocked(family, query) is { } face)
                 {
                     return face;
                 }
             }
 
-            return Best(_embedded.Where(e => e.Face.FamilyName == DefaultFamily), query)!.Face;
+            return MatchDefaultLocked(query);
         }
+    }
+
+    /// <summary>The face of one family of a list (a given file, or a generic or named family that is there); null if it has none.</summary>
+    internal FontFace? MatchFamily(string family, in FontQuery query)
+    {
+        lock (_lock)
+        {
+            return MatchFamilyLocked(family, query);
+        }
+    }
+
+    /// <summary>The face when no family of a list is there: the sans-serif fonts, at last the embedded default font.</summary>
+    internal FontFace MatchDefault(in FontQuery query)
+    {
+        lock (_lock)
+        {
+            return MatchDefaultLocked(query);
+        }
+    }
+
+    private FontFace? MatchFamilyLocked(string family, in FontQuery query)
+    {
+        if (_familyFiles.TryGetValue(family, out var files) && Best(files, query) is { } given)
+        {
+            return given.Face;
+        }
+
+        foreach (var name in GenericFamily(family) ?? [family])
+        {
+            if (Find(name, query) is { } face)
+            {
+                return face;
+            }
+        }
+
+        return null;
+    }
+
+    private FontFace MatchDefaultLocked(in FontQuery query)
+    {
+        if (_familyFiles.TryGetValue("sans-serif", out var sansSerif) && Best(sansSerif, query) is { } givenDefault)
+        {
+            return givenDefault.Face;
+        }
+
+        foreach (var name in SansSerif)
+        {
+            if (Find(name, query) is { } face)
+            {
+                return face;
+            }
+        }
+
+        return Best(_embedded.Where(e => e.Face.FamilyName == DefaultFamily), query)!.Face;
     }
 
     public FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language)

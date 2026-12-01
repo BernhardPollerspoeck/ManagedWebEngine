@@ -40,6 +40,17 @@ public sealed class WebFontTests : IDisposable
         Assert.Equal(HarfBuzzFontSystem.DefaultFamily, _page.Match(Query("No Such Font")).FamilyName);
     }
 
+    [Fact]
+    public void The_family_list_is_walked_in_order_and_a_web_font_after_an_available_family_is_not_used()
+    {
+        var web = _page.AddWebFont(Regular, new WebFontDescriptor("Web"));
+        var listed = new FontQuery(["No Such Font", "monospace", "Web"], 400, FontSlant.Upright);
+
+        Assert.Equal(HarfBuzzFontSystem.MonospaceFamily, _page.Match(listed).FamilyName);
+        Assert.Equal(HarfBuzzFontSystem.MonospaceFamily, _page.MatchForCodePoint('a', listed, null)!.FamilyName);
+        Assert.Same(web, _page.Match(new FontQuery(["No Such Font", "Web", "monospace"], 400, FontSlant.Upright)));
+    }
+
     [Theory]
     [InlineData(400, 300)]
     [InlineData(500, 300)]
@@ -131,6 +142,26 @@ public sealed class WebFontTests : IDisposable
         Assert.Throws<FontLoadException>(() => _page.AddWebFont(truncatedWoff, new WebFontDescriptor("Broken")));
         Assert.Throws<FontLoadException>(() => _page.AddWebFont("wOF2...."u8.ToArray(), new WebFontDescriptor("Broken")));
         Assert.Equal(HarfBuzzFontSystem.DefaultFamily, _page.Match(Query("Broken")).FamilyName);
+    }
+
+    [Theory]
+    [InlineData(0x7FFFFFFFu)]
+    [InlineData(0xFFFFFFF0u)]
+    [InlineData(0x01000000u)]
+    public void A_woff_that_claims_a_huge_table_throws_a_font_load_exception(uint origLength)
+    {
+        var woff = ToWoff(Regular.ToArray());
+        var firstCompressed = Enumerable.Range(0, BinaryPrimitives.ReadUInt16BigEndian(woff.AsSpan(12)))
+            .Select(i => HeaderLength + i * 20)
+            .First(entry => BinaryPrimitives.ReadUInt32BigEndian(woff.AsSpan(entry + 8)) < BinaryPrimitives.ReadUInt32BigEndian(woff.AsSpan(entry + 12)));
+        BinaryPrimitives.WriteUInt32BigEndian(woff.AsSpan(firstCompressed + 12), origLength);
+
+        Assert.Throws<FontLoadException>(() => _page.AddWebFont(woff, new WebFontDescriptor("Huge")));
+
+        // A totalSfntSize above the limit is refused before any table is read.
+        BinaryPrimitives.WriteUInt32BigEndian(woff.AsSpan(16), 0xFFFFFFFFu);
+        Assert.Throws<FontLoadException>(() => _page.AddWebFont(woff, new WebFontDescriptor("Huge")));
+        Assert.Equal(HarfBuzzFontSystem.DefaultFamily, _page.Match(Query("Huge")).FamilyName);
     }
 
     [Fact]

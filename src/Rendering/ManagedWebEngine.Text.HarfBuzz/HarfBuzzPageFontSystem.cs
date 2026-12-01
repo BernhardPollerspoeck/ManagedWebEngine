@@ -1,10 +1,10 @@
 namespace ManagedWebEngine.Text.HarfBuzz;
 
 /// <summary>
-/// The web fonts of one page on top of a <see cref="HarfBuzzFontSystem"/>. The first family of a query that names a web
-/// font wins over system and embedded fonts; among its faces the CSS font matching algorithm (CSS Fonts 4, 5.2: stretch,
-/// then style, then weight, on the descriptor ranges) picks the closest, and unicode-range picks the face per code
-/// point. Everything else goes to the shared font system. The faces live in the shared system's face table, so their ids
+/// The web fonts of one page on top of a <see cref="HarfBuzzFontSystem"/>. The family list is walked in order (CSS Fonts
+/// 4, 5); for each family a web font of that name wins over a system or embedded font of the same name. Among the web
+/// faces of a family the CSS font matching algorithm (5.2: stretch, then style, then weight, on the descriptor ranges)
+/// picks the closest, and unicode-range picks the face per code point. The faces live in the shared system's face table, so their ids
 /// are unique. Used by one engine thread.
 /// </summary>
 internal sealed class HarfBuzzPageFontSystem(HarfBuzzFontSystem shared) : IPageFontSystem
@@ -19,21 +19,33 @@ internal sealed class HarfBuzzPageFontSystem(HarfBuzzFontSystem shared) : IPageF
             {
                 return faces[0].Face;
             }
+
+            if (shared.MatchFamily(family, query) is { } face)
+            {
+                return face;
+            }
         }
 
-        return shared.Match(query);
+        return shared.MatchDefault(query);
     }
 
     public FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language)
     {
         foreach (var family in query.Families)
         {
-            foreach (var (face, _) in BestFaces(family, query) ?? [])
+            if (BestFaces(family, query) is { } faces)
             {
-                if (face.Covers(codePoint) && shared.HasGlyph(face.Id, codePoint))
+                foreach (var (face, _) in faces)
                 {
-                    return face;
+                    if (face.Covers(codePoint) && shared.HasGlyph(face.Id, codePoint))
+                    {
+                        return face;
+                    }
                 }
+            }
+            else if (shared.MatchFamily(family, query) is { } face && shared.HasGlyph(face.Id, codePoint))
+            {
+                return face;
             }
         }
 
