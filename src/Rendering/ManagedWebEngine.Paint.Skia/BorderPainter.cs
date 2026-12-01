@@ -1,0 +1,125 @@
+using ManagedWebEngine.Primitives;
+using SkiaSharp;
+
+namespace ManagedWebEngine.Paint.Skia;
+
+/// <summary>
+/// Draws <see cref="DrawBorder"/>: the ring between the outer and the inner rounded rectangle, one side at a time,
+/// each side clipped to its trapezoid (corners split along the line from the outer to the inner corner).
+/// Solid, Dashed, Dotted and Double; Groove, Ridge, Inset and Outset are drawn solid.
+/// </summary>
+internal static class BorderPainter
+{
+    public static void Draw(SKCanvas canvas, DrawBorder border)
+    {
+        var w = border.Widths;
+        if (w.Top <= 0 && w.Right <= 0 && w.Bottom <= 0 && w.Left <= 0)
+        {
+            return;
+        }
+
+        using var outer = SkiaPaintBackend.ToRoundRect(border.Rect, border.Radii);
+        using var inner = Inset(border.Rect, border.Radii, w, 1);
+
+        if (IsUniformSolid(border))
+        {
+            using var paint = SkiaPaintBackend.Fill(border.Top.Color);
+            canvas.DrawRoundRectDifference(outer, inner, paint);
+            return;
+        }
+
+        canvas.Save();
+        canvas.ClipRoundRect(outer, SKClipOperation.Intersect, true);
+        canvas.ClipRoundRect(inner, SKClipOperation.Difference, true);
+        DrawSide(canvas, border, outer, inner, border.Top, w.Top, Side.Top);
+        DrawSide(canvas, border, outer, inner, border.Right, w.Right, Side.Right);
+        DrawSide(canvas, border, outer, inner, border.Bottom, w.Bottom, Side.Bottom);
+        DrawSide(canvas, border, outer, inner, border.Left, w.Left, Side.Left);
+        canvas.Restore();
+    }
+
+    private static void DrawSide(SKCanvas canvas, DrawBorder border, SKRoundRect outer, SKRoundRect inner, BorderSide side, float width, Side which)
+    {
+        if (width <= 0 || side.Color.A == 0)
+        {
+            return;
+        }
+
+        canvas.Save();
+        using (var trapezoid = Trapezoid(border.Rect, border.Widths, which))
+        {
+            canvas.ClipPath(trapezoid, SKClipOperation.Intersect, true);
+        }
+
+        using var paint = SkiaPaintBackend.Fill(side.Color);
+        switch (side.Style)
+        {
+            case BorderLineStyle.Double when width >= 3:
+                using (var outerThird = Inset(border.Rect, border.Radii, border.Widths, 1f / 3))
+                using (var innerThird = Inset(border.Rect, border.Radii, border.Widths, 2f / 3))
+                {
+                    canvas.DrawRoundRectDifference(outer, outerThird, paint);
+                    canvas.DrawRoundRectDifference(innerThird, inner, paint);
+                }
+
+                break;
+            case BorderLineStyle.Dashed or BorderLineStyle.Dotted:
+                var dotted = side.Style == BorderLineStyle.Dotted;
+                using (var center = Inset(border.Rect, border.Radii, border.Widths, 0.5f))
+                using (var dash = dotted
+                           ? SKPathEffect.CreateDash([0, 2 * width], 0)
+                           : SKPathEffect.CreateDash([3 * width, 3 * width], 0))
+                {
+                    paint.Style = SKPaintStyle.Stroke;
+                    paint.StrokeWidth = width;
+                    paint.StrokeCap = dotted ? SKStrokeCap.Round : SKStrokeCap.Butt;
+                    paint.PathEffect = dash;
+                    canvas.DrawRoundRect(center, paint);
+                }
+
+                break;
+            default:
+                canvas.DrawRoundRectDifference(outer, inner, paint);
+                break;
+        }
+
+        canvas.Restore();
+    }
+
+    private static bool IsUniformSolid(DrawBorder border) =>
+        border.Top.Style == BorderLineStyle.Solid && border.Top == border.Right && border.Top == border.Bottom && border.Top == border.Left;
+
+    /// <summary>The rectangle inset by <paramref name="factor"/> times the widths, with the radii shrunk alike.</summary>
+    private static SKRoundRect Inset(Rect rect, CornerRadii radii, Edges widths, float factor)
+    {
+        var (t, r, b, l) = (widths.Top * factor, widths.Right * factor, widths.Bottom * factor, widths.Left * factor);
+        var inset = new Rect(rect.X + l, rect.Y + t, Math.Max(0, rect.Width - l - r), Math.Max(0, rect.Height - t - b));
+        var shrunk = new CornerRadii(
+            Shrink(radii.TopLeft, l, t),
+            Shrink(radii.TopRight, r, t),
+            Shrink(radii.BottomRight, r, b),
+            Shrink(radii.BottomLeft, l, b));
+        return SkiaPaintBackend.ToRoundRect(inset, shrunk);
+    }
+
+    private static Size Shrink(Size radius, float horizontal, float vertical) =>
+        new(Math.Max(0, radius.Width - horizontal), Math.Max(0, radius.Height - vertical));
+
+    private static SKPath Trapezoid(Rect rect, Edges w, Side side)
+    {
+        var (x0, y0, x1, y1) = (rect.X, rect.Y, rect.X + rect.Width, rect.Y + rect.Height);
+        var (ix0, iy0, ix1, iy1) = (x0 + w.Left, y0 + w.Top, x1 - w.Right, y1 - w.Bottom);
+        SKPoint[] points = side switch
+        {
+            Side.Top => [new(x0, y0), new(x1, y0), new(ix1, iy0), new(ix0, iy0)],
+            Side.Right => [new(x1, y0), new(x1, y1), new(ix1, iy1), new(ix1, iy0)],
+            Side.Bottom => [new(x1, y1), new(x0, y1), new(ix0, iy1), new(ix1, iy1)],
+            _ => [new(x0, y1), new(x0, y0), new(ix0, iy0), new(ix0, iy1)],
+        };
+        var path = new SKPath();
+        path.AddPoly(points, true);
+        return path;
+    }
+
+    private enum Side : byte { Top, Right, Bottom, Left }
+}
