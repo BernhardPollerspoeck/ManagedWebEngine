@@ -53,6 +53,21 @@ public sealed class ComputedValueTests
     }
 
     [Theory]
+    [InlineData("initial", 16f, 32f)]
+    [InlineData("inherit", 20f, 40f)]
+    [InlineData("unset", 20f, 40f)]
+    public void Font_size_css_wide_keywords(string keyword, float fontSize, float margin)
+    {
+        var page = new StyledDocument();
+        var div = page.Add("div");
+        var h1 = page.Add(div, "h1");
+        page.Style("div { font-size: 20px } h1 { font-size: " + keyword + "; margin-top: 2em }");
+
+        Assert.Equal(fontSize, StyledDocument.Of(h1).FontSize);
+        Assert.Equal(new LengthPercentageAuto(margin, LengthKind.Length), StyledDocument.Of(h1).MarginTop);
+    }
+
+    [Theory]
     [InlineData("small", 16f * 8 / 9)]
     [InlineData("x-large", 24f)]
     [InlineData("larger", 19.2f)]

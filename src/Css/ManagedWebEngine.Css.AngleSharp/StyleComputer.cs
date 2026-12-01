@@ -183,6 +183,10 @@ internal static class StyleComputer
                 _ => null,
             },
             CssPercentage percentage => parent.FontSize * percentage.Value / 100,
+
+            // Font size is handled before the main loop, so its CSS-wide keywords are resolved here: initial is medium.
+            CssWideKeyword { Value: WideKeyword.Initial } => medium,
+            CssWideKeyword => parent.FontSize,
             _ => new Lengths(parent.FontSize, rootFontSize, environment).Px(value) is { } px ? Math.Max(0, px) : null,
         };
     }
