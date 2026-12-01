@@ -35,7 +35,7 @@ public static class HeadlessEngine
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),
             Fonts = fonts,
-            Shaper = new HarfBuzzTextShaper(fonts),
+            Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
             LineBreaker = new UnicodeLineBreaker(),
             Layout = services => new LayoutEngine(services),
             FormattingContexts = new FormattingContextSet(block, inline, new FlexFormattingContext(), new TableFormattingContext()),

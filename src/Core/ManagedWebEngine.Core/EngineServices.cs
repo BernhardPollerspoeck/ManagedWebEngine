@@ -16,7 +16,8 @@ public sealed record EngineServices
     public required ICssParser CssParser { get; init; }
     public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }
     public required IFontSystem Fonts { get; init; }
-    public required ITextShaper Shaper { get; init; }
+    /// <summary>The shaper of one page, over the page's fonts (its web fonts on top of <see cref="Fonts"/>).</summary>
+    public required Func<IFontSystem, ITextShaper> Shaper { get; init; }
     public required ILineBreaker LineBreaker { get; init; }
     public required Func<LayoutServices, ILayoutEngine> Layout { get; init; }
     public required FormattingContextSet FormattingContexts { get; init; }

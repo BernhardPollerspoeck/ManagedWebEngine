@@ -31,7 +31,7 @@ internal static class DemoEngine
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),
             Fonts = fonts,
-            Shaper = new HarfBuzzTextShaper(fonts),
+            Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
             LineBreaker = new UnicodeLineBreaker(),
             Layout = services => new LayoutEngine(services),
             FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
