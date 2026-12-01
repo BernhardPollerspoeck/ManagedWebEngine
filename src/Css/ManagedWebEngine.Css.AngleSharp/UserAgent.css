@@ -78,3 +78,11 @@ thead, tbody, tfoot, tr { border-color: inherit; }
 
 /* 15.3.10 Form controls (only what lays out like flow content in M1) */
 fieldset { display: block; margin-left: 2px; margin-right: 2px; border: groove 2px; padding: 0.35em 0.75em 0.625em; }
+
+/* 15.3.5 Bidirectional text (dir="auto" and bdi without dir: plaintext isolates find their direction from their content) */
+[dir=ltr] { direction: ltr; }
+[dir=rtl] { direction: rtl; }
+[dir] { unicode-bidi: isolate; }
+[dir=auto], bdi { unicode-bidi: plaintext; }
+bdi[dir=ltr], bdi[dir=rtl] { unicode-bidi: isolate; }
+bdo, bdo[dir] { unicode-bidi: isolate-override; }

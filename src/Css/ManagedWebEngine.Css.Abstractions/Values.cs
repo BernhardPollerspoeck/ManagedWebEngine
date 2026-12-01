@@ -72,6 +72,7 @@ public enum Keyword : ushort
     Start, End, Justify, Underline, Overline, LineThrough, Wavy, Uppercase, Lowercase, Capitalize, FullWidth,
     Preserve, PreserveBreaks, BreakSpaces, Wrap, Nowrap, BreakAll, KeepAll, BreakWord, Anywhere,
     Baseline, Sub, Super, TextTop, TextBottom, Middle, Ltr, Rtl,
+    Embed, Isolate, BidiOverride, IsolateOverride, Plaintext,
 
     // backgrounds
     Repeat, RepeatX, RepeatY, NoRepeat, Space, Round, Cover, Contain,

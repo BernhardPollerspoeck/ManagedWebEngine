@@ -59,6 +59,7 @@ public enum PropertyId : ushort
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight, Color, TextAlign,
     TextDecorationLine, TextDecorationColor, TextDecorationStyle, TextTransform, TextIndent,
     WhiteSpaceCollapse, TextWrapMode, WordBreak, OverflowWrap, LetterSpacing, WordSpacing, VerticalAlign, Direction,
+    UnicodeBidi,
 
     // Backgrounds
     BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPositionX, BackgroundPositionY, BackgroundSize,

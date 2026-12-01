@@ -325,6 +325,8 @@ internal static class StyleComputer
                 return VerticalAlignOf(value, lengths) is { } verticalAlign ? s with { VerticalAlign = verticalAlign } : s;
             case PropertyId.Direction:
                 return Enum<Direction>(value) is { } direction ? s with { Direction = direction } : s;
+            case PropertyId.UnicodeBidi:
+                return Enum<UnicodeBidi>(value) is { } unicodeBidi ? s with { UnicodeBidi = unicodeBidi } : s;
             case PropertyId.BackgroundColor:
                 return value switch
                 {
@@ -466,6 +468,7 @@ internal static class StyleComputer
         PropertyId.WordSpacing => s with { WordSpacing = source.WordSpacing },
         PropertyId.VerticalAlign => s with { VerticalAlign = source.VerticalAlign },
         PropertyId.Direction => s with { Direction = source.Direction },
+        PropertyId.UnicodeBidi => s with { UnicodeBidi = source.UnicodeBidi },
         PropertyId.BackgroundColor => s with { BackgroundColor = source.BackgroundColor },
         PropertyId.BackgroundImage => s with { BackgroundImage = source.BackgroundImage },
         PropertyId.BackgroundRepeat => s with { BackgroundRepeat = source.BackgroundRepeat },

@@ -163,6 +163,9 @@ public sealed record ComputedStyle
     /// <summary>Ltr, Rtl (design Q16).</summary>
     public Direction Direction { get; init; }
 
+    /// <summary>Not inherited; how an inline box takes part in the bidi algorithm (CSS Writing Modes 3 §2.2).</summary>
+    public UnicodeBidi UnicodeBidi { get; init; }
+
     // Backgrounds (M1: one layer)
     public Color BackgroundColor { get; init; }
 
@@ -336,6 +339,8 @@ public enum WordBreak : byte { Normal, BreakAll, KeepAll, BreakWord }
 public enum OverflowWrap : byte { Normal, BreakWord, Anywhere }
 
 public enum Direction : byte { Ltr, Rtl }
+
+public enum UnicodeBidi : byte { Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext }
 
 public enum BackgroundRepeat : byte { Repeat, RepeatX, RepeatY, NoRepeat, Space, Round }
 

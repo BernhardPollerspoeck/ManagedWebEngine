@@ -136,4 +136,41 @@ public sealed class UserAgentDefaultsTests
 
         Assert.Equal(DisplayOutside.Block, StyledDocument.Of(page.Html).Display.Outside);
     }
+
+    [Fact]
+    public void Dir_attribute_sets_the_direction_and_isolates_and_bdo_overrides()
+    {
+        var page = new StyledDocument();
+        var rtl = page.Add("p", ("dir", "rtl"));
+        var inner = page.Add(rtl, "span");
+        var ltr = page.Add("span", ("dir", "ltr"));
+        var bdi = page.Add("bdi");
+        var bdo = page.Add("bdo", ("dir", "rtl"));
+        var auto = page.Add("span", ("dir", "auto"));
+        page.Style();
+
+        Assert.Equal(Direction.Rtl, StyledDocument.Of(rtl).Direction);
+        Assert.Equal(UnicodeBidi.Isolate, StyledDocument.Of(rtl).UnicodeBidi);
+        Assert.Equal(Direction.Rtl, StyledDocument.Of(inner).Direction);
+        Assert.Equal(UnicodeBidi.Normal, StyledDocument.Of(inner).UnicodeBidi);
+        Assert.Equal(Direction.Ltr, StyledDocument.Of(ltr).Direction);
+        Assert.Equal(UnicodeBidi.Isolate, StyledDocument.Of(ltr).UnicodeBidi);
+        Assert.Equal(UnicodeBidi.Plaintext, StyledDocument.Of(bdi).UnicodeBidi);
+        Assert.Equal(Direction.Rtl, StyledDocument.Of(bdo).Direction);
+        Assert.Equal(UnicodeBidi.IsolateOverride, StyledDocument.Of(bdo).UnicodeBidi);
+        Assert.Equal(UnicodeBidi.Plaintext, StyledDocument.Of(auto).UnicodeBidi);
+    }
+
+    [Fact]
+    public void Unicode_bidi_takes_its_keywords_and_is_not_inherited()
+    {
+        var page = new StyledDocument();
+        var outer = page.Add("div", ("id", "o"));
+        var child = page.Add(outer, "span");
+        page.Style("#o { unicode-bidi: bidi-override; direction: rtl }");
+
+        Assert.Equal(UnicodeBidi.BidiOverride, StyledDocument.Of(outer).UnicodeBidi);
+        Assert.Equal(UnicodeBidi.Normal, StyledDocument.Of(child).UnicodeBidi);
+        Assert.Equal(Direction.Rtl, StyledDocument.Of(child).Direction);
+    }
 }
