@@ -1,0 +1,248 @@
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Contracts.Tests.Css;
+
+/// <summary>
+/// The contract of <see cref="IStyleEngine"/> (design 4.3.2): style sheets plus the own DOM in, a computed style on every
+/// element out, cascaded by origin, importance, specificity and order, with inheritance and the dirty flags cleared.
+/// </summary>
+public abstract class StyleEngineContract
+{
+    private static readonly Url PageUrl = Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException();
+    private static readonly StyleEnvironment Environment = new(new Size(800, 600), 1);
+
+    protected abstract ICssParser CreateParser();
+
+    protected abstract IStyleEngine CreateEngine(ICssParser parser);
+
+    [Fact]
+    public void Every_element_gets_a_style_and_the_flags_are_cleared()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+
+        Update(document, "");
+
+        Assert.NotNull(ElementStyle.Of(document.DocumentElement!));
+        Assert.NotNull(ElementStyle.Of(body));
+        Assert.NotNull(ElementStyle.Of(p));
+        Assert.Equal(NodeFlags.None, p.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.ChildStyleDirty));
+        Assert.Equal(NodeFlags.None, document.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.ChildStyleDirty));
+    }
+
+    [Fact]
+    public void Higher_specificity_wins_over_source_order()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p", ("id", "x"), ("class", "c"));
+
+        Update(document, "#x { color: red } .c { color: blue } p { color: green }");
+
+        Assert.Equal(new Color(255, 0, 0, 255), Style(p).Color);
+    }
+
+    [Fact]
+    public void Later_rule_wins_at_equal_specificity()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+
+        Update(document, "p { color: red } p { color: blue }");
+
+        Assert.Equal(new Color(0, 0, 255, 255), Style(p).Color);
+    }
+
+    [Fact]
+    public void Important_wins_over_specificity_and_the_style_attribute()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p", ("id", "x"), ("style", "color: blue"));
+
+        Update(document, "p { color: red !important } #x { color: green }");
+
+        Assert.Equal(new Color(255, 0, 0, 255), Style(p).Color);
+    }
+
+    [Fact]
+    public void Style_attribute_wins_over_selectors()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p", ("id", "x"), ("style", "color: blue"));
+
+        Update(document, "#x { color: red }");
+
+        Assert.Equal(new Color(0, 0, 255, 255), Style(p).Color);
+    }
+
+    [Fact]
+    public void Author_sheet_wins_over_the_user_agent_sheet()
+    {
+        var (document, body) = Page();
+
+        Update(document, "body { margin: 0 }");
+
+        Assert.Equal(new LengthPercentageAuto(0, LengthKind.Length), Style(body).MarginTop);
+    }
+
+    [Fact]
+    public void Inherited_properties_inherit_and_others_do_not()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+        var span = Add(document, div, "span");
+
+        Update(document, "div { color: red; padding-left: 5px }");
+
+        Assert.Equal(new Color(255, 0, 0, 255), Style(span).Color);
+        Assert.Equal(new LengthPercentage(0, false), Style(span).PaddingLeft);
+    }
+
+    [Fact]
+    public void Inherit_initial_and_unset()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+        var a = Add(document, div, "p", ("class", "a"));
+        var b = Add(document, div, "p", ("class", "b"));
+        var c = Add(document, div, "p", ("class", "c"));
+
+        Update(document, "div { color: red; padding-left: 5px } .a { padding-left: inherit } .b { color: initial } .c { color: unset; padding-left: unset }");
+
+        Assert.Equal(new LengthPercentage(5, false), Style(a).PaddingLeft);
+        Assert.Equal(new Color(0, 0, 0, 255), Style(b).Color);
+        Assert.Equal(new Color(255, 0, 0, 255), Style(c).Color);
+        Assert.Equal(new LengthPercentage(0, false), Style(c).PaddingLeft);
+    }
+
+    [Fact]
+    public void Media_rules_follow_the_environment()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+        var engine = Engine(document, "@media (min-width: 1000px) { p { color: red } } @media (max-width: 999px) { p { color: blue } }");
+
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(p).Color);
+
+        engine.UpdateStyles(document, Environment with { ViewportCssPx = new Size(1200, 600) });
+        Assert.Equal(new Color(255, 0, 0, 255), Style(p).Color);
+    }
+
+    [Fact]
+    public void Class_change_recomputes_the_element_and_its_descendants()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+        var span = Add(document, div, "span");
+        var engine = Engine(document, ".on span { color: red }");
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 0, 0, 255), Style(span).Color);
+
+        div.SetAttribute("class", "on");
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), Style(span).Color);
+    }
+
+    [Fact]
+    public void Inserted_element_gets_a_style_on_the_next_update()
+    {
+        var (document, body) = Page();
+        var engine = Engine(document, "p { color: red }");
+        engine.UpdateStyles(document, Environment);
+
+        var p = Add(document, body, "p");
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), Style(p).Color);
+    }
+
+    [Fact]
+    public void Set_style_sheets_replaces_the_sheets()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+        var parser = CreateParser();
+        var engine = CreateEngine(parser);
+        engine.SetStyleSheets(document, [parser.ParseStyleSheet("p { color: red }", new CssParseOptions(PageUrl, CssOrigin.Author))]);
+        engine.UpdateStyles(document, Environment);
+
+        engine.SetStyleSheets(document, [parser.ParseStyleSheet("p { color: blue }", new CssParseOptions(PageUrl, CssOrigin.Author))]);
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(0, 0, 255, 255), Style(p).Color);
+    }
+
+    [Fact]
+    public void Children_of_a_flex_container_are_blockified()
+    {
+        var (document, body) = Page();
+        var flex = Add(document, body, "div");
+        var span = Add(document, flex, "span");
+
+        Update(document, "div { display: flex }");
+
+        Assert.Equal(new Display(DisplayOutside.Block, DisplayInside.Flex, false), Style(flex).Display);
+        Assert.Equal(DisplayOutside.Block, Style(span).Display.Outside);
+    }
+
+    [Fact]
+    public void Before_and_after_get_a_style_only_with_string_content()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+        var div = Add(document, body, "div");
+
+        Update(document, "p::before { content: \"» \"; color: red } div::after { color: red }");
+
+        Assert.Equal("» ", ElementStyle.Of(p)!.Before!.Content);
+        Assert.Equal(new Color(255, 0, 0, 255), ElementStyle.Of(p)!.Before!.Color);
+        Assert.Null(ElementStyle.Of(p)!.After);
+        Assert.Null(ElementStyle.Of(div)!.After);
+    }
+
+    private void Update(Document document, string css) => Engine(document, css).UpdateStyles(document, Environment);
+
+    private IStyleEngine Engine(Document document, string css)
+    {
+        var parser = CreateParser();
+        var engine = CreateEngine(parser);
+        engine.SetStyleSheets(document, [parser.ParseStyleSheet(css, new CssParseOptions(PageUrl, CssOrigin.Author))]);
+        return engine;
+    }
+
+    private static ComputedStyle Style(Element element) => ElementStyle.Of(element)!.Style;
+
+    private static (Document Document, Element Body) Page()
+    {
+        var document = new Document(PageUrl);
+        var html = document.CreateElement("html");
+        var body = document.CreateElement("body");
+        document.AppendChild(html);
+        html.AppendChild(document.CreateElement("head"));
+        html.AppendChild(body);
+        return (document, body);
+    }
+
+    private static Element Add(Document document, Node parent, string name, params (string Name, string Value)[] attributes)
+    {
+        var element = document.CreateElement(name);
+        foreach (var (attributeName, value) in attributes)
+        {
+            element.SetAttribute(attributeName, value);
+        }
+
+        parent.AppendChild(element);
+        return element;
+    }
+}
+
+public sealed class AngleSharpStyleEngineContract : StyleEngineContract
+{
+    protected override ICssParser CreateParser() => new AngleSharpCssParser();
+
+    protected override IStyleEngine CreateEngine(ICssParser parser) => new AngleSharpStyleEngine(parser);
+}
