@@ -78,7 +78,11 @@ internal sealed class LayoutHarness
     public FragmentTree Layout(float width = 800, float height = 600) =>
         new LayoutEngine(Services()).Layout(Document, new LayoutEnvironment(new Size(width, height), 1));
 
-    public BlockContainerBox BuildBoxes() => new BoxTreeBuilder(Images).Build(Document);
+    public BlockContainerBox BuildBoxes()
+    {
+        var fonts = new FixedAdvanceFontSystem();
+        return new BoxTreeBuilder(Images, fonts, new FixedAdvanceShaper(fonts)).Build(Document);
+    }
 }
 
 /// <summary>A fragment with its position in the document (top left of the initial containing block).</summary>

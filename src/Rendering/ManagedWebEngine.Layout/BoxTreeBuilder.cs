@@ -1,6 +1,7 @@
 using System.Globalization;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Layout;
 
@@ -8,14 +9,21 @@ namespace ManagedWebEngine.Layout;
 /// Builds the box tree from a styled DOM (design section 4.5.2, "Who generates boxes"). The only owner of box generation:
 /// formatting contexts receive the finished tree and never change it.
 /// </summary>
-public sealed class BoxTreeBuilder
+public sealed partial class BoxTreeBuilder
 {
     private readonly IImageLookup _images;
+    private readonly IFontSystem _fonts;
+    private readonly ITextShaper _shaper;
 
-    public BoxTreeBuilder(IImageLookup images)
+    /// <param name="fonts">With <paramref name="shaper"/>: measures the intrinsic sizes of form controls.</param>
+    public BoxTreeBuilder(IImageLookup images, IFontSystem fonts, ITextShaper shaper)
     {
         ArgumentNullException.ThrowIfNull(images);
+        ArgumentNullException.ThrowIfNull(fonts);
+        ArgumentNullException.ThrowIfNull(shaper);
         _images = images;
+        _fonts = fonts;
+        _shaper = shaper;
     }
 
     /// <summary>
@@ -73,6 +81,11 @@ public sealed class BoxTreeBuilder
         {
             var found = _images.TryGetImage(element, out var naturalSize, out var image);
             output.Add(new ReplacedBox(element, style, found ? image : null, found ? naturalSize : null, background));
+            return;
+        }
+
+        if (BuildFormControl(element, style, background, output))
+        {
             return;
         }
 

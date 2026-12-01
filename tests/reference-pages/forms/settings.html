@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forms: settings</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  fieldset { width: 420px; margin-bottom: 16px; }
+  p { margin: 6px 0; }
+</style>
+</head>
+<body>
+<h1>Settings</h1>
+<form>
+  <fieldset>
+    <legend>Notifications</legend>
+    <p><input type="checkbox" id="n1" checked> <label for="n1">E-mail on new comments</label></p>
+    <p><input type="checkbox" id="n2"> <label for="n2">Weekly summary</label></p>
+    <p><input type="checkbox" id="n3" checked disabled> <label for="n3">Security alerts (always on)</label></p>
+  </fieldset>
+  <fieldset>
+    <legend>Theme</legend>
+    <p><input type="radio" name="theme" id="t1"> <label for="t1">Light</label>
+       <input type="radio" name="theme" id="t2" checked> <label for="t2">Dark</label>
+       <input type="radio" name="theme" id="t3"> <label for="t3">System</label></p>
+  </fieldset>
+  <fieldset>
+    <legend>Region</legend>
+    <p><label>Language <select name="lang">
+      <option value="en">English</option>
+      <option value="de" selected>Deutsch</option>
+      <option value="fr">Français (France)</option>
+    </select></label></p>
+    <p><label>Time zones <select name="zones" multiple size="5">
+      <optgroup label="Europe">
+        <option selected>Vienna</option>
+        <option>Berlin</option>
+      </optgroup>
+      <optgroup label="America">
+        <option selected>New York</option>
+        <option disabled>Chicago</option>
+      </optgroup>
+    </select></label></p>
+    <p><label>Number <input type="number" value="42" size="6"></label>
+       <label>Phone <input type="tel" placeholder="+43 ..." size="12"></label></p>
+  </fieldset>
+  <fieldset>
+    <legend>About you</legend>
+    <textarea name="bio" rows="4" cols="40">Line one of the bio.
+Line two, a little longer than the first one.</textarea>
+    <textarea name="notes" rows="2" cols="30" placeholder="Notes"></textarea>
+  </fieldset>
+</form>
+</body>
+</html>

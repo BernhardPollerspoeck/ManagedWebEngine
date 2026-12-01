@@ -20,7 +20,7 @@ public sealed class LayoutEngine : ILayoutEngine
     public FragmentTree Layout(Document document, in LayoutEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(document);
-        var root = new BoxTreeBuilder(_services.Images).Build(document);
+        var root = new BoxTreeBuilder(_services.Images, _services.Fonts, _services.Shaper).Build(document);
         var dispatcher = new LayoutDispatcher(_services.FormattingContexts, _services.Fonts, _services.Shaper, _services.LineBreaker,
             environment);
         var viewport = environment.ViewportCssPx;
