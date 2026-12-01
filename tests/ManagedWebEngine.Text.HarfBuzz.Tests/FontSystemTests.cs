@@ -102,6 +102,63 @@ public sealed class FontSystemTests : IDisposable
     }
 
     [Fact]
+    public void Generic_families_map_to_the_given_font_files()
+    {
+        var mono = Path.GetTempFileName();
+        var bold = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(mono, _fonts.Match(Query("monospace")).Data.ToArray());
+            File.WriteAllBytes(bold, _fonts.Match(Query("sans-serif", 700)).Data.ToArray());
+            var files = new Dictionary<string, IReadOnlyList<string>> { ["serif"] = [mono], ["sans-serif"] = [bold] };
+            using var fonts = new HarfBuzzFontSystem(useSystemFonts: false, files);
+
+            var serif = fonts.Match(Query("serif"));
+            var unknown = fonts.Match(Query("No Such Font"));
+
+            Assert.Equal(HarfBuzzFontSystem.MonospaceFamily, serif.FamilyName);
+            // The given file, not the embedded monospace face (ids are given in the same order in every instance).
+            Assert.NotEqual(_fonts.Match(Query("monospace")).Id, serif.Id);
+            Assert.Equal(700, unknown.Weight);
+            Assert.Equal(fonts.Match(Query("sans-serif", 100)).Id, unknown.Id);
+        }
+        finally
+        {
+            File.Delete(mono);
+            File.Delete(bold);
+        }
+    }
+
+    [Fact]
+    public void A_given_file_that_is_no_font_throws_a_font_load_exception()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "no font");
+            var files = new Dictionary<string, IReadOnlyList<string>> { ["serif"] = [path] };
+
+            Assert.Throws<FontLoadException>(() => new HarfBuzzFontSystem(useSystemFonts: false, files));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Fallback_results_are_cached_and_a_loaded_font_takes_part_in_later_fallbacks()
+    {
+        var sans = Query("sans-serif");
+        var embedded = _fonts.MatchForCodePoint(0x2500, sans, null);
+        Assert.Same(embedded, _fonts.MatchForCodePoint(0x2500, sans, null));
+
+        var loaded = _fonts.Load(embedded!.Data);
+
+        Assert.Same(loaded, _fonts.MatchForCodePoint(0x2500, sans, null));
+    }
+
+    [Fact]
     public void A_broken_font_file_throws_a_font_load_exception()
     {
         Assert.Throws<FontLoadException>(() => _fonts.Load(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }));

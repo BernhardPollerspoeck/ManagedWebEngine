@@ -73,7 +73,7 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - The conformance suites (WPT, test262, html5lib, Acid) do not belong in every ticket. They come in their own tickets and are not part of every test run.
 - Every ticket that changes behaviour runs the automated test suite (above) before it is done.
 - Never delete, skip or weaken a test to make a build pass.
-- Text tests use only the embedded fonts: `new HarfBuzzFontSystem(useSystemFonts: false)`, so results do not depend on the fonts installed on the machine.
+- Text tests use only the embedded fonts: `new HarfBuzzFontSystem(useSystemFonts: false)`, so results do not depend on the fonts installed on the machine. Render tests that need other fonts map the generic families to font files with its `genericFamilyFiles` option.
 
 ## Architecture rules (from the plan)
 

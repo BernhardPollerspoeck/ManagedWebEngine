@@ -27,19 +27,33 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
     private readonly List<Entry> _loaded = [];
     private readonly List<Entry> _embedded = [];
     private readonly Dictionary<string, Entry?> _systemMatches = [];
-    private readonly Dictionary<(string Family, int Weight, SKFontStyleSlant Slant, int Index), Entry> _systemFaces = [];
+    private readonly Dictionary<(string Family, int Weight, SKFontStyleSlant Slant, int Width), Entry?> _systemFaces = [];
+    private readonly Dictionary<string, List<Entry>> _familyFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(int CodePoint, FontFaceId Primary, int Weight, FontSlant Slant, string? Language), FontFace?> _fallbacks = [];
     private bool _systemFontsUnavailable;
 
     /// <param name="useSystemFonts">
     /// False restricts the font system to the embedded fonts and the fonts passed to <see cref="Load"/>, so results do not
     /// depend on the fonts installed on the machine (tests, render screenshots).
     /// </param>
-    public HarfBuzzFontSystem(bool useSystemFonts = true)
+    /// <param name="genericFamilyFiles">
+    /// Font files that stand for a generic family, e.g. "serif" to the regular and bold file of a test font. A query for that
+    /// family picks the closest of these faces by weight and slant, before system and embedded fonts. The faces also count
+    /// as loaded fonts (by their own family name and for fallback). A file that is no font throws <see cref="FontLoadException"/>.
+    /// </param>
+    public HarfBuzzFontSystem(bool useSystemFonts = true, IReadOnlyDictionary<string, IReadOnlyList<string>>? genericFamilyFiles = null)
     {
         _useSystemFonts = useSystemFonts;
         foreach (var file in EmbeddedFiles)
         {
             _embedded.Add(Add(EmbeddedFont(file), 0));
+        }
+
+        foreach (var (family, paths) in genericFamilyFiles ?? new Dictionary<string, IReadOnlyList<string>>())
+        {
+            var entries = paths.Select(path => Add(File.ReadAllBytes(path), 0)).ToList();
+            _loaded.AddRange(entries);
+            _familyFiles[family] = entries;
         }
     }
 
@@ -49,6 +63,11 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
         {
             foreach (var family in query.Families)
             {
+                if (_familyFiles.TryGetValue(family, out var files) && Best(files, query) is { } given)
+                {
+                    return given.Face;
+                }
+
                 foreach (var name in GenericFamily(family) ?? [family])
                 {
                     if (Find(name, query) is { } face)
@@ -56,6 +75,11 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
                         return face;
                     }
                 }
+            }
+
+            if (_familyFiles.TryGetValue("sans-serif", out var sansSerif) && Best(sansSerif, query) is { } givenDefault)
+            {
+                return givenDefault.Face;
             }
 
             foreach (var name in SansSerif)
@@ -80,17 +104,16 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
                 return primary;
             }
 
-            if (Best(_loaded.Where(e => e.File.HasGlyph(codePoint)), query) is { } loaded)
+            var key = (codePoint, primary.Id, query.Weight, query.Slant, language);
+            if (!_fallbacks.TryGetValue(key, out var fallback))
             {
-                return loaded.Face;
+                fallback = (Best(_loaded.Where(e => e.File.HasGlyph(codePoint)), query)
+                    ?? SystemFallback(codePoint, primary.FamilyName, query, language)
+                    ?? Best(_embedded.Where(e => e.File.HasGlyph(codePoint)), query))?.Face;
+                _fallbacks[key] = fallback;
             }
 
-            if (SystemFallback(codePoint, primary.FamilyName, query, language) is { } system)
-            {
-                return system.Face;
-            }
-
-            return Best(_embedded.Where(e => e.File.HasGlyph(codePoint)), query)?.Face;
+            return fallback;
         }
     }
 
@@ -100,6 +123,7 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
         {
             var entry = Add(fontData, collectionIndex);
             _loaded.Add(entry);
+            _fallbacks.Clear();
             return entry.Face;
         }
     }
@@ -226,30 +250,32 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
         }
     }
 
+    /// <summary>The face of a Skia typeface; the font file is read once per typeface, later lookups hit the cache.</summary>
     private Entry? FromTypeface(SKTypeface typeface)
     {
-        using var stream = typeface.OpenStream(out var index);
-        if (stream is null)
+        var key = (typeface.FamilyName, typeface.FontWeight, typeface.FontSlant, typeface.FontWidth);
+        if (_systemFaces.TryGetValue(key, out var entry))
         {
-            return null;
+            return entry;
         }
 
-        var key = (typeface.FamilyName, typeface.FontWeight, typeface.FontSlant, index);
-        if (!_systemFaces.TryGetValue(key, out var entry))
+        using (var stream = typeface.OpenStream(out var index))
         {
-            using var data = SKData.Create(stream);
-            try
+            if (stream is not null)
             {
-                entry = Add(data.ToArray(), index);
+                using var data = SKData.Create(stream);
+                try
+                {
+                    entry = Add(data.ToArray(), index);
+                }
+                catch (FontLoadException)
+                {
+                    entry = null;
+                }
             }
-            catch (FontLoadException)
-            {
-                return null;
-            }
-
-            _systemFaces[key] = entry;
         }
 
+        _systemFaces[key] = entry;
         return entry;
     }
 
