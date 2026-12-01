@@ -13,8 +13,10 @@ namespace ManagedWebEngine.Layout.Paint;
 /// list markers, and atomic inlines (inline-blocks) painted atomically;</item>
 /// <item>descendants that are relatively positioned or have an opacity below 1, in tree order, each painted atomically
 /// (opacity as a group);</item>
-/// <item>the outlines of the root and its descendants (step 10 of Appendix E): outside the border box plus outline-offset,
-/// following border-radius, inside the overflow clips in effect where the box sits; <c>auto</c> is a 2 px focus ring.</item>
+/// <item>the outlines of the root and its descendants (step 10 of Appendix E), also of the atomically painted ones, which
+/// do not form a stacking context of their own (only the root and opacity below 1 do): outside the border box plus
+/// outline-offset, following border-radius, inside the overflow clips in effect where the box sits; <c>auto</c> is a 2 px
+/// focus ring.</item>
 /// </list>
 /// Overflow clipping wraps a box's descendants in a clip of its padding box, also for descendants painted later in step 4.
 /// z-index ordering, floats and absolute positioning are not part of M1.
@@ -27,7 +29,7 @@ public sealed class PaintPhase : IPaintPhase
         var builder = new Builder();
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
-        builder.PaintStackingContext(root, origin, []);
+        builder.PaintStackingContext(root, origin, [], []);
         return new DisplayList(builder.Items, new Size(viewportCssPx.Width, viewportCssPx.Height));
     }
 
@@ -37,7 +39,10 @@ public sealed class PaintPhase : IPaintPhase
     /// <summary>A box painted in step 4, with the clips and decorations in effect where it sits in the tree.</summary>
     private sealed record Deferred(BoxFragment Box, Point Position, PushClip[] Clips, Decoration[] Decorations);
 
-    /// <summary>An outline painted at the end of its stacking context, with the clips in effect where its box sits.</summary>
+    /// <summary>
+    /// An outline painted at the end of its stacking context, with the clips in effect where its box sits (relative to that
+    /// stacking context).
+    /// </summary>
     private sealed record Outline(ComputedStyle Style, Rect BorderBox, CornerRadii Radii, PushClip[] Clips);
 
     /// <summary>The width of <c>outline-style: auto</c>.</summary>
@@ -49,12 +54,19 @@ public sealed class PaintPhase : IPaintPhase
     private sealed class Builder
     {
         private List<PushClip> _clips = [];
-        private List<Outline> _outlines = [];
+        // Null until the root stacking context starts.
+        private List<Outline>? _outlines;
+
+        // The clips around the atomically painted box being painted, relative to the stacking context that owns _outlines.
+        private PushClip[] _outerClips = [];
 
         public List<DisplayItem> Items { get; } = [];
 
-        /// <summary>Paints a box and its descendants atomically; <paramref name="position"/> is its border box origin in viewport space.</summary>
-        public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations)
+        /// <summary>
+        /// Paints a box and its descendants atomically; <paramref name="position"/> is its border box origin in viewport space,
+        /// <paramref name="outerClips"/> the clips around it within the enclosing stacking context.
+        /// </summary>
+        public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations, PushClip[] outerClips)
         {
             var opacity = Math.Clamp(box.Style.Opacity, 0, 1);
             if (opacity < 1)
@@ -64,8 +76,19 @@ public sealed class PaintPhase : IPaintPhase
 
             var savedClips = _clips;
             var savedOutlines = _outlines;
+            var savedOuterClips = _outerClips;
+            var ownsOutlines = _outlines is null || opacity < 1;
             _clips = [];
-            _outlines = [];
+            if (ownsOutlines)
+            {
+                _outlines = [];
+                _outerClips = [];
+            }
+            else
+            {
+                _outerClips = outerClips;
+            }
+
             var deferred = new List<Deferred>();
             var inner = WithOwnDecoration(decorations, box.Style);
 
@@ -80,25 +103,29 @@ public sealed class PaintPhase : IPaintPhase
             foreach (var entry in deferred)
             {
                 Items.AddRange(entry.Clips);
-                PaintStackingContext(entry.Box, entry.Position, entry.Decorations);
+                PaintStackingContext(entry.Box, entry.Position, entry.Decorations, [.. _outerClips, .. entry.Clips]);
                 for (var i = 0; i < entry.Clips.Length; i++)
                 {
                     Items.Add(new PopClip());
                 }
             }
 
-            foreach (var outline in _outlines)
+            if (ownsOutlines)
             {
-                Items.AddRange(outline.Clips);
-                PaintOutline(outline.Style, outline.BorderBox, outline.Radii);
-                for (var i = 0; i < outline.Clips.Length; i++)
+                foreach (var outline in _outlines!)
                 {
-                    Items.Add(new PopClip());
+                    Items.AddRange(outline.Clips);
+                    PaintOutline(outline.Style, outline.BorderBox, outline.Radii);
+                    for (var i = 0; i < outline.Clips.Length; i++)
+                    {
+                        Items.Add(new PopClip());
+                    }
                 }
             }
 
             _clips = savedClips;
             _outlines = savedOutlines;
+            _outerClips = savedOuterClips;
             if (opacity < 1)
             {
                 Items.Add(new PopOpacity());
@@ -201,7 +228,7 @@ public sealed class PaintPhase : IPaintPhase
                     {
                         // Atomic inline (inline-block, inline table, list marker box): painted as if it were a stacking context;
                         // decorations do not propagate into it.
-                        PaintStackingContext(box, position, []);
+                        PaintStackingContext(box, position, [], [.. _outerClips, .. _clips]);
                     }
 
                     break;
@@ -226,7 +253,7 @@ public sealed class PaintPhase : IPaintPhase
         {
             if (style.OutlineStyle != OutlineStyle.None)
             {
-                _outlines.Add(new Outline(style, borderBox, radii, [.. _clips]));
+                _outlines!.Add(new Outline(style, borderBox, radii, [.. _outerClips, .. _clips]));
             }
         }
 

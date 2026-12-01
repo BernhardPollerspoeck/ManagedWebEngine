@@ -20,6 +20,24 @@ public sealed class ComputedStyleTests
     }
 
     [Fact]
+    public void Cursor_is_inherited_and_outline_is_not()
+    {
+        var parent = ComputedStyle.Initial with
+        {
+            Cursor = Cursor.Wait, OutlineStyle = OutlineStyle.Solid, OutlineWidth = 2, OutlineOffset = 1, OutlineColor = new(255, 0, 0, 255),
+        };
+
+        var child = ComputedStyle.InheritFrom(parent);
+
+        Assert.Equal(Cursor.Wait, child.Cursor);
+        Assert.Equal((OutlineStyle.None, 0f, 0f), (child.OutlineStyle, child.OutlineWidth, child.OutlineOffset));
+        Assert.True(ComputedStyle.IsInherited(PropertyId.Cursor));
+        Assert.All(new[] { PropertyId.OutlineWidth, PropertyId.OutlineStyle, PropertyId.OutlineColor, PropertyId.OutlineOffset },
+            property => Assert.False(ComputedStyle.IsInherited(property)));
+        Assert.Equal(Cursor.Auto, ComputedStyle.Initial.Cursor);
+    }
+
+    [Fact]
     public void CreateAnonymous_sets_the_display()
     {
         var block = new Display(DisplayOutside.Block, DisplayInside.Flow, false);

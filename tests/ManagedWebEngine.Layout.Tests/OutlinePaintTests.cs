@@ -128,4 +128,58 @@ public sealed class OutlinePaintTests
         Assert.IsType<PushClip>(items[outline - 1]);
         Assert.IsType<PopClip>(items[outline + 1]);
     }
+
+    [Fact]
+    public void Outline_of_an_inline_block_is_not_covered_by_the_next_inline_block()
+    {
+        var harness = new LayoutHarness();
+        var first = Outlined(InlineBlockStyle with { Width = Px(40), Height = Px(20), BackgroundColor = new Color(0, 0, 255, 255) }, OutlineStyle.Solid);
+        harness.Add(harness.Body, "span", first);
+        harness.Add(harness.Body, "span", InlineBlockStyle with { Width = Px(40), Height = Px(20), BackgroundColor = new Color(0, 255, 0, 255) });
+
+        var items = new PaintPhase().BuildDisplayList(harness.Layout(), new Rect(0, 0, 800, 600)).Items.ToList();
+
+        Assert.Equal(items.Count - 1, items.FindIndex(i => i is DrawBorder));
+        Assert.True(items.FindLastIndex(i => i is FillRect { Color.G: 255 }) < items.FindIndex(i => i is DrawBorder));
+    }
+
+    [Fact]
+    public void Outline_of_a_relatively_positioned_box_is_painted_after_its_later_siblings()
+    {
+        var harness = new LayoutHarness();
+        harness.Add(harness.Body, "div", Outlined(BlockStyle with { Height = Px(20), Position = Position.Relative }, OutlineStyle.Solid));
+        harness.Add(harness.Body, "div", BlockStyle with { Height = Px(20), Position = Position.Relative, BackgroundColor = new Color(0, 255, 0, 255) });
+
+        var items = new PaintPhase().BuildDisplayList(harness.Layout(), new Rect(0, 0, 800, 600)).Items.ToList();
+
+        Assert.Equal(items.Count - 1, items.FindIndex(i => i is DrawBorder));
+    }
+
+    [Fact]
+    public void Outline_inside_an_opacity_group_stays_in_the_group()
+    {
+        var harness = new LayoutHarness();
+        var group = harness.Add(harness.Body, "div", BlockStyle with { Opacity = 0.5f });
+        harness.Add(group, "div", Outlined(BlockStyle with { Height = Px(20) }, OutlineStyle.Solid));
+
+        var items = new PaintPhase().BuildDisplayList(harness.Layout(), new Rect(0, 0, 800, 600)).Items.ToList();
+
+        var outline = items.FindIndex(i => i is DrawBorder);
+        Assert.True(items.FindIndex(i => i is PushOpacity) < outline);
+        Assert.True(outline < items.FindIndex(i => i is PopOpacity));
+    }
+
+    [Fact]
+    public void Outline_of_an_inline_block_inside_an_overflow_clip_keeps_the_clip()
+    {
+        var harness = new LayoutHarness();
+        var clip = harness.Add(harness.Body, "div", BlockStyle with { Width = Px(200), Height = Px(100), OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden });
+        harness.Add(clip, "span", Outlined(InlineBlockStyle with { Width = Px(40), Height = Px(20) }, OutlineStyle.Solid));
+
+        var items = new PaintPhase().BuildDisplayList(harness.Layout(), new Rect(0, 0, 800, 600)).Items.ToList();
+
+        var outline = items.FindIndex(i => i is DrawBorder);
+        Assert.IsType<PushClip>(items[outline - 1]);
+        Assert.IsType<PopClip>(items[outline + 1]);
+    }
 }
