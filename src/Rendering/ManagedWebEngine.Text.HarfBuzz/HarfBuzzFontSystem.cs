@@ -4,7 +4,8 @@ namespace ManagedWebEngine.Text.HarfBuzz;
 
 /// <summary>
 /// Finds fonts by family list, weight and slant: fonts loaded through <see cref="Load"/> first, then the installed system
-/// fonts (found through Skia's font manager), then the embedded default fonts (Noto Sans regular and bold, Noto Sans Mono).
+/// fonts (found through Skia's font manager), then the embedded default fonts (Noto Sans regular and bold, Noto Sans Mono, Noto Sans
+/// Hebrew and Noto Sans Arabic for fallback).
 /// The embedded fonts make text render where no font is installed. Thread-safe.
 /// </summary>
 public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
@@ -15,7 +16,8 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
     /// <summary>The family of the embedded monospace font.</summary>
     public const string MonospaceFamily = "Noto Sans Mono";
 
-    private static readonly string[] EmbeddedFiles = ["NotoSans-Regular.ttf", "NotoSans-Bold.ttf", "NotoSansMono-Regular.ttf"];
+    private static readonly string[] EmbeddedFiles = ["NotoSans-Regular.ttf", "NotoSans-Bold.ttf", "NotoSansMono-Regular.ttf",
+        "NotoSansHebrew-Regular.ttf", "NotoSansArabic-Regular.ttf"];
 
     private static readonly string[] SansSerif = ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans", "Noto Sans"];
     private static readonly string[] Serif = ["Times New Roman", "Times", "Liberation Serif", "DejaVu Serif", "Noto Serif"];

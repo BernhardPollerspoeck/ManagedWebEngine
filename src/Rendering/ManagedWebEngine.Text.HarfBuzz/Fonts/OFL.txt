@@ -2,6 +2,9 @@ The embedded fonts are subsets of Noto Sans (Regular, Bold) and Noto Sans Mono (
 Copyright 2015-2020 Google LLC. Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic).
 Subset to Latin, Latin-1, Latin Extended-A/B, combining marks, general punctuation, currency, arrows and the f-ligatures;
 the monospace face also keeps box drawing and block elements. Layout features are kept.
+Noto Sans Hebrew (Regular, version 3.001; Copyright 2024 The Noto Project Authors, https://github.com/notofonts/hebrew)
+and Noto Sans Arabic (Regular, version 2.013; Copyright 2022 The Noto Project Authors, https://github.com/notofonts/arabic)
+are the unmodified hinted files from notofonts.github.io, for right-to-left text.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
