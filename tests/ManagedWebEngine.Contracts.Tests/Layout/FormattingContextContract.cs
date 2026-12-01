@@ -1,6 +1,7 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
+using ManagedWebEngine.Layout.Flex;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.TestDoubles;
@@ -8,7 +9,7 @@ using ManagedWebEngine.TestDoubles;
 namespace ManagedWebEngine.Contracts.Tests.Layout;
 
 /// <summary>
-/// The contract of <see cref="IFormattingContext"/> (design section 4.5.2, "Who sizes what"), for the flow contexts:
+/// The contract of <see cref="IFormattingContext"/> (design section 4.5.2, "Who sizes what"), for the flow and flex contexts:
 /// one derived class per context, each with a box tree it lays out.
 /// </summary>
 public abstract class FormattingContextContract
@@ -101,6 +102,19 @@ public sealed class InlineFormattingContextContract : FormattingContextContract
     {
         var box = new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: true);
         box.AppendChild(new TextBox(null, ComputedStyle.InheritFrom(Boxed), "some words to lay out"));
+        return box;
+    }
+}
+
+public sealed class FlexFormattingContextContract : FormattingContextContract
+{
+    protected override IFormattingContext CreateContext() => new FlexFormattingContext();
+
+    protected override Box CreateBox()
+    {
+        var box = new FlexContainerBox(null, Boxed with { Display = new Display(DisplayOutside.Block, DisplayInside.Flex, false) });
+        box.AppendChild(new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: true));
+        box.AppendChild(new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: true));
         return box;
     }
 }

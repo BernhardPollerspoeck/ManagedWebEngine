@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flex: centred card</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; justify-content: center; align-items: center; background: #eef; font-family: sans-serif; }
+  .card { width: 280px; padding: 24px; background: #fff; border: 1px solid #99a; border-radius: 8px; }
+  .card h1 { margin: 0 0 12px; font-size: 22px; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .actions span { padding: 6px 12px; background: #69c; color: #fff; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Centred card</h1>
+  <p>This card is centred horizontally and vertically in the viewport by justify-content and align-items on the body.</p>
+  <div class="actions"><span>Cancel</span><span>OK</span></div>
+</div>
+</body>
+</html>
