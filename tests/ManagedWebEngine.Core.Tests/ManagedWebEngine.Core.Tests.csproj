@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="..\..\src\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
+    <!-- The script tests run real pages: the AngleSharp parser builds the DOM, Jint runs the scripts. -->
+    <ProjectReference Include="..\..\src\Html\ManagedWebEngine.Html.AngleSharp\ManagedWebEngine.Html.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
   </ItemGroup>
 </Project>
