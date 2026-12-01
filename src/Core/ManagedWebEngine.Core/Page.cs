@@ -51,6 +51,7 @@ internal sealed class Page : IDisposable
     private Point _publishedScroll;
     private CursorKind _cursor;
     private string? _pressedLink;
+    private InputState _input = new();
 
     public Page(PageId id, int width, int height, float deviceScale, EngineServices services, InProcessConnection connection)
     {
@@ -108,11 +109,27 @@ internal sealed class Page : IDisposable
         ScrollTo(new Point(_scroll.X + wheel.DeltaX * factor, _scroll.Y + wheel.DeltaY * factor));
     }
 
-    /// <summary>Scrolls the viewport with the arrow, page, Home and End keys (DOM key names).</summary>
+    /// <summary>
+    /// Scrolls the viewport with the arrow, page, Home and End keys (DOM key names); Tab and Shift+Tab move the focus, Enter
+    /// on a focused link reports <see cref="LinkClicked"/>.
+    /// </summary>
     public void Key(KeyInput key)
     {
         if (key.Action != KeyAction.Down || key.Modifiers is not (Modifiers.None or Modifiers.Shift))
         {
+            return;
+        }
+
+        if (key.Key == "Tab" && _document is { } document)
+        {
+            _input.MoveFocus(document, backwards: key.Modifiers == Modifiers.Shift);
+            return;
+        }
+
+        if (key.Key == "Enter" && key.Modifiers == Modifiers.None && _input.Focused is { } focused && _baseUrl is { } baseUrl
+            && ResolveLink(focused, baseUrl) is { } focusedLink)
+        {
+            Publish(new LinkClicked(_id, focusedLink));
             return;
         }
 
@@ -136,12 +153,15 @@ internal sealed class Page : IDisposable
     }
 
     /// <summary>
-    /// Hover sets the cursor (a hand over links); a left click on a link (press and release on the same link) reports
-    /// <see cref="LinkClicked"/> and leaves the navigation to the host.
+    /// Hover sets the cursor (a hand over links) and the hover chain; a left press makes the chain active and moves the
+    /// focus; a left click on a link (press and release on the same link) reports <see cref="LinkClicked"/> and leaves the
+    /// navigation to the host.
     /// </summary>
     public void Pointer(PointerInput pointer)
     {
-        var link = pointer.Action == PointerAction.Leave ? null : LinkAt(pointer.X, pointer.Y);
+        var target = pointer.Action == PointerAction.Leave ? null : NodeAt(pointer.X, pointer.Y);
+        var link = target is not null && _baseUrl is { } baseUrl ? ResolveLink(target, baseUrl) : null;
+        _input.Hover(target);
         var cursor = link is null ? CursorKind.Default : CursorKind.Pointer;
         if (cursor != _cursor)
         {
@@ -153,6 +173,7 @@ internal sealed class Page : IDisposable
         {
             case PointerAction.Down when pointer.Button == MouseButton.Left:
                 _pressedLink = link;
+                _input.Press(target);
                 break;
 
             case PointerAction.Up when pointer.Button == MouseButton.Left:
@@ -162,10 +183,12 @@ internal sealed class Page : IDisposable
                 }
 
                 _pressedLink = null;
+                _input.Release();
                 break;
 
             case PointerAction.Leave:
                 _pressedLink = null;
+                _input.Release();
                 break;
         }
     }
@@ -191,15 +214,15 @@ internal sealed class Page : IDisposable
 
     private Size Viewport => new(Width / DeviceScale, Height / DeviceScale);
 
-    private string? LinkAt(float deviceX, float deviceY)
+    private Node? NodeAt(float deviceX, float deviceY)
     {
-        if (_fragments is not { } fragments || _baseUrl is not { } baseUrl)
+        if (_fragments is not { } fragments)
         {
             return null;
         }
 
         var point = new Point(deviceX / DeviceScale + _scroll.X, deviceY / DeviceScale + _scroll.Y);
-        return ResolveLink(_pipeline.HitTest(fragments, point), baseUrl);
+        return _pipeline.HitTest(fragments, point);
     }
 
     public void Navigate(NavigationId navigation, string url)
@@ -391,6 +414,7 @@ internal sealed class Page : IDisposable
         _fragments = null;
         _scroll = default;
         _pressedLink = null;
+        _input = new InputState();
         _loadsDone = false;
         _interactiveSent = false;
         _completeSent = false;

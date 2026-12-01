@@ -33,9 +33,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         document.MarkSubtreeStyleDirty();
     }
 
+    /// <summary>How many elements the last <see cref="UpdateStyles"/> recomputed (for tests of the invalidation).</summary>
+    internal int RestyledElements { get; private set; }
+
     public void UpdateStyles(Document document, in StyleEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(document);
+        RestyledElements = 0;
         var state = _documents.GetOrCreateValue(document);
         state.Sheets ??= [_userAgentSheet];
         var full = !state.Updated || state.Environment != environment;
@@ -58,7 +62,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     // The DOM's dirty flags are coarse (design 2.6), so the engine is conservative itself: a dirty element is recomputed
     // with its whole subtree (attribute selectors with descendant or child combinators), and every following sibling with
-    // its subtree is recomputed too (sibling combinators look at preceding siblings).
+    // its subtree is recomputed too (sibling combinators look at preceding siblings). A changed element state (hover, focus)
+    // recomputes only as far as the sheets' selectors test states: the element, its subtree, its following siblings.
     private void UpdateChildren(Node parentNode, ComputedStyle? parentStyle, bool forced, RuleSet rules, StyleContext context)
     {
         var siblingDirty = false;
@@ -66,7 +71,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             if (child is Element element)
             {
-                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
+                    || (rules.StateInSibling && (element.Flags & NodeFlags.StateStyleDirty) != 0);
                 Update(element, parentStyle, forced || siblingDirty, rules, context);
                 siblingDirty |= dirty;
             }
@@ -76,11 +82,14 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     private void Update(Element element, ComputedStyle? parent, bool forced, RuleSet rules, StyleContext context)
     {
         var flags = element.Flags;
-        var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+        var stateChanged = (flags & NodeFlags.StateStyleDirty) != 0;
+        var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
+            || (stateChanged && rules.StateInAncestor);
         var old = ElementStyle.Of(element);
         var changed = false;
-        if (subtree || old is null)
+        if (subtree || old is null || (stateChanged && rules.StateInSubject))
         {
+            RestyledElements++;
             var style = Compute(element, parent, rules, context);
             changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After);
             element.StyleData = changed ? style : old;

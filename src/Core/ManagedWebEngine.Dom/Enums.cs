@@ -33,6 +33,34 @@ public enum NodeFlags : ushort
 
     /// <summary>M1: set on the Document only ("layout everything").</summary>
     LayoutDirty = 1 << 3,
+
+    /// <summary>
+    /// An <see cref="ElementState"/> flag of this element changed; the style engine decides what to recompute (the element,
+    /// its subtree, its following siblings), as only it knows which selectors depend on the state.
+    /// </summary>
+    StateStyleDirty = 1 << 4,
+}
+
+/// <summary>The dynamic state of an element that the dynamic pseudo-classes match (:hover, :active, :focus, ...); set by Core from input.</summary>
+[Flags]
+public enum ElementState : byte
+{
+    None = 0,
+
+    /// <summary>:hover: the pointer is over the element or one of its descendants.</summary>
+    Hover = 1 << 0,
+
+    /// <summary>:active: the element or one of its descendants is being pressed.</summary>
+    Active = 1 << 1,
+
+    /// <summary>:focus: the element has the focus.</summary>
+    Focus = 1 << 2,
+
+    /// <summary>:focus-visible: the element has the focus and it came from the keyboard.</summary>
+    FocusVisible = 1 << 3,
+
+    /// <summary>:focus-within: the element or one of its descendants has the focus.</summary>
+    FocusWithin = 1 << 4,
 }
 
 /// <summary>The namespaces of the DOM standard.</summary>

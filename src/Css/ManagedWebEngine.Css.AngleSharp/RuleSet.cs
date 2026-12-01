@@ -22,6 +22,15 @@ internal sealed class RuleSet
         }
     }
 
+    /// <summary>Some selector tests a dynamic state (:hover, :focus, ...) on the element it styles.</summary>
+    public bool StateInSubject { get; private set; }
+
+    /// <summary>Some selector tests a dynamic state on an ancestor: a state change restyles the element's subtree.</summary>
+    public bool StateInAncestor { get; private set; }
+
+    /// <summary>Some selector tests a dynamic state on a preceding sibling: a state change restyles the following siblings.</summary>
+    public bool StateInSibling { get; private set; }
+
     public List<MatchedRule> Match(Element element)
     {
         var result = new List<MatchedRule>();
@@ -94,6 +103,7 @@ internal sealed class RuleSet
 
     private void Index(MatchedRule rule)
     {
+        NoteStates(rule.Selector);
         var rightmost = rule.Selector.Compounds[^1].Simple;
         foreach (var simple in rightmost)
         {
@@ -123,6 +133,77 @@ internal sealed class RuleSet
         }
 
         _universal.Add(rule);
+    }
+
+    // Where a selector tests a dynamic state decides what a state change restyles (design 2.6: the DOM only flags the
+    // element). A state in a compound left of a combinator affects the elements right of it: descendants for child and
+    // descendant combinators, following siblings for sibling combinators. :not(), :is() and :where() count as the compound
+    // they sit in; a state deeper inside their argument counts for every position.
+    private void NoteStates(ComplexSelector selector)
+    {
+        var last = selector.Compounds.Count - 1;
+        for (var i = 0; i <= last; i++)
+        {
+            var (inCompound, nested) = StatesIn(selector.Compounds[i]);
+            if (nested)
+            {
+                StateInSubject = StateInAncestor = StateInSibling = true;
+            }
+
+            if (!inCompound)
+            {
+                continue;
+            }
+
+            if (i == last)
+            {
+                StateInSubject = true;
+            }
+
+            for (var c = i; c < last; c++)
+            {
+                if (selector.Combinators[c] is Combinator.Child or Combinator.Descendant)
+                {
+                    StateInAncestor = true;
+                }
+                else
+                {
+                    StateInSibling = true;
+                }
+            }
+        }
+    }
+
+    // InCompound: the compound tests a state itself or in the subject of a selector argument. Nested: an argument tests a
+    // state left of a combinator.
+    private static (bool InCompound, bool Nested) StatesIn(CompoundSelector compound)
+    {
+        var inCompound = false;
+        var nested = false;
+        foreach (var simple in compound.Simple)
+        {
+            if (simple is not PseudoClassSelector pseudo)
+            {
+                continue;
+            }
+
+            inCompound |= pseudo.Kind is PseudoClass.Hover or PseudoClass.Active or PseudoClass.Focus or PseudoClass.FocusVisible
+                or PseudoClass.FocusWithin;
+            if (pseudo.Argument is { } argument)
+            {
+                foreach (var inner in argument.Selectors)
+                {
+                    for (var i = 0; i < inner.Compounds.Count; i++)
+                    {
+                        var (innerState, innerNested) = StatesIn(inner.Compounds[i]);
+                        nested |= innerNested || (innerState && i < inner.Compounds.Count - 1);
+                        inCompound |= innerState && i == inner.Compounds.Count - 1;
+                    }
+                }
+            }
+        }
+
+        return (inCompound, nested);
     }
 
     private static List<MatchedRule> Bucket(Dictionary<string, List<MatchedRule>> map, string key)

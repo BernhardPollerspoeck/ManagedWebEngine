@@ -93,7 +93,8 @@ public enum AttributeMatch : byte { Exists, Equals, Includes, DashMatch, Prefix,
 public enum PseudoClass : byte
 {
     Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
-    NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus, Unknown,
+    NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus,
+    FocusVisible, FocusWithin, Unknown,
 }
 
 /// <summary>an+b.</summary>

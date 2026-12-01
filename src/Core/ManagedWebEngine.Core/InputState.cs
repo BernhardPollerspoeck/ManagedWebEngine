@@ -1,0 +1,163 @@
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
+
+namespace ManagedWebEngine.Core;
+
+/// <summary>
+/// The element state that input drives (design 9.7): the hover chain from pointer moves, the active chain while the left
+/// button is pressed, and the focus from clicks and Tab. Writes <see cref="Element.State"/>; the DOM's dirty flags then
+/// bring the restyle and the new frame. One per document, engine thread.
+/// </summary>
+internal sealed class InputState
+{
+    private readonly List<Element> _hovered = [];
+    private readonly List<Element> _active = [];
+    private readonly List<Element> _focusWithin = [];
+
+    /// <summary>The element with the focus; null if none (the document itself).</summary>
+    public Element? Focused { get; private set; }
+
+    /// <summary>The pointer is over <paramref name="target"/> (null: over nothing or outside the page): it and its ancestors hover.</summary>
+    public void Hover(Node? target) => SetChain(_hovered, target, ElementState.Hover);
+
+    /// <summary>
+    /// The left button went down over <paramref name="target"/>: it and its ancestors become active, and the focus moves
+    /// to its nearest focusable ancestor (or away, if there is none). Focus from the pointer is not focus-visible.
+    /// </summary>
+    public void Press(Node? target)
+    {
+        SetChain(_active, target, ElementState.Active);
+        Element? focusable = null;
+        for (var current = target; current is not null && focusable is null; current = current.ParentNode)
+        {
+            if (current is Element element && IsFocusable(element))
+            {
+                focusable = element;
+            }
+        }
+
+        Focus(focusable, visible: false);
+    }
+
+    /// <summary>The left button went up, or the pointer left the page: nothing is active any more.</summary>
+    public void Release() => SetChain(_active, null, ElementState.Active);
+
+    /// <summary>
+    /// Tab (or Shift+Tab when <paramref name="backwards"/>): the focus moves to the next (previous) element of the sequential
+    /// focus order, in tree order, wrapping around at the end. Focus from the keyboard is focus-visible.
+    /// </summary>
+    public void MoveFocus(Document document, bool backwards)
+    {
+        var order = new List<Element>();
+        CollectTabbable(document, order);
+        if (order.Count == 0)
+        {
+            return;
+        }
+
+        // Without a focus, or from an element outside the order (tabindex="-1"), Tab starts at the first, Shift+Tab at the last.
+        var index = Focused is null ? -1 : order.IndexOf(Focused);
+        var next = index < 0
+            ? (backwards ? order.Count - 1 : 0)
+            : (index + (backwards ? order.Count - 1 : 1)) % order.Count;
+        Focus(order[next], visible: true);
+    }
+
+    /// <summary>
+    /// Focusable (HTML 6.6.3, the part M1 needs): a and area with href, form controls that are not disabled (input
+    /// except type=hidden, button, select, textarea), and every element with a valid tabindex.
+    /// </summary>
+    internal static bool IsFocusable(Element element)
+    {
+        if (TabIndex(element) is not null)
+        {
+            return true;
+        }
+
+        if (!element.IsHtml)
+        {
+            return false;
+        }
+
+        return element.LocalName switch
+        {
+            HtmlNames.A or HtmlNames.Area => element.HasAttribute(AttributeNames.Href),
+            "input" => !element.HasAttribute("disabled")
+                && !string.Equals(element.GetAttribute("type")?.Trim(), "hidden", StringComparison.OrdinalIgnoreCase),
+            "button" or "select" or "textarea" => !element.HasAttribute("disabled"),
+            _ => false,
+        };
+    }
+
+    private void Focus(Element? element, bool visible)
+    {
+        if (Focused is { } old && old != element)
+        {
+            old.SetState(ElementState.Focus | ElementState.FocusVisible, on: false);
+        }
+
+        Focused = element;
+        if (element is not null)
+        {
+            element.SetState(ElementState.Focus, on: true);
+            element.SetState(ElementState.FocusVisible, visible);
+        }
+
+        SetChain(_focusWithin, element, ElementState.FocusWithin);
+    }
+
+    // The chain is the target's element (the parent of a text node) and its ancestor elements. Elements that stay in the
+    // chain keep their state untouched, so only the ones that enter or leave it get restyled.
+    private static void SetChain(List<Element> chain, Node? target, ElementState state)
+    {
+        var next = new List<Element>();
+        for (var current = target; current is not null; current = current.ParentNode)
+        {
+            if (current is Element element)
+            {
+                next.Add(element);
+            }
+        }
+
+        foreach (var element in chain)
+        {
+            if (!next.Contains(element))
+            {
+                element.SetState(state, on: false);
+            }
+        }
+
+        foreach (var element in next)
+        {
+            element.SetState(state, on: true);
+        }
+
+        chain.Clear();
+        chain.AddRange(next);
+    }
+
+    // Sequentially focusable: focusable, tabindex not negative, and rendered (no display: none on it or an ancestor).
+    private static void CollectTabbable(Node parent, List<Element> order)
+    {
+        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is not Element element || ElementStyle.Of(element)?.Style.Display == Display.None)
+            {
+                continue;
+            }
+
+            if (IsFocusable(element) && TabIndex(element) is null or >= 0)
+            {
+                order.Add(element);
+            }
+
+            CollectTabbable(element, order);
+        }
+    }
+
+    private static int? TabIndex(Element element) =>
+        element.GetAttribute("tabindex") is { } text && int.TryParse(text.Trim(), System.Globalization.NumberStyles.AllowLeadingSign,
+            System.Globalization.CultureInfo.InvariantCulture, out var value)
+            ? value
+            : null;
+}
