@@ -6,6 +6,7 @@
   </Folder>
   <Folder Name="/src/Net/">
     <Project Path="src/Net/ManagedWebEngine.Net.Abstractions/ManagedWebEngine.Net.Abstractions.csproj" />
+    <Project Path="src/Net/ManagedWebEngine.Net.HttpClient/ManagedWebEngine.Net.HttpClient.csproj" />
   </Folder>
   <Folder Name="/src/Html/">
     <Project Path="src/Html/ManagedWebEngine.Html.Abstractions/ManagedWebEngine.Html.Abstractions.csproj" />
@@ -27,6 +28,7 @@
     <Project Path="tests/ManagedWebEngine.Dom.Tests/ManagedWebEngine.Dom.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Core.Tests/ManagedWebEngine.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Contracts.Tests/ManagedWebEngine.Contracts.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Net.HttpClient.Tests/ManagedWebEngine.Net.HttpClient.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />
