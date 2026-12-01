@@ -142,6 +142,9 @@ internal static class StyleComputer
             style = style with { TextShadow = textShadows };
         }
 
+        // currentcolor inherits as the keyword (CSS Color 4, §6.4): inherited shadows take this element's own color.
+        style = style with { BoxShadow = WithCurrentColor(style.BoxShadow, style.Color), TextShadow = WithCurrentColor(style.TextShadow, style.Color) };
+
         style = style with
         {
             BorderTopWidth = Visible(style.BorderTopStyle) ? borderWidths[0] : 0,
@@ -715,6 +718,7 @@ internal static class StyleComputer
 
             var inset = false;
             var color = currentColor;
+            var isCurrentColor = true;
             var px = new List<float>(4);
             foreach (var part in parts)
             {
@@ -725,9 +729,11 @@ internal static class StyleComputer
                         break;
                     case CssKeyword { Value: Keyword.CurrentColor }:
                         color = currentColor;
+                        isCurrentColor = true;
                         break;
                     case CssColorValue given:
                         color = given.Value;
+                        isCurrentColor = false;
                         break;
                     default:
                         if (lengths.Px(part) is not { } length)
@@ -746,10 +752,21 @@ internal static class StyleComputer
                 return null;
             }
 
-            shadows[i] = new Shadow(px[0], px[1], px.Count > 2 ? px[2] : 0, px.Count > 3 ? px[3] : 0, color, inset);
+            shadows[i] = new Shadow(px[0], px[1], px.Count > 2 ? px[2] : 0, px.Count > 3 ? px[3] : 0, color, inset, isCurrentColor);
         }
 
         return shadows;
+    }
+
+    /// <summary>The shadows with every currentcolor resolved against the color; the same list when none has currentcolor.</summary>
+    private static IReadOnlyList<Shadow> WithCurrentColor(IReadOnlyList<Shadow> shadows, Color color)
+    {
+        if (!shadows.Any(shadow => shadow.IsCurrentColor && shadow.Color != color))
+        {
+            return shadows;
+        }
+
+        return [.. shadows.Select(shadow => shadow.IsCurrentColor ? shadow with { Color = color } : shadow)];
     }
 
     private static int Span(string? attribute, int min, int max) =>

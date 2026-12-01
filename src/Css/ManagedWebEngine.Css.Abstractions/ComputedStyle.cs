@@ -221,7 +221,7 @@ public sealed record ComputedStyle
 
     // Shadows
 
-    /// <summary>box-shadow, first shadow on top; empty = none. Colours are resolved (currentcolor included).</summary>
+    /// <summary>box-shadow, first shadow on top; empty = none. Colours are resolved, currentcolor against this element's color.</summary>
     public IReadOnlyList<Shadow> BoxShadow
     {
         get => _boxShadow.Items;
@@ -311,8 +311,12 @@ public enum LengthKind : byte { Auto, Length, Percentage, None, Content }
 /// <summary>One corner of border-radius: horizontal and vertical radius.</summary>
 public readonly record struct CornerRadius(LengthPercentage Horizontal, LengthPercentage Vertical);
 
-/// <summary>One shadow of box-shadow or text-shadow, lengths in CSS px (CSS Backgrounds 3, §7.1).</summary>
-public readonly record struct Shadow(float OffsetX, float OffsetY, float Blur, float Spread, Color Color, bool Inset);
+/// <summary>
+/// One shadow of box-shadow or text-shadow, lengths in CSS px (CSS Backgrounds 3, §7.1). IsCurrentColor: the colour is
+/// currentcolor (given or missing), which computes to itself and inherits as the keyword (CSS Color 4, §6.4); Color is then
+/// the element's own color, resolved again on every element that inherits the shadow.
+/// </summary>
+public readonly record struct Shadow(float OffsetX, float OffsetY, float Blur, float Spread, Color Color, bool Inset, bool IsCurrentColor = false);
 
 /// <summary>line-height: Normal, a Number (times the font size) or a Length in px.</summary>
 public readonly record struct LineHeight(LineHeightKind Kind, float Value);

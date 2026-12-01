@@ -53,8 +53,8 @@ public sealed class ShadowTests
         Assert.Equal(
         [
             new Shadow(1, 2, 3, 4, Red, false),
-            new Shadow(-20, 10, 0, 0, Blue, true),
-            new Shadow(0, 0, 2, 0, Blue, false),
+            new Shadow(-20, 10, 0, 0, Blue, true, true),
+            new Shadow(0, 0, 2, 0, Blue, false, true),
         ], style.BoxShadow);
     }
 
@@ -72,12 +72,27 @@ public sealed class ShadowTests
         var page = new StyledDocument();
         var outer = page.Add("div");
         var inner = page.Add(outer, "span");
-        page.Style("div { color: red; text-shadow: 2px 2px 4px; box-shadow: 1px 1px black } span { color: blue }");
+        page.Style("div { color: red; text-shadow: 2px 2px 4px, 1px 1px green; box-shadow: 1px 1px black } span { color: blue }");
 
-        // currentcolor computes on the element that declares it; the child inherits the resolved colour.
-        Assert.Equal([new Shadow(2, 2, 4, 0, Red, false)], StyledDocument.Of(inner).TextShadow);
+        Assert.Equal([new Shadow(2, 2, 4, 0, Red, false, true), new Shadow(1, 1, 0, 0, new Color(0, 128, 0, 255), false)],
+            StyledDocument.Of(outer).TextShadow);
         Assert.Empty(StyledDocument.Of(inner).BoxShadow);
         Assert.Equal([new Shadow(1, 1, 0, 0, Black, false)], StyledDocument.Of(outer).BoxShadow);
+    }
+
+    [Theory]
+    [InlineData("text-shadow: 1px 1px")]
+    [InlineData("text-shadow: 1px 1px currentcolor")]
+    public void Currentcolor_in_an_inherited_text_shadow_is_the_child_colour(string shadow)
+    {
+        var page = new StyledDocument();
+        var heading = page.Add("h1");
+        var link = page.Add(heading, "a");
+        page.Style("h1 { color: red; " + shadow + " } a { color: blue }");
+
+        // currentcolor computes to itself and inherits as the keyword (CSS Color 4, §6.4); a given colour inherits as it is.
+        Assert.Equal([new Shadow(1, 1, 0, 0, Red, false, true)], StyledDocument.Of(heading).TextShadow);
+        Assert.Equal([new Shadow(1, 1, 0, 0, Blue, false, true)], StyledDocument.Of(link).TextShadow);
     }
 
     [Fact]
@@ -86,9 +101,9 @@ public sealed class ShadowTests
         var page = new StyledDocument();
         var outer = page.Add("div");
         var inner = page.Add(outer, "p");
-        page.Style("div { box-shadow: 0 1px 2px blue } p { box-shadow: inherit }");
+        page.Style("div { color: red; box-shadow: 0 1px 2px blue, inset 3px 3px } p { color: black; box-shadow: inherit }");
 
-        Assert.Equal([new Shadow(0, 1, 2, 0, Blue, false)], StyledDocument.Of(inner).BoxShadow);
+        Assert.Equal([new Shadow(0, 1, 2, 0, Blue, false), new Shadow(3, 3, 0, 0, Black, true, true)], StyledDocument.Of(inner).BoxShadow);
     }
 
     [Fact]
