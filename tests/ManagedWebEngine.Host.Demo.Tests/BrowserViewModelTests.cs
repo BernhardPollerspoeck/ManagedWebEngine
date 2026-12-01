@@ -118,8 +118,6 @@ public sealed class BrowserViewModelTests
         Assert.Equal("https://example.com", Assert.IsType<Navigate>(Assert.Single(_engine.Sent.Skip(1))).Url);
     }
 
-    private Navigate LastNavigate() => _engine.Sent.OfType<Navigate>().Last();
-
     [Fact]
     public async Task Copied_text_from_the_engine_goes_to_the_clipboard()
     {
@@ -134,4 +132,6 @@ public sealed class BrowserViewModelTests
 
         Assert.Equal(["First paragraph\nSecond"], clipboard);
     }
+
+    private Navigate LastNavigate() => _engine.Sent.OfType<Navigate>().Last();
 }
