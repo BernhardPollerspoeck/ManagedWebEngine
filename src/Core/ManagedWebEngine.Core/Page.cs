@@ -18,6 +18,12 @@ internal sealed class Page : IDisposable
 {
     private const int MaxImportDepth = 5;
 
+    /// <summary>CSS px per wheel line and per arrow key press.</summary>
+    internal const float LineScrollStep = 40;
+
+    /// <summary>Share of the viewport height that a page step (PageUp/PageDown, wheel page) scrolls.</summary>
+    internal const float PageScrollShare = 0.875f;
+
     private readonly PageId _id;
     private readonly EngineServices _services;
     private readonly InProcessConnection _connection;
@@ -39,6 +45,12 @@ internal sealed class Page : IDisposable
     private long _frameId;
     private FrameBufferHandle? _unackedFrame;
     private Size _documentSize;
+    private Url? _baseUrl;
+    private FragmentTree? _fragments;
+    private Point _scroll;
+    private Point _publishedScroll;
+    private CursorKind _cursor;
+    private string? _pressedLink;
 
     public Page(PageId id, int width, int height, float deviceScale, EngineServices services, InProcessConnection connection)
     {
@@ -71,6 +83,123 @@ internal sealed class Page : IDisposable
         Height = height;
         DeviceScale = deviceScale;
         _needsFrame = true;
+    }
+
+    /// <summary>Scrolls the viewport to <paramref name="position"/> in CSS px; the rendering update clamps it.</summary>
+    public void ScrollTo(Point position)
+    {
+        var clamped = RenderingPipeline.ClampScroll(position, _documentSize, Viewport);
+        if (clamped != _scroll)
+        {
+            _scroll = clamped;
+            _needsFrame = true;
+        }
+    }
+
+    /// <summary>Wheel deltas follow the DOM: positive DeltaY scrolls down; Pixel deltas are in device px.</summary>
+    public void Wheel(WheelInput wheel)
+    {
+        var factor = wheel.Mode switch
+        {
+            WheelDeltaMode.Line => LineScrollStep,
+            WheelDeltaMode.Page => Viewport.Height * PageScrollShare,
+            _ => 1 / DeviceScale,
+        };
+        ScrollTo(new Point(_scroll.X + wheel.DeltaX * factor, _scroll.Y + wheel.DeltaY * factor));
+    }
+
+    /// <summary>Scrolls the viewport with the arrow, page, Home and End keys (DOM key names).</summary>
+    public void Key(KeyInput key)
+    {
+        if (key.Action != KeyAction.Down || key.Modifiers is not (Modifiers.None or Modifiers.Shift))
+        {
+            return;
+        }
+
+        var page = Viewport.Height * PageScrollShare;
+        Point? target = key.Key switch
+        {
+            "ArrowDown" => new Point(_scroll.X, _scroll.Y + LineScrollStep),
+            "ArrowUp" => new Point(_scroll.X, _scroll.Y - LineScrollStep),
+            "ArrowRight" => new Point(_scroll.X + LineScrollStep, _scroll.Y),
+            "ArrowLeft" => new Point(_scroll.X - LineScrollStep, _scroll.Y),
+            "PageDown" => new Point(_scroll.X, _scroll.Y + page),
+            "PageUp" => new Point(_scroll.X, _scroll.Y - page),
+            "Home" => new Point(_scroll.X, 0),
+            "End" => new Point(_scroll.X, _documentSize.Height),
+            _ => null,
+        };
+        if (target is { } position)
+        {
+            ScrollTo(position);
+        }
+    }
+
+    /// <summary>
+    /// Hover sets the cursor (a hand over links); a left click on a link (press and release on the same link) reports
+    /// <see cref="LinkClicked"/> and leaves the navigation to the host.
+    /// </summary>
+    public void Pointer(PointerInput pointer)
+    {
+        var link = pointer.Action == PointerAction.Leave ? null : LinkAt(pointer.X, pointer.Y);
+        var cursor = link is null ? CursorKind.Default : CursorKind.Pointer;
+        if (cursor != _cursor)
+        {
+            _cursor = cursor;
+            Publish(new CursorChanged(_id, cursor));
+        }
+
+        switch (pointer.Action)
+        {
+            case PointerAction.Down when pointer.Button == MouseButton.Left:
+                _pressedLink = link;
+                break;
+
+            case PointerAction.Up when pointer.Button == MouseButton.Left:
+                if (link is not null && link == _pressedLink)
+                {
+                    Publish(new LinkClicked(_id, link));
+                }
+
+                _pressedLink = null;
+                break;
+
+            case PointerAction.Leave:
+                _pressedLink = null;
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The URL of the link that contains <paramref name="node"/>: the href of its nearest <c>&lt;a href&gt;</c> (or
+    /// <c>&lt;area href&gt;</c>) ancestor, resolved against <paramref name="baseUrl"/>. Null if there is none or the href
+    /// is not a valid URL.
+    /// </summary>
+    internal static string? ResolveLink(Node? node, Url baseUrl)
+    {
+        for (var current = node; current is not null; current = current.ParentNode)
+        {
+            if (current is Element { IsHtml: true } element && element.LocalName is HtmlNames.A or HtmlNames.Area
+                && element.GetAttribute(AttributeNames.Href) is { } href)
+            {
+                return Url.TryParse(href.Trim(), baseUrl, out var url) ? url!.Href : null;
+            }
+        }
+
+        return null;
+    }
+
+    private Size Viewport => new(Width / DeviceScale, Height / DeviceScale);
+
+    private string? LinkAt(float deviceX, float deviceY)
+    {
+        if (_fragments is not { } fragments || _baseUrl is not { } baseUrl)
+        {
+            return null;
+        }
+
+        var point = new Point(deviceX / DeviceScale + _scroll.X, deviceY / DeviceScale + _scroll.Y);
+        return ResolveLink(_pipeline.HitTest(fragments, point), baseUrl);
     }
 
     public void Navigate(NavigationId navigation, string url)
@@ -140,11 +269,20 @@ internal sealed class Page : IDisposable
 
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
-        var documentSize = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride);
+        var rendered = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride, _scroll);
+        _fragments = rendered.Fragments;
+        _scroll = rendered.Scroll;
+        var documentSize = rendered.Fragments.DocumentSize;
         if (documentSize != _documentSize)
         {
             _documentSize = documentSize;
             Publish(new DocumentSizeChanged(_id, documentSize.Width, documentSize.Height));
+        }
+
+        if (_scroll != _publishedScroll)
+        {
+            _publishedScroll = _scroll;
+            Publish(new ScrollPositionChanged(_id, _scroll.X, _scroll.Y));
         }
 
         _frameId++;
@@ -249,6 +387,10 @@ internal sealed class Page : IDisposable
 
         _document = document;
         _documentSize = default;
+        _baseUrl = baseUrl;
+        _fragments = null;
+        _scroll = default;
+        _pressedLink = null;
         _loadsDone = false;
         _interactiveSent = false;
         _completeSent = false;
