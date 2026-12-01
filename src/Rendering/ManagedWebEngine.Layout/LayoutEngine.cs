@@ -1,4 +1,5 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Layout;
@@ -42,30 +43,7 @@ public sealed class LayoutEngine : ILayoutEngine
     public Node? HitTest(FragmentTree fragments, Point pointCssPx)
     {
         ArgumentNullException.ThrowIfNull(fragments);
-        return Hit(fragments.Root, pointCssPx.X, pointCssPx.Y, 0, 0);
-    }
-
-    // Later children paint over earlier ones, so they are tried first; the deepest hit wins.
-    private static Node? Hit(Fragment fragment, float x, float y, float originX, float originY)
-    {
-        var left = originX + fragment.Offset.X;
-        var top = originY + fragment.Offset.Y;
-        var inside = x >= left && y >= top && x < left + fragment.Size.Width && y < top + fragment.Size.Height;
-        var children = fragment switch
-        {
-            BoxFragment box when inside || !box.ClipsOverflow => box.Children,
-            LineFragment line => line.Children,
-            _ => [],
-        };
-        for (var i = children.Count - 1; i >= 0; i--)
-        {
-            if (Hit(children[i], x, y, left, top) is { } node)
-            {
-                return node;
-            }
-        }
-
-        return inside ? fragment.Node : null;
+        return StackingContexts.HitTest(fragments, pointCssPx);
     }
 
     // The scrollable size: the viewport grown to the right and bottom edges of every fragment, not into clipped content.
