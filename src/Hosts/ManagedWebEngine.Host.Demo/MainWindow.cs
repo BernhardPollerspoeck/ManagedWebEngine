@@ -96,6 +96,8 @@ internal sealed class MainWindow : Window
         UpdateButtons();
     }
 
+    internal PageView PageView => _page;
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
