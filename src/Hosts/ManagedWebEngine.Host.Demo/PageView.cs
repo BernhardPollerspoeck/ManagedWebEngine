@@ -10,7 +10,7 @@ namespace ManagedWebEngine.Host.Demo;
 /// <summary>
 /// The page surface: shows the engine's frames (BGRA8 premultiplied, in device pixels) through Avalonia's Skia renderer at
 /// the window's scale factor, reports its size in device pixels, and turns pointer, wheel and key events into input
-/// messages. Knows only the host messages, so it can later move into ManagedWebEngine.Host.Avalonia.
+/// messages (Tab stays in the page: the engine moves the focus between the page's links). Knows only the host messages, so it can later move into ManagedWebEngine.Host.Avalonia.
 /// </summary>
 internal sealed class PageView : Control
 {
@@ -197,9 +197,12 @@ internal sealed class PageView : Control
         | (modifiers.HasFlag(KeyModifiers.Alt) ? Modifiers.Alt : 0)
         | (modifiers.HasFlag(KeyModifiers.Meta) ? Modifiers.Meta : 0);
 
-    // DOM key names of the keys the engine scrolls with; key and code are the same for these.
+    // DOM key names of the keys the engine handles: scrolling, Tab and Shift+Tab (focus), Enter (a focused link); key and
+    // code are the same for these. Marking Tab handled keeps Avalonia from moving its own focus out of the page.
     private static string? DomKeyOf(Key key) => key switch
     {
+        Key.Tab => "Tab",
+        Key.Enter => "Enter",
         Key.Down => "ArrowDown",
         Key.Up => "ArrowUp",
         Key.Left => "ArrowLeft",
