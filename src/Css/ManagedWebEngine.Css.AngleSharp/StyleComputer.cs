@@ -234,17 +234,17 @@ internal static class StyleComputer
             case PropertyId.BoxSizing:
                 return Enum<BoxSizing>(value) is { } boxSizing ? s with { BoxSizing = boxSizing } : s;
             case PropertyId.Width:
-                return lengths.Lpa(value, nonNegative: true) is { } width ? s with { Width = width } : s;
+                return lengths.Size(value) is { } width ? s with { Width = width } : s;
             case PropertyId.Height:
-                return lengths.Lpa(value, nonNegative: true) is { } height ? s with { Height = height } : s;
+                return lengths.Size(value) is { } height ? s with { Height = height } : s;
             case PropertyId.MinWidth:
-                return lengths.Lpa(value, nonNegative: true) is { } minWidth ? s with { MinWidth = minWidth } : s;
+                return lengths.Size(value) is { } minWidth ? s with { MinWidth = minWidth } : s;
             case PropertyId.MinHeight:
-                return lengths.Lpa(value, nonNegative: true) is { } minHeight ? s with { MinHeight = minHeight } : s;
+                return lengths.Size(value) is { } minHeight ? s with { MinHeight = minHeight } : s;
             case PropertyId.MaxWidth:
-                return lengths.Max(value) is { } maxWidth ? s with { MaxWidth = maxWidth } : s;
+                return lengths.MaxSizeOf(value) is { } maxWidth ? s with { MaxWidth = maxWidth } : s;
             case PropertyId.MaxHeight:
-                return lengths.Max(value) is { } maxHeight ? s with { MaxHeight = maxHeight } : s;
+                return lengths.MaxSizeOf(value) is { } maxHeight ? s with { MaxHeight = maxHeight } : s;
             case PropertyId.MarginTop:
                 return lengths.Lpa(value) is { } marginTop ? s with { MarginTop = marginTop } : s;
             case PropertyId.MarginRight:
@@ -399,6 +399,12 @@ internal static class StyleComputer
                 return isPseudo ? s with { Content = value is CssString text ? text.Value : null } : s;
             case PropertyId.ObjectFit:
                 return Enum<ObjectFit>(value) is { } objectFit ? s with { ObjectFit = objectFit } : s;
+            case PropertyId.AspectRatio:
+                return AspectRatioOf(value) is { } aspectRatio ? s with { AspectRatio = aspectRatio } : s;
+            case PropertyId.ObjectPosition:
+                return ObjectPositionOf(value, lengths) is { } objectPosition ? s with { ObjectPositionX = objectPosition.X, ObjectPositionY = objectPosition.Y } : s;
+            case PropertyId.TextOverflow:
+                return Enum<TextOverflow>(value) is { } textOverflow ? s with { TextOverflow = textOverflow } : s;
             default:
                 return s;
         }
@@ -493,6 +499,9 @@ internal static class StyleComputer
         PropertyId.EmptyCells => s with { EmptyCells = source.EmptyCells },
         PropertyId.Content => s with { Content = source.Content },
         PropertyId.ObjectFit => s with { ObjectFit = source.ObjectFit },
+        PropertyId.AspectRatio => s with { AspectRatio = source.AspectRatio },
+        PropertyId.ObjectPosition => s with { ObjectPositionX = source.ObjectPositionX, ObjectPositionY = source.ObjectPositionY },
+        PropertyId.TextOverflow => s with { TextOverflow = source.TextOverflow },
         _ => s,
     };
 
@@ -665,6 +674,40 @@ internal static class StyleComputer
         };
     }
 
+    private static AspectRatio? AspectRatioOf(CssValue value) => value switch
+    {
+        CssKeyword { Value: Keyword.Auto } => default(AspectRatio),
+        CssList { Separator: ListSeparator.Slash, Items: [CssNumber width, CssNumber height] } => Ratio(width.Value, height.Value, false),
+        CssList { Items: [CssKeyword { Value: Keyword.Auto }, CssList { Items: [CssNumber width, CssNumber height] }] } => Ratio(width.Value, height.Value, true),
+        _ => null,
+    };
+
+    // A degenerate ratio (a zero on either side) behaves as auto.
+    private static AspectRatio Ratio(float width, float height, bool preferNatural) =>
+        width > 0 && height > 0 ? new AspectRatio(width / height, preferNatural) : new AspectRatio(0, preferNatural);
+
+    // object-position with one or two values (keywords, lengths, percentages); the three- and four-value forms drop it.
+    private static (LengthPercentage X, LengthPercentage Y)? ObjectPositionOf(CssValue value, Lengths lengths)
+    {
+        var center = new LengthPercentage(50, true);
+        if (value is not CssList { Items: [var first, var second] })
+        {
+            return value is CssKeyword { Value: Keyword.Top or Keyword.Bottom }
+                ? (center, BackgroundPosition(value, lengths, Keyword.Top, Keyword.Bottom)!.Value)
+                : BackgroundPosition(value, lengths, Keyword.Left, Keyword.Right) is { } x ? (x, center) : null;
+        }
+
+        if (first is CssKeyword { Value: Keyword.Top or Keyword.Bottom } || second is CssKeyword { Value: Keyword.Left or Keyword.Right })
+        {
+            (first, second) = (second, first);
+        }
+
+        return BackgroundPosition(first, lengths, Keyword.Left, Keyword.Right) is { } px
+            && BackgroundPosition(second, lengths, Keyword.Top, Keyword.Bottom) is { } py
+            ? (px, py)
+            : null;
+    }
+
     private static ListStyleType? ListStyle(CssValue value) => value switch
     {
         CssKeyword { Value: Keyword.LowerLatin } => ListStyleType.LowerAlpha,
@@ -694,6 +737,21 @@ internal static class StyleComputer
             _ when Px(value) is { } px && (!nonNegative || px >= 0) => new LengthPercentageAuto(px, LengthKind.Length),
             _ => null,
         };
+
+        /// <summary>width, height, min-width, min-height: auto, a length, a percentage or a sizing keyword.</summary>
+        public LengthPercentageAuto? Size(CssValue value) => value switch
+        {
+            CssKeyword { Value: Keyword.MinContent } => new LengthPercentageAuto(0, LengthKind.MinContent),
+            CssKeyword { Value: Keyword.MaxContent } => new LengthPercentageAuto(0, LengthKind.MaxContent),
+            CssKeyword { Value: Keyword.FitContent } => new LengthPercentageAuto(0, LengthKind.FitContent),
+            CssFitContent { Limit: var limit } when Px(limit) is { } px && px >= 0 => new LengthPercentageAuto(px, LengthKind.FitContentLength),
+            _ => Lpa(value, nonNegative: true),
+        };
+
+        /// <summary>max-width, max-height: none, a length, a percentage or a sizing keyword.</summary>
+        public MaxSize? MaxSizeOf(CssValue value) => value is CssKeyword { Value: Keyword.Auto } ? null
+            : Size(value) is { Kind: not LengthKind.Auto } size ? new MaxSize(size.Value, size.Kind)
+            : Max(value);
 
         public LengthPercentage? Lp(CssValue value, bool nonNegative = false) => value switch
         {

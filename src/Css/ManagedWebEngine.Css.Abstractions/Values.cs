@@ -33,6 +33,9 @@ public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separa
 /// </summary>
 public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;
 
+/// <summary>fit-content(&lt;length&gt;) of width, height and their min/max.</summary>
+public sealed record CssFitContent(CssValue Limit) : CssValue;
+
 /// <summary>Family names.</summary>
 public sealed record CssCustomIdent(string Value) : CssValue;
 
@@ -91,4 +94,7 @@ public enum Keyword : ushort
 
     // media queries
     Landscape, Portrait, Light, Dark,
+
+    // sizing keywords, text-overflow
+    MinContent, MaxContent, FitContent, Ellipsis,
 }

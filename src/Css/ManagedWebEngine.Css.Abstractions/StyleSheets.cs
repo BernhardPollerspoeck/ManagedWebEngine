@@ -78,4 +78,7 @@ public enum PropertyId : ushort
 
     // Replaced elements
     ObjectFit,
+
+    // Sizing, replaced elements and text overflow (ticket #1143)
+    AspectRatio, ObjectPosition, TextOverflow,
 }

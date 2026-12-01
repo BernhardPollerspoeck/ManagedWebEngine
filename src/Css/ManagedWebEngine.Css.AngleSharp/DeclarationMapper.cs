@@ -106,6 +106,9 @@ internal static class DeclarationMapper
         ["empty-cells"] = PropertyId.EmptyCells,
         ["content"] = PropertyId.Content,
         ["object-fit"] = PropertyId.ObjectFit,
+        ["aspect-ratio"] = PropertyId.AspectRatio,
+        ["object-position"] = PropertyId.ObjectPosition,
+        ["text-overflow"] = PropertyId.TextOverflow,
     };
 
     // Properties whose unitless numbers stay numbers; elsewhere a unitless 0 is the length 0px.
@@ -195,6 +198,11 @@ internal static class DeclarationMapper
                 return MapBackgroundImage(text, baseUrl);
             case PropertyId.Content:
                 return MapContent(text);
+            case PropertyId.Width or PropertyId.Height or PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MaxWidth or PropertyId.MaxHeight
+                when text.StartsWith("fit-content(", StringComparison.OrdinalIgnoreCase) && text.EndsWith(')'):
+                return MapToken(id, text[12..^1].Trim()) is CssLength limit ? new CssFitContent(limit) : null;
+            case PropertyId.AspectRatio:
+                return MapAspectRatio(text);
             case PropertyId.ZIndex or PropertyId.Order:
                 return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer)
                     ? new CssInteger(integer)
@@ -305,6 +313,41 @@ internal static class DeclarationMapper
         // M1: string content only (design Q7); none and normal are keywords.
         return MapKeyword(text) is CssKeyword { Value: Keyword.None or Keyword.Normal } keyword ? keyword : null;
     }
+
+    // aspect-ratio: auto | <ratio> | auto <ratio>; a ratio is CssList [width, height] with the slash separator.
+    private static CssValue? MapAspectRatio(string text)
+    {
+        var tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var auto = tokens.Length > 0 && tokens[0].Equals("auto", StringComparison.OrdinalIgnoreCase);
+        var ratioText = auto ? string.Join(string.Empty, tokens[1..]) : string.Join(string.Empty, tokens);
+        if (ratioText.Length == 0)
+        {
+            return auto ? new CssKeyword(Keyword.Auto) : null;
+        }
+
+        var parts = ratioText.Split('/');
+        if (parts.Length > 2 || !TryParseNumber(parts[0], out var width))
+        {
+            return null;
+        }
+
+        var height = 1f;
+        if (parts.Length == 2 && !TryParseNumber(parts[1], out height))
+        {
+            return null;
+        }
+
+        if (width < 0 || height < 0)
+        {
+            return null;
+        }
+
+        var ratio = new CssList([new CssNumber(width), new CssNumber(height)], ListSeparator.Slash);
+        return auto ? new CssList([new CssKeyword(Keyword.Auto), ratio], ListSeparator.Space) : ratio;
+    }
+
+    private static bool TryParseNumber(string text, out float number) =>
+        float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number);
 
     private static void AddWhiteSpace(List<Declaration> result, string text, bool important)
     {
