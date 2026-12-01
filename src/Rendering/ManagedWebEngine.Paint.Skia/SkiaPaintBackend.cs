@@ -66,7 +66,14 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 
                         open++;
                         break;
-                    case PopClip or PopOpacity:
+                    case PushTransform transform:
+                        canvas.Save();
+                        var m = transform.Matrix;
+                        var matrix = new SKMatrix(m.A, m.C, m.E, m.B, m.D, m.F, 0, 0, 1);
+                        canvas.Concat(in matrix);
+                        open++;
+                        break;
+                    case PopClip or PopOpacity or PopTransform:
                         // A display list is always renderable: a pop without a push is ignored.
                         if (open > 0)
                         {

@@ -33,6 +33,12 @@ public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separa
 /// </summary>
 public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;
 
+/// <summary>An angle (rotate, skew).</summary>
+public sealed record CssAngle(float Value, AngleUnit Unit) : CssValue;
+
+/// <summary>A function with its comma-separated arguments: the transform functions (name in lower case, e.g. "translatex").</summary>
+public sealed record CssFunction(string Name, IReadOnlyList<CssValue> Arguments) : CssValue;
+
 /// <summary>Family names.</summary>
 public sealed record CssCustomIdent(string Value) : CssValue;
 
@@ -41,6 +47,8 @@ public enum WideKeyword : byte { Initial, Inherit, Unset }
 public enum ListSeparator : byte { Space, Comma, Slash }
 
 public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q }
+
+public enum AngleUnit : byte { Deg, Rad, Grad, Turn }
 
 /// <summary>Every keyword used by the supported properties (names as in CSS, hyphens removed).</summary>
 public enum Keyword : ushort

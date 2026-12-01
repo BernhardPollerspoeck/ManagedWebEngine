@@ -17,7 +17,8 @@ public interface ILayoutEngine
     /// <summary>
     /// The node under <paramref name="pointCssPx"/> (document coordinates in CSS px): the node of the topmost, deepest
     /// fragment that contains the point, or of its nearest ancestor fragment with a node. Null outside every fragment.
-    /// Content clipped away by an overflow-clipping box is not hit.
+    /// Content clipped away by an overflow-clipping box is not hit. A transformed box is hit where it is painted: the point is
+    /// mapped through the inverse of its transform.
     /// </summary>
     Node? HitTest(FragmentTree fragments, Point pointCssPx);
 }

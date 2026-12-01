@@ -1,4 +1,6 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Layout;
@@ -33,7 +35,7 @@ public sealed class LayoutEngine : ILayoutEngine
         var extent = new Size(viewport.Width, viewport.Height);
         foreach (var child in fragment.Children)
         {
-            extent = Extend(extent, child, 0, 0);
+            extent = Extend(extent, child, 0, 0, Matrix2D.Identity);
         }
 
         return new FragmentTree(fragment, extent);
@@ -45,11 +47,24 @@ public sealed class LayoutEngine : ILayoutEngine
         return Hit(fragments.Root, pointCssPx.X, pointCssPx.Y, 0, 0);
     }
 
-    // Later children paint over earlier ones, so they are tried first; the deepest hit wins.
+    // Later children paint over earlier ones, so they are tried first; the deepest hit wins. A transformed box and its
+    // descendants are tested with the point mapped through the inverse of its transform.
     private static Node? Hit(Fragment fragment, float x, float y, float originX, float originY)
     {
         var left = originX + fragment.Offset.X;
         var top = originY + fragment.Offset.Y;
+        if (fragment is BoxFragment transformed
+            && Transforms.Of(transformed, new Rect(left, top, fragment.Size.Width, fragment.Size.Height)) is { } matrix)
+        {
+            if (!matrix.TryInvert(out var inverse))
+            {
+                return null;
+            }
+
+            var mapped = inverse.Map(new Point(x, y));
+            (x, y) = (mapped.X, mapped.Y);
+        }
+
         var inside = x >= left && y >= top && x < left + fragment.Size.Width && y < top + fragment.Size.Height;
         var children = fragment switch
         {
@@ -69,11 +84,31 @@ public sealed class LayoutEngine : ILayoutEngine
     }
 
     // The scrollable size: the viewport grown to the right and bottom edges of every fragment, not into clipped content.
-    private static Size Extend(Size extent, Fragment fragment, float originX, float originY)
+    // Transformed fragments count with their transformed bounds; toDocument maps untransformed to document coordinates.
+    private static Size Extend(Size extent, Fragment fragment, float originX, float originY, Matrix2D toDocument)
     {
         var x = originX + fragment.Offset.X;
         var y = originY + fragment.Offset.Y;
-        extent = new Size(Math.Max(extent.Width, x + fragment.Size.Width), Math.Max(extent.Height, y + fragment.Size.Height));
+        var borderBox = new Rect(x, y, fragment.Size.Width, fragment.Size.Height);
+        if (fragment is BoxFragment transformed && Transforms.Of(transformed, borderBox) is { } matrix)
+        {
+            toDocument = Matrix2D.Then(matrix, toDocument);
+        }
+
+        if (toDocument.IsIdentity)
+        {
+            extent = new Size(Math.Max(extent.Width, x + fragment.Size.Width), Math.Max(extent.Height, y + fragment.Size.Height));
+        }
+        else
+        {
+            foreach (var corner in (Point[])[new(x, y), new(x + borderBox.Width, y), new(x, y + borderBox.Height),
+                new(x + borderBox.Width, y + borderBox.Height)])
+            {
+                var mapped = toDocument.Map(corner);
+                extent = new Size(Math.Max(extent.Width, mapped.X), Math.Max(extent.Height, mapped.Y));
+            }
+        }
+
         var children = fragment switch
         {
             BoxFragment { ClipsOverflow: false } box => box.Children,
@@ -82,7 +117,7 @@ public sealed class LayoutEngine : ILayoutEngine
         };
         foreach (var child in children)
         {
-            extent = Extend(extent, child, x, y);
+            extent = Extend(extent, child, x, y, toDocument);
         }
 
         return extent;

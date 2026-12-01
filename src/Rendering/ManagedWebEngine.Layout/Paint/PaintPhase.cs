@@ -11,8 +11,8 @@ namespace ManagedWebEngine.Layout.Paint;
 /// <item>the backgrounds and borders of its block-level descendants, in tree order;</item>
 /// <item>its inline content in tree order: inline box backgrounds and borders, text with its decorations, replaced images,
 /// list markers, and atomic inlines (inline-blocks) painted atomically;</item>
-/// <item>descendants that are relatively positioned or have an opacity below 1, in tree order, each painted atomically
-/// (opacity as a group).</item>
+/// <item>descendants that are relatively positioned, have an opacity below 1 or a transform, in tree order, each painted
+/// atomically (opacity as a group, a transform around its transform-origin wrapping the whole box).</item>
 /// </list>
 /// Overflow clipping wraps a box's descendants in a clip of its padding box, also for descendants painted later in step 4.
 /// z-index ordering, floats and absolute positioning are not part of M1.
@@ -44,6 +44,12 @@ public sealed class PaintPhase : IPaintPhase
         /// <summary>Paints a box and its descendants atomically; <paramref name="position"/> is its border box origin in viewport space.</summary>
         public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations)
         {
+            var transform = Transforms.Of(box, new Rect(position.X, position.Y, box.Size.Width, box.Size.Height));
+            if (transform is { } matrix)
+            {
+                Items.Add(new PushTransform(matrix));
+            }
+
             var opacity = Math.Clamp(box.Style.Opacity, 0, 1);
             if (opacity < 1)
             {
@@ -77,6 +83,11 @@ public sealed class PaintPhase : IPaintPhase
             if (opacity < 1)
             {
                 Items.Add(new PopOpacity());
+            }
+
+            if (transform is not null)
+            {
+                Items.Add(new PopTransform());
             }
         }
 
@@ -379,7 +390,8 @@ public sealed class PaintPhase : IPaintPhase
         }
     }
 
-    private static bool IsPaintedAtomically(BoxFragment box) => box.Style.Position == Position.Relative || box.Style.Opacity < 1;
+    private static bool IsPaintedAtomically(BoxFragment box) =>
+        box.Style.Position == Position.Relative || box.Style.Opacity < 1 || (box.Style.HasTransform && box.Box is not InlineBox);
 
     private static Point PositionOf(BoxFragment box, BoxFragment parent, Point parentPosition) =>
         Add(Add(parentPosition, box.Offset), RelativeOffset(box.Style, parent.Size));
