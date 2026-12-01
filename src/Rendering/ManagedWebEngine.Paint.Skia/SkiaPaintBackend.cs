@@ -121,8 +121,12 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
             case DrawImage image:
                 using (var paint = new SKPaint())
                 {
-                    canvas.DrawImage(GetImage(image.Image, resources), ToSk(image.Source), ToSk(image.Destination),
-                        Sampling(image.Sampling), paint);
+                    // An empty Source means the whole image: the paint phase does not know the image's pixel size.
+                    var skImage = GetImage(image.Image, resources);
+                    var source = image.Source.Width > 0 && image.Source.Height > 0
+                        ? ToSk(image.Source)
+                        : SKRect.Create(skImage.Width, skImage.Height);
+                    canvas.DrawImage(skImage, source, ToSk(image.Destination), Sampling(image.Sampling), paint);
                 }
 
                 break;
