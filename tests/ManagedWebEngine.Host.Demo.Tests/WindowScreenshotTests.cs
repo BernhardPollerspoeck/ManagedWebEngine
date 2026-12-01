@@ -7,7 +7,7 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
-/// saved as a screenshot (screenshots/demo/start-page.png).
+/// saved as a screenshot (screenshots/demo/start-page.png), and with all text selected (screenshots/demo/selection.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -55,6 +55,62 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    [Fact]
+    public async Task Ctrl_a_highlights_the_start_page_and_ctrl_c_copies_it_to_the_clipboard()
+    {
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var clipboard = new List<string>();
+            var model = new BrowserViewModel(connection, text =>
+            {
+                clipboard.Add(text);
+                return Task.CompletedTask;
+            });
+            FrameReady? last = null;
+            model.FrameArrived += (frame, _) => last = frame;
+            var window = new MainWindow(model, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            window.Show();
+            RunUntil(() => last is not null && !model.IsLoading && FillsView(window, last));
+            Assert.False(model.IsLoading);
+
+            var before = last!.FrameId;
+            _ = connection.SendAsync(new KeyInput(model.Page, KeyAction.Down, "a", "a", Modifiers.Control, false, 0));
+            RunUntil(() => last.FrameId > before);
+            _ = connection.SendAsync(new KeyInput(model.Page, KeyAction.Down, "c", "c", Modifiers.Control, false, 0));
+            RunUntil(() => clipboard.Count > 0);
+
+            var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var file = Path.Combine(ScreenshotFolder(), "demo", "selection.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            frame.Save(file, new PngBitmapEncoderOptions());
+            window.Close();
+            return (File: file, Connection: connection, Copied: clipboard.FirstOrDefault());
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.False(string.IsNullOrWhiteSpace(result.Copied));
+        Assert.Contains('\n', result.Copied);
+    }
+
+    // Runs the UI thread's jobs and renders until the condition holds, at most 60 s.
+    private static void RunUntil(Func<bool> done)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        while (!done() && DateTime.UtcNow < deadline)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Thread.Sleep(20);
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
     }
 
     private static bool FillsView(MainWindow window, FrameReady frame) =>
