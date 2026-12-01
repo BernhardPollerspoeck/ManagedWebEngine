@@ -582,7 +582,8 @@ Dynamic pseudo-classes (`:hover`, `:active`, `:focus`, `:visited`) parse but nev
 ```csharp
 public interface IStyleEngine
 {
-    // Replaces the style sheets that apply to the document: UA, then user, then author sheets in document order.
+    // Replaces the page's style sheets: user, then author sheets in document order. The engine applies its own
+    // embedded UA sheet first (#1125, section 9.3).
     void SetStyleSheets(Document document, IReadOnlyList<StyleSheet> sheets);
 
     // Recomputes the styles of all elements with style dirty flags (all elements on first call),

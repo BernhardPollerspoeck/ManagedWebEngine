@@ -148,6 +148,39 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Class_change_restyles_following_siblings()
+    {
+        var (document, body) = Page();
+        var first = Add(document, body, "li");
+        var next = Add(document, body, "li");
+        var later = Add(document, body, "li");
+        var engine = Engine(document, ".active + li { color: red } .active ~ li { background-color: blue }");
+        engine.UpdateStyles(document, Environment);
+
+        first.SetAttribute("class", "active");
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), Style(next).Color);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(later).BackgroundColor);
+    }
+
+    [Fact]
+    public void Attribute_change_restyles_descendants()
+    {
+        var (document, body) = Page();
+        var details = Add(document, body, "div");
+        var panel = Add(document, details, "div", ("class", "panel"));
+        var engine = Engine(document, ".panel { display: none } [data-state=open] .panel { display: block }");
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(Display.None, Style(panel).Display);
+
+        details.SetAttribute("data-state", "open");
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(DisplayOutside.Block, Style(panel).Display.Outside);
+    }
+
+    [Fact]
     public void Inserted_element_gets_a_style_on_the_next_update()
     {
         var (document, body) = Page();

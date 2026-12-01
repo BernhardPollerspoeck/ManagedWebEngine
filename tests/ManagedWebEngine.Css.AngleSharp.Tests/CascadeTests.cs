@@ -1,3 +1,4 @@
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Primitives;
 
@@ -65,13 +66,66 @@ public sealed class CascadeTests
     }
 
     [Fact]
-    public void Important_in_the_user_agent_sheet_is_not_beaten_by_normal_author_rules_but_important_author_beats_normal_author()
+    public void Important_author_declaration_beats_a_normal_author_declaration_of_higher_specificity()
     {
         var page = new StyledDocument();
         var p = page.Add("p", ("id", "i"));
         page.Style("p { color: red !important } #i { color: blue }");
 
         Assert.Equal(Red, StyledDocument.Of(p).Color);
+    }
+
+    [Fact]
+    public void Important_user_agent_declaration_beats_important_author_declaration()
+    {
+        var page = new StyledDocument();
+        var p = page.Add("p", ("id", "i"));
+        var parser = new AngleSharpCssParser();
+        var engine = new AngleSharpStyleEngine(parser);
+        engine.SetStyleSheets(page.Document,
+        [
+            parser.ParseStyleSheet("p { color: red !important; background-color: red }", new CssParseOptions(page.Document.Url, CssOrigin.UserAgent)),
+            parser.ParseStyleSheet("#i { color: blue !important; background-color: blue }", new CssParseOptions(page.Document.Url, CssOrigin.Author)),
+        ]);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(Red, StyledDocument.Of(p).Color);
+        Assert.Equal(new Color(0, 0, 255, 255), StyledDocument.Of(p).BackgroundColor);
+    }
+
+    [Fact]
+    public void Background_currentcolor_uses_the_computed_color_whatever_the_declaration_order()
+    {
+        var page = new StyledDocument();
+        var p = page.Add("p", ("class", "x"));
+        var q = page.Add("div", ("class", "x"));
+        page.Style("p { background-color: currentcolor; color: red } .x { color: red } div { background-color: currentcolor }");
+
+        Assert.Equal(Red, StyledDocument.Of(p).BackgroundColor);
+        Assert.Equal(Red, StyledDocument.Of(q).BackgroundColor);
+    }
+
+    [Fact]
+    public void Quirks_mode_matches_ids_and_classes_case_insensitively()
+    {
+        var page = new StyledDocument();
+        page.Document.Mode = DocumentMode.Quirks;
+        var byId = page.Add("p", ("id", "foo"));
+        var byClass = page.Add("p", ("class", "Foo"));
+        page.Style("#Foo { color: red } .foo { background-color: red }");
+
+        Assert.Equal(Red, StyledDocument.Of(byId).Color);
+        Assert.Equal(Red, StyledDocument.Of(byClass).BackgroundColor);
+    }
+
+    [Fact]
+    public void Standards_mode_matches_ids_and_classes_case_sensitively()
+    {
+        var page = new StyledDocument();
+        var byId = page.Add("p", ("id", "foo"));
+        page.Style("#Foo { color: red }");
+
+        Assert.Equal(Black, StyledDocument.Of(byId).Color);
     }
 
     [Fact]

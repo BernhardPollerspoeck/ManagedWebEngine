@@ -50,43 +50,46 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var context = new StyleContext(environment, document.DocumentElement is { } root ? root : null);
         if (full || (document.Flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
         {
-            var forced = full || (document.Flags & NodeFlags.SubtreeStyleDirty) != 0;
-            foreach (var child in document.ChildNodes)
-            {
-                if (child is Element element)
-                {
-                    Update(element, null, forced, state.Rules, context);
-                }
-            }
+            UpdateChildren(document, null, full || (document.Flags & NodeFlags.SubtreeStyleDirty) != 0, state.Rules, context);
         }
 
         document.ClearStyleFlags();
     }
 
+    // The DOM's dirty flags are coarse (design 2.6), so the engine is conservative itself: a dirty element is recomputed
+    // with its whole subtree (attribute selectors with descendant or child combinators), and every following sibling with
+    // its subtree is recomputed too (sibling combinators look at preceding siblings).
+    private void UpdateChildren(Node parentNode, ComputedStyle? parentStyle, bool forced, RuleSet rules, StyleContext context)
+    {
+        var siblingDirty = false;
+        foreach (var child in parentNode.ChildNodes)
+        {
+            if (child is Element element)
+            {
+                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+                Update(element, parentStyle, forced || siblingDirty, rules, context);
+                siblingDirty |= dirty;
+            }
+        }
+    }
+
     private void Update(Element element, ComputedStyle? parent, bool forced, RuleSet rules, StyleContext context)
     {
         var flags = element.Flags;
-        var subtree = forced || (flags & NodeFlags.SubtreeStyleDirty) != 0;
+        var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
         var old = ElementStyle.Of(element);
         var changed = false;
-        if (subtree || old is null || (flags & NodeFlags.StyleDirty) != 0)
+        if (subtree || old is null)
         {
             var style = Compute(element, parent, rules, context);
             changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After);
             element.StyleData = changed ? style : old;
         }
 
-        var current = ElementStyle.Of(element)!.Style;
         if (subtree || changed || (flags & NodeFlags.ChildStyleDirty) != 0)
         {
-            foreach (var child in element.ChildNodes)
-            {
-                if (child is Element childElement)
-                {
-                    // A changed parent style can change inherited values and em-based lengths of every child.
-                    Update(childElement, current, subtree || changed, rules, context);
-                }
-            }
+            // A changed parent style can change inherited values and em-based lengths of every child.
+            UpdateChildren(element, ElementStyle.Of(element)!.Style, subtree || changed, rules, context);
         }
 
         element.ClearStyleFlags();

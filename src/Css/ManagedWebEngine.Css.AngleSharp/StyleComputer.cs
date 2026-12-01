@@ -36,6 +36,7 @@ internal static class StyleComputer
         float[] borderWidths = [MediumBorder, MediumBorder, MediumBorder, MediumBorder];
         bool[] borderCurrentColor = [true, true, true, true];
         var decorationCurrentColor = true;
+        var backgroundCurrentColor = false;
 
         foreach (var (property, value) in values)
         {
@@ -61,6 +62,10 @@ internal static class StyleComputer
                 else if (property == PropertyId.TextDecorationColor)
                 {
                     decorationCurrentColor = !fromParent;
+                }
+                else if (property == PropertyId.BackgroundColor)
+                {
+                    backgroundCurrentColor = false;
                 }
 
                 continue;
@@ -94,6 +99,13 @@ internal static class StyleComputer
                     }
 
                     break;
+                case PropertyId.BackgroundColor when value is CssKeyword { Value: Keyword.CurrentColor }:
+                    backgroundCurrentColor = true;
+                    break;
+                case PropertyId.BackgroundColor:
+                    backgroundCurrentColor = false;
+                    style = Apply(style, property, value, parentStyle, lengths, isPseudo);
+                    break;
                 case PropertyId.TextDecorationColor:
                     if (value is CssKeyword { Value: Keyword.CurrentColor })
                     {
@@ -123,6 +135,7 @@ internal static class StyleComputer
             BorderBottomColor = borderCurrentColor[2] ? style.Color : style.BorderBottomColor,
             BorderLeftColor = borderCurrentColor[3] ? style.Color : style.BorderLeftColor,
             TextDecorationColor = decorationCurrentColor ? style.Color : style.TextDecorationColor,
+            BackgroundColor = backgroundCurrentColor ? style.Color : style.BackgroundColor,
         };
 
         if (!isPseudo && element.IsHtml && element.LocalName is "td" or "th")
@@ -312,7 +325,6 @@ internal static class StyleComputer
                 return value switch
                 {
                     CssColorValue color => s with { BackgroundColor = color.Value },
-                    CssKeyword { Value: Keyword.CurrentColor } => s with { BackgroundColor = s.Color },
                     _ => s,
                 };
             case PropertyId.BackgroundImage:

@@ -12,7 +12,6 @@ internal sealed class RuleSet
     private readonly Dictionary<string, List<MatchedRule>> _byClass = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<MatchedRule>> _byTag = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<MatchedRule> _universal = [];
-    private bool _caseInsensitiveKeys;
 
     public RuleSet(IReadOnlyList<StyleSheet> sheets, StyleEnvironment environment)
     {
@@ -45,9 +44,10 @@ internal sealed class RuleSet
         return result.Count < 2 ? result : result.Distinct().ToList();
     }
 
-    private List<MatchedRule>? Lookup(Dictionary<string, List<MatchedRule>> map, string key, bool quirks)
+    // Quirks mode matches ids and classes case-insensitively (Selectors 4, 6.6 and 6.7), so the lookup must too.
+    private static List<MatchedRule>? Lookup(Dictionary<string, List<MatchedRule>> map, string key, bool quirks)
     {
-        if (!quirks || !_caseInsensitiveKeys)
+        if (!quirks)
         {
             return map.GetValueOrDefault(key);
         }
@@ -108,7 +108,6 @@ internal sealed class RuleSet
         {
             if (simple is ClassSelector @class)
             {
-                _caseInsensitiveKeys |= @class.ClassName.Any(char.IsUpper);
                 Bucket(_byClass, @class.ClassName).Add(rule);
                 return;
             }
