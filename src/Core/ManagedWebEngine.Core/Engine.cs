@@ -85,6 +85,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.Pointer(pointer);
                 break;
 
+            case SerializeDocument serialize when _pages.TryGetValue(serialize.Page, out var page):
+                _connection.Publish(new DocumentSerialized(serialize.Page, serialize.RequestId, page.SerializeDocument()));
+                break;
+
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):
                 page.Acknowledge(ack.FrameId);
                 break;

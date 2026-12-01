@@ -55,6 +55,9 @@ public sealed record ScrollTo(PageId Page, float X, float Y) : HostMessage(Page)
 /// <summary>The host is done with the frame's buffer; the engine may reuse it and may send the next frame.</summary>
 public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
 
+/// <summary>Asks for the current document as HTML; the engine answers with <see cref="DocumentSerialized"/> and the same id.</summary>
+public sealed record SerializeDocument(PageId Page, long RequestId) : HostMessage(Page);
+
 // Engine to host
 
 /// <summary>The page exists and accepts messages.</summary>
@@ -95,6 +98,12 @@ public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessa
 /// the host decides (its history and address bar) and sends Navigate.
 /// </summary>
 public sealed record LinkClicked(PageId Page, string Url) : EngineMessage(Page);
+
+/// <summary>
+/// The answer to <see cref="SerializeDocument"/>: the doctype and the root element of the shown document as HTML (the error
+/// page if the engine shows one), empty if the page has no document yet.
+/// </summary>
+public sealed record DocumentSerialized(PageId Page, long RequestId, string Html) : EngineMessage(Page);
 
 /// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
