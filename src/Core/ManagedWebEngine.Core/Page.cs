@@ -51,10 +51,13 @@ internal sealed class Page : IDisposable
     private Point _publishedScroll;
     private CursorKind _cursor;
     private string? _pressedLink;
+    private ProxyRoute? _proxy;
 
-    public Page(PageId id, int width, int height, float deviceScale, EngineServices services, InProcessConnection connection)
+    public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
+        InProcessConnection connection)
     {
         _id = id;
+        _proxy = ToProxyRoute(proxy);
         _services = services;
         _connection = connection;
         Width = width;
@@ -202,9 +205,30 @@ internal sealed class Page : IDisposable
         return ResolveLink(_pipeline.HitTest(fragments, point), baseUrl);
     }
 
+    /// <summary>The proxy of the page's next navigation; the running navigation keeps its proxy.</summary>
+    public void SetProxy(ProxySettings? proxy) => _proxy = ToProxyRoute(proxy);
+
+    /// <summary>The host's proxy settings as the request's proxy; the bypass list is split at commas and semicolons.</summary>
+    internal static ProxyRoute? ToProxyRoute(ProxySettings? proxy) => proxy is not { } settings
+        ? null
+        : new ProxyRoute(settings.Scheme switch
+        {
+            ProxyScheme.Https => ProxyProtocol.Https,
+            ProxyScheme.Socks5 => ProxyProtocol.Socks5,
+            _ => ProxyProtocol.Http,
+        }, settings.Host, settings.Port)
+        {
+            User = settings.User,
+            Password = settings.Password,
+            Bypass = (settings.Bypass ?? string.Empty).Split([',', ';'],
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        };
+
     public void Navigate(NavigationId navigation, string url)
     {
         Stop();
+        // Every request of this navigation (document, style sheets, images) goes through the page's proxy of now.
+        _loader.Proxy = _proxy;
         var loading = new CancellationTokenSource();
         _loading = loading;
         _navigation = navigation;

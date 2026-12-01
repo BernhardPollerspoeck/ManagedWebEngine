@@ -16,8 +16,12 @@ public abstract record EngineMessage(PageId Page);
 
 // Host to engine
 
-/// <summary>New page with a viewport in device pixels.</summary>
-public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale) : HostMessage(Page);
+/// <summary>New page with a viewport in device pixels; every request of the page goes through Proxy, or directly when null.</summary>
+public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale, ProxySettings? Proxy = null)
+    : HostMessage(Page);
+
+/// <summary>The page's proxy from its next navigation (or reload) on; null connects directly. A running navigation keeps its proxy.</summary>
+public sealed record SetProxy(PageId Page, ProxySettings? Proxy) : HostMessage(Page);
 
 /// <summary>Releases the page and its frame buffers.</summary>
 public sealed record ClosePage(PageId Page) : HostMessage(Page);
@@ -98,6 +102,17 @@ public sealed record LinkClicked(PageId Page, string Url) : EngineMessage(Page);
 
 /// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
+
+/// <summary>
+/// A proxy for the requests of a page. User and Password (both or neither) authenticate at the proxy. Bypass lists the hosts
+/// that connect directly, separated by commas or semicolons: "example.com" matches the host and its subdomains, "*" is a
+/// wildcard ("*.internal", "10.*"). Loopback hosts (localhost, 127.0.0.0/8, ::1) always connect directly.
+/// </summary>
+public readonly record struct ProxySettings(ProxyScheme Scheme, string Host, int Port, string? User = null, string? Password = null,
+    string? Bypass = null);
+
+/// <summary>Http and Https: an HTTP proxy reached over plain TCP or over TLS; Socks5: a SOCKS5 proxy.</summary>
+public enum ProxyScheme : byte { Http, Https, Socks5 }
 
 public enum PointerAction : byte { Move, Down, Up, Leave }
 

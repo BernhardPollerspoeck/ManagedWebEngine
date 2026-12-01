@@ -58,8 +58,10 @@ public sealed class MessageSerializabilityTests
 
     private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
 
-    // int, long, float, bool, string, enums of Host.Abstractions, byte[], and other plain records of Host.Abstractions.
+    // int, long, float, bool, string, enums of Host.Abstractions, byte[], and other plain records of Host.Abstractions,
+    // also as optional (nullable) values.
     private static bool IsAllowed(Type type) =>
+        Nullable.GetUnderlyingType(type) is { } underlying ? IsAllowed(underlying) :
         type == typeof(int) || type == typeof(long) || type == typeof(float) || type == typeof(bool) || type == typeof(string)
         || type == typeof(byte[])
         || (type.IsEnum && type.Assembly == HostAssembly)

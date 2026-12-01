@@ -18,9 +18,29 @@ public sealed record HttpRequest(Url Url, string Method, HeaderList Headers)
 
     /// <summary>Document, style, image, font (for Accept defaults, priorities later).</summary>
     public RequestDestination Destination { get; init; }
+
+    /// <summary>The proxy the request goes through; null connects directly.</summary>
+    public ProxyRoute? Proxy { get; init; }
 }
 
 public enum RequestDestination : byte { Document, Style, Image, Font, Other }
+
+/// <summary>
+/// A proxy for requests. User and Password (both or neither) authenticate at the proxy. Bypass holds host patterns that
+/// connect directly: "example.com" matches the host and its subdomains, "*" is a wildcard ("*.internal", "10.*").
+/// Loopback hosts (localhost, 127.0.0.0/8, ::1) always connect directly.
+/// </summary>
+public sealed record ProxyRoute(ProxyProtocol Scheme, string Host, int Port)
+{
+    public string? User { get; init; }
+
+    public string? Password { get; init; }
+
+    public IReadOnlyList<string> Bypass { get; init; } = [];
+}
+
+/// <summary>Http and Https: an HTTP proxy reached over plain TCP or over TLS; Socks5: a SOCKS5 proxy.</summary>
+public enum ProxyProtocol : byte { Http, Https, Socks5 }
 
 public sealed class HttpResponse : IAsyncDisposable
 {

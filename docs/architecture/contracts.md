@@ -383,9 +383,19 @@ public sealed record HttpRequest(Url Url, string Method, HeaderList Headers)
     public ReadOnlyMemory<byte> Body { get; init; }          // empty for GET
     public TimeSpan? Timeout { get; init; }
     public RequestDestination Destination { get; init; }     // document, style, image, font (for Accept defaults, priorities later)
+    public ProxyRoute? Proxy { get; init; }                  // null connects directly (#1159)
 }
 
 public enum RequestDestination : byte { Document, Style, Image, Font, Other }
+
+public sealed record ProxyRoute(ProxyProtocol Scheme, string Host, int Port)   // #1159
+{
+    public string? User { get; init; }                       // with Password: proxy authentication (HTTP Basic/..., SOCKS5 user/password)
+    public string? Password { get; init; }
+    public IReadOnlyList<string> Bypass { get; init; } = []; // host patterns that connect directly; loopback always does
+}
+
+public enum ProxyProtocol : byte { Http, Https, Socks5 }
 
 public sealed class HttpResponse : IAsyncDisposable
 {
@@ -419,7 +429,7 @@ public enum NetErrorKind : byte { NameResolution, ConnectionRefused, ConnectionR
 - **Errors:** any HTTP status is a normal response (404 included). Transport failures throw `NetException`; cancellation throws `OperationCanceledException`.
 - **Redirects are not followed by the transport** (refinement): the Fetch standard handles redirects above the transport (later for CORS, mixed content and the redirect count), so Core's resource loader follows them (section 4.8).
 - **Schemes:** only `http` and `https`. `file:`, `data:` and `about:blank` are handled by Core's loader, not by a transport.
-- **Proxy:** the plan wants a route per tab or per request. M1 needs none; a `ProxyRoute? Proxy` property on `HttpRequest` comes with the proxy ticket (additive).
+- **Proxy:** a route per request (#1159): `HttpRequest.Proxy`, set by Core from the page's proxy. Bypass patterns: "example.com" matches the host and its subdomains (a leading "." is ignored), a pattern with "*" is a wildcard match of the whole host ("*.internal", "10.*"); loopback hosts (localhost, 127.0.0.0/8, ::1) always connect directly. See section 9.7.
 - **TLS contract:** not created in M1. The plan's second network contract ("secure connection") only matters once the own HTTP stack exists, because HttpClient does not accept an injected TLS implementation (plan, "Networking"). A placeholder interface would have no implementation and no caller, so it is left out until `Net.Native` starts.
 
 **First implementation: `ManagedWebEngine.Net.HttpClient`** (`src/Net`). One `System.Net.Http.HttpClient` over a `SocketsHttpHandler` with `AllowAutoRedirect = false`, `UseCookies = false`, `AutomaticDecompression = DecompressionMethods.All`. `SendAsync` maps `HttpRequest` to an `HttpRequestMessage` (method, URL from `Url.Href`, headers, `ByteArrayContent` for the body), sends with `HttpCompletionOption.ResponseHeadersRead`, maps `HttpResponseMessage.StatusCode`, `ReasonPhrase`, response and content headers and `Version` (1.0/1.1/2.0/3.0) to `HttpResponse`, and passes the content stream through. `HttpRequestException.HttpRequestError` (NameResolutionError, ConnectionError, SecureConnectionError, ...) maps to `NetErrorKind`; a timeout `TaskCanceledException` without a cancelled token maps to `NetErrorKind.Timeout`. No `System.Net.Http` type leaves the project.
@@ -1250,7 +1260,8 @@ public abstract record EngineMessage(PageId Page);
 
 | Message | Fields | Meaning |
 |---|---|---|
-| `CreatePage` | `Page`, `int Width`, `int Height`, `float DeviceScale` | New page with a viewport in device pixels. |
+| `CreatePage` | `Page`, `int Width`, `int Height`, `float DeviceScale`, `ProxySettings? Proxy` (optional, null) | New page with a viewport in device pixels; every request of the page goes through `Proxy`, or directly when null. |
+| `SetProxy` | `Page`, `ProxySettings? Proxy` | The page's proxy from its next navigation (or reload) on; null connects directly. A running navigation keeps its proxy. |
 | `ClosePage` | `Page` | Releases the page and its frame buffers. |
 | `Navigate` | `Page`, `NavigationId Navigation`, `string Url` | Starts a navigation; the host picks the id so it can match replies. |
 | `Reload` | `Page`, `NavigationId Navigation` | Navigates to the current URL again. |
@@ -1602,3 +1613,13 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
 | 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
 | 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |
+
+### 9.7 Changes for the proxy per page (#1159)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 5.1 | `CreatePage(Page, Width, Height, DeviceScale)` | optional last field `ProxySettings? Proxy = null`; new host message `SetProxy(Page, ProxySettings? Proxy)`, applied from the page's next navigation (a running navigation keeps its proxy) | a proxy per page for Vandle's routing per connection; changing a running navigation's proxy is out of scope |
+| 5 | — | new plain record `ProxySettings(ProxyScheme Scheme, string Host, int Port, string? User = null, string? Password = null, string? Bypass = null)` and enum `ProxyScheme { Http, Https, Socks5 }`; `Bypass` is one string, patterns separated by commas or semicolons | messages stay plain values with value equality (an array field would compare by reference); the serializability contract test now allows nullable values of allowed types |
+| 4.1 | `ProxyRoute? Proxy` on `HttpRequest` | `ProxyRoute(ProxyProtocol Scheme, string Host, int Port)` with `User`, `Password`, `Bypass` (list of patterns); Core splits the message's bypass string at commas and semicolons | the contract type of the request |
+| 4.1 | one `HttpClient` over one `SocketsHttpHandler` | plus one pooled client and handler per distinct proxy setting (`IWebProxy` with `NetworkCredential`, bypass by host pattern and loopback); the direct handler uses no system or environment proxy (`UseProxy = false`); `HttpRequestError.ProxyTunnelError` maps to `ConnectionRefused` (so Core reports `ConnectionFailed`) | requests of a page without a proxy connect directly; a failing proxy is a failed connection |
+| 4.8 | — | the page keeps its proxy; the resource loader sends it with every http and https request of the navigation (document, redirects, style sheets, imports, images) | every request of a page, subresources included, goes through its proxy |

@@ -45,7 +45,8 @@ internal sealed class Engine : IAsyncDisposable
         switch (message)
         {
             case CreatePage create:
-                _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, Services, _connection);
+                _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy, Services,
+                    _connection);
                 _connection.Publish(new PageCreated(create.Page));
                 break;
 
@@ -55,6 +56,10 @@ internal sealed class Engine : IAsyncDisposable
 
             case Resize resize when _pages.TryGetValue(resize.Page, out var page):
                 page.Resize(resize.Width, resize.Height, resize.DeviceScale);
+                break;
+
+            case SetProxy proxy when _pages.TryGetValue(proxy.Page, out var page):
+                page.SetProxy(proxy.Proxy);
                 break;
 
             case Navigate navigate when _pages.TryGetValue(navigate.Page, out var page):

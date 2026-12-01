@@ -15,6 +15,9 @@ internal sealed class ResourceLoader(IHttpTransport http)
 {
     private const int MaxRedirects = 20;
 
+    /// <summary>The proxy every http and https request (redirects included) goes through; null connects directly.</summary>
+    public ProxyRoute? Proxy { get; set; }
+
     public async Task<LoadedResource> LoadAsync(Url url, RequestDestination destination, CancellationToken cancellationToken)
     {
         switch (url.Scheme)
@@ -37,7 +40,7 @@ internal sealed class ResourceLoader(IHttpTransport http)
     {
         for (var redirects = 0; ; redirects++)
         {
-            var request = new HttpRequest(url, "GET", new HeaderList()) { Destination = destination };
+            var request = new HttpRequest(url, "GET", new HeaderList()) { Destination = destination, Proxy = Proxy };
             await using var response = await http.SendAsync(request, cancellationToken);
             var location = response.Headers.Get("Location");
             if (response.Status is 301 or 302 or 303 or 307 or 308 && location is not null)
