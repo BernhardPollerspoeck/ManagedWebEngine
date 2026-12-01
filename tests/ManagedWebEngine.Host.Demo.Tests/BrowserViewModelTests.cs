@@ -54,6 +54,16 @@ public sealed class BrowserViewModelTests
     }
 
     [Fact]
+    public async Task A_clicked_link_url_is_sent_as_it_is()
+    {
+        await _model.SetViewportAsync(800, 600, 1, "https://a.test/");
+
+        await _model.HandleAsync(new LinkClicked(_model.Page, "mailto:someone@a.test"));
+
+        Assert.Equal("mailto:someone@a.test", LastNavigate().Url);
+    }
+
+    [Fact]
     public async Task Committed_url_title_and_load_state_reach_the_window()
     {
         await _model.SetViewportAsync(800, 600, 1, "http://a.test/");

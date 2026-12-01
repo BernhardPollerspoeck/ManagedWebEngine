@@ -225,7 +225,10 @@ internal sealed class BrowserViewModel(IEngineConnection connection) : INotifyPr
                 break;
 
             case LinkClicked link:
-                await NavigateAsync(link.Url);
+                // Already an absolute URL (resolved by the engine): no address-bar normalisation.
+                _history.Push(link.Url);
+                OnHistoryChanged();
+                await SendNavigateAsync(link.Url);
                 break;
 
             case EngineFault fault:
