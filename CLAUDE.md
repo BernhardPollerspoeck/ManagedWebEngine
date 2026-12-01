@@ -26,6 +26,7 @@ src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementati
 src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
 src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL)
 src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
+src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console command "render"; HeadlessEngine.cs is its composition root, the only place that names implementations
 src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/ and Inline/ formatting contexts; its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
@@ -33,8 +34,9 @@ tests/ManagedWebEngine.Net.HttpClient.Tests   unit tests of the HttpClient trans
 tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
 tests/ManagedWebEngine.<Module>.<Implementation>.Tests   unit tests of an implementation (Text.HarfBuzz, Text.Unicode)
 tests/ManagedWebEngine.Paint.Skia.Tests  unit tests of the Skia paint backend: display lists rendered to PNG, pixels compared
+tests/ManagedWebEngine.Host.Headless.Tests   PNG encoder tests and the end-to-end tests (local HTTP server and files rendered to PNG, pixels checked)
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
-tests/reference-pages/<feature>/     self-written HTML reference pages with their own images, rendered by the headless ticket
+tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
 tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML parser (encoding sniffing, conversion)
 tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt
@@ -60,7 +62,24 @@ dotnet pack -c Release -o artifacts/packages
 
 - Build output: libraries under each project's `bin/`, NuGet packages under `artifacts/packages/`.
 - `dotnet test` runs on Microsoft.Testing.Platform (set in `global.json`). One project: `dotnet test --project tests/ManagedWebEngine.Dom.Tests -c Release`. A filter: add `--filter-method "*Attribute*"`.
-- No program starts yet. The hosts (Headless, Demo runtime, Avalonia control) come later. Whoever adds a host adds to this file how it builds and which program starts (and, for a desktop app, its short name of lower-case letters, digits and hyphens).
+- Whoever adds a host adds to this file how it builds and which program starts (and, for a desktop app, its short name of lower-case letters, digits and hyphens). The Demo window and the Avalonia control come later.
+
+### Render a page with the headless host
+
+The headless host is a one-off console command (no server, no window). It builds with the solution or on its own:
+
+```
+dotnet build src/Hosts/ManagedWebEngine.Host.Headless -c Release
+dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll \
+  render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]
+# or: dotnet run --project src/Hosts/ManagedWebEngine.Host.Headless -c Release -- render tests/reference-pages/basics/article.html --out article.png
+```
+
+- `<url-or-file>`: an `http:`, `https:`, `file:`, `data:` or `about:blank` URL, or the path of a local file.
+- `--width`/`--height`: the viewport in CSS px; `--scale`: device pixels per CSS px (the PNG is width × scale by height × scale); `--full-page`: the viewport grows to the document's height (at most 16384 device px) before the PNG is taken.
+- Exit code 0 on success. On failure (network error, unsupported content type, engine fault, no frame within 60 s) it prints the reason and exits with 1; if the document could not be loaded, the PNG holds the engine's error page. Wrong arguments exit with 2.
+- Only the embedded fonts are used (Noto Sans, Noto Sans Mono), so a page renders the same on every machine.
+- Flex and table containers are laid out as block containers until their formatting contexts are merged; then `HeadlessEngine.cs` gets the real ones.
 
 ## Automated test suite
 
@@ -74,13 +93,14 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - Then it runs the html5lib tree-construction suite (`tests/ManagedWebEngine.Conformance.Html5Lib`) against `IHtmlParser`: per-test results in `artifacts/autotest/html5lib/` (`results.tsv`, `failures.txt`, `per-file.md`) and in `report.md` the line "html5lib tree-construction: N of M passed (x %)" with the change against `tests/ManagedWebEngine.Conformance.Html5Lib/baseline.txt`. Tests marked `#script-on` count as skipped. When a change moves the pass count, update `baseline.txt` to the new count in the same ticket.
 - Exit code 0 means every test passed. A failing test or a failed build makes it non-zero. Failing html5lib conformance tests do not change the exit code.
 - Every test runs in the agent container (no Docker, no services, no secrets). A test that cannot must be left out by name in the script, and `report.md` must say which one and why.
-- Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. The script passes the folder to the tests in the environment variable `MANAGEDWEBENGINE_SCREENSHOTS` (without it, tests write below their output folder), and `report.md` lists the screenshots written. Until the milestone integration, only `tests/ManagedWebEngine.Paint.Skia.Tests` writes some (hand-built display lists, `screenshots/paint/`).
+- Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. The script passes the folder to the tests in the environment variable `MANAGEDWEBENGINE_SCREENSHOTS` (without it, tests write below their output folder), and `report.md` lists the screenshots written. `tests/ManagedWebEngine.Paint.Skia.Tests` writes hand-built display lists (`screenshots/paint/`).
+- Render step: after the tests, the script renders every `tests/reference-pages/<feature>/<page>.html` with the headless host to `artifacts/autotest/screenshots/<feature>/<page>.png` (1024×768, full page; output in `render.log`). `report.md` lists the rendered pages and the pages that failed to render. A page that fails to render does not change the exit code. A new feature folder with HTML pages is picked up without changing the script.
 
 ## Test rules
 
 - Every ticket that changes behaviour adds or updates unit tests (xUnit v3).
 - Every ticket that adds or changes a contract (a `*.Abstractions` project) adds contract tests in `tests/ManagedWebEngine.Contracts.Tests`. They run against every implementation of that contract: one abstract test class per contract, one small derived class per implementation (see `Text/LineBreakerContract.cs`).
-- Every ticket that changes what a person sees (rendering, layout, paint, a host's window) adds or updates automated tests with screenshots: rendered PNGs of reference pages, written to `<results>/screenshots/<feature>/`. The HTML test pages live as fixtures next to the tests. Until the milestone integration (WP 17), the layout work packages and Core test values only (`docs/architecture/contracts.md`, section 8.3 and Q18).
+- Every ticket that changes what a person sees (rendering, layout, paint, a host's window) adds or updates automated tests with screenshots: rendered PNGs of reference pages, written to `<results>/screenshots/<feature>/`. The HTML test pages live as fixtures next to the tests. A reference page under `tests/reference-pages/<feature>/` is enough: the autotest render step renders it.
 - The conformance suites (WPT, test262, Acid) do not belong in every ticket. They come in their own tickets and are not part of every test run. Exception (#1124): html5lib tree-construction runs in every autotest run, as a percentage that never fails the run.
 - Every ticket that changes behaviour runs the automated test suite (above) before it is done.
 - Never delete, skip or weaken a test to make a build pass.
