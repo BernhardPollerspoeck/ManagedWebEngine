@@ -391,6 +391,84 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Media_range_syntax_becomes_comparisons()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "@media (400px <= width < 800px) and (aspect-ratio > 16/9) and (resolution >= 2x) and (hover: hover) { p { color: red } }", Author());
+
+        var query = Assert.Single(Assert.IsType<MediaRule>(Assert.Single(sheet.Rules)).Media.Queries);
+        Assert.Equal(
+        [
+            new MediaFeature("width", MediaComparison.GreaterThanOrEqual, new CssLength(400, LengthUnit.Px)),
+            new MediaFeature("width", MediaComparison.LessThan, new CssLength(800, LengthUnit.Px)),
+            new MediaFeature("aspect-ratio", MediaComparison.GreaterThan, new CssRatio(16, 9)),
+            new MediaFeature("resolution", MediaComparison.GreaterThanOrEqual, new CssResolution(2)),
+            new MediaFeature("hover", MediaComparison.Equal, new CssCustomIdent("hover")),
+        ], query.Features);
+    }
+
+    [Fact]
+    public void Media_comma_list_and_not()
+    {
+        var sheet = CreateParser().ParseStyleSheet("@media not print, (pointer) { p { color: red } }", Author());
+
+        var queries = Assert.IsType<MediaRule>(Assert.Single(sheet.Rules)).Media.Queries;
+        Assert.Equal(2, queries.Count);
+        Assert.True(queries[0].Not);
+        Assert.Equal("print", queries[0].MediaType);
+        Assert.Equal(new MediaFeature("pointer", MediaComparison.Boolean, null), Assert.Single(queries[1].Features));
+    }
+
+    [Theory]
+    [InlineData("(display: flex)", true)]
+    [InlineData("(display: frob)", false)]
+    [InlineData("not (display: frob)", true)]
+    [InlineData("(display: flex) and (color: red)", true)]
+    [InlineData("(display: frob) or (color: red)", true)]
+    [InlineData("selector(a > b)", true)]
+    public void Supports_rule_keeps_its_rules_and_whether_it_applies(string condition, bool supported)
+    {
+        var sheet = CreateParser().ParseStyleSheet("@supports " + condition + " { p { color: red } }", Author());
+
+        var supports = Assert.IsType<SupportsRule>(Assert.Single(sheet.Rules));
+        Assert.Equal(supported, supports.Supported);
+        Assert.IsType<StyleRule>(Assert.Single(supports.Rules));
+    }
+
+    [Fact]
+    public void Layer_statements_and_blocks()
+    {
+        var sheet = CreateParser().ParseStyleSheet("@layer a, b.c; @layer b { @layer c { p { color: red } } } @layer { q { color: blue } }", Author());
+
+        Assert.Equal(["a", "b.c"], Assert.IsType<LayerStatementRule>(sheet.Rules[0]).Names);
+        var named = Assert.IsType<LayerBlockRule>(sheet.Rules[1]);
+        Assert.Equal("b", named.Name);
+        Assert.Equal("c", Assert.IsType<LayerBlockRule>(Assert.Single(named.Rules)).Name);
+        var anonymous = Assert.IsType<LayerBlockRule>(sheet.Rules[2]);
+        Assert.Null(anonymous.Name);
+        Assert.IsType<StyleRule>(Assert.Single(anonymous.Rules));
+    }
+
+    [Fact]
+    public void Import_rule_keeps_its_layer()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "@charset \"utf-8\"; @layer x; @import url(a.css) layer(base.reset) screen; @import \"b.css\" layer; @import 'c.css'; p { color: red }", Author());
+
+        var imports = sheet.Rules.OfType<ImportRule>().ToList();
+        Assert.Equal(3, imports.Count);
+        Assert.True(imports[0].Layered);
+        Assert.Equal("base.reset", imports[0].LayerName);
+        Assert.Equal("screen", Assert.Single(imports[0].Media.Queries).MediaType);
+        Assert.True(imports[1].Layered);
+        Assert.Null(imports[1].LayerName);
+        Assert.Empty(imports[1].Media.Queries);
+        Assert.False(imports[2].Layered);
+        Assert.Equal(Parse("https://example.test/css/c.css"), imports[2].Url);
+        Assert.IsType<StyleRule>(sheet.Rules[^1]);
+    }
+
+    [Fact]
     public void Unsupported_at_rules_are_dropped()
     {
         var sheet = CreateParser().ParseStyleSheet(

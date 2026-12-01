@@ -74,6 +74,30 @@ public sealed class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task Layered_import_ranks_below_the_unlayered_rules_of_the_importing_sheet()
+    {
+        // The imported #box rule has the higher specificity but sits in a layer, so the unlayered .box rule wins.
+        var files = new Dictionary<string, string>
+        {
+            ["layers.html"] = "<html><head><link rel=\"stylesheet\" href=\"main.css\"></head><body><div id=\"box\" class=\"box\"></div></body></html>",
+            ["main.css"] = "@import url(base.css) layer(base); body { margin: 0 } .box { width: 100px; height: 50px; background-color: rgb(0, 128, 255) }",
+            ["base.css"] = "#box { background-color: rgb(255, 0, 0) }",
+        };
+        foreach (var (name, text) in files)
+        {
+            await File.WriteAllTextAsync(Path.Combine(_folder, name), text, TestContext.Current.CancellationToken);
+        }
+
+        var output = Path.Combine(_folder, "layers.png");
+        var url = new Uri(Path.Combine(_folder, "layers.html")).AbsoluteUri;
+
+        var result = await HeadlessRenderer.RenderToPngAsync(url, 320, 240, 1, fullPage: false, output, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)).AssertColor(50, 25, 0, 128, 255);
+    }
+
+    [Fact]
     public async Task Scale_multiplies_the_image_size_and_full_page_grows_to_the_document()
     {
         await using var server = LocalServer.Start(Files());

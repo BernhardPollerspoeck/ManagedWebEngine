@@ -504,8 +504,12 @@ public sealed record StyleSheet(IReadOnlyList<CssRule> Rules, Url BaseUrl, CssOr
 public abstract record CssRule;
 public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule;
 public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rules) : CssRule;
-public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule;       // Core fetches and parses the target
-// @font-face, @keyframes, @supports, @layer: not in M1 (see Q7); the parser drops them.
+public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule       // Core fetches and parses the target
+{ bool Layered; string? LayerName; }                                              // @import ... layer / layer(name) (#1146); Core wraps the target's rules in a LayerBlockRule
+public sealed record SupportsRule(string ConditionText, bool Supported, IReadOnlyList<CssRule> Rules) : CssRule;   // evaluated by the parser: supported = it maps the declaration (#1146)
+public sealed record LayerBlockRule(string? Name, IReadOnlyList<CssRule> Rules) : CssRule;  // null = anonymous; dotted = nested (#1146)
+public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;              // @layer a, b; (#1146)
+// @font-face, @keyframes: not in M1 (see Q7); the parser drops them.
 
 public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations);
 public readonly record struct Declaration(PropertyId Property, CssValue Value, bool Important);
@@ -563,7 +567,9 @@ public enum PseudoElement : byte { None, Before, After, Unknown }
 
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);       // empty = all
 public sealed record MediaQuery(bool Not, string MediaType, IReadOnlyList<MediaFeature> Features);
-public sealed record MediaFeature(string Name, MediaComparison Comparison, CssValue? Value);   // width, min-width, max-width, height, orientation, prefers-color-scheme
+public sealed record MediaFeature(string Name, MediaComparison Comparison, CssValue? Value);   // width, height, aspect-ratio, resolution (also min-/max-), orientation, prefers-color-scheme, prefers-reduced-motion, hover, pointer, any-hover, any-pointer (#1146)
+public sealed record CssRatio(float Numerator, float Denominator) : CssValue;  // media query ratio 16/9
+public sealed record CssResolution(float Dppx) : CssValue;                      // media query resolution in dppx
 ```
 
 Dynamic pseudo-classes (`:hover`, `:active`, `:focus`, `:visited`) parse but never match in M1 (no interaction state); `:link` and `:any-link` match `<a href>`. A rule with an `Unknown` pseudo-class or pseudo-element is dropped, as the selector grammar says.
@@ -1569,6 +1575,7 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 4.3, 6, 7 | `IStyleEngine` in its own project `Css.Cascade` (Q4 a), WP 3 and WP 4 separate | the style engine `AngleSharpStyleEngine` lives in `Css.AngleSharp` next to the parser; it uses the parser only through `ICssParser` | the person decided on #1125: "do as the ticket says" |
 | 4.3.2, 4.8 | UA style sheet owned by Core and passed in as the first sheet | embedded in `Css.AngleSharp`; the style engine always applies it first, `SetStyleSheets` takes the page's sheets (sheets with origin `UserAgent` from callers still cascade as UA) | #1125, as the ticket says; Core (WP 14) passes no UA sheet |
 | 4.3.1, Q7 | `calc()` not in M1 | `CssCalc(Terms)` for `calc()` on lengths (sums, products and quotients with numbers); with percentages it is still dropped, the computed style has no type for "percentage plus length" | #1125 lists calc() on lengths; the person decided "do as the ticket says" |
+| 4.3.1, 4.3.2, Q7 | `@supports` and `@layer` dropped | `SupportsRule` (condition evaluated by the parser), `LayerBlockRule`, `LayerStatementRule`, `ImportRule.Layered`/`LayerName`; the cascade orders layers between the style attribute and specificity (Cascade 5), reversed for `!important`; Media Queries 4 ranges and features with fixed values: light, no-preference, hover, fine | #1146 |
 | 4.3.2 | presentational hints (`bgcolor`, `align`, table `border`/`cellpadding`/`cellspacing`, `<font>`, `width`/`height` attributes) | only `hidden` (through the UA sheet) and `colspan`/`rowspan` (into `ColumnSpan`/`RowSpan`) | #1125 does not list the hints; they come with their own ticket |
 | 4.5.4, 4.6.1 | `DrawImage.Source` in image pixels | for a replaced image the paint phase leaves `Source` empty, and `Paint.Skia` reads an empty `Source` as the whole image (#1127) | `ImageFragment` does not carry the image's natural size |
 | 4.5.4 | text decorations from font metrics | the paint phase places underline (0.1 em below the baseline), line-through (0.3 em above) and thickness (1/16 em, at least 1 px) from the font size (#1127) | the paint phase gets nothing but the fragments, so no `FontMetrics` |
