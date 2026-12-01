@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Block and inline: margin collapsing</title>
+<style>
+  body { margin: 0; padding: 10px; background: #fff; }
+  .box { height: 30px; background: #69c; }
+  .a { margin-bottom: 20px; } .b { margin-top: 30px; }
+  .parent { margin-top: 10px; background: #fc9; }
+  .parent .box { margin-top: 25px; }
+  .bordered { border-top: 1px solid #000; }
+  .empty { margin: 15px 0 40px; }
+  .negative { margin-top: -10px; background: #c69; }
+</style>
+</head>
+<body>
+<div class="box a">sibling: margin-bottom 20px</div>
+<div class="box b">sibling: margin-top 30px, gap is 30px</div>
+<div class="parent"><div class="box">first child margin collapses with the parent</div></div>
+<div class="parent bordered"><div class="box">a border keeps the child margin inside</div></div>
+<div class="empty"></div>
+<div class="box">after an empty block: its margins collapse to 40px</div>
+<div class="box negative">negative margin-top pulls this box up</div>
+</body>
+</html>

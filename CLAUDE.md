@@ -26,13 +26,15 @@ src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementati
 src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
 src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL)
 src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
-src/Rendering/ManagedWebEngine.Layout  own layout; its Paint folder holds the paint phase (fragments to display list)
+src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/ and Inline/ formatting contexts; its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
 tests/ManagedWebEngine.Net.HttpClient.Tests   unit tests of the HttpClient transport (test handler, no network)
 tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
 tests/ManagedWebEngine.<Module>.<Implementation>.Tests   unit tests of an implementation (Text.HarfBuzz, Text.Unicode)
 tests/ManagedWebEngine.Paint.Skia.Tests  unit tests of the Skia paint backend: display lists rendered to PNG, pixels compared
+tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
+tests/reference-pages/<feature>/     self-written HTML reference pages with their own images, rendered by the headless ticket
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
 tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML parser (encoding sniffing, conversion)
 tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt

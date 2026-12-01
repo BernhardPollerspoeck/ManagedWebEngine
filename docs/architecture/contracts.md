@@ -954,8 +954,16 @@ public sealed record LayoutResult(BoxFragment Fragment)
 {
     public float? FirstBaseline { get; init; }       // for inline-block, flex and table baseline alignment
     public float? LastBaseline { get; init; }
-    public float CollapsedMarginBefore { get; init; } // block margin collapsing through the boundary
-    public float CollapsedMarginAfter { get; init; }
+    public CollapsedMargins CollapsedMarginBefore { get; init; } // block margin collapsing through the boundary: the contents'
+    public CollapsedMargins CollapsedMarginAfter { get; init; }  // margins without the box's own (the parent resolves those)
+}
+
+// A set of adjoining margins (CSS 2.2 §8.3.1) as its largest positive and most negative margin; Value = Positive + Negative.
+public readonly record struct CollapsedMargins(float Positive, float Negative)
+{
+    public float Value { get; }
+    public CollapsedMargins With(float margin);
+    public CollapsedMargins With(CollapsedMargins other);
 }
 
 public interface ILayoutContext
@@ -1560,4 +1568,11 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 4.3.2 | presentational hints (`bgcolor`, `align`, table `border`/`cellpadding`/`cellspacing`, `<font>`, `width`/`height` attributes) | only `hidden` (through the UA sheet) and `colspan`/`rowspan` (into `ColumnSpan`/`RowSpan`) | #1125 does not list the hints; they come with their own ticket |
 | 4.5.4, 4.6.1 | `DrawImage.Source` in image pixels | for a replaced image the paint phase leaves `Source` empty, and `Paint.Skia` reads an empty `Source` as the whole image (#1127) | `ImageFragment` does not carry the image's natural size |
 | 4.5.4 | text decorations from font metrics | the paint phase places underline (0.1 em below the baseline), line-through (0.3 em above) and thickness (1/16 em, at least 1 px) from the font size (#1127) | the paint phase gets nothing but the fragments, so no `FontMetrics` |
+
+### 9.4 Changes found while implementing block and inline layout (#1128)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.5.2 | `LayoutResult.CollapsedMarginBefore`/`After` as `float` | `CollapsedMargins(Positive, Negative)` with `Value` and `With(...)`; they hold the contents' margins without the box's own | one number loses the largest positive and the most negative margin when margins of mixed signs collapse through two or more nested boxes (decided by the person in #1128) |
+| 4.5.2 | table fix-up by the box tree builder | built in #1128 as designed: `TableWrapperBox` (captions, then the `TableBox`), anonymous rows and cells, anonymous tables around misparented table parts (inline-level inside an inline box); both the wrapper and the table box carry the table element's style | the table ticket relies on fixed-up box trees (decided by the person in #1128) |
 

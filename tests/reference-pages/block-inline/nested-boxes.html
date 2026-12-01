@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Block and inline: nested boxes</title>
+<style>
+  body { margin: 0; padding: 20px; }
+  div { border: 4px solid #345; padding: 10px; margin-bottom: 10px; }
+  .outer { background: #fdd; }
+  .middle { background: #dfd; width: 60%; }
+  .inner { background: #ddf; width: 200px; margin-left: auto; margin-right: auto; }
+  .border-box { box-sizing: border-box; width: 300px; height: 80px; background: #ffd; }
+  .content-box { width: 300px; height: 80px; background: #dff; }
+  .minmax { min-width: 150px; max-width: 400px; min-height: 40px; background: #fdf; }
+  .relative { position: relative; left: 30px; top: 10px; background: #eee; }
+  .clip { height: 50px; overflow: hidden; background: #ccc; }
+</style>
+</head>
+<body>
+<div class="outer">outer
+  <div class="middle">middle, 60% wide
+    <div class="inner">inner, 200px, centred</div>
+  </div>
+</div>
+<div class="border-box">box-sizing: border-box, 300 by 80</div>
+<div class="content-box">box-sizing: content-box, 300 by 80 plus padding and border</div>
+<div class="minmax">min-width 150px, max-width 400px, min-height 40px</div>
+<div class="relative">position: relative, moved 30px right and 10px down</div>
+<div class="clip">overflow: hidden clips this text at 50px.<br>Second line.<br>Third line.<br>Fourth line is clipped.</div>
+</body>
+</html>

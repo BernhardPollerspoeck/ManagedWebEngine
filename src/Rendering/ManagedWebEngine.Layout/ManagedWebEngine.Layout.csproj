@@ -1,8 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Layout</RootNamespace>
-    <Description>The own layout of ManagedWebEngine; for now the paint phase (fragments to display list).</Description>
+    <Description>The own layout of ManagedWebEngine: box tree, dispatcher, block and inline formatting contexts, and the paint phase (fragments to display list).</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Layout.Tests" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
     <ProjectReference Include="..\..\Css\ManagedWebEngine.Css.Abstractions\ManagedWebEngine.Css.Abstractions.csproj" />

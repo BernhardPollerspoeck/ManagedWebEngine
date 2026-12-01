@@ -1,0 +1,295 @@
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Primitives;
+using static ManagedWebEngine.Layout.Tests.LayoutHarness;
+
+namespace ManagedWebEngine.Layout.Tests;
+
+public sealed class BoxTreeTests
+{
+    [Fact]
+    public void Display_none_makes_no_box_and_contents_keeps_the_children()
+    {
+        var page = new LayoutHarness();
+        page.Add(page.Body, "div", BlockStyle with { Display = Display.None });
+        var contents = page.Add(page.Body, "div", BlockStyle with { Display = Display.Contents });
+        var child = page.Add(contents, "div", BlockStyle);
+
+        var body = page.BuildBoxes().Children[0].Children[0];
+
+        Assert.Equal(child, Assert.Single(body.Children).Node);
+    }
+
+    [Fact]
+    public void Inline_content_next_to_blocks_is_wrapped_in_anonymous_blocks()
+    {
+        var page = new LayoutHarness();
+        page.AddText(page.Body, "text");
+        page.Add(page.Body, "div", BlockStyle);
+        page.AddText(page.Body, "\n  ");
+
+        var body = (BlockContainerBox)page.BuildBoxes().Children[0].Children[0];
+
+        Assert.False(body.ChildrenAreInline);
+        Assert.Equal(2, body.Children.Count);
+        var anonymous = Assert.IsType<BlockContainerBox>(body.Children[0]);
+        Assert.Null(anonymous.Node);
+        Assert.True(anonymous.ChildrenAreInline);
+        Assert.IsType<TextBox>(Assert.Single(anonymous.Children));
+    }
+
+    [Fact]
+    public void A_block_inside_an_inline_splits_the_inline()
+    {
+        var page = new LayoutHarness();
+        var span = page.Add(page.Body, "span", InlineStyle);
+        page.AddText(span, "before");
+        var div = page.Add(span, "div", BlockStyle);
+        page.AddText(span, "after");
+
+        var body = page.BuildBoxes().Children[0].Children[0];
+
+        Assert.Equal(3, body.Children.Count);
+        Assert.Equal(span, Assert.IsType<InlineBox>(Assert.Single(body.Children[0].Children)).Node);
+        Assert.Equal(div, body.Children[1].Node);
+        Assert.Equal(span, Assert.IsType<InlineBox>(Assert.Single(body.Children[2].Children)).Node);
+    }
+
+    [Fact]
+    public void Box_types_follow_the_display_value()
+    {
+        var page = new LayoutHarness();
+        var inlineBlock = page.Add(page.Body, "span", InlineBlockStyle);
+        page.Add(page.Body, "br", InlineStyle);
+        page.Add(page.Body, "img", InlineStyle);
+        page.Add(page.Body, "div", BlockStyle with { Display = new Display(DisplayOutside.Block, DisplayInside.Flex, false) });
+
+        var body = page.BuildBoxes().Children[0].Children[0];
+        var anonymous = body.Children[0];
+
+        Assert.True(Assert.IsType<BlockContainerBox>(anonymous.Children[0]).EstablishesBfc);
+        Assert.Equal(inlineBlock, anonymous.Children[0].Node);
+        Assert.IsType<LineBreakBox>(anonymous.Children[1]);
+        Assert.IsType<ReplacedBox>(anonymous.Children[2]);
+        Assert.IsType<FlexContainerBox>(body.Children[1]);
+    }
+
+    [Fact]
+    public void List_items_get_markers_of_their_type()
+    {
+        var page = new LayoutHarness();
+        var list = page.Add(page.Body, "ol", BlockStyle);
+        list.SetAttribute("start", "4");
+        page.Add(list, "li", ListItemStyle with { ListStyleType = ListStyleType.Decimal });
+        page.Add(list, "li", ListItemStyle with { ListStyleType = ListStyleType.Decimal });
+        page.Add(list, "li", ListItemStyle with { ListStyleType = ListStyleType.Square, ListStylePosition = ListStylePosition.Inside });
+        page.Add(list, "li", ListItemStyle with { ListStyleType = ListStyleType.Circle });
+        page.Add(list, "li", ListItemStyle with { ListStyleType = ListStyleType.None });
+
+        var items = page.BuildBoxes().Children[0].Children[0].Children[0].Children;
+
+        Assert.Equal("4. ", Assert.IsType<ListMarkerBox>(items[0].Children[0]).Text);
+        Assert.Equal("5. ", Assert.IsType<ListMarkerBox>(items[1].Children[0]).Text);
+        Assert.Equal("▪ ", Assert.IsType<TextBox>(items[2].Children[0]).Text);
+        Assert.Equal("◦ ", Assert.IsType<ListMarkerBox>(items[3].Children[0]).Text);
+        Assert.Empty(items[4].Children);
+    }
+
+    [Fact]
+    public void Background_images_are_resolved_through_the_image_lookup()
+    {
+        var page = new LayoutHarness();
+        Url.TryParse("https://example.test/bg.png", null, out var url);
+        var id = page.Images.Add(4, 2, new Color(255, 0, 0, 255));
+        page.Images.MapUrl(url!, id);
+        var div = page.Add(page.Body, "div", BlockStyle with { BackgroundImage = url, Height = Px(10) });
+
+        var fragment = (BoxFragment)page.Layout().BoxOf(div).Fragment;
+
+        Assert.Equal(new BackgroundImage(id, new Size(4, 2)), fragment.Background);
+    }
+
+    [Fact]
+    public void The_empty_part_after_a_block_inside_an_inline_is_kept_for_its_end_edge()
+    {
+        var page = new LayoutHarness();
+        var span = page.Add(page.Body, "span", InlineStyle with { BorderRightWidth = 3 });
+        page.AddText(span, "text");
+        page.Add(span, "div", BlockStyle);
+
+        var tree = page.Layout();
+        var body = page.BuildBoxes().Children[0].Children[0];
+
+        Assert.Equal(3, body.Children.Count);
+        Assert.Equal(span, Assert.IsType<InlineBox>(Assert.Single(body.Children[2].Children)).Node);
+        var parts = tree.BoxesOf(span);
+        Assert.Equal(2, parts.Count);
+        Assert.Equal(3, ((BoxFragment)parts[1].Fragment).Border.Right);
+    }
+
+    [Fact]
+    public void Before_and_after_boxes_hold_their_string_content()
+    {
+        var page = new LayoutHarness();
+        var quote = page.Element("q", InlineStyle);
+        quote.StyleData = new ElementStyle(InlineStyle,
+            before: ComputedStyle.InheritFrom(InlineStyle) with { Content = "<" },
+            after: ComputedStyle.InheritFrom(InlineStyle) with { Content = ">", Display = BlockStyle.Display });
+        page.Body.AppendChild(quote);
+        page.AddText(quote, "q");
+
+        var body = page.BuildBoxes().Children[0].Children[0];
+        var texts = page.Layout().Texts().Select(FragmentQueries.TextOf);
+
+        var before = Assert.IsType<InlineBox>(body.Children[0].Children[0].Children[0]);
+        Assert.Null(before.Node);
+        Assert.Equal("<", Assert.IsType<TextBox>(Assert.Single(before.Children)).Text);
+        Assert.IsType<BlockContainerBox>(body.Children[1]);
+        Assert.Equal(["<", "q", ">"], texts);
+    }
+}
+
+public sealed class ReplacedSizingTests
+{
+    private static (LayoutHarness Page, Dom.Element Img) Image(ComputedStyle style, int naturalWidth = 200, int naturalHeight = 100)
+    {
+        var page = new LayoutHarness();
+        var img = page.Add(page.Body, "img", style);
+        if (naturalWidth > 0)
+        {
+            page.Images.MapElement(img, page.Images.Add(naturalWidth, naturalHeight, new Color(0, 0, 255, 255)));
+        }
+
+        return (page, img);
+    }
+
+    [Fact]
+    public void Natural_size_without_css_sizes()
+    {
+        var (page, img) = Image(BlockStyle);
+
+        var fragment = (BoxFragment)page.Layout().BoxOf(img).Fragment;
+
+        Assert.Equal(new Size(200, 100), fragment.Size);
+        var image = Assert.IsType<ImageFragment>(Assert.Single(fragment.Children));
+        Assert.Equal(new Rect(0, 0, 200, 100), image.ContentRect);
+    }
+
+    [Fact]
+    public void Width_alone_keeps_the_aspect_ratio()
+    {
+        var (page, img) = Image(BlockStyle with { Width = Px(100) });
+
+        Assert.Equal(new Size(100, 50), page.Layout().BoxOf(img).Fragment.Size);
+    }
+
+    [Fact]
+    public void Height_alone_keeps_the_aspect_ratio()
+    {
+        var (page, img) = Image(BlockStyle with { Height = Px(30) });
+
+        Assert.Equal(new Size(60, 30), page.Layout().BoxOf(img).Fragment.Size);
+    }
+
+    [Fact]
+    public void Width_and_height_attributes_size_the_image_when_css_is_auto()
+    {
+        var (page, img) = Image(BlockStyle);
+        img.SetAttribute("width", "50");
+
+        Assert.Equal(new Size(50, 25), page.Layout().BoxOf(img).Fragment.Size);
+    }
+
+    [Fact]
+    public void Css_width_wins_over_the_attribute()
+    {
+        var (page, img) = Image(BlockStyle with { Width = Px(80) });
+        img.SetAttribute("width", "50");
+        img.SetAttribute("height", "10");
+
+        Assert.Equal(new Size(80, 10), page.Layout().BoxOf(img).Fragment.Size);
+    }
+
+    [Fact]
+    public void Max_width_scales_the_image_down_with_its_ratio()
+    {
+        var (page, img) = Image(BlockStyle with { MaxWidth = new MaxSize(50, LengthKind.Percentage) }, 1000, 500);
+
+        Assert.Equal(new Size(400, 200), page.Layout().BoxOf(img).Fragment.Size);
+    }
+
+    [Fact]
+    public void Missing_image_uses_its_attribute_size_or_300_by_150_and_has_no_image_fragment()
+    {
+        var (page, img) = Image(BlockStyle, 0, 0);
+        var sized = page.Add(page.Body, "img", BlockStyle);
+        sized.SetAttribute("width", "40");
+        sized.SetAttribute("height", "30");
+
+        var tree = page.Layout();
+
+        Assert.Equal(new Size(300, 150), tree.BoxOf(img).Fragment.Size);
+        Assert.Empty(((BoxFragment)tree.BoxOf(img).Fragment).Children);
+        Assert.Equal(new Size(40, 30), tree.BoxOf(sized).Fragment.Size);
+    }
+
+    [Fact]
+    public void Padding_and_borders_surround_the_content_box()
+    {
+        var (page, img) = Image(BlockStyle with { Width = Px(100), PaddingLeft = new(10, false), BorderTopWidth = 3 });
+
+        var fragment = (BoxFragment)page.Layout().BoxOf(img).Fragment;
+
+        Assert.Equal(new Size(110, 53), fragment.Size);
+        var image = Assert.IsType<ImageFragment>(Assert.Single(fragment.Children));
+        Assert.Equal(new Point(10, 3), image.Offset);
+        Assert.Equal(new Size(100, 50), image.Size);
+    }
+
+    [Fact]
+    public void Object_fit_contain_centres_the_image_in_the_content_box()
+    {
+        var (page, img) = Image(BlockStyle with { Width = Px(100), Height = Px(100), ObjectFit = ObjectFit.Contain });
+
+        var image = (ImageFragment)((BoxFragment)page.Layout().BoxOf(img).Fragment).Children[0];
+
+        Assert.Equal(new Rect(0, 25, 100, 50), image.ContentRect);
+    }
+
+    [Fact]
+    public void Block_level_image_is_centred_by_auto_margins()
+    {
+        var (page, img) = Image(BlockStyle with { MarginLeft = Auto, MarginRight = Auto });
+
+        Assert.Equal(300, page.Layout().BoxOf(img).X);
+    }
+
+    [Fact]
+    public void Inline_block_shrinks_to_an_image_with_a_percentage_max_width()
+    {
+        var page = new LayoutHarness();
+        var p = page.Add(page.Body, "p", BlockStyle);
+        var block = page.Add(p, "span", InlineBlockStyle);
+        var img = page.Add(block, "img", InlineStyle with { MaxWidth = new MaxSize(100, LengthKind.Percentage) });
+        page.Images.MapElement(img, page.Images.Add(200, 100, new Color(0, 0, 255, 255)));
+
+        var tree = page.Layout();
+
+        Assert.Equal(200, tree.BoxOf(block).Width);
+        Assert.Equal(new Size(200, 100), tree.BoxOf(img).Fragment.Size);
+    }
+
+    [Fact]
+    public void Percentage_width_image_uses_its_natural_width_for_the_max_content_size()
+    {
+        var page = new LayoutHarness();
+        var p = page.Add(page.Body, "p", BlockStyle);
+        var block = page.Add(p, "span", InlineBlockStyle);
+        var img = page.Add(block, "img", InlineStyle with { Width = Percent(50) });
+        page.Images.MapElement(img, page.Images.Add(200, 100, new Color(0, 0, 255, 255)));
+
+        var tree = page.Layout();
+
+        Assert.Equal(200, tree.BoxOf(block).Width);
+        Assert.Equal(new Size(100, 50), tree.BoxOf(img).Fragment.Size);
+    }
+}
