@@ -42,6 +42,9 @@ public sealed record CssGradient(GradientKind Kind, bool Repeating, IReadOnlyLis
 {
     /// <summary>Linear: the direction (0 = to top, clockwise). Conic: the "from" angle.</summary>
     public float Angle { get; init; } = 180;
+
+    /// <summary>Linear "to &lt;corner&gt;"; None uses <see cref="Angle"/>.</summary>
+    public GradientCorner Corner { get; init; }
     public RadialShape Shape { get; init; }
     public RadialExtent Extent { get; init; }
 
@@ -52,7 +55,7 @@ public sealed record CssGradient(GradientKind Kind, bool Repeating, IReadOnlyLis
     public CssValue CenterY { get; init; } = new CssPercentage(50);
 
     public bool Equals(CssGradient? other) =>
-        other is not null && Kind == other.Kind && Repeating == other.Repeating && Angle.Equals(other.Angle) && Shape == other.Shape
+        other is not null && Kind == other.Kind && Repeating == other.Repeating && Angle.Equals(other.Angle) && Corner == other.Corner && Shape == other.Shape
         && Extent == other.Extent && Equals(SizeX, other.SizeX) && Equals(SizeY, other.SizeY) && CenterX == other.CenterX
         && CenterY == other.CenterY && Stops.SequenceEqual(other.Stops);
 

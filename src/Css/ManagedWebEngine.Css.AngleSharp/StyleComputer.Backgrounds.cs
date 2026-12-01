@@ -131,6 +131,7 @@ internal static partial class StyleComputer
         return new Gradient(gradient.Kind, gradient.Repeating, stops)
         {
             Angle = gradient.Angle,
+            Corner = gradient.Corner,
             Shape = gradient.Shape,
             Extent = gradient.Extent,
             SizeX = sizeX.Value,

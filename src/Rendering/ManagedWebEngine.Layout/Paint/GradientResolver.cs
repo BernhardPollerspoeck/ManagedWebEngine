@@ -26,7 +26,17 @@ internal static class GradientResolver
     private static GradientPaint Linear(Gradient gradient, Size box)
     {
         // CSS Images 3, §3.1.1: the gradient line goes through the centre; its length makes the corners reach 0% and 100%.
-        var radians = gradient.Angle * MathF.PI / 180;
+        // "to <corner>": the 50% line runs through the two other corners (the magic corners).
+        var corner = MathF.Atan2(box.Height, box.Width) * 180 / MathF.PI;
+        var degrees = gradient.Corner switch
+        {
+            GradientCorner.TopRight => corner,
+            GradientCorner.BottomRight => 180 - corner,
+            GradientCorner.BottomLeft => 180 + corner,
+            GradientCorner.TopLeft => 360 - corner,
+            _ => gradient.Angle,
+        };
+        var radians = degrees * MathF.PI / 180;
         var direction = new Point(MathF.Sin(radians), -MathF.Cos(radians));
         var length = MathF.Abs(box.Width * direction.X) + MathF.Abs(box.Height * direction.Y);
         var (stops, first, last) = Stops(gradient, length);
@@ -70,12 +80,22 @@ internal static class GradientResolver
     {
         // Positions are percentages of the full turn: the "line" is 360 degrees long.
         var (stops, first, last) = Stops(gradient, 360);
-        return new GradientPaint(GradientPaintKind.Conic, stops, gradient.Repeating)
+        var center = new Point(Resolve(gradient.CenterX, box.Width), Resolve(gradient.CenterY, box.Height));
+        if (gradient.Repeating)
         {
-            Start = new Point(Resolve(gradient.CenterX, box.Width), Resolve(gradient.CenterY, box.Height)),
-            From = gradient.Angle + first,
-            To = gradient.Angle + last,
-        };
+            // The stops repeat with the period between the first and the last stop.
+            return new GradientPaint(GradientPaintKind.Conic, stops, true) { Start = center, From = gradient.Angle + first, To = gradient.Angle + last };
+        }
+
+        // A plain gradient spans the whole turn from its "from" angle, so the part before the first stop gets the first colour.
+        var span = last - first;
+        var turn = new GradientColorStop[stops.Length];
+        for (var i = 0; i < stops.Length; i++)
+        {
+            turn[i] = stops[i] with { Offset = Math.Clamp((first + stops[i].Offset * span) / 360, 0, 1) };
+        }
+
+        return new GradientPaint(GradientPaintKind.Conic, turn, false) { Start = center, From = gradient.Angle, To = gradient.Angle + 360 };
     }
 
     /// <summary>CSS Images 3, §3.2.2: the radii of the ending shape.</summary>

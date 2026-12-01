@@ -1,14 +1,20 @@
 using System.Globalization;
+using AngleSharp.Css.Parser;
 using ManagedWebEngine.Primitives;
+using AsColor = AngleSharp.Css.Values.CssColorValue;
 
 namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
-/// Parses gradient functions from AngleSharp's normalized serialization (colours as rgba(), "to right" as 90deg,
-/// "red 0 10px" split into two stops) into <see cref="CssGradient"/>. Null for anything the own model cannot express.
+/// Parses gradient functions from the specified text (AngleSharp hands background-image and background over unexpanded,
+/// see <see cref="BackgroundDeclarationFactory"/>) into <see cref="CssGradient"/>. Null for anything the own model cannot express.
 /// </summary>
 internal static class GradientParser
 {
+    // A plain AngleSharp parser for colour tokens, guarded by the lock on Colors.
+    private static readonly CssParser ColorParser = new();
+    private static readonly Dictionary<string, CssValue?> Colors = new(StringComparer.OrdinalIgnoreCase);
+
     public static CssGradient? Parse(string text)
     {
         var open = text.IndexOf('(', StringComparison.Ordinal);
@@ -37,7 +43,8 @@ internal static class GradientParser
             return null;
         }
 
-        var gradient = new CssGradient(kind.Value, repeating, []);
+        // Conic gradients start at 12 o'clock unless "from" says otherwise; linear ones default to "to bottom".
+        var gradient = new CssGradient(kind.Value, repeating, []) { Angle = kind == GradientKind.Conic ? 0 : 180 };
         var first = Split(arguments[0], ' ');
         if (ParseColor(first[0]) is null)
         {
@@ -109,8 +116,27 @@ internal static class GradientParser
             return gradient with { Angle = angle };
         }
 
-        if (tokens is ["to", var side])
+        if (tokens.Count == 3 && tokens[0].Equals("to", StringComparison.OrdinalIgnoreCase))
         {
+            // "to <corner>": the angle depends on the box, so it is resolved at paint time (CSS Images 3, §3.1.1).
+            var a = tokens[1].ToLowerInvariant();
+            var b = tokens[2].ToLowerInvariant();
+            var vertical = a is "top" or "bottom" ? a : b;
+            var horizontal = a is "left" or "right" ? a : b;
+            GradientCorner? corner = (vertical, horizontal) switch
+            {
+                ("top", "left") => GradientCorner.TopLeft,
+                ("top", "right") => GradientCorner.TopRight,
+                ("bottom", "right") => GradientCorner.BottomRight,
+                ("bottom", "left") => GradientCorner.BottomLeft,
+                _ => null,
+            };
+            return corner is { } c && a != b ? gradient with { Corner = c } : null;
+        }
+
+        if (tokens.Count == 2 && tokens[0].Equals("to", StringComparison.OrdinalIgnoreCase))
+        {
+            var side = tokens[1];
             float? sideAngle = side.ToLowerInvariant() switch
             {
                 "top" => 0,
@@ -141,6 +167,7 @@ internal static class GradientParser
 
         var sizes = new List<CssValue>();
         var ellipse = false;
+        var extentGiven = false;
         foreach (var token in shapeTokens)
         {
             switch (token.ToLowerInvariant())
@@ -154,15 +181,19 @@ internal static class GradientParser
                     break;
                 case "closest-side":
                     gradient = gradient with { Extent = RadialExtent.ClosestSide };
+                    extentGiven = true;
                     break;
                 case "closest-corner":
                     gradient = gradient with { Extent = RadialExtent.ClosestCorner };
+                    extentGiven = true;
                     break;
                 case "farthest-side":
                     gradient = gradient with { Extent = RadialExtent.FarthestSide };
+                    extentGiven = true;
                     break;
                 case "farthest-corner":
                     gradient = gradient with { Extent = RadialExtent.FarthestCorner };
+                    extentGiven = true;
                     break;
                 default:
                     if (Position(token, GradientKind.Linear) is not { } size)
@@ -179,10 +210,10 @@ internal static class GradientParser
         {
             case 0:
                 return gradient;
-            case 1 when sizes[0] is CssLength && !ellipse:
+            case 1 when sizes[0] is CssLength && !ellipse && !extentGiven:
                 // One length is a circle (CSS Images 3, §3.2.1); a percentage is not allowed for a circle.
                 return gradient with { Shape = RadialShape.Circle, Extent = RadialExtent.Explicit, SizeX = sizes[0] };
-            case 2 when gradient.Shape == RadialShape.Ellipse && gradient.Extent == RadialExtent.FarthestCorner:
+            case 2 when gradient.Shape == RadialShape.Ellipse && !extentGiven:
                 return gradient with { Extent = RadialExtent.Explicit, SizeX = sizes[0], SizeY = sizes[1] };
             default:
                 return null;
@@ -275,48 +306,40 @@ internal static class GradientParser
         return lower == "0" ? 0 : null;
     }
 
-    /// <summary>rgb()/rgba() with numbers or percentages, transparent and currentcolor (AngleSharp writes every colour as rgba()).</summary>
+    /// <summary>
+    /// A colour as the color property takes it (named, hex, rgb(), hsl(), ...), parsed by AngleSharp; currentcolor is a keyword.
+    /// Results are cached: the same colour tokens recur on every gradient of a page.
+    /// </summary>
     internal static CssValue? ParseColor(string token)
     {
-        var lower = token.ToLowerInvariant();
-        if (lower == "currentcolor")
+        if (token.Equals("currentcolor", StringComparison.OrdinalIgnoreCase))
         {
             return new CssKeyword(Css.Keyword.CurrentColor);
         }
 
-        if (lower == "transparent")
-        {
-            return new CssColorValue(new Color(0, 0, 0, 0));
-        }
-
-        var open = lower.IndexOf('(', StringComparison.Ordinal);
-        if (open < 0 || !lower.EndsWith(')') || lower[..open] is not ("rgb" or "rgba"))
+        if (token.Length == 0 || token.AsSpan().IndexOfAny(";{}!:") >= 0 || char.IsAsciiDigit(token[0]) || token[0] is '-' or '+' or '.')
         {
             return null;
         }
 
-        var parts = lower[(open + 1)..^1].Split([',', ' ', '/'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length is < 3 or > 4)
+        lock (Colors)
         {
-            return null;
-        }
-
-        var channels = new byte[4];
-        channels[3] = 255;
-        for (var i = 0; i < parts.Length; i++)
-        {
-            var part = parts[i];
-            var percent = part.EndsWith('%');
-            if (!float.TryParse(percent ? part[..^1] : part, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+            if (!Colors.TryGetValue(token, out var color))
             {
-                return null;
+                color = null;
+                foreach (var property in (IEnumerable<global::AngleSharp.Css.Dom.ICssProperty>?)ColorParser.ParseDeclaration("color: " + token) ?? [])
+                {
+                    if (property.RawValue is AsColor parsed)
+                    {
+                        color = new CssColorValue(new Color(parsed.R, parsed.G, parsed.B, parsed.A));
+                    }
+                }
+
+                Colors[token] = color;
             }
 
-            var unit = i == 3 ? (percent ? value / 100 : value) : (percent ? value / 100 : value / 255);
-            channels[i] = (byte)MathF.Round(Math.Clamp(unit, 0, 1) * 255);
+            return color;
         }
-
-        return new CssColorValue(new Color(channels[0], channels[1], channels[2], channels[3]));
     }
 
     /// <summary>Splits at the separator outside parentheses; empty parts are dropped, parts are trimmed.</summary>

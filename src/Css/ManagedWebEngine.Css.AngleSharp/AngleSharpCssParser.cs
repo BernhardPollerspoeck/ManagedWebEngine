@@ -1,3 +1,5 @@
+using AngleSharp;
+using AngleSharp.Css;
 using AngleSharp.Css.Dom;
 using AngleSharp.Css.Parser;
 using ManagedWebEngine.Primitives;
@@ -15,7 +17,7 @@ public sealed class AngleSharpCssParser : ICssParser
         IsIncludingUnknownDeclarations = false,
         IsIncludingUnknownRules = false,
         IsToleratingInvalidSelectors = false,
-    });
+    }, BrowsingContext.New(Configuration.Default.With<IDeclarationFactory>(_ => new BackgroundDeclarationFactory())));
 
     public StyleSheet ParseStyleSheet(string text, in CssParseOptions options)
     {

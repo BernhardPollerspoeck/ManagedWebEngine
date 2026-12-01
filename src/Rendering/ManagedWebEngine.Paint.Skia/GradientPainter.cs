@@ -28,7 +28,8 @@ internal static class GradientPainter
         if (item.Repeat == TileRepeat.None)
         {
             // One tile: the gradient in the tile, clipped to the painting area.
-            paint.Shader = shader.WithLocalMatrix(SKMatrix.CreateTranslation(tile.X, tile.Y));
+            using var placed = shader.WithLocalMatrix(SKMatrix.CreateTranslation(tile.X, tile.Y));
+            paint.Shader = placed;
             var area = SkiaPaintBackend.ToSk(item.Area);
             var target = SkiaPaintBackend.ToSk(tile);
             if (target.IntersectsWith(area))
@@ -50,7 +51,8 @@ internal static class GradientPainter
         using var picture = recorder.EndRecording();
         var tileX = item.Repeat is TileRepeat.X or TileRepeat.Both ? SKShaderTileMode.Repeat : SKShaderTileMode.Decal;
         var tileY = item.Repeat is TileRepeat.Y or TileRepeat.Both ? SKShaderTileMode.Repeat : SKShaderTileMode.Decal;
-        paint.Shader = SKShader.CreatePicture(picture, tileX, tileY, SKFilterMode.Linear, SKMatrix.CreateTranslation(tile.X, tile.Y), tileRect);
+        using var tiled = SKShader.CreatePicture(picture, tileX, tileY, SKFilterMode.Linear, SKMatrix.CreateTranslation(tile.X, tile.Y), tileRect);
+        paint.Shader = tiled;
         canvas.DrawRect(SkiaPaintBackend.ToSk(item.Area), paint);
     }
 

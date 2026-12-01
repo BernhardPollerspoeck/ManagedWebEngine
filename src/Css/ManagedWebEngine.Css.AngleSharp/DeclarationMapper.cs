@@ -11,7 +11,7 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// cannot express (calc(), var(), unknown keywords) drop the declaration (design 4.3.1 and Q7). The background longhands
 /// take comma-separated layer lists: one layer is the value itself, several a <see cref="CssList"/> with comma separator.
 /// </summary>
-internal static class DeclarationMapper
+internal static partial class DeclarationMapper
 {
     private static readonly Dictionary<string, PropertyId> Properties = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -160,6 +160,9 @@ internal static class DeclarationMapper
                     continue;
                 case "overflow":
                     AddOverflow(result, text, property.IsImportant);
+                    continue;
+                case "background":
+                    AddBackground(result, text, property.IsImportant, baseUrl);
                     continue;
             }
 

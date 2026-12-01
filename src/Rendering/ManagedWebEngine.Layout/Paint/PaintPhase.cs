@@ -437,7 +437,11 @@ public sealed class PaintPhase : IPaintPhase
                 HasLine(style.BorderBottomStyle) ? style.BorderBottomWidth : 0,
                 HasLine(style.BorderLeftStyle) ? style.BorderLeftWidth : 0);
             var radii = Radii(style, image.Size);
-            PaintBackground(style, [], borderBox, border, default, radii, null, position);
+            // The fragment carries no used padding: lengths come from the style, percentages are taken of the box's own width.
+            var padding = new Edges(
+                Resolve(style.PaddingTop, image.Size.Width), Resolve(style.PaddingRight, image.Size.Width),
+                Resolve(style.PaddingBottom, image.Size.Width), Resolve(style.PaddingLeft, image.Size.Width));
+            PaintBackground(style, [], borderBox, border, padding, radii, null, position);
             PaintBorder(style, borderBox, border, radii);
 
             var content = image.ContentRect;

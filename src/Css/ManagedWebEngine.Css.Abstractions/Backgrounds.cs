@@ -41,6 +41,9 @@ public sealed record Gradient(GradientKind Kind, bool Repeating, IReadOnlyList<G
     /// <summary>Linear: the direction in degrees (0 = to top, clockwise; default to bottom). Conic: the "from" angle in degrees.</summary>
     public float Angle { get; init; } = 180;
 
+    /// <summary>Linear "to &lt;corner&gt;": the direction depends on the box, so it is resolved at paint time; None uses <see cref="Angle"/>.</summary>
+    public GradientCorner Corner { get; init; }
+
     /// <summary>Radial only.</summary>
     public RadialShape Shape { get; init; }
 
@@ -54,7 +57,7 @@ public sealed record Gradient(GradientKind Kind, bool Repeating, IReadOnlyList<G
     public LengthPercentage CenterY { get; init; } = new(50, true);
 
     public bool Equals(Gradient? other) =>
-        other is not null && Kind == other.Kind && Repeating == other.Repeating && Angle.Equals(other.Angle)
+        other is not null && Kind == other.Kind && Repeating == other.Repeating && Angle.Equals(other.Angle) && Corner == other.Corner
         && Shape == other.Shape && Extent == other.Extent && SizeX == other.SizeX && SizeY == other.SizeY
         && CenterX == other.CenterX && CenterY == other.CenterY && Stops.SequenceEqual(other.Stops);
 
@@ -65,6 +68,8 @@ public sealed record Gradient(GradientKind Kind, bool Repeating, IReadOnlyList<G
 public readonly record struct GradientStop(Color Color, LengthPercentage? Position, bool IsHint = false);
 
 public enum GradientKind : byte { Linear, Radial, Conic }
+
+public enum GradientCorner : byte { None, TopLeft, TopRight, BottomRight, BottomLeft }
 
 public enum RadialShape : byte { Ellipse, Circle }
 
