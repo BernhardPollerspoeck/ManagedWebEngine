@@ -124,6 +124,28 @@ public abstract class LayoutEngineContract
     }
 
     [Fact]
+    public void Hit_test_with_a_scroll_position_finds_fixed_boxes_where_they_are_painted_and_positioned_boxes_on_top()
+    {
+        var (document, body) = CreateDocument();
+        var content = Append(body, "div", BlockStyle with { Height = new LengthPercentageAuto(3000, LengthKind.Length) });
+        var header = Append(body, "div", BlockStyle with
+        {
+            Position = Position.Fixed,
+            Top = new LengthPercentageAuto(0, LengthKind.Length),
+            Left = new LengthPercentageAuto(0, LengthKind.Length),
+            Width = new LengthPercentageAuto(640, LengthKind.Length),
+            Height = new LengthPercentageAuto(40, LengthKind.Length),
+        });
+        var engine = CreateEngine(Services());
+        var tree = engine.Layout(document, new LayoutEnvironment(new Size(640, 480), 1));
+
+        Assert.Equal(header, engine.HitTest(tree, new Point(10, 10)));
+        Assert.Equal(header, engine.HitTest(tree, new Point(10, 1010), new Point(0, 1000)));
+        Assert.Equal(content, engine.HitTest(tree, new Point(10, 10), new Point(0, 1000)));
+        Assert.Equal(new Size(640, 3000), tree.DocumentSize);
+    }
+
+    [Fact]
     public void Hit_test_finds_text_on_lines()
     {
         var (document, body) = CreateDocument();

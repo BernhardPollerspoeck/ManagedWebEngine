@@ -1602,3 +1602,11 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
 | 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
 | 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |
+
+### 9.7 Changes found while implementing absolute and fixed positioning (#1139)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.5.1 | `ILayoutEngine.HitTest(FragmentTree, Point)` (9.6) | plus `HitTest(FragmentTree, Point pointCssPx, Point scrollCssPx)`, a default interface method that falls back to the two-argument form; the own layout finds fixed boxes moved by the scroll position and positioned boxes (CSS 2.2 Appendix E step 8) above in-flow content; Core passes its scroll position | fixed boxes are laid out against the viewport at scroll position 0 and painted moved by the scroll position, so the hit test needs it too |
+| 4.5.2 | absolute positioning postponed (Q7) | the flow contexts leave an empty placeholder fragment at an out-of-flow box's static position; after the in-flow layout `Positioned/PositionedLayout` lays the box out against its containing block (§10.3.7, §10.3.8, §10.6.4, §10.6.5) and puts its fragment in the placeholder's place, so it stays a child of its parent's fragment; `FragmentTree.DocumentSize` grows by absolute boxes, not by fixed ones | #1139; no new contract type, the fragment tree keeps its shape |
+| 4.6 | paint order for M1 without positioned boxes | absolute and fixed boxes are painted in step 8 like relative ones (z-index: auto, tree order); an absolute box is clipped only by its containing block, a fixed box by none; the paint phase moves fixed boxes by the viewport's scroll position | #1139; z-index and stacking contexts come with their own ticket |

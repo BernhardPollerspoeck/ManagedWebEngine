@@ -28,7 +28,7 @@ src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: Harf
 src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
 src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console command "render"; HeadlessEngine.cs is its composition root, the only place that names implementations
 src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app): address bar, back/forward/reload, page surface, scrollbar; DemoEngine.cs is its composition root
-src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/ and Table/ formatting contexts; its Paint folder holds the paint phase (fragments to display list)
+src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/ and Table/ formatting contexts, Positioned/ (absolute and fixed boxes); its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
 tests/ManagedWebEngine.Net.HttpClient.Tests   unit tests of the HttpClient transport (test handler, no network)
