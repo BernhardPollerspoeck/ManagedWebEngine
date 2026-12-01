@@ -15,6 +15,8 @@
   </Folder>
   <Folder Name="/src/Rendering/">
     <Project Path="src/Rendering/ManagedWebEngine.Text.Abstractions/ManagedWebEngine.Text.Abstractions.csproj" />
+    <Project Path="src/Rendering/ManagedWebEngine.Text.HarfBuzz/ManagedWebEngine.Text.HarfBuzz.csproj" />
+    <Project Path="src/Rendering/ManagedWebEngine.Text.Unicode/ManagedWebEngine.Text.Unicode.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Images.Abstractions/ManagedWebEngine.Images.Abstractions.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Paint.Abstractions/ManagedWebEngine.Paint.Abstractions.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Layout.Abstractions/ManagedWebEngine.Layout.Abstractions.csproj" />
@@ -27,6 +29,8 @@
     <Project Path="tests/ManagedWebEngine.Dom.Tests/ManagedWebEngine.Dom.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Core.Tests/ManagedWebEngine.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Contracts.Tests/ManagedWebEngine.Contracts.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Text.HarfBuzz.Tests/ManagedWebEngine.Text.HarfBuzz.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Text.Unicode.Tests/ManagedWebEngine.Text.Unicode.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />

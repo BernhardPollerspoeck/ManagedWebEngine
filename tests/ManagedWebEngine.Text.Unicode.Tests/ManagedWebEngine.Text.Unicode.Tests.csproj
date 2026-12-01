@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
+  </ItemGroup>
+</Project>

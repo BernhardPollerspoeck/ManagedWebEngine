@@ -22,9 +22,12 @@ src/Core/ManagedWebEngine.Dom         own DOM (namespace ManagedWebEngine.Dom) a
 src/Core/ManagedWebEngine.Core        pipeline, event loop and wiring; references only Dom and the Abstractions
 src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Net, Html, Css, Text, Images, Paint, Layout, Host)
 src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (next epic)
+src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL)
+src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
 tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
+tests/ManagedWebEngine.<Module>.<Implementation>.Tests   unit tests of an implementation (Text.HarfBuzz, Text.Unicode)
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
 tests/run-autotest.sh                 the automated test suite (see below)
 docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages
@@ -70,6 +73,7 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - The conformance suites (WPT, test262, html5lib, Acid) do not belong in every ticket. They come in their own tickets and are not part of every test run.
 - Every ticket that changes behaviour runs the automated test suite (above) before it is done.
 - Never delete, skip or weaken a test to make a build pass.
+- Text tests use only the embedded fonts: `new HarfBuzzFontSystem(useSystemFonts: false)`, so results do not depend on the fonts installed on the machine.
 
 ## Architecture rules (from the plan)
 

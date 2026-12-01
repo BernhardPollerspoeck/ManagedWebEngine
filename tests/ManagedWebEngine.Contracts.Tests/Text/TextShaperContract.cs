@@ -45,3 +45,10 @@ public sealed class FixedAdvanceShaperContract : TextShaperContract
 {
     protected override ITextShaper CreateShaper() => new TestDoubles.FixedAdvanceShaper(new TestDoubles.FixedAdvanceFontSystem());
 }
+
+/// <summary>HarfBuzz with the embedded fonts only, so the result does not depend on the installed fonts.</summary>
+public sealed class HarfBuzzTextShaperContract : TextShaperContract
+{
+    protected override ITextShaper CreateShaper() =>
+        new ManagedWebEngine.Text.HarfBuzz.HarfBuzzTextShaper(new ManagedWebEngine.Text.HarfBuzz.HarfBuzzFontSystem(useSystemFonts: false));
+}
