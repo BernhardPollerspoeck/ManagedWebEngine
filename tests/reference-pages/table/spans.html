@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Table: colspan, rowspan and vertical-align</title>
+<style>
+  body { margin: 0; padding: 10px; background: #fff; font-family: sans-serif; }
+  table { border-spacing: 2px; background: #999; }
+  td { background: #fff; padding: 4px; }
+  .wide { background: #9cf; text-align: center; }
+  .tall { background: #fc9; height: 120px; }
+  .top { vertical-align: top; } .middle { vertical-align: middle; } .bottom { vertical-align: bottom; }
+  .baseline { vertical-align: baseline; } .big { font-size: 28px; }
+</style>
+</head>
+<body>
+<table>
+  <tr><td class="wide" colspan="3">colspan="3" spans all columns</td></tr>
+  <tr><td class="tall" rowspan="2">rowspan="2"</td><td class="top">top</td><td class="bottom">bottom</td></tr>
+  <tr><td class="middle">middle</td><td class="baseline"><span class="big">Big</span> baseline</td></tr>
+  <tr><td>a</td><td colspan="2" class="wide">colspan="2"</td></tr>
+</table>
+<p>Cells without a table get an anonymous table:</p>
+<div style="display: table-cell; background: #cfc; padding: 4px">cell one</div>
+<div style="display: table-cell; background: #cfc; padding: 4px">cell two</div>
+</body>
+</html>

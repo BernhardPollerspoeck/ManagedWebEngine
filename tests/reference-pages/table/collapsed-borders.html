@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Table: collapsed borders and their conflict resolution</title>
+<style>
+  body { margin: 0; padding: 10px; background: #fff; font-family: sans-serif; }
+  table { border-collapse: collapse; border: 3px solid #000; margin-bottom: 16px; }
+  td { border: 1px solid #888; padding: 6px 10px; }
+  .wide { border: 5px solid #c00; }
+  .double { border: 5px double #06c; }
+  .hidden { border-right: hidden; }
+  tr.row { border: 3px dashed #090; }
+</style>
+</head>
+<body>
+<table>
+  <tr><td>thin</td><td class="wide">wider wins</td><td>thin</td></tr>
+  <tr><td class="double">double beats solid</td><td class="wide">5px solid</td><td>thin</td></tr>
+  <tr class="row"><td>row border</td><td class="hidden">hidden right</td><td>no border left</td></tr>
+</table>
+<table style="table-layout: fixed; width: 360px">
+  <col style="width: 60px"><col><col style="width: 25%">
+  <tr><td>60px</td><td>the rest</td><td>25 %</td></tr>
+</table>
+</body>
+</html>
