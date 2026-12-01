@@ -1602,3 +1602,14 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
 | 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
 | 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |
+
+### 9.7 Changes found while implementing calc() with percentages, min(), max() and clamp() (#1145)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.3.1 | `CssCalc(Terms)` on lengths; calc() with percentages dropped (9.3) | new `CssMath(CalcNode Expression)` for calc(), min(), max(), clamp() with percentages or comparison functions; `CalcNode` = `CalcLength(Value, Unit)`, `CalcPercentage(Value)`, `CalcSum`, `CalcProduct(Value, Factor)`, `CalcMin`, `CalcMax` (clamp(a, b, c) is max(a, min(b, c))); a sum of lengths only stays a `CssCalc`; type errors (a length times a length, a length plus a number) drop the declaration | #1145: the computed style needs "percentage plus length" |
+| 4.3.3 | `LengthPercentage(Value, IsPercentage)`, `LengthPercentageAuto(Value, Kind)`, `MaxSize(Value, Kind)` | additive: an optional `Calc` (`CalcNode?`, lengths in px, percentages kept) and `float Resolve(float basis)` on all three; a calc() with percentages is `IsPercentage`/Kind `Percentage` with Value 0 and the expression in `Calc`; em, rem, vw, vh are px at computed-value time, a math value without percentages folds to a plain length, one of only percentages to a plain percentage; properties without negative values clamp at 0 (`max(expr, 0px)`) | #1145; layout resolves every length-percentage through `Resolve` |
+| 4.3.3 | font-size, line-height | calc(), min(), max(), clamp() resolve in Css: a percentage of font-size is of the parent's font size, of line-height of the element's font size | #1145 |
+| 4.3.1 | background-position | AngleSharp.Css 1.6 drops `background-position` with calc() before the mapper sees it, so it does not reach the computed style; the computed side would take it | a limit of AngleSharp.Css |
+| 4.5 | table auto layout | a column width that is a calc() with percentages counts as auto in automatic table layout (fixed layout and the table's own width resolve it) | there is no single percentage to reserve, as in browsers |
+

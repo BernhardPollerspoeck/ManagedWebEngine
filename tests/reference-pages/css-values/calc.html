@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CSS values: calc(), min(), max() and clamp()</title>
+<style>
+  html { font-size: 16px; }
+  body { margin: 0; background: #f4f4f8; font-family: sans-serif; }
+  .page { max-width: min(900px, 100%); margin: 0 auto; padding: calc(1rem + 1%); }
+  h1 { font-size: clamp(1.25rem, 3vw, 2.5rem); margin: 0 0 calc(0.5em + 4px); }
+  .bar { width: calc(100% - 2rem); height: 24px; margin-left: 1rem; background: #69c; color: #fff; }
+  .row { display: flex; gap: calc(1% + 8px); margin-top: 16px; }
+  .row div { flex-basis: calc(25% - 12px); flex-shrink: 0; height: 60px; background: #c96; border-radius: calc(10% + 2px); }
+  .narrow { width: 300px; margin-top: 16px; background: #ddd; }
+  .narrow p { max-width: min(600px, 100%); width: 1000px; margin: 0; background: #9c6; }
+  .clamped { width: clamp(200px, 50%, 400px); height: 30px; margin-top: 16px; background: #c69; }
+  table { width: calc(100% - 4rem); margin: 16px 2rem 0; border-collapse: collapse; }
+  td { border: 1px solid #669; padding: max(4px, 0.5em); background: #fff; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Fluid layout with calc() and clamp()</h1>
+  <div class="bar">width: calc(100% - 2rem)</div>
+  <div class="row"><div></div><div></div><div></div><div></div></div>
+  <div class="narrow"><p>max-width: min(600px, 100%) in a 300px box</p></div>
+  <div class="clamped"></div>
+  <p>The heading's font size is clamp(1.25rem, 3vw, 2.5rem), the page padding calc(1rem + 1%).</p>
+  <table><tr><td>table width: calc(100% - 4rem)</td><td>padding: max(4px, 0.5em)</td></tr></table>
+</div>
+</body>
+</html>
