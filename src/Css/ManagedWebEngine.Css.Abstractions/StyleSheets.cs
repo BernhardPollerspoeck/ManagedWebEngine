@@ -78,4 +78,7 @@ public enum PropertyId : ushort
 
     // Replaced elements
     ObjectFit,
+
+    // User interface
+    UserSelect,
 }

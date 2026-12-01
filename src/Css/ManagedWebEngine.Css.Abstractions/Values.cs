@@ -91,4 +91,7 @@ public enum Keyword : ushort
 
     // media queries
     Landscape, Portrait, Light, Dark,
+
+    // user-select
+    Text, All,
 }

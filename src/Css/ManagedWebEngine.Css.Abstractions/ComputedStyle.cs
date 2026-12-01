@@ -59,6 +59,7 @@ public sealed record ComputedStyle
             BorderSpacingVertical = parent.BorderSpacingVertical,
             CaptionSide = parent.CaptionSide,
             EmptyCells = parent.EmptyCells,
+            UserSelect = parent.UserSelect,
         };
     }
 
@@ -70,7 +71,8 @@ public sealed record ComputedStyle
             or PropertyId.TextIndent or PropertyId.WhiteSpaceCollapse or PropertyId.TextWrapMode or PropertyId.WordBreak
             or PropertyId.OverflowWrap or PropertyId.LetterSpacing or PropertyId.WordSpacing or PropertyId.Direction
             or PropertyId.ListStyleType or PropertyId.ListStylePosition or PropertyId.BorderCollapse
-            or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.EmptyCells => true,
+            or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.EmptyCells
+            or PropertyId.UserSelect => true,
         _ => false,
     };
 
@@ -214,6 +216,14 @@ public sealed record ComputedStyle
 
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }
+
+    // User interface
+
+    /// <summary>
+    /// Inherited, as in Blink and WebKit (CSS UI 4 makes it non-inherited with an "auto" that follows the parent): text
+    /// inside user-select: none stays none unless a descendant sets text or all.
+    /// </summary>
+    public UserSelect UserSelect { get; init; }
 
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
@@ -367,3 +377,6 @@ public enum CaptionSide : byte { Top, Bottom }
 public enum EmptyCells : byte { Show, Hide }
 
 public enum ObjectFit : byte { Fill, Contain, Cover, None, ScaleDown }
+
+/// <summary>user-select: auto and text make text selectable, none excludes it, all selects the element as a whole.</summary>
+public enum UserSelect : byte { Auto, Text, None, All }

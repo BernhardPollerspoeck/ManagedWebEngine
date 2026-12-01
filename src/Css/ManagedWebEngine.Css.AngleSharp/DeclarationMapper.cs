@@ -106,6 +106,7 @@ internal static class DeclarationMapper
         ["empty-cells"] = PropertyId.EmptyCells,
         ["content"] = PropertyId.Content,
         ["object-fit"] = PropertyId.ObjectFit,
+        ["user-select"] = PropertyId.UserSelect,
     };
 
     // Properties whose unitless numbers stay numbers; elsewhere a unitless 0 is the length 0px.
