@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Floats: a float next to overflow: hidden</title>
+<style>
+  body { margin: 0; padding: 16px; background: #fff; font-size: 16px; }
+  .media { margin-bottom: 16px; }
+  .avatar { float: left; width: 64px; height: 64px; margin-right: 12px; background: #c69; }
+  .body { overflow: hidden; padding: 8px; background: #dde8f3; }
+  .wrapper { overflow: hidden; border: 2px solid #345; padding: 6px; }
+  .wrapper .box { float: right; width: 120px; height: 70px; background: #6a9; }
+</style>
+</head>
+<body>
+<div class="media">
+  <div class="avatar"></div>
+  <div class="body">The text box has overflow: hidden, so it establishes a block formatting context: it does not flow
+  under the avatar but sits beside it as one narrower column, even when its text gets longer than the avatar.</div>
+</div>
+<div class="wrapper">The wrapper with overflow: hidden grows to contain its floated box.<div class="box"></div></div>
+</body>
+</html>

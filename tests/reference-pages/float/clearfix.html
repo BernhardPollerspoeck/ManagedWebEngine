@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Floats: clearfix and clear</title>
+<style>
+  body { margin: 0; padding: 16px; background: #fff; font-size: 16px; }
+  .row { margin-bottom: 16px; padding: 6px; border: 2px solid #345; background: #f4f4f4; }
+  .tile { float: left; width: 100px; height: 60px; margin-right: 8px; background: #6a9; }
+  .tile.tall { height: 90px; background: #c96; }
+  .tile.r { float: right; margin: 0 0 0 8px; background: #69c; }
+  .clearfix::after { content: "after"; display: block; clear: both; font-size: 12px; color: #999; }
+  .left-only { clear: left; background: #fde9b7; }
+</style>
+</head>
+<body>
+<div class="row">Without a clearfix the row does not grow around its floats:
+  <div class="tile"></div><div class="tile tall"></div></div>
+<div class="row clearfix">With a clearfix (::after with clear: both) the row contains its floats:
+  <div class="tile"></div><div class="tile tall"></div><div class="tile r"></div></div>
+<div class="tile"></div><div class="tile r tall"></div>
+<div class="row left-only">clear: left goes below the left float only, next to the taller right float</div>
+</body>
+</html>
