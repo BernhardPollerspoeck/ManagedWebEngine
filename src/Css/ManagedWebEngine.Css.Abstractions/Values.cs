@@ -27,6 +27,12 @@ public sealed record CssUrl(Url Value) : CssValue;
 /// <summary>font-family, background layers, two-value properties.</summary>
 public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separator) : CssValue;
 
+/// <summary>
+/// calc() on lengths: the sum of its terms, at most one per unit (calc(1em + 2px - 0.5em) is 0.5em plus 2px).
+/// Products and quotients with numbers are folded into the terms; calc() with percentages is not supported in M1.
+/// </summary>
+public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;
+
 /// <summary>Family names.</summary>
 public sealed record CssCustomIdent(string Value) : CssValue;
 

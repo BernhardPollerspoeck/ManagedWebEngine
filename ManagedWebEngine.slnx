@@ -14,6 +14,7 @@
   </Folder>
   <Folder Name="/src/Css/">
     <Project Path="src/Css/ManagedWebEngine.Css.Abstractions/ManagedWebEngine.Css.Abstractions.csproj" />
+    <Project Path="src/Css/ManagedWebEngine.Css.AngleSharp/ManagedWebEngine.Css.AngleSharp.csproj" />
   </Folder>
   <Folder Name="/src/Rendering/">
     <Project Path="src/Rendering/ManagedWebEngine.Text.Abstractions/ManagedWebEngine.Text.Abstractions.csproj" />
@@ -32,6 +33,7 @@
     <Project Path="tests/ManagedWebEngine.Net.HttpClient.Tests/ManagedWebEngine.Net.HttpClient.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Html.AngleSharp.Tests/ManagedWebEngine.Html.AngleSharp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Html5Lib/ManagedWebEngine.Conformance.Html5Lib.csproj" />
+    <Project Path="tests/ManagedWebEngine.Css.AngleSharp.Tests/ManagedWebEngine.Css.AngleSharp.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />

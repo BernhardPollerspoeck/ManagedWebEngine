@@ -22,6 +22,7 @@ internal static class ContractAssemblies
     public static readonly Assembly[] Implementations =
     [
         typeof(ManagedWebEngine.Html.AngleSharp.AngleSharpHtmlParser).Assembly,
+        typeof(ManagedWebEngine.Css.AngleSharp.AngleSharpCssParser).Assembly,
     ];
 
     public static string RepositoryRoot()

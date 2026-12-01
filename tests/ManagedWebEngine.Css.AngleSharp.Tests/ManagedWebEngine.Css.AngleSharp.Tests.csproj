@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />
+  </ItemGroup>
+</Project>

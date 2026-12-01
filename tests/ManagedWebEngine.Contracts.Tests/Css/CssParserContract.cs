@@ -1,0 +1,443 @@
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Contracts.Tests.Css;
+
+/// <summary>
+/// The contract of <see cref="ICssParser"/> (design 4.3.1): CSS text in, the own stylesheet model out.
+/// Each property mapping is checked as CSS text in, expected own declaration out.
+/// </summary>
+public abstract class CssParserContract
+{
+    private static readonly Url Base = Parse("https://example.test/css/site.css");
+
+    protected abstract ICssParser CreateParser();
+
+    [Fact]
+    public void Style_sheet_keeps_base_url_origin_and_rule_order()
+    {
+        var sheet = CreateParser().ParseStyleSheet("p { color: red } div { color: blue }", new CssParseOptions(Base, CssOrigin.UserAgent));
+
+        Assert.Equal(Base, sheet.BaseUrl);
+        Assert.Equal(CssOrigin.UserAgent, sheet.Origin);
+        Assert.Equal(2, sheet.Rules.Count);
+        Assert.Equal("p", Type(Assert.IsType<StyleRule>(sheet.Rules[0])));
+        Assert.Equal("div", Type(Assert.IsType<StyleRule>(sheet.Rules[1])));
+    }
+
+    [Fact]
+    public void Compound_selector_with_type_class_id_and_attribute()
+    {
+        var selector = Single(CreateParser().ParseSelector("a.big#main[href]"));
+
+        Assert.Equal(
+            [new TypeSelector(null, "a"), new ClassSelector("big"), new IdSelector("main"), new AttributeSelector("href", AttributeMatch.Exists, null, false)],
+            selector.Compounds.Single().Simple);
+        Assert.Equal(new Specificity(1, 2, 1), selector.Specificity);
+    }
+
+    [Fact]
+    public void Combinators_join_compounds_left_to_right()
+    {
+        var selector = Single(CreateParser().ParseSelector("ul > li + li ~ p span"));
+
+        Assert.Equal(5, selector.Compounds.Count);
+        Assert.Equal([Combinator.Child, Combinator.NextSibling, Combinator.SubsequentSibling, Combinator.Descendant], selector.Combinators);
+    }
+
+    [Fact]
+    public void Attribute_selector_operators()
+    {
+        var list = CreateParser().ParseSelector("[a=x], [a~=x], [a|=x], [a^=x], [a$=x], [a*=x]");
+
+        Assert.NotNull(list);
+        Assert.Equal(
+            [AttributeMatch.Equals, AttributeMatch.Includes, AttributeMatch.DashMatch, AttributeMatch.Prefix, AttributeMatch.Suffix, AttributeMatch.Substring],
+            list.Selectors.Select(s => ((AttributeSelector)s.Compounds[0].Simple[0]).Match));
+        Assert.All(list.Selectors, s => Assert.Equal("x", ((AttributeSelector)s.Compounds[0].Simple[0]).Value));
+    }
+
+    [Fact]
+    public void Structural_and_link_pseudo_classes()
+    {
+        var list = CreateParser().ParseSelector(":root, :first-child, :last-child, :link, :visited");
+
+        Assert.NotNull(list);
+        Assert.Equal(
+            [PseudoClass.Root, PseudoClass.FirstChild, PseudoClass.LastChild, PseudoClass.Link, PseudoClass.Visited],
+            list.Selectors.Select(s => ((PseudoClassSelector)s.Compounds[0].Simple[0]).Kind));
+    }
+
+    [Fact]
+    public void Nth_child_carries_its_pattern()
+    {
+        var odd = (PseudoClassSelector)Single(CreateParser().ParseSelector("li:nth-child(odd)")).Compounds[0].Simple[1];
+        var third = (PseudoClassSelector)Single(CreateParser().ParseSelector("li:nth-child(3)")).Compounds[0].Simple[1];
+
+        Assert.Equal(PseudoClass.NthChild, odd.Kind);
+        Assert.Equal(new NthPattern(2, 1), odd.Nth);
+        Assert.Equal(new NthPattern(0, 3), third.Nth);
+    }
+
+    [Fact]
+    public void Not_carries_its_argument_and_its_specificity()
+    {
+        var selector = Single(CreateParser().ParseSelector("p:not(.intro)"));
+
+        var not = Assert.IsType<PseudoClassSelector>(selector.Compounds[0].Simple[1]);
+        Assert.Equal(PseudoClass.Not, not.Kind);
+        Assert.Equal(new ClassSelector("intro"), Single(not.Argument).Compounds[0].Simple[0]);
+        Assert.Equal(new Specificity(0, 1, 1), selector.Specificity);
+    }
+
+    [Fact]
+    public void Before_and_after_set_the_pseudo_element()
+    {
+        var selector = Single(CreateParser().ParseSelector("p::before"));
+
+        Assert.Equal(PseudoElement.Before, selector.PseudoElement);
+        Assert.Equal([new TypeSelector(null, "p")], selector.Compounds[0].Simple);
+    }
+
+    [Fact]
+    public void Invalid_or_unknown_selector_is_null_and_its_rule_is_dropped()
+    {
+        var parser = CreateParser();
+
+        Assert.Null(parser.ParseSelector("p >"));
+        Assert.Null(parser.ParseSelector("p:unknown-thing"));
+        Assert.Null(parser.ParseSelector("p::first-line"));
+        Assert.Single(parser.ParseStyleSheet("p::first-line { color: red } div { color: red }", Author()).Rules);
+    }
+
+    [Fact]
+    public void Shorthands_are_expanded_to_longhands()
+    {
+        var declarations = Declarations("margin: 1px 2px 3px 4px; padding: 5%");
+
+        Assert.Equal(new CssLength(1, LengthUnit.Px), Value(declarations, PropertyId.MarginTop));
+        Assert.Equal(new CssLength(2, LengthUnit.Px), Value(declarations, PropertyId.MarginRight));
+        Assert.Equal(new CssLength(3, LengthUnit.Px), Value(declarations, PropertyId.MarginBottom));
+        Assert.Equal(new CssLength(4, LengthUnit.Px), Value(declarations, PropertyId.MarginLeft));
+        Assert.Equal(new CssPercentage(5), Value(declarations, PropertyId.PaddingLeft));
+    }
+
+    [Fact]
+    public void Border_shorthand_sets_width_style_and_color_per_side()
+    {
+        var declarations = Declarations("border: 2px solid #00ff00; border-left-style: dashed");
+
+        Assert.Equal(new CssLength(2, LengthUnit.Px), Value(declarations, PropertyId.BorderTopWidth));
+        Assert.Equal(new CssKeyword(Keyword.Solid), Value(declarations, PropertyId.BorderRightStyle));
+        Assert.Equal(new CssColorValue(new Color(0, 255, 0, 255)), Value(declarations, PropertyId.BorderBottomColor));
+        Assert.Equal(new CssKeyword(Keyword.Dashed), declarations.Last(d => d.Property == PropertyId.BorderLeftStyle).Value);
+    }
+
+    [Fact]
+    public void Important_is_kept_per_declaration()
+    {
+        var declarations = Declarations("color: red !important; width: 10px");
+
+        Assert.True(declarations.Single(d => d.Property == PropertyId.Color).Important);
+        Assert.False(declarations.Single(d => d.Property == PropertyId.Width).Important);
+    }
+
+    [Theory]
+    [InlineData("1px", 1f, LengthUnit.Px)]
+    [InlineData("1.5em", 1.5f, LengthUnit.Em)]
+    [InlineData("2rem", 2f, LengthUnit.Rem)]
+    [InlineData("12pt", 12f, LengthUnit.Pt)]
+    [InlineData("50vw", 50f, LengthUnit.Vw)]
+    [InlineData("25vh", 25f, LengthUnit.Vh)]
+    [InlineData("0", 0f, LengthUnit.Px)]
+    public void Lengths_keep_their_unit(string text, float value, LengthUnit unit)
+    {
+        Assert.Equal(new CssLength(value, unit), Value(Declarations("width: " + text), PropertyId.Width));
+    }
+
+    [Theory]
+    [InlineData("red", 255, 0, 0, 255)]
+    [InlineData("#0f0", 0, 255, 0, 255)]
+    [InlineData("#0000ff", 0, 0, 255, 255)]
+    [InlineData("rgb(1, 2, 3)", 1, 2, 3, 255)]
+    [InlineData("rgba(1, 2, 3, 0.5)", 1, 2, 3, 128)]
+    [InlineData("hsl(120, 100%, 50%)", 0, 255, 0, 255)]
+    [InlineData("hsla(240, 100%, 50%, 0)", 0, 0, 255, 0)]
+    [InlineData("transparent", 0, 0, 0, 0)]
+    public void Colors_are_resolved(string text, int r, int g, int b, int a)
+    {
+        var value = Assert.IsType<CssColorValue>(Value(Declarations("color: " + text), PropertyId.Color));
+
+        Assert.Equal(new Color((byte)r, (byte)g, (byte)b, (byte)a), value.Value with { A = (byte)Math.Clamp((int)value.Value.A, a - 1, a + 1) });
+        Assert.InRange(value.Value.A, a - 1, a + 1);
+    }
+
+    [Fact]
+    public void Currentcolor_is_a_keyword()
+    {
+        Assert.Equal(new CssKeyword(Keyword.CurrentColor), Value(Declarations("border-top-color: currentcolor"), PropertyId.BorderTopColor));
+    }
+
+    [Fact]
+    public void Css_wide_keywords()
+    {
+        var declarations = Declarations("color: inherit; width: initial; display: unset");
+
+        Assert.Equal(new CssWideKeyword(WideKeyword.Inherit), Value(declarations, PropertyId.Color));
+        Assert.Equal(new CssWideKeyword(WideKeyword.Initial), Value(declarations, PropertyId.Width));
+        Assert.Equal(new CssWideKeyword(WideKeyword.Unset), Value(declarations, PropertyId.Display));
+    }
+
+    [Theory]
+    [InlineData("none", Keyword.None)]
+    [InlineData("block", Keyword.Block)]
+    [InlineData("inline", Keyword.Inline)]
+    [InlineData("inline-block", Keyword.InlineBlock)]
+    [InlineData("list-item", Keyword.ListItem)]
+    [InlineData("flex", Keyword.Flex)]
+    [InlineData("inline-flex", Keyword.InlineFlex)]
+    [InlineData("table", Keyword.Table)]
+    [InlineData("table-row-group", Keyword.TableRowGroup)]
+    [InlineData("table-header-group", Keyword.TableHeaderGroup)]
+    [InlineData("table-footer-group", Keyword.TableFooterGroup)]
+    [InlineData("table-row", Keyword.TableRow)]
+    [InlineData("table-cell", Keyword.TableCell)]
+    [InlineData("table-column", Keyword.TableColumn)]
+    [InlineData("table-column-group", Keyword.TableColumnGroup)]
+    [InlineData("table-caption", Keyword.TableCaption)]
+    public void Display_keywords(string text, Keyword keyword)
+    {
+        Assert.Equal(new CssKeyword(keyword), Value(Declarations("display: " + text), PropertyId.Display));
+    }
+
+    [Fact]
+    public void Font_family_is_a_comma_list_of_names_and_generic_families()
+    {
+        var value = Assert.IsType<CssList>(Value(Declarations("font-family: \"Times New Roman\", Arial, sans-serif"), PropertyId.FontFamily));
+
+        Assert.Equal(ListSeparator.Comma, value.Separator);
+        Assert.Equal(new CssString("Times New Roman"), value.Items[0]);
+        Assert.Equal(new CssCustomIdent("Arial"), value.Items[1]);
+        Assert.Equal(new CssKeyword(Keyword.SansSerif), value.Items[2]);
+    }
+
+    [Fact]
+    public void Font_properties()
+    {
+        var declarations = Declarations("font-size: 2em; font-weight: bold; font-style: italic; line-height: 1.5");
+
+        Assert.Equal(new CssLength(2, LengthUnit.Em), Value(declarations, PropertyId.FontSize));
+        Assert.Equal(new CssKeyword(Keyword.Bold), Value(declarations, PropertyId.FontWeight));
+        Assert.Equal(new CssKeyword(Keyword.Italic), Value(declarations, PropertyId.FontStyle));
+        Assert.Equal(new CssNumber(1.5f), Value(declarations, PropertyId.LineHeight));
+    }
+
+    [Fact]
+    public void Text_properties()
+    {
+        var declarations = Declarations("text-align: center; text-decoration: underline; text-transform: uppercase; vertical-align: middle");
+
+        Assert.Equal(new CssKeyword(Keyword.Center), Value(declarations, PropertyId.TextAlign));
+        Assert.Equal(new CssKeyword(Keyword.Underline), Value(declarations, PropertyId.TextDecorationLine));
+        Assert.Equal(new CssKeyword(Keyword.Uppercase), Value(declarations, PropertyId.TextTransform));
+        Assert.Equal(new CssKeyword(Keyword.Middle), Value(declarations, PropertyId.VerticalAlign));
+    }
+
+    [Theory]
+    [InlineData("normal", Keyword.Collapse, Keyword.Wrap)]
+    [InlineData("pre", Keyword.Preserve, Keyword.Nowrap)]
+    [InlineData("nowrap", Keyword.Collapse, Keyword.Nowrap)]
+    [InlineData("pre-wrap", Keyword.Preserve, Keyword.Wrap)]
+    [InlineData("pre-line", Keyword.PreserveBreaks, Keyword.Wrap)]
+    public void White_space_sets_its_two_longhands(string text, Keyword collapse, Keyword wrap)
+    {
+        var declarations = Declarations("white-space: " + text);
+
+        Assert.Equal(new CssKeyword(collapse), Value(declarations, PropertyId.WhiteSpaceCollapse));
+        Assert.Equal(new CssKeyword(wrap), Value(declarations, PropertyId.TextWrapMode));
+    }
+
+    [Fact]
+    public void Background_color_and_image_resolved_against_the_base_url()
+    {
+        var declarations = Declarations("background: url(img/bg.png) #fff");
+
+        Assert.Equal(new CssUrl(Parse("https://example.test/css/img/bg.png")), Value(declarations, PropertyId.BackgroundImage));
+        Assert.Equal(new CssColorValue(new Color(255, 255, 255, 255)), Value(declarations, PropertyId.BackgroundColor));
+    }
+
+    [Fact]
+    public void List_overflow_visibility_opacity_and_position()
+    {
+        var declarations = Declarations(
+            "list-style-type: square; list-style-position: inside; overflow: hidden; visibility: hidden; opacity: 0.5; position: relative; top: 3px; left: 10%");
+
+        Assert.Equal(new CssKeyword(Keyword.Square), Value(declarations, PropertyId.ListStyleType));
+        Assert.Equal(new CssKeyword(Keyword.Inside), Value(declarations, PropertyId.ListStylePosition));
+        Assert.Equal(new CssKeyword(Keyword.Hidden), Value(declarations, PropertyId.OverflowX));
+        Assert.Equal(new CssKeyword(Keyword.Hidden), Value(declarations, PropertyId.OverflowY));
+        Assert.Equal(new CssKeyword(Keyword.Hidden), Value(declarations, PropertyId.Visibility));
+        Assert.Equal(new CssNumber(0.5f), Value(declarations, PropertyId.Opacity));
+        Assert.Equal(new CssKeyword(Keyword.Relative), Value(declarations, PropertyId.Position));
+        Assert.Equal(new CssLength(3, LengthUnit.Px), Value(declarations, PropertyId.Top));
+        Assert.Equal(new CssPercentage(10), Value(declarations, PropertyId.Left));
+    }
+
+    [Fact]
+    public void Box_model_properties()
+    {
+        var declarations = Declarations(
+            "box-sizing: border-box; height: auto; min-width: 10px; max-width: none; max-height: 50%; border-radius: 4px");
+
+        Assert.Equal(new CssKeyword(Keyword.BorderBox), Value(declarations, PropertyId.BoxSizing));
+        Assert.Equal(new CssKeyword(Keyword.Auto), Value(declarations, PropertyId.Height));
+        Assert.Equal(new CssLength(10, LengthUnit.Px), Value(declarations, PropertyId.MinWidth));
+        Assert.Equal(new CssKeyword(Keyword.None), Value(declarations, PropertyId.MaxWidth));
+        Assert.Equal(new CssPercentage(50), Value(declarations, PropertyId.MaxHeight));
+        Assert.Equal(new CssLength(4, LengthUnit.Px), Value(declarations, PropertyId.BorderTopLeftRadius));
+        Assert.Equal(new CssLength(4, LengthUnit.Px), Value(declarations, PropertyId.BorderBottomRightRadius));
+    }
+
+    [Fact]
+    public void Flex_properties()
+    {
+        var declarations = Declarations(
+            "flex-flow: column wrap; justify-content: space-between; align-items: center; align-self: flex-end; align-content: stretch; flex: 2 0 10px; order: -1; gap: 4px 8px");
+
+        Assert.Equal(new CssKeyword(Keyword.Column), Value(declarations, PropertyId.FlexDirection));
+        Assert.Equal(new CssKeyword(Keyword.Wrap), Value(declarations, PropertyId.FlexWrap));
+        Assert.Equal(new CssKeyword(Keyword.SpaceBetween), Value(declarations, PropertyId.JustifyContent));
+        Assert.Equal(new CssKeyword(Keyword.Center), Value(declarations, PropertyId.AlignItems));
+        Assert.Equal(new CssKeyword(Keyword.FlexEnd), Value(declarations, PropertyId.AlignSelf));
+        Assert.Equal(new CssKeyword(Keyword.Stretch), Value(declarations, PropertyId.AlignContent));
+        Assert.Equal(new CssNumber(2), Value(declarations, PropertyId.FlexGrow));
+        Assert.Equal(new CssNumber(0), Value(declarations, PropertyId.FlexShrink));
+        Assert.Equal(new CssLength(10, LengthUnit.Px), Value(declarations, PropertyId.FlexBasis));
+        Assert.Equal(new CssInteger(-1), Value(declarations, PropertyId.Order));
+        Assert.Equal(new CssLength(4, LengthUnit.Px), Value(declarations, PropertyId.RowGap));
+        Assert.Equal(new CssLength(8, LengthUnit.Px), Value(declarations, PropertyId.ColumnGap));
+    }
+
+    [Fact]
+    public void Table_properties()
+    {
+        var declarations = Declarations(
+            "border-collapse: collapse; border-spacing: 2px 3px; table-layout: fixed; caption-side: bottom; empty-cells: hide");
+
+        Assert.Equal(new CssKeyword(Keyword.Collapse), Value(declarations, PropertyId.BorderCollapse));
+        var spacing = Assert.IsType<CssList>(Value(declarations, PropertyId.BorderSpacing));
+        Assert.Equal(ListSeparator.Space, spacing.Separator);
+        Assert.Equal([new CssLength(2, LengthUnit.Px), new CssLength(3, LengthUnit.Px)], spacing.Items);
+        Assert.Equal(new CssKeyword(Keyword.Fixed), Value(declarations, PropertyId.TableLayout));
+        Assert.Equal(new CssKeyword(Keyword.Bottom), Value(declarations, PropertyId.CaptionSide));
+        Assert.Equal(new CssKeyword(Keyword.Hide), Value(declarations, PropertyId.EmptyCells));
+    }
+
+    [Fact]
+    public void Invalid_and_unsupported_declarations_are_dropped()
+    {
+        var declarations = Declarations("color: notacolor; width: -webkit-fill; foo: bar; width: 10px");
+
+        Assert.DoesNotContain(declarations, d => d.Property == PropertyId.Color);
+        Assert.Equal(new CssLength(10, LengthUnit.Px), Value(declarations, PropertyId.Width));
+    }
+
+    [Fact]
+    public void Calc_on_lengths_sums_its_terms_by_unit()
+    {
+        var calc = Assert.IsType<CssCalc>(Value(Declarations("width: calc(2em + 10px - 0.5em)"), PropertyId.Width));
+
+        Assert.Equal([new CssLength(10, LengthUnit.Px), new CssLength(1.5f, LengthUnit.Em)], calc.Terms.OrderBy(t => t.Unit));
+    }
+
+    [Fact]
+    public void Calc_folds_products_and_quotients_with_numbers()
+    {
+        var calc = Assert.IsType<CssCalc>(Value(Declarations("margin-left: calc((4px + 1rem) * 2 / 4)"), PropertyId.MarginLeft));
+
+        Assert.Equal([new CssLength(2, LengthUnit.Px), new CssLength(0.5f, LengthUnit.Rem)], calc.Terms.OrderBy(t => t.Unit));
+    }
+
+    [Fact]
+    public void Calc_with_percentages_is_dropped()
+    {
+        Assert.DoesNotContain(Declarations("width: calc(100% - 10px)"), d => d.Property == PropertyId.Width);
+    }
+
+    [Fact]
+    public void Media_rule_with_type_and_features()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "@media screen and (min-width: 600px) and (prefers-color-scheme: light) { p { color: red } }", Author());
+
+        var media = Assert.IsType<MediaRule>(Assert.Single(sheet.Rules));
+        var query = Assert.Single(media.Media.Queries);
+        Assert.False(query.Not);
+        Assert.Equal("screen", query.MediaType);
+        Assert.Equal(new MediaFeature("min-width", MediaComparison.Equal, new CssLength(600, LengthUnit.Px)), query.Features[0]);
+        Assert.Equal(new MediaFeature("prefers-color-scheme", MediaComparison.Equal, new CssKeyword(Keyword.Light)), query.Features[1]);
+        Assert.IsType<StyleRule>(Assert.Single(media.Rules));
+    }
+
+    [Fact]
+    public void Import_rule_resolves_its_url_and_keeps_its_media()
+    {
+        var sheet = CreateParser().ParseStyleSheet("@import url(\"print.css\") print; p { color: red }", Author());
+
+        var import = Assert.IsType<ImportRule>(sheet.Rules[0]);
+        Assert.Equal(Parse("https://example.test/css/print.css"), import.Url);
+        Assert.Equal("print", Assert.Single(import.Media.Queries).MediaType);
+    }
+
+    [Fact]
+    public void Unsupported_at_rules_are_dropped()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "@font-face { font-family: x; src: url(x.woff) } @keyframes k { from { opacity: 0 } } p { color: red }", Author());
+
+        Assert.IsType<StyleRule>(Assert.Single(sheet.Rules));
+    }
+
+    [Fact]
+    public void Style_attribute_declarations()
+    {
+        var block = CreateParser().ParseDeclarations("color: blue; margin-left: 2em !important", Author());
+
+        Assert.Equal(new CssColorValue(new Color(0, 0, 255, 255)), Value(block.Declarations, PropertyId.Color));
+        Assert.True(block.Declarations.Single(d => d.Property == PropertyId.MarginLeft).Important);
+    }
+
+    [Fact]
+    public void Garbage_never_throws()
+    {
+        var parser = CreateParser();
+
+        var sheet = parser.ParseStyleSheet("}}} {{{ @media ( { p { color", Author());
+
+        Assert.DoesNotContain(sheet.Rules.OfType<StyleRule>(), r => r.Declarations.Declarations.Count > 0);
+        Assert.Empty(parser.ParseDeclarations(";;; : ;", Author()).Declarations);
+    }
+
+    private IReadOnlyList<Declaration> Declarations(string text)
+    {
+        var sheet = CreateParser().ParseStyleSheet("p { " + text + " }", Author());
+        return Assert.IsType<StyleRule>(Assert.Single(sheet.Rules)).Declarations.Declarations;
+    }
+
+    private static CssValue Value(IReadOnlyList<Declaration> declarations, PropertyId property) =>
+        declarations.Last(d => d.Property == property).Value;
+
+    private static CssParseOptions Author() => new(Base, CssOrigin.Author);
+
+    private static ComplexSelector Single(SelectorList? list) => Assert.Single(Assert.IsType<SelectorList>(list).Selectors);
+
+    private static string Type(StyleRule rule) => ((TypeSelector)Single(rule.Selectors).Compounds[0].Simple[0]).LocalName;
+
+    private static Url Parse(string href) => Url.TryParse(href, null, out var url) ? url! : throw new ArgumentException(href);
+}
+
+public sealed class AngleSharpCssParserContract : CssParserContract
+{
+    protected override ICssParser CreateParser() => new AngleSharpCssParser();
+}

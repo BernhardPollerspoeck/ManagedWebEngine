@@ -1,0 +1,738 @@
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Css.AngleSharp;
+
+/// <summary>
+/// Turns the cascaded values of one element into its <see cref="ComputedStyle"/>: inheritance, initial/inherit/unset,
+/// lengths to px (percentages kept where layout resolves them), keywords to enums, currentcolor, border widths of
+/// none/hidden borders, colspan/rowspan and blockification (CSS Display 2.7).
+/// </summary>
+internal static class StyleComputer
+{
+    private const float MediumBorder = 3;
+
+    private enum Side { Top, Right, Bottom, Left }
+
+    public static ComputedStyle Compute(Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context, bool isPseudo)
+    {
+        var environment = context.Environment;
+        var parentStyle = parent ?? (ComputedStyle.Initial with { FontSize = environment.DefaultFontSizePx });
+        var style = parent is null ? parentStyle : ComputedStyle.InheritFrom(parent);
+
+        // Font size first: em lengths of every other property refer to it.
+        var isRoot = parent is null && !isPseudo;
+        var rootFontSize = environment.DefaultFontSizePx;
+        if (values.TryGetValue(PropertyId.FontSize, out var fontSizeValue))
+        {
+            var fontSize = FontSize(fontSizeValue, parentStyle, isRoot ? rootFontSize : RootFontSize(context, rootFontSize), environment);
+            if (fontSize is { } size)
+            {
+                style = style with { FontSize = size };
+            }
+        }
+
+        var lengths = new Lengths(style.FontSize, isRoot ? style.FontSize : RootFontSize(context, rootFontSize), environment);
+        float[] borderWidths = [MediumBorder, MediumBorder, MediumBorder, MediumBorder];
+        bool[] borderCurrentColor = [true, true, true, true];
+        var decorationCurrentColor = true;
+        var backgroundCurrentColor = false;
+
+        foreach (var (property, value) in values)
+        {
+            if (property == PropertyId.FontSize)
+            {
+                continue;
+            }
+
+            if (value is CssWideKeyword wide)
+            {
+                var inherited = ComputedStyle.IsInherited(property);
+                var fromParent = wide.Value == WideKeyword.Inherit || (wide.Value == WideKeyword.Unset && inherited);
+                var source = fromParent ? parentStyle : ComputedStyle.Initial;
+                style = Copy(style, source, property);
+                if (BorderSide(property, "Width") is { } widthSide)
+                {
+                    borderWidths[(int)widthSide] = fromParent ? WidthOf(parentStyle, widthSide) : MediumBorder;
+                }
+                else if (BorderSide(property, "Color") is { } colorSide)
+                {
+                    borderCurrentColor[(int)colorSide] = !fromParent;
+                }
+                else if (property == PropertyId.TextDecorationColor)
+                {
+                    decorationCurrentColor = !fromParent;
+                }
+                else if (property == PropertyId.BackgroundColor)
+                {
+                    backgroundCurrentColor = false;
+                }
+
+                continue;
+            }
+
+            switch (property)
+            {
+                case PropertyId.BorderTopWidth or PropertyId.BorderRightWidth or PropertyId.BorderBottomWidth or PropertyId.BorderLeftWidth:
+                    if (BorderWidth(value, lengths) is { } width)
+                    {
+                        borderWidths[(int)BorderSide(property, "Width")!.Value] = width;
+                    }
+
+                    break;
+                case PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor:
+                    var side = BorderSide(property, "Color")!.Value;
+                    if (value is CssKeyword { Value: Keyword.CurrentColor })
+                    {
+                        borderCurrentColor[(int)side] = true;
+                    }
+                    else if (value is CssColorValue borderColor)
+                    {
+                        borderCurrentColor[(int)side] = false;
+                        style = side switch
+                        {
+                            Side.Top => style with { BorderTopColor = borderColor.Value },
+                            Side.Right => style with { BorderRightColor = borderColor.Value },
+                            Side.Bottom => style with { BorderBottomColor = borderColor.Value },
+                            _ => style with { BorderLeftColor = borderColor.Value },
+                        };
+                    }
+
+                    break;
+                case PropertyId.BackgroundColor when value is CssKeyword { Value: Keyword.CurrentColor }:
+                    backgroundCurrentColor = true;
+                    break;
+                case PropertyId.BackgroundColor:
+                    backgroundCurrentColor = false;
+                    style = Apply(style, property, value, parentStyle, lengths, isPseudo);
+                    break;
+                case PropertyId.TextDecorationColor:
+                    if (value is CssKeyword { Value: Keyword.CurrentColor })
+                    {
+                        decorationCurrentColor = true;
+                    }
+                    else if (value is CssColorValue decorationColor)
+                    {
+                        decorationCurrentColor = false;
+                        style = style with { TextDecorationColor = decorationColor.Value };
+                    }
+
+                    break;
+                default:
+                    style = Apply(style, property, value, parentStyle, lengths, isPseudo);
+                    break;
+            }
+        }
+
+        style = style with
+        {
+            BorderTopWidth = Visible(style.BorderTopStyle) ? borderWidths[0] : 0,
+            BorderRightWidth = Visible(style.BorderRightStyle) ? borderWidths[1] : 0,
+            BorderBottomWidth = Visible(style.BorderBottomStyle) ? borderWidths[2] : 0,
+            BorderLeftWidth = Visible(style.BorderLeftStyle) ? borderWidths[3] : 0,
+            BorderTopColor = borderCurrentColor[0] ? style.Color : style.BorderTopColor,
+            BorderRightColor = borderCurrentColor[1] ? style.Color : style.BorderRightColor,
+            BorderBottomColor = borderCurrentColor[2] ? style.Color : style.BorderBottomColor,
+            BorderLeftColor = borderCurrentColor[3] ? style.Color : style.BorderLeftColor,
+            TextDecorationColor = decorationCurrentColor ? style.Color : style.TextDecorationColor,
+            BackgroundColor = backgroundCurrentColor ? style.Color : style.BackgroundColor,
+        };
+
+        if (!isPseudo && element.IsHtml && element.LocalName is "td" or "th")
+        {
+            style = style with { ColumnSpan = Span(element.GetAttribute("colspan"), 1, 1000), RowSpan = Span(element.GetAttribute("rowspan"), 0, 65534) };
+        }
+
+        var blockify = isRoot || parent?.Display.Inside == DisplayInside.Flex || style.Float != Float.None
+            || style.Position is Position.Absolute or Position.Fixed;
+        return blockify ? style with { Display = Blockify(style.Display) } : style;
+    }
+
+    /// <summary>Absolute lengths to px (CSS Values 4, 6.2); null for relative units.</summary>
+    public static float? AbsoluteToPx(CssLength length) => length.Unit switch
+    {
+        LengthUnit.Px => length.Value,
+        LengthUnit.Pt => length.Value * 96 / 72,
+        LengthUnit.Pc => length.Value * 16,
+        LengthUnit.In => length.Value * 96,
+        LengthUnit.Cm => length.Value * 96 / 2.54f,
+        LengthUnit.Mm => length.Value * 96 / 25.4f,
+        LengthUnit.Q => length.Value * 96 / 101.6f,
+        _ => null,
+    };
+
+    private static float RootFontSize(StyleContext context, float fallback) =>
+        context.Root is { } root && ElementStyle.Of(root) is { } rootStyle ? rootStyle.Style.FontSize : fallback;
+
+    private static float? FontSize(CssValue value, ComputedStyle parent, float rootFontSize, StyleEnvironment environment)
+    {
+        var medium = environment.DefaultFontSizePx;
+        return value switch
+        {
+            CssKeyword { Value: var keyword } => keyword switch
+            {
+                Keyword.XxSmall => medium * 3 / 5,
+                Keyword.XSmall => medium * 3 / 4,
+                Keyword.Small => medium * 8 / 9,
+                Keyword.Medium => medium,
+                Keyword.Large => medium * 6 / 5,
+                Keyword.XLarge => medium * 3 / 2,
+                Keyword.XxLarge => medium * 2,
+                Keyword.Larger => parent.FontSize * 1.2f,
+                Keyword.Smaller => parent.FontSize / 1.2f,
+                _ => null,
+            },
+            CssPercentage percentage => parent.FontSize * percentage.Value / 100,
+
+            // Font size is handled before the main loop, so its CSS-wide keywords are resolved here: initial is medium.
+            CssWideKeyword { Value: WideKeyword.Initial } => medium,
+            CssWideKeyword => parent.FontSize,
+            _ => new Lengths(parent.FontSize, rootFontSize, environment).Px(value) is { } px ? Math.Max(0, px) : null,
+        };
+    }
+
+    private static ComputedStyle Apply(ComputedStyle s, PropertyId property, CssValue value, ComputedStyle parent, Lengths lengths, bool isPseudo)
+    {
+        switch (property)
+        {
+            case PropertyId.Display:
+                return DisplayOf(value) is { } display ? s with { Display = display } : s;
+            case PropertyId.Position:
+                return Enum<Position>(value) is { } position ? s with { Position = position } : s;
+            case PropertyId.Float:
+                return Enum<Float>(value) is { } @float ? s with { Float = @float } : s;
+            case PropertyId.Clear:
+                return Enum<Clear>(value) is { } clear ? s with { Clear = clear } : s;
+            case PropertyId.Top:
+                return lengths.Lpa(value) is { } top ? s with { Top = top } : s;
+            case PropertyId.Right:
+                return lengths.Lpa(value) is { } right ? s with { Right = right } : s;
+            case PropertyId.Bottom:
+                return lengths.Lpa(value) is { } bottom ? s with { Bottom = bottom } : s;
+            case PropertyId.Left:
+                return lengths.Lpa(value) is { } left ? s with { Left = left } : s;
+            case PropertyId.ZIndex:
+                return value switch
+                {
+                    CssInteger integer => s with { ZIndex = integer.Value },
+                    CssKeyword { Value: Keyword.Auto } => s with { ZIndex = null },
+                    _ => s,
+                };
+            case PropertyId.Visibility:
+                return Enum<Visibility>(value) is { } visibility ? s with { Visibility = visibility } : s;
+            case PropertyId.Opacity:
+                return value switch
+                {
+                    CssNumber number => s with { Opacity = Math.Clamp(number.Value, 0, 1) },
+                    CssPercentage percentage => s with { Opacity = Math.Clamp(percentage.Value / 100, 0, 1) },
+                    _ => s,
+                };
+            case PropertyId.OverflowX:
+                return Enum<Overflow>(value) is { } overflowX ? s with { OverflowX = overflowX } : s;
+            case PropertyId.OverflowY:
+                return Enum<Overflow>(value) is { } overflowY ? s with { OverflowY = overflowY } : s;
+            case PropertyId.BoxSizing:
+                return Enum<BoxSizing>(value) is { } boxSizing ? s with { BoxSizing = boxSizing } : s;
+            case PropertyId.Width:
+                return lengths.Lpa(value, nonNegative: true) is { } width ? s with { Width = width } : s;
+            case PropertyId.Height:
+                return lengths.Lpa(value, nonNegative: true) is { } height ? s with { Height = height } : s;
+            case PropertyId.MinWidth:
+                return lengths.Lpa(value, nonNegative: true) is { } minWidth ? s with { MinWidth = minWidth } : s;
+            case PropertyId.MinHeight:
+                return lengths.Lpa(value, nonNegative: true) is { } minHeight ? s with { MinHeight = minHeight } : s;
+            case PropertyId.MaxWidth:
+                return lengths.Max(value) is { } maxWidth ? s with { MaxWidth = maxWidth } : s;
+            case PropertyId.MaxHeight:
+                return lengths.Max(value) is { } maxHeight ? s with { MaxHeight = maxHeight } : s;
+            case PropertyId.MarginTop:
+                return lengths.Lpa(value) is { } marginTop ? s with { MarginTop = marginTop } : s;
+            case PropertyId.MarginRight:
+                return lengths.Lpa(value) is { } marginRight ? s with { MarginRight = marginRight } : s;
+            case PropertyId.MarginBottom:
+                return lengths.Lpa(value) is { } marginBottom ? s with { MarginBottom = marginBottom } : s;
+            case PropertyId.MarginLeft:
+                return lengths.Lpa(value) is { } marginLeft ? s with { MarginLeft = marginLeft } : s;
+            case PropertyId.PaddingTop:
+                return lengths.Lp(value, nonNegative: true) is { } paddingTop ? s with { PaddingTop = paddingTop } : s;
+            case PropertyId.PaddingRight:
+                return lengths.Lp(value, nonNegative: true) is { } paddingRight ? s with { PaddingRight = paddingRight } : s;
+            case PropertyId.PaddingBottom:
+                return lengths.Lp(value, nonNegative: true) is { } paddingBottom ? s with { PaddingBottom = paddingBottom } : s;
+            case PropertyId.PaddingLeft:
+                return lengths.Lp(value, nonNegative: true) is { } paddingLeft ? s with { PaddingLeft = paddingLeft } : s;
+            case PropertyId.BorderTopStyle:
+                return Enum<BorderStyle>(value) is { } topStyle ? s with { BorderTopStyle = topStyle } : s;
+            case PropertyId.BorderRightStyle:
+                return Enum<BorderStyle>(value) is { } rightStyle ? s with { BorderRightStyle = rightStyle } : s;
+            case PropertyId.BorderBottomStyle:
+                return Enum<BorderStyle>(value) is { } bottomStyle ? s with { BorderBottomStyle = bottomStyle } : s;
+            case PropertyId.BorderLeftStyle:
+                return Enum<BorderStyle>(value) is { } leftStyle ? s with { BorderLeftStyle = leftStyle } : s;
+            case PropertyId.BorderTopLeftRadius:
+                return lengths.Radius(value) is { } topLeft ? s with { BorderTopLeftRadius = topLeft } : s;
+            case PropertyId.BorderTopRightRadius:
+                return lengths.Radius(value) is { } topRight ? s with { BorderTopRightRadius = topRight } : s;
+            case PropertyId.BorderBottomRightRadius:
+                return lengths.Radius(value) is { } bottomRight ? s with { BorderBottomRightRadius = bottomRight } : s;
+            case PropertyId.BorderBottomLeftRadius:
+                return lengths.Radius(value) is { } bottomLeft ? s with { BorderBottomLeftRadius = bottomLeft } : s;
+            case PropertyId.FontFamily:
+                return FontFamily(value) is { } families ? s with { FontFamily = families } : s;
+            case PropertyId.FontWeight:
+                return FontWeight(value, parent.FontWeight) is { } weight ? s with { FontWeight = weight } : s;
+            case PropertyId.FontStyle:
+                return Enum<FontStyle>(value) is { } fontStyle ? s with { FontStyle = fontStyle } : s;
+            case PropertyId.LineHeight:
+                return value switch
+                {
+                    CssKeyword { Value: Keyword.Normal } => s with { LineHeight = new LineHeight(LineHeightKind.Normal, 0) },
+                    CssNumber number when number.Value >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Number, number.Value) },
+                    CssPercentage percentage when percentage.Value >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Length, s.FontSize * percentage.Value / 100) },
+                    _ when lengths.Px(value) is { } px && px >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Length, px) },
+                    _ => s,
+                };
+            case PropertyId.Color:
+                return value switch
+                {
+                    CssColorValue color => s with { Color = color.Value },
+                    CssKeyword { Value: Keyword.CurrentColor } => s with { Color = parent.Color },
+                    _ => s,
+                };
+            case PropertyId.TextAlign:
+                return Enum<TextAlign>(value) is { } textAlign ? s with { TextAlign = textAlign } : s;
+            case PropertyId.TextDecorationLine:
+                return DecorationLine(value) is { } line ? s with { TextDecorationLine = line } : s;
+            case PropertyId.TextDecorationStyle:
+                return Enum<TextDecorationStyle>(value) is { } decorationStyle ? s with { TextDecorationStyle = decorationStyle } : s;
+            case PropertyId.TextTransform:
+                return Enum<TextTransform>(value) is { } transform ? s with { TextTransform = transform } : s;
+            case PropertyId.TextIndent:
+                return lengths.Lp(value) is { } indent ? s with { TextIndent = indent } : s;
+            case PropertyId.WhiteSpaceCollapse:
+                return Enum<WhiteSpaceCollapse>(value) is { } collapse ? s with { WhiteSpaceCollapse = collapse } : s;
+            case PropertyId.TextWrapMode:
+                return Enum<TextWrapMode>(value) is { } wrapMode ? s with { TextWrapMode = wrapMode } : s;
+            case PropertyId.WordBreak:
+                return Enum<WordBreak>(value) is { } wordBreak ? s with { WordBreak = wordBreak } : s;
+            case PropertyId.OverflowWrap:
+                return Enum<OverflowWrap>(value) is { } overflowWrap ? s with { OverflowWrap = overflowWrap } : s;
+            case PropertyId.LetterSpacing:
+                return Spacing(value, lengths) is { } letterSpacing ? s with { LetterSpacing = letterSpacing } : s;
+            case PropertyId.WordSpacing:
+                return Spacing(value, lengths) is { } wordSpacing ? s with { WordSpacing = wordSpacing } : s;
+            case PropertyId.VerticalAlign:
+                return VerticalAlignOf(value, lengths) is { } verticalAlign ? s with { VerticalAlign = verticalAlign } : s;
+            case PropertyId.Direction:
+                return Enum<Direction>(value) is { } direction ? s with { Direction = direction } : s;
+            case PropertyId.BackgroundColor:
+                return value switch
+                {
+                    CssColorValue color => s with { BackgroundColor = color.Value },
+                    _ => s,
+                };
+            case PropertyId.BackgroundImage:
+                return value switch
+                {
+                    CssUrl url => s with { BackgroundImage = url.Value },
+                    CssKeyword { Value: Keyword.None } => s with { BackgroundImage = null },
+                    _ => s,
+                };
+            case PropertyId.BackgroundRepeat:
+                return Repeat(value) is { } repeat ? s with { BackgroundRepeat = repeat } : s;
+            case PropertyId.BackgroundPositionX:
+                return BackgroundPosition(value, lengths, Keyword.Left, Keyword.Right) is { } x ? s with { BackgroundPositionX = x } : s;
+            case PropertyId.BackgroundPositionY:
+                return BackgroundPosition(value, lengths, Keyword.Top, Keyword.Bottom) is { } y ? s with { BackgroundPositionY = y } : s;
+            case PropertyId.BackgroundSize:
+                return BackgroundSizeOf(value, lengths) is { } size ? s with { BackgroundSize = size } : s;
+            case PropertyId.ListStyleType:
+                return ListStyle(value) is { } listStyle ? s with { ListStyleType = listStyle } : s;
+            case PropertyId.ListStylePosition:
+                return Enum<ListStylePosition>(value) is { } listPosition ? s with { ListStylePosition = listPosition } : s;
+            case PropertyId.FlexDirection:
+                return Enum<FlexDirection>(value) is { } flexDirection ? s with { FlexDirection = flexDirection } : s;
+            case PropertyId.FlexWrap:
+                return Enum<FlexWrap>(value) is { } flexWrap ? s with { FlexWrap = flexWrap } : s;
+            case PropertyId.JustifyContent:
+                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifyContent = JustifyContent.FlexStart }
+                    : Enum<JustifyContent>(value) is { } justify ? s with { JustifyContent = justify } : s;
+            case PropertyId.AlignItems:
+                return value is CssKeyword { Value: Keyword.Normal } ? s with { AlignItems = AlignItems.Stretch }
+                    : Enum<AlignItems>(value) is { } alignItems ? s with { AlignItems = alignItems } : s;
+            case PropertyId.AlignSelf:
+                return value is CssKeyword { Value: Keyword.Normal } ? s with { AlignSelf = AlignSelf.Stretch }
+                    : Enum<AlignSelf>(value) is { } alignSelf ? s with { AlignSelf = alignSelf } : s;
+            case PropertyId.AlignContent:
+                return value is CssKeyword { Value: Keyword.Normal } ? s with { AlignContent = AlignContent.Stretch }
+                    : Enum<AlignContent>(value) is { } alignContent ? s with { AlignContent = alignContent } : s;
+            case PropertyId.FlexGrow:
+                return value is CssNumber { Value: >= 0 } grow ? s with { FlexGrow = grow.Value } : s;
+            case PropertyId.FlexShrink:
+                return value is CssNumber { Value: >= 0 } shrink ? s with { FlexShrink = shrink.Value } : s;
+            case PropertyId.FlexBasis:
+                return value is CssKeyword { Value: Keyword.Content } ? s with { FlexBasis = new LengthPercentageAuto(0, LengthKind.Auto) }
+                    : lengths.Lpa(value, nonNegative: true) is { } basis ? s with { FlexBasis = basis } : s;
+            case PropertyId.Order:
+                return value is CssInteger order ? s with { Order = order.Value } : s;
+            case PropertyId.RowGap:
+                return Gap(value, lengths) is { } rowGap ? s with { RowGap = rowGap } : s;
+            case PropertyId.ColumnGap:
+                return Gap(value, lengths) is { } columnGap ? s with { ColumnGap = columnGap } : s;
+            case PropertyId.BorderCollapse:
+                return Enum<BorderCollapse>(value) is { } borderCollapse ? s with { BorderCollapse = borderCollapse } : s;
+            case PropertyId.BorderSpacing:
+                return value switch
+                {
+                    CssList { Items: [var h, var v] } when lengths.Px(h) is { } hp && lengths.Px(v) is { } vp && hp >= 0 && vp >= 0 =>
+                        s with { BorderSpacingHorizontal = hp, BorderSpacingVertical = vp },
+                    _ when lengths.Px(value) is { } px && px >= 0 => s with { BorderSpacingHorizontal = px, BorderSpacingVertical = px },
+                    _ => s,
+                };
+            case PropertyId.TableLayout:
+                return Enum<TableLayout>(value) is { } tableLayout ? s with { TableLayout = tableLayout } : s;
+            case PropertyId.CaptionSide:
+                return Enum<CaptionSide>(value) is { } captionSide ? s with { CaptionSide = captionSide } : s;
+            case PropertyId.EmptyCells:
+                return Enum<EmptyCells>(value) is { } emptyCells ? s with { EmptyCells = emptyCells } : s;
+            case PropertyId.Content:
+                return isPseudo ? s with { Content = value is CssString text ? text.Value : null } : s;
+            case PropertyId.ObjectFit:
+                return Enum<ObjectFit>(value) is { } objectFit ? s with { ObjectFit = objectFit } : s;
+            default:
+                return s;
+        }
+    }
+
+    // Copies one property from source (the parent for inherit, Initial for initial).
+    private static ComputedStyle Copy(ComputedStyle s, ComputedStyle source, PropertyId property) => property switch
+    {
+        PropertyId.Display => s with { Display = source.Display },
+        PropertyId.Position => s with { Position = source.Position },
+        PropertyId.Float => s with { Float = source.Float },
+        PropertyId.Clear => s with { Clear = source.Clear },
+        PropertyId.Top => s with { Top = source.Top },
+        PropertyId.Right => s with { Right = source.Right },
+        PropertyId.Bottom => s with { Bottom = source.Bottom },
+        PropertyId.Left => s with { Left = source.Left },
+        PropertyId.ZIndex => s with { ZIndex = source.ZIndex },
+        PropertyId.Visibility => s with { Visibility = source.Visibility },
+        PropertyId.Opacity => s with { Opacity = source.Opacity },
+        PropertyId.OverflowX => s with { OverflowX = source.OverflowX },
+        PropertyId.OverflowY => s with { OverflowY = source.OverflowY },
+        PropertyId.BoxSizing => s with { BoxSizing = source.BoxSizing },
+        PropertyId.Width => s with { Width = source.Width },
+        PropertyId.Height => s with { Height = source.Height },
+        PropertyId.MinWidth => s with { MinWidth = source.MinWidth },
+        PropertyId.MinHeight => s with { MinHeight = source.MinHeight },
+        PropertyId.MaxWidth => s with { MaxWidth = source.MaxWidth },
+        PropertyId.MaxHeight => s with { MaxHeight = source.MaxHeight },
+        PropertyId.MarginTop => s with { MarginTop = source.MarginTop },
+        PropertyId.MarginRight => s with { MarginRight = source.MarginRight },
+        PropertyId.MarginBottom => s with { MarginBottom = source.MarginBottom },
+        PropertyId.MarginLeft => s with { MarginLeft = source.MarginLeft },
+        PropertyId.PaddingTop => s with { PaddingTop = source.PaddingTop },
+        PropertyId.PaddingRight => s with { PaddingRight = source.PaddingRight },
+        PropertyId.PaddingBottom => s with { PaddingBottom = source.PaddingBottom },
+        PropertyId.PaddingLeft => s with { PaddingLeft = source.PaddingLeft },
+        PropertyId.BorderTopStyle => s with { BorderTopStyle = source.BorderTopStyle },
+        PropertyId.BorderRightStyle => s with { BorderRightStyle = source.BorderRightStyle },
+        PropertyId.BorderBottomStyle => s with { BorderBottomStyle = source.BorderBottomStyle },
+        PropertyId.BorderLeftStyle => s with { BorderLeftStyle = source.BorderLeftStyle },
+        PropertyId.BorderTopColor => s with { BorderTopColor = source.BorderTopColor },
+        PropertyId.BorderRightColor => s with { BorderRightColor = source.BorderRightColor },
+        PropertyId.BorderBottomColor => s with { BorderBottomColor = source.BorderBottomColor },
+        PropertyId.BorderLeftColor => s with { BorderLeftColor = source.BorderLeftColor },
+        PropertyId.BorderTopLeftRadius => s with { BorderTopLeftRadius = source.BorderTopLeftRadius },
+        PropertyId.BorderTopRightRadius => s with { BorderTopRightRadius = source.BorderTopRightRadius },
+        PropertyId.BorderBottomRightRadius => s with { BorderBottomRightRadius = source.BorderBottomRightRadius },
+        PropertyId.BorderBottomLeftRadius => s with { BorderBottomLeftRadius = source.BorderBottomLeftRadius },
+        PropertyId.FontFamily => s with { FontFamily = source.FontFamily },
+        PropertyId.FontWeight => s with { FontWeight = source.FontWeight },
+        PropertyId.FontStyle => s with { FontStyle = source.FontStyle },
+        PropertyId.LineHeight => s with { LineHeight = source.LineHeight },
+        PropertyId.Color => s with { Color = source.Color },
+        PropertyId.TextAlign => s with { TextAlign = source.TextAlign },
+        PropertyId.TextDecorationLine => s with { TextDecorationLine = source.TextDecorationLine },
+        PropertyId.TextDecorationColor => s with { TextDecorationColor = source.TextDecorationColor },
+        PropertyId.TextDecorationStyle => s with { TextDecorationStyle = source.TextDecorationStyle },
+        PropertyId.TextTransform => s with { TextTransform = source.TextTransform },
+        PropertyId.TextIndent => s with { TextIndent = source.TextIndent },
+        PropertyId.WhiteSpaceCollapse => s with { WhiteSpaceCollapse = source.WhiteSpaceCollapse },
+        PropertyId.TextWrapMode => s with { TextWrapMode = source.TextWrapMode },
+        PropertyId.WordBreak => s with { WordBreak = source.WordBreak },
+        PropertyId.OverflowWrap => s with { OverflowWrap = source.OverflowWrap },
+        PropertyId.LetterSpacing => s with { LetterSpacing = source.LetterSpacing },
+        PropertyId.WordSpacing => s with { WordSpacing = source.WordSpacing },
+        PropertyId.VerticalAlign => s with { VerticalAlign = source.VerticalAlign },
+        PropertyId.Direction => s with { Direction = source.Direction },
+        PropertyId.BackgroundColor => s with { BackgroundColor = source.BackgroundColor },
+        PropertyId.BackgroundImage => s with { BackgroundImage = source.BackgroundImage },
+        PropertyId.BackgroundRepeat => s with { BackgroundRepeat = source.BackgroundRepeat },
+        PropertyId.BackgroundPositionX => s with { BackgroundPositionX = source.BackgroundPositionX },
+        PropertyId.BackgroundPositionY => s with { BackgroundPositionY = source.BackgroundPositionY },
+        PropertyId.BackgroundSize => s with { BackgroundSize = source.BackgroundSize },
+        PropertyId.ListStyleType => s with { ListStyleType = source.ListStyleType },
+        PropertyId.ListStylePosition => s with { ListStylePosition = source.ListStylePosition },
+        PropertyId.FlexDirection => s with { FlexDirection = source.FlexDirection },
+        PropertyId.FlexWrap => s with { FlexWrap = source.FlexWrap },
+        PropertyId.JustifyContent => s with { JustifyContent = source.JustifyContent },
+        PropertyId.AlignItems => s with { AlignItems = source.AlignItems },
+        PropertyId.AlignSelf => s with { AlignSelf = source.AlignSelf },
+        PropertyId.AlignContent => s with { AlignContent = source.AlignContent },
+        PropertyId.FlexGrow => s with { FlexGrow = source.FlexGrow },
+        PropertyId.FlexShrink => s with { FlexShrink = source.FlexShrink },
+        PropertyId.FlexBasis => s with { FlexBasis = source.FlexBasis },
+        PropertyId.Order => s with { Order = source.Order },
+        PropertyId.RowGap => s with { RowGap = source.RowGap },
+        PropertyId.ColumnGap => s with { ColumnGap = source.ColumnGap },
+        PropertyId.BorderCollapse => s with { BorderCollapse = source.BorderCollapse },
+        PropertyId.BorderSpacing => s with { BorderSpacingHorizontal = source.BorderSpacingHorizontal, BorderSpacingVertical = source.BorderSpacingVertical },
+        PropertyId.TableLayout => s with { TableLayout = source.TableLayout },
+        PropertyId.CaptionSide => s with { CaptionSide = source.CaptionSide },
+        PropertyId.EmptyCells => s with { EmptyCells = source.EmptyCells },
+        PropertyId.Content => s with { Content = source.Content },
+        PropertyId.ObjectFit => s with { ObjectFit = source.ObjectFit },
+        _ => s,
+    };
+
+    private static Side? BorderSide(PropertyId property, string part) => (property, part) switch
+    {
+        (PropertyId.BorderTopWidth, "Width") or (PropertyId.BorderTopColor, "Color") => Side.Top,
+        (PropertyId.BorderRightWidth, "Width") or (PropertyId.BorderRightColor, "Color") => Side.Right,
+        (PropertyId.BorderBottomWidth, "Width") or (PropertyId.BorderBottomColor, "Color") => Side.Bottom,
+        (PropertyId.BorderLeftWidth, "Width") or (PropertyId.BorderLeftColor, "Color") => Side.Left,
+        _ => null,
+    };
+
+    private static float WidthOf(ComputedStyle style, Side side) => side switch
+    {
+        Side.Top => style.BorderTopWidth,
+        Side.Right => style.BorderRightWidth,
+        Side.Bottom => style.BorderBottomWidth,
+        _ => style.BorderLeftWidth,
+    };
+
+    private static bool Visible(BorderStyle style) => style is not (BorderStyle.None or BorderStyle.Hidden);
+
+    private static float? BorderWidth(CssValue value, Lengths lengths) => value switch
+    {
+        CssKeyword { Value: Keyword.Thin } => 1,
+        CssKeyword { Value: Keyword.Medium } => MediumBorder,
+        CssKeyword { Value: Keyword.Thick } => 5,
+        _ => lengths.Px(value) is { } px && px >= 0 ? px : null,
+    };
+
+    private static Display? DisplayOf(CssValue value) => value is not CssKeyword { Value: var keyword } ? null : keyword switch
+    {
+        Keyword.None => Display.None,
+        Keyword.Contents => Display.Contents,
+        Keyword.Block => new Display(DisplayOutside.Block, DisplayInside.Flow, false),
+        Keyword.FlowRoot => new Display(DisplayOutside.Block, DisplayInside.FlowRoot, false),
+        Keyword.Inline => new Display(DisplayOutside.Inline, DisplayInside.Flow, false),
+        Keyword.InlineBlock => new Display(DisplayOutside.Inline, DisplayInside.FlowRoot, false),
+        Keyword.ListItem => new Display(DisplayOutside.Block, DisplayInside.Flow, true),
+        Keyword.Flex => new Display(DisplayOutside.Block, DisplayInside.Flex, false),
+        Keyword.InlineFlex => new Display(DisplayOutside.Inline, DisplayInside.Flex, false),
+        Keyword.Table => new Display(DisplayOutside.Block, DisplayInside.Table, false),
+        Keyword.InlineTable => new Display(DisplayOutside.Inline, DisplayInside.Table, false),
+        Keyword.TableRowGroup => new Display(DisplayOutside.TableRowGroup, DisplayInside.Flow, false),
+        Keyword.TableHeaderGroup => new Display(DisplayOutside.TableHeaderGroup, DisplayInside.Flow, false),
+        Keyword.TableFooterGroup => new Display(DisplayOutside.TableFooterGroup, DisplayInside.Flow, false),
+        Keyword.TableRow => new Display(DisplayOutside.TableRow, DisplayInside.Flow, false),
+        Keyword.TableCell => new Display(DisplayOutside.TableCell, DisplayInside.Flow, false),
+        Keyword.TableColumnGroup => new Display(DisplayOutside.TableColumnGroup, DisplayInside.Flow, false),
+        Keyword.TableColumn => new Display(DisplayOutside.TableColumn, DisplayInside.Flow, false),
+        Keyword.TableCaption => new Display(DisplayOutside.TableCaption, DisplayInside.Flow, false),
+        _ => null,
+    };
+
+    // CSS Display 2.7: inline-level becomes block-level, layout-internal boxes become block.
+    private static Display Blockify(Display display) => display.Outside switch
+    {
+        DisplayOutside.None or DisplayOutside.Contents or DisplayOutside.Block => display,
+        DisplayOutside.Inline => display with { Outside = DisplayOutside.Block },
+        _ => new Display(DisplayOutside.Block, DisplayInside.Flow, display.ListItem),
+    };
+
+    private static T? Enum<T>(CssValue value)
+        where T : struct, System.Enum =>
+        value is CssKeyword { Value: var keyword } && System.Enum.TryParse<T>(keyword.ToString(), ignoreCase: true, out var result)
+            ? result
+            : null;
+
+    private static IReadOnlyList<string>? FontFamily(CssValue value)
+    {
+        var items = value is CssList list ? list.Items : [value];
+        var result = new List<string>(items.Count);
+        foreach (var item in items)
+        {
+            switch (item)
+            {
+                case CssString text:
+                    result.Add(text.Value);
+                    break;
+                case CssCustomIdent ident:
+                    result.Add(ident.Value);
+                    break;
+                case CssKeyword { Value: var keyword }:
+                    result.Add(keyword switch
+                    {
+                        Keyword.SansSerif => "sans-serif",
+                        Keyword.SystemUi => "system-ui",
+                        _ => keyword.ToString().ToLowerInvariant(),
+                    });
+                    break;
+            }
+        }
+
+        return result.Count == 0 ? null : result;
+    }
+
+    // CSS Fonts 4, 2.2: bolder and lighter relative to the inherited weight.
+    private static int? FontWeight(CssValue value, int parent) => value switch
+    {
+        CssNumber number when number.Value is >= 1 and <= 1000 => (int)MathF.Round(number.Value),
+        CssKeyword { Value: Keyword.Normal } => 400,
+        CssKeyword { Value: Keyword.Bold } => 700,
+        CssKeyword { Value: Keyword.Bolder } => parent < 350 ? 400 : parent < 550 ? 700 : parent < 900 ? 900 : parent,
+        CssKeyword { Value: Keyword.Lighter } => parent < 100 ? parent : parent < 550 ? 100 : parent < 750 ? 400 : 700,
+        _ => null,
+    };
+
+    private static TextDecorationLine? DecorationLine(CssValue value)
+    {
+        var items = value is CssList list ? list.Items : [value];
+        var result = TextDecorationLine.None;
+        foreach (var item in items)
+        {
+            result |= item switch
+            {
+                CssKeyword { Value: Keyword.None } when items.Count == 1 => TextDecorationLine.None,
+                CssKeyword { Value: Keyword.Underline } => TextDecorationLine.Underline,
+                CssKeyword { Value: Keyword.Overline } => TextDecorationLine.Overline,
+                CssKeyword { Value: Keyword.LineThrough } => TextDecorationLine.LineThrough,
+                _ => (TextDecorationLine?)null,
+            } ?? (TextDecorationLine)0xFF;
+        }
+
+        return result == (TextDecorationLine)0xFF || ((byte)result & 0xF8) != 0 ? null : result;
+    }
+
+    private static float? Spacing(CssValue value, Lengths lengths) =>
+        value is CssKeyword { Value: Keyword.Normal } ? 0 : lengths.Px(value);
+
+    private static LengthPercentage? Gap(CssValue value, Lengths lengths) =>
+        value is CssKeyword { Value: Keyword.Normal } ? new LengthPercentage(0, false) : lengths.Lp(value, nonNegative: true);
+
+    private static VerticalAlign? VerticalAlignOf(CssValue value, Lengths lengths) => value switch
+    {
+        CssPercentage percentage => new VerticalAlign(VerticalAlignKind.Percentage, percentage.Value),
+        CssKeyword => Enum<VerticalAlignKind>(value) is { } kind and not (VerticalAlignKind.Length or VerticalAlignKind.Percentage)
+            ? new VerticalAlign(kind, 0)
+            : null,
+        _ => lengths.Px(value) is { } px ? new VerticalAlign(VerticalAlignKind.Length, px) : null,
+    };
+
+    private static BackgroundRepeat? Repeat(CssValue value) => value switch
+    {
+        CssList { Items: [CssKeyword { Value: Keyword.Repeat }, CssKeyword { Value: Keyword.NoRepeat }] } => BackgroundRepeat.RepeatX,
+        CssList { Items: [CssKeyword { Value: Keyword.NoRepeat }, CssKeyword { Value: Keyword.Repeat }] } => BackgroundRepeat.RepeatY,
+        CssList { Items: [var x, var y] } when x == y => Enum<BackgroundRepeat>(x),
+        _ => Enum<BackgroundRepeat>(value),
+    };
+
+    private static LengthPercentage? BackgroundPosition(CssValue value, Lengths lengths, Keyword start, Keyword end) => value switch
+    {
+        CssKeyword { Value: var keyword } when keyword == start => new LengthPercentage(0, true),
+        CssKeyword { Value: Keyword.Center } => new LengthPercentage(50, true),
+        CssKeyword { Value: var keyword } when keyword == end => new LengthPercentage(100, true),
+        _ => lengths.Lp(value),
+    };
+
+    private static BackgroundSize? BackgroundSizeOf(CssValue value, Lengths lengths)
+    {
+        var auto = new LengthPercentageAuto(0, LengthKind.Auto);
+        return value switch
+        {
+            CssKeyword { Value: Keyword.Cover } => new BackgroundSize(BackgroundSizeKind.Cover, auto, auto),
+            CssKeyword { Value: Keyword.Contain } => new BackgroundSize(BackgroundSizeKind.Contain, auto, auto),
+            CssKeyword { Value: Keyword.Auto } => new BackgroundSize(BackgroundSizeKind.Auto, auto, auto),
+            CssList { Items: [var w, var h] } when lengths.Lpa(w, true) is { } width && lengths.Lpa(h, true) is { } height =>
+                new BackgroundSize(BackgroundSizeKind.Explicit, width, height),
+            _ when lengths.Lpa(value, true) is { } width => new BackgroundSize(BackgroundSizeKind.Explicit, width, auto),
+            _ => null,
+        };
+    }
+
+    private static ListStyleType? ListStyle(CssValue value) => value switch
+    {
+        CssKeyword { Value: Keyword.LowerLatin } => ListStyleType.LowerAlpha,
+        CssKeyword { Value: Keyword.UpperLatin } => ListStyleType.UpperAlpha,
+        _ => Enum<ListStyleType>(value),
+    };
+
+    private static int Span(string? attribute, int min, int max) =>
+        int.TryParse(attribute?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var span) && span >= min
+            ? Math.Min(span, max)
+            : 1;
+
+    /// <summary>Length resolution against the element's font size, the root's font size and the viewport.</summary>
+    private readonly record struct Lengths(float FontSize, float RootFontSize, StyleEnvironment Environment)
+    {
+        public float? Px(CssValue value) => value switch
+        {
+            CssLength length => Px(length),
+            CssCalc calc => calc.Terms.Sum(Px),
+            _ => null,
+        };
+
+        public LengthPercentageAuto? Lpa(CssValue value, bool nonNegative = false) => value switch
+        {
+            CssKeyword { Value: Keyword.Auto } => new LengthPercentageAuto(0, LengthKind.Auto),
+            CssPercentage percentage when !nonNegative || percentage.Value >= 0 => new LengthPercentageAuto(percentage.Value, LengthKind.Percentage),
+            _ when Px(value) is { } px && (!nonNegative || px >= 0) => new LengthPercentageAuto(px, LengthKind.Length),
+            _ => null,
+        };
+
+        public LengthPercentage? Lp(CssValue value, bool nonNegative = false) => value switch
+        {
+            CssPercentage percentage when !nonNegative || percentage.Value >= 0 => new LengthPercentage(percentage.Value, true),
+            _ when Px(value) is { } px && (!nonNegative || px >= 0) => new LengthPercentage(px, false),
+            _ => null,
+        };
+
+        public MaxSize? Max(CssValue value) => value switch
+        {
+            CssKeyword { Value: Keyword.None } => new MaxSize(0, LengthKind.None),
+            CssPercentage { Value: >= 0 } percentage => new MaxSize(percentage.Value, LengthKind.Percentage),
+            _ when Px(value) is { } px && px >= 0 => new MaxSize(px, LengthKind.Length),
+            _ => null,
+        };
+
+        public CornerRadius? Radius(CssValue value) => value switch
+        {
+            CssList { Items: [var h, var v] } when Lp(h, true) is { } horizontal && Lp(v, true) is { } vertical => new CornerRadius(horizontal, vertical),
+            _ when Lp(value, true) is { } both => new CornerRadius(both, both),
+            _ => null,
+        };
+
+        private float Px(CssLength length)
+        {
+            var viewport = Environment.ViewportCssPx;
+            return length.Unit switch
+            {
+                LengthUnit.Em => length.Value * FontSize,
+                LengthUnit.Rem => length.Value * RootFontSize,
+
+                // Without font metrics in the style engine: the CSS Values 4 fallback of 0.5em for ex and ch.
+                LengthUnit.Ex or LengthUnit.Ch => length.Value * FontSize / 2,
+                LengthUnit.Vw => length.Value * viewport.Width / 100,
+                LengthUnit.Vh => length.Value * viewport.Height / 100,
+                LengthUnit.VMin => length.Value * Math.Min(viewport.Width, viewport.Height) / 100,
+                LengthUnit.VMax => length.Value * Math.Max(viewport.Width, viewport.Height) / 100,
+                _ => AbsoluteToPx(length) ?? 0,
+            };
+        }
+    }
+}

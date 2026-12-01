@@ -2,7 +2,7 @@ using System.Reflection;
 
 namespace ManagedWebEngine.Contracts.Tests;
 
-/// <summary>No type of a third-party library appears in a public contract signature (design principle 2).</summary>
+/// <summary>No type of a third-party library appears in a public contract or implementation signature (design principle 2).</summary>
 public sealed class PublicSurfaceTests
 {
     private static readonly string[] AllowedNamespaces =
