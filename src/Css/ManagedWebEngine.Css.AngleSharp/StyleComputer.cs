@@ -8,7 +8,7 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// lengths to px (percentages kept where layout resolves them), keywords to enums, currentcolor, border widths of
 /// none/hidden borders, colspan/rowspan and blockification (CSS Display 2.7).
 /// </summary>
-internal static class StyleComputer
+internal static partial class StyleComputer
 {
     private const float MediumBorder = 3;
 
@@ -37,11 +37,18 @@ internal static class StyleComputer
         bool[] borderCurrentColor = [true, true, true, true];
         var decorationCurrentColor = true;
         var backgroundCurrentColor = false;
+        Dictionary<PropertyId, CssValue>? layerValues = null;
 
         foreach (var (property, value) in values)
         {
             if (property == PropertyId.FontSize)
             {
+                continue;
+            }
+
+            if (IsLayerProperty(property))
+            {
+                (layerValues ??= [])[property] = value;
                 continue;
             }
 
@@ -137,6 +144,11 @@ internal static class StyleComputer
             TextDecorationColor = decorationCurrentColor ? style.Color : style.TextDecorationColor,
             BackgroundColor = backgroundCurrentColor ? style.Color : style.BackgroundColor,
         };
+
+        if (layerValues is not null)
+        {
+            style = style with { BackgroundLayers = BackgroundLayers(layerValues, parentStyle, lengths, style.Color) };
+        }
 
         if (!isPseudo && element.IsHtml && element.LocalName is "td" or "th")
         {
@@ -331,21 +343,6 @@ internal static class StyleComputer
                     CssColorValue color => s with { BackgroundColor = color.Value },
                     _ => s,
                 };
-            case PropertyId.BackgroundImage:
-                return value switch
-                {
-                    CssUrl url => s with { BackgroundImage = url.Value },
-                    CssKeyword { Value: Keyword.None } => s with { BackgroundImage = null },
-                    _ => s,
-                };
-            case PropertyId.BackgroundRepeat:
-                return Repeat(value) is { } repeat ? s with { BackgroundRepeat = repeat } : s;
-            case PropertyId.BackgroundPositionX:
-                return BackgroundPosition(value, lengths, Keyword.Left, Keyword.Right) is { } x ? s with { BackgroundPositionX = x } : s;
-            case PropertyId.BackgroundPositionY:
-                return BackgroundPosition(value, lengths, Keyword.Top, Keyword.Bottom) is { } y ? s with { BackgroundPositionY = y } : s;
-            case PropertyId.BackgroundSize:
-                return BackgroundSizeOf(value, lengths) is { } size ? s with { BackgroundSize = size } : s;
             case PropertyId.ListStyleType:
                 return ListStyle(value) is { } listStyle ? s with { ListStyleType = listStyle } : s;
             case PropertyId.ListStylePosition:
@@ -467,11 +464,6 @@ internal static class StyleComputer
         PropertyId.VerticalAlign => s with { VerticalAlign = source.VerticalAlign },
         PropertyId.Direction => s with { Direction = source.Direction },
         PropertyId.BackgroundColor => s with { BackgroundColor = source.BackgroundColor },
-        PropertyId.BackgroundImage => s with { BackgroundImage = source.BackgroundImage },
-        PropertyId.BackgroundRepeat => s with { BackgroundRepeat = source.BackgroundRepeat },
-        PropertyId.BackgroundPositionX => s with { BackgroundPositionX = source.BackgroundPositionX },
-        PropertyId.BackgroundPositionY => s with { BackgroundPositionY = source.BackgroundPositionY },
-        PropertyId.BackgroundSize => s with { BackgroundSize = source.BackgroundSize },
         PropertyId.ListStyleType => s with { ListStyleType = source.ListStyleType },
         PropertyId.ListStylePosition => s with { ListStylePosition = source.ListStylePosition },
         PropertyId.FlexDirection => s with { FlexDirection = source.FlexDirection },
@@ -633,37 +625,6 @@ internal static class StyleComputer
             : null,
         _ => lengths.Px(value) is { } px ? new VerticalAlign(VerticalAlignKind.Length, px) : null,
     };
-
-    private static BackgroundRepeat? Repeat(CssValue value) => value switch
-    {
-        CssList { Items: [CssKeyword { Value: Keyword.Repeat }, CssKeyword { Value: Keyword.NoRepeat }] } => BackgroundRepeat.RepeatX,
-        CssList { Items: [CssKeyword { Value: Keyword.NoRepeat }, CssKeyword { Value: Keyword.Repeat }] } => BackgroundRepeat.RepeatY,
-        CssList { Items: [var x, var y] } when x == y => Enum<BackgroundRepeat>(x),
-        _ => Enum<BackgroundRepeat>(value),
-    };
-
-    private static LengthPercentage? BackgroundPosition(CssValue value, Lengths lengths, Keyword start, Keyword end) => value switch
-    {
-        CssKeyword { Value: var keyword } when keyword == start => new LengthPercentage(0, true),
-        CssKeyword { Value: Keyword.Center } => new LengthPercentage(50, true),
-        CssKeyword { Value: var keyword } when keyword == end => new LengthPercentage(100, true),
-        _ => lengths.Lp(value),
-    };
-
-    private static BackgroundSize? BackgroundSizeOf(CssValue value, Lengths lengths)
-    {
-        var auto = new LengthPercentageAuto(0, LengthKind.Auto);
-        return value switch
-        {
-            CssKeyword { Value: Keyword.Cover } => new BackgroundSize(BackgroundSizeKind.Cover, auto, auto),
-            CssKeyword { Value: Keyword.Contain } => new BackgroundSize(BackgroundSizeKind.Contain, auto, auto),
-            CssKeyword { Value: Keyword.Auto } => new BackgroundSize(BackgroundSizeKind.Auto, auto, auto),
-            CssList { Items: [var w, var h] } when lengths.Lpa(w, true) is { } width && lengths.Lpa(h, true) is { } height =>
-                new BackgroundSize(BackgroundSizeKind.Explicit, width, height),
-            _ when lengths.Lpa(value, true) is { } width => new BackgroundSize(BackgroundSizeKind.Explicit, width, auto),
-            _ => null,
-        };
-    }
 
     private static ListStyleType? ListStyle(CssValue value) => value switch
     {

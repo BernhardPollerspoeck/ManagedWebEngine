@@ -8,7 +8,8 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// <summary>
 /// Maps AngleSharp's longhand declarations to the own <see cref="Declaration"/>s. AngleSharp has expanded the shorthands;
 /// colors come from its typed color value, everything else from its normalized serialization. Values the own model
-/// cannot express (calc(), var(), gradients, unknown keywords) drop the declaration (design 4.3.1 and Q7).
+/// cannot express (calc(), var(), unknown keywords) drop the declaration (design 4.3.1 and Q7). The background longhands
+/// take comma-separated layer lists: one layer is the value itself, several a <see cref="CssList"/> with comma separator.
 /// </summary>
 internal static class DeclarationMapper
 {
@@ -85,6 +86,9 @@ internal static class DeclarationMapper
         ["background-position-x"] = PropertyId.BackgroundPositionX,
         ["background-position-y"] = PropertyId.BackgroundPositionY,
         ["background-size"] = PropertyId.BackgroundSize,
+        ["background-clip"] = PropertyId.BackgroundClip,
+        ["background-origin"] = PropertyId.BackgroundOrigin,
+        ["background-attachment"] = PropertyId.BackgroundAttachment,
         ["list-style-type"] = PropertyId.ListStyleType,
         ["list-style-position"] = PropertyId.ListStylePosition,
         ["flex-direction"] = PropertyId.FlexDirection,
@@ -112,6 +116,13 @@ internal static class DeclarationMapper
     private static readonly HashSet<PropertyId> NumberProperties =
     [
         PropertyId.Opacity, PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.LineHeight, PropertyId.FontWeight,
+    ];
+
+    // Background longhands with one value per layer (CSS Backgrounds 3, §3); background-repeat is combined in Map.
+    private static readonly HashSet<PropertyId> LayerProperties =
+    [
+        PropertyId.BackgroundImage, PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY, PropertyId.BackgroundSize,
+        PropertyId.BackgroundClip, PropertyId.BackgroundOrigin, PropertyId.BackgroundAttachment,
     ];
 
     private static readonly HashSet<PropertyId> LengthProperties =
@@ -178,6 +189,11 @@ internal static class DeclarationMapper
             return null;
         }
 
+        if (LayerProperties.Contains(id))
+        {
+            return MapLayers(id, text, baseUrl);
+        }
+
         if (text.Contains("calc(", StringComparison.OrdinalIgnoreCase))
         {
             // calc() on lengths only, and only where a length can stand (ticket #1125); percentages drop it.
@@ -191,8 +207,6 @@ internal static class DeclarationMapper
                 return MapColor(text, raw);
             case PropertyId.FontFamily:
                 return MapFontFamily(text);
-            case PropertyId.BackgroundImage:
-                return MapBackgroundImage(text, baseUrl);
             case PropertyId.Content:
                 return MapContent(text);
             case PropertyId.ZIndex or PropertyId.Order:
@@ -276,21 +290,63 @@ internal static class DeclarationMapper
         return items.Count == 0 ? null : new CssList(items, ListSeparator.Comma);
     }
 
-    private static CssValue? MapBackgroundImage(string text, Url baseUrl)
+    /// <summary>A comma-separated layer list; one invalid layer drops the declaration.</summary>
+    private static CssValue? MapLayers(PropertyId id, string text, Url baseUrl)
     {
-        // M1 paints one layer (design 4.3.3): the first one.
-        var first = text.Split(',', 2)[0].Trim();
-        if (first.Equals("none", StringComparison.OrdinalIgnoreCase))
+        var layers = GradientParser.Split(text, ',');
+        var items = new List<CssValue>(layers.Count);
+        foreach (var layer in layers)
+        {
+            CssValue? item;
+            if (id == PropertyId.BackgroundImage)
+            {
+                item = MapImage(layer, baseUrl);
+            }
+            else if (layer.Contains("calc(", StringComparison.OrdinalIgnoreCase))
+            {
+                item = null;
+            }
+            else
+            {
+                var tokens = layer.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var mapped = tokens.Select(token => MapToken(id, token)).ToList();
+                item = mapped.Contains(null) ? null : mapped.Count == 1 ? mapped[0] : new CssList(mapped!, ListSeparator.Space);
+            }
+
+            if (item is null)
+            {
+                return null;
+            }
+
+            items.Add(item);
+        }
+
+        return items.Count switch
+        {
+            0 => null,
+            1 => items[0],
+            _ => new CssList(items, ListSeparator.Comma),
+        };
+    }
+
+    private static CssValue? MapImage(string text, Url baseUrl)
+    {
+        if (text.Equals("none", StringComparison.OrdinalIgnoreCase))
         {
             return new CssKeyword(Keyword.None);
         }
 
-        if (!first.StartsWith("url(", StringComparison.OrdinalIgnoreCase) || !first.EndsWith(')'))
+        if (text.Contains("gradient(", StringComparison.OrdinalIgnoreCase))
+        {
+            return GradientParser.Parse(text);
+        }
+
+        if (!text.StartsWith("url(", StringComparison.OrdinalIgnoreCase) || !text.EndsWith(')'))
         {
             return null;
         }
 
-        var inner = first[4..^1].Trim();
+        var inner = text[4..^1].Trim();
         var href = Unquote(inner) ?? inner;
         return Url.TryParse(href, baseUrl, out var url) && url is not null ? new CssUrl(url) : null;
     }
@@ -350,6 +406,29 @@ internal static class DeclarationMapper
         if (WideKeyword(x) is { } wide)
         {
             return wide;
+        }
+
+        var xs = GradientParser.Split(x, ',');
+        var ys = GradientParser.Split(y, ',');
+        if (xs.Count != ys.Count || xs.Count == 0)
+        {
+            return null;
+        }
+
+        if (xs.Count > 1)
+        {
+            var layers = new List<CssValue>(xs.Count);
+            for (var i = 0; i < xs.Count; i++)
+            {
+                if (CombineRepeat(xs[i], ys[i]) is not { } layer || layer is CssWideKeyword)
+                {
+                    return null;
+                }
+
+                layers.Add(layer);
+            }
+
+            return new CssList(layers, ListSeparator.Comma);
         }
 
         var repeatX = x.Equals("repeat", StringComparison.OrdinalIgnoreCase);
