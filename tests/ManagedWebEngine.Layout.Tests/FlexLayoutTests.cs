@@ -245,6 +245,127 @@ public sealed class FlexLayoutTests
     }
 
     [Fact]
+    public void Items_with_a_fixed_width_shrink_below_it()
+    {
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", Flex with { Width = Px(300) });
+        var a = page.Add(flex, "div", Item(200, 10));
+        var b = page.Add(flex, "div", Item(200, 10));
+
+        var tree = page.Layout();
+
+        Assert.Equal(150, tree.BoxOf(a).Width);
+        Assert.Equal((150f, 150f), (tree.BoxOf(b).X, tree.BoxOf(b).Width));
+    }
+
+    [Fact]
+    public void A_fixed_width_sidebar_shrinks_next_to_a_growing_main_area()
+    {
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", Flex with { Width = Px(150) });
+        var aside = page.Add(flex, "div", BlockStyle with { Width = Px(180) });
+        page.AddText(aside, "aaaa");
+        var main = page.Add(flex, "div", BlockStyle with { FlexGrow = 1, FlexBasis = Px(0) });
+        page.AddText(main, "bbbbbbbbbb");
+
+        var tree = page.Layout();
+
+        // main keeps its automatic minimum (80, the longest word); the sidebar shrinks from 180 to the remaining 70.
+        Assert.Equal(70, tree.BoxOf(aside).Width);
+        Assert.Equal((70f, 80f), (tree.BoxOf(main).X, tree.BoxOf(main).Width));
+    }
+
+    [Fact]
+    public void A_fixed_width_item_does_not_shrink_below_its_longest_word()
+    {
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", Flex with { Width = Px(100) });
+        var a = page.Add(flex, "div", BlockStyle with { Width = Px(200) });
+        page.AddText(a, "aaaaaaaaaa");
+        var b = page.Add(flex, "div", Basis(100));
+
+        var tree = page.Layout();
+
+        // The automatic minimum is the smaller of the width (200) and the min-content size (80).
+        Assert.Equal(80, tree.BoxOf(a).Width);
+        Assert.Equal(20, tree.BoxOf(b).Width);
+    }
+
+    [Fact]
+    public void Column_items_with_a_fixed_height_shrink_below_it()
+    {
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", Flex with { FlexDirection = FlexDirection.Column, Height = Px(100) });
+        var a = page.Add(flex, "div", BlockStyle with { Height = Px(80) });
+        var b = page.Add(flex, "div", BlockStyle with { Height = Px(80) });
+        page.AddText(b, "x");
+
+        var tree = page.Layout();
+
+        Assert.Equal((0f, 50f), (tree.BoxOf(a).Y, tree.BoxOf(a).Height));
+        Assert.Equal((50f, 50f), (tree.BoxOf(b).Y, tree.BoxOf(b).Height));
+    }
+
+    [Fact]
+    public void Flex_basis_content_uses_the_content_size_instead_of_the_width()
+    {
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", Flex);
+        var content = page.Add(flex, "div", BlockStyle with { Width = Px(200), FlexBasis = new(0, LengthKind.Content), PaddingLeft = new(4, false) });
+        page.AddText(content, "hello");
+        var auto = page.Add(flex, "div", BlockStyle with { Width = Px(200) });
+        page.AddText(auto, "hello");
+
+        var tree = page.Layout();
+
+        Assert.Equal(4 + 40, tree.BoxOf(content).Width);
+        Assert.Equal(200, tree.BoxOf(auto).Width);
+    }
+
+    [Fact]
+    public void Flex_basis_content_in_a_column_uses_the_content_height()
+    {
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", Flex with { FlexDirection = FlexDirection.Column });
+        var a = page.Add(flex, "div", BlockStyle with { Height = Px(100), FlexBasis = new(0, LengthKind.Content) });
+        page.AddText(a, "hi");
+
+        var tree = page.Layout();
+
+        Assert.Equal(16, tree.BoxOf(a).Height);
+        Assert.Equal(16, tree.BoxOf(flex).Height);
+    }
+
+    [Fact]
+    public void Overflow_clip_keeps_the_automatic_minimum_size()
+    {
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", Flex with { Width = Px(100) });
+        var a = page.Add(flex, "div", BlockStyle with { OverflowX = Overflow.Clip, OverflowY = Overflow.Clip, FlexBasis = Px(100) });
+        page.AddText(a, "aaaaaaaaaa");
+        var b = page.Add(flex, "div", Basis(100));
+
+        var tree = page.Layout();
+
+        Assert.Equal(80, tree.BoxOf(a).Width);
+        Assert.Equal(20, tree.BoxOf(b).Width);
+    }
+
+    [Fact]
+    public void Flex_items_keep_the_margins_of_their_children_inside()
+    {
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", Flex);
+        var item = page.Add(flex, "div", BlockStyle);
+        var child = page.Add(item, "div", BlockStyle with { Height = Px(10), MarginTop = Px(20) });
+
+        var tree = page.Layout();
+
+        Assert.Equal((0f, 30f), (tree.BoxOf(item).Y, tree.BoxOf(item).Height));
+        Assert.Equal(20, tree.BoxOf(child).Y);
+    }
+
+    [Fact]
     public void Gap_separates_items_and_lines()
     {
         var page = new LayoutHarness();
@@ -414,6 +535,25 @@ public sealed class FlexLayoutTests
         Assert.Equal(8.8f, tree.BoxOf(small).Y, 3);
         Assert.Equal(texts[0].Y + ((TextFragment)texts[0].Fragment).Baseline, texts[1].Y + ((TextFragment)texts[1].Fragment).Baseline, 3);
         Assert.Equal(32, tree.BoxOf(flex).Height, 3);
+    }
+
+    [Fact]
+    public void Baseline_alignment_with_wrap_reverse_lines_up_the_baselines()
+    {
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", Flex with { FlexWrap = FlexWrap.WrapReverse, AlignItems = AlignItems.Baseline });
+        var big = page.Add(flex, "div", BlockStyle with { FontSize = 32 });
+        page.AddText(big, "Big");
+        var small = page.Add(flex, "div", BlockStyle with { PaddingTop = new(4, false) });
+        page.AddText(small, "small");
+
+        var tree = page.Layout();
+
+        // The cross-start edge is the bottom: big (6.4 from its bottom to the baseline) sits flush there, small moves to 8.8.
+        var texts = tree.Texts();
+        Assert.Equal(0, tree.BoxOf(big).Y, 3);
+        Assert.Equal(8.8f, tree.BoxOf(small).Y, 3);
+        Assert.Equal(texts[0].Y + ((TextFragment)texts[0].Fragment).Baseline, texts[1].Y + ((TextFragment)texts[1].Fragment).Baseline, 3);
     }
 
     [Fact]

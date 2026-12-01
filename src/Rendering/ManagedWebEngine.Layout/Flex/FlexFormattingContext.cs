@@ -70,7 +70,8 @@ public sealed class FlexFormattingContext : IFormattingContext
         }
         else
         {
-            var maxHeight = MaxSize(style.MaxHeight, style.BoxSizing, extrasHeight, space.PercentageResolutionBlockSize);
+            var maxHeight = space.IsContentBlockSize ? float.PositiveInfinity
+                : MaxSize(style.MaxHeight, style.BoxSizing, extrasHeight, space.PercentageResolutionBlockSize);
             lineLimit = definiteHeight ?? (float.IsPositiveInfinity(maxHeight) ? float.PositiveInfinity : Math.Max(0, maxHeight - extrasHeight));
         }
 
@@ -142,8 +143,9 @@ public sealed class FlexFormattingContext : IFormattingContext
                 var outer = item.CrossSize + item.CrossMargins;
                 if (isRow && item.Align == Align.Baseline && !item.AutoCrossStart && !item.AutoCrossEnd)
                 {
-                    ascent = Math.Max(ascent, item.MarginCrossStart + item.Baseline);
-                    descent = Math.Max(descent, outer - item.MarginCrossStart - item.Baseline);
+                    var baseline = item.BaselineFromCrossStart;
+                    ascent = Math.Max(ascent, item.MarginCrossStart + baseline);
+                    descent = Math.Max(descent, outer - item.MarginCrossStart - baseline);
                 }
                 else
                 {
@@ -311,6 +313,19 @@ public sealed class FlexFormattingContext : IFormattingContext
     public IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context)
     {
         ArgumentNullException.ThrowIfNull(box);
+        var (min, max) = ContentSizes(box, context);
+        return LayoutHelpers.ApplyOwnWidth(box.Style, min, max);
+    }
+
+    public IntrinsicSizes ComputeContentIntrinsicSizes(Box box, ILayoutContext context)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        var (min, max) = ContentSizes(box, context);
+        return LayoutHelpers.ApplyExtras(box.Style, min, max);
+    }
+
+    private static (float Min, float Max) ContentSizes(Box box, ILayoutContext context)
+    {
         ArgumentNullException.ThrowIfNull(context);
         var style = box.Style;
         var isRow = style.FlexDirection is FlexDirection.Row or FlexDirection.RowReverse;
@@ -344,7 +359,7 @@ public sealed class FlexFormattingContext : IFormattingContext
             count++;
         }
 
-        return LayoutHelpers.ApplyOwnWidth(style, min, max);
+        return (min, max);
     }
 
     private const float Epsilon = 0.01f;
@@ -377,18 +392,20 @@ public sealed class FlexFormattingContext : IFormattingContext
             IsFixedBlockSize = true,
         });
 
-    // The content size of an item along the main axis: its max-content width (rows) or its height at its width (columns).
+    // The content size of an item along the main axis, without its own width/height and min/max: its min-content or
+    // max-content width (rows) or its content height at its width (columns).
     private static float ContentMainSize(Item item, bool isRow, float contentWidth, float? definiteHeight, ILayoutContext context, bool min)
     {
         if (isRow)
         {
-            var sizes = context.GetIntrinsicSizes(item.Box);
+            var sizes = context.GetContentIntrinsicSizes(item.Box);
             return min ? sizes.MinContent : Math.Max(sizes.MinContent, sizes.MaxContent);
         }
 
         return context.LayoutChild(item.Box, new ConstraintSpace(item.CrossSize, null, contentWidth, definiteHeight)
         {
             IsFixedInlineSize = true,
+            IsContentBlockSize = true,
         }).Fragment.Size.Height;
     }
 
@@ -408,6 +425,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         {
             LengthKind.Length or LengthKind.Percentage when Size(basis, style.BoxSizing, extras, mainBasis) is { } fromBasis => fromBasis,
             LengthKind.Auto when specified is { } fromSize => fromSize,
+            // content, auto without a definite size, and a percentage against an indefinite main size.
             _ => ContentSize(),
         };
 
@@ -417,7 +435,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         {
             item.Min = minSize;
         }
-        else if (minProperty.Kind == LengthKind.Auto && !LayoutHelpers.ClipsOverflow(style))
+        else if (minProperty.Kind == LengthKind.Auto && !IsScrollContainer(style))
         {
             // §4.5: the content size suggestion, capped by a specified size suggestion and the max main size.
             var suggestion = isRow ? ContentMainSize(item, isRow, contentWidth, definiteHeight, context, min: true) : ContentSize();
@@ -535,7 +553,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         {
             Align.FlexEnd => item.MarginCrossStart + free,
             Align.Center => item.MarginCrossStart + free / 2,
-            Align.Baseline => line.Ascent - item.Baseline,
+            Align.Baseline => line.Ascent - item.BaselineFromCrossStart,
             _ => item.MarginCrossStart,
         };
     }
@@ -553,6 +571,11 @@ public sealed class FlexFormattingContext : IFormattingContext
         Distribution.Evenly => free > 0 ? (free / (count + 1), free / (count + 1)) : (free / 2, 0),
         _ => (0, 0),
     };
+
+    // §4.5: only scroll containers lose the automatic minimum size; overflow: clip does not make one.
+    private static bool IsScrollContainer(ComputedStyle style) =>
+        style.OverflowX is Overflow.Hidden or Overflow.Scroll or Overflow.Auto
+        || style.OverflowY is Overflow.Hidden or Overflow.Scroll or Overflow.Auto;
 
     private static bool CrossSizeIsSpecified(Item item, bool isRow, float? definiteHeight)
     {
@@ -618,6 +641,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         {
             Box = box;
             Edges = edges;
+            WrapReverse = wrapReverse;
             var margin = edges.Margin;
             var auto = edges.AutoMargins;
             var (mainStart, mainEnd, autoMainStart, autoMainEnd) = isRow
@@ -713,8 +737,16 @@ public sealed class FlexFormattingContext : IFormattingContext
         /// <summary>The border-box cross size.</summary>
         public float CrossSize { get; set; }
 
-        /// <summary>The first baseline from the item's cross-start border edge (rows).</summary>
+        /// <summary>The first baseline from the item's top border edge (rows).</summary>
         public float Baseline { get; set; }
+
+        /// <summary>
+        /// The baseline's distance from the item's cross-start border edge: from the top, or from the bottom with wrap-reverse,
+        /// where the cross-start edge is the bottom (§8.3: the item with the largest such distance sits flush at the line's cross-start).
+        /// </summary>
+        public float BaselineFromCrossStart => WrapReverse ? CrossSize - Baseline : Baseline;
+
+        private bool WrapReverse { get; }
 
         public float MainPosition { get; set; }
 

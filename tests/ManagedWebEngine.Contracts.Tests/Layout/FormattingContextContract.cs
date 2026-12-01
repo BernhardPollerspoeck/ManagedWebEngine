@@ -23,8 +23,10 @@ public abstract class FormattingContextContract
 
     protected abstract IFormattingContext CreateContext();
 
-    /// <summary>A box with <see cref="Boxed"/> style whose contents the context lays out.</summary>
-    protected abstract Box CreateBox();
+    /// <summary>A box with the given style (based on <see cref="Boxed"/>) whose contents the context lays out.</summary>
+    protected abstract Box CreateBox(ComputedStyle style);
+
+    private Box CreateBox() => CreateBox(Boxed);
 
     [Fact]
     public void Returns_the_fragment_of_the_box_with_resolved_borders_and_padding()
@@ -79,6 +81,32 @@ public abstract class FormattingContextContract
         Assert.True(sizes.MinContent >= 2);
     }
 
+    [Fact]
+    public void Content_intrinsic_sizes_ignore_the_own_width()
+    {
+        var context = CreateContext();
+        var layout = new TestLayoutContext();
+
+        var withWidth = context.ComputeContentIntrinsicSizes(CreateBox(Boxed with { Width = new(1000, LengthKind.Length) }), layout);
+        var intrinsic = context.ComputeIntrinsicSizes(CreateBox(Boxed with { Width = new(1000, LengthKind.Length) }), layout);
+
+        Assert.Equal(context.ComputeIntrinsicSizes(CreateBox(), layout), withWidth);
+        Assert.Equal(new IntrinsicSizes(1000 + 2, 1000 + 2), intrinsic);
+    }
+
+    [Fact]
+    public void Measuring_the_content_block_size_ignores_height_and_min_height()
+    {
+        var context = CreateContext();
+        var tall = CreateBox(Boxed with { Height = new(500, LengthKind.Length), MinHeight = new(400, LengthKind.Length) });
+
+        var measured = context.Layout(tall, Fixed(200) with { IsContentBlockSize = true }, new TestLayoutContext()).Fragment;
+        var auto = context.Layout(CreateBox(), Fixed(200), new TestLayoutContext()).Fragment;
+
+        Assert.Equal(auto.Size.Height, measured.Size.Height);
+        Assert.True(measured.Size.Height < 400);
+    }
+
     private static ConstraintSpace Fixed(float width) => new(width, null, width, null) { IsFixedInlineSize = true };
 }
 
@@ -86,9 +114,9 @@ public sealed class BlockFormattingContextContract : FormattingContextContract
 {
     protected override IFormattingContext CreateContext() => new BlockFormattingContext();
 
-    protected override Box CreateBox()
+    protected override Box CreateBox(ComputedStyle style)
     {
-        var box = new BlockContainerBox(null, Boxed, childrenAreInline: false, establishesBfc: true);
+        var box = new BlockContainerBox(null, style, childrenAreInline: false, establishesBfc: true);
         box.AppendChild(new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: false));
         return box;
     }
@@ -98,9 +126,9 @@ public sealed class InlineFormattingContextContract : FormattingContextContract
 {
     protected override IFormattingContext CreateContext() => new InlineFormattingContext();
 
-    protected override Box CreateBox()
+    protected override Box CreateBox(ComputedStyle style)
     {
-        var box = new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: true);
+        var box = new BlockContainerBox(null, style, childrenAreInline: true, establishesBfc: true);
         box.AppendChild(new TextBox(null, ComputedStyle.InheritFrom(Boxed), "some words to lay out"));
         return box;
     }
@@ -110,9 +138,9 @@ public sealed class FlexFormattingContextContract : FormattingContextContract
 {
     protected override IFormattingContext CreateContext() => new FlexFormattingContext();
 
-    protected override Box CreateBox()
+    protected override Box CreateBox(ComputedStyle style)
     {
-        var box = new FlexContainerBox(null, Boxed with { Display = new Display(DisplayOutside.Block, DisplayInside.Flex, false) });
+        var box = new FlexContainerBox(null, style with { Display = new Display(DisplayOutside.Block, DisplayInside.Flex, false) });
         box.AppendChild(new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: true));
         box.AppendChild(new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: true));
         return box;

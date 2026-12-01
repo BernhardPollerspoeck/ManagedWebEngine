@@ -67,6 +67,17 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Flex_basis_content_computes_to_content()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+
+        Update(document, "p { flex-basis: content }");
+
+        Assert.Equal(LengthKind.Content, Style(p).FlexBasis.Kind);
+    }
+
+    [Fact]
     public void Style_attribute_wins_over_selectors()
     {
         var (document, body) = Page();

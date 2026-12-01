@@ -28,11 +28,21 @@ internal static class LayoutHelpers
         return BoxModel.ClampInlineSize(box.Style, edges, width, space.PercentageResolutionInlineSize);
     }
 
-    /// <summary>The border-box height: the parent's when fixed, else from the style and the content height.</summary>
-    public static float ResolveOwnBlockSize(Box box, in BoxEdges edges, in ConstraintSpace space, float contentHeight) =>
-        space.IsFixedBlockSize && space.AvailableBlockSize is { } fixedHeight
-            ? fixedHeight
+    /// <summary>
+    /// The border-box height: the parent's when fixed, the content height plus borders and padding when the parent measures
+    /// the content height, else from the style and the content height.
+    /// </summary>
+    public static float ResolveOwnBlockSize(Box box, in BoxEdges edges, in ConstraintSpace space, float contentHeight)
+    {
+        if (space.IsFixedBlockSize && space.AvailableBlockSize is { } fixedHeight)
+        {
+            return fixedHeight;
+        }
+
+        return space.IsContentBlockSize
+            ? contentHeight + edges.Border.Top + edges.Border.Bottom + edges.Padding.Top + edges.Padding.Bottom
             : BoxModel.ResolveBlockSize(box.Style, edges, contentHeight, space.PercentageResolutionBlockSize);
+    }
 
     /// <summary>The definite content-box height of the box before its contents are laid out, null if it depends on them.</summary>
     public static float? DefiniteContentBlockSize(Box box, in BoxEdges edges, in ConstraintSpace space)
@@ -41,6 +51,11 @@ internal static class LayoutHelpers
         if (space.IsFixedBlockSize && space.AvailableBlockSize is { } fixedHeight)
         {
             return Math.Max(0, fixedHeight - extras);
+        }
+
+        if (space.IsContentBlockSize)
+        {
+            return null;
         }
 
         var height = box.Style.Height;
@@ -70,16 +85,17 @@ internal static class LayoutHelpers
         return style.BoxSizing == BoxSizing.BorderBox ? Math.Max(style.Width.Value, extras) : style.Width.Value + extras;
     }
 
+    /// <summary>Intrinsic sizes of the contents (border box without margins) with borders and padding but not the box's own width.</summary>
+    public static IntrinsicSizes ApplyExtras(ComputedStyle style, float contentMin, float contentMax)
+    {
+        var extras = FixedInlineExtras(style);
+        return new IntrinsicSizes(contentMin + extras, Math.Max(contentMin, contentMax) + extras);
+    }
+
     /// <summary>Intrinsic sizes of the contents (border box without margins) with the box's own fixed width, borders and padding applied.</summary>
     public static IntrinsicSizes ApplyOwnWidth(ComputedStyle style, float contentMin, float contentMax)
     {
-        if (FixedBorderBoxWidth(style) is { } fixedWidth)
-        {
-            return new IntrinsicSizes(fixedWidth, fixedWidth);
-        }
-
-        var extras = FixedInlineExtras(style);
-        return new IntrinsicSizes(contentMin + extras, Math.Max(contentMin, contentMax) + extras);
+        return FixedBorderBoxWidth(style) is { } fixedWidth ? new IntrinsicSizes(fixedWidth, fixedWidth) : ApplyExtras(style, contentMin, contentMax);
     }
 
     /// <summary>The offset position: relative adds left/top (or subtracts right/bottom), percentages against the containing block.</summary>

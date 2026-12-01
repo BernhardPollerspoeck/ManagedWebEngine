@@ -371,7 +371,7 @@ internal static class StyleComputer
             case PropertyId.FlexShrink:
                 return value is CssNumber { Value: >= 0 } shrink ? s with { FlexShrink = shrink.Value } : s;
             case PropertyId.FlexBasis:
-                return value is CssKeyword { Value: Keyword.Content } ? s with { FlexBasis = new LengthPercentageAuto(0, LengthKind.Auto) }
+                return value is CssKeyword { Value: Keyword.Content } ? s with { FlexBasis = new LengthPercentageAuto(0, LengthKind.Content) }
                     : lengths.Lpa(value, nonNegative: true) is { } basis ? s with { FlexBasis = basis } : s;
             case PropertyId.Order:
                 return value is CssInteger order ? s with { Order = order.Value } : s;
