@@ -127,7 +127,11 @@ public sealed class LayoutDispatcher : ILayoutContext
         var extrasH = edges.Border.Top + edges.Border.Bottom + edges.Padding.Top + edges.Padding.Bottom;
         var element = box.Node as Element;
         var natural = box.NaturalSize;
-        float? ratio = natural is { Width: > 0, Height: > 0 } n ? n.Width / n.Height : null;
+        float? naturalRatio = natural is { Width: > 0, Height: > 0 } n ? n.Width / n.Height : null;
+
+        // aspect-ratio: a ratio replaces the natural one, "auto <ratio>" only stands in when there is none.
+        var preferred = style.AspectRatio;
+        float? ratio = preferred.Ratio > 0 && !(preferred.PreferNatural && naturalRatio is not null) ? preferred.Ratio : naturalRatio;
 
         var cssWidth = BoxModel.ResolveInlineSize(style, edges, space.PercentageResolutionInlineSize);
         var attrWidth = cssWidth is null ? Attribute(element, AttributeNames.Width) : null;
@@ -173,16 +177,18 @@ public sealed class LayoutDispatcher : ILayoutContext
             Math.Max(0, borderWidth - extrasW), Math.Max(0, borderHeight - extrasH));
         IReadOnlyList<Fragment> children = box.Image is { } image
             ? [new ImageFragment(new Point(content.X, content.Y), new Size(content.Width, content.Height), box.Node, style, image,
-                ObjectFit(style.ObjectFit, natural, content.Width, content.Height))]
+                ObjectFit(style, natural, content.Width, content.Height))]
             : [];
         var fragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
             children, LayoutHelpers.ClipsOverflow(style), box.Background);
         return new LayoutResult(fragment) { FirstBaseline = borderHeight, LastBaseline = borderHeight };
     }
 
-    // The rectangle the image is drawn into, relative to the content box; object-position is the centre.
-    private static Rect ObjectFit(ObjectFit fit, Size? natural, float width, float height)
+    // The rectangle the image is drawn into, relative to the content box: sized by object-fit, placed by object-position
+    // (a percentage of the free space, which is negative when the image overflows; a length from the left/top edge).
+    private static Rect ObjectFit(ComputedStyle style, Size? natural, float width, float height)
     {
+        var fit = style.ObjectFit;
         if (fit == Css.ObjectFit.Fill || natural is not { Width: > 0, Height: > 0 } n)
         {
             return new Rect(0, 0, width, height);
@@ -198,8 +204,11 @@ public sealed class LayoutDispatcher : ILayoutContext
         };
         var w = n.Width * scale;
         var h = n.Height * scale;
-        return new Rect((width - w) / 2, (height - h) / 2, w, h);
+        return new Rect(Position(style.ObjectPositionX, width - w), Position(style.ObjectPositionY, height - h), w, h);
     }
+
+    private static float Position(LengthPercentage position, float free) =>
+        position.IsPercentage ? position.Value / 100f * free : position.Value;
 
     private static float? Attribute(Element? element, string name) =>
         element?.GetAttribute(name) is { } value

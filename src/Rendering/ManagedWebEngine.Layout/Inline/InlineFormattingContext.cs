@@ -21,7 +21,7 @@ public sealed class InlineFormattingContext : IFormattingContext
         var style = box.Style;
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var ctx = context;
-        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, () => ComputeIntrinsicSizes(box, ctx));
+        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, ctx, () => ComputeIntrinsicSizes(box, ctx));
         var contentLeft = edges.Border.Left + edges.Padding.Left;
         var contentTop = edges.Border.Top + edges.Padding.Top;
         var contentWidth = Math.Max(0, borderWidth - contentLeft - edges.Border.Right - edges.Padding.Right);
@@ -68,7 +68,7 @@ public sealed class InlineFormattingContext : IFormattingContext
             children.Insert(0, LayoutHelpers.MoveTo(marker.Fragment, new Point(contentLeft - marker.Fragment.Size.Width, markerY)));
         }
 
-        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, y);
+        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, y, borderWidth);
         var clips = LayoutHelpers.ClipsOverflow(style);
         var boxFragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
             children, clips, box.Background);
