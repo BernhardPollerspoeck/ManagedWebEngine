@@ -420,6 +420,7 @@ public enum NetErrorKind : byte { NameResolution, ConnectionRefused, ConnectionR
 - **Redirects are not followed by the transport** (refinement): the Fetch standard handles redirects above the transport (later for CORS, mixed content and the redirect count), so Core's resource loader follows them (section 4.8).
 - **Schemes:** only `http` and `https`. `file:`, `data:` and `about:blank` are handled by Core's loader, not by a transport.
 - **Proxy:** the plan wants a route per tab or per request. M1 needs none; a `ProxyRoute? Proxy` property on `HttpRequest` comes with the proxy ticket (additive).
+- **HTTP cache:** `IHttpCache` with its in-memory implementation `ManagedWebEngine.Net.Cache` came with #1158; see section 9.7.
 - **TLS contract:** not created in M1. The plan's second network contract ("secure connection") only matters once the own HTTP stack exists, because HttpClient does not accept an injected TLS implementation (plan, "Networking"). A placeholder interface would have no implementation and no caller, so it is left out until `Net.Native` starts.
 
 **First implementation: `ManagedWebEngine.Net.HttpClient`** (`src/Net`). One `System.Net.Http.HttpClient` over a `SocketsHttpHandler` with `AllowAutoRedirect = false`, `UseCookies = false`, `AutomaticDecompression = DecompressionMethods.All`. `SendAsync` maps `HttpRequest` to an `HttpRequestMessage` (method, URL from `Url.Href`, headers, `ByteArrayContent` for the body), sends with `HttpCompletionOption.ResponseHeadersRead`, maps `HttpResponseMessage.StatusCode`, `ReasonPhrase`, response and content headers and `Version` (1.0/1.1/2.0/3.0) to `HttpResponse`, and passes the content stream through. `HttpRequestException.HttpRequestError` (NameResolutionError, ConnectionError, SecureConnectionError, ...) maps to `NetErrorKind`; a timeout `TaskCanceledException` without a cancelled token maps to `NetErrorKind.Timeout`. No `System.Net.Http` type leaves the project.
@@ -1308,6 +1309,7 @@ ManagedWebEngine.Layout.Abstractions     → Dom, Css.Abstractions, Text.Abstrac
 ManagedWebEngine.Host.Abstractions       (no references)
 
 ManagedWebEngine.Net.HttpClient          → Net.Abstractions, Dom
+ManagedWebEngine.Net.Cache               → Net.Abstractions, Dom
 ManagedWebEngine.Html.AngleSharp         → Html.Abstractions, Dom                         + AngleSharp
 ManagedWebEngine.Css.AngleSharp          → Css.Abstractions, Dom                          + AngleSharp, AngleSharp.Css
 ManagedWebEngine.Text.HarfBuzz           → Text.Abstractions, Dom                         + HarfBuzzSharp, SkiaSharp (font discovery)
@@ -1602,3 +1604,31 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
 | 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
 | 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |
+
+### 9.7 In-memory HTTP cache (#1158)
+
+New contract `IHttpCache` in `Net.Abstractions`, implemented by the new project `ManagedWebEngine.Net.Cache` (`MemoryHttpCache`); contract tests in `tests/ManagedWebEngine.Contracts.Tests/Net/HttpCacheContract.cs`.
+
+```csharp
+namespace ManagedWebEngine.Net;
+
+public interface IHttpCache                                   // a private cache, RFC 9111 subset; thread-safe
+{
+    CachedResponse? Lookup(HttpRequest request);              // fresh or stale; null on a miss, a Vary mismatch or request no-store
+    bool Store(HttpRequest request, HttpResponse response, byte[] body);   // false (and the URL's old entry dropped) if not storable
+    void AddConditionalHeaders(CachedResponse stored, HeaderList requestHeaders);   // If-None-Match from ETag, If-Modified-Since from Last-Modified
+    CachedResponse Freshen(HttpRequest request, CachedResponse stored, HttpResponse notModified);   // a 304: its headers replace the stored ones
+}
+
+public sealed record CachedResponse(Url Url, int Status, string StatusText, HeaderList Headers, byte[] Body)
+{
+    public bool IsFresh { get; init; }                        // for the request it was looked up for
+}
+```
+
+- **Stored:** only GET, only the statuses 200, 203, 204, 300, 301, 404 and 410 (redirects are cached per hop, Core's loader follows them); not with `no-store` in the request or the response, not with `Vary: *`. A response with neither explicit freshness (`max-age`, `Expires`) nor a validator (`ETag`, `Last-Modified`) is not stored either, since it could never be used. One response per URL (without fragment); a newer response replaces it.
+- **Freshness:** `max-age`, else `Expires` minus `Date` (an invalid `Expires` is expired), else 10 % of `Date` minus `Last-Modified`; `s-maxage` is ignored and `private` is stored (private cache). Age = max(now − `Date`, `Age`) at arrival plus the time since; the response delay counts as zero. Response `no-cache` is always stale. Request directives: `no-cache` and `max-age=0` make it stale, `max-age=N` when older than N seconds, `no-store` bypasses the cache.
+- **Vary:** the stored request's values of the named headers must equal the new request's (headers the engine does not send count as absent).
+- **Size:** `MemoryHttpCache(long maxBytes = 50 MB, TimeProvider? clock = null)`; an entry counts its body plus its header text; least recently used entries (lookups count as use) go first, an entry larger than the limit is not stored.
+- **Core:** `EngineServices.HttpCache` (optional; without it every request goes to the network) is shared by all pages of an engine. The resource loader asks the cache for every hop: a fresh response is used as is; for a stale one it adds the validators, and a 304 becomes the cached body with the updated headers; any other response is stored. `Reload` sends `Cache-Control: max-age=0` on every load of that navigation (document, style sheets, images), so everything is revalidated. Both composition roots use `MemoryHttpCache` with the default limit.
+- Not included: disk cache, service workers, stale-while-revalidate, range requests, invalidation by unsafe methods.
