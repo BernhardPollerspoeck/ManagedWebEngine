@@ -21,6 +21,30 @@ dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release -- \
   2>&1 | tee "$results/html5lib.log"
 html5lib_status=${PIPESTATUS[0]}
 
+# Render step: every tests/reference-pages/<feature>/<page>.html through the headless host to
+# <results>/screenshots/<feature>/<page>.png (1024x768, full page). A page that fails to render is listed in report.md
+# but does not change the exit code.
+headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
+rendered=()
+render_failed=()
+render_ran=0
+if [ -f "$headless" ]; then
+  render_ran=1
+  : > "$results/render.log"
+  while IFS= read -r page; do
+    feature=$(basename "$(dirname "$page")")
+    name=$(basename "$page" .html)
+    out="$results/screenshots/$feature/$name.png"
+    mkdir -p "$(dirname "$out")"
+    if message=$(timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page 2>&1); then
+      rendered+=("$feature/$name")
+    else
+      render_failed+=("$feature/$name: $(echo "$message" | head -1)")
+    fi
+    echo "$message" >> "$results/render.log"
+  done < <(find tests/reference-pages -mindepth 2 -maxdepth 2 -name '*.html' | sort)
+fi
+
 report="$results/report.md"
 {
   echo "# Automated tests"
@@ -65,12 +89,32 @@ report="$results/report.md"
   echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
   echo "Of the conformance suites only html5lib tree-construction runs here; WPT, test262 and Acid come in their own tickets."
   echo
+  echo "## Rendered reference pages"
+  echo
+  if [ "$render_ran" -eq 0 ]; then
+    echo "The render step did not run: the headless host was not built (see \`dotnet-test.log\`)."
+  else
+    echo "Every \`tests/reference-pages/<feature>/<page>.html\` rendered by the headless host at 1024x768, full page (log: \`render.log\`)."
+    echo
+    if [ ${#rendered[@]} -gt 0 ]; then
+      for page in "${rendered[@]}"; do echo "- \`screenshots/$page.png\`"; done
+    else
+      echo "No page was rendered."
+    fi
+    echo
+    if [ ${#render_failed[@]} -gt 0 ]; then
+      echo "### Failed to render"
+      echo
+      for failure in "${render_failed[@]}"; do echo "- $failure"; done
+    else
+      echo "No page failed to render."
+    fi
+  fi
+  echo
   echo "## Screenshots"
   echo
   screenshots=$(cd "$results/screenshots" && find . -name '*.png' | sed 's#^\./##' | sort)
   if [ -n "$screenshots" ]; then
-    echo "Hand-built display lists rendered by Paint.Skia (full page render screenshots start with the milestone integration):"
-    echo
     echo "$screenshots" | sed 's#^#- `screenshots/#; s#$#`#'
   else
     echo "No screenshots were written."

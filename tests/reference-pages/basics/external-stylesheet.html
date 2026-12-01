@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>External style sheet</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  .local { color: #b91c1c; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>External style sheet</h1>
+<p>The heading colour, the body padding and the font come from <code>site.css</code>, linked with <code>&lt;link rel=stylesheet&gt;</code>.</p>
+<p class="note">This note box (yellow background, orange left border) is styled by the external sheet only.</p>
+<p class="local">This line is red and bold from the &lt;style&gt; element in the head.</p>
+<p style="color: #047857">This line is green from its style attribute.</p>
+</body>
+</html>

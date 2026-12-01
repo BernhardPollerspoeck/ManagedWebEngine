@@ -1,0 +1,224 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace ManagedWebEngine.Host.Headless.Tests;
+
+/// <summary>
+/// The whole engine through the headless host: a page with an external style sheet, an &lt;img&gt; and a CSS background
+/// image, served over local HTTP or read from files, rendered to PNG and checked at chosen pixels.
+/// </summary>
+public sealed class EndToEndTests : IDisposable
+{
+    private const string Page = """
+        <!DOCTYPE html>
+        <html><head><title>E2E</title><link rel="stylesheet" href="style.css"></head>
+        <body><div class="box"></div><img src="red-40x30.png"><div class="tiled"></div></body></html>
+        """;
+
+    // The box's colour and the body margin come only from the external sheet.
+    private const string StyleSheet = """
+        html { background-color: #ffffff; }
+        body { margin: 0; }
+        .box { width: 100px; height: 50px; background-color: rgb(0, 128, 255); }
+        img { display: block; }
+        .tiled { width: 80px; height: 30px; background-image: url(green-10x10.png); }
+        """;
+
+    private readonly string _folder = Directory.CreateTempSubdirectory("mwe-e2e-").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private static Dictionary<string, (string ContentType, byte[] Body)> Files() => new()
+    {
+        ["/index.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(Page)),
+        ["/style.css"] = ("text/css", Encoding.UTF8.GetBytes(StyleSheet)),
+        ["/red-40x30.png"] = ("image/png", SolidPng(40, 30, r: 255, g: 0, b: 0)),
+        ["/green-10x10.png"] = ("image/png", SolidPng(10, 10, r: 0, g: 160, b: 0)),
+        ["/document.pdf"] = ("application/pdf", Encoding.ASCII.GetBytes("%PDF-1.4")),
+        ["/tall.html"] = ("text/html", Encoding.UTF8.GetBytes(
+            "<html><body style=\"margin:0\"><div style=\"height:2000px;background-color:#00ff00\"></div></body></html>")),
+    };
+
+    [Fact]
+    public async Task Renders_a_page_served_over_local_http_with_its_style_sheet_and_images()
+    {
+        await using var server = LocalServer.Start(Files());
+        var output = Path.Combine(_folder, "http.png");
+
+        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/index.html"), 320, 240, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        AssertRenderedPage(PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)));
+        Assert.Contains("/style.css", server.Requested);
+        Assert.Contains("/red-40x30.png", server.Requested);
+        Assert.Contains("/green-10x10.png", server.Requested);
+    }
+
+    [Fact]
+    public async Task Renders_a_local_file_with_its_style_sheet_and_images()
+    {
+        foreach (var (path, (_, body)) in Files())
+        {
+            await File.WriteAllBytesAsync(Path.Combine(_folder, path.TrimStart('/')), body, TestContext.Current.CancellationToken);
+        }
+
+        var output = Path.Combine(_folder, "out", "file.png");
+        var url = new Uri(Path.Combine(_folder, "index.html")).AbsoluteUri;
+
+        var result = await HeadlessRenderer.RenderToPngAsync(url, 320, 240, 1, fullPage: false, output, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        AssertRenderedPage(PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
+    public async Task Scale_multiplies_the_image_size_and_full_page_grows_to_the_document()
+    {
+        await using var server = LocalServer.Start(Files());
+        var scaled = Path.Combine(_folder, "scaled.png");
+        var full = Path.Combine(_folder, "full.png");
+
+        await HeadlessRenderer.RenderToPngAsync(server.Url("/index.html"), 160, 120, 2, fullPage: false, scaled,
+            TestContext.Current.CancellationToken);
+        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/tall.html"), 200, 100, 1, fullPage: true, full,
+            TestContext.Current.CancellationToken);
+
+        var scaledPng = PngReader.Read(await File.ReadAllBytesAsync(scaled, TestContext.Current.CancellationToken));
+        Assert.Equal((320, 240), (scaledPng.Width, scaledPng.Height));
+        scaledPng.AssertColor(190, 90, 0, 128, 255);
+        Assert.True(result.Succeeded, result.Error);
+        var fullPng = PngReader.Read(await File.ReadAllBytesAsync(full, TestContext.Current.CancellationToken));
+        Assert.Equal((200, 2000), (fullPng.Width, fullPng.Height));
+        fullPng.AssertColor(100, 1990, 0, 255, 0);
+    }
+
+    [Fact]
+    public async Task An_unsupported_content_type_fails_and_writes_the_engines_error_page()
+    {
+        await using var server = LocalServer.Start(Files());
+        var output = Path.Combine(_folder, "error.png");
+
+        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/document.pdf"), 800, 400, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("application/pdf", result.Error);
+        Assert.True(result.PngWritten);
+        // The error page: a white box 640 px wide, centred 64 px below the top, with a red top border on a grey page.
+        var png = PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken));
+        png.AssertColor(400, 66, 0xB9, 0x1C, 0x1C);   // red top border of the box
+        png.AssertColor(40, 100, 0xF4, 0xF4, 0xF5);   // grey page beside the box
+        png.AssertColor(700, 200, 0xFF, 0xFF, 0xFF);  // inside the white box, right of the text
+    }
+
+    [Fact]
+    public async Task A_refused_connection_fails_with_a_message()
+    {
+        var output = Path.Combine(_folder, "refused.png");
+
+        var result = await HeadlessRenderer.RenderToPngAsync($"http://127.0.0.1:{LocalServer.FreePort()}/", 320, 240, 1, fullPage: false,
+            output, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Succeeded);
+        Assert.StartsWith("ConnectionFailed", result.Error);
+    }
+
+    private static void AssertRenderedPage(PngReader png)
+    {
+        Assert.Equal((320, 240), (png.Width, png.Height));
+        png.AssertColor(50, 25, 0, 128, 255);   // .box from the external sheet
+        png.AssertColor(20, 65, 255, 0, 0);     // <img> below it
+        png.AssertColor(60, 95, 0, 160, 0);     // background image of .tiled
+        png.AssertColor(200, 25, 255, 255, 255);  // html background beside the box
+    }
+
+    private static byte[] SolidPng(int width, int height, byte r, byte g, byte b)
+    {
+        var pixels = new byte[width * height * 4];
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]) = (b, g, r, 255);
+        }
+
+        return PngEncoder.Encode(pixels, width, height, width * 4);
+    }
+
+    /// <summary>An in-process HTTP server on a free loopback port that serves fixed files.</summary>
+    private sealed class LocalServer : IAsyncDisposable
+    {
+        private readonly HttpListener _listener = new();
+        private readonly Dictionary<string, (string ContentType, byte[] Body)> _files;
+        private readonly Task _loop;
+        private readonly int _port;
+
+        private LocalServer(Dictionary<string, (string ContentType, byte[] Body)> files)
+        {
+            _files = files;
+            _port = FreePort();
+            _listener.Prefixes.Add($"http://127.0.0.1:{_port}/");
+            _listener.Start();
+            _loop = Task.Run(ServeAsync);
+        }
+
+        public System.Collections.Concurrent.ConcurrentBag<string> Requested { get; } = [];
+
+        public static LocalServer Start(Dictionary<string, (string ContentType, byte[] Body)> files) => new(files);
+
+        public static int FreePort()
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            return port;
+        }
+
+        public string Url(string path) => $"http://127.0.0.1:{_port}{path}";
+
+        public async ValueTask DisposeAsync()
+        {
+            _listener.Stop();
+            _listener.Close();
+            try
+            {
+                await _loop;
+            }
+            catch (Exception exception) when (exception is HttpListenerException or ObjectDisposedException)
+            {
+            }
+        }
+
+        private async Task ServeAsync()
+        {
+            while (_listener.IsListening)
+            {
+                HttpListenerContext context;
+                try
+                {
+                    context = await _listener.GetContextAsync();
+                }
+                catch (Exception exception) when (exception is HttpListenerException or ObjectDisposedException or InvalidOperationException)
+                {
+                    return;
+                }
+
+                var path = context.Request.Url!.AbsolutePath;
+                Requested.Add(path);
+                if (_files.TryGetValue(path, out var file))
+                {
+                    context.Response.ContentType = file.ContentType;
+                    context.Response.ContentLength64 = file.Body.Length;
+                    await context.Response.OutputStream.WriteAsync(file.Body);
+                }
+                else
+                {
+                    context.Response.StatusCode = 404;
+                }
+
+                context.Response.Close();
+            }
+        }
+    }
+}

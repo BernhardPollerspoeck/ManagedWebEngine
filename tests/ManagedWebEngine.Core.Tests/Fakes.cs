@@ -85,11 +85,12 @@ internal static class Fakes
         public Bitmap GetImage(ImageId id) => throw new KeyNotFoundException();
     }
 
-    // Contracts the skeleton does not call yet.
+    // Contracts the tests do not call; the HTML parser returns an empty document (for the error page).
     private sealed class Unused : IHttpTransport, IHtmlParser, ICssParser, IFontSystem, ITextShaper, ILineBreaker, IFormattingContext, IImageDecoder
     {
         public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public HtmlParseResult ParseDocument(ReadOnlySpan<byte> bytes, in HtmlParseOptions options) => throw new NotSupportedException();
+        public HtmlParseResult ParseDocument(ReadOnlySpan<byte> bytes, in HtmlParseOptions options) =>
+            new(new Document(options.DocumentUrl), "UTF-8", EncodingConfidence.Irrelevant);
         public IReadOnlyList<Node> ParseFragment(string markup, Element context, in HtmlParseOptions options) => throw new NotSupportedException();
         public StyleSheet ParseStyleSheet(string text, in CssParseOptions options) => throw new NotSupportedException();
         public DeclarationBlock ParseDeclarations(string text, in CssParseOptions options) => throw new NotSupportedException();

@@ -8,7 +8,7 @@ namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// One rendering update, wired against the contracts: UpdateStyles → Layout → BuildDisplayList → Render → read pixels.
-/// Frame delivery and scrolling are the Core wiring work package's.
+/// Frame delivery is the page's (<see cref="Page"/>); scrolling is not in this step.
 /// </summary>
 internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine layoutEngine, IPaintPhase paintPhase,
     IPaintBackend paintBackend, IPaintResources resources)
@@ -17,8 +17,11 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     public static bool NeedsUpdate(Document document) =>
         (document.Flags & (NodeFlags.LayoutDirty | NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
 
-    /// <summary>Renders the document into the surface and copies its pixels (BGRA8 premultiplied) into <paramref name="destination"/>.</summary>
-    public void Update(Document document, IRenderSurface surface, float devicePixelRatio, Span<byte> destination, int stride)
+    /// <summary>
+    /// Renders the document into the surface and copies its pixels (BGRA8 premultiplied) into <paramref name="destination"/>.
+    /// Returns the document's scrollable size in CSS px.
+    /// </summary>
+    public Size Update(Document document, IRenderSurface surface, float devicePixelRatio, Span<byte> destination, int stride)
     {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
@@ -30,5 +33,6 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var displayList = paintPhase.BuildDisplayList(fragments, new Rect(0, 0, viewport.Width, viewport.Height));
         paintBackend.Render(displayList, surface, devicePixelRatio, resources);
         surface.ReadPixels(destination, stride);
+        return fragments.DocumentSize;
     }
 }
