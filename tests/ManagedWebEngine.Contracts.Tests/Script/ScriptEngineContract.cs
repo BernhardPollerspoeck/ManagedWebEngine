@@ -1,0 +1,231 @@
+using ManagedWebEngine.Script;
+
+namespace ManagedWebEngine.Contracts.Tests.Script;
+
+/// <summary>The contract of <see cref="IScriptEngine"/> and its realm, against a recording host.</summary>
+public abstract class ScriptEngineContract
+{
+    private const string Url = "https://example.test/page.html";
+
+    protected abstract IScriptEngine CreateEngine();
+
+    [Fact]
+    public void Console_methods_reach_the_host_with_level_text_and_position()
+    {
+        var (realm, host) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource(
+            "console.log('a', 1, true);\nconsole.info('i');\nconsole.warn('w');\nconsole.error('e');\nconsole.debug('d', {x: 1});",
+            "https://example.test/app.js"));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(
+        [
+            "Log a 1 true @https://example.test/app.js:1", "Info i @https://example.test/app.js:2", "Warn w @https://example.test/app.js:3",
+            "Error e @https://example.test/app.js:4", "Debug d {\"x\":1} @https://example.test/app.js:5",
+        ], host.Console);
+    }
+
+    [Fact]
+    public void The_line_offset_moves_reported_lines()
+    {
+        var (realm, host) = CreateRealm();
+
+        realm.Evaluate(new ScriptSource("console.log('x');", Url, LineOffset: 9));
+        var result = realm.Evaluate(new ScriptSource("\nnull.x;", Url, LineOffset: 9));
+
+        Assert.Equal(["Log x @https://example.test/page.html:10"], host.Console);
+        Assert.Equal(11, result.Error!.Line);
+    }
+
+    [Fact]
+    public void Global_object_is_globalThis_window_and_self_and_location_href_is_read_only()
+    {
+        var (realm, host) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource(
+            "var g = 1; location.href = 'other';" +
+            "console.log(window === globalThis, self === globalThis, window.g, location.href, String(location));", Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true true 1 {Url} {Url} @{Url}:1"], host.Console);
+    }
+
+    [Fact]
+    public void A_syntax_error_is_reported_and_the_realm_runs_the_next_script()
+    {
+        var (realm, host) = CreateRealm();
+
+        var broken = realm.Evaluate(new ScriptSource("var = ;", Url));
+        var next = realm.Evaluate(new ScriptSource("console.log('next')", Url));
+
+        Assert.Equal(ScriptErrorKind.Syntax, broken.Error!.Kind);
+        Assert.StartsWith("SyntaxError", broken.Error.Message, StringComparison.Ordinal);
+        Assert.Equal(1, broken.Error.Line);
+        Assert.True(next.Succeeded);
+        Assert.Single(host.Console);
+    }
+
+    [Fact]
+    public void A_runtime_error_carries_name_message_stack_and_position()
+    {
+        var (realm, _) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource("function f() {\n  undefinedThing();\n}\nf();", "https://example.test/x.js"));
+
+        var error = result.Error!;
+        Assert.Equal(ScriptErrorKind.Runtime, error.Kind);
+        Assert.StartsWith("ReferenceError", error.Message, StringComparison.Ordinal);
+        Assert.Contains("undefinedThing", error.Message, StringComparison.Ordinal);
+        Assert.Equal("https://example.test/x.js", error.Url);
+        Assert.Equal(2, error.Line);
+        Assert.Contains("x.js", error.Stack ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Globals_of_one_script_are_seen_by_the_next()
+    {
+        var (realm, host) = CreateRealm();
+
+        realm.Evaluate(new ScriptSource("var shared = 'yes';", Url));
+        realm.Evaluate(new ScriptSource("console.log(shared)", Url));
+
+        Assert.Equal([$"Log yes @{Url}:1"], host.Console);
+    }
+
+    [Fact]
+    public void Timers_and_microtasks_go_to_the_host_and_run_through_invoke()
+    {
+        var (realm, host) = CreateRealm();
+
+        realm.Evaluate(new ScriptSource(
+            "var t = setTimeout(function (a) { console.log('timeout', a); }, 25, 'arg');" +
+            "var i = setInterval(function () { console.log('interval'); }, 10);" +
+            "queueMicrotask(function () { console.log('micro'); });" +
+            "clearInterval(i);", Url));
+
+        Assert.Equal([(1, 25d, false), (2, 10d, true)], host.Timers.Select(t => (t.Id, t.Delay, t.Repeat)));
+        Assert.Equal([2], host.Cleared);
+        Assert.Single(host.Microtasks);
+        Assert.True(realm.Invoke(host.Microtasks[0]).Succeeded);
+        Assert.True(realm.Invoke(host.Timers[0].Callback).Succeeded);
+        Assert.Equal([$"Log micro @{Url}:1", $"Log timeout arg @{Url}:1"], host.Console);
+    }
+
+    [Fact]
+    public void A_throwing_callback_is_reported_by_invoke()
+    {
+        var (realm, _) = CreateRealm();
+        realm.Evaluate(new ScriptSource("queueMicrotask(function () { throw new TypeError('boom'); });", Url));
+
+        var result = realm.Invoke(Microtask(realm));
+
+        Assert.Equal("TypeError: boom", result.Error!.Message);
+    }
+
+    [Fact]
+    public void An_infinite_loop_is_stopped_by_the_time_limit()
+    {
+        var (realm, host) = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(200) });
+
+        var result = realm.Evaluate(new ScriptSource("while (true) {}", Url));
+        var next = realm.Evaluate(new ScriptSource("console.log('after')", Url));
+
+        Assert.Equal(ScriptErrorKind.Limit, result.Error!.Kind);
+        Assert.True(next.Succeeded, next.Error?.Message);
+        Assert.Single(host.Console);
+    }
+
+    [Fact]
+    public void The_statement_limit_stops_a_script()
+    {
+        var (realm, _) = CreateRealm(new ScriptLimits { MaxStatements = 1000 });
+
+        var result = realm.Evaluate(new ScriptSource("for (var i = 0; i < 100000; i++) {}", Url));
+
+        Assert.Equal(ScriptErrorKind.Limit, result.Error!.Kind);
+    }
+
+    [Fact]
+    public void Endless_recursion_is_stopped_by_the_recursion_limit()
+    {
+        var (realm, _) = CreateRealm(new ScriptLimits { MaxRecursionDepth = 100 });
+
+        var result = realm.Evaluate(new ScriptSource("function f() { return f(); } f();", Url));
+
+        Assert.NotNull(result.Error);
+        Assert.NotEqual(ScriptErrorKind.Syntax, result.Error.Kind);
+    }
+
+    [Fact]
+    public void A_callback_gets_a_fresh_time_budget()
+    {
+        var (realm, host) = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(300) });
+        realm.Evaluate(new ScriptSource("setTimeout(function () { var end = Date.now() + 150; while (Date.now() < end) {} console.log('done'); }, 0);", Url));
+
+        Thread.Sleep(400);
+        var result = realm.Invoke(host.Timers[0].Callback);
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+    }
+
+    [Fact]
+    public void Host_globals_are_callable_and_convert_values()
+    {
+        var (realm, host) = CreateRealm();
+        var received = new List<object?>();
+        realm.DefineGlobal("hostAnswer", 42);
+        realm.DefineGlobal("hostName", "engine");
+        realm.DefineGlobal("hostCall", new ScriptFunction(args =>
+        {
+            received.AddRange(args);
+            return "from host";
+        }));
+
+        var result = realm.Evaluate(new ScriptSource(
+            "console.log(hostAnswer, hostName, hostCall('s', 2, false, null, undefined, function () {}));", Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log 42 engine from host @{Url}:1"], host.Console);
+        Assert.Equal(["s", 2d, false, null, null], received.Take(5));
+        Assert.IsAssignableFrom<ScriptCallback>(received[5]);
+    }
+
+    private (IScriptRealm Realm, RecordingHost Host) CreateRealm(ScriptLimits? limits = null)
+    {
+        var host = new RecordingHost();
+        var options = new ScriptRealmOptions(Url, host) { Limits = limits ?? ScriptLimits.Default };
+        var realm = CreateEngine().CreateRealm(options);
+        _hosts[realm] = host;
+        return (realm, host);
+    }
+
+    private readonly Dictionary<IScriptRealm, RecordingHost> _hosts = [];
+
+    private ScriptCallback Microtask(IScriptRealm realm) => Assert.Single(_hosts[realm].Microtasks);
+
+    private sealed class RecordingHost : IScriptHost
+    {
+        public List<string> Console { get; } = [];
+        public List<(int Id, ScriptCallback Callback, double Delay, bool Repeat)> Timers { get; } = [];
+        public List<int> Cleared { get; } = [];
+        public List<ScriptCallback> Microtasks { get; } = [];
+
+        void IScriptHost.Console(ScriptConsoleLevel level, string text, string url, int line) => Console.Add($"{level} {text} @{url}:{line}");
+
+        public int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat)
+        {
+            Timers.Add((Timers.Count + 1, callback, delayMilliseconds, repeat));
+            return Timers.Count;
+        }
+
+        public void ClearTimer(int id) => Cleared.Add(id);
+
+        public void QueueMicrotask(ScriptCallback callback) => Microtasks.Add(callback);
+    }
+}
+
+public sealed class JintScriptEngineContract : ScriptEngineContract
+{
+    protected override IScriptEngine CreateEngine() => new ManagedWebEngine.Script.Jint.JintScriptEngine();
+}

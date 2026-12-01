@@ -16,6 +16,7 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Paint.IPaintBackend).Assembly,
         typeof(ManagedWebEngine.Layout.ILayoutEngine).Assembly,
         typeof(ManagedWebEngine.Host.IEngineConnection).Assembly,
+        typeof(ManagedWebEngine.Script.IScriptEngine).Assembly,
     ];
 
     /// <summary>The implementations: their public surface follows the same rule (no third-party type).</summary>
@@ -23,6 +24,7 @@ internal static class ContractAssemblies
     [
         typeof(ManagedWebEngine.Html.AngleSharp.AngleSharpHtmlParser).Assembly,
         typeof(ManagedWebEngine.Css.AngleSharp.AngleSharpCssParser).Assembly,
+        typeof(ManagedWebEngine.Script.Jint.JintScriptEngine).Assembly,
     ];
 
     public static string RepositoryRoot()

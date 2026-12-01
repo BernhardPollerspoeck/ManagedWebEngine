@@ -1,0 +1,341 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using Acornima;
+using Jint;
+using Jint.Native;
+using Jint.Native.Json;
+using Jint.Native.Object;
+using Jint.Runtime;
+using Jint.Runtime.Descriptors;
+using Jint.Runtime.Interop;
+
+namespace ManagedWebEngine.Script.Jint;
+
+/// <summary>
+/// The realm of one document on its own Jint engine. Jint resets its constraints (statements, time) for every script;
+/// <see cref="Invoke"/> resets them itself, so every evaluation and callback gets the full budget.
+/// </summary>
+internal sealed partial class JintRealm : IScriptRealm
+{
+    private readonly Engine _engine;
+    private readonly IScriptHost _host;
+    private readonly string _documentUrl;
+
+    public JintRealm(ScriptRealmOptions options)
+    {
+        _host = options.Host;
+        _documentUrl = options.DocumentUrl;
+        var limits = options.Limits;
+        _engine = new Engine(engineOptions =>
+        {
+            if (limits.Timeout is { } timeout)
+            {
+                engineOptions.TimeoutInterval(timeout);
+            }
+
+            if (limits.MaxStatements is { } statements)
+            {
+                engineOptions.MaxStatements((int)Math.Min(statements, int.MaxValue));
+            }
+
+            if (limits.MaxMemoryBytes is { } memory)
+            {
+                engineOptions.LimitMemory(memory);
+            }
+
+            if (limits.MaxRecursionDepth is { } depth)
+            {
+                engineOptions.LimitRecursion(depth);
+            }
+        });
+        DefineStandardGlobals();
+    }
+
+    public ScriptResult Evaluate(ScriptSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        // Jint has no line offset option: leading line breaks move every reported position by the offset.
+        var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
+        try
+        {
+            var prepared = Engine.PrepareScript(text, source.Url);
+            _engine.Execute(prepared);
+            return ScriptResult.Success;
+        }
+        catch (Exception exception) when (ToError(exception, source.Url) is { } error)
+        {
+            return new ScriptResult(error);
+        }
+    }
+
+    public ScriptResult Invoke(ScriptCallback callback)
+    {
+        if (callback is not JintCallback jint)
+        {
+            throw new ArgumentException("The callback does not belong to this realm.", nameof(callback));
+        }
+
+        try
+        {
+            _engine.Constraints.Reset();
+            if (jint.Code is { } code)
+            {
+                _engine.Execute(Engine.PrepareScript(code, _documentUrl));
+            }
+            else
+            {
+                _engine.Invoke(jint.Function, jint.Arguments);
+            }
+
+            return ScriptResult.Success;
+        }
+        catch (Exception exception) when (ToError(exception, _documentUrl) is { } error)
+        {
+            return new ScriptResult(error);
+        }
+    }
+
+    public void DefineGlobal(string name, object? value)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        _engine.SetValue(name, ToJs(value, name));
+    }
+
+    public void Dispose() => _engine.Dispose();
+
+    private void DefineStandardGlobals()
+    {
+        var global = _engine.Global;
+        _engine.SetValue("window", global);
+        _engine.SetValue("self", global);
+
+        var console = new JsObject(_engine);
+        foreach (var (name, level) in new[]
+                 {
+                     ("log", ScriptConsoleLevel.Log), ("info", ScriptConsoleLevel.Info), ("warn", ScriptConsoleLevel.Warn),
+                     ("error", ScriptConsoleLevel.Error), ("debug", ScriptConsoleLevel.Debug),
+                 })
+        {
+            console.FastSetProperty(name, Method(name, (_, args) =>
+            {
+                var (url, line) = CallerPosition();
+                _host.Console(level, Format(args), url, line);
+                return JsValue.Undefined;
+            }));
+        }
+
+        _engine.SetValue("console", console);
+
+        _engine.SetValue("setTimeout", Function("setTimeout", (_, args) => SetTimer(args, repeat: false)));
+        _engine.SetValue("setInterval", Function("setInterval", (_, args) => SetTimer(args, repeat: true)));
+        _engine.SetValue("clearTimeout", Function("clearTimeout", (_, args) => ClearTimer(args)));
+        _engine.SetValue("clearInterval", Function("clearInterval", (_, args) => ClearTimer(args)));
+        _engine.SetValue("queueMicrotask", Function("queueMicrotask", (_, args) =>
+        {
+            var callback = args.Length > 0 ? args[0] : JsValue.Undefined;
+            if (callback is not global::Jint.Native.Function.Function)
+            {
+                throw new JavaScriptException(_engine.Intrinsics.TypeError,
+                    "Failed to execute 'queueMicrotask': parameter 1 is not of type 'Function'.");
+            }
+
+            _host.QueueMicrotask(new JintCallback(callback, [], null));
+            return JsValue.Undefined;
+        }));
+
+        var location = new JsObject(_engine);
+        location.DefineOwnProperty("href", new PropertyDescriptor(_documentUrl, writable: false, enumerable: true, configurable: false));
+        location.FastSetProperty("toString", Method("toString", (_, _) => _documentUrl));
+        _engine.SetValue("location", location);
+    }
+
+    private JsValue SetTimer(JsValue[] args, bool repeat)
+    {
+        var handler = args.Length > 0 ? args[0] : JsValue.Undefined;
+        var delay = args.Length > 1 ? TypeConverter.ToNumber(args[1]) : 0;
+        if (double.IsNaN(delay) || delay < 0)
+        {
+            delay = 0;
+        }
+
+        // A string handler is evaluated as code when the timer fires (legacy form); extra arguments go to a function.
+        var callback = handler is global::Jint.Native.Function.Function
+            ? new JintCallback(handler, args.Length > 2 ? args[2..] : [], null)
+            : new JintCallback(JsValue.Undefined, [], TypeConverter.ToString(handler));
+        return _host.SetTimer(callback, delay, repeat);
+    }
+
+    private JsValue ClearTimer(JsValue[] args)
+    {
+        if (args.Length > 0)
+        {
+            var id = TypeConverter.ToNumber(args[0]);
+            if (id is > 0 and <= int.MaxValue)
+            {
+                _host.ClearTimer((int)id);
+            }
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private ClrFunction Function(string name, Func<JsValue, JsValue[], JsValue> body) => new(_engine, name, body);
+
+    private PropertyDescriptor Method(string name, Func<JsValue, JsValue[], JsValue> body) =>
+        new(new ClrFunction(_engine, name, body), writable: true, enumerable: true, configurable: true);
+
+    /// <summary>The script position of the running host call: the innermost script frame.</summary>
+    private (string Url, int Line) CallerPosition()
+    {
+        // Jint's stack text has one frame per line, innermost first: "   at name (url:line:column)".
+        foreach (var frame in _engine.Advanced.StackTrace.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var match = FramePosition().Match(frame.Trim());
+            if (match.Success)
+            {
+                return (match.Groups["url"].Value, int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
+            }
+        }
+
+        return (_documentUrl, 0);
+    }
+
+    /// <summary>The console arguments as one line: strings as they are, objects as JSON where possible, joined by spaces.</summary>
+    private string Format(JsValue[] args)
+    {
+        var text = new StringBuilder();
+        foreach (var arg in args)
+        {
+            if (text.Length > 0)
+            {
+                text.Append(' ');
+            }
+
+            text.Append(Display(arg));
+        }
+
+        return text.ToString();
+    }
+
+    private string Display(JsValue value)
+    {
+        if (value is ObjectInstance obj && value is not global::Jint.Native.Function.Function)
+        {
+            if (obj.HasProperty("stack") && obj.Get("stack") is JsString stack)
+            {
+                return stack.ToString();
+            }
+
+            try
+            {
+                var json = new JsonSerializer(_engine).Serialize(value);
+                if (json.IsString())
+                {
+                    return json.ToString();
+                }
+            }
+            catch (JavaScriptException)
+            {
+                // Cyclic or otherwise not serializable: fall back to the string conversion.
+            }
+        }
+
+        try
+        {
+            return TypeConverter.ToString(value);
+        }
+        catch (JavaScriptException)
+        {
+            return value.ToString();
+        }
+    }
+
+    private JsValue ToJs(object? value, string name) => value switch
+    {
+        null => JsValue.Null,
+        bool b => b ? JsBoolean.True : JsBoolean.False,
+        int i => JsNumber.Create(i),
+        double d => JsNumber.Create(d),
+        string s => new JsString(s),
+        ScriptFunction function => Function(name, (_, args) => ToJs(function(args.Select(FromJs).ToArray()), name)),
+        _ => throw new ArgumentException($"A global of type {value.GetType()} is not supported.", nameof(value)),
+    };
+
+    private object? FromJs(JsValue value)
+    {
+        if (value.IsNull() || value.IsUndefined())
+        {
+            return null;
+        }
+
+        if (value.IsBoolean())
+        {
+            return value.AsBoolean();
+        }
+
+        if (value.IsNumber())
+        {
+            return value.AsNumber();
+        }
+
+        if (value.IsString())
+        {
+            return value.AsString();
+        }
+
+        return value is global::Jint.Native.Function.Function ? new JintCallback(value, [], null) : Display(value);
+    }
+
+    private static ScriptError? ToError(Exception exception, string url)
+    {
+        switch (exception)
+        {
+            case ScriptPreparationException { InnerException: { } inner }:
+                return ToError(inner, url);
+
+            case ParseErrorException parse:
+                return new ScriptError(ScriptErrorKind.Syntax, $"SyntaxError: {parse.Description}", null, url, parse.LineNumber,
+                    parse.Column);
+
+            case JavaScriptException script:
+            {
+                var location = script.Location;
+                var name = script.Error is ObjectInstance error && error.Get("name") is JsString errorName ? errorName.ToString() : null;
+                var message = name is null ? script.Message : $"{name}: {script.Message}";
+                var kind = name == "SyntaxError" ? ScriptErrorKind.Syntax : ScriptErrorKind.Runtime;
+                return new ScriptError(kind, message, script.JavaScriptStackTrace, location.SourceFile ?? url, location.Start.Line,
+                    location.Start.Column + 1);
+            }
+
+            case TimeoutException:
+                return new ScriptError(ScriptErrorKind.Limit, "The script ran longer than the time limit and was stopped.", null, url, 0, 0);
+
+            case StatementsCountOverflowException:
+                return new ScriptError(ScriptErrorKind.Limit, "The script ran more statements than allowed and was stopped.", null, url, 0, 0);
+
+            case MemoryLimitExceededException:
+                return new ScriptError(ScriptErrorKind.Limit, "The script used more memory than allowed and was stopped.", null, url, 0, 0);
+
+            case RecursionDepthOverflowException recursion:
+                return new ScriptError(ScriptErrorKind.Limit,
+                    $"RangeError: Maximum call stack size exceeded ({recursion.CallChain}).", null, url, 0, 0);
+
+            default:
+                return null;
+        }
+    }
+
+    [GeneratedRegex(@"^at (?:.* \()?(?<url>.*):(?<line>\d+):(?<column>\d+)\)?$")]
+    private static partial Regex FramePosition();
+
+    /// <summary>A script function (with its extra timer arguments) or, for a string timer handler, the code to evaluate.</summary>
+    private sealed class JintCallback(JsValue function, JsValue[] arguments, string? code) : ScriptCallback
+    {
+        public JsValue Function { get; } = function;
+
+        public JsValue[] Arguments { get; } = arguments;
+
+        public string? Code { get; } = code;
+    }
+}

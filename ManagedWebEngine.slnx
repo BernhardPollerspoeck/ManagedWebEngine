@@ -16,6 +16,10 @@
     <Project Path="src/Css/ManagedWebEngine.Css.Abstractions/ManagedWebEngine.Css.Abstractions.csproj" />
     <Project Path="src/Css/ManagedWebEngine.Css.AngleSharp/ManagedWebEngine.Css.AngleSharp.csproj" />
   </Folder>
+  <Folder Name="/src/Script/">
+    <Project Path="src/Script/ManagedWebEngine.Script.Abstractions/ManagedWebEngine.Script.Abstractions.csproj" />
+    <Project Path="src/Script/ManagedWebEngine.Script.Jint/ManagedWebEngine.Script.Jint.csproj" />
+  </Folder>
   <Folder Name="/src/Rendering/">
     <Project Path="src/Rendering/ManagedWebEngine.Text.Abstractions/ManagedWebEngine.Text.Abstractions.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Text.HarfBuzz/ManagedWebEngine.Text.HarfBuzz.csproj" />
