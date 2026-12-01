@@ -1602,3 +1602,11 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
 | 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
 | 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |
+
+### 9.7 Outline and the cursor property (#1152)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.3 | — | `ComputedStyle` gains `OutlineWidth` (0 for none), `OutlineStyle` (border styles without hidden, plus `Auto`), `OutlineColor` (initial currentcolor; `invert` computes to currentcolor), `OutlineOffset` and the inherited `Cursor` (CSS UI 4 keywords; url() cursors keep only their fallback keyword) | #1152 |
+| 4.6 | — | the paint phase draws outlines as `DrawBorder` items at the end of their stacking context (Appendix E step 10): the border box grown by offset plus width, rounded corners grown by the same amount, inside the overflow clips of the box; `auto` is a 2 px solid focus ring | #1152; no new display item |
+| 5.2 | `CursorChanged` with Default, Pointer | `CursorKind` holds every CSS cursor keyword except auto (Default and Pointer keep 0 and 1); Core sends the computed cursor of the element under the pointer, and resolves auto to Pointer inside `<a href>`/`<area href>`, Text over text, otherwise Default | #1152 |
