@@ -36,6 +36,7 @@ public sealed class LineBreakerTests
     [InlineData("a\u00A0b", "a\u00A0b")]
     [InlineData("a \u00A0b", "a |\u00A0b")]
     [InlineData("a\u200Bb", "a\u200B|b")]
+    [InlineData("a\u3000b", "a\u3000|b")]
     [InlineData("a\u2060b c", "a\u2060b |c")]
     [InlineData("-5", "-5")]
     [InlineData("3.14", "3.14")]
