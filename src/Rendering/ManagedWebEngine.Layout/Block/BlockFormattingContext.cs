@@ -30,8 +30,14 @@ public sealed class BlockFormattingContext : IFormattingContext
 
         var establishesBfc = box is not BlockContainerBox { EstablishesBfc: false };
         var collapseTop = !establishesBfc && edges.Border.Top == 0 && edges.Padding.Top == 0;
+        // CSS 2.2 §8.3.1: the last child's bottom margin collapses through only with an auto height and a zero min-height.
+        // A percentage against an indefinite containing block height behaves as auto (and as zero for min-height).
+        var indefiniteBase = space.PercentageResolutionBlockSize is null;
+        var heightIsAuto = style.Height.Kind == LengthKind.Auto || (style.Height.Kind == LengthKind.Percentage && indefiniteBase);
+        var minHeightIsZero = style.MinHeight.Kind == LengthKind.Auto || style.MinHeight.Value == 0
+            || (style.MinHeight.Kind == LengthKind.Percentage && indefiniteBase);
         var collapseBottom = !establishesBfc && edges.Border.Bottom == 0 && edges.Padding.Bottom == 0
-            && style.Height.Kind == LengthKind.Auto && !space.IsFixedBlockSize;
+            && heightIsAuto && minHeightIsZero && !space.IsFixedBlockSize;
 
         var children = new List<Fragment>();
         ListMarkerBox? marker = null;

@@ -335,4 +335,32 @@ public sealed class BlockLayoutTests
         Assert.Equal(35, tree.BoxOf(outer).Y);
         Assert.Equal(35, tree.BoxOf(inner).Y);
     }
+
+    [Fact]
+    public void Min_height_keeps_the_last_child_bottom_margin_inside()
+    {
+        var page = new LayoutHarness();
+        var main = page.Add(page.Body, "main", BlockStyle with { MinHeight = Px(100) });
+        page.Add(main, "p", Height(20) with { MarginBottom = Px(16) });
+        var next = page.Add(page.Body, "div", Height(10));
+
+        var tree = page.Layout();
+
+        Assert.Equal(100, tree.BoxOf(main).Height);
+        Assert.Equal(100, tree.BoxOf(next).Y);
+    }
+
+    [Fact]
+    public void Percentage_height_that_behaves_as_auto_lets_the_last_child_bottom_margin_escape()
+    {
+        var page = new LayoutHarness();
+        var parent = page.Add(page.Body, "div", BlockStyle with { Height = Percent(50) });
+        page.Add(parent, "div", Height(10) with { MarginBottom = Px(25) });
+        var next = page.Add(page.Body, "div", Height(10));
+
+        var tree = page.Layout();
+
+        Assert.Equal(10, tree.BoxOf(parent).Height);
+        Assert.Equal(35, tree.BoxOf(next).Y);
+    }
 }

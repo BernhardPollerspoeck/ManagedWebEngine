@@ -20,7 +20,7 @@ public sealed class BoxTreeBuilder
 
     /// <summary>
     /// The box of the initial containing block (node = the document), holding the root element's box.
-    /// Tables are laid out as blocks until the table ticket adds the table fix-up.
+    /// Tables are fixed up here (CSS Tables 3 §3.9) and laid out by the table entry of the formatting context set.
     /// </summary>
     public BlockContainerBox Build(Document document)
     {
