@@ -205,6 +205,74 @@ public abstract class PaintPhaseContract
     }
 
     [Fact]
+    public void Layers_paint_bottom_to_top_each_in_its_clip_box()
+    {
+        var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(Red, null), new GradientStop(Blue, null)]) { Angle = 90 };
+        var style = ComputedStyle.Initial with
+        {
+            BackgroundColor = Green,
+            BackgroundLayers =
+            [
+                BackgroundLayer.Initial with { Image = gradient, Clip = BackgroundBox.ContentBox, Origin = BackgroundBox.ContentBox },
+                BackgroundLayer.Initial with { Image = new UrlImage(TestUrl), Clip = BackgroundBox.PaddingBox, Repeat = BackgroundRepeat.NoRepeat },
+            ],
+        };
+        var border = new Edges(2, 2, 2, 2);
+        var padding = new Edges(3, 3, 3, 3);
+        var box = new BlockContainerBox(null, style, false, false);
+        var root = new BoxFragment(default, new Size(100, 50), box, style, border, padding, [], false,
+            [null, new BackgroundImage(new ImageId(3), new Size(20, 10))]);
+
+        var items = Build(root);
+
+        // The colour is clipped like the bottom layer (the image, padding box); the top layer (the gradient) comes last.
+        Assert.Equal(3, items.Count);
+        Assert.Equal(new FillRect(new Rect(2, 2, 96, 46), Green), items[0]);
+        Assert.Equal(new DrawImageTiled(new ImageId(3), new Rect(2, 2, 96, 46), new Rect(2, 2, 20, 10), TileRepeat.None), items[1]);
+        var draw = Assert.IsType<DrawGradient>(items[2]);
+        Assert.Equal((new Rect(5, 5, 90, 40), new Rect(5, 5, 90, 40), TileRepeat.Both), (draw.Area, draw.Tile, draw.Repeat));
+        Assert.Equal(GradientPaintKind.Linear, draw.Gradient.Kind);
+        Assert.Equal(0, draw.Gradient.Start.X, 3);
+        Assert.Equal(20, draw.Gradient.Start.Y, 3);
+        Assert.Equal(90, draw.Gradient.End.X, 3);
+        Assert.Equal(20, draw.Gradient.End.Y, 3);
+        Assert.Equal([new GradientColorStop(0, Red), new GradientColorStop(1, Blue)], draw.Gradient.Stops);
+    }
+
+    [Fact]
+    public void Fixed_layers_are_positioned_in_the_viewport()
+    {
+        var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(Red, null), new GradientStop(Blue, null)]);
+        var style = ComputedStyle.Initial with
+        {
+            BackgroundLayers = [BackgroundLayer.Initial with { Image = gradient, Attachment = BackgroundAttachment.Fixed }],
+        };
+
+        var draw = Assert.IsType<DrawGradient>(Assert.Single(Build(Box(new Point(10, 300), new Size(100, 50), style))));
+
+        Assert.Equal(new Rect(10, 300, 100, 50), draw.Area);
+        Assert.Equal(new Rect(0, 0, Viewport.Width, Viewport.Height), draw.Tile);
+    }
+
+    [Fact]
+    public void Background_clip_text_clips_to_the_glyphs_of_the_box()
+    {
+        var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(Red, null), new GradientStop(Blue, null)]);
+        var style = ComputedStyle.Initial with
+        {
+            BackgroundLayers = [BackgroundLayer.Initial with { Image = gradient, Clip = BackgroundBox.Text }],
+        };
+        var root = Box(default, new Size(100, 20), style, [Text(new Point(4, 0), "ab", ComputedStyle.Initial)]);
+
+        var items = Build(root);
+
+        var clip = Assert.IsType<PushGlyphClip>(items[0]);
+        Assert.Equal(new Point(4, 16), Assert.Single(clip.Runs).Origin);
+        Assert.IsType<DrawGradient>(items[1]);
+        Assert.IsType<PopClip>(items[2]);
+    }
+
+    [Fact]
     public void Border_radius_rounds_the_background()
     {
         var radius = new CornerRadius(new LengthPercentage(10, false), new LengthPercentage(10, false));

@@ -20,6 +20,21 @@ public sealed class ComputedStyleTests
     }
 
     [Fact]
+    public void Background_layers_start_with_one_initial_layer_and_compare_by_content()
+    {
+        Assert.Equal(BackgroundLayer.Initial, Assert.Single(ComputedStyle.Initial.BackgroundLayers));
+        Assert.Equal((BackgroundBox.BorderBox, BackgroundBox.PaddingBox), (BackgroundLayer.Initial.Clip, BackgroundLayer.Initial.Origin));
+
+        static Gradient Gradient() => new(GradientKind.Conic, true, [new GradientStop(new(255, 0, 0, 255), new LengthPercentage(25, true))]);
+        var a = ComputedStyle.Initial with { BackgroundLayers = [BackgroundLayer.Initial with { Image = Gradient() }, BackgroundLayer.Initial] };
+        var b = ComputedStyle.Initial with { BackgroundLayers = [BackgroundLayer.Initial with { Image = Gradient() }, BackgroundLayer.Initial] };
+
+        Assert.Equal(a, b);
+        Assert.NotEqual(a, ComputedStyle.Initial);
+        Assert.Throws<ArgumentException>(() => ComputedStyle.Initial with { BackgroundLayers = [] });
+    }
+
+    [Fact]
     public void CreateAnonymous_sets_the_display()
     {
         var block = new Display(DisplayOutside.Block, DisplayInside.Flow, false);

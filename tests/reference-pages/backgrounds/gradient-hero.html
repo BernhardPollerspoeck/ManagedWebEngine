@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Gradient hero</title>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #f4f4f8; }
+  .hero { padding: 64px 32px; color: white; background: linear-gradient(135deg, #4f46e5 0%, #9333ea 50%, #ec4899 100%); }
+  .hero h1 { margin: 0 0 8px; font-size: 40px; }
+  .row { display: block; padding: 24px 32px; }
+  .tile { display: inline-block; width: 200px; height: 120px; margin: 0 16px 16px 0; border-radius: 12px; }
+  .radial { background: radial-gradient(circle at 30% 30%, #fde68a, #f59e0b 40%, #b45309); }
+  .ellipse { background: radial-gradient(ellipse closest-side, white, #0ea5e9 60%, transparent); background-color: #0c4a6e; }
+  .conic { background: conic-gradient(from 45deg, red, yellow, lime, aqua, blue, magenta, red); border-radius: 50%; width: 120px; }
+  .hint { background: linear-gradient(to right, #111827, 20%, #f9fafb); }
+</style>
+</head>
+<body>
+  <div class="hero">
+    <h1>Gradient hero</h1>
+    <p>A linear gradient at 135 degrees with three colour stops.</p>
+  </div>
+  <div class="row">
+    <div class="tile radial"></div><div class="tile ellipse"></div><div class="tile conic"></div><div class="tile hint"></div>
+  </div>
+</body>
+</html>
