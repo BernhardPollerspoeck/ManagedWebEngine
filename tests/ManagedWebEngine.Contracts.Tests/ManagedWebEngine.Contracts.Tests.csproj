@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+    <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Html\ManagedWebEngine.Html.Abstractions\ManagedWebEngine.Html.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Css\ManagedWebEngine.Css.Abstractions\ManagedWebEngine.Css.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.Abstractions\ManagedWebEngine.Text.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Paint.Abstractions\ManagedWebEngine.Paint.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout.Abstractions\ManagedWebEngine.Layout.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+  </ItemGroup>
+</Project>

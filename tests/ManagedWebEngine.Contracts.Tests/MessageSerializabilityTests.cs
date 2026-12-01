@@ -1,0 +1,92 @@
+using System.Reflection;
+using System.Text.Json;
+using ManagedWebEngine.Host;
+
+namespace ManagedWebEngine.Contracts.Tests;
+
+/// <summary>
+/// Engine-host messages are plain data (design section 5): only allowed member types, and every message survives a
+/// round trip through bytes. The serializer here is test-local; the wire format of the later IPC is not decided (Q10).
+/// </summary>
+public sealed class MessageSerializabilityTests
+{
+    private static readonly Assembly HostAssembly = typeof(HostMessage).Assembly;
+
+    public static TheoryData<string> MessageTypes() =>
+        [.. HostAssembly.GetExportedTypes()
+            .Where(t => !t.IsAbstract && (typeof(HostMessage).IsAssignableFrom(t) || typeof(EngineMessage).IsAssignableFrom(t)))
+            .Select(t => t.Name)];
+
+    [Fact]
+    public void Every_message_is_a_sealed_record()
+    {
+        var types = MessageTypes().Select(row => FindType(row.Data)).ToList();
+
+        Assert.NotEmpty(types);
+        Assert.All(types, type =>
+        {
+            Assert.True(type.IsSealed, type.Name);
+            Assert.NotNull(type.GetMethod("<Clone>$"));
+        });
+    }
+
+    [Theory]
+    [MemberData(nameof(MessageTypes))]
+    public void Message_members_have_only_allowed_types(string typeName)
+    {
+        var type = FindType(typeName);
+        var violations = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => !IsAllowed(p.PropertyType))
+            .Select(p => $"{p.Name}: {p.PropertyType}")
+            .ToList();
+
+        Assert.Empty(violations);
+    }
+
+    [Theory]
+    [MemberData(nameof(MessageTypes))]
+    public void Message_round_trips_through_bytes(string typeName)
+    {
+        var type = FindType(typeName);
+        var original = CreateSample(type);
+
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(original, type);
+        var copy = JsonSerializer.Deserialize(bytes, type);
+
+        Assert.Equal(original, copy);
+    }
+
+    private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
+
+    // int, long, float, bool, string, enums of Host.Abstractions, byte[], and other plain records of Host.Abstractions.
+    private static bool IsAllowed(Type type) =>
+        type == typeof(int) || type == typeof(long) || type == typeof(float) || type == typeof(bool) || type == typeof(string)
+        || type == typeof(byte[])
+        || (type.IsEnum && type.Assembly == HostAssembly)
+        || (type.Assembly == HostAssembly && type.IsValueType
+            && type.GetProperties(BindingFlags.Public | BindingFlags.Instance).All(p => IsAllowed(p.PropertyType)));
+
+    private static object CreateSample(Type type)
+    {
+        var constructor = type.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
+        var arguments = constructor.GetParameters().Select((p, i) => SampleValue(p.ParameterType, i + 1)).ToArray();
+        return constructor.Invoke(arguments);
+    }
+
+    private static object SampleValue(Type type, int seed)
+    {
+        if (type == typeof(int)) return seed;
+        if (type == typeof(long)) return (long)seed * 1_000_000_007L;
+        if (type == typeof(float)) return seed + 0.5f;
+        if (type == typeof(bool)) return true;
+        if (type == typeof(string)) return $"value {seed} äö \"quoted\"";
+        if (type == typeof(byte[])) return new byte[] { 1, 2, (byte)seed };
+        if (type.IsEnum)
+        {
+            var values = Enum.GetValues(type);
+            return values.GetValue(values.Length - 1)!;
+        }
+
+        return CreateSample(type);
+    }
+}

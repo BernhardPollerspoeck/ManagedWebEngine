@@ -1,0 +1,36 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Core/">
+    <Project Path="src/Core/ManagedWebEngine.Dom/ManagedWebEngine.Dom.csproj" />
+    <Project Path="src/Core/ManagedWebEngine.Core/ManagedWebEngine.Core.csproj" />
+  </Folder>
+  <Folder Name="/src/Net/">
+    <Project Path="src/Net/ManagedWebEngine.Net.Abstractions/ManagedWebEngine.Net.Abstractions.csproj" />
+  </Folder>
+  <Folder Name="/src/Html/">
+    <Project Path="src/Html/ManagedWebEngine.Html.Abstractions/ManagedWebEngine.Html.Abstractions.csproj" />
+  </Folder>
+  <Folder Name="/src/Css/">
+    <Project Path="src/Css/ManagedWebEngine.Css.Abstractions/ManagedWebEngine.Css.Abstractions.csproj" />
+  </Folder>
+  <Folder Name="/src/Rendering/">
+    <Project Path="src/Rendering/ManagedWebEngine.Text.Abstractions/ManagedWebEngine.Text.Abstractions.csproj" />
+    <Project Path="src/Rendering/ManagedWebEngine.Images.Abstractions/ManagedWebEngine.Images.Abstractions.csproj" />
+    <Project Path="src/Rendering/ManagedWebEngine.Paint.Abstractions/ManagedWebEngine.Paint.Abstractions.csproj" />
+    <Project Path="src/Rendering/ManagedWebEngine.Layout.Abstractions/ManagedWebEngine.Layout.Abstractions.csproj" />
+  </Folder>
+  <Folder Name="/src/Hosts/">
+    <Project Path="src/Hosts/ManagedWebEngine.Host.Abstractions/ManagedWebEngine.Host.Abstractions.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ManagedWebEngine.TestDoubles/ManagedWebEngine.TestDoubles.csproj" />
+    <Project Path="tests/ManagedWebEngine.Dom.Tests/ManagedWebEngine.Dom.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Core.Tests/ManagedWebEngine.Core.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Contracts.Tests/ManagedWebEngine.Contracts.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+  </Folder>
+</Solution>
