@@ -1,8 +1,8 @@
 using System.Globalization;
 using ManagedWebEngine.Host.Headless;
 
-// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]
-const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]";
+// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--timings]
+const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--timings]";
 
 if (args.Length < 2 || args[0] != "render")
 {
@@ -16,6 +16,7 @@ var width = 1024;
 var height = 768;
 var scale = 1f;
 var fullPage = false;
+var printTimings = false;
 for (var i = 1; i < args.Length; i++)
 {
     var arg = args[i];
@@ -39,6 +40,9 @@ for (var i = 1; i < args.Length; i++)
             break;
         case "--full-page":
             fullPage = true;
+            break;
+        case "--timings":
+            printTimings = true;
             break;
         default:
             if (target is null && !arg.StartsWith("--", StringComparison.Ordinal))
@@ -66,6 +70,11 @@ using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 try
 {
     var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage, output, timeout.Token);
+    if (printTimings && result.Timings is { } timings)
+    {
+        Console.WriteLine(HeadlessRenderer.FormatTimings(timings));
+    }
+
     if (!result.Succeeded)
     {
         Console.Error.WriteLine($"Failed to render {url}: {result.Error}");

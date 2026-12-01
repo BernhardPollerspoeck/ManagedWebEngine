@@ -1,9 +1,17 @@
+using System.Globalization;
+using ManagedWebEngine.Core;
+
 namespace ManagedWebEngine.Host.Headless;
 
-/// <summary>The outcome of a render: <see cref="Error"/> is null on success, else why the page failed to load or render.</summary>
+/// <summary>
+/// The outcome of a render: <see cref="Error"/> is null on success, else why the page failed to load or render.
+/// <see cref="Timings"/> are the phase timings of the navigation up to the frame that was written (null without a frame).
+/// </summary>
 public sealed record HeadlessRenderResult(string? Error, bool PngWritten)
 {
     public bool Succeeded => Error is null;
+
+    public RenderTimings? Timings { get; init; }
 }
 
 /// <summary>
@@ -30,7 +38,8 @@ public static class HeadlessRenderer
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scale);
 
-        await using var connection = HeadlessEngine.Start();
+        RenderTimings? timings = null;
+        await using var connection = HeadlessEngine.Start((_, latest) => Volatile.Write(ref timings, latest));
         var page = new PageId(1);
         var navigation = new NavigationId(1);
         var deviceWidth = (int)MathF.Ceiling(width * scale);
@@ -85,7 +94,7 @@ public static class HeadlessRenderer
 
                         await File.WriteAllBytesAsync(outputPath, png, cancellationToken);
                         await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
-                        return new HeadlessRenderResult(error, PngWritten: true);
+                        return new HeadlessRenderResult(error, PngWritten: true) { Timings = Volatile.Read(ref timings) };
                     }
 
                     await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
@@ -95,4 +104,11 @@ public static class HeadlessRenderer
 
         return new HeadlessRenderResult("The engine closed the connection before the page was rendered.", PngWritten: false);
     }
+
+    /// <summary>
+    /// The timings as the one line the console command prints with --timings, in milliseconds:
+    /// "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3".
+    /// </summary>
+    public static string FormatTimings(RenderTimings timings) => string.Create(CultureInfo.InvariantCulture,
+        $"timings parse={timings.Parse.TotalMilliseconds:0.0} style={timings.Style.TotalMilliseconds:0.0} layout={timings.Layout.TotalMilliseconds:0.0} paint={timings.Paint.TotalMilliseconds:0.0} raster={timings.Raster.TotalMilliseconds:0.0} total={timings.Total.TotalMilliseconds:0.0}");
 }

@@ -1,4 +1,5 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Host;
 using ManagedWebEngine.Html;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Layout;
@@ -23,4 +24,10 @@ public sealed record EngineServices
     public required IPaintPhase PaintPhase { get; init; }
     public required IPaintBackend Paint { get; init; }
     public required IImageDecoder Images { get; init; }
+
+    /// <summary>
+    /// Optional: receives the phase timings of a page's navigation, on the engine thread, right before each frame of the page
+    /// goes out (so a host has them when it reads the frame). Measuring hosts (the headless host's --timings) set it.
+    /// </summary>
+    public Action<PageId, RenderTimings>? Timings { get; init; }
 }

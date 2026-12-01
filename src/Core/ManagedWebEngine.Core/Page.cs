@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
@@ -51,6 +52,14 @@ internal sealed class Page : IDisposable
     private Point _publishedScroll;
     private CursorKind _cursor;
     private string? _pressedLink;
+
+    // Phase timings of the current navigation (RenderTimings), reset by Navigate.
+    private long _navigationStarted;
+    private TimeSpan _parseTime;
+    private TimeSpan _styleTime;
+    private TimeSpan _layoutTime;
+    private TimeSpan _paintTime;
+    private TimeSpan _rasterTime;
 
     public Page(PageId id, int width, int height, float deviceScale, EngineServices services, InProcessConnection connection)
     {
@@ -209,6 +218,8 @@ internal sealed class Page : IDisposable
         _loading = loading;
         _navigation = navigation;
         _currentUrl = url;
+        _navigationStarted = Stopwatch.GetTimestamp();
+        _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
         _ = NavigateAsync(navigation, url, loading.Token);
     }
 
@@ -272,6 +283,10 @@ internal sealed class Page : IDisposable
         var rendered = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride, _scroll);
         _fragments = rendered.Fragments;
         _scroll = rendered.Scroll;
+        _styleTime += rendered.Style;
+        _layoutTime += rendered.Layout;
+        _paintTime += rendered.Paint;
+        _rasterTime += rendered.Raster;
         var documentSize = rendered.Fragments.DocumentSize;
         if (documentSize != _documentSize)
         {
@@ -285,6 +300,8 @@ internal sealed class Page : IDisposable
             Publish(new ScrollPositionChanged(_id, _scroll.X, _scroll.Y));
         }
 
+        _services.Timings?.Invoke(_id, new RenderTimings(_parseTime, _styleTime, _layoutTime, _paintTime, _rasterTime,
+            Stopwatch.GetElapsedTime(_navigationStarted)));
         _frameId++;
         _unackedFrame = handle;
         Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle));
@@ -345,8 +362,9 @@ internal sealed class Page : IDisposable
             }
 
             var options = new HtmlParseOptions(resource.Url) { TransportEncoding = resource.Charset };
-            var parsed = await Task.Run(() => _services.Html.ParseDocument(resource.Body, options), cancellationToken);
+            var (parsed, parseTime) = await Task.Run(() => TimedParse(resource.Body, options), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            _parseTime += parseTime;
             Publish(new NavigationCommitted(_id, navigation, resource.Url.Href, resource.Status));
             await ShowDocumentAsync(parsed.Document, cancellationToken);
         }
@@ -360,15 +378,24 @@ internal sealed class Page : IDisposable
         }
     }
 
-    /// <summary>Reports the failure and shows the engine's own error page in place of the document.</summary>
+    /// <summary>Parses the document and measures how long it took (runs on the thread pool).</summary>
+    private (HtmlParseResult Result, TimeSpan Time) TimedParse(byte[] bytes, HtmlParseOptions options)
+    {
+        var start = Stopwatch.GetTimestamp();
+        var result = _services.Html.ParseDocument(bytes, options);
+        return (result, Stopwatch.GetElapsedTime(start));
+    }
+
+        /// <summary>Reports the failure and shows the engine's own error page in place of the document.</summary>
     private async Task ShowErrorAsync(NavigationId navigation, string urlText, Url? url, NavigationError error, string message,
         CancellationToken cancellationToken)
     {
         Publish(new NavigationFailed(_id, navigation, urlText, error, message));
         Url.TryParse("about:blank", null, out var blank);
         var bytes = ErrorPage.Build(urlText, "This page cannot be shown", message);
-        var parsed = await Task.Run(() => _services.Html.ParseDocument(bytes, new HtmlParseOptions(url ?? blank!)), cancellationToken);
+        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url ?? blank!)), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        _parseTime += parseTime;
         await ShowDocumentAsync(parsed.Document, cancellationToken);
     }
 
@@ -399,7 +426,9 @@ internal sealed class Page : IDisposable
         _needsFrame = true;
 
         // The computed styles name the background images; the first rendering update runs while the images load.
+        var styleStart = Stopwatch.GetTimestamp();
         _styleEngine.UpdateStyles(document, StyleEnvironment);
+        _styleTime += Stopwatch.GetElapsedTime(styleStart);
         var imageUrls = CollectImageUrls(document, baseUrl);
         await Task.WhenAll(imageUrls.Select(url => LoadImageAsync(document, url, cancellationToken)));
         cancellationToken.ThrowIfCancellationRequested();

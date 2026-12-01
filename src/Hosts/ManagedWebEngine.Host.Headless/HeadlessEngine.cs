@@ -21,8 +21,11 @@ namespace ManagedWebEngine.Host.Headless;
 /// </summary>
 public static class HeadlessEngine
 {
-    /// <summary>Starts an in-process engine with the first implementations of every contract.</summary>
-    public static IEngineConnection Start()
+    /// <summary>
+    /// Starts an in-process engine with the first implementations of every contract; <paramref name="timings"/>, if given,
+    /// receives the phase timings of each page before its frames (see <see cref="EngineServices.Timings"/>).
+    /// </summary>
+    public static IEngineConnection Start(Action<PageId, RenderTimings>? timings = null)
     {
         // Only the embedded fonts, so a page renders the same on every machine (CLAUDE.md, test rules).
         var fonts = new HarfBuzzFontSystem(useSystemFonts: false);
@@ -42,6 +45,7 @@ public static class HeadlessEngine
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
             Images = new SkiaImageDecoder(),
+            Timings = timings,
         });
     }
 }

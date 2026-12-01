@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout;
@@ -20,7 +21,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     /// <summary>
     /// Renders the document into the surface, with the viewport's top left corner at <paramref name="scroll"/> (CSS px,
     /// clamped to the document's scrollable size after layout), and copies its pixels (BGRA8 premultiplied) into
-    /// <paramref name="destination"/>. Returns the fragments and the scroll position used.
+    /// <paramref name="destination"/>. Returns the fragments, the scroll position used and how long each phase took.
     /// </summary>
     public RenderedFrame Update(Document document, IRenderSurface surface, float devicePixelRatio, Span<byte> destination, int stride,
         Point scroll = default)
@@ -28,15 +29,21 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
 
+        var start = Stopwatch.GetTimestamp();
         styleEngine.UpdateStyles(document, new StyleEnvironment(viewport, devicePixelRatio));
+        var styled = Stopwatch.GetTimestamp();
         var fragments = layoutEngine.Layout(document, new LayoutEnvironment(viewport, devicePixelRatio));
         document.ClearLayoutDirty();
+        var laidOut = Stopwatch.GetTimestamp();
 
         scroll = ClampScroll(scroll, fragments.DocumentSize, viewport);
         var displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height));
+        var painted = Stopwatch.GetTimestamp();
         paintBackend.Render(displayList, surface, devicePixelRatio, resources);
         surface.ReadPixels(destination, stride);
-        return new RenderedFrame(fragments, scroll);
+        var rasterized = Stopwatch.GetTimestamp();
+        return new RenderedFrame(fragments, scroll, Stopwatch.GetElapsedTime(start, styled), Stopwatch.GetElapsedTime(styled, laidOut),
+            Stopwatch.GetElapsedTime(laidOut, painted), Stopwatch.GetElapsedTime(painted, rasterized));
     }
 
     /// <summary>The node under a point of the document in CSS px (the layout's hit test).</summary>
@@ -48,5 +55,9 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         Math.Clamp(scroll.Y, 0, Math.Max(0, documentSize.Height - viewport.Height)));
 }
 
-/// <summary>The outcome of one rendering update: the fragments (for hit testing) and the clamped scroll position.</summary>
-internal readonly record struct RenderedFrame(FragmentTree Fragments, Point Scroll);
+/// <summary>
+/// The outcome of one rendering update: the fragments (for hit testing), the clamped scroll position and the durations of
+/// its phases (style, layout, paint phase, raster: paint backend plus reading the pixels).
+/// </summary>
+internal readonly record struct RenderedFrame(FragmentTree Fragments, Point Scroll, TimeSpan Style, TimeSpan Layout, TimeSpan Paint,
+    TimeSpan Raster);
