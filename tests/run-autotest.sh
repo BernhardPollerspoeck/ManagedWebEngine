@@ -7,7 +7,9 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 results="${1:-artifacts/autotest}"
 rm -rf "$results"
-mkdir -p "$results/trx"
+mkdir -p "$results/trx" "$results/screenshots"
+# Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
+export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
 
 dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress \
   --results-directory "$results/trx" --report-xunit-trx 2>&1 | tee "$results/dotnet-test.log"
@@ -65,7 +67,14 @@ report="$results/report.md"
   echo
   echo "## Screenshots"
   echo
-  echo "No renderer yet, no render screenshots."
+  screenshots=$(cd "$results/screenshots" && find . -name '*.png' | sed 's#^\./##' | sort)
+  if [ -n "$screenshots" ]; then
+    echo "Hand-built display lists rendered by Paint.Skia (full page render screenshots start with the milestone integration):"
+    echo
+    echo "$screenshots" | sed 's#^#- `screenshots/#; s#$#`#'
+  else
+    echo "No screenshots were written."
+  fi
 } > "$report"
 
 exit "$status"

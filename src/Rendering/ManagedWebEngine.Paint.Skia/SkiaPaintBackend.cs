@@ -1,0 +1,262 @@
+using ManagedWebEngine.Images;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Text;
+using SkiaSharp;
+
+namespace ManagedWebEngine.Paint.Skia;
+
+/// <summary>
+/// Rasterizes display lists with Skia on the CPU. Typefaces and images are created once per id and cached
+/// for as long as the same <see cref="IPaintResources"/> is passed in. Not thread-safe: one per engine thread.
+/// </summary>
+public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
+{
+    private readonly Dictionary<FontFaceId, SKTypeface?> _typefaces = [];
+    private readonly Dictionary<ImageId, SKImage> _images = [];
+    private IPaintResources? _cachedFor;
+
+    public IRenderSurface CreateSurface(PixelSize size) => new SkiaRenderSurface(size);
+
+    public void Render(DisplayList list, IRenderSurface surface, float devicePixelRatio, IPaintResources resources)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        ArgumentNullException.ThrowIfNull(resources);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(devicePixelRatio);
+        if (surface is not SkiaRenderSurface skiaSurface)
+        {
+            throw new ArgumentException($"The surface must come from {nameof(SkiaPaintBackend)}.{nameof(CreateSurface)}.", nameof(surface));
+        }
+
+        if (!ReferenceEquals(_cachedFor, resources))
+        {
+            ClearCaches();
+            _cachedFor = resources;
+        }
+
+        var canvas = skiaSurface.Canvas;
+        var baseCount = canvas.Save();
+        try
+        {
+            canvas.Clear(SKColors.Transparent);
+            canvas.Scale(devicePixelRatio);
+            var open = 0;
+            foreach (var item in list.Items)
+            {
+                switch (item)
+                {
+                    case PushClip clip:
+                        canvas.Save();
+                        if (IsZero(clip.Radii))
+                        {
+                            canvas.ClipRect(ToSk(clip.Rect), SKClipOperation.Intersect, true);
+                        }
+                        else
+                        {
+                            using var rounded = ToRoundRect(clip.Rect, clip.Radii);
+                            canvas.ClipRoundRect(rounded, SKClipOperation.Intersect, true);
+                        }
+
+                        open++;
+                        break;
+                    case PushOpacity opacity:
+                        using (var layerPaint = new SKPaint { Color = new SKColor(0, 0, 0, ToByte(opacity.Opacity)) })
+                        {
+                            canvas.SaveLayer(layerPaint);
+                        }
+
+                        open++;
+                        break;
+                    case PopClip or PopOpacity:
+                        // A display list is always renderable: a pop without a push is ignored.
+                        if (open > 0)
+                        {
+                            canvas.Restore();
+                            open--;
+                        }
+
+                        break;
+                    default:
+                        Draw(canvas, item, resources);
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            canvas.RestoreToCount(baseCount);
+            canvas.Flush();
+        }
+    }
+
+    public void Dispose() => ClearCaches();
+
+    private void Draw(SKCanvas canvas, DisplayItem item, IPaintResources resources)
+    {
+        switch (item)
+        {
+            case FillRect fill:
+                using (var paint = Fill(fill.Color))
+                {
+                    canvas.DrawRect(ToSk(fill.Rect), paint);
+                }
+
+                break;
+            case FillRoundedRect fill:
+                using (var paint = Fill(fill.Color))
+                using (var rounded = ToRoundRect(fill.Rect, fill.Radii))
+                {
+                    canvas.DrawRoundRect(rounded, paint);
+                }
+
+                break;
+            case DrawBorder border:
+                BorderPainter.Draw(canvas, border);
+                break;
+            case DrawGlyphs glyphs:
+                DrawText(canvas, glyphs, resources);
+                break;
+            case DrawLine line:
+                DecorationPainter.Draw(canvas, line);
+                break;
+            case DrawImage image:
+                using (var paint = new SKPaint())
+                {
+                    // An empty Source means the whole image: the paint phase does not know the image's pixel size.
+                    var skImage = GetImage(image.Image, resources);
+                    var source = image.Source.Width > 0 && image.Source.Height > 0
+                        ? ToSk(image.Source)
+                        : SKRect.Create(skImage.Width, skImage.Height);
+                    canvas.DrawImage(skImage, source, ToSk(image.Destination), Sampling(image.Sampling), paint);
+                }
+
+                break;
+            case DrawImageTiled tiled:
+                DrawTiled(canvas, tiled, resources);
+                break;
+        }
+    }
+
+    private void DrawText(SKCanvas canvas, DrawGlyphs glyphs, IPaintResources resources)
+    {
+        var count = Math.Min(glyphs.GlyphIds.Length, glyphs.Positions.Length);
+        if (count == 0 || GetTypeface(glyphs.Font, resources) is not { } typeface)
+        {
+            return;
+        }
+
+        using var font = new SKFont(typeface, glyphs.SizePx) { Subpixel = true, Edging = SKFontEdging.Antialias };
+        using var builder = new SKTextBlobBuilder();
+        var run = builder.AllocatePositionedRun(font, count);
+        var ids = run.Glyphs;
+        var positions = run.Positions;
+        for (var i = 0; i < count; i++)
+        {
+            ids[i] = glyphs.GlyphIds[i];
+            positions[i] = new SKPoint(glyphs.Positions[i].X, glyphs.Positions[i].Y);
+        }
+
+        using var blob = builder.Build();
+        if (blob is null)
+        {
+            return;
+        }
+
+        using var paint = Fill(glyphs.Color);
+        canvas.DrawText(blob, glyphs.Origin.X, glyphs.Origin.Y, paint);
+    }
+
+    private void DrawTiled(SKCanvas canvas, DrawImageTiled tiled, IPaintResources resources)
+    {
+        if (tiled.Tile.Width <= 0 || tiled.Tile.Height <= 0)
+        {
+            return;
+        }
+
+        var image = GetImage(tiled.Image, resources);
+        var tileX = tiled.Repeat is TileRepeat.X or TileRepeat.Both ? SKShaderTileMode.Repeat : SKShaderTileMode.Decal;
+        var tileY = tiled.Repeat is TileRepeat.Y or TileRepeat.Both ? SKShaderTileMode.Repeat : SKShaderTileMode.Decal;
+        var matrix = SKMatrix.CreateScale(tiled.Tile.Width / image.Width, tiled.Tile.Height / image.Height)
+            .PostConcat(SKMatrix.CreateTranslation(tiled.Tile.X, tiled.Tile.Y));
+        using var shader = image.ToShader(tileX, tileY, Sampling(ImageSampling.Smooth), matrix);
+        using var paint = new SKPaint { Shader = shader, IsAntialias = true };
+        canvas.DrawRect(ToSk(tiled.Area), paint);
+    }
+
+    private SKTypeface? GetTypeface(FontFaceId id, IPaintResources resources)
+    {
+        if (!_typefaces.TryGetValue(id, out var typeface))
+        {
+            var face = resources.GetFont(id);
+            if (!face.Data.IsEmpty)
+            {
+                using var data = SKData.CreateCopy(face.Data.Span);
+                typeface = SKTypeface.FromData(data, face.CollectionIndex);
+            }
+
+            // A face Skia cannot read draws nothing: a display list is always renderable.
+            _typefaces.Add(id, typeface);
+        }
+
+        return typeface;
+    }
+
+    private SKImage GetImage(ImageId id, IPaintResources resources)
+    {
+        if (!_images.TryGetValue(id, out var image))
+        {
+            var bitmap = resources.GetImage(id);
+            var info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            image = SKImage.FromPixelCopy(info, bitmap.Pixels.Span, bitmap.Stride);
+            _images.Add(id, image);
+        }
+
+        return image;
+    }
+
+    private void ClearCaches()
+    {
+        foreach (var typeface in _typefaces.Values)
+        {
+            typeface?.Dispose();
+        }
+
+        foreach (var image in _images.Values)
+        {
+            image.Dispose();
+        }
+
+        _typefaces.Clear();
+        _images.Clear();
+        _cachedFor = null;
+    }
+
+    internal static SKPaint Fill(Color color) => new() { Color = ToSk(color), IsAntialias = true, Style = SKPaintStyle.Fill };
+
+    internal static SKColor ToSk(Color color) => new(color.R, color.G, color.B, color.A);
+
+    internal static SKRect ToSk(Rect rect) => SKRect.Create(rect.X, rect.Y, rect.Width, rect.Height);
+
+    internal static bool IsZero(CornerRadii radii) =>
+        IsZero(radii.TopLeft) && IsZero(radii.TopRight) && IsZero(radii.BottomRight) && IsZero(radii.BottomLeft);
+
+    internal static SKRoundRect ToRoundRect(Rect rect, CornerRadii radii)
+    {
+        var rounded = new SKRoundRect();
+        rounded.SetRectRadii(ToSk(rect),
+        [
+            new SKPoint(radii.TopLeft.Width, radii.TopLeft.Height),
+            new SKPoint(radii.TopRight.Width, radii.TopRight.Height),
+            new SKPoint(radii.BottomRight.Width, radii.BottomRight.Height),
+            new SKPoint(radii.BottomLeft.Width, radii.BottomLeft.Height),
+        ]);
+        return rounded;
+    }
+
+    private static bool IsZero(Size size) => size.Width <= 0 || size.Height <= 0;
+
+    private static byte ToByte(float opacity) => (byte)MathF.Round(Math.Clamp(opacity, 0, 1) * 255);
+
+    private static SKSamplingOptions Sampling(ImageSampling sampling) => sampling == ImageSampling.Pixelated
+        ? new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None)
+        : new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
+}

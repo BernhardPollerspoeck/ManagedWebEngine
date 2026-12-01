@@ -16,4 +16,13 @@
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The implementations whose derived contract classes live here. -->
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Images.Skia\ManagedWebEngine.Images.Skia.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Images\Fixtures\*" CopyToOutputDirectory="PreserveNewest" LinkBase="Images\Fixtures" />
+  </ItemGroup>
 </Project>
