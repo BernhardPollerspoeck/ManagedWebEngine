@@ -78,4 +78,10 @@ public enum PropertyId : ushort
 
     // Replaced elements
     ObjectFit,
+
+    // Outline
+    OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
+
+    // User interface
+    Cursor,
 }

@@ -106,6 +106,11 @@ internal static class DeclarationMapper
         ["empty-cells"] = PropertyId.EmptyCells,
         ["content"] = PropertyId.Content,
         ["object-fit"] = PropertyId.ObjectFit,
+        ["outline-width"] = PropertyId.OutlineWidth,
+        ["outline-style"] = PropertyId.OutlineStyle,
+        ["outline-color"] = PropertyId.OutlineColor,
+        ["outline-offset"] = PropertyId.OutlineOffset,
+        ["cursor"] = PropertyId.Cursor,
     };
 
     // Properties whose unitless numbers stay numbers; elsewhere a unitless 0 is the length 0px.
@@ -123,6 +128,7 @@ internal static class DeclarationMapper
         PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth,
         PropertyId.FontSize, PropertyId.LineHeight, PropertyId.TextIndent, PropertyId.LetterSpacing, PropertyId.WordSpacing,
         PropertyId.VerticalAlign, PropertyId.FlexBasis, PropertyId.RowGap, PropertyId.ColumnGap,
+        PropertyId.OutlineWidth, PropertyId.OutlineOffset,
     ];
 
     public static DeclarationBlock Map(ICssStyleDeclaration style, Url baseUrl)
@@ -186,9 +192,15 @@ internal static class DeclarationMapper
 
         switch (id)
         {
-            case PropertyId.Color or PropertyId.BackgroundColor or PropertyId.TextDecorationColor
+            // CSS UI 4, §5.3: a UA that cannot invert uses currentcolor instead.
+            case PropertyId.OutlineColor when text.Equals("invert", StringComparison.OrdinalIgnoreCase):
+                return new CssKeyword(Keyword.CurrentColor);
+            case PropertyId.Color or PropertyId.BackgroundColor or PropertyId.TextDecorationColor or PropertyId.OutlineColor
                 or PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor:
                 return MapColor(text, raw);
+            case PropertyId.Cursor:
+                // Image cursors are not supported: url() entries are skipped and the mandatory fallback keyword is used.
+                return MapKeyword(text.Split(',')[^1].Trim());
             case PropertyId.FontFamily:
                 return MapFontFamily(text);
             case PropertyId.BackgroundImage:

@@ -37,6 +37,8 @@ internal static class StyleComputer
         bool[] borderCurrentColor = [true, true, true, true];
         var decorationCurrentColor = true;
         var backgroundCurrentColor = false;
+        var outlineWidth = MediumBorder;
+        var outlineCurrentColor = true;
 
         foreach (var (property, value) in values)
         {
@@ -66,6 +68,14 @@ internal static class StyleComputer
                 else if (property == PropertyId.BackgroundColor)
                 {
                     backgroundCurrentColor = false;
+                }
+                else if (property == PropertyId.OutlineWidth)
+                {
+                    outlineWidth = fromParent ? parentStyle.OutlineWidth : MediumBorder;
+                }
+                else if (property == PropertyId.OutlineColor)
+                {
+                    outlineCurrentColor = !fromParent;
                 }
 
                 continue;
@@ -118,6 +128,25 @@ internal static class StyleComputer
                     }
 
                     break;
+                case PropertyId.OutlineWidth:
+                    if (BorderWidth(value, lengths) is { } outline)
+                    {
+                        outlineWidth = outline;
+                    }
+
+                    break;
+                case PropertyId.OutlineColor:
+                    if (value is CssKeyword { Value: Keyword.CurrentColor })
+                    {
+                        outlineCurrentColor = true;
+                    }
+                    else if (value is CssColorValue outlineColor)
+                    {
+                        outlineCurrentColor = false;
+                        style = style with { OutlineColor = outlineColor.Value };
+                    }
+
+                    break;
                 default:
                     style = Apply(style, property, value, parentStyle, lengths, isPseudo);
                     break;
@@ -136,6 +165,8 @@ internal static class StyleComputer
             BorderLeftColor = borderCurrentColor[3] ? style.Color : style.BorderLeftColor,
             TextDecorationColor = decorationCurrentColor ? style.Color : style.TextDecorationColor,
             BackgroundColor = backgroundCurrentColor ? style.Color : style.BackgroundColor,
+            OutlineWidth = style.OutlineStyle != OutlineStyle.None ? outlineWidth : 0,
+            OutlineColor = outlineCurrentColor ? style.Color : style.OutlineColor,
         };
 
         if (!isPseudo && element.IsHtml && element.LocalName is "td" or "th")
@@ -399,6 +430,12 @@ internal static class StyleComputer
                 return isPseudo ? s with { Content = value is CssString text ? text.Value : null } : s;
             case PropertyId.ObjectFit:
                 return Enum<ObjectFit>(value) is { } objectFit ? s with { ObjectFit = objectFit } : s;
+            case PropertyId.OutlineStyle:
+                return Enum<OutlineStyle>(value) is { } outlineStyle ? s with { OutlineStyle = outlineStyle } : s;
+            case PropertyId.OutlineOffset:
+                return lengths.Px(value) is { } outlineOffset ? s with { OutlineOffset = outlineOffset } : s;
+            case PropertyId.Cursor:
+                return Enum<Cursor>(value) is { } cursor ? s with { Cursor = cursor } : s;
             default:
                 return s;
         }
@@ -493,6 +530,10 @@ internal static class StyleComputer
         PropertyId.EmptyCells => s with { EmptyCells = source.EmptyCells },
         PropertyId.Content => s with { Content = source.Content },
         PropertyId.ObjectFit => s with { ObjectFit = source.ObjectFit },
+        PropertyId.OutlineStyle => s with { OutlineStyle = source.OutlineStyle },
+        PropertyId.OutlineColor => s with { OutlineColor = source.OutlineColor },
+        PropertyId.OutlineOffset => s with { OutlineOffset = source.OutlineOffset },
+        PropertyId.Cursor => s with { Cursor = source.Cursor },
         _ => s,
     };
 
