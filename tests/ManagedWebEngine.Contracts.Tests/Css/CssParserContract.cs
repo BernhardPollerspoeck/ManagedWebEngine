@@ -419,6 +419,38 @@ public abstract class CssParserContract
         Assert.Empty(parser.ParseDeclarations(";;; : ;", Author()).Declarations);
     }
 
+    [Fact]
+    public void Custom_properties_are_kept_with_their_token_text()
+    {
+        var sheet = CreateParser().ParseStyleSheet("p { --brand: #0a66c2; --Pad: 4px 8px !important; color: red }", Author());
+        var block = Assert.IsType<StyleRule>(Assert.Single(sheet.Rules)).Declarations;
+
+        Assert.Equal([new CustomPropertyDeclaration("--brand", "#0a66c2", false), new CustomPropertyDeclaration("--Pad", "4px 8px", true)], block.CustomProperties);
+        Assert.Equal(PropertyId.Color, Assert.Single(block.Declarations).Property);
+        Assert.Empty(CreateParser().ParseDeclarations("color: red", Author()).CustomProperties);
+    }
+
+    [Fact]
+    public void Var_keeps_the_declaration_unresolved()
+    {
+        var declarations = Declarations("color: var(--brand, red) !important; width: calc(var(--w) * 2)");
+
+        Assert.Equal(new CssUnresolved("color", "var(--brand, red)", Base), Value(declarations, PropertyId.Color));
+        Assert.True(declarations.Single(d => d.Property == PropertyId.Color).Important);
+        Assert.Equal(new CssUnresolved("width", "calc(var(--w) * 2)", Base), Value(declarations, PropertyId.Width));
+    }
+
+    [Fact]
+    public void Var_in_a_shorthand_gives_every_longhand_the_shorthand_text()
+    {
+        var declarations = Declarations("margin: var(--pad) 3px");
+
+        foreach (var property in new[] { PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft })
+        {
+            Assert.Equal(new CssUnresolved("margin", "var(--pad) 3px", Base), Value(declarations, property));
+        }
+    }
+
     private IReadOnlyList<Declaration> Declarations(string text)
     {
         var sheet = CreateParser().ParseStyleSheet("p { " + text + " }", Author());

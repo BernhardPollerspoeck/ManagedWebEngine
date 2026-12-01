@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CSS values: a themed layout driven only by custom properties</title>
+<style>
+  /* Every colour, spacing and font below comes from these variables; the dark panel only redefines them. */
+  :root {
+    --brand: #0a66c2;
+    --brand-text: #ffffff;
+    --surface: #f3f6fa;
+    --card: #ffffff;
+    --text: #1d2733;
+    --muted: #5b6b7c;
+    --line: #c9d3de;
+    --space: 8px;
+    --space-2: calc(var(--space) * 2);
+    --radius: 6px;
+    --font: sans-serif;
+    --edge: 1px solid var(--line);
+  }
+  .dark {
+    --brand: #f0a030;
+    --brand-text: #1d1d1d;
+    --surface: #1f2630;
+    --card: #2b3440;
+    --text: #e8edf2;
+    --muted: #a7b3c0;
+    --line: #475566;
+  }
+  body { margin: 0; padding: var(--space-2); font-family: var(--font); color: var(--text); background: var(--surface); }
+  header { display: flex; align-items: center; justify-content: space-between; padding: var(--space) var(--space-2); background: var(--brand); color: var(--brand-text); border-radius: var(--radius); }
+  header h1 { margin: 0; font-size: calc(var(--space) * 2.5); }
+  .panels { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
+  .panel { flex: 1 1 0; padding: var(--space-2); background: var(--surface); color: var(--text); border: var(--edge); border-radius: var(--radius); }
+  .card { margin-bottom: var(--space); padding: var(--space) var(--space-2); background: var(--card); border: var(--edge); border-left: 4px solid var(--brand); }
+  .card h2 { margin: 0 0 4px; font-size: 16px; color: var(--brand); }
+  .card p { margin: 0; color: var(--muted); }
+  .button { display: inline-block; margin-top: var(--space); padding: 4px var(--space-2); background: var(--brand); color: var(--brand-text); border-radius: var(--radius); }
+  /* Fallbacks: --accent is never set, so the nested fallback applies; --loop is a cycle, so its fallback applies too. */
+  .note { margin-top: var(--space-2); padding: var(--space); border: 2px dashed var(--accent, var(--brand, red)); color: var(--loop, var(--muted)); --loop: var(--loop); }
+</style>
+</head>
+<body>
+<header><h1>Themed with variables</h1><span>var() and fallbacks</span></header>
+<div class="panels">
+  <div class="panel">
+    <div class="card"><h2>Light theme</h2><p>Colours, spacing and radius come from custom properties on the root.</p></div>
+    <div class="card"><h2>Second card</h2><p>The left border uses the brand colour.</p></div>
+    <span class="button">Action</span>
+  </div>
+  <div class="panel dark">
+    <div class="card"><h2>Dark theme</h2><p>The same rules; this panel only redefines the variables.</p></div>
+    <div class="card"><h2>Second card</h2><p>Children inherit the overridden values.</p></div>
+    <span class="button">Action</span>
+  </div>
+</div>
+<div class="note">The dashed border falls back through two var() levels to the brand colour.</div>
+</body>
+</html>

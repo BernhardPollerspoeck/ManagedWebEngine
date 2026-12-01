@@ -507,8 +507,12 @@ public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rule
 public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule;       // Core fetches and parses the target
 // @font-face, @keyframes, @supports, @layer: not in M1 (see Q7); the parser drops them.
 
-public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations);
+public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations)
+{
+    public IReadOnlyList<CustomPropertyDeclaration> CustomProperties { get; init; } = [];   // --* in source order (#1144)
+}
 public readonly record struct Declaration(PropertyId Property, CssValue Value, bool Important);
+public readonly record struct CustomPropertyDeclaration(string Name, string Value, bool Important);   // name with "--", value as token text (#1144)
 
 public enum PropertyId : ushort { /* every longhand listed in 4.3.3; shorthands are expanded by the parser */ }
 // The full list is in the code. ColumnSpan and RowSpan have none (they come from attributes); border-spacing is one
@@ -531,6 +535,7 @@ public sealed record CssUrl(Url Value) : CssValue;
 public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separator) : CssValue;   // font-family, background layers
 public sealed record CssCustomIdent(string Value) : CssValue;             // family names
 public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;   // calc() on lengths: the sum of its terms, one per unit (#1125)
+public sealed record CssUnresolved(string Property, string Text, Url BaseUrl) : CssValue;   // a value with var(), substituted at computed-value time (#1144)
 
 public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q }
 ```
@@ -573,7 +578,7 @@ Dynamic pseudo-classes (`:hover`, `:active`, `:focus`, `:visited`) parse but nev
 **First implementation: `ManagedWebEngine.Css.AngleSharp`** (`src/Css`). `new CssParser(new CssParserOptions { ... })`, `ParseStyleSheet(string)` returns `ICssStyleSheet` whose `Rules` hold `ICssStyleRule` (`Selector`, `Style`), media rules and import rules. The adapter maps:
 
 - Selectors through `ISelector.Accept(ISelectorVisitor)`: the visitor's callbacks (`Type`, `Id`, `Class`, `Attribute(name, op, value)`, `PseudoClass`, `PseudoElement`, `Child(name, step, offset, selector)`, `Combinator(selectors, symbols)`, `Many`, `List`) build our `SelectorList`. Specificity is recomputed by our types, not taken from AngleSharp's `Priority`.
-- Declarations through `ICssStyleDeclaration` (enumerable of `ICssProperty`): AngleSharp expands shorthands to longhands; each `ICssProperty.Name` maps to `PropertyId`, `IsImportant` to `Important`, and `RawValue` to our `CssValue` by its public value classes (`CssLengthValue` with `Value` and `Type`, `CssPercentageValue`, `CssNumberValue`, `CssIntegerValue`, `CssColorValue`, `CssIdentifierValue`, `CssStringValue`, `CssUrlValue`, `CssListValue<T>`, `CssTupleValue`). Values the adapter cannot map (for example `var()` as `CssVarValue`, or `calc()` with percentages in M1) drop the declaration, see Q7; `calc()` on lengths becomes `CssCalc` (#1125).
+- Declarations through `ICssStyleDeclaration` (enumerable of `ICssProperty`): AngleSharp expands shorthands to longhands; each `ICssProperty.Name` maps to `PropertyId`, `IsImportant` to `Important`, and `RawValue` to our `CssValue` by its public value classes (`CssLengthValue` with `Value` and `Type`, `CssPercentageValue`, `CssNumberValue`, `CssIntegerValue`, `CssColorValue`, `CssIdentifierValue`, `CssStringValue`, `CssUrlValue`, `CssListValue<T>`, `CssTupleValue`). Values the adapter cannot map (for example `calc()` with percentages in M1) drop the declaration, see Q7; `calc()` on lengths becomes `CssCalc` (#1125). Custom properties become `CustomPropertyDeclaration`s, and a value with `var()` stays `CssUnresolved` (a longhand of a shorthand with `var()` gets the shorthand's name and text) until the style engine substitutes it (#1144).
 - Media queries from the media rule's media list (media type and features) to `MediaQueryList`.
 - The work package verifies each property mapping with a contract test (CSS text in, expected own declaration out), so gaps in AngleSharp's value model show up as failing tests, not as silent differences.
 
@@ -721,6 +726,9 @@ public sealed record ComputedStyle
 
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }
+
+    // Custom properties (#1144): name to token text, var() substituted; inherited, empty and shared by default, compared by content
+    public IReadOnlyDictionary<string, string> CustomProperties { get; init; }
 }
 
 public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem)
@@ -1602,3 +1610,11 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
 | 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
 | 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |
+
+### 9.7 Changes found while implementing custom properties and var() (#1144)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.3.1, Q7 | custom properties and `var()` not in M1; declarations with `var()` are dropped | `DeclarationBlock.CustomProperties` (init, default empty) holds the `--*` declarations as `CustomPropertyDeclaration(Name, Value, Important)`: the name case-sensitive with its dashes, the value as trimmed token text, CSS-wide keywords as text. A longhand whose value has `var()` is kept as `CssUnresolved(Property, Text, BaseUrl)`; for a shorthand with `var()` (`margin: var(--pad) 3px`) every longhand carries the shorthand's name and text | #1144: the cascade must see these declarations; the value can only be parsed once the variables are known |
+| 4.3.3 | — | `ComputedStyle.CustomProperties`: an `IReadOnlyDictionary<string, string>` from name to token text with `var()` substituted; inherited (`InheritFrom` copies it), one shared empty map when none is set, compared by content | #1144; a style without custom properties costs nothing extra |
+| 4.3.2 | — | the style engine cascades custom properties by name in the same order as the longhands (also `!important`; `initial` removes the property, `inherit` and `unset` keep the inherited value), substitutes `var()` inside them (a cycle makes every property of the cycle invalid) and then into each `CssUnresolved` value, which it parses again through `ICssParser.ParseDeclarations` as the value of its property or shorthand. A value that cannot be substituted or does not parse is invalid at computed-value time and computes as `unset`. Not done: `@property`, `env()`, `attr()`, script access | #1144 |
