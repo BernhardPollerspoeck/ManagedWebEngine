@@ -24,7 +24,10 @@ src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Ne
 src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (next epic)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
+src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/ and Inline/ formatting contexts
 tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
+tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
+tests/reference-pages/<feature>/     self-written HTML reference pages with their own images, rendered by the headless ticket
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
 tests/run-autotest.sh                 the automated test suite (see below)
 docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages

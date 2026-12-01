@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Block and inline: images</title>
+<style>
+  body { margin: 16px; }
+  img { border: 2px solid #333; }
+  .block { display: block; margin: 8px auto; }
+  .half { width: 100px; }
+  .tall { height: 30px; }
+  .max { max-width: 50%; }
+  .contain { width: 120px; height: 120px; object-fit: contain; background: #ddd; }
+  .padded { padding: 8px; box-sizing: border-box; width: 100px; }
+</style>
+</head>
+<body>
+<p>Natural size: <img src="stripes-200x100.png" alt="stripes"></p>
+<p>Width only keeps the ratio: <img class="half" src="stripes-200x100.png" alt="stripes"></p>
+<p>Height only keeps the ratio: <img class="tall" src="stripes-200x100.png" alt="stripes"></p>
+<p>Width and height attributes: <img src="checker-64x64.png" width="32" height="32" alt="checker"></p>
+<p>object-fit contain: <img class="contain" src="stripes-200x100.png" alt="stripes"></p>
+<p>box-sizing border-box with padding: <img class="padded" src="checker-64x64.png" alt="checker"></p>
+<img class="block max" src="stripes-200x100.png" alt="stripes centred by auto margins">
+<p>Missing image with a size: <img src="missing.png" width="40" height="20" alt="missing"></p>
+</body>
+</html>

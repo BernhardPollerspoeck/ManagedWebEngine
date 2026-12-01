@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Block and inline: inline formatting</title>
+<style>
+  body { margin: 16px; font-size: 16px; }
+  p { width: 420px; background: #f4f4f4; }
+  .pad { padding: 2px 8px; border: 2px solid #c33; margin: 0 4px; background: #fee; }
+  .big { font-size: 32px; }
+  .ib { display: inline-block; padding: 6px; border: 1px solid #36c; background: #def; }
+  .ib-wide { display: inline-block; width: 120px; background: #dfd; }
+  .rel { position: relative; top: -6px; color: #393; }
+</style>
+</head>
+<body>
+<p>Text with an <span class="pad">inline box with padding, a border and margins</span> that wraps across the line end.</p>
+<p>Baseline <span class="big">Big</span> text grows the line box.</p>
+<p>vertical-align:
+  <img src="dot-16x16.png" alt="dot" style="vertical-align: baseline"> baseline
+  <img src="dot-16x16.png" alt="dot" style="vertical-align: middle"> middle
+  <img src="dot-16x16.png" alt="dot" style="vertical-align: top"> top
+  <img src="dot-16x16.png" alt="dot" style="vertical-align: bottom"> bottom
+  x<sub>sub</sub> x<sup>super</sup>
+</p>
+<p>An <span class="ib">inline-block shrinks to fit</span> and an <span class="ib-wide">inline-block with a fixed width wraps its own text</span> on the line.</p>
+<p>A line<br>break element<br>forces new lines; a <span class="rel">relatively positioned</span> span moves without moving the rest.</p>
+</body>
+</html>

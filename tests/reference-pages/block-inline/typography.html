@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Block and inline: typography</title>
+<style>
+  body { margin: 16px; font-family: serif; font-size: 16px; line-height: 1.4; }
+  h1 { font-size: 28px; margin: 0 0 12px; }
+  .left { text-align: left; } .center { text-align: center; } .right { text-align: right; }
+  .justify { text-align: justify; width: 360px; }
+  .upper { text-transform: uppercase; } .capital { text-transform: capitalize; }
+  pre { white-space: pre; background: #eee; padding: 4px; }
+  .tall { line-height: 2.5; background: #def; }
+</style>
+</head>
+<body>
+<h1>Typography</h1>
+<p class="left">Left aligned text that wraps over more than one line when the window is narrow enough to need it.</p>
+<p class="center">Centred text in the middle of the line.</p>
+<p class="right">Right aligned text.</p>
+<p class="justify">Justified text spreads the words of every line but the last over the whole width of its block, so both edges line up.</p>
+<p class="upper">uppercase by text-transform</p>
+<p class="capital">capitalised by text-transform</p>
+<p>White     space    collapses
+   across   lines   and    tabs.</p>
+<pre>Preformatted   text
+  keeps its    spaces
+and line breaks.</pre>
+<p class="tall">A paragraph with a tall line-height of 2.5 and a background to show the line boxes.</p>
+</body>
+</html>
