@@ -33,6 +33,7 @@ internal static class DemoEngine
             Fonts = fonts,
             Shaper = new HarfBuzzTextShaper(fonts),
             LineBreaker = new UnicodeLineBreaker(),
+            BidiResolver = new UnicodeBidiResolver(),
             Layout = services => new LayoutEngine(services),
             FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
                 new FlexFormattingContext(), new TableFormattingContext()),

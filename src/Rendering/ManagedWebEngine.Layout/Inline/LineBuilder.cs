@@ -23,17 +23,23 @@ internal sealed class LineBuilder(
         var align = container.Style.TextAlign;
         var spaces = align == TextAlign.Justify && !isLast ? CountSpaces(line) : 0;
         var extraPerSpace = spaces > 0 && free > 0 ? free / spaces : 0;
-        var x = align switch
+        // start and end follow the container's direction; a justified line that is not stretched aligns to the start.
+        var rtl = container.Style.Direction == Direction.Rtl;
+        var toRight = align switch
         {
-            TextAlign.Right or TextAlign.End => Math.Max(0, free),
-            TextAlign.Center => Math.Max(0, free / 2),
-            _ => 0,
+            TextAlign.Right => true,
+            TextAlign.End => !rtl,
+            TextAlign.Start => rtl,
+            TextAlign.Justify => rtl && extraPerSpace == 0,
+            _ => false,
         };
+        var x = align == TextAlign.Center ? Math.Max(0, free / 2) : toRight ? Math.Max(0, free) : 0;
 
+        var (pieces, openAtStart) = VisualOrder(line);
         var root = CreateStrutNode(NodeKind.Root, container, null);
         var stack = new Stack<Node>();
         stack.Push(root);
-        foreach (var continued in line.OpenAtStart)
+        foreach (var continued in openAtStart)
         {
             var node = CreateStrutNode(NodeKind.Inline, continued, stack.Peek());
             node.X = x;
@@ -42,7 +48,7 @@ internal sealed class LineBuilder(
             stack.Push(node);
         }
 
-        foreach (var piece in line.Pieces)
+        foreach (var piece in pieces)
         {
             var parent = stack.Peek();
             switch (piece.Item.Kind)
@@ -51,20 +57,20 @@ internal sealed class LineBuilder(
                 {
                     var node = CreateStrutNode(NodeKind.Inline, piece.Item.Box, parent);
                     node.Edges = BoxModel.ResolveEdges(piece.Item.Box.Style, contentWidth);
-                    node.HasStart = true;
-                    x += node.Edges.Margin.Left;
+                    node.HasStart = piece.Edge;
+                    x += piece.Edge ? node.Edges.Margin.Left : 0;
                     node.X = x;
-                    x += node.Edges.Border.Left + node.Edges.Padding.Left;
+                    x += piece.Edge ? node.Edges.Border.Left + node.Edges.Padding.Left : 0;
                     parent.Children.Add(node);
                     stack.Push(node);
                     break;
                 }
 
                 case InlineItemKind.Close when parent.Kind == NodeKind.Inline:
-                    x += parent.Edges.Padding.Right + parent.Edges.Border.Right;
+                    x += piece.Edge ? parent.Edges.Padding.Right + parent.Edges.Border.Right : 0;
                     parent.Width = x - parent.X;
-                    parent.HasEnd = true;
-                    x += parent.Edges.Margin.Right;
+                    parent.HasEnd = piece.Edge;
+                    x += piece.Edge ? parent.Edges.Margin.Right : 0;
                     stack.Pop();
                     break;
                 case InlineItemKind.Text:
@@ -151,6 +157,120 @@ internal sealed class LineBuilder(
         }
 
         return new LineFragment(offset, new Size(contentWidth, above + below), children, above);
+    }
+
+    /// <summary>
+    /// UAX #9 rule L2 for a line with right-to-left content: the text and atomic inlines split into runs of one bidi level,
+    /// put into visual order, and the inline boxes around them opened and closed again wherever the order breaks them up.
+    /// An inline box draws its start edge on its first visual fragment if it starts on this line, and its end edge on the
+    /// last one if it ends here (start is the right side for a right-to-left box). Lines without right-to-left content
+    /// stay as they are.
+    /// </summary>
+    private static (IReadOnlyList<Piece> Pieces, IReadOnlyList<InlineBox> OpenAtStart) VisualOrder(LineData line)
+    {
+        var leaves = new List<(Piece Piece, byte Level, InlineBox[] Chain)>();
+        var chain = new List<InlineBox>(line.OpenAtStart);
+        var opened = new HashSet<InlineBox>();
+        var closed = new HashSet<InlineBox>();
+        foreach (var piece in line.Pieces)
+        {
+            var item = piece.Item;
+            switch (item.Kind)
+            {
+                case InlineItemKind.Open:
+                    chain.Add((InlineBox)item.Box);
+                    opened.Add((InlineBox)item.Box);
+                    break;
+                case InlineItemKind.Close:
+                    var index = chain.LastIndexOf((InlineBox)item.Box);
+                    if (index >= 0)
+                    {
+                        chain.RemoveAt(index);
+                    }
+
+                    closed.Add((InlineBox)item.Box);
+                    break;
+                case InlineItemKind.Text when item.Levels.Length > 0:
+                    for (var start = piece.Start; start < piece.End;)
+                    {
+                        var end = start + 1;
+                        while (end < piece.End && item.Levels[end] == item.Levels[start])
+                        {
+                            end++;
+                        }
+
+                        var width = 0f;
+                        for (var i = start; i < end; i++)
+                        {
+                            width += item.Advances[i];
+                        }
+
+                        leaves.Add((piece with { Start = start, End = end, Width = width }, item.Levels[start], [.. chain]));
+                        start = end;
+                    }
+
+                    break;
+                case InlineItemKind.Atomic when item.Levels.Length > 0:
+                    leaves.Add((piece, item.Levels[0], [.. chain]));
+                    break;
+            }
+        }
+
+        if (!leaves.Any(leaf => (leaf.Level & 1) == 1))
+        {
+            return (line.Pieces, line.OpenAtStart);
+        }
+
+        var result = new List<Piece>();
+        var current = new List<InlineBox>();
+        foreach (var index in BidiReordering.VisualOrder([.. leaves.Select(leaf => leaf.Level)]))
+        {
+            var target = leaves[index].Chain;
+            var common = 0;
+            while (common < current.Count && common < target.Length && current[common] == target[common])
+            {
+                common++;
+            }
+
+            while (current.Count > common)
+            {
+                result.Add(new Piece(new InlineItem(InlineItemKind.Close, current[^1]), 0, 0, 0));
+                current.RemoveAt(current.Count - 1);
+            }
+
+            for (var k = common; k < target.Length; k++)
+            {
+                result.Add(new Piece(new InlineItem(InlineItemKind.Open, target[k]), 0, 0, 0));
+                current.Add(target[k]);
+            }
+
+            result.Add(leaves[index].Piece);
+        }
+
+        for (var k = current.Count - 1; k >= 0; k--)
+        {
+            result.Add(new Piece(new InlineItem(InlineItemKind.Close, current[k]), 0, 0, 0));
+        }
+
+        // Edges: only the leftmost and the rightmost fragment of a box can have one.
+        foreach (var box in result.Select(p => p.Item).Where(i => i.Kind == InlineItemKind.Open).Select(i => i.Box).Distinct().ToList())
+        {
+            var ltr = box.Style.Direction == Direction.Ltr;
+            var inline = (InlineBox)box;
+            var left = ltr ? opened.Contains(inline) : closed.Contains(inline);
+            var right = ltr ? closed.Contains(inline) : opened.Contains(inline);
+            var first = result.FindIndex(p => p.Item.Kind == InlineItemKind.Open && p.Item.Box == box);
+            var last = result.FindLastIndex(p => p.Item.Kind == InlineItemKind.Close && p.Item.Box == box);
+            for (var i = 0; i < result.Count; i++)
+            {
+                if (result[i].Item.Box == box && result[i].Item.Kind is InlineItemKind.Open or InlineItemKind.Close)
+                {
+                    result[i] = result[i] with { Edge = (i == first && left) || (i == last && right) };
+                }
+            }
+        }
+
+        return (result, []);
     }
 
     private Node CreateStrutNode(NodeKind kind, Box box, Node? parent)

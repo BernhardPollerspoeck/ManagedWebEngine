@@ -36,6 +36,8 @@ public sealed class LayoutDispatcher : ILayoutContext
 
     public ILineBreaker LineBreaker { get; }
 
+    public IBidiResolver? BidiResolver { get; init; }
+
     public LayoutEnvironment Environment { get; }
 
     public LayoutResult LayoutChild(Box child, in ConstraintSpace space)

@@ -26,8 +26,11 @@ internal sealed class InlineItem(InlineItemKind kind, Box box)
     /// <summary>Text: the advance of every UTF-16 unit (a cluster's advance on its first unit).</summary>
     public float[] Advances { get; set; } = [];
 
-    /// <summary>Text: the shaped runs.</summary>
+    /// <summary>Text: the shaped runs, per bidi level run in logical order; the runs of a right-to-left level run in visual order.</summary>
     public ShapedText? Shaped { get; set; }
+
+    /// <summary>Text: the bidi embedding level of every UTF-16 unit; atomic: one entry. Empty without a bidi resolver.</summary>
+    public byte[] Levels { get; set; } = [];
 }
 
 /// <summary>Collects the inline items of a block container: white space processing per white-space, text-transform.</summary>

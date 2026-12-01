@@ -18,6 +18,7 @@ public sealed record EngineServices
     public required IFontSystem Fonts { get; init; }
     public required ITextShaper Shaper { get; init; }
     public required ILineBreaker LineBreaker { get; init; }
+    public IBidiResolver? BidiResolver { get; init; }
     public required Func<LayoutServices, ILayoutEngine> Layout { get; init; }
     public required FormattingContextSet FormattingContexts { get; init; }
     public required IPaintPhase PaintPhase { get; init; }

@@ -28,7 +28,7 @@ public sealed class InlineFormattingContext : IFormattingContext
         var definiteHeight = LayoutHelpers.DefiniteContentBlockSize(box, edges, space);
 
         var items = InlineItemCollector.Collect(box);
-        var paragraph = Prepare(items, context);
+        var paragraph = Prepare(box, items, context);
         var atomics = new Dictionary<InlineItem, (LayoutResult Result, Edges Margin)>();
         foreach (var item in items)
         {
@@ -98,7 +98,7 @@ public sealed class InlineFormattingContext : IFormattingContext
     {
         ArgumentNullException.ThrowIfNull(context);
         var items = InlineItemCollector.Collect(box);
-        var paragraph = Prepare(items, context);
+        var paragraph = Prepare(box, items, context);
         var sizes = new Dictionary<InlineItem, (IntrinsicSizes Sizes, float Margins)>();
         foreach (var item in items)
         {
@@ -116,9 +116,17 @@ public sealed class InlineFormattingContext : IFormattingContext
         return (min, max);
     }
 
-    /// <summary>Shapes the text items and finds the break opportunities of the whole paragraph.</summary>
-    private static Paragraph Prepare(List<InlineItem> items, ILayoutContext context)
+    /// <summary>
+    /// Resolves the bidi levels of the paragraph, shapes the text items per level run and finds the break opportunities of
+    /// the whole paragraph.
+    /// </summary>
+    private static Paragraph Prepare(Box container, List<InlineItem> items, ILayoutContext context)
     {
+        if (context.BidiResolver is { } resolver)
+        {
+            ResolveLevels(container, items, resolver);
+        }
+
         var text = new System.Text.StringBuilder();
         var wrap = new List<bool>();
         foreach (var item in items)
@@ -133,7 +141,7 @@ public sealed class InlineFormattingContext : IFormattingContext
                     wrap.Add(allowed);
                 }
 
-                var shaped = context.Shaper.Shape(item.Text, LayoutHelpers.ShapeOptionsOf(item.Box.Style));
+                var shaped = Shape(item, context);
                 var advances = new float[item.Text.Length];
                 foreach (var run in shaped.Runs)
                 {
@@ -161,6 +169,101 @@ public sealed class InlineFormattingContext : IFormattingContext
         var breaks = new LineBreakKind[text.Length];
         context.LineBreaker.FindBreakOpportunities(text.ToString(), null, breaks);
         return new Paragraph(breaks, wrap.ToArray());
+    }
+
+    // CSS Writing Modes 3 §2.4: the paragraph's text with the bidi controls of the inline boxes' unicode-bidi around their
+    // content; the container's direction is the paragraph direction (plaintext: from the first strong character).
+    private static void ResolveLevels(Box container, List<InlineItem> items, IBidiResolver resolver)
+    {
+        var text = new System.Text.StringBuilder();
+        var positions = new List<int>();
+        foreach (var item in items)
+        {
+            var style = item.Box.Style;
+            var rtl = style.Direction == Direction.Rtl;
+            switch (item.Kind)
+            {
+                case InlineItemKind.Text:
+                    positions.Add(text.Length);
+                    text.Append(item.Text);
+                    break;
+                case InlineItemKind.Atomic:
+                    positions.Add(text.Length);
+                    text.Append('\uFFFC');
+                    break;
+                case InlineItemKind.Open:
+                    text.Append(style.UnicodeBidi switch
+                    {
+                        UnicodeBidi.Embed => rtl ? "\u202B" : "\u202A",
+                        UnicodeBidi.Isolate => rtl ? "\u2067" : "\u2066",
+                        UnicodeBidi.BidiOverride => rtl ? "\u202E" : "\u202D",
+                        UnicodeBidi.IsolateOverride => rtl ? "\u2067\u202E" : "\u2066\u202D",
+                        UnicodeBidi.Plaintext => "\u2068",
+                        _ => string.Empty,
+                    });
+                    break;
+                case InlineItemKind.Close:
+                    text.Append(style.UnicodeBidi switch
+                    {
+                        UnicodeBidi.Embed or UnicodeBidi.BidiOverride => "\u202C",
+                        UnicodeBidi.Isolate or UnicodeBidi.Plaintext => "\u2069",
+                        UnicodeBidi.IsolateOverride => "\u202C\u2069",
+                        _ => string.Empty,
+                    });
+                    break;
+            }
+        }
+
+        var levels = new byte[text.Length];
+        TextDirection? direction = container.Style.UnicodeBidi == UnicodeBidi.Plaintext ? null
+            : container.Style.Direction == Direction.Rtl ? TextDirection.Rtl : TextDirection.Ltr;
+        resolver.ResolveLevels(text.ToString(), direction, levels);
+        var next = 0;
+        foreach (var item in items)
+        {
+            if (item.Kind is InlineItemKind.Text or InlineItemKind.Atomic)
+            {
+                var start = positions[next++];
+                item.Levels = levels[start..(start + Math.Max(1, item.Text.Length))];
+            }
+        }
+    }
+
+    // One shaping call per run of one bidi level, in that level's direction; clusters are indices into the item's text.
+    private static ShapedText Shape(InlineItem item, ILayoutContext context)
+    {
+        var options = LayoutHelpers.ShapeOptionsOf(item.Box.Style);
+        if (item.Levels.Length == 0)
+        {
+            return context.Shaper.Shape(item.Text, options);
+        }
+
+        var runs = new List<GlyphRun>();
+        var width = 0f;
+        for (var start = 0; start < item.Text.Length;)
+        {
+            var end = start + 1;
+            while (end < item.Text.Length && item.Levels[end] == item.Levels[start])
+            {
+                end++;
+            }
+
+            var rtl = (item.Levels[start] & 1) == 1;
+            var shaped = context.Shaper.Shape(item.Text.AsSpan(start, end - start),
+                options with { Direction = rtl ? TextDirection.Rtl : TextDirection.Ltr });
+            var levelRuns = shaped.Runs.Select(run => new GlyphRun(run.Font, run.SizePx, run.TextStart + start, run.TextLength,
+                run.GlyphIds, run.Advances, run.Offsets, [.. run.Clusters.Select(c => c + start)], run.Width)).ToList();
+            if (rtl)
+            {
+                levelRuns.Reverse();
+            }
+
+            runs.AddRange(levelRuns);
+            width += shaped.Width;
+            start = end;
+        }
+
+        return new ShapedText(runs, width);
     }
 
     private sealed record Paragraph(LineBreakKind[] Breaks, bool[] Wrap)
@@ -386,7 +489,8 @@ public sealed class InlineFormattingContext : IFormattingContext
         }
     }
 
-    internal readonly record struct Piece(InlineItem Item, int Start, int End, float Width);
+    /// <param name="Edge">Open and Close in visual order: whether this fragment of the inline box draws that side's edge.</param>
+    internal readonly record struct Piece(InlineItem Item, int Start, int End, float Width, bool Edge = true);
 
     /// <param name="OpenAtStart">Inline boxes that started on an earlier line and continue on this one.</param>
     internal sealed class LineData(IReadOnlyList<InlineBox> openAtStart)

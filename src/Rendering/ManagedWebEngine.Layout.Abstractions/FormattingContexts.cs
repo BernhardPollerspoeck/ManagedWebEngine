@@ -104,5 +104,8 @@ public interface ILayoutContext
 
     ILineBreaker LineBreaker { get; }
 
+    /// <summary>The UAX #9 resolver; null lays text out without bidi reordering, every paragraph in one direction.</summary>
+    IBidiResolver? BidiResolver => null;
+
     LayoutEnvironment Environment { get; }
 }

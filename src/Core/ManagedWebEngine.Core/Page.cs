@@ -64,7 +64,7 @@ internal sealed class Page : IDisposable
         _images = new ImageCache(services.Fonts);
         _styleEngine = services.StyleEngine(services.CssParser);
         var layout = services.Layout(new LayoutServices(services.Fonts, services.Shaper, services.LineBreaker, _images,
-            services.FormattingContexts));
+            services.FormattingContexts) { BidiResolver = services.BidiResolver });
         _pipeline = new RenderingPipeline(_styleEngine, layout, services.PaintPhase, services.Paint, _images);
     }
 
