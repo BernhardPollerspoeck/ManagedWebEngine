@@ -114,6 +114,17 @@ internal static class DeclarationMapper
         PropertyId.Opacity, PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.LineHeight, PropertyId.FontWeight,
     ];
 
+    private static readonly HashSet<PropertyId> LengthProperties =
+    [
+        PropertyId.Top, PropertyId.Right, PropertyId.Bottom, PropertyId.Left, PropertyId.Width, PropertyId.Height,
+        PropertyId.MinWidth, PropertyId.MinHeight, PropertyId.MaxWidth, PropertyId.MaxHeight,
+        PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft,
+        PropertyId.PaddingTop, PropertyId.PaddingRight, PropertyId.PaddingBottom, PropertyId.PaddingLeft,
+        PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth,
+        PropertyId.FontSize, PropertyId.LineHeight, PropertyId.TextIndent, PropertyId.LetterSpacing, PropertyId.WordSpacing,
+        PropertyId.VerticalAlign, PropertyId.FlexBasis, PropertyId.RowGap, PropertyId.ColumnGap,
+    ];
+
     public static DeclarationBlock Map(ICssStyleDeclaration style, Url baseUrl)
     {
         var result = new List<Declaration>();
@@ -162,9 +173,15 @@ internal static class DeclarationMapper
             return wide;
         }
 
-        if (text.Contains("calc(", StringComparison.OrdinalIgnoreCase) || text.Contains("var(", StringComparison.OrdinalIgnoreCase))
+        if (text.Contains("var(", StringComparison.OrdinalIgnoreCase))
         {
             return null;
+        }
+
+        if (text.Contains("calc(", StringComparison.OrdinalIgnoreCase))
+        {
+            // calc() on lengths only, and only where a length can stand (ticket #1125); percentages drop it.
+            return LengthProperties.Contains(id) ? CalcParser.Parse(text, MapLength) : null;
         }
 
         switch (id)

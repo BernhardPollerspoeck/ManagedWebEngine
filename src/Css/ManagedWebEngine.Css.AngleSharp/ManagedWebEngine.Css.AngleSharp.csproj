@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Css.AngleSharp</RootNamespace>
-    <Description>The CSS parser of ManagedWebEngine on AngleSharp.Css: CSS text in, the own stylesheet model out.</Description>
+    <Description>The CSS parser (on AngleSharp.Css) and style engine of ManagedWebEngine: user-agent style sheet, cascade and computed style on the own DOM.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Css.AngleSharp.Tests" />
@@ -9,6 +9,9 @@
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Css.Abstractions\ManagedWebEngine.Css.Abstractions.csproj" />
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="UserAgent.css" LogicalName="ManagedWebEngine.Css.AngleSharp.UserAgent.css" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="AngleSharp" />

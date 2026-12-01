@@ -344,7 +344,23 @@ public abstract class CssParserContract
     }
 
     [Fact]
-    public void Calc_is_dropped_as_the_design_decides()
+    public void Calc_on_lengths_sums_its_terms_by_unit()
+    {
+        var calc = Assert.IsType<CssCalc>(Value(Declarations("width: calc(2em + 10px - 0.5em)"), PropertyId.Width));
+
+        Assert.Equal([new CssLength(10, LengthUnit.Px), new CssLength(1.5f, LengthUnit.Em)], calc.Terms.OrderBy(t => t.Unit));
+    }
+
+    [Fact]
+    public void Calc_folds_products_and_quotients_with_numbers()
+    {
+        var calc = Assert.IsType<CssCalc>(Value(Declarations("margin-left: calc((4px + 1rem) * 2 / 4)"), PropertyId.MarginLeft));
+
+        Assert.Equal([new CssLength(2, LengthUnit.Px), new CssLength(0.5f, LengthUnit.Rem)], calc.Terms.OrderBy(t => t.Unit));
+    }
+
+    [Fact]
+    public void Calc_with_percentages_is_dropped()
     {
         Assert.DoesNotContain(Declarations("width: calc(100% - 10px)"), d => d.Property == PropertyId.Width);
     }
