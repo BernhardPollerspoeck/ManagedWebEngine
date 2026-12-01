@@ -107,13 +107,45 @@ public abstract class LayoutEngineContract
         Assert.Equal(new Size(10, 10), fragment.Size);
     }
 
-    private FragmentTree Layout(Document document, Size viewport, TestImages? images = null)
+    [Fact]
+    public void Hit_test_finds_the_deepest_node_under_the_point()
+    {
+        var (document, body) = CreateDocument();
+        var first = Append(body, "div", BlockStyle with { Height = new LengthPercentageAuto(100, LengthKind.Length) });
+        var second = Append(body, "div", BlockStyle with { Height = new LengthPercentageAuto(100, LengthKind.Length) });
+        var inner = Append(second, "p", BlockStyle with { Height = new LengthPercentageAuto(20, LengthKind.Length) });
+        var engine = CreateEngine(Services());
+        var tree = engine.Layout(document, new LayoutEnvironment(new Size(640, 480), 1));
+
+        Assert.Equal(first, engine.HitTest(tree, new Point(10, 50)));
+        Assert.Equal(inner, engine.HitTest(tree, new Point(10, 110)));
+        Assert.Equal(second, engine.HitTest(tree, new Point(10, 150)));
+        Assert.Null(engine.HitTest(tree, new Point(10, 5000)));
+    }
+
+    [Fact]
+    public void Hit_test_finds_text_on_lines()
+    {
+        var (document, body) = CreateDocument();
+        var text = document.CreateTextNode("hello");
+        body.AppendChild(text);
+        var engine = CreateEngine(Services());
+        var tree = engine.Layout(document, new LayoutEnvironment(new Size(640, 480), 1));
+        var fragment = Assert.Single(Walk(tree.Root).OfType<TextFragment>());
+
+        Assert.Equal(text, engine.HitTest(tree, new Point(1, 1)));
+        Assert.Equal(body, engine.HitTest(tree, new Point(fragment.Size.Width + 50, 1)));
+    }
+
+    private FragmentTree Layout(Document document, Size viewport, TestImages? images = null) =>
+        CreateEngine(Services(images)).Layout(document, new LayoutEnvironment(viewport, 1));
+
+    private static LayoutServices Services(TestImages? images = null)
     {
         var fonts = new FixedAdvanceFontSystem();
         var stub = new FixedSizeFormattingContext(new Size(10, 10));
-        var services = new LayoutServices(fonts, new FixedAdvanceShaper(fonts), new SpaceLineBreaker(), images ?? new TestImages(),
+        return new LayoutServices(fonts, new FixedAdvanceShaper(fonts), new SpaceLineBreaker(), images ?? new TestImages(),
             new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), stub, stub));
-        return CreateEngine(services).Layout(document, new LayoutEnvironment(viewport, 1));
     }
 
     private static (Document Document, Element Body) CreateDocument()

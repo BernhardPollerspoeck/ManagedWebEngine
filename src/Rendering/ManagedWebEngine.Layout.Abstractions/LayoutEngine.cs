@@ -13,6 +13,13 @@ public interface ILayoutEngine
     /// Requires IStyleEngine.UpdateStyles to have run.
     /// </summary>
     FragmentTree Layout(Document document, in LayoutEnvironment environment);
+
+    /// <summary>
+    /// The node under <paramref name="pointCssPx"/> (document coordinates in CSS px): the node of the topmost, deepest
+    /// fragment that contains the point, or of its nearest ancestor fragment with a node. Null outside every fragment.
+    /// Content clipped away by an overflow-clipping box is not hit.
+    /// </summary>
+    Node? HitTest(FragmentTree fragments, Point pointCssPx);
 }
 
 public readonly record struct LayoutEnvironment(Size ViewportCssPx, float DevicePixelRatio);

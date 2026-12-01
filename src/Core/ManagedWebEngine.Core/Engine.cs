@@ -4,7 +4,7 @@ namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// The engine side of the host messages: owns the engine thread and the pages, dispatches the host messages to them and
-/// runs the rendering update after every task (design sections 4.8 and 5). Input messages are accepted and ignored.
+/// runs the rendering update after every task (design sections 4.8 and 5). Text input is accepted and ignored.
 /// </summary>
 internal sealed class Engine : IAsyncDisposable
 {
@@ -67,6 +67,22 @@ internal sealed class Engine : IAsyncDisposable
 
             case Stop stop when _pages.TryGetValue(stop.Page, out var page):
                 page.Stop();
+                break;
+
+            case ScrollTo scroll when _pages.TryGetValue(scroll.Page, out var page):
+                page.ScrollTo(new Primitives.Point(scroll.X, scroll.Y));
+                break;
+
+            case WheelInput wheel when _pages.TryGetValue(wheel.Page, out var page):
+                page.Wheel(wheel);
+                break;
+
+            case KeyInput key when _pages.TryGetValue(key.Page, out var page):
+                page.Key(key);
+                break;
+
+            case PointerInput pointer when _pages.TryGetValue(pointer.Page, out var page):
+                page.Pointer(pointer);
                 break;
 
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):

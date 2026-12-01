@@ -48,6 +48,8 @@ internal static class Fakes
             var root = new BoxFragment(default, environment.ViewportCssPx, box, box.Style, default, default, [], false, null);
             return new FragmentTree(root, environment.ViewportCssPx);
         }
+
+        public Node? HitTest(FragmentTree fragments, Point pointCssPx) => null;
     }
 
     public sealed class PaintPhase(List<string> log) : IPaintPhase
