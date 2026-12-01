@@ -163,7 +163,6 @@ public sealed class InlineFormattingContext : IFormattingContext
         var lines = new List<LineData>();
         var line = new LineData([]);
         var pending = new List<Piece>();
-        var open = new List<InlineBox>();
         var paragraphIndex = 0;
 
         void Commit()
@@ -184,8 +183,22 @@ public sealed class InlineFormattingContext : IFormattingContext
                 TrimLeadingSpace(pending);
             }
 
-            line.Pieces.AddRange(pending);
-            line.Width += pending.Sum(p => p.Width);
+            foreach (var piece in pending)
+            {
+                // Pieces of the same text that follow each other become one.
+                if (line.Pieces.Count > 0 && line.Pieces[^1] is var last && last.Item == piece.Item
+                    && last.Item.Kind == InlineItemKind.Text && last.End == piece.Start)
+                {
+                    line.Pieces[^1] = last with { End = piece.End, Width = last.Width + piece.Width };
+                }
+                else
+                {
+                    line.Pieces.Add(piece);
+                }
+
+                line.Width += piece.Width;
+            }
+
             pending.Clear();
         }
 
@@ -194,7 +207,20 @@ public sealed class InlineFormattingContext : IFormattingContext
             TrimTrailingSpace(line);
             line.EndsWithForcedBreak = forced;
             lines.Add(line);
-            line = new LineData([.. open]);
+            var stillOpen = new List<InlineBox>(line.OpenAtStart);
+            foreach (var piece in line.Pieces)
+            {
+                if (piece.Item.Kind == InlineItemKind.Open)
+                {
+                    stillOpen.Add((InlineBox)piece.Item.Box);
+                }
+                else if (piece.Item.Kind == InlineItemKind.Close)
+                {
+                    stillOpen.Remove((InlineBox)piece.Item.Box);
+                }
+            }
+
+            line = new LineData(stillOpen);
         }
 
         foreach (var item in items)
@@ -239,12 +265,10 @@ public sealed class InlineFormattingContext : IFormattingContext
 
                     var openEdges = BoxModel.ResolveEdges(item.Box.Style, percentageBase);
                     pending.Add(new Piece(item, 0, 0, openEdges.Margin.Left + openEdges.Border.Left + openEdges.Padding.Left));
-                    open.Add((InlineBox)item.Box);
                     break;
                 case InlineItemKind.Close:
                     var closeEdges = BoxModel.ResolveEdges(item.Box.Style, percentageBase);
                     pending.Add(new Piece(item, 0, 0, closeEdges.Margin.Right + closeEdges.Border.Right + closeEdges.Padding.Right));
-                    open.Remove((InlineBox)item.Box);
                     break;
                 case InlineItemKind.Atomic:
                     if (paragraph.CanBreakBefore(item.ParagraphStart))
