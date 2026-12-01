@@ -34,7 +34,7 @@ public sealed class BlockFormattingContext : IFormattingContext
         // A percentage against an indefinite containing block height behaves as auto (and as zero for min-height).
         var indefiniteBase = space.PercentageResolutionBlockSize is null;
         var heightIsAuto = space.IsContentBlockSize || style.Height.Kind == LengthKind.Auto || (style.Height.Kind == LengthKind.Percentage && indefiniteBase);
-        var minHeightIsZero = space.IsContentBlockSize || style.MinHeight.Kind == LengthKind.Auto || style.MinHeight.Value == 0
+        var minHeightIsZero = space.IsContentBlockSize || style.MinHeight.Kind == LengthKind.Auto || (style.MinHeight.Calc is null && style.MinHeight.Value == 0)
             || (style.MinHeight.Kind == LengthKind.Percentage && indefiniteBase);
         var collapseBottom = !establishesBfc && edges.Border.Bottom == 0 && edges.Padding.Bottom == 0
             && heightIsAuto && minHeightIsZero && !space.IsFixedBlockSize;

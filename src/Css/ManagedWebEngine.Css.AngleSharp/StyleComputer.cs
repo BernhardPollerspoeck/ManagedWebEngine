@@ -183,6 +183,7 @@ internal static class StyleComputer
                 _ => null,
             },
             CssPercentage percentage => parent.FontSize * percentage.Value / 100,
+            CssMath math => Math.Max(0, new Lengths(parent.FontSize, rootFontSize, environment).Compute(math.Expression).Resolve(parent.FontSize)),
 
             // Font size is handled before the main loop, so its CSS-wide keywords are resolved here: initial is medium.
             CssWideKeyword { Value: WideKeyword.Initial } => medium,
@@ -289,6 +290,7 @@ internal static class StyleComputer
                     CssKeyword { Value: Keyword.Normal } => s with { LineHeight = new LineHeight(LineHeightKind.Normal, 0) },
                     CssNumber number when number.Value >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Number, number.Value) },
                     CssPercentage percentage when percentage.Value >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Length, s.FontSize * percentage.Value / 100) },
+                    CssMath math => s with { LineHeight = new LineHeight(LineHeightKind.Length, Math.Max(0, lengths.Compute(math.Expression).Resolve(s.FontSize))) },
                     _ when lengths.Px(value) is { } px && px >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Length, px) },
                     _ => s,
                 };
@@ -684,6 +686,7 @@ internal static class StyleComputer
         {
             CssLength length => Px(length),
             CssCalc calc => calc.Terms.Sum(Px),
+            CssMath math => Compute(math.Expression) is CalcLength { Unit: LengthUnit.Px } px ? px.Value : null,
             _ => null,
         };
 
@@ -691,6 +694,12 @@ internal static class StyleComputer
         {
             CssKeyword { Value: Keyword.Auto } => new LengthPercentageAuto(0, LengthKind.Auto),
             CssPercentage percentage when !nonNegative || percentage.Value >= 0 => new LengthPercentageAuto(percentage.Value, LengthKind.Percentage),
+            CssCalc or CssMath => MathValue(value, nonNegative) switch
+            {
+                CalcLength length => new LengthPercentageAuto(length.Value, LengthKind.Length),
+                CalcPercentage percentage => new LengthPercentageAuto(percentage.Value, LengthKind.Percentage),
+                var calc => new LengthPercentageAuto(0, LengthKind.Percentage) { Calc = calc },
+            },
             _ when Px(value) is { } px && (!nonNegative || px >= 0) => new LengthPercentageAuto(px, LengthKind.Length),
             _ => null,
         };
@@ -698,6 +707,12 @@ internal static class StyleComputer
         public LengthPercentage? Lp(CssValue value, bool nonNegative = false) => value switch
         {
             CssPercentage percentage when !nonNegative || percentage.Value >= 0 => new LengthPercentage(percentage.Value, true),
+            CssCalc or CssMath => MathValue(value, nonNegative) switch
+            {
+                CalcLength length => new LengthPercentage(length.Value, false),
+                CalcPercentage percentage => new LengthPercentage(percentage.Value, true),
+                var calc => new LengthPercentage(0, true) { Calc = calc },
+            },
             _ when Px(value) is { } px && (!nonNegative || px >= 0) => new LengthPercentage(px, false),
             _ => null,
         };
@@ -706,9 +721,55 @@ internal static class StyleComputer
         {
             CssKeyword { Value: Keyword.None } => new MaxSize(0, LengthKind.None),
             CssPercentage { Value: >= 0 } percentage => new MaxSize(percentage.Value, LengthKind.Percentage),
+            CssCalc or CssMath => MathValue(value, nonNegative: true) switch
+            {
+                CalcLength length => new MaxSize(length.Value, LengthKind.Length),
+                CalcPercentage percentage => new MaxSize(percentage.Value, LengthKind.Percentage),
+                var calc => new MaxSize(0, LengthKind.Percentage) { Calc = calc },
+            },
             _ when Px(value) is { } px && px >= 0 => new MaxSize(px, LengthKind.Length),
             _ => null,
         };
+
+        /// <summary>
+        /// A math value at computed-value time: lengths in px, percentages kept, folded where no percentage is left.
+        /// A property that takes no negative values clamps the result at 0 (CSS Values 4, 10.12).
+        /// </summary>
+        private CalcNode MathValue(CssValue value, bool nonNegative)
+        {
+            var node = value is CssMath math ? Compute(math.Expression) : new CalcLength(Px(value) ?? 0, LengthUnit.Px);
+            return !nonNegative ? node
+                : node switch
+                {
+                    CalcLength length => length with { Value = Math.Max(0, length.Value) },
+                    CalcPercentage percentage => percentage with { Value = Math.Max(0, percentage.Value) },
+                    _ => new CalcMax(node, new CalcLength(0, LengthUnit.Px)),
+                };
+        }
+
+        /// <summary>Lengths of the expression in px; subtrees without percentages and sums of percentages folded to one node.</summary>
+        public CalcNode Compute(CalcNode node)
+        {
+            CalcNode result = node switch
+            {
+                CalcLength length => new CalcLength(Px(new CssLength(length.Value, length.Unit)), LengthUnit.Px),
+                CalcSum sum => new CalcSum(Compute(sum.Left), Compute(sum.Right)),
+                CalcProduct product => new CalcProduct(Compute(product.Value), product.Factor),
+                CalcMin min => new CalcMin(Compute(min.Left), Compute(min.Right)),
+                CalcMax max => new CalcMax(Compute(max.Left), Compute(max.Right)),
+                _ => node,
+            };
+
+            return result switch
+            {
+                CalcSum { Left: CalcLength, Right: CalcLength } or CalcProduct { Value: CalcLength }
+                    or CalcMin { Left: CalcLength, Right: CalcLength } or CalcMax { Left: CalcLength, Right: CalcLength } =>
+                    new CalcLength(result.Resolve(0), LengthUnit.Px),
+                CalcSum { Left: CalcPercentage a, Right: CalcPercentage b } => new CalcPercentage(a.Value + b.Value),
+                CalcProduct { Value: CalcPercentage p } => new CalcPercentage(p.Value * ((CalcProduct)result).Factor),
+                _ => result,
+            };
+        }
 
         public CornerRadius? Radius(CssValue value) => value switch
         {

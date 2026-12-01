@@ -34,8 +34,8 @@ public sealed class FlexFormattingContext : IFormattingContext
         var reverse = style.FlexDirection is FlexDirection.RowReverse or FlexDirection.ColumnReverse;
         var multiLine = style.FlexWrap != FlexWrap.NoWrap;
         var wrapReverse = style.FlexWrap == FlexWrap.WrapReverse;
-        var columnGap = Resolve(style.ColumnGap, contentWidth);
-        var rowGap = style.RowGap.IsPercentage ? definiteHeight is { } h ? style.RowGap.Value / 100f * h : 0 : style.RowGap.Value;
+        var columnGap = style.ColumnGap.Resolve(contentWidth);
+        var rowGap = style.RowGap.IsPercentage ? definiteHeight is { } h ? style.RowGap.Resolve(h) : 0 : style.RowGap.Value;
         var mainGap = isRow ? columnGap : rowGap;
         var crossGap = isRow ? rowGap : columnGap;
         var crossBasis = isRow ? definiteHeight : contentWidth;
@@ -602,20 +602,18 @@ public sealed class FlexFormattingContext : IFormattingContext
     // min wins over max.
     private static float Clamp(float value, float min, float max) => Math.Max(Math.Min(value, max), min);
 
-    private static float Resolve(LengthPercentage value, float basis) => value.IsPercentage ? value.Value / 100f * basis : value.Value;
-
     // A width/height-like value as a border-box size; null for auto or a percentage against an indefinite basis.
     private static float? Size(LengthPercentageAuto value, BoxSizing boxSizing, float extras, float? basis) => value.Kind switch
     {
         LengthKind.Length => BorderBox(value.Value, boxSizing, extras),
-        LengthKind.Percentage when basis is { } b => BorderBox(value.Value / 100f * b, boxSizing, extras),
+        LengthKind.Percentage when basis is { } b => BorderBox(value.Resolve(b), boxSizing, extras),
         _ => null,
     };
 
     private static float MaxSize(MaxSize value, BoxSizing boxSizing, float extras, float? basis) => value.Kind switch
     {
         LengthKind.Length => BorderBox(value.Value, boxSizing, extras),
-        LengthKind.Percentage when basis is { } b => BorderBox(value.Value / 100f * b, boxSizing, extras),
+        LengthKind.Percentage when basis is { } b => BorderBox(value.Resolve(b), boxSizing, extras),
         _ => float.PositiveInfinity,
     };
 

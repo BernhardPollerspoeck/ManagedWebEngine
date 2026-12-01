@@ -3,33 +3,53 @@ using System.Globalization;
 namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
-/// Reads calc() on lengths (CSS Values 4, 10.1) from AngleSharp's serialization into a <see cref="CssCalc"/>:
-/// sums and differences of lengths, products and quotients with numbers, parentheses and nested calc().
-/// Percentages and anything else return null, which drops the declaration.
+/// Reads calc(), min(), max() and clamp() (CSS Values 4, 10) from AngleSharp's serialization: sums and differences of
+/// lengths and percentages, products and quotients with numbers, parentheses and nesting. A sum of lengths only becomes
+/// a <see cref="CssCalc"/>, anything with percentages or comparison functions a <see cref="CssMath"/>. Type errors
+/// (a length times a length, a length plus a number, a pure number) return null, which drops the declaration.
 /// </summary>
 internal static class CalcParser
 {
-    public static CssCalc? Parse(string text, Func<string, CssLength?> length)
+    private static readonly string[] Functions = ["calc(", "min(", "max(", "clamp("];
+
+    /// <summary>True if the text holds one of the math functions.</summary>
+    public static bool IsMath(string text) => Functions.Any(f => text.Contains(f, StringComparison.OrdinalIgnoreCase));
+
+    public static CssValue? Parse(string text, Func<string, CssLength?> length)
     {
         var reader = new Reader(text.Trim(), length);
-        if (!reader.TryFunction(out var result) || !reader.AtEnd || result.Number is not null)
+        if (!reader.TryFunction(out var result) || !reader.AtEnd || result.Node is not { } node)
         {
             return null;
         }
 
-        return new CssCalc(result.Lengths.Select(pair => new CssLength(pair.Value, pair.Key)).ToArray());
+        var terms = new SortedDictionary<LengthUnit, float>();
+        return SumOfLengths(node, 1, terms)
+            ? new CssCalc(terms.Select(pair => new CssLength(pair.Value, pair.Key)).ToArray())
+            : new CssMath(node);
     }
 
-    // A value is either a pure number or a sum of lengths by unit.
-    private readonly record struct Value(float? Number, SortedDictionary<LengthUnit, float> Lengths)
+    // Collects a tree of lengths, sums and products into one term per unit; false if it has percentages or min/max.
+    private static bool SumOfLengths(CalcNode node, float factor, SortedDictionary<LengthUnit, float> terms)
     {
-        public static Value Of(float number) => new(number, []);
+        switch (node)
+        {
+            case CalcLength length:
+                terms[length.Unit] = terms.GetValueOrDefault(length.Unit) + (factor * length.Value);
+                return true;
+            case CalcSum sum:
+                return SumOfLengths(sum.Left, factor, terms) && SumOfLengths(sum.Right, factor, terms);
+            case CalcProduct product:
+                return SumOfLengths(product.Value, factor * product.Factor, terms);
+            default:
+                return false;
+        }
+    }
 
-        public static Value Of(CssLength length) => new(null, new() { [length.Unit] = length.Value });
-
-        public Value Scale(float factor) => Number is { } n
-            ? Of(n * factor)
-            : new(null, new(Lengths.ToDictionary(p => p.Key, p => p.Value * factor)));
+    // Either a pure number or a length-percentage expression.
+    private readonly record struct Value(float? Number, CalcNode? Node)
+    {
+        public Value Scale(float factor) => Number is { } n ? new(n * factor, null) : new(null, new CalcProduct(Node!, factor));
     }
 
     private ref struct Reader(string text, Func<string, CssLength?> length)
@@ -43,14 +63,52 @@ internal static class CalcParser
         {
             value = default;
             SkipSpace();
-            if (!_text.AsSpan(_position).StartsWith("calc(", StringComparison.OrdinalIgnoreCase))
+            var rest = _text[_position..];
+            var name = Functions.FirstOrDefault(f => rest.StartsWith(f, StringComparison.OrdinalIgnoreCase));
+            if (name is null)
             {
                 return false;
             }
 
-            _position += 5;
-            return TrySum(out value) && Expect(')');
+            _position += name.Length;
+            if (name == "calc(")
+            {
+                return TrySum(out value) && Expect(')');
+            }
+
+            var arguments = new List<Value>();
+            do
+            {
+                if (!TrySum(out var argument) || (arguments.Count > 0 && (arguments[0].Number is null) != (argument.Number is null)))
+                {
+                    return false;
+                }
+
+                arguments.Add(argument);
+            }
+            while (Accept(','));
+
+            if (!Expect(')') || (name == "clamp(" ? arguments.Count != 3 : arguments.Count == 0))
+            {
+                return false;
+            }
+
+            value = name switch
+            {
+                "min(" => arguments.Aggregate(Min),
+                "max(" => arguments.Aggregate(Max),
+                _ => Max(arguments[0], Min(arguments[1], arguments[2])),
+            };
+            return true;
         }
+
+        private static Value Min(Value a, Value b) => a.Number is { } x
+            ? new(Math.Min(x, b.Number!.Value), null)
+            : new(null, new CalcMin(a.Node!, b.Node!));
+
+        private static Value Max(Value a, Value b) => a.Number is { } x
+            ? new(Math.Max(x, b.Number!.Value), null)
+            : new(null, new CalcMax(a.Node!, b.Node!));
 
         private bool TrySum(out Value value)
         {
@@ -73,19 +131,9 @@ internal static class CalcParser
                     return false;
                 }
 
-                if (value.Number is { } a)
-                {
-                    value = Value.Of(a + (sign * right.Number!.Value));
-                    continue;
-                }
-
-                var sum = new SortedDictionary<LengthUnit, float>(value.Lengths);
-                foreach (var (unit, amount) in right.Lengths)
-                {
-                    sum[unit] = sum.GetValueOrDefault(unit) + (sign * amount);
-                }
-
-                value = new Value(null, sum);
+                value = value.Number is { } a
+                    ? new(a + (sign * right.Number!.Value), null)
+                    : new(null, new CalcSum(value.Node!, sign < 0 ? right.Scale(-1).Node! : right.Node!));
             }
         }
 
@@ -149,7 +197,7 @@ internal static class CalcParser
                 return TrySum(out value) && Expect(')');
             }
 
-            if (_text.AsSpan(_position).StartsWith("calc(", StringComparison.OrdinalIgnoreCase))
+            if (char.IsAsciiLetter(_text[_position]))
             {
                 return TryFunction(out value);
             }
@@ -168,20 +216,27 @@ internal static class CalcParser
             var token = _text[start.._position];
             if (float.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
             {
-                value = Value.Of(number);
+                value = new(number, null);
+                return true;
+            }
+
+            if (token.EndsWith('%')
+                && float.TryParse(token[..^1], NumberStyles.Float, CultureInfo.InvariantCulture, out var percentage))
+            {
+                value = new(null, new CalcPercentage(percentage));
                 return true;
             }
 
             if (length(token) is { } parsed)
             {
-                value = Value.Of(parsed);
+                value = new(null, new CalcLength(parsed.Value, parsed.Unit));
                 return true;
             }
 
             return false;
         }
 
-        private bool Expect(char c)
+        private bool Accept(char c)
         {
             SkipSpace();
             if (AtEnd || _text[_position] != c)
@@ -192,6 +247,8 @@ internal static class CalcParser
             _position++;
             return true;
         }
+
+        private bool Expect(char c) => Accept(c);
 
         private void SkipSpace()
         {

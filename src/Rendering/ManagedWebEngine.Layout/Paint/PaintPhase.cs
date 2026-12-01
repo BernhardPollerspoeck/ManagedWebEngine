@@ -219,8 +219,8 @@ public sealed class PaintPhase : IPaintPhase
                 return;
             }
 
-            var x = area.X + Resolve(style.BackgroundPositionX, area.Width - tileSize.Width);
-            var y = area.Y + Resolve(style.BackgroundPositionY, area.Height - tileSize.Height);
+            var x = area.X + style.BackgroundPositionX.Resolve(area.Width - tileSize.Width);
+            var y = area.Y + style.BackgroundPositionY.Resolve(area.Height - tileSize.Height);
             var repeat = style.BackgroundRepeat switch
             {
                 BackgroundRepeat.NoRepeat => TileRepeat.None,
@@ -392,10 +392,10 @@ public sealed class PaintPhase : IPaintPhase
             return default;
         }
 
-        var x = style.Left.Kind != LengthKind.Auto ? Resolve(style.Left, containingBlock.Width)
-            : style.Right.Kind != LengthKind.Auto ? -Resolve(style.Right, containingBlock.Width) : 0;
-        var y = style.Top.Kind != LengthKind.Auto ? Resolve(style.Top, containingBlock.Height)
-            : style.Bottom.Kind != LengthKind.Auto ? -Resolve(style.Bottom, containingBlock.Height) : 0;
+        var x = style.Left.Kind != LengthKind.Auto ? style.Left.Resolve(containingBlock.Width)
+            : style.Right.Kind != LengthKind.Auto ? -style.Right.Resolve(containingBlock.Width) : 0;
+        var y = style.Top.Kind != LengthKind.Auto ? style.Top.Resolve(containingBlock.Height)
+            : style.Bottom.Kind != LengthKind.Auto ? -style.Bottom.Resolve(containingBlock.Height) : 0;
         return new Point(x, y);
     }
 
@@ -426,7 +426,7 @@ public sealed class PaintPhase : IPaintPhase
 
     private static Size Corner(CornerRadius radius, Size size)
     {
-        var corner = new Size(Resolve(radius.Horizontal, size.Width), Resolve(radius.Vertical, size.Height));
+        var corner = new Size(radius.Horizontal.Resolve(size.Width), radius.Vertical.Resolve(size.Height));
         return corner.Width > 0 && corner.Height > 0 ? corner : default;
     }
 
@@ -457,8 +457,8 @@ public sealed class PaintPhase : IPaintPhase
             case BackgroundSizeKind.Explicit:
                 var autoWidth = size.Width.Kind == LengthKind.Auto;
                 var autoHeight = size.Height.Kind == LengthKind.Auto;
-                var width = Resolve(size.Width, area.Width);
-                var height = Resolve(size.Height, area.Height);
+                var width = size.Width.Resolve(area.Width);
+                var height = size.Height.Resolve(area.Height);
                 return (autoWidth, autoHeight) switch
                 {
                     (true, true) => natural,
@@ -471,14 +471,6 @@ public sealed class PaintPhase : IPaintPhase
         }
     }
 
-    private static float Resolve(LengthPercentage value, float basis) => value.IsPercentage ? value.Value / 100 * basis : value.Value;
-
-    private static float Resolve(LengthPercentageAuto value, float basis) => value.Kind switch
-    {
-        LengthKind.Percentage => value.Value / 100 * basis,
-        LengthKind.Length => value.Value,
-        _ => 0,
-    };
 
     private static bool HasLine(BorderStyle style) => style is not (BorderStyle.None or BorderStyle.Hidden);
 

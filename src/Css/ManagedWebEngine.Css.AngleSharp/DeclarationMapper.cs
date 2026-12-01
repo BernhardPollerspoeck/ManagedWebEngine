@@ -8,7 +8,7 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// <summary>
 /// Maps AngleSharp's longhand declarations to the own <see cref="Declaration"/>s. AngleSharp has expanded the shorthands;
 /// colors come from its typed color value, everything else from its normalized serialization. Values the own model
-/// cannot express (calc(), var(), gradients, unknown keywords) drop the declaration (design 4.3.1 and Q7).
+/// cannot express (var(), gradients, math functions outside lengths, unknown keywords) drop the declaration (design 4.3.1 and Q7).
 /// </summary>
 internal static class DeclarationMapper
 {
@@ -123,6 +123,9 @@ internal static class DeclarationMapper
         PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth,
         PropertyId.FontSize, PropertyId.LineHeight, PropertyId.TextIndent, PropertyId.LetterSpacing, PropertyId.WordSpacing,
         PropertyId.VerticalAlign, PropertyId.FlexBasis, PropertyId.RowGap, PropertyId.ColumnGap,
+        PropertyId.BorderTopLeftRadius, PropertyId.BorderTopRightRadius, PropertyId.BorderBottomRightRadius,
+        PropertyId.BorderBottomLeftRadius, PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
+        PropertyId.BorderSpacing,
     ];
 
     public static DeclarationBlock Map(ICssStyleDeclaration style, Url baseUrl)
@@ -178,10 +181,10 @@ internal static class DeclarationMapper
             return null;
         }
 
-        if (text.Contains("calc(", StringComparison.OrdinalIgnoreCase))
+        // calc(), min(), max(), clamp() only where a length or percentage can stand (tickets #1125, #1145).
+        if (CalcParser.IsMath(text) && !LengthProperties.Contains(id))
         {
-            // calc() on lengths only, and only where a length can stand (ticket #1125); percentages drop it.
-            return LengthProperties.Contains(id) ? CalcParser.Parse(text, MapLength) : null;
+            return null;
         }
 
         switch (id)
@@ -201,13 +204,13 @@ internal static class DeclarationMapper
                     : MapKeyword(text);
         }
 
-        var tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (tokens.Length == 1)
+        var tokens = SplitTopLevel(text);
+        if (tokens.Count == 1)
         {
             return MapToken(id, tokens[0]);
         }
 
-        var items = new List<CssValue>(tokens.Length);
+        var items = new List<CssValue>(tokens.Count);
         foreach (var token in tokens)
         {
             if (MapToken(id, token) is not { } item)
@@ -226,6 +229,11 @@ internal static class DeclarationMapper
 
     private static CssValue? MapToken(PropertyId id, string token)
     {
+        if (token.Contains('(', StringComparison.Ordinal))
+        {
+            return CalcParser.Parse(token, MapLength);
+        }
+
         if (TryParseDimension(token, out var number, out var unit))
         {
             if (unit.Length == 0)
@@ -242,6 +250,36 @@ internal static class DeclarationMapper
         }
 
         return MapKeyword(token);
+    }
+
+    // Splits at spaces outside parentheses, so "calc(10% + 2px) 4px" is two tokens.
+    private static List<string> SplitTopLevel(string text)
+    {
+        var tokens = new List<string>();
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i <= text.Length; i++)
+        {
+            if (i < text.Length && text[i] != ' ')
+            {
+                depth += text[i] == '(' ? 1 : text[i] == ')' ? -1 : 0;
+                continue;
+            }
+
+            if (i < text.Length && depth > 0)
+            {
+                continue;
+            }
+
+            if (i > start)
+            {
+                tokens.Add(text[start..i]);
+            }
+
+            start = i + 1;
+        }
+
+        return tokens;
     }
 
     private static CssValue? MapColor(string text, ICssValue? raw)

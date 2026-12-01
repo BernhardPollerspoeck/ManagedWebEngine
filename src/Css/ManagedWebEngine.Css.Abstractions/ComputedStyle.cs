@@ -257,13 +257,51 @@ public sealed record ComputedStyle
     }
 }
 
-public readonly record struct LengthPercentage(float Value, bool IsPercentage);
+/// <summary>
+/// A length in px or a percentage. A calc() with percentages has <see cref="IsPercentage"/> set and the expression
+/// in <see cref="Calc"/> (Value is 0); layout always goes through <see cref="Resolve"/>.
+/// </summary>
+public readonly record struct LengthPercentage(float Value, bool IsPercentage)
+{
+    /// <summary>calc(), min(), max(), clamp() with percentages, lengths in px; null for a plain length or percentage.</summary>
+    public CalcNode? Calc { get; init; }
 
-/// <summary>Kind Auto, Length or Percentage; FlexBasis may also be Content.</summary>
-public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);
+    /// <summary>The used value in px, percentages taken of <paramref name="basis"/>.</summary>
+    public float Resolve(float basis) => Calc?.Resolve(basis) ?? (IsPercentage ? Value / 100f * basis : Value);
+}
 
-/// <summary>Kind None, Length or Percentage.</summary>
-public readonly record struct MaxSize(float Value, LengthKind Kind);
+/// <summary>
+/// Kind Auto, Length or Percentage; FlexBasis may also be Content. A calc() with percentages is Kind Percentage with
+/// the expression in <see cref="Calc"/> (Value is 0).
+/// </summary>
+public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind)
+{
+    /// <summary>calc(), min(), max(), clamp() with percentages, lengths in px; null otherwise.</summary>
+    public CalcNode? Calc { get; init; }
+
+    /// <summary>The used value in px of a Length or Percentage, percentages taken of <paramref name="basis"/>; 0 for the other kinds.</summary>
+    public float Resolve(float basis) => Kind switch
+    {
+        LengthKind.Length => Value,
+        LengthKind.Percentage => Calc?.Resolve(basis) ?? Value / 100f * basis,
+        _ => 0,
+    };
+}
+
+/// <summary>Kind None, Length or Percentage; a calc() with percentages is Kind Percentage with <see cref="Calc"/>.</summary>
+public readonly record struct MaxSize(float Value, LengthKind Kind)
+{
+    /// <summary>calc(), min(), max(), clamp() with percentages, lengths in px; null otherwise.</summary>
+    public CalcNode? Calc { get; init; }
+
+    /// <summary>The used value in px of a Length or Percentage, percentages taken of <paramref name="basis"/>; 0 for None.</summary>
+    public float Resolve(float basis) => Kind switch
+    {
+        LengthKind.Length => Value,
+        LengthKind.Percentage => Calc?.Resolve(basis) ?? Value / 100f * basis,
+        _ => 0,
+    };
+}
 
 /// <summary>Content occurs only in <see cref="ComputedStyle.FlexBasis"/> (flex-basis: content).</summary>
 public enum LengthKind : byte { Auto, Length, Percentage, None, Content }
