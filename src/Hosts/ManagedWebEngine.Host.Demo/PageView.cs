@@ -62,7 +62,34 @@ internal sealed class PageView : Control
     }
 
     public void SetCursor(CursorKind cursor) =>
-        Cursor = cursor == CursorKind.Pointer ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
+        Cursor = cursor == CursorKind.Default ? Cursor.Default : new Cursor(StandardCursorOf(cursor));
+
+    /// <summary>The nearest of Avalonia's standard cursors to a CSS cursor (Avalonia has no grab or zoom cursors).</summary>
+    internal static StandardCursorType StandardCursorOf(CursorKind cursor) => cursor switch
+    {
+        CursorKind.Pointer or CursorKind.Grab or CursorKind.Grabbing => StandardCursorType.Hand,
+        CursorKind.None => StandardCursorType.None,
+        CursorKind.Help => StandardCursorType.Help,
+        CursorKind.Progress => StandardCursorType.AppStarting,
+        CursorKind.Wait => StandardCursorType.Wait,
+        CursorKind.Cell or CursorKind.Crosshair => StandardCursorType.Cross,
+        CursorKind.Text or CursorKind.VerticalText => StandardCursorType.Ibeam,
+        CursorKind.Alias => StandardCursorType.DragLink,
+        CursorKind.Copy => StandardCursorType.DragCopy,
+        CursorKind.Move or CursorKind.AllScroll => StandardCursorType.SizeAll,
+        CursorKind.NoDrop or CursorKind.NotAllowed => StandardCursorType.No,
+        CursorKind.ColResize or CursorKind.EwResize => StandardCursorType.SizeWestEast,
+        CursorKind.RowResize or CursorKind.NsResize => StandardCursorType.SizeNorthSouth,
+        CursorKind.NResize => StandardCursorType.TopSide,
+        CursorKind.EResize => StandardCursorType.RightSide,
+        CursorKind.SResize => StandardCursorType.BottomSide,
+        CursorKind.WResize => StandardCursorType.LeftSide,
+        CursorKind.NeResize or CursorKind.NeswResize => StandardCursorType.TopRightCorner,
+        CursorKind.NwResize or CursorKind.NwseResize => StandardCursorType.TopLeftCorner,
+        CursorKind.SeResize => StandardCursorType.BottomRightCorner,
+        CursorKind.SwResize => StandardCursorType.BottomLeftCorner,
+        _ => StandardCursorType.Arrow,
+    };
 
     /// <summary>Reports the viewport again (size or scale may have changed).</summary>
     public void ReportViewport()

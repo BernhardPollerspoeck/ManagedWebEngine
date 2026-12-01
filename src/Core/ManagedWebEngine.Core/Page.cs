@@ -136,13 +136,14 @@ internal sealed class Page : IDisposable
     }
 
     /// <summary>
-    /// Hover sets the cursor (a hand over links); a left click on a link (press and release on the same link) reports
+    /// Hover sets the cursor (<see cref="CursorOf"/>); a left click on a link (press and release on the same link) reports
     /// <see cref="LinkClicked"/> and leaves the navigation to the host.
     /// </summary>
     public void Pointer(PointerInput pointer)
     {
-        var link = pointer.Action == PointerAction.Leave ? null : LinkAt(pointer.X, pointer.Y);
-        var cursor = link is null ? CursorKind.Default : CursorKind.Pointer;
+        var node = pointer.Action == PointerAction.Leave ? null : NodeAt(pointer.X, pointer.Y);
+        var link = node is not null && _baseUrl is { } baseUrl ? ResolveLink(node, baseUrl) : null;
+        var cursor = CursorOf(node);
         if (cursor != _cursor)
         {
             _cursor = cursor;
@@ -175,14 +176,38 @@ internal sealed class Page : IDisposable
     /// <c>&lt;area href&gt;</c>) ancestor, resolved against <paramref name="baseUrl"/>. Null if there is none or the href
     /// is not a valid URL.
     /// </summary>
-    internal static string? ResolveLink(Node? node, Url baseUrl)
+    internal static string? ResolveLink(Node? node, Url baseUrl) =>
+        LinkElement(node)?.GetAttribute(AttributeNames.Href) is { } href && Url.TryParse(href.Trim(), baseUrl, out var url)
+            ? url!.Href
+            : null;
+
+    /// <summary>
+    /// The cursor over <paramref name="node"/> (the hit-tested node): the computed CSS cursor of its element (of the parent
+    /// element for text). <c>auto</c> (CSS UI 4, §7.1.1) is the hand inside a link, the text cursor over text, otherwise the
+    /// default arrow; nothing under the pointer is the default arrow.
+    /// </summary>
+    internal static CursorKind CursorOf(Node? node)
+    {
+        var element = node as Element ?? node?.ParentElement;
+        var cursor = element is not null && ElementStyle.Of(element) is { } style ? style.Style.Cursor : Cursor.Auto;
+        if (cursor != Cursor.Auto)
+        {
+            // CursorKind holds every CSS cursor keyword but auto, under the same names.
+            return Enum.Parse<CursorKind>(cursor.ToString());
+        }
+
+        return LinkElement(node) is not null ? CursorKind.Pointer : node is Dom.Text ? CursorKind.Text : CursorKind.Default;
+    }
+
+    /// <summary>The nearest <c>&lt;a href&gt;</c> or <c>&lt;area href&gt;</c> that contains <paramref name="node"/>.</summary>
+    private static Element? LinkElement(Node? node)
     {
         for (var current = node; current is not null; current = current.ParentNode)
         {
             if (current is Element { IsHtml: true } element && element.LocalName is HtmlNames.A or HtmlNames.Area
-                && element.GetAttribute(AttributeNames.Href) is { } href)
+                && element.HasAttribute(AttributeNames.Href))
             {
-                return Url.TryParse(href.Trim(), baseUrl, out var url) ? url!.Href : null;
+                return element;
             }
         }
 
@@ -191,15 +216,15 @@ internal sealed class Page : IDisposable
 
     private Size Viewport => new(Width / DeviceScale, Height / DeviceScale);
 
-    private string? LinkAt(float deviceX, float deviceY)
+    private Node? NodeAt(float deviceX, float deviceY)
     {
-        if (_fragments is not { } fragments || _baseUrl is not { } baseUrl)
+        if (_fragments is not { } fragments)
         {
             return null;
         }
 
         var point = new Point(deviceX / DeviceScale + _scroll.X, deviceY / DeviceScale + _scroll.Y);
-        return ResolveLink(_pipeline.HitTest(fragments, point), baseUrl);
+        return _pipeline.HitTest(fragments, point);
     }
 
     public void Navigate(NavigationId navigation, string url)
