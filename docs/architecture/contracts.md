@@ -721,6 +721,7 @@ public sealed record ComputedStyle
 
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }
+    public Appearance Appearance { get; init; }  // form controls: None drops the widget look
 }
 
 public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem)

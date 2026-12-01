@@ -136,4 +136,38 @@ public sealed class UserAgentDefaultsTests
 
         Assert.Equal(DisplayOutside.Block, StyledDocument.Of(page.Html).Display.Outside);
     }
+
+    [Fact]
+    public void Form_controls_are_bordered_inline_blocks_with_the_widget_appearance_and_hidden_inputs_generate_nothing()
+    {
+        var page = new StyledDocument();
+        var text = page.Add("input");
+        var hidden = page.Add("input", ("type", "hidden"));
+        var checkbox = page.Add("input", ("type", "checkbox"));
+        var select = page.Add("select");
+        var button = page.Add("button");
+        page.Style();
+
+        var inlineBlock = new Display(DisplayOutside.Inline, DisplayInside.FlowRoot, false);
+        Assert.Equal(inlineBlock, StyledDocument.Of(text).Display);
+        Assert.Equal(inlineBlock, StyledDocument.Of(select).Display);
+        Assert.Equal(inlineBlock, StyledDocument.Of(button).Display);
+        Assert.Equal(Appearance.Auto, StyledDocument.Of(text).Appearance);
+        Assert.Equal(1, StyledDocument.Of(text).BorderTopWidth);
+        Assert.Equal(BorderStyle.Solid, StyledDocument.Of(text).BorderTopStyle);
+        Assert.Equal(13.333f, StyledDocument.Of(text).FontSize, 3);
+        Assert.Equal(Display.None, StyledDocument.Of(hidden).Display);
+        Assert.Equal(new LengthPercentageAuto(13, LengthKind.Length), StyledDocument.Of(checkbox).Width);
+        Assert.Equal(BoxSizing.BorderBox, StyledDocument.Of(checkbox).BoxSizing);
+    }
+
+    [Fact]
+    public void Appearance_none_from_an_author_sheet_drops_the_widget_look()
+    {
+        var page = new StyledDocument();
+        var input = page.Add("input", ("type", "checkbox"));
+        page.Style("input { appearance: none; }");
+
+        Assert.Equal(Appearance.None, StyledDocument.Of(input).Appearance);
+    }
 }

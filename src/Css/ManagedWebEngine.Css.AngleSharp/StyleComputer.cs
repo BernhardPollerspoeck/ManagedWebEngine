@@ -399,6 +399,8 @@ internal static class StyleComputer
                 return isPseudo ? s with { Content = value is CssString text ? text.Value : null } : s;
             case PropertyId.ObjectFit:
                 return Enum<ObjectFit>(value) is { } objectFit ? s with { ObjectFit = objectFit } : s;
+            case PropertyId.Appearance:
+                return Enum<Appearance>(value) is { } appearance ? s with { Appearance = appearance } : s;
             default:
                 return s;
         }
@@ -493,6 +495,7 @@ internal static class StyleComputer
         PropertyId.EmptyCells => s with { EmptyCells = source.EmptyCells },
         PropertyId.Content => s with { Content = source.Content },
         PropertyId.ObjectFit => s with { ObjectFit = source.ObjectFit },
+        PropertyId.Appearance => s with { Appearance = source.Appearance },
         _ => s,
     };
 
