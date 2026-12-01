@@ -5,6 +5,7 @@ namespace ManagedWebEngine.Text.HarfBuzz;
 /// <summary>
 /// Finds fonts by family list, weight and slant: fonts loaded through <see cref="Load"/> first, then the installed system
 /// fonts (found through Skia's font manager), then the embedded default fonts (Noto Sans regular and bold, Noto Sans Mono).
+/// Font files are TrueType, OpenType or WOFF 1.0. The web fonts of a page live in <see cref="CreatePageFonts"/>.
 /// The embedded fonts make text render where no font is installed. Thread-safe.
 /// </summary>
 public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
@@ -23,7 +24,7 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
 
     private readonly Lock _lock = new();
     private readonly bool _useSystemFonts;
-    private readonly List<Entry> _faces = [];
+    private readonly List<Entry?> _faces = [];
     private readonly List<Entry> _loaded = [];
     private readonly List<Entry> _embedded = [];
     private readonly Dictionary<string, Entry?> _systemMatches = [];
@@ -99,7 +100,7 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
         var primary = Match(query);
         lock (_lock)
         {
-            if (_faces[primary.Id.Value - 1].File.HasGlyph(codePoint))
+            if (primary.Covers(codePoint) && _faces[primary.Id.Value - 1]!.File.HasGlyph(codePoint))
             {
                 return primary;
             }
@@ -132,12 +133,47 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
     {
         lock (_lock)
         {
-            if (id.Value < 1 || id.Value > _faces.Count)
+            if (id.Value < 1 || id.Value > _faces.Count || _faces[id.Value - 1] is not { } entry)
             {
                 throw new ArgumentOutOfRangeException(nameof(id), id.Value, "No face of this font system has this id.");
             }
 
-            return _faces[id.Value - 1].Face;
+            return entry.Face;
+        }
+    }
+
+    public IPageFontSystem CreatePageFonts() => new HarfBuzzPageFontSystem(this);
+
+    /// <summary>A web font face: in the face table (so <see cref="Get"/> knows it), but in no family matching of its own.</summary>
+    internal FontFace AddWebFace(ReadOnlyMemory<byte> data, WebFontDescriptor descriptor)
+    {
+        lock (_lock)
+        {
+            return Add(data, 0, descriptor).Face;
+        }
+    }
+
+    /// <summary>Drops web font faces; their ids are not given out again.</summary>
+    internal void Remove(IEnumerable<FontFaceId> ids)
+    {
+        lock (_lock)
+        {
+            foreach (var id in ids)
+            {
+                if (_faces[id.Value - 1] is { } entry)
+                {
+                    entry.File.Dispose();
+                    _faces[id.Value - 1] = null;
+                }
+            }
+        }
+    }
+
+    internal bool HasGlyph(FontFaceId id, int codePoint)
+    {
+        lock (_lock)
+        {
+            return _faces[id.Value - 1] is { } entry && entry.File.HasGlyph(codePoint);
         }
     }
 
@@ -147,7 +183,7 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
         {
             foreach (var entry in _faces)
             {
-                entry.File.Dispose();
+                entry?.File.Dispose();
             }
         }
     }
@@ -172,10 +208,15 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
     private static Entry? Best(IEnumerable<Entry> candidates, FontQuery query) =>
         candidates.OrderBy(e => SlantDistance(query.Slant, e.Face.Slant)).ThenBy(e => WeightDistance(query.Weight, e.Face.Weight)).FirstOrDefault();
 
-    private static int SlantDistance(FontSlant wanted, FontSlant actual) =>
-        wanted == actual ? 0 : wanted != FontSlant.Upright && actual != FontSlant.Upright ? 1 : 2;
+    /// <summary>CSS Fonts 4, 5.2: italic falls back to oblique, oblique to italic, both then to upright; upright to oblique, then italic.</summary>
+    internal static int SlantDistance(FontSlant wanted, FontSlant actual) => (wanted, actual) switch
+    {
+        _ when wanted == actual => 0,
+        (FontSlant.Italic, FontSlant.Oblique) or (FontSlant.Oblique, FontSlant.Italic) or (FontSlant.Upright, FontSlant.Oblique) => 1,
+        _ => 2,
+    };
 
-    private static int WeightDistance(int wanted, int actual)
+    internal static int WeightDistance(int wanted, int actual)
     {
         if (wanted == actual)
         {
@@ -294,12 +335,32 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
         return new SKFontStyle(query.Weight, width, slant);
     }
 
-    private Entry Add(ReadOnlyMemory<byte> data, int collectionIndex)
+    /// <summary>Opens the font (a WOFF 1.0 file is decoded first); a web font takes family, weight, slant and range from its descriptor.</summary>
+    private Entry Add(ReadOnlyMemory<byte> data, int collectionIndex, WebFontDescriptor? descriptor = null)
     {
+        if (WoffDecoder.IsWoff2(data.Span))
+        {
+            throw new FontLoadException("WOFF2 font files are not supported.");
+        }
+
+        if (WoffDecoder.IsWoff(data.Span))
+        {
+            data = WoffDecoder.Decode(data.Span);
+        }
+
         var file = new FontFile(data, collectionIndex);
         var (weight, slant) = file.ReadStyle();
-        var face = new FontFace(new FontFaceId(_faces.Count + 1), file.ReadFamilyName() ?? string.Empty, weight, slant, data,
-            collectionIndex, file.UnitsPerEm, file.ReadDesignMetrics());
+        var family = file.ReadFamilyName() ?? string.Empty;
+        if (descriptor is not null)
+        {
+            (family, weight, slant) = (descriptor.Family, descriptor.MinWeight, descriptor.Slant);
+        }
+
+        var face = new FontFace(new FontFaceId(_faces.Count + 1), family, weight, slant, data,
+            collectionIndex, file.UnitsPerEm, file.ReadDesignMetrics())
+        {
+            UnicodeRanges = descriptor?.UnicodeRanges ?? [],
+        };
         var entry = new Entry(face, file);
         _faces.Add(entry);
         return entry;

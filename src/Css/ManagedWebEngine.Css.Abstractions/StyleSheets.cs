@@ -34,7 +34,37 @@ public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rule
 /// <summary>Core fetches and parses the target.</summary>
 public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule;
 
-// @font-face, @keyframes, @supports, @layer: not in M1 (design Q7); the parser drops them.
+/// <summary>
+/// An @font-face rule (CSS Fonts 4, section 4). Weight and stretch are ranges (a single value has Min == Max); the URLs
+/// of the sources are resolved against the sheet's URL. An empty <see cref="UnicodeRanges"/> covers every code point.
+/// </summary>
+public sealed record FontFaceRule(string Family, IReadOnlyList<FontFaceSource> Sources) : CssRule
+{
+    public int MinWeight { get; init; } = 400;
+
+    public int MaxWeight { get; init; } = 400;
+
+    public FontStyle Style { get; init; }
+
+    /// <summary>Percent of the normal width.</summary>
+    public int MinStretch { get; init; } = 100;
+
+    public int MaxStretch { get; init; } = 100;
+
+    public IReadOnlyList<UnicodeRange> UnicodeRanges { get; init; } = [];
+
+    public FontDisplay Display { get; init; }
+}
+
+/// <summary>One entry of src: a url() with its optional format() hint (lower case), or a local() font name.</summary>
+public sealed record FontFaceSource(Url? Url, string? LocalName, string? Format);
+
+/// <summary>A range of code points, both ends included.</summary>
+public readonly record struct UnicodeRange(int First, int Last);
+
+public enum FontDisplay : byte { Auto, Block, Swap, Fallback, Optional }
+
+// @keyframes, @supports, @layer: not in M1 (design Q7); the parser drops them.
 
 public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations);
 

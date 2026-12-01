@@ -505,7 +505,7 @@ public abstract record CssRule;
 public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule;
 public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rules) : CssRule;
 public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule;       // Core fetches and parses the target
-// @font-face, @keyframes, @supports, @layer: not in M1 (see Q7); the parser drops them.
+// @font-face: FontFaceRule (#1153, see the code). @keyframes, @supports, @layer: not in M1 (see Q7); the parser drops them.
 
 public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations);
 public readonly record struct Declaration(PropertyId Property, CssValue Value, bool Important);
