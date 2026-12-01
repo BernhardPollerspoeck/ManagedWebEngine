@@ -99,5 +99,40 @@ public sealed class SkiaPaintBackendTests
         AssertColor(png, 200, 100, White);
     }
 
+    [Fact]
+    public void Rotated_and_scaled_boxes()
+    {
+        var (sin, cos) = MathF.SinCos(MathF.PI / 4);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 220, 100), White),
+
+            // A 40x40 square rotated by 45deg around its centre (80, 50): a diamond reaching 28 px from the centre.
+            new PushTransform(Around(80, 50, new Matrix2D(cos, sin, -sin, cos, 0, 0))),
+            new FillRect(new Rect(60, 30, 40, 40), Red),
+            new PopTransform(),
+
+            // A 20x20 square scaled by 2 around its centre (160, 50): 140..180 by 30..70.
+            new PushTransform(Around(160, 50, new Matrix2D(2, 0, 0, 2, 0, 0))),
+            new FillRect(new Rect(150, 40, 20, 20), Blue),
+            new PopTransform(),
+        ], new Size(220, 100));
+
+        using var png = RenderToPng("rotated-and-scaled", list, 1, new TestImages(Fonts));
+
+        AssertColor(png, 80, 50, Red);
+        AssertColor(png, 80, 25, Red);
+        AssertColor(png, 105, 50, Red);
+        AssertColor(png, 62, 32, White);
+        AssertColor(png, 98, 68, White);
+        AssertColor(png, 143, 33, Blue);
+        AssertColor(png, 177, 67, Blue);
+        AssertColor(png, 185, 50, White);
+        AssertColor(png, 160, 25, White);
+    }
+
+    private static Matrix2D Around(float x, float y, Matrix2D matrix) =>
+        Matrix2D.Then(Matrix2D.Then(Matrix2D.Translation(-x, -y), matrix), Matrix2D.Translation(x, y));
+
     private static BorderSide Side(Color color, BorderLineStyle style = BorderLineStyle.Solid) => new(color, style);
 }
