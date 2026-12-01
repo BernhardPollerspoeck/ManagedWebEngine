@@ -130,14 +130,95 @@ internal static class LayoutHelpers
         FontStyle.Italic => FontSlant.Italic,
         FontStyle.Oblique => FontSlant.Oblique,
         _ => FontSlant.Upright,
-    });
+    }, (int)MathF.Round(style.FontStretch));
 
     public static ShapeOptions ShapeOptionsOf(ComputedStyle style) =>
         new(FontQueryOf(style), style.FontSize, style.Direction == Direction.Rtl ? TextDirection.Rtl : TextDirection.Ltr)
         {
             LetterSpacing = style.LetterSpacing,
             WordSpacing = style.WordSpacing,
+            Features = FeaturesOf(style),
         };
+
+    /// <summary>
+    /// The OpenType features of font-variant-*, font-kerning and font-feature-settings, in that order, so that
+    /// font-feature-settings wins (CSS Fonts 4, 7.2); null when the style asks for the font's defaults.
+    /// </summary>
+    public static IReadOnlyList<FontFeature>? FeaturesOf(ComputedStyle style)
+    {
+        if (style.FontVariantCaps == FontVariantCaps.Normal && style.FontVariantNumeric == FontVariantNumeric.Normal
+            && style.FontVariantLigatures == FontVariantLigatures.Normal && style.FontKerning == FontKerning.Auto
+            && style.FontFeatureSettings.Count == 0)
+        {
+            return null;
+        }
+
+        var features = new List<FontFeature>();
+        switch (style.FontVariantCaps)
+        {
+            case FontVariantCaps.SmallCaps:
+                features.Add(new("smcp", 1));
+                break;
+            case FontVariantCaps.AllSmallCaps:
+                features.Add(new("c2sc", 1));
+                features.Add(new("smcp", 1));
+                break;
+            case FontVariantCaps.PetiteCaps:
+                features.Add(new("pcap", 1));
+                break;
+            case FontVariantCaps.AllPetiteCaps:
+                features.Add(new("c2pc", 1));
+                features.Add(new("pcap", 1));
+                break;
+            case FontVariantCaps.Unicase:
+                features.Add(new("unic", 1));
+                break;
+            case FontVariantCaps.TitlingCaps:
+                features.Add(new("titl", 1));
+                break;
+        }
+
+        var numeric = style.FontVariantNumeric;
+        AddIf(numeric.HasFlag(FontVariantNumeric.LiningNums), "lnum", 1);
+        AddIf(numeric.HasFlag(FontVariantNumeric.OldstyleNums), "onum", 1);
+        AddIf(numeric.HasFlag(FontVariantNumeric.ProportionalNums), "pnum", 1);
+        AddIf(numeric.HasFlag(FontVariantNumeric.TabularNums), "tnum", 1);
+        AddIf(numeric.HasFlag(FontVariantNumeric.DiagonalFractions), "frac", 1);
+        AddIf(numeric.HasFlag(FontVariantNumeric.StackedFractions), "afrc", 1);
+        AddIf(numeric.HasFlag(FontVariantNumeric.Ordinal), "ordn", 1);
+        AddIf(numeric.HasFlag(FontVariantNumeric.SlashedZero), "zero", 1);
+
+        var ligatures = style.FontVariantLigatures;
+        var none = ligatures.HasFlag(FontVariantLigatures.NoLigatures);
+        AddIf(ligatures.HasFlag(FontVariantLigatures.CommonLigatures), "liga", 1);
+        AddIf(ligatures.HasFlag(FontVariantLigatures.CommonLigatures), "clig", 1);
+        AddIf(none || ligatures.HasFlag(FontVariantLigatures.NoCommonLigatures), "liga", 0);
+        AddIf(none || ligatures.HasFlag(FontVariantLigatures.NoCommonLigatures), "clig", 0);
+        AddIf(ligatures.HasFlag(FontVariantLigatures.DiscretionaryLigatures), "dlig", 1);
+        AddIf(none || ligatures.HasFlag(FontVariantLigatures.NoDiscretionaryLigatures), "dlig", 0);
+        AddIf(ligatures.HasFlag(FontVariantLigatures.HistoricalLigatures), "hlig", 1);
+        AddIf(none || ligatures.HasFlag(FontVariantLigatures.NoHistoricalLigatures), "hlig", 0);
+        AddIf(ligatures.HasFlag(FontVariantLigatures.Contextual), "calt", 1);
+        AddIf(none || ligatures.HasFlag(FontVariantLigatures.NoContextual), "calt", 0);
+
+        AddIf(style.FontKerning == FontKerning.Normal, "kern", 1);
+        AddIf(style.FontKerning == FontKerning.None, "kern", 0);
+
+        foreach (var setting in style.FontFeatureSettings)
+        {
+            features.Add(new(setting.Tag, setting.Value));
+        }
+
+        return features;
+
+        void AddIf(bool condition, string tag, int value)
+        {
+            if (condition)
+            {
+                features.Add(new(tag, value));
+            }
+        }
+    }
 
     public static FontMetrics MetricsOf(ComputedStyle style, IFontSystem fonts) => fonts.Match(FontQueryOf(style)).GetMetrics(style.FontSize);
 

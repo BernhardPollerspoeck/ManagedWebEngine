@@ -16,7 +16,11 @@ public sealed record FillRoundedRect(Rect Rect, CornerRadii Radii, Color Color) 
 
 public sealed record DrawBorder(Rect Rect, Edges Widths, BorderSide Top, BorderSide Right, BorderSide Bottom, BorderSide Left, CornerRadii Radii) : DisplayItem;
 
-public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color) : DisplayItem;
+public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color) : DisplayItem
+{
+    /// <summary>From the glyph run: bold drawn emboldened, oblique drawn skewed.</summary>
+    public FontSynthesis Synthesis { get; init; }
+}
 
 /// <summary>Text decoration.</summary>
 public sealed record DrawLine(Point From, Point To, float Thickness, Color Color, LineStyle Style) : DisplayItem;

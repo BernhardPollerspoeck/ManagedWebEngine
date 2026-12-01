@@ -14,6 +14,7 @@ internal sealed class FontFile : IDisposable
     private readonly MemoryHandle _pin;
     private readonly Blob _blob;
     private readonly Face _face;
+    private readonly Dictionary<string, bool> _features = new(StringComparer.Ordinal);
 
     public unsafe FontFile(ReadOnlyMemory<byte> data, int collectionIndex)
     {
@@ -52,20 +53,74 @@ internal sealed class FontFile : IDisposable
         return ReadName(table, 16) ?? ReadName(table, 1);
     }
 
-    /// <summary>usWeightClass and the italic/oblique bits of the OS/2 table; 400 and upright without one.</summary>
-    public (int Weight, FontSlant Slant) ReadStyle()
+    /// <summary>
+    /// usWeightClass, usWidthClass (as a percentage of normal width) and the italic/oblique bits of the OS/2 table;
+    /// 400, 100 % and upright without one.
+    /// </summary>
+    public (int Weight, FontSlant Slant, int Stretch) ReadStyle()
     {
         using var blob = _face.ReferenceTable(Tag.Parse("OS/2"));
         var os2 = blob.AsSpan();
         if (os2.Length < 64)
         {
-            return (400, FontSlant.Upright);
+            return (400, FontSlant.Upright, 100);
         }
 
         var weight = BinaryPrimitives.ReadUInt16BigEndian(os2[4..]);
+        var stretch = BinaryPrimitives.ReadUInt16BigEndian(os2[6..]) switch
+        {
+            1 => 50, 2 => 63, 3 => 75, 4 => 88, 6 => 113, 7 => 125, 8 => 150, 9 => 200, _ => 100,
+        };
         var selection = BinaryPrimitives.ReadUInt16BigEndian(os2[62..]);
         var slant = (selection & 0x200) != 0 ? FontSlant.Oblique : (selection & 0x1) != 0 ? FontSlant.Italic : FontSlant.Upright;
-        return (weight is >= 1 and <= 1000 ? weight : 400, slant);
+        return (weight is >= 1 and <= 1000 ? weight : 400, slant, stretch);
+    }
+
+    /// <summary>True if the GSUB or GPOS feature list of the face has the feature tag (any script).</summary>
+    public bool HasFeature(string tag)
+    {
+        if (!_features.TryGetValue(tag, out var has))
+        {
+            has = FeatureListHas("GSUB", tag) || FeatureListHas("GPOS", tag);
+            _features[tag] = has;
+        }
+
+        return has;
+    }
+
+    private bool FeatureListHas(string table, string tag)
+    {
+        using var blob = _face.ReferenceTable(Tag.Parse(table));
+        var data = blob.AsSpan();
+        if (data.Length < 10)
+        {
+            return false;
+        }
+
+        var list = BinaryPrimitives.ReadUInt16BigEndian(data[6..]);
+        if (list + 2 > data.Length)
+        {
+            return false;
+        }
+
+        var count = BinaryPrimitives.ReadUInt16BigEndian(data[list..]);
+        Span<byte> wanted = stackalloc byte[4];
+        Encoding.ASCII.GetBytes(tag.AsSpan(0, Math.Min(4, tag.Length)), wanted);
+        for (var i = 0; i < count; i++)
+        {
+            var record = list + 2 + i * 6;
+            if (record + 6 > data.Length)
+            {
+                break;
+            }
+
+            if (data.Slice(record, 4).SequenceEqual(wanted))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

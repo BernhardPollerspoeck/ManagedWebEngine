@@ -78,4 +78,7 @@ public enum PropertyId : ushort
 
     // Replaced elements
     ObjectFit,
+
+    // Font variants and features (ticket #1154)
+    FontStretch, FontVariantCaps, FontVariantNumeric, FontVariantLigatures, FontFeatureSettings, FontKerning,
 }

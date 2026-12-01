@@ -144,7 +144,14 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
             return;
         }
 
-        using var font = new SKFont(typeface, glyphs.SizePx) { Subpixel = true, Edging = SKFontEdging.Antialias };
+        // Synthetic styles as browsers draw them: emboldened outlines, and a skew of -1/4 (about 14 degrees, CSS Fonts 4 oblique).
+        using var font = new SKFont(typeface, glyphs.SizePx)
+        {
+            Subpixel = true,
+            Edging = SKFontEdging.Antialias,
+            Embolden = glyphs.Synthesis.HasFlag(FontSynthesis.Bold),
+            SkewX = glyphs.Synthesis.HasFlag(FontSynthesis.Oblique) ? -0.25f : 0,
+        };
         using var builder = new SKTextBlobBuilder();
         var run = builder.AllocatePositionedRun(font, count);
         var ids = run.Glyphs;

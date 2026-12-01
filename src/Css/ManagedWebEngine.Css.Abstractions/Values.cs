@@ -67,6 +67,11 @@ public enum Keyword : ushort
     // fonts
     Serif, SansSerif, Monospace, Cursive, Fantasy, SystemUi, Bold, Bolder, Lighter, Italic, Oblique,
     XxSmall, XSmall, Small, Large, XLarge, XxLarge, Smaller, Larger,
+    UltraCondensed, ExtraCondensed, Condensed, SemiCondensed, SemiExpanded, Expanded, ExtraExpanded, UltraExpanded,
+    SmallCaps, AllSmallCaps, PetiteCaps, AllPetiteCaps, Unicase, TitlingCaps,
+    LiningNums, OldstyleNums, ProportionalNums, TabularNums, DiagonalFractions, StackedFractions, Ordinal, SlashedZero,
+    CommonLigatures, NoCommonLigatures, DiscretionaryLigatures, NoDiscretionaryLigatures, HistoricalLigatures,
+    NoHistoricalLigatures, Contextual, NoContextual,
 
     // text
     Start, End, Justify, Underline, Overline, LineThrough, Wavy, Uppercase, Lowercase, Capitalize, FullWidth,

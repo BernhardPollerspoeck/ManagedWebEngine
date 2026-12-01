@@ -29,7 +29,7 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
     private readonly Dictionary<string, Entry?> _systemMatches = [];
     private readonly Dictionary<(string Family, int Weight, SKFontStyleSlant Slant, int Width), Entry?> _systemFaces = [];
     private readonly Dictionary<string, List<Entry>> _familyFiles = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<(int CodePoint, FontFaceId Primary, int Weight, FontSlant Slant, string? Language), FontFace?> _fallbacks = [];
+    private readonly Dictionary<(int CodePoint, FontFaceId Primary, int Weight, FontSlant Slant, int Stretch, string? Language), FontFace?> _fallbacks = [];
     private bool _systemFontsUnavailable;
 
     /// <param name="useSystemFonts">
@@ -104,7 +104,7 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
                 return primary;
             }
 
-            var key = (codePoint, primary.Id, query.Weight, query.Slant, language);
+            var key = (codePoint, primary.Id, query.Weight, query.Slant, query.Stretch, language);
             if (!_fallbacks.TryGetValue(key, out var fallback))
             {
                 fallback = (Best(_loaded.Where(e => e.File.HasGlyph(codePoint)), query)
@@ -168,9 +168,26 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
             ?? Best(_embedded.Where(e => string.Equals(e.Face.FamilyName, family, StringComparison.OrdinalIgnoreCase)), query))?.Face;
     }
 
-    /// <summary>The face closest to the query's slant and weight (CSS Fonts 4, font matching algorithm, simplified).</summary>
+    /// <summary>
+    /// The face closest to the query's stretch, slant and weight, in that order (CSS Fonts 4, font matching algorithm,
+    /// simplified).
+    /// </summary>
     private static Entry? Best(IEnumerable<Entry> candidates, FontQuery query) =>
-        candidates.OrderBy(e => SlantDistance(query.Slant, e.Face.Slant)).ThenBy(e => WeightDistance(query.Weight, e.Face.Weight)).FirstOrDefault();
+        candidates.OrderBy(e => StretchDistance(query.Stretch, e.Face.Stretch)).ThenBy(e => SlantDistance(query.Slant, e.Face.Slant))
+            .ThenBy(e => WeightDistance(query.Weight, e.Face.Weight)).FirstOrDefault();
+
+    // Up to normal width the closest narrower face comes first, then wider ones; above normal the other way round.
+    private static int StretchDistance(int wanted, int actual)
+    {
+        if (wanted == actual)
+        {
+            return 0;
+        }
+
+        return wanted <= 100
+            ? actual < wanted ? wanted - actual : 1000 + actual - wanted
+            : actual > wanted ? actual - wanted : 1000 + wanted - actual;
+    }
 
     private static int SlantDistance(FontSlant wanted, FontSlant actual) =>
         wanted == actual ? 0 : wanted != FontSlant.Upright && actual != FontSlant.Upright ? 1 : 2;
@@ -297,9 +314,12 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
     private Entry Add(ReadOnlyMemory<byte> data, int collectionIndex)
     {
         var file = new FontFile(data, collectionIndex);
-        var (weight, slant) = file.ReadStyle();
+        var (weight, slant, stretch) = file.ReadStyle();
         var face = new FontFace(new FontFaceId(_faces.Count + 1), file.ReadFamilyName() ?? string.Empty, weight, slant, data,
-            collectionIndex, file.UnitsPerEm, file.ReadDesignMetrics());
+            collectionIndex, file.UnitsPerEm, file.ReadDesignMetrics())
+        {
+            Stretch = stretch,
+        };
         var entry = new Entry(face, file);
         _faces.Add(entry);
         return entry;

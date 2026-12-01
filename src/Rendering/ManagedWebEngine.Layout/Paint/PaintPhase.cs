@@ -300,7 +300,7 @@ public sealed class PaintPhase : IPaintPhase
                     pen += i < run.Advances.Length ? run.Advances[i] : 0;
                 }
 
-                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color));
+                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color) { Synthesis = run.Synthesis });
             }
 
             foreach (var decoration in all)

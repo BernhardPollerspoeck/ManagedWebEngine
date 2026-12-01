@@ -1,3 +1,5 @@
+using AngleSharp;
+using AngleSharp.Css;
 using AngleSharp.Css.Dom;
 using AngleSharp.Css.Parser;
 using ManagedWebEngine.Primitives;
@@ -10,12 +12,22 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// </summary>
 public sealed class AngleSharpCssParser : ICssParser
 {
+    // AngleSharp knows font-variant only with its CSS 2 values (normal, small-caps). It is taken out of the declaration
+    // factory, so it arrives as an unknown declaration with its text, and DeclarationMapper expands the full CSS Fonts 4
+    // shorthand. Unknown declarations are kept for that; the mapper drops every property it does not know.
     private readonly CssParser _parser = new(new CssParserOptions
     {
-        IsIncludingUnknownDeclarations = false,
+        IsIncludingUnknownDeclarations = true,
         IsIncludingUnknownRules = false,
         IsToleratingInvalidSelectors = false,
-    });
+    }, BrowsingContext.New(Configuration.Default.WithCss().WithOnly<IDeclarationFactory>(DeclarationFactory())));
+
+    private static DefaultDeclarationFactory DeclarationFactory()
+    {
+        var factory = new DefaultDeclarationFactory();
+        factory.Unregister("font-variant");
+        return factory;
+    }
 
     public StyleSheet ParseStyleSheet(string text, in CssParseOptions options)
     {
