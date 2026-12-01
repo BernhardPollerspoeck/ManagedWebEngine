@@ -234,22 +234,26 @@ internal sealed class Page : IDisposable
         await ShowDocumentAsync(parsed.Document, cancellationToken);
     }
 
-    /// <summary>Hands the document to the page: style sheets, first rendering update, then images; Complete when all are done.</summary>
+    /// <summary>
+    /// Hands the document to the page: style sheets first, then the document becomes the page's (so the first rendering
+    /// update already has its sheets), then images; Complete when all are done. Until then the previous document stays.
+    /// </summary>
     private async Task ShowDocumentAsync(Document document, CancellationToken cancellationToken)
     {
-        _document = document;
-        _documentSize = default;
-        _loadsDone = false;
-        _interactiveSent = false;
-        _completeSent = false;
         var baseUrl = BaseUrlOf(document);
-        _images.Clear();
-        _images.BaseUrl = baseUrl;
         Publish(new TitleChanged(_id, document.Title));
 
         var sheets = await LoadStyleSheetsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _styleEngine.SetStyleSheets(document, sheets);
+
+        _document = document;
+        _documentSize = default;
+        _loadsDone = false;
+        _interactiveSent = false;
+        _completeSent = false;
+        _images.Clear();
+        _images.BaseUrl = baseUrl;
         _needsFrame = true;
 
         // The computed styles name the background images; the first rendering update runs while the images load.

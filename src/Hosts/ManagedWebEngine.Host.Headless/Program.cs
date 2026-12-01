@@ -85,7 +85,7 @@ catch (OperationCanceledException) when (timeout.IsCancellationRequested)
     Console.Error.WriteLine($"Failed to render {url}: no frame within 60 seconds.");
     return 1;
 }
-catch (IOException exception)
+catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 {
     Console.Error.WriteLine($"Failed to write {output}: {exception.Message}");
     return 1;

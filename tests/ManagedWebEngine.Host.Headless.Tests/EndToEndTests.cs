@@ -100,13 +100,17 @@ public sealed class EndToEndTests : IDisposable
         await using var server = LocalServer.Start(Files());
         var output = Path.Combine(_folder, "error.png");
 
-        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/document.pdf"), 320, 240, 1, fullPage: false, output,
+        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/document.pdf"), 800, 400, 1, fullPage: false, output,
             TestContext.Current.CancellationToken);
 
         Assert.False(result.Succeeded);
         Assert.Contains("application/pdf", result.Error);
         Assert.True(result.PngWritten);
-        Assert.True(File.Exists(output));
+        // The error page: a white box 640 px wide, centred 64 px below the top, with a red top border on a grey page.
+        var png = PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken));
+        png.AssertColor(400, 66, 0xB9, 0x1C, 0x1C);   // red top border of the box
+        png.AssertColor(40, 100, 0xF4, 0xF4, 0xF5);   // grey page beside the box
+        png.AssertColor(700, 200, 0xFF, 0xFF, 0xFF);  // inside the white box, right of the text
     }
 
     [Fact]
