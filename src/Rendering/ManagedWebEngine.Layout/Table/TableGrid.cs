@@ -308,6 +308,14 @@ internal sealed class TableGrid
     {
         var rowCount = Rows.Count;
         var columnCount = Columns.Count;
+        if (rowCount == 0 || columnCount == 0)
+        {
+            // No grid slots to resolve against: the table keeps half of its own borders.
+            CollapsedTableBorder = new Edges(table.BorderTopWidth / 2, table.BorderRightWidth / 2, table.BorderBottomWidth / 2,
+                table.BorderLeftWidth / 2);
+            return;
+        }
+
         var horizontal = new CollapsedBorder[rowCount + 1, columnCount];
         var vertical = new CollapsedBorder[rowCount, columnCount + 1];
         for (var r = 0; r <= rowCount; r++)

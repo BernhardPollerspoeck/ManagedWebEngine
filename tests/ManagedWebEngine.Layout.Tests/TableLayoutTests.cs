@@ -412,4 +412,19 @@ public sealed class TableLayoutTests
         Assert.Equal(text.Y, cellText.Y, 3);
         Assert.Equal(0, tree.BoxOf(cell).Y);
     }
+
+    [Fact]
+    public void An_empty_table_is_as_big_as_its_borders_in_both_border_models()
+    {
+        var page = new LayoutHarness();
+        var separate = page.Add(page.Body, "table", Bordered(Table, 2, BorderStyle.Solid, Red) with { BorderSpacingHorizontal = 4 });
+        var collapsed = page.Add(page.Body, "table", Bordered(Collapse, 2, BorderStyle.Solid, Red));
+        page.Add(collapsed, "tr", Row);
+
+        var tree = page.Layout();
+
+        Assert.Equal(4, Wrapper(tree, separate).Width);
+        Assert.Equal(4, Wrapper(tree, separate).Height);
+        Assert.Equal(new Edges(1, 1, 1, 1), ((BoxFragment)Grid(tree, collapsed).Fragment).Border);
+    }
 }
