@@ -2,6 +2,7 @@ using System.Globalization;
 using AngleSharp.Css.Dom;
 using ManagedWebEngine.Primitives;
 using AsColor = AngleSharp.Css.Values.CssColorValue;
+using AsShadow = AngleSharp.Css.Values.CssShadowValue;
 
 namespace ManagedWebEngine.Css.AngleSharp;
 
@@ -106,6 +107,8 @@ internal static class DeclarationMapper
         ["empty-cells"] = PropertyId.EmptyCells,
         ["content"] = PropertyId.Content,
         ["object-fit"] = PropertyId.ObjectFit,
+        ["box-shadow"] = PropertyId.BoxShadow,
+        ["text-shadow"] = PropertyId.TextShadow,
     };
 
     // Properties whose unitless numbers stay numbers; elsewhere a unitless 0 is the length 0px.
@@ -195,6 +198,8 @@ internal static class DeclarationMapper
                 return MapBackgroundImage(text, baseUrl);
             case PropertyId.Content:
                 return MapContent(text);
+            case PropertyId.BoxShadow or PropertyId.TextShadow:
+                return MapShadows(id, text, raw);
             case PropertyId.ZIndex or PropertyId.Order:
                 return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer)
                     ? new CssInteger(integer)
@@ -304,6 +309,72 @@ internal static class DeclarationMapper
 
         // M1: string content only (design Q7); none and normal are keywords.
         return MapKeyword(text) is CssKeyword { Value: Keyword.None or Keyword.Normal } keyword ? keyword : null;
+    }
+
+    /// <summary>
+    /// box-shadow and text-shadow: none, or a comma list of shadows, each a space list of an optional inset keyword,
+    /// two to four lengths (x, y, blur, spread) and the colour (currentcolor where the colour is missing).
+    /// </summary>
+    private static CssValue? MapShadows(PropertyId id, string text, ICssValue? raw)
+    {
+        if (text.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CssKeyword(Keyword.None);
+        }
+
+        if (raw is not IEnumerable<ICssValue> list)
+        {
+            return null;
+        }
+
+        var shadows = new List<CssValue>();
+        foreach (var item in list)
+        {
+            if (item is not AsShadow shadow || MapShadow(id, shadow) is not { } mapped)
+            {
+                return null;
+            }
+
+            shadows.Add(mapped);
+        }
+
+        return shadows.Count == 0 ? null : new CssList(shadows, ListSeparator.Comma);
+    }
+
+    private static CssList? MapShadow(PropertyId id, AsShadow shadow)
+    {
+        // text-shadow has neither spread nor inset (CSS Text Decoration 3, §4).
+        if (id == PropertyId.TextShadow && (shadow.IsInset || shadow.SpreadRadius is not null))
+        {
+            return null;
+        }
+
+        var items = new List<CssValue>(6);
+        if (shadow.IsInset)
+        {
+            items.Add(new CssKeyword(Keyword.Inset));
+        }
+
+        foreach (var length in new[] { shadow.OffsetX, shadow.OffsetY, shadow.BlurRadius, shadow.SpreadRadius })
+        {
+            if (length is null)
+            {
+                continue;
+            }
+
+            if (MapToken(PropertyId.Width, length.CssText) is not CssLength mapped)
+            {
+                return null;
+            }
+
+            items.Add(mapped);
+        }
+
+        // AngleSharp serializes a given colour as rgba(); currentcolor and a missing colour both mean currentcolor.
+        items.Add(shadow.CssText.Contains("rgba(", StringComparison.OrdinalIgnoreCase) && shadow.Color is AsColor color
+            ? new CssColorValue(new Color(color.R, color.G, color.B, color.A))
+            : new CssKeyword(Keyword.CurrentColor));
+        return new CssList(items, ListSeparator.Space);
     }
 
     private static void AddWhiteSpace(List<Declaration> result, string text, bool important)

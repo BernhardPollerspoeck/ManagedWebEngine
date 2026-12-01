@@ -37,6 +37,7 @@ internal static class StyleComputer
         bool[] borderCurrentColor = [true, true, true, true];
         var decorationCurrentColor = true;
         var backgroundCurrentColor = false;
+        CssValue? boxShadow = null, textShadow = null;
 
         foreach (var (property, value) in values)
         {
@@ -118,10 +119,27 @@ internal static class StyleComputer
                     }
 
                     break;
+                case PropertyId.BoxShadow:
+                    boxShadow = value;
+                    break;
+                case PropertyId.TextShadow:
+                    textShadow = value;
+                    break;
                 default:
                     style = Apply(style, property, value, parentStyle, lengths, isPseudo);
                     break;
             }
+        }
+
+        // Shadows last: currentcolor in a shadow is the element's computed color.
+        if (boxShadow is not null && Shadows(boxShadow, lengths, style.Color) is { } boxShadows)
+        {
+            style = style with { BoxShadow = boxShadows };
+        }
+
+        if (textShadow is not null && Shadows(textShadow, lengths, style.Color) is { } textShadows)
+        {
+            style = style with { TextShadow = textShadows };
         }
 
         style = style with
@@ -493,6 +511,8 @@ internal static class StyleComputer
         PropertyId.EmptyCells => s with { EmptyCells = source.EmptyCells },
         PropertyId.Content => s with { Content = source.Content },
         PropertyId.ObjectFit => s with { ObjectFit = source.ObjectFit },
+        PropertyId.BoxShadow => s with { BoxShadow = source.BoxShadow },
+        PropertyId.TextShadow => s with { TextShadow = source.TextShadow },
         _ => s,
     };
 
@@ -671,6 +691,66 @@ internal static class StyleComputer
         CssKeyword { Value: Keyword.UpperLatin } => ListStyleType.UpperAlpha,
         _ => Enum<ListStyleType>(value),
     };
+
+    /// <summary>none, or a comma list of shadows as the mapper builds them; null drops the declaration.</summary>
+    private static Shadow[]? Shadows(CssValue value, Lengths lengths, Color currentColor)
+    {
+        if (value is CssKeyword { Value: Keyword.None })
+        {
+            return [];
+        }
+
+        if (value is not CssList { Separator: ListSeparator.Comma, Items: var items })
+        {
+            return null;
+        }
+
+        var shadows = new Shadow[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] is not CssList { Items: var parts })
+            {
+                return null;
+            }
+
+            var inset = false;
+            var color = currentColor;
+            var px = new List<float>(4);
+            foreach (var part in parts)
+            {
+                switch (part)
+                {
+                    case CssKeyword { Value: Keyword.Inset }:
+                        inset = true;
+                        break;
+                    case CssKeyword { Value: Keyword.CurrentColor }:
+                        color = currentColor;
+                        break;
+                    case CssColorValue given:
+                        color = given.Value;
+                        break;
+                    default:
+                        if (lengths.Px(part) is not { } length)
+                        {
+                            return null;
+                        }
+
+                        px.Add(length);
+                        break;
+                }
+            }
+
+            // Two to four lengths; a negative blur is invalid (CSS Backgrounds 3, §7.1).
+            if (px.Count is < 2 or > 4 || (px.Count > 2 && px[2] < 0))
+            {
+                return null;
+            }
+
+            shadows[i] = new Shadow(px[0], px[1], px.Count > 2 ? px[2] : 0, px.Count > 3 ? px[3] : 0, color, inset);
+        }
+
+        return shadows;
+    }
 
     private static int Span(string? attribute, int min, int max) =>
         int.TryParse(attribute?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var span) && span >= min
