@@ -119,4 +119,19 @@ public sealed class BrowserViewModelTests
     }
 
     private Navigate LastNavigate() => _engine.Sent.OfType<Navigate>().Last();
+
+    [Fact]
+    public async Task Copied_text_from_the_engine_goes_to_the_clipboard()
+    {
+        var clipboard = new List<string>();
+        var model = new BrowserViewModel(_engine, text =>
+        {
+            clipboard.Add(text);
+            return Task.CompletedTask;
+        });
+
+        await model.HandleAsync(new CopyToClipboard(model.Page, "First paragraph\nSecond"));
+
+        Assert.Equal(["First paragraph\nSecond"], clipboard);
+    }
 }

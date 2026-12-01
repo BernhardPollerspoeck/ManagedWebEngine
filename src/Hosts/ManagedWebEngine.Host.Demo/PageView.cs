@@ -197,7 +197,8 @@ internal sealed class PageView : Control
         | (modifiers.HasFlag(KeyModifiers.Alt) ? Modifiers.Alt : 0)
         | (modifiers.HasFlag(KeyModifiers.Meta) ? Modifiers.Meta : 0);
 
-    // DOM key names of the keys the engine scrolls with; key and code are the same for these.
+    // DOM key names of the keys the engine scrolls with, and of A and C for select all and copy (with Ctrl); key and code are
+    // the same for these.
     private static string? DomKeyOf(Key key) => key switch
     {
         Key.Down => "ArrowDown",
@@ -208,6 +209,8 @@ internal sealed class PageView : Control
         Key.PageUp => "PageUp",
         Key.Home => "Home",
         Key.End => "End",
+        Key.A => "a",
+        Key.C => "c",
         _ => null,
     };
 }

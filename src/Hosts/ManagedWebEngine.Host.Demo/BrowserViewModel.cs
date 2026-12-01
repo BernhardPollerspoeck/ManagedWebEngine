@@ -9,9 +9,11 @@ internal delegate void FrameHandler(FrameReady frame, ReadOnlySpan<byte> pixels)
 /// <summary>
 /// The window's state and navigation logic, without any Avalonia type: the address bar, the back/forward history, the
 /// loading state and the title. Talks to the engine through the host messages only. Every member runs on one thread
-/// (the UI thread); <see cref="RunAsync"/> reads the engine's messages there.
+/// (the UI thread); <see cref="RunAsync"/> reads the engine's messages there. <paramref name="setClipboardText"/> puts
+/// copied text on the system clipboard (the engine's <see cref="CopyToClipboard"/>); without it copying does nothing.
 /// </summary>
-internal sealed class BrowserViewModel(IEngineConnection connection) : INotifyPropertyChanged
+internal sealed class BrowserViewModel(IEngineConnection connection, Func<string, Task>? setClipboardText = null)
+    : INotifyPropertyChanged
 {
     public const string ProductName = "ManagedWebEngine Demo";
 
@@ -229,6 +231,10 @@ internal sealed class BrowserViewModel(IEngineConnection connection) : INotifyPr
                 _history.Push(link.Url);
                 OnHistoryChanged();
                 await SendNavigateAsync(link.Url);
+                break;
+
+            case CopyToClipboard copy when setClipboardText is not null:
+                await setClipboardText(copy.Text);
                 break;
 
             case EngineFault fault:
