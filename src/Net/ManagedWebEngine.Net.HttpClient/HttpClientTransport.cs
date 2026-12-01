@@ -26,6 +26,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
     private readonly System.Net.Http.HttpClient _client;
     private readonly Lock _lock = new();
     private readonly Dictionary<string, System.Net.Http.HttpClient> _proxied = [];
+    private bool _disposed;
 
     public HttpClientTransport()
         : this(CreateHandler(null))
@@ -53,17 +54,22 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
         Proxy = proxy is null ? null : new ProxyRouteWebProxy(proxy),
     };
 
-    /// <summary>The shared client of the request's proxy: one pooled handler per distinct proxy setting.</summary>
+    /// <summary>
+    /// The shared client of the request's proxy: one pooled handler per distinct proxy setting, kept until the transport is
+    /// disposed. Its idle connections close after the handler's idle timeout (one minute), so an unused setting holds no socket.
+    /// </summary>
     private System.Net.Http.HttpClient ClientFor(ProxyRoute? proxy)
     {
         if (proxy is null)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             return _client;
         }
 
         var key = string.Join('\n', proxy.Scheme, proxy.Host, proxy.Port, proxy.User, proxy.Password, string.Join('\n', proxy.Bypass));
         lock (_lock)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_proxied.TryGetValue(key, out var client))
             {
                 client = CreateClient(CreateHandler(proxy));
@@ -83,6 +89,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
             throw new NetException(NetErrorKind.UnsupportedScheme, $"The HTTP transport does not fetch '{request.Url.Scheme}:' URLs.");
         }
 
+        var client = ClientFor(request.Proxy);
         using var message = CreateMessage(request);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(request.Timeout ?? DefaultTimeout);
@@ -90,7 +97,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
         HttpResponseMessage? response = null;
         try
         {
-            response = await ClientFor(request.Proxy).SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             var body = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
             return new HttpResponse
             {
@@ -124,6 +131,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
         _client.Dispose();
         lock (_lock)
         {
+            _disposed = true;
             foreach (var client in _proxied.Values)
             {
                 client.Dispose();

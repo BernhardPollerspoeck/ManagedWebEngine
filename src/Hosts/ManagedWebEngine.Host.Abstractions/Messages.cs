@@ -109,7 +109,16 @@ public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Pa
 /// wildcard ("*.internal", "10.*"). Loopback hosts (localhost, 127.0.0.0/8, ::1) always connect directly.
 /// </summary>
 public readonly record struct ProxySettings(ProxyScheme Scheme, string Host, int Port, string? User = null, string? Password = null,
-    string? Bypass = null);
+    string? Bypass = null)
+{
+    // ToString (and so that of CreatePage and SetProxy in a host's log) masks the password.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append($"Scheme = {Scheme}, Host = {Host}, Port = {Port}, User = {User}, Password = {(Password is null ? "" : "***")}, ")
+            .Append($"Bypass = {Bypass}");
+        return true;
+    }
+}
 
 /// <summary>Http and Https: an HTTP proxy reached over plain TCP or over TLS; Socks5: a SOCKS5 proxy.</summary>
 public enum ProxyScheme : byte { Http, Https, Socks5 }

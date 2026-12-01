@@ -37,6 +37,14 @@ public sealed record ProxyRoute(ProxyProtocol Scheme, string Host, int Port)
     public string? Password { get; init; }
 
     public IReadOnlyList<string> Bypass { get; init; } = [];
+
+    // ToString masks the password, so a logged request never shows it.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append($"Scheme = {Scheme}, Host = {Host}, Port = {Port}, User = {User}, Password = {(Password is null ? "" : "***")}, ")
+            .Append($"Bypass = [{string.Join(", ", Bypass)}]");
+        return true;
+    }
 }
 
 /// <summary>Http and Https: an HTTP proxy reached over plain TCP or over TLS; Socks5: a SOCKS5 proxy.</summary>

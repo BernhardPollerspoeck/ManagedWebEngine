@@ -56,6 +56,18 @@ public sealed class MessageSerializabilityTests
         Assert.Equal(original, copy);
     }
 
+    [Fact]
+    public void Proxy_password_does_not_show_in_the_text_of_a_message()
+    {
+        var proxy = new ProxySettings(ProxyScheme.Http, "proxy.test", 3128, "user", "top-secret", "intranet.test");
+
+        var text = new SetProxy(new PageId(1), proxy).ToString();
+
+        Assert.DoesNotContain("top-secret", text, StringComparison.Ordinal);
+        Assert.Contains("Password = ***", text, StringComparison.Ordinal);
+        Assert.Contains("Host = proxy.test, Port = 3128, User = user", text, StringComparison.Ordinal);
+    }
+
     private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
 
     // int, long, float, bool, string, enums of Host.Abstractions, byte[], and other plain records of Host.Abstractions,

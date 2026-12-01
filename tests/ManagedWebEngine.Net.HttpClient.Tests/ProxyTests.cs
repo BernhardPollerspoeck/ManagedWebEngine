@@ -86,12 +86,12 @@ public sealed class ProxyTests : IDisposable
         using var proxy = new HttpProxyServer(_target.EndPoint);
         await GetAsync("http://site.test/", Proxy(ProxyProtocol.Http, proxy));
 
-        var body = await GetAsync($"http://127.0.0.1:{_target.Port}/direct", proxy: null);
-        var unresolved = await Assert.ThrowsAsync<NetException>(() => GetAsync("http://site.test/again", proxy: null));
+        // A name the proxy would also serve: only the direct connection logs it at the target without a proxy line.
+        var body = await GetAsync($"http://direct.localhost:{_target.Port}/direct", proxy: null);
 
         Assert.Equal("target", body);
-        Assert.Single(proxy.Log);
-        Assert.NotEqual(NetErrorKind.Other, unresolved.Kind);
+        Assert.Equal(["GET http://site.test/ HTTP/1.1"], proxy.Log);
+        Assert.Contains($"GET /direct HTTP/1.1 host=direct.localhost:{_target.Port}", _target.Log);
     }
 
     [Fact]
@@ -127,14 +127,15 @@ public sealed class ProxyTests : IDisposable
     public async Task Hosts_of_the_bypass_list_connect_directly()
     {
         using var proxy = new HttpProxyServer(_target.EndPoint);
-        var settings = Proxy(ProxyProtocol.Http, proxy) with { Bypass = ["intranet.test", "*.corp.test"] };
+        var settings = Proxy(ProxyProtocol.Http, proxy) with { Bypass = ["intranet.localhost", "*.corp.localhost"] };
 
-        // Directly, a ".test" host does not resolve: the request fails instead of reaching the proxy.
-        await Assert.ThrowsAsync<NetException>(() => GetAsync("http://wiki.intranet.test/", settings));
-        await Assert.ThrowsAsync<NetException>(() => GetAsync("http://mail.corp.test/", settings));
-        Assert.Equal("target", await GetAsync("http://site.test/", settings));
+        // "*.localhost" names resolve to loopback without DNS but are no loopback host for the proxy decision: only the
+        // bypass list sends them directly, and the proxy (which would serve them too) never sees them.
+        Assert.Equal("target", await GetAsync($"http://wiki.intranet.localhost:{_target.Port}/", settings));
+        Assert.Equal("target", await GetAsync($"http://mail.corp.localhost:{_target.Port}/", settings));
+        Assert.Equal("target", await GetAsync($"http://other.localhost:{_target.Port}/", settings));
 
-        Assert.Equal(["GET http://site.test/ HTTP/1.1"], proxy.Log);
+        Assert.Equal([$"GET http://other.localhost:{_target.Port}/ HTTP/1.1"], proxy.Log);
     }
 
     [Theory]
@@ -184,6 +185,28 @@ public sealed class ProxyTests : IDisposable
 
         Assert.Equal("https://proxy.test:8443/", route.GetProxy(new Uri("http://site.test/")).AbsoluteUri);
         Assert.Equal("secret", route.Credentials!.GetCredential(new Uri("https://proxy.test:8443/"), "Basic")!.Password);
+    }
+
+    [Fact]
+    public void Proxy_route_text_masks_the_password()
+    {
+        var text = new ProxyRoute(ProxyProtocol.Socks5, "proxy.test", 1080) { User = "user", Password = "top-secret", Bypass = ["a.test"] }
+            .ToString();
+
+        Assert.DoesNotContain("top-secret", text, StringComparison.Ordinal);
+        Assert.Contains("Password = ***, Bypass = [a.test]", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_disposed_transport_creates_no_proxy_client()
+    {
+        using var proxy = new HttpProxyServer(_target.EndPoint);
+        var transport = new HttpClientTransport();
+        transport.Dispose();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            transport.SendAsync(Request("http://site.test/", Proxy(ProxyProtocol.Http, proxy)), Token));
+        Assert.Empty(proxy.Log);
     }
 
     private static ProxyRoute Proxy(ProxyProtocol scheme, LoopbackServer server) => new(scheme, "127.0.0.1", server.Port);
