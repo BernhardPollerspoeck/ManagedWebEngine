@@ -15,8 +15,9 @@ namespace ManagedWebEngine.Layout.Paint;
 /// below 1, in tree order, each painted atomically (opacity as a group).</item>
 /// </list>
 /// Overflow clipping wraps a box's descendants in a clip of its padding box, also for descendants painted later in step 4;
-/// an absolutely positioned box is clipped only by its containing block, a fixed box by none (CSS 2.2 §11.1.1). Fixed boxes
-/// are laid out against the viewport at scroll position 0 and painted moved by the scroll position, so they stay put.
+/// an absolutely positioned box is clipped only by its containing block, a fixed box by none (CSS 2.2 §11.1.1; inside an
+/// opacity group it is painted in that group). Fixed boxes are laid out against the viewport at scroll position 0 and painted
+/// at that layout position in viewport space, so they stay put while the page scrolls.
 /// z-index ordering and floats are not part of M1.
 /// </summary>
 public sealed class PaintPhase : IPaintPhase
@@ -24,8 +25,10 @@ public sealed class PaintPhase : IPaintPhase
     public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx)
     {
         ArgumentNullException.ThrowIfNull(fragments);
-        var builder = new Builder(new Point(viewportCssPx.X, viewportCssPx.Y));
         var root = fragments.Root;
+        var fixedPositions = new Dictionary<BoxFragment, Point>(ReferenceEqualityComparer.Instance);
+        CollectFixed(root, default, fixedPositions);
+        var builder = new Builder(fixedPositions);
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, []);
         return new DisplayList(builder.Items, new Size(viewportCssPx.Width, viewportCssPx.Height));
@@ -37,15 +40,37 @@ public sealed class PaintPhase : IPaintPhase
     /// <summary>A box painted in step 4, with the clips and decorations in effect where it sits in the tree.</summary>
     private sealed record Deferred(BoxFragment Box, Point Position, PushClip[] Clips, Decoration[] Decorations);
 
-    private sealed class Builder(Point scroll)
+    // The layout position of every fixed box (document coordinates at scroll position 0). Fixed boxes are laid out against
+    // the viewport, so this is also where they are painted in viewport space, whatever the scroll position.
+    private static void CollectFixed(Fragment fragment, Point parentPosition, Dictionary<BoxFragment, Point> output)
+    {
+        var position = Add(parentPosition, fragment.Offset);
+        if (fragment is BoxFragment { Style.Position: Position.Fixed } fixedBox)
+        {
+            output[fixedBox] = position;
+        }
+
+        var children = fragment switch
+        {
+            BoxFragment box => box.Children,
+            LineFragment line => line.Children,
+            _ => [],
+        };
+        foreach (var child in children)
+        {
+            CollectFixed(child, position, output);
+        }
+    }
+
+    private sealed class Builder(Dictionary<BoxFragment, Point> fixedPositions)
     {
         private List<PushClip> _clips = [];
 
         /// <summary>The overflow clip of the box painted by the current PaintStackingContext call, if it is positioned.</summary>
         private PushClip? _positionedRootClip;
 
-        /// <summary>Inside a fixed box: its descendants already move with the scroll position.</summary>
-        private bool _insideFixed;
+        /// <summary>The step-4 list of the root or of the nearest box with an opacity below 1: fixed boxes are painted there, outside every clip.</summary>
+        private List<Deferred>? _layerDeferred;
 
         public List<DisplayItem> Items { get; } = [];
 
@@ -60,11 +85,15 @@ public sealed class PaintPhase : IPaintPhase
 
             var savedClips = _clips;
             var savedRootClip = _positionedRootClip;
-            var savedInsideFixed = _insideFixed;
+            var savedLayer = _layerDeferred;
             _clips = [];
             _positionedRootClip = null;
-            _insideFixed |= box.Style.Position == Position.Fixed;
             var deferred = new List<Deferred>();
+            if (_layerDeferred is null || opacity < 1)
+            {
+                _layerDeferred = deferred;
+            }
+
             var inner = WithOwnDecoration(decorations, box.Style);
 
             PaintBoxDecorations(box, position);
@@ -79,8 +108,10 @@ public sealed class PaintPhase : IPaintPhase
             PaintForeground(box, position, deferred, inner);
             PopOverflowClip(box);
 
-            foreach (var entry in deferred)
+            // An index loop: fixed boxes found while painting an entry are added to this list (see Defer).
+            for (var index = 0; index < deferred.Count; index++)
             {
+                var entry = deferred[index];
                 Items.AddRange(entry.Clips);
                 PaintStackingContext(entry.Box, entry.Position, entry.Decorations);
                 for (var i = 0; i < entry.Clips.Length; i++)
@@ -91,7 +122,7 @@ public sealed class PaintPhase : IPaintPhase
 
             _clips = savedClips;
             _positionedRootClip = savedRootClip;
-            _insideFixed = savedInsideFixed;
+            _layerDeferred = savedLayer;
             if (opacity < 1)
             {
                 Items.Add(new PopOpacity());
@@ -111,7 +142,7 @@ public sealed class PaintPhase : IPaintPhase
                 var position = PositionOf(box, parent, parentPosition);
                 if (IsPaintedAtomically(box))
                 {
-                    deferred.Add(Defer(box, position, decorations));
+                    Defer(box, position, deferred, decorations);
                     continue;
                 }
 
@@ -176,7 +207,7 @@ public sealed class PaintPhase : IPaintPhase
                     var position = Add(Add(parentPosition, box.Offset), RelativeOffset(box.Style, parentSize));
                     if (IsPaintedAtomically(box))
                     {
-                        deferred.Add(Defer(box, position, decorations));
+                        Defer(box, position, deferred, decorations);
                     }
                     else if (box.Box is InlineBox)
                     {
@@ -202,19 +233,23 @@ public sealed class PaintPhase : IPaintPhase
         }
 
         // A box for step 4 with the clips and decorations that apply to it: an absolutely positioned box only gets the clip of
-        // its containing block (the positioned box being painted, the nearest positioned ancestor) and no decorations, a fixed
-        // box neither and moves with the scroll position.
-        private Deferred Defer(BoxFragment box, Point position, Decoration[] decorations)
+        // its containing block (the positioned box being painted, the nearest positioned ancestor) and no decorations. A fixed
+        // box gets no clip: it goes to the root's (or the nearest opacity group's) list, outside the clips of the boxes being
+        // painted, at its layout position, which is its place in the viewport at every scroll position.
+        private void Defer(BoxFragment box, Point position, List<Deferred> deferred, Decoration[] decorations)
         {
             switch (box.Style.Position)
             {
                 case Position.Absolute:
-                    return new Deferred(box, position, _positionedRootClip is { } clip ? [clip] : [], []);
+                    deferred.Add(new Deferred(box, position, _positionedRootClip is { } clip ? [clip] : [], []));
+                    break;
                 case Position.Fixed:
-                    var moved = _insideFixed ? position : Add(position, scroll);
-                    return new Deferred(box, moved, [], []);
+                    var at = fixedPositions.TryGetValue(box, out var fixedPosition) ? fixedPosition : position;
+                    (_layerDeferred ?? deferred).Add(new Deferred(box, at, [], []));
+                    break;
                 default:
-                    return new Deferred(box, position, [.. _clips], decorations);
+                    deferred.Add(new Deferred(box, position, [.. _clips], decorations));
+                    break;
             }
         }
 

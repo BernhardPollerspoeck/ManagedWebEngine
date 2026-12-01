@@ -358,4 +358,62 @@ public sealed class PositionedLayoutTests
         Assert.Same(header, engine.HitTest(tree, new Point(100, 1010), new Point(0, 1000)));
         Assert.Same(content, engine.HitTest(tree, new Point(100, 10), new Point(0, 1000)));
     }
+
+    [Fact]
+    public void Absolute_boxes_escape_the_clip_of_a_non_positioned_ancestor_for_hit_testing_and_the_scrollable_size()
+    {
+        var page = Page();
+        var relative = page.Add(page.Body, "div", Block(height: 50) with { Position = Position.Relative });
+        var clipper = page.Add(relative, "div", Block(100, 20) with { OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden });
+        var escaping = page.Add(clipper, "div", Absolute(100, 100) with { Top = Px(1000), Left = Px(0) });
+        var clippedRelative = page.Add(clipper, "div", Block(100, 20) with { Position = Position.Relative, Top = Px(40) });
+
+        var tree = page.Layout(800, 600);
+        var engine = new LayoutEngine(page.Services());
+
+        // The containing block (the relative div) does not clip, the overflow box between them does not apply.
+        Assert.Same(escaping, engine.HitTest(tree, new Point(20, 1050)));
+        Assert.Equal(8 + 1000 + 100, tree.DocumentSize.Height);
+        // A relative box is in flow: the overflow box clips it away.
+        Assert.NotSame(clippedRelative, engine.HitTest(tree, new Point(20, 8 + 40 + 30)));
+    }
+
+    [Fact]
+    public void Absolute_boxes_are_clipped_by_their_containing_block()
+    {
+        var page = Page();
+        var relative = page.Add(page.Body, "div", Block(100, 20) with
+        {
+            Position = Position.Relative, OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden,
+        });
+        var inside = page.Add(relative, "div", Absolute(100, 100) with { Top = Px(1000), Left = Px(0) });
+
+        var tree = page.Layout(800, 600);
+        var engine = new LayoutEngine(page.Services());
+
+        Assert.NotSame(inside, engine.HitTest(tree, new Point(20, 1050)));
+        Assert.Equal(600f, tree.DocumentSize.Height);
+    }
+
+    [Fact]
+    public void Fixed_boxes_are_painted_outside_every_clip_at_their_viewport_position()
+    {
+        var page = Page();
+        var headerColor = new Color(10, 20, 30, 255);
+        var clipper = page.Add(page.Body, "div", Block(100, 20) with { OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden });
+        var relative = page.Add(clipper, "div", Block(100, 20) with { Position = Position.Relative, Top = Px(30) });
+        page.Add(relative, "div", Block(height: 40) with
+        {
+            Position = Position.Fixed, Top = Px(0), Left = Px(0), Right = Px(0), BackgroundColor = headerColor,
+        });
+        page.Add(page.Body, "div", Block(height: 3000));
+
+        var tree = page.Layout(800, 600);
+        var items = new Paint.PaintPhase().BuildDisplayList(tree, new Rect(0, 700, 800, 600)).Items.ToList();
+
+        var index = items.FindIndex(i => i is ManagedWebEngine.Paint.FillRect f && f.Color == headerColor);
+        Assert.Equal(new Rect(0, 0, 800, 40), ((ManagedWebEngine.Paint.FillRect)items[index]).Rect);
+        var openClips = items.Take(index).Count(i => i is ManagedWebEngine.Paint.PushClip) - items.Take(index).Count(i => i is ManagedWebEngine.Paint.PopClip);
+        Assert.Equal(0, openClips);
+    }
 }

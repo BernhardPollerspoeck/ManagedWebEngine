@@ -54,7 +54,10 @@ public sealed class LayoutEngine : ILayoutEngine
     private static Node? Hit(Fragment fragment, float x, float y, float originX, float originY, Point scroll, bool insideFixed)
     {
         var positioned = new List<(BoxFragment Box, float X, float Y, bool InsideFixed)>();
-        CollectPositioned(fragment, x, y, originX + fragment.Offset.X, originY + fragment.Offset.Y, scroll, insideFixed, positioned);
+        var left = originX + fragment.Offset.X;
+        var top = originY + fragment.Offset.Y;
+        var clippedOut = fragment is BoxFragment { ClipsOverflow: true } && !Contains(fragment, x, y, left, top);
+        CollectPositioned(fragment, x, y, left, top, scroll, insideFixed, clippedOut, false, positioned);
         for (var i = positioned.Count - 1; i >= 0; i--)
         {
             var (box, boxX, boxY, boxInsideFixed) = positioned[i];
@@ -67,21 +70,42 @@ public sealed class LayoutEngine : ILayoutEngine
         return HitInFlow(fragment, x, y, originX, originY);
     }
 
-    // The positioned descendants of a fragment in tree order, not those inside another positioned descendant.
+    // The positioned descendants of a layer's fragment in tree order, not those inside another positioned descendant, that
+    // can be hit at the point (CSS 2.2 §11.1.1): an overflow clip that the point is outside of hides relative boxes inside it;
+    // absolute boxes only when it is the layer's own clip (the layer is their containing block); fixed boxes never.
     private static void CollectPositioned(Fragment fragment, float x, float y, float left, float top, Point scroll, bool insideFixed,
-        List<(BoxFragment, float, float, bool)> output)
+        bool layerClippedOut, bool clippedOut, List<(BoxFragment, float, float, bool)> output)
     {
-        foreach (var child in ChildrenToSearch(fragment, x, y, left, top))
+        var children = fragment switch
+        {
+            BoxFragment box => box.Children,
+            LineFragment line => line.Children,
+            _ => [],
+        };
+        foreach (var child in children)
         {
             if (child is BoxFragment box && box.Style.Position != Position.Static)
             {
-                var moves = box.Style.Position == Position.Fixed && !insideFixed;
-                output.Add((box, left + (moves ? scroll.X : 0), top + (moves ? scroll.Y : 0),
-                    insideFixed || box.Style.Position == Position.Fixed));
+                var hittable = box.Style.Position switch
+                {
+                    Position.Fixed => true,
+                    Position.Absolute => !layerClippedOut,
+                    _ => !layerClippedOut && !clippedOut,
+                };
+                if (hittable)
+                {
+                    var moves = box.Style.Position == Position.Fixed && !insideFixed;
+                    output.Add((box, left + (moves ? scroll.X : 0), top + (moves ? scroll.Y : 0),
+                        insideFixed || box.Style.Position == Position.Fixed));
+                }
+
                 continue;
             }
 
-            CollectPositioned(child, x, y, left + child.Offset.X, top + child.Offset.Y, scroll, insideFixed, output);
+            var childLeft = left + child.Offset.X;
+            var childTop = top + child.Offset.Y;
+            var childClippedOut = clippedOut || (child is BoxFragment { ClipsOverflow: true } && !Contains(child, x, y, childLeft, childTop));
+            CollectPositioned(child, x, y, childLeft, childTop, scroll, insideFixed, layerClippedOut, childClippedOut, output);
         }
     }
 
@@ -119,26 +143,41 @@ public sealed class LayoutEngine : ILayoutEngine
         x >= left && y >= top && x < left + fragment.Size.Width && y < top + fragment.Size.Height;
 
     // The scrollable size: the viewport grown to the right and bottom edges of every fragment, not into clipped content
-    // and not by fixed boxes, which stay in the viewport.
-    private static Size Extend(Size extent, Fragment fragment, float originX, float originY)
+    // and not by fixed boxes, which stay in the viewport. An absolute box escapes the clips between it and its containing
+    // block (CSS 2.2 §11.1.1): clipped is whether the current content is clipped away, containingBlockClipped whether the
+    // content of the nearest positioned ancestor is.
+    private static Size Extend(Size extent, Fragment fragment, float originX, float originY, bool clipped = false,
+        bool containingBlockClipped = false)
     {
-        if (fragment is BoxFragment { Style.Position: Position.Fixed })
+        var position = fragment is BoxFragment box ? box.Style.Position : Position.Static;
+        if (position == Position.Fixed)
         {
             return extent;
         }
 
+        if (position == Position.Absolute)
+        {
+            clipped = containingBlockClipped;
+        }
+
         var x = originX + fragment.Offset.X;
         var y = originY + fragment.Offset.Y;
-        extent = new Size(Math.Max(extent.Width, x + fragment.Size.Width), Math.Max(extent.Height, y + fragment.Size.Height));
+        if (!clipped)
+        {
+            extent = new Size(Math.Max(extent.Width, x + fragment.Size.Width), Math.Max(extent.Height, y + fragment.Size.Height));
+        }
+
+        var childClipped = clipped || fragment is BoxFragment { ClipsOverflow: true };
+        var childContainingBlockClipped = position == Position.Static ? containingBlockClipped : childClipped;
         var children = fragment switch
         {
-            BoxFragment { ClipsOverflow: false } box => box.Children,
+            BoxFragment parent => parent.Children,
             LineFragment line => line.Children,
             _ => [],
         };
         foreach (var child in children)
         {
-            extent = Extend(extent, child, x, y);
+            extent = Extend(extent, child, x, y, childClipped, childContainingBlockClipped);
         }
 
         return extent;
