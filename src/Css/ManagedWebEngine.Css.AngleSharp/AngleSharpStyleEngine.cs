@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
 /// <see cref="IStyleEngine"/>: the own user-agent style sheet (embedded, after the Rendering section of the HTML standard),
-/// the given sheets and the style attributes, cascaded by origin, importance, specificity and order, inherited and computed
+/// the given sheets, the presentational hints of HTML attributes and the style attributes, cascaded by origin, importance, specificity and order, inherited and computed
 /// into <see cref="ComputedStyle"/> on <see cref="Element.StyleData"/>. The user-agent sheet always comes first; callers pass
 /// the page's sheets (and the targets of @import, fetched by the caller, before the sheet that imports them).
 /// </summary>
@@ -101,7 +101,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var styleAttribute = element.GetAttribute("style") is { } text && element.IsHtml
             ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
             : null;
-        var style = StyleComputer.Compute(element, parent, Cascade(matched, PseudoElement.None, styleAttribute), context, isPseudo: false);
+        var hints = PresentationalHints.Of(element, _parser, context.Environment);
+        var style = StyleComputer.Compute(element, parent, Cascade(matched, PseudoElement.None, hints, styleAttribute), context, isPseudo: false);
         return new ElementStyle(
             style,
             ComputePseudo(element, style, matched, PseudoElement.Before, context),
@@ -115,13 +116,14 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             return null;
         }
 
-        var computed = StyleComputer.Compute(element, style, Cascade(matched, pseudo, null), context, isPseudo: true);
+        var computed = StyleComputer.Compute(element, style, Cascade(matched, pseudo, null, null), context, isPseudo: true);
         return computed.Content is null || computed.Display == Display.None ? null : computed;
     }
 
     // CSS Cascade 4, 6.1: origin and importance, then the style attribute, specificity and order.
-    // The winning declaration per property is the last one in this order.
-    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? styleAttribute)
+    // The winning declaration per property is the last one in this order. Presentational hints are author declarations
+    // with specificity 0 before every author sheet (HTML standard, 15.1), so any author rule overrides them.
+    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute)
     {
         var entries = new List<(int Rank, bool StyleAttribute, Specificity Specificity, int Order, int Index, Declaration Declaration)>();
         foreach (var rule in matched)
@@ -135,6 +137,15 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             for (var i = 0; i < declarations.Count; i++)
             {
                 entries.Add((Rank(rule.Origin, declarations[i].Important), false, rule.Selector.Specificity, rule.Order, i, declarations[i]));
+            }
+        }
+
+        if (hints is not null)
+        {
+            var declarations = hints.Declarations;
+            for (var i = 0; i < declarations.Count; i++)
+            {
+                entries.Add((Rank(CssOrigin.Author, important: false), false, default, -1, i, declarations[i]));
             }
         }
 
