@@ -133,10 +133,16 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
             case DrawImageTiled tiled:
                 DrawTiled(canvas, tiled, resources);
                 break;
+            case DrawBoxShadow shadow:
+                ShadowPainter.Draw(canvas, shadow);
+                break;
+            case DrawTextShadow shadow:
+                DrawTextShadow(canvas, shadow, resources);
+                break;
         }
     }
 
-    private void DrawText(SKCanvas canvas, DrawGlyphs glyphs, IPaintResources resources)
+    private void DrawText(SKCanvas canvas, DrawGlyphs glyphs, IPaintResources resources, SKMaskFilter? maskFilter = null)
     {
         var count = Math.Min(glyphs.GlyphIds.Length, glyphs.Positions.Length);
         if (count == 0 || GetTypeface(glyphs.Font, resources) is not { } typeface)
@@ -162,7 +168,14 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
         }
 
         using var paint = Fill(glyphs.Color);
+        paint.MaskFilter = maskFilter;
         canvas.DrawText(blob, glyphs.Origin.X, glyphs.Origin.Y, paint);
+    }
+
+    private void DrawTextShadow(SKCanvas canvas, DrawTextShadow shadow, IPaintResources resources)
+    {
+        using var blur = ShadowPainter.Blur(shadow.Blur);
+        DrawText(canvas, new DrawGlyphs(shadow.Font, shadow.SizePx, shadow.Origin, shadow.GlyphIds, shadow.Positions, shadow.Color), resources, blur);
     }
 
     private void DrawTiled(SKCanvas canvas, DrawImageTiled tiled, IPaintResources resources)

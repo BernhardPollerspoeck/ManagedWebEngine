@@ -192,8 +192,32 @@ public sealed class PaintPhase : IPaintPhase
 
             var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
             var radii = Radii(box.Style, box.Size);
+            PaintShadows(box.Style, borderBox, box.Border, radii, inset: false);
             PaintBackground(box.Style, box.Background, borderBox, box.Border, radii);
+            PaintShadows(box.Style, borderBox, box.Border, radii, inset: true);
             PaintBorder(box.Style, borderBox, box.Border, radii);
+        }
+
+        /// <summary>
+        /// box-shadow (CSS Backgrounds 3, §7.1): outer shadows below the background, inset shadows above it and below the
+        /// border; the first shadow is on top, so the list is painted from the last one.
+        /// </summary>
+        private void PaintShadows(ComputedStyle style, Rect borderBox, Edges border, CornerRadii radii, bool inset)
+        {
+            var shadows = style.BoxShadow;
+            for (var i = shadows.Count - 1; i >= 0; i--)
+            {
+                var shadow = shadows[i];
+                if (shadow.Inset != inset || shadow.Color.A == 0)
+                {
+                    continue;
+                }
+
+                var offset = new Point(shadow.OffsetX, shadow.OffsetY);
+                Items.Add(inset
+                    ? new DrawBoxShadow(Deflate(borderBox, border), InnerRadii(radii, border), offset, shadow.Blur, shadow.Spread, shadow.Color, true)
+                    : new DrawBoxShadow(borderBox, radii, offset, shadow.Blur, shadow.Spread, shadow.Color, false));
+            }
         }
 
         private void PaintBackground(ComputedStyle style, BackgroundImage? image, Rect borderBox, Edges border, CornerRadii radii)
@@ -274,6 +298,28 @@ public sealed class PaintPhase : IPaintPhase
             var all = WithOwnDecoration(decorations, style);
             var thickness = Math.Max(1, run.SizePx / 16);
 
+            var count = run.GlyphIds.Length;
+            var positions = new Point[count];
+            var pen = 0f;
+            for (var i = 0; i < count; i++)
+            {
+                var offset = i < run.Offsets.Length ? run.Offsets[i] : default;
+                positions[i] = new Point(pen + offset.X, offset.Y);
+                pen += i < run.Advances.Length ? run.Advances[i] : 0;
+            }
+
+            // Text shadows below the text and its decorations, the first shadow on top (CSS Text Decoration 3, §4).
+            var shadows = style.TextShadow;
+            for (var i = shadows.Count - 1; i >= 0 && count > 0; i--)
+            {
+                var shadow = shadows[i];
+                if (shadow.Color.A > 0)
+                {
+                    Items.Add(new DrawTextShadow(run.Font, run.SizePx, new Point(baseline.X + shadow.OffsetX, baseline.Y + shadow.OffsetY),
+                        run.GlyphIds, positions, shadow.Color, shadow.Blur));
+                }
+            }
+
             // Underline and overline are painted below the text, line-through above it (CSS Text Decoration 3, §2.4).
             foreach (var decoration in all)
             {
@@ -288,18 +334,8 @@ public sealed class PaintPhase : IPaintPhase
                 }
             }
 
-            var count = run.GlyphIds.Length;
             if (count > 0)
             {
-                var positions = new Point[count];
-                var pen = 0f;
-                for (var i = 0; i < count; i++)
-                {
-                    var offset = i < run.Offsets.Length ? run.Offsets[i] : default;
-                    positions[i] = new Point(pen + offset.X, offset.Y);
-                    pen += i < run.Advances.Length ? run.Advances[i] : 0;
-                }
-
                 Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color));
             }
 
@@ -335,7 +371,9 @@ public sealed class PaintPhase : IPaintPhase
                 HasLine(style.BorderBottomStyle) ? style.BorderBottomWidth : 0,
                 HasLine(style.BorderLeftStyle) ? style.BorderLeftWidth : 0);
             var radii = Radii(style, image.Size);
+            PaintShadows(style, borderBox, border, radii, inset: false);
             PaintBackground(style, null, borderBox, border, radii);
+            PaintShadows(style, borderBox, border, radii, inset: true);
             PaintBorder(style, borderBox, border, radii);
 
             var content = image.ContentRect;
@@ -439,6 +477,13 @@ public sealed class PaintPhase : IPaintPhase
         var shrunk = new Size(Math.Max(0, radius.Width - horizontal), Math.Max(0, radius.Height - vertical));
         return shrunk.Width > 0 && shrunk.Height > 0 ? shrunk : default;
     }
+
+    /// <summary>The radii of the padding box edge: the border box radii shrunk by the border widths.</summary>
+    private static CornerRadii InnerRadii(CornerRadii outer, Edges b) => new(
+        Shrink(outer.TopLeft, b.Left, b.Top),
+        Shrink(outer.TopRight, b.Right, b.Top),
+        Shrink(outer.BottomRight, b.Right, b.Bottom),
+        Shrink(outer.BottomLeft, b.Left, b.Bottom));
 
     private static bool IsZero(CornerRadii radii) => radii == default;
 
