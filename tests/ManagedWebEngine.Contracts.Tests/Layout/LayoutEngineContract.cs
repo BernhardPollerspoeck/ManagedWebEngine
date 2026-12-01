@@ -87,11 +87,24 @@ public abstract class LayoutEngineContract
     public void Unknown_display_lays_out_as_block_without_throwing()
     {
         var (document, body) = CreateDocument();
-        var cell = Append(body, "div", BlockStyle with { Display = new Display(DisplayOutside.TableCell, DisplayInside.Flow, false) });
+        var unknown = Append(body, "div", BlockStyle with { Display = new Display((DisplayOutside)200, DisplayInside.Flow, false) });
 
-        var fragment = Walk(Layout(document, new Size(640, 480)).Root).Single(f => f.Node == cell);
+        var fragment = Walk(Layout(document, new Size(640, 480)).Root).Single(f => f.Node == unknown);
 
         Assert.Equal(640, fragment.Size.Width);
+    }
+
+    [Fact]
+    public void Tables_are_laid_out_by_the_table_context_of_the_set()
+    {
+        var (document, body) = CreateDocument();
+        var table = Append(body, "table", BlockStyle with { Display = new Display(DisplayOutside.Block, DisplayInside.Table, false) });
+        Append(table, "td", BlockStyle with { Display = new Display(DisplayOutside.TableCell, DisplayInside.Flow, false) });
+
+        var fragment = (BoxFragment)Walk(Layout(document, new Size(640, 480)).Root).Single(f => f.Node == table);
+
+        Assert.IsType<TableWrapperBox>(fragment.Box);
+        Assert.Equal(new Size(10, 10), fragment.Size);
     }
 
     private FragmentTree Layout(Document document, Size viewport, TestImages? images = null)

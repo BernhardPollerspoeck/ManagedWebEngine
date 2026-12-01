@@ -320,4 +320,19 @@ public sealed class BlockLayoutTests
 
         Assert.Equal(30, page.Layout().BoxOf(last).Y);
     }
+
+    [Fact]
+    public void Mixed_sign_margins_collapse_exactly_through_two_nested_boxes()
+    {
+        var page = new LayoutHarness();
+        page.Add(page.Body, "div", Height(10));
+        var outer = page.Add(page.Body, "div", BlockStyle with { MarginTop = Px(30) });
+        var middle = page.Add(outer, "div", BlockStyle with { MarginTop = Px(-5) });
+        var inner = page.Add(middle, "div", Height(10) with { MarginTop = Px(20) });
+
+        var tree = page.Layout();
+
+        Assert.Equal(35, tree.BoxOf(outer).Y);
+        Assert.Equal(35, tree.BoxOf(inner).Y);
+    }
 }

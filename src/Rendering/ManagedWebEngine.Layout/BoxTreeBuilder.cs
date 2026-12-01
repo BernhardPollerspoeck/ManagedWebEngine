@@ -95,13 +95,25 @@ public sealed class BoxTreeBuilder
             return;
         }
 
+        if (display.Inside == DisplayInside.Table)
+        {
+            output.Add(CreateTable(element, style, BuildContentList(element, style), background));
+            return;
+        }
+
+        if (BuildTablePart(element, style, background) is { } part)
+        {
+            output.Add(part);
+            return;
+        }
+
         if (inlineLevel && display.Inside == DisplayInside.Flow && !display.ListItem)
         {
             BuildInline(element, style, background, output);
             return;
         }
 
-        // Block containers: block, list-item, flow-root, inline-block; tables and table parts until their ticket.
+        // Block containers: block, list-item, flow-root, inline-block.
         var children = new List<Box>();
         if (display.ListItem)
         {
@@ -121,6 +133,13 @@ public sealed class BoxTreeBuilder
         AddGenerated(pseudo?.Before, output);
         BuildChildren(element, style, output);
         AddGenerated(pseudo?.After, output);
+    }
+
+    private List<Box> BuildContentList(Element element, ComputedStyle style)
+    {
+        var children = new List<Box>();
+        BuildContent(element, style, children);
+        return children;
     }
 
     // A ::before/::after box (string content only, design Q7): anonymous, by its display, holding the content as text.
@@ -156,8 +175,7 @@ public sealed class BoxTreeBuilder
     // inline boxes of the same element, the block-level boxes go to the parent's level.
     private void BuildInline(Element element, ComputedStyle style, BackgroundImage? background, List<Box> output)
     {
-        var children = new List<Box>();
-        BuildContent(element, style, children);
+        var children = WrapTableParts(style, BuildContentList(element, style), inlineParent: true);
         var current = new InlineBox(element, style, background);
         foreach (var child in children)
         {
@@ -178,8 +196,7 @@ public sealed class BoxTreeBuilder
 
     private List<Box> BuildFlexItems(Element element, ComputedStyle style)
     {
-        var children = new List<Box>();
-        BuildContent(element, style, children);
+        var children = WrapTableParts(style, BuildContentList(element, style), inlineParent: false);
         var items = new List<Box>();
         var run = new List<Box>();
         foreach (var child in children)
@@ -203,24 +220,28 @@ public sealed class BoxTreeBuilder
     {
         var marker = children.Count > 0 && children[0] is ListMarkerBox ? children[0] : null;
         var content = marker is null ? children : children.GetRange(1, children.Count - 1);
-        var anyBlock = content.Any(IsBlockLevel);
-        var box = new BlockContainerBox(node, style, childrenAreInline: !anyBlock, establishesBfc, background);
+        var flow = NormalizeFlow(style, content, out var childrenAreInline);
+        var box = new BlockContainerBox(node, style, childrenAreInline, establishesBfc, background);
         if (marker is not null)
         {
             box.AppendChild(marker);
         }
 
-        if (!anyBlock)
-        {
-            foreach (var child in content)
-            {
-                box.AppendChild(child);
-            }
+        AppendAll(box, flow);
+        return box;
+    }
 
-            return box;
+    // The children of a block container (or table cell or caption): table parts without a table get one; if any child
+    // is block-level, runs of inline-level boxes go into anonymous block boxes (CSS 2.2 §9.2.1.1).
+    private static List<Box> NormalizeFlow(ComputedStyle style, List<Box> children, out bool childrenAreInline)
+    {
+        var content = WrapTableParts(style, children, inlineParent: false);
+        childrenAreInline = !content.Any(IsBlockLevel);
+        if (childrenAreInline)
+        {
+            return content;
         }
 
-        // Mixed content: runs of inline-level boxes go into anonymous block boxes (CSS 2.2 §9.2.1.1).
         var wrapped = new List<Box>();
         var run = new List<Box>();
         foreach (var child in content)
@@ -237,13 +258,172 @@ public sealed class BoxTreeBuilder
         }
 
         FlushAnonymous(style, run, wrapped, inline: false);
-        foreach (var child in wrapped)
+        return wrapped;
+    }
+
+    private static void AppendAll(Box parent, IEnumerable<Box> children)
+    {
+        foreach (var child in children)
         {
-            box.AppendChild(child);
+            parent.AppendChild(child);
+        }
+    }
+
+    // Table fix-up, CSS Tables 3 §3.9 / CSS 2.2 §17.2.1.
+
+    // The box of a table-internal element, its children fixed up; null for any other display.
+    private Box? BuildTablePart(Element element, ComputedStyle style, BackgroundImage? background)
+    {
+        switch (style.Display.Outside)
+        {
+            case DisplayOutside.TableRowGroup or DisplayOutside.TableHeaderGroup or DisplayOutside.TableFooterGroup:
+                var group = new TableRowGroupBox(element, style, background);
+                AppendAll(group, WrapRuns(BuildContentList(element, style), b => b is TableRowBox, run => CreateAnonymousRow(style, run)));
+                return group;
+            case DisplayOutside.TableRow:
+                return CreateRow(element, style, BuildContentList(element, style), background);
+            case DisplayOutside.TableCell:
+                var cellFlow = NormalizeFlow(style, BuildContentList(element, style), out var cellInline);
+                var cell = new TableCellBox(element, style, cellInline, background);
+                AppendAll(cell, cellFlow);
+                return cell;
+            case DisplayOutside.TableCaption:
+                var captionFlow = NormalizeFlow(style, BuildContentList(element, style), out var captionInline);
+                var caption = new TableCaptionBox(element, style, captionInline, background);
+                AppendAll(caption, captionFlow);
+                return caption;
+            case DisplayOutside.TableColumnGroup:
+                // A column group keeps only its columns.
+                var columnGroup = new TableColumnGroupBox(element, style, background);
+                AppendAll(columnGroup, BuildContentList(element, style).OfType<TableColumnBox>());
+                return columnGroup;
+            case DisplayOutside.TableColumn:
+                // Columns have no content.
+                return new TableColumnBox(element, style, background);
+            default:
+                return null;
+        }
+    }
+
+    // The table wrapper box (captions, then the table box) around the fixed-up children of a table. Both carry the
+    // table's style; the table context takes the outer properties from the wrapper and the grid's from the table box.
+    private static TableWrapperBox CreateTable(Node? node, ComputedStyle style, List<Box> children, BackgroundImage? background)
+    {
+        var wrapper = new TableWrapperBox(node, style);
+        var table = new TableBox(node, style, background);
+        var parts = WrapRuns(children, IsProperTableChild, run => CreateAnonymousRow(style, run));
+        AppendAll(wrapper, parts.OfType<TableCaptionBox>());
+        AppendAll(table, parts.Where(part => part is not TableCaptionBox));
+        wrapper.AppendChild(table);
+        return wrapper;
+    }
+
+    private static TableRowBox CreateRow(Node? node, ComputedStyle style, List<Box> children, BackgroundImage? background)
+    {
+        var row = new TableRowBox(node, style, background);
+        AppendAll(row, WrapRuns(children, b => b is TableCellBox, run => CreateAnonymousCell(style, run)));
+        return row;
+    }
+
+    private static TableRowBox CreateAnonymousRow(ComputedStyle parentStyle, List<Box> run) =>
+        CreateRow(null, ComputedStyle.CreateAnonymous(parentStyle, new Display(DisplayOutside.TableRow, DisplayInside.Flow, false)),
+            run, null);
+
+    private static TableCellBox CreateAnonymousCell(ComputedStyle parentStyle, List<Box> run)
+    {
+        var style = ComputedStyle.CreateAnonymous(parentStyle, new Display(DisplayOutside.TableCell, DisplayInside.Flow, false));
+        var flow = NormalizeFlow(style, run, out var childrenAreInline);
+        var cell = new TableCellBox(null, style, childrenAreInline);
+        AppendAll(cell, flow);
+        return cell;
+    }
+
+    // Keeps the boxes that fit the parent and wraps each run of others with the given factory; a run of collapsible
+    // white space only is dropped.
+    private static List<Box> WrapRuns(List<Box> children, Func<Box, bool> fits, Func<List<Box>, Box> wrap)
+    {
+        var result = new List<Box>();
+        var run = new List<Box>();
+        void Flush()
+        {
+            if (run.Count > 0 && !run.All(IsCollapsibleWhiteSpace))
+            {
+                result.Add(wrap([.. run]));
+            }
+
+            run.Clear();
         }
 
-        return box;
+        foreach (var child in children)
+        {
+            if (fits(child))
+            {
+                Flush();
+                result.Add(child);
+            }
+            else
+            {
+                run.Add(child);
+            }
+        }
+
+        Flush();
+        return result;
     }
+
+    // Table parts outside a table: each run of them (with the white space between them) gets an anonymous table,
+    // inline-level inside an inline box, block-level elsewhere.
+    private static List<Box> WrapTableParts(ComputedStyle parentStyle, List<Box> children, bool inlineParent)
+    {
+        if (!children.Any(IsTablePart))
+        {
+            return children;
+        }
+
+        var result = new List<Box>();
+        var run = new List<Box>();
+        var pendingSpace = new List<Box>();
+        void Flush()
+        {
+            if (run.Count > 0)
+            {
+                var display = new Display(inlineParent ? DisplayOutside.Inline : DisplayOutside.Block, DisplayInside.Table, false);
+                result.Add(CreateTable(null, ComputedStyle.CreateAnonymous(parentStyle, display), [.. run], null));
+                run.Clear();
+            }
+
+            result.AddRange(pendingSpace);
+            pendingSpace.Clear();
+        }
+
+        foreach (var child in children)
+        {
+            if (IsTablePart(child))
+            {
+                run.AddRange(pendingSpace);
+                pendingSpace.Clear();
+                run.Add(child);
+            }
+            else if (run.Count > 0 && IsCollapsibleWhiteSpace(child))
+            {
+                pendingSpace.Add(child);
+            }
+            else
+            {
+                Flush();
+                result.Add(child);
+            }
+        }
+
+        Flush();
+        return result;
+    }
+
+    private static bool IsTablePart(Box box) =>
+        box is TableRowGroupBox or TableRowBox or TableCellBox or TableCaptionBox or TableColumnGroupBox or TableColumnBox;
+
+    private static bool IsProperTableChild(Box box) =>
+        box is TableRowGroupBox or TableRowBox or TableCaptionBox or TableColumnGroupBox or TableColumnBox;
 
     // Wraps a run of inline-level boxes into an anonymous block; a run of collapsible white space only is dropped.
     private static void FlushAnonymous(ComputedStyle parentStyle, List<Box> run, List<Box> output, bool inline)

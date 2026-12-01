@@ -952,8 +952,16 @@ public sealed record LayoutResult(BoxFragment Fragment)
 {
     public float? FirstBaseline { get; init; }       // for inline-block, flex and table baseline alignment
     public float? LastBaseline { get; init; }
-    public float CollapsedMarginBefore { get; init; } // block margin collapsing through the boundary
-    public float CollapsedMarginAfter { get; init; }
+    public CollapsedMargins CollapsedMarginBefore { get; init; } // block margin collapsing through the boundary: the contents'
+    public CollapsedMargins CollapsedMarginAfter { get; init; }  // margins without the box's own (the parent resolves those)
+}
+
+// A set of adjoining margins (CSS 2.2 §8.3.1) as its largest positive and most negative margin; Value = Positive + Negative.
+public readonly record struct CollapsedMargins(float Positive, float Negative)
+{
+    public float Value { get; }
+    public CollapsedMargins With(float margin);
+    public CollapsedMargins With(CollapsedMargins other);
 }
 
 public interface ILayoutContext
@@ -1552,4 +1560,11 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 4.8 | Core skeleton | engine thread with task queue and `SynchronizationContext`, in-process connection over two channels, frame buffer pool, rendering pipeline call order; `CreatePage`/`ClosePage`/`Resize` handled; `Navigate` answers `NavigationFailed` until WP 14 wires loading | WP 14 implements the rest against this skeleton |
 | 5.1 | `MouseButton`, `MouseButtons`, `Modifiers` named only | `MouseButton` = None, Left, Middle, Right, Back, Forward; `MouseButtons` and `Modifiers` (Shift, Control, Alt, Meta) as flags | the sketch left them open |
 | 7, 8.1 | WP 0 writes the abstract contract test classes of every contract | WP 0 writes the pattern with two contracts (line breaker, shaper) against the test doubles; the other abstract classes come with the first implementation of each contract | tests without an implementation never run and cannot be checked |
+
+### 9.4 Changes found while implementing block and inline layout (#1128)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.5.2 | `LayoutResult.CollapsedMarginBefore`/`After` as `float` | `CollapsedMargins(Positive, Negative)` with `Value` and `With(...)`; they hold the contents' margins without the box's own | one number loses the largest positive and the most negative margin when margins of mixed signs collapse through two or more nested boxes (decided by the person in #1128) |
+| 4.5.2 | table fix-up by the box tree builder | built in #1128 as designed: `TableWrapperBox` (captions, then the `TableBox`), anonymous rows and cells, anonymous tables around misparented table parts (inline-level inside an inline box); both the wrapper and the table box carry the table element's style | the table ticket relies on fixed-up box trees (decided by the person in #1128) |
 
