@@ -37,7 +37,7 @@ tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message
 tests/ManagedWebEngine.<Module>.<Implementation>.Tests   unit tests of an implementation (Text.HarfBuzz, Text.Unicode)
 tests/ManagedWebEngine.Paint.Skia.Tests  unit tests of the Skia paint backend: display lists rendered to PNG, pixels compared
 tests/ManagedWebEngine.Host.Headless.Tests   PNG encoder tests and the end-to-end tests (local HTTP server and files rendered to PNG, pixels checked)
-tests/ManagedWebEngine.Cdp.Tests     the CDP server with the real engine against a ClientWebSocket client on a free port
+tests/ManagedWebEngine.Cdp.Tests     the CDP server with the real engine against a ClientWebSocket client on a free port, and the serve command as a process (stopped by Browser.close, SIGINT and SIGTERM)
 tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, history, view-model against a scripted engine) and the window screenshot `screenshots/demo/start-page.png` on Avalonia's headless platform; no real window opens
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
 tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step
@@ -87,7 +87,7 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 
 ### CDP server in the headless host
 
-`serve` runs the headless host as a Chrome DevTools Protocol server until Ctrl+C, SIGTERM or a client's `Browser.close`:
+`serve` runs the headless host as a Chrome DevTools Protocol server until Ctrl+C (SIGINT), SIGTERM or a client's `Browser.close`; each ends it with exit code 0:
 
 ```
 dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll \

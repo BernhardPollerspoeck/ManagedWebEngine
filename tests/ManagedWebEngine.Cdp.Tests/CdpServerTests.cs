@@ -16,6 +16,7 @@ public sealed class CdpServerTests : IAsyncLifetime
         <body style="margin:0;background-color:#ffffff">
         <div style="width:100px;height:50px;background-color:rgb(0,128,255)"></div>
         <a href="second.html" style="display:block;width:200px;height:40px;background-color:rgb(0,160,0)">Next</a>
+        <img src="red-40x30.png" style="display:block">
         </body></html>
         """;
 
@@ -32,6 +33,14 @@ public sealed class CdpServerTests : IAsyncLifetime
     {
         await File.WriteAllTextAsync(Path.Combine(_folder, "index.html"), IndexPage);
         await File.WriteAllTextAsync(Path.Combine(_folder, "second.html"), SecondPage);
+        // Solid red, BGRA8 premultiplied: the image arrives after DOMContentLoaded, so it shows only in the frame after load.
+        var red = new byte[40 * 30 * 4];
+        for (var i = 0; i < red.Length; i += 4)
+        {
+            (red[i], red[i + 1], red[i + 2], red[i + 3]) = (0, 0, 255, 255);
+        }
+
+        await File.WriteAllBytesAsync(Path.Combine(_folder, "red-40x30.png"), Host.Headless.PngEncoder.Encode(red, 40, 30, 40 * 4));
         _engine = HeadlessEngine.Start();
         _server = await CdpServer.StartAsync(_engine, new CdpServerOptions { Port = 0, Width = 320, Height = 240 });
     }
@@ -77,6 +86,7 @@ public sealed class CdpServerTests : IAsyncLifetime
         png.AssertColor(50, 25, 0, 128, 255);
         png.AssertColor(150, 25, 255, 255, 255);
         png.AssertColor(190, 85, 0, 160, 0);
+        png.AssertColor(20, 105, 255, 0, 0);
 
         var clipped = await client.SendAsync("Page.captureScreenshot", new JsonObject
         {

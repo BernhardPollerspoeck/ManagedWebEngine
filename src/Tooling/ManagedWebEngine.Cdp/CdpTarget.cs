@@ -6,7 +6,7 @@ using ManagedWebEngine.Host.Headless;
 namespace ManagedWebEngine.Cdp;
 
 /// <summary>The pixels of the last frame of a target, copied out of the engine's buffer (BGRA8 premultiplied).</summary>
-internal sealed record CdpFrame(byte[] Pixels, int Width, int Height, int Stride);
+internal sealed record CdpFrame(long Sequence, byte[] Pixels, int Width, int Height, int Stride);
 
 /// <summary>
 /// One page target: its engine page, the main frame's state (URL, title, loader, viewport, scroll), the last frame, and the
@@ -29,6 +29,11 @@ internal sealed class CdpTarget
     private float _scrollX;
     private float _scrollY;
     private CdpFrame? _frame;
+    private long _frameSequence;
+
+    // Screenshots take only frames from this sequence number on: the engine sends a frame after a commit and after load
+    // state Complete, so a screenshot right after loadEventFired shows the finished page, not the frame before it.
+    private long _firstCurrentFrame;
     private bool _closed;
 
     public CdpTarget(CdpBrowser browser, PageId page, int width, int height)
@@ -229,6 +234,7 @@ internal sealed class CdpTarget
                         _url = committed.Url;
                         _loaderId = _loaders.GetValueOrDefault(committed.Navigation.Value) ?? CdpBrowser.NewId();
                         _scrollX = _scrollY = 0;
+                        _firstCurrentFrame = _frameSequence + 1;
                     }
 
                     _loaders.Remove(committed.Navigation.Value);
@@ -262,6 +268,11 @@ internal sealed class CdpTarget
                 break;
 
             case LoadStateChanged { State: LoadState.Complete } state when IsCurrent(state.Navigation):
+                lock (_browser.Gate)
+                {
+                    _firstCurrentFrame = _frameSequence + 1;
+                }
+
                 _browser.EmitPageEvent(this, "Page.loadEventFired", new JsonObject { ["timestamp"] = Timestamp() });
                 EmitLifecycle("load");
                 break;
@@ -284,10 +295,12 @@ internal sealed class CdpTarget
                 break;
 
             case FrameReady ready:
-                var frame = new CdpFrame(Engine.Frames.GetPixels(ready.Buffer).ToArray(), ready.Width, ready.Height, ready.Buffer.Stride);
+                var pixels = Engine.Frames.GetPixels(ready.Buffer).ToArray();
+                CdpFrame frame;
                 List<TaskCompletionSource<CdpFrame>> matched;
                 lock (_browser.Gate)
                 {
+                    frame = new CdpFrame(++_frameSequence, pixels, ready.Width, ready.Height, ready.Buffer.Stride);
                     _frame = frame;
                     matched = [.. _frameWaiters.Where(w => w.Match(frame)).Select(w => w.Waiter)];
                     _frameWaiters.RemoveAll(w => matched.Contains(w.Waiter));
@@ -346,10 +359,12 @@ internal sealed class CdpTarget
         fail.ForEach(action => action());
     }
 
-    private Task<CdpFrame> NextFrameAsync(Func<CdpFrame, bool> match, CancellationToken cancellationToken)
+    private Task<CdpFrame> NextFrameAsync(Func<CdpFrame, bool> matchSize, CancellationToken cancellationToken)
     {
         lock (_browser.Gate)
         {
+            var first = _firstCurrentFrame;
+            Func<CdpFrame, bool> match = frame => frame.Sequence >= first && matchSize(frame);
             if (_closed)
             {
                 throw new CdpException(-32000, "Target closed.");

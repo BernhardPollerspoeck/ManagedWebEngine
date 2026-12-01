@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace ManagedWebEngine.Cdp;
@@ -66,6 +67,8 @@ public sealed class CdpServer : IAsyncDisposable
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
+        // A library server leaves Ctrl+C and SIGTERM to the program (the default console lifetime would take them over).
+        builder.Services.AddSingleton<IHostLifetime, NoLifetime>();
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(address, options.Port));
         var app = builder.Build();
         app.UseWebSockets();
@@ -192,4 +195,12 @@ public sealed class CdpServer : IAsyncDisposable
         context.Response.ContentType = "application/json; charset=UTF-8";
         return context.Response.WriteAsync(json.ToJsonString(), Encoding.UTF8);
     }
+}
+
+/// <summary>A host lifetime that does nothing: the server starts and stops only through <see cref="CdpServer"/>.</summary>
+internal sealed class NoLifetime : IHostLifetime
+{
+    public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

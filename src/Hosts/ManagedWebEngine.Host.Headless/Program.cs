@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using ManagedWebEngine.Cdp;
 using ManagedWebEngine.Host.Headless;
 
@@ -99,7 +100,7 @@ catch (Exception exception) when (exception is IOException or UnauthorizedAccess
     return 1;
 }
 
-// Runs the CDP server on 127.0.0.1 until Ctrl+C, SIGTERM or the client's Browser.close.
+// Runs the CDP server on 127.0.0.1 until Ctrl+C, SIGTERM or the client's Browser.close; exit code 0 in all three cases.
 static async Task<int> ServeAsync(string[] args)
 {
     int? port = null;
@@ -136,13 +137,16 @@ static async Task<int> ServeAsync(string[] args)
         return 2;
     }
 
+    // Ctrl+C (SIGINT) and SIGTERM end the wait below; the server itself does not touch the process's signals.
     using var stop = new CancellationTokenSource();
-    Console.CancelKeyPress += (_, e) =>
+    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
+    using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
+
+    void Stop(PosixSignalContext context)
     {
-        e.Cancel = true;
+        context.Cancel = true;
         stop.Cancel();
-    };
-    AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Cancel();
+    }
 
     await using var engine = HeadlessEngine.Start();
     CdpServer server;
@@ -154,6 +158,10 @@ static async Task<int> ServeAsync(string[] args)
     {
         Console.Error.WriteLine($"Failed to listen on 127.0.0.1:{port}: {exception.Message}");
         return 1;
+    }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested)
+    {
+        return 0;
     }
 
     await using (server)
