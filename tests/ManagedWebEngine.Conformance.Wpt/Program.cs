@@ -1,0 +1,214 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using ManagedWebEngine.Conformance.Wpt;
+
+// Runs every vendored WPT reftest through the headless host and writes the results; never fails on a failing test.
+// Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file>
+const int Width = 800, Height = 600;
+if (args is ["--worker", var workerFolder])
+{
+    return await RenderWorker.RunAsync(workerFolder, Width, Height);
+}
+
+if (args.Length != 3)
+{
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file>");
+    return 2;
+}
+
+var renderTimeout = TimeSpan.FromSeconds(5);
+string[] testExtensions = [".html", ".htm", ".xht", ".xhtml"];
+
+var (wptFolder, resultsFolder, baselineFile) = (Path.GetFullPath(args[0]), args[1], args[2]);
+Directory.CreateDirectory(resultsFolder);
+var renderFolder = Directory.CreateTempSubdirectory("mwe-wpt-").FullName;
+using var server = new StaticFileServer(wptFolder);
+var stopwatch = Stopwatch.StartNew();
+var workers = System.Threading.Channels.Channel.CreateUnbounded<RenderWorker>();
+for (var i = 0; i < Environment.ProcessorCount; i++)
+{
+    workers.Writer.TryWrite(new RenderWorker(renderFolder, renderTimeout));
+}
+
+var pages = new ConcurrentDictionary<string, ReftestPage>(StringComparer.Ordinal);
+var renders = new ConcurrentDictionary<string, Lazy<Task<Rendering>>>(StringComparer.Ordinal);
+
+var tests = Directory.EnumerateFiles(Path.Combine(wptFolder, "css"), "*", SearchOption.AllDirectories)
+    .Where(path => testExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+    .Select(path => Path.GetRelativePath(wptFolder, path).Replace('\\', '/'))
+    .Where(relative => !IsSupportFile(relative))
+    .Where(relative => Load(server.BaseUrl + relative) is { IsReftest: true, NeedsJavaScript: false })
+    .Order(StringComparer.Ordinal)
+    .ToList();
+var needsJavaScript = File.Exists(Path.Combine(wptFolder, "needs-javascript.txt"))
+    ? File.ReadLines(Path.Combine(wptFolder, "needs-javascript.txt")).Count(line => line.Length > 0)
+    : 0;
+
+var done = 0;
+var outcomes = new ConcurrentDictionary<string, (string Result, string Note)>(StringComparer.Ordinal);
+await Parallel.ForEachAsync(tests, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (test, _) =>
+{
+    var url = server.BaseUrl + test;
+    var needed = Closure(url);
+    var failed = new List<(string Url, Rendering Rendering)>();
+    foreach (var page in needed)
+    {
+        var rendering = await Render(page);
+        if (rendering.Png is null)
+        {
+            failed.Add((page, rendering));
+        }
+    }
+
+    if (failed.Count > 0)
+    {
+        var (page, rendering) = failed[0];
+        outcomes[test] = (rendering.TimedOut ? "timeout" : "fail", $"{page[server.BaseUrl.Length..]}: {rendering.Error}");
+        return;
+    }
+
+    try
+    {
+        var passes = ReftestJudge.Passes(url, Load, Resolve,
+            (a, b) => PixelCompare.ComparePng(Render(a).Result.Png!, Render(b).Result.Png!));
+        outcomes[test] = passes ? ("pass", string.Empty) : ("fail", string.Empty);
+    }
+    catch (Exception exception)
+    {
+        outcomes[test] = ("fail", $"exception: {exception.GetType().Name}: {exception.Message}");
+    }
+
+    if (Interlocked.Increment(ref done) % 500 == 0)
+    {
+        Console.WriteLine($"{done} of {tests.Count} tests, {stopwatch.Elapsed.TotalSeconds:0} s");
+    }
+});
+
+while (workers.Reader.TryRead(out var worker))
+{
+    worker.Dispose();
+}
+
+Directory.Delete(renderFolder, recursive: true);
+
+var results = new StringBuilder("test\tresult\tnote\n");
+var perDirectory = new SortedDictionary<string, (int Passed, int Failed)>(StringComparer.Ordinal);
+int passed = 0, timedOut = 0;
+foreach (var test in tests)
+{
+    var (result, note) = outcomes[test];
+    results.Append(test).Append('\t').Append(result).Append('\t').Append(note.ReplaceLineEndings(" ").Replace('\t', ' ')).Append('\n');
+    var directory = Area(test);
+    var counts = perDirectory.GetValueOrDefault(directory);
+    if (result == "pass")
+    {
+        passed++;
+        perDirectory[directory] = counts with { Passed = counts.Passed + 1 };
+    }
+    else
+    {
+        timedOut += result == "timeout" ? 1 : 0;
+        perDirectory[directory] = counts with { Failed = counts.Failed + 1 };
+    }
+}
+
+var run = tests.Count;
+var percent = run == 0 ? 0 : 100.0 * passed / run;
+var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim(), CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
+var change = baseline switch
+{
+    null => "no baseline",
+    var value when passed == value => $"no change against the baseline ({value} passed)",
+    var value => $"{passed - value:+#;-#} against the baseline ({value} passed)",
+};
+
+var table = new StringBuilder("| Directory | Passed | Failed | % |\n|---|---:|---:|---:|\n");
+foreach (var (directory, counts) in perDirectory)
+{
+    var total = counts.Passed + counts.Failed;
+    table.Append(CultureInfo.InvariantCulture,
+        $"| {directory} | {counts.Passed} | {counts.Failed} | {(100.0 * counts.Passed / total).ToString("0.0", CultureInfo.InvariantCulture)} |\n");
+}
+
+table.Append(CultureInfo.InvariantCulture,
+    $"| **Total** | {passed} | {run - passed} | {percent.ToString("0.0", CultureInfo.InvariantCulture)} |\n");
+
+var seconds = stopwatch.Elapsed.TotalSeconds.ToString("0", CultureInfo.InvariantCulture);
+var section = new StringBuilder()
+    .Append("## WPT reftests\n\n")
+    .Append(CultureInfo.InvariantCulture, $"WPT reftests: {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
+    .Append(table)
+    .Append('\n')
+    .Append(CultureInfo.InvariantCulture, $"Rendered at {Width}x{Height}, scale 1, embedded fonts, in {seconds} s. ")
+    .Append(CultureInfo.InvariantCulture, $"Timed out (more than {renderTimeout.TotalSeconds:0} s per page, counted as failed): {timedOut}. ")
+    .Append(CultureInfo.InvariantCulture, $"Needs JavaScript (not vendored, not counted above): {needsJavaScript}. ")
+    .Append("Failing conformance tests do not fail the run. Per test: `wpt/results.tsv`, per directory: `wpt/per-dir.md`.\n");
+
+File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
+File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
+File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
+Console.WriteLine($"WPT reftests: {passed} of {run} passed, {timedOut} timed out, {needsJavaScript} need JavaScript, {seconds} s");
+return 0;
+
+ReftestPage Load(string url) => pages.GetOrAdd(url, key =>
+{
+    var path = Path.Combine(wptFolder, Uri.UnescapeDataString(new Uri(key).AbsolutePath).TrimStart('/'));
+    return File.Exists(path) ? ReftestPage.Parse(File.ReadAllText(path)) : new ReftestPage([], [], NeedsJavaScript: false);
+});
+
+static string Resolve(string pageUrl, string href) => new Uri(new Uri(pageUrl), href).GetLeftPart(UriPartial.Query);
+
+// The page and every reference it reaches through its chain.
+List<string> Closure(string url)
+{
+    var seen = new List<string>();
+    var stack = new Stack<string>([url]);
+    while (stack.TryPop(out var current))
+    {
+        if (seen.Contains(current))
+        {
+            continue;
+        }
+
+        seen.Add(current);
+        foreach (var link in Load(current).References)
+        {
+            stack.Push(Resolve(current, link.Href));
+        }
+    }
+
+    return seen;
+}
+
+Task<Rendering> Render(string url) => renders.GetOrAdd(url, key => new Lazy<Task<Rendering>>(() => RenderNow(key))).Value;
+
+async Task<Rendering> RenderNow(string url)
+{
+    var worker = await workers.Reader.ReadAsync();
+    try
+    {
+        return await worker.RenderAsync(url);
+    }
+    finally
+    {
+        workers.Writer.TryWrite(worker);
+    }
+}
+
+// As in the WPT manifest: files in support, reference and resources folders and *-ref / *-notref files are never tests.
+static bool IsSupportFile(string relative)
+{
+    var parts = relative.Split('/');
+    var name = Path.GetFileNameWithoutExtension(parts[^1]);
+    return parts[..^1].Any(part => part is "support" or "reference" or "references" or "resources")
+        || name.EndsWith("-ref", StringComparison.Ordinal) || name.EndsWith("-notref", StringComparison.Ordinal);
+}
+
+// css/CSS2/<chapter> for CSS 2, css/<spec> for the other specs.
+static string Area(string test)
+{
+    var parts = test.Split('/');
+    return string.Join('/', parts.Take(parts.Length > 3 && parts[1] == "CSS2" ? 3 : 2));
+}
