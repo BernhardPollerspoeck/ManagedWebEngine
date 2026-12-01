@@ -2,19 +2,21 @@ using System.Reflection;
 
 namespace ManagedWebEngine.Contracts.Tests;
 
-/// <summary>No type of a third-party library appears in a public contract signature (design principle 2).</summary>
+/// <summary>No type of a third-party library appears in a public contract or implementation signature (design principle 2).</summary>
 public sealed class PublicSurfaceTests
 {
     private static readonly string[] AllowedNamespaces =
         ["System", "System.Collections.Generic", "System.Threading", "System.Threading.Tasks", "System.IO"];
 
-    public static TheoryData<string> AssemblyNames() => [.. ContractAssemblies.All.Select(a => a.GetName().Name!)];
+    private static readonly System.Reflection.Assembly[] Checked = [.. ContractAssemblies.All, .. ContractAssemblies.Implementations];
+
+    public static TheoryData<string> AssemblyNames() => [.. Checked.Select(a => a.GetName().Name!)];
 
     [Theory]
     [MemberData(nameof(AssemblyNames))]
     public void Public_signatures_use_only_own_and_allowed_bcl_types(string assemblyName)
     {
-        var assembly = ContractAssemblies.All.Single(a => a.GetName().Name == assemblyName);
+        var assembly = Checked.Single(a => a.GetName().Name == assemblyName);
         var violations = new List<string>();
 
         foreach (var type in assembly.GetExportedTypes())
