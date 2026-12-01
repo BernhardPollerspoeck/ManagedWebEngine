@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Net.Cookies</RootNamespace>
+    <Description>The in-memory cookie jar of ManagedWebEngine (RFC 6265bis), with a small built-in list of public suffixes.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Net.Cookies.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+  </ItemGroup>
+</Project>

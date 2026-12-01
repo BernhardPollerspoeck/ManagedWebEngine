@@ -92,6 +92,35 @@ public sealed class InProcessEngineTests
         Assert.Equal("sheets", log[0]);
     }
 
+    [Fact]
+    public async Task Cookies_set_by_the_page_and_its_redirect_are_sent_with_its_style_sheet()
+    {
+        var site = new CookieSite();
+        var services = Fakes.Services() with
+        {
+            Http = site,
+            Html = new LinkingParser(),
+            CssParser = new EmptyCssParser(),
+        };
+        await using var connection = InProcessEngine.Start(services);
+        var page = new PageId(1);
+        var navigation = new NavigationId(1);
+        await connection.SendAsync(new CreatePage(page, 800, 600, 1), TestContext.Current.CancellationToken);
+        await connection.SendAsync(new Navigate(page, navigation, "https://example.test/start"), TestContext.Current.CancellationToken);
+
+        var committed = await ReadUntilAsync<NavigationCommitted>(connection, page);
+        await ReadUntilAsync<LoadStateChanged>(connection, page, m => m.State == LoadState.Complete);
+
+        Assert.Equal("https://example.test/page", committed.Url);
+        Assert.Equal(
+            [
+                ("https://example.test/start", null),
+                ("https://example.test/page", "hop=1"),
+                ("https://example.test/site.css", "hop=1; session=abc"),
+            ],
+            site.Requests);
+    }
+
     /// <summary>Every message that arrives within the time span.</summary>
     private static async Task<List<EngineMessage>> ReadForAsync(IEngineConnection connection, TimeSpan duration)
     {
@@ -138,6 +167,50 @@ public sealed class InProcessEngineTests
         public DeclarationBlock ParseDeclarations(string text, in CssParseOptions options) => new([]);
 
         public SelectorList? ParseSelector(string text) => null;
+    }
+
+    /// <summary>/start redirects to /page and sets "hop", /page sets "session", everything else is a style sheet.</summary>
+    private sealed class CookieSite : IHttpTransport
+    {
+        private readonly Lock _lock = new();
+
+        public List<(string Url, string? Cookie)> Requests { get; } = [];
+
+        public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
+        {
+            lock (_lock)
+            {
+                Requests.Add((request.Url.Href, request.Headers.Get("Cookie")));
+            }
+
+            var headers = new HeaderList();
+            var status = 200;
+            switch (request.Url.Path)
+            {
+                case "/start":
+                    status = 302;
+                    headers.Add("Location", "/page");
+                    headers.Add("Set-Cookie", "hop=1; Path=/; Secure");
+                    break;
+                case "/page":
+                    headers.Add("Content-Type", "text/html");
+                    headers.Add("Set-Cookie", "session=abc; Path=/; HttpOnly");
+                    break;
+                default:
+                    headers.Add("Content-Type", "text/css");
+                    break;
+            }
+
+            return Task.FromResult(new HttpResponse
+            {
+                Url = request.Url,
+                Status = status,
+                StatusText = status == 200 ? "OK" : "Found",
+                Headers = headers,
+                Protocol = HttpProtocol.Http11,
+                Body = new MemoryStream("p { }"u8.ToArray()),
+            });
+        }
     }
 
     /// <summary>Answers the style sheet request only after <see cref="Release"/>.</summary>

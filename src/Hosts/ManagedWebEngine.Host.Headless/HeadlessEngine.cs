@@ -9,6 +9,7 @@ using ManagedWebEngine.Layout.Flex;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Table;
+using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Text.HarfBuzz;
@@ -31,6 +32,7 @@ public static class HeadlessEngine
         return InProcessEngine.Start(new EngineServices
         {
             Http = new HttpClientTransport(),
+            Cookies = new InMemoryCookieStore(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),

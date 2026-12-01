@@ -12,6 +12,10 @@ namespace ManagedWebEngine.Core;
 public sealed record EngineServices
 {
     public required IHttpTransport Http { get; init; }
+
+    /// <summary>The cookie jar, shared by all pages of the engine; a host can supply its own (e.g. a persistent one).</summary>
+    public required ICookieStore Cookies { get; init; }
+
     public required IHtmlParser Html { get; init; }
     public required ICssParser CssParser { get; init; }
     public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="..\..\src\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
+    <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
   </ItemGroup>
 </Project>
