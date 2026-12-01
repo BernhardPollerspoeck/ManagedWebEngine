@@ -83,6 +83,20 @@ public sealed class GradientPaintTests
         AssertColor(png, 105, 25, White, tolerance: 0);
     }
 
+    [Fact]
+    public void Conic_pie_keeps_the_first_colour_before_its_first_stop()
+    {
+        var pie = new GradientPaint(GradientPaintKind.Conic,
+            [new(0.3f, Red), new(0.3f, Green), new(0.6f, Green), new(0.6f, Blue)], false) { Start = new Point(50, 50), From = 0, To = 360 };
+        var list = new DisplayList([Gradient(0, pie)], new Size(100, 100));
+
+        using var png = RenderToPng("gradient-conic-pie", list, 1, new TestImages(Fonts));
+
+        AssertColor(png, 70, 20, Red, tolerance: 2);    // about 35deg: before the first stop at 108deg
+        AssertColor(png, 70, 85, Green, tolerance: 2);  // about 150deg
+        AssertColor(png, 20, 50, Blue, tolerance: 2);   // 270deg
+    }
+
     private static DrawGradient Gradient(float x, GradientPaint paint) =>
         new(new Rect(x, 0, 100, 100), new Rect(x, 0, 100, 100), TileRepeat.None, paint);
 }

@@ -147,13 +147,29 @@ internal static partial class DeclarationMapper
             var text = property.Value?.Trim() ?? string.Empty;
             switch (name)
             {
-                case "background-repeat-x":
-                    repeatX = text;
+                case "background-repeat-x" or "background-repeat-y":
+                    if (name.EndsWith('x'))
+                    {
+                        repeatX = text;
+                    }
+                    else
+                    {
+                        repeatY = text;
+                    }
+
                     repeatImportant = property.IsImportant;
-                    continue;
-                case "background-repeat-y":
-                    repeatY = text;
-                    repeatImportant = property.IsImportant;
+
+                    // Added where it stands, so that a later background shorthand still overrides it.
+                    if (repeatX is not null && repeatY is not null)
+                    {
+                        if (CombineRepeat(repeatX, repeatY) is { } repeat)
+                        {
+                            result.Add(new Declaration(PropertyId.BackgroundRepeat, repeat, repeatImportant));
+                        }
+
+                        repeatX = repeatY = null;
+                    }
+
                     continue;
                 case "white-space":
                     AddWhiteSpace(result, text, property.IsImportant);
@@ -170,11 +186,6 @@ internal static partial class DeclarationMapper
             {
                 result.Add(new Declaration(id, value, property.IsImportant));
             }
-        }
-
-        if (repeatX is not null && repeatY is not null && CombineRepeat(repeatX, repeatY) is { } repeat)
-        {
-            result.Add(new Declaration(PropertyId.BackgroundRepeat, repeat, repeatImportant));
         }
 
         return new DeclarationBlock(result);

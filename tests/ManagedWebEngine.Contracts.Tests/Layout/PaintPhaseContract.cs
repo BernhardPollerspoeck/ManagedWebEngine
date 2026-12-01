@@ -240,6 +240,42 @@ public abstract class PaintPhaseContract
     }
 
     [Fact]
+    public void Corner_direction_is_resolved_against_the_box()
+    {
+        var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(Red, null), new GradientStop(Blue, null)]) { Corner = GradientCorner.TopRight };
+        var style = ComputedStyle.Initial with { BackgroundLayers = [BackgroundLayer.Initial with { Image = gradient }] };
+
+        var draw = Assert.IsType<DrawGradient>(Assert.Single(Build(Box(default, new Size(200, 100), style))));
+
+        // The 50% line runs from the top-left to the bottom-right corner: the line is perpendicular to that diagonal.
+        var (start, end) = (draw.Gradient.Start, draw.Gradient.End);
+        var direction = new Point(end.X - start.X, end.Y - start.Y);
+        Assert.Equal(0, direction.X * 200 + direction.Y * 100, 2);
+        Assert.True(direction.X > 0 && direction.Y < 0);
+        Assert.Equal(100, (start.X + end.X) / 2, 3);
+        Assert.Equal(50, (start.Y + end.Y) / 2, 3);
+    }
+
+    [Fact]
+    public void Plain_conic_gradient_spans_the_whole_turn_from_its_angle()
+    {
+        var gradient = new Gradient(GradientKind.Conic, false,
+        [
+            new GradientStop(Red, new LengthPercentage(30, true)), new GradientStop(Green, new LengthPercentage(30, true)),
+            new GradientStop(Green, new LengthPercentage(60, true)), new GradientStop(Blue, new LengthPercentage(60, true)),
+        ]) { Angle = 45 };
+        var style = ComputedStyle.Initial with { BackgroundLayers = [BackgroundLayer.Initial with { Image = gradient }] };
+
+        var paint = Assert.IsType<DrawGradient>(Assert.Single(Build(Box(default, new Size(100, 100), style)))).Gradient;
+
+        // Before the first stop the first colour holds: the stops keep their place in the turn instead of starting it.
+        Assert.Equal((45f, 405f), (paint.From, paint.To));
+        Assert.Equal(
+            [new GradientColorStop(0.3f, Red), new GradientColorStop(0.3f, Green), new GradientColorStop(0.6f, Green), new GradientColorStop(0.6f, Blue)],
+            paint.Stops.Select(stop => stop with { Offset = MathF.Round(stop.Offset, 4) }));
+    }
+
+    [Fact]
     public void Fixed_layers_are_positioned_in_the_viewport()
     {
         var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(Red, null), new GradientStop(Blue, null)]);
