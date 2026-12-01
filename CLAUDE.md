@@ -122,7 +122,7 @@ tests/run-benchmarks.sh artifacts/benchmarks --filter '*Layout*'   # further arg
 ```
 
 - `tests/ManagedWebEngine.Benchmarks` (BenchmarkDotNet, MIT) measures Parse, Style (full cascade of the page), Layout, PaintAndRaster (display list and Skia raster of the 1024x768 viewport) and FullRender (the headless host, navigation to PNG, full page) on every reference page and on large pages generated in code (10,000 paragraphs, a 2,000-row table, 200 nested blocks, 5,000 rules); no large fixtures in the repo.
-- Short job, in process: 1 launch, 3 warm-up and 3 measured iterations of about 100 ms each. The whole suite takes a few minutes in the agent container.
+- Short job, in process: 1 launch, 3 warm-up and 3 measured iterations of about 100 ms each. The whole suite (115 benchmarks) takes about 5 minutes in the agent container.
 - `artifacts/benchmarks/summary.md` holds the Markdown table (mean, error, allocations per benchmark and page); BenchmarkDotNet's own reports are under `bdn/results/`, the console output in `benchmarks.log`.
 - Not part of the autotest run; numbers depend on the machine, so compare runs on the same machine only.
 
