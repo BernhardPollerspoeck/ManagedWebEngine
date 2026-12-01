@@ -91,6 +91,9 @@ public sealed class LineFragment : Fragment
     public IReadOnlyList<Fragment> Children { get; }
 
     public float Baseline { get; }
+
+    /// <summary>True if the line ends with a forced break (&lt;br&gt; or a preserved line feed), false for a soft wrap.</summary>
+    public bool EndsWithForcedBreak { get; init; }
 }
 
 public sealed class TextFragment : Fragment
@@ -111,6 +114,50 @@ public sealed class TextFragment : Fragment
     public GlyphRun Glyphs { get; }
 
     public float Baseline { get; }
+
+    /// <summary>
+    /// The rendered text (white space collapsed, transformed) the glyph run was shaped from: GlyphRun.TextStart, TextLength
+    /// and Clusters index into it. Empty if not known (generated text such as list markers).
+    /// </summary>
+    public string Text { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Where the rendered text comes from in the data of <see cref="Fragment.Node"/> (a DOM text node): entry i is the
+    /// offset of the character that produced Text[i], the extra last entry the end of the source text. Empty if Text is.
+    /// </summary>
+    public IReadOnlyList<int> SourceOffsets { get; init; } = [];
+
+    /// <summary>
+    /// The rendered characters of this fragment inside <paramref name="range"/>, as indices into <see cref="Text"/>
+    /// (<paramref name="to"/> exclusive): a character is selected when the offset it comes from lies inside the range.
+    /// False if none is, or the fragment has no source offsets.
+    /// </summary>
+    public bool TryGetSelectedCharacters(TextRange range, out int from, out int to)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        from = to = 0;
+        if (Node is null || Text.Length == 0 || SourceOffsets.Count != Text.Length + 1
+            || !range.TryGetSpan(Node, out var start, out var end))
+        {
+            return false;
+        }
+
+        var first = Math.Clamp(Glyphs.TextStart, 0, Text.Length);
+        var last = Math.Clamp(Glyphs.TextStart + Glyphs.TextLength, first, Text.Length);
+        from = first;
+        while (from < last && SourceOffsets[from] < start)
+        {
+            from++;
+        }
+
+        to = from;
+        while (to < last && SourceOffsets[to] < end)
+        {
+            to++;
+        }
+
+        return from < to;
+    }
 }
 
 public sealed class ImageFragment : Fragment

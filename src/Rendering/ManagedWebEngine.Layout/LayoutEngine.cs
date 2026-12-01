@@ -45,6 +45,19 @@ public sealed class LayoutEngine : ILayoutEngine
         return Hit(fragments.Root, pointCssPx.X, pointCssPx.Y, 0, 0);
     }
 
+    public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        return SelectionGeometry.HitTest(fragments, pointCssPx);
+    }
+
+    public IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        ArgumentNullException.ThrowIfNull(range);
+        return SelectionGeometry.Rects(fragments, range);
+    }
+
     // Later children paint over earlier ones, so they are tried first; the deepest hit wins.
     private static Node? Hit(Fragment fragment, float x, float y, float originX, float originY)
     {

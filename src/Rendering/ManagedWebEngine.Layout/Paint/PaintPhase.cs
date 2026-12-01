@@ -1,6 +1,7 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Layout.Paint;
 
@@ -19,10 +20,16 @@ namespace ManagedWebEngine.Layout.Paint;
 /// </summary>
 public sealed class PaintPhase : IPaintPhase
 {
-    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx)
+    /// <summary>The CSS system colour Highlight (the selection background), as on Windows.</summary>
+    public static readonly Color Highlight = new(0x00, 0x78, 0xD7, 0xFF);
+
+    /// <summary>The CSS system colour HighlightText (selected text).</summary>
+    public static readonly Color HighlightText = new(0xFF, 0xFF, 0xFF, 0xFF);
+
+    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null)
     {
         ArgumentNullException.ThrowIfNull(fragments);
-        var builder = new Builder();
+        var builder = new Builder(selection is { IsCollapsed: false } ? selection : null);
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, []);
@@ -35,7 +42,7 @@ public sealed class PaintPhase : IPaintPhase
     /// <summary>A box painted in step 4, with the clips and decorations in effect where it sits in the tree.</summary>
     private sealed record Deferred(BoxFragment Box, Point Position, PushClip[] Clips, Decoration[] Decorations);
 
-    private sealed class Builder
+    private sealed class Builder(TextRange? selection)
     {
         private List<PushClip> _clips = [];
 
@@ -274,6 +281,16 @@ public sealed class PaintPhase : IPaintPhase
             var all = WithOwnDecoration(decorations, style);
             var thickness = Math.Max(1, run.SizePx / 16);
 
+            // The selection background goes under the decorations and the glyphs.
+            (int From, int To)? selected = selection is not null && style.UserSelect != UserSelect.None
+                && text.TryGetSelectedCharacters(selection, out var from, out var to) ? (from, to) : null;
+            if (selected is { } span)
+            {
+                var left = SelectionGeometry.BoundaryX(text, span.From);
+                var right = SelectionGeometry.BoundaryX(text, span.To);
+                Items.Add(new FillRect(new Rect(position.X + left, position.Y, right - left, text.Size.Height), Highlight));
+            }
+
             // Underline and overline are painted below the text, line-through above it (CSS Text Decoration 3, §2.4).
             foreach (var decoration in all)
             {
@@ -300,7 +317,15 @@ public sealed class PaintPhase : IPaintPhase
                     pen += i < run.Advances.Length ? run.Advances[i] : 0;
                 }
 
-                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color));
+                if (selected is { From: var first, To: var last })
+                {
+                    AddGlyphs(run, baseline, positions, style.Color, cluster => cluster < first || cluster >= last);
+                    AddGlyphs(run, baseline, positions, HighlightText, cluster => cluster >= first && cluster < last);
+                }
+                else
+                {
+                    Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color));
+                }
             }
 
             foreach (var decoration in all)
@@ -309,6 +334,26 @@ public sealed class PaintPhase : IPaintPhase
                 {
                     AddLine(position.X, text.Size.Width, baseline.Y - run.SizePx * 0.3f, thickness, decoration);
                 }
+            }
+        }
+
+        /// <summary>The glyphs whose cluster passes <paramref name="include"/>, in one colour; nothing if none does.</summary>
+        private void AddGlyphs(GlyphRun run, Point baseline, Point[] positions, Color color, Func<int, bool> include)
+        {
+            var glyphs = new List<ushort>();
+            var placed = new List<Point>();
+            for (var i = 0; i < run.GlyphIds.Length; i++)
+            {
+                if (include(i < run.Clusters.Length ? run.Clusters[i] : run.TextStart))
+                {
+                    glyphs.Add(run.GlyphIds[i]);
+                    placed.Add(positions[i]);
+                }
+            }
+
+            if (glyphs.Count > 0)
+            {
+                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, [.. glyphs], [.. placed], color));
             }
         }
 

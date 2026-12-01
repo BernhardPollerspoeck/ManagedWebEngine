@@ -679,8 +679,15 @@ internal sealed class TableModel
         return fragment switch
         {
             BoxFragment box => LayoutHelpers.MoveTo(box, offset),
-            LineFragment line => new LineFragment(offset, line.Size, line.Children, line.Baseline),
-            TextFragment text => new TextFragment(offset, text.Size, text.Node, text.Style, text.Glyphs, text.Baseline),
+            LineFragment line => new LineFragment(offset, line.Size, line.Children, line.Baseline)
+            {
+                EndsWithForcedBreak = line.EndsWithForcedBreak,
+            },
+            TextFragment text => new TextFragment(offset, text.Size, text.Node, text.Style, text.Glyphs, text.Baseline)
+            {
+                Text = text.Text,
+                SourceOffsets = text.SourceOffsets,
+            },
             ImageFragment image => new ImageFragment(offset, image.Size, image.Node, image.Style, image.Image, image.ContentRect),
             _ => throw new InvalidOperationException($"Unknown fragment type {fragment.GetType().Name}."),
         };
