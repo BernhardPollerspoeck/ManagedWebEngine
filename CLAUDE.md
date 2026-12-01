@@ -22,8 +22,10 @@ src/Core/ManagedWebEngine.Dom         own DOM (namespace ManagedWebEngine.Dom) a
 src/Core/ManagedWebEngine.Core        pipeline, event loop and wiring; references only Dom and the Abstractions
 src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Net, Html, Css, Text, Images, Paint, Layout, Host)
 src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (next epic)
+src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
+tests/ManagedWebEngine.Net.HttpClient.Tests   unit tests of the HttpClient transport (test handler, no network)
 tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
 tests/run-autotest.sh                 the automated test suite (see below)
