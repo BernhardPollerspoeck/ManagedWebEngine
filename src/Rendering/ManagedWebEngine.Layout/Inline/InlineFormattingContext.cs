@@ -54,6 +54,11 @@ public sealed class InlineFormattingContext : IFormattingContext
             var isLast = i == lines.Count - 1 || line.EndsWithForcedBreak;
             var builder = new LineBuilder(box, context, contentWidth, definiteHeight, atomics);
             var fragment = builder.Build(line, isLast, new Point(contentLeft, contentTop + y));
+            if (style.TextOverflow == TextOverflow.Ellipsis && LayoutHelpers.ClipsOverflow(style))
+            {
+                fragment = Ellipsize(fragment, style, contentWidth, context);
+            }
+
             children.Add(fragment);
             firstBaseline ??= contentTop + y + fragment.Baseline;
             lastBaseline = contentTop + y + fragment.Baseline;
@@ -310,6 +315,102 @@ public sealed class InlineFormattingContext : IFormattingContext
 
         lines.RemoveAll(l => !l.IsVisible);
         return lines;
+    }
+
+    // CSS Overflow 4 §4.1 text-overflow: ellipsis: a line wider than the content box keeps the glyphs that fit before
+    // "…" (shaped with the block container's font) and ends with it; atomic inlines that cross the cut are hidden.
+    private static LineFragment Ellipsize(LineFragment line, ComputedStyle style, float contentWidth, ILayoutContext context)
+    {
+        if (RightEdge(line.Children, 0) <= contentWidth + Epsilon)
+        {
+            return line;
+        }
+
+        var ellipsis = context.Shaper.Shape("\u2026", LayoutHelpers.ShapeOptionsOf(style));
+        var limit = Math.Max(0, contentWidth - ellipsis.Width);
+        var end = 0f;
+        var children = Cut(line.Children, 0, limit, ref end);
+        var metrics = LayoutHelpers.MetricsOf(style, context.Fonts);
+        var x = end;
+        foreach (var run in ellipsis.Runs)
+        {
+            children.Add(new TextFragment(new Point(x, line.Baseline - metrics.Ascent), new Size(run.Width, metrics.Ascent + metrics.Descent),
+                null, style, run, metrics.Ascent));
+            x += run.Width;
+        }
+
+        return new LineFragment(line.Offset, line.Size, children, line.Baseline);
+    }
+
+    private static float RightEdge(IReadOnlyList<Fragment> fragments, float originX)
+    {
+        var right = 0f;
+        foreach (var fragment in fragments)
+        {
+            right = Math.Max(right, originX + fragment.Offset.X + fragment.Size.Width);
+        }
+
+        return right;
+    }
+
+    // The fragments left of limit (line coordinates); end grows to the right edge of what is kept.
+    private static List<Fragment> Cut(IReadOnlyList<Fragment> fragments, float originX, float limit, ref float end)
+    {
+        var kept = new List<Fragment>();
+        foreach (var fragment in fragments)
+        {
+            var left = originX + fragment.Offset.X;
+            var right = left + fragment.Size.Width;
+            if (right <= limit + Epsilon)
+            {
+                kept.Add(fragment);
+                end = Math.Max(end, right);
+                continue;
+            }
+
+            if (left >= limit)
+            {
+                continue;
+            }
+
+            switch (fragment)
+            {
+                case TextFragment text when CutRun(text.Glyphs, limit - left) is { } run:
+                    kept.Add(new TextFragment(text.Offset, new Size(run.Width, text.Size.Height), text.Node, text.Style, run, text.Baseline));
+                    end = Math.Max(end, left + run.Width);
+                    break;
+                case BoxFragment { Box: InlineBox } inline:
+                    var innerEnd = left;
+                    var children = Cut(inline.Children, left, limit, ref innerEnd);
+                    kept.Add(new BoxFragment(inline.Offset, new Size(innerEnd - left, inline.Size.Height), inline.Box, inline.Style,
+                        inline.Border, inline.Padding, children, inline.ClipsOverflow, inline.Background));
+                    end = Math.Max(end, innerEnd);
+                    break;
+            }
+        }
+
+        return kept;
+    }
+
+    // The leading glyphs of a run whose advances fit into width; null if not even the first one does.
+    private static GlyphRun? CutRun(GlyphRun run, float width)
+    {
+        var count = 0;
+        var used = 0f;
+        while (count < run.Advances.Length && used + run.Advances[count] <= width + Epsilon)
+        {
+            used += run.Advances[count];
+            count++;
+        }
+
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var textEnd = count < run.Clusters.Length ? run.Clusters[count] : run.TextStart + run.TextLength;
+        return new GlyphRun(run.Font, run.SizePx, run.TextStart, Math.Max(0, textEnd - run.TextStart), run.GlyphIds[..count],
+            run.Advances[..count], run.Offsets[..count], run.Clusters[..count], used);
     }
 
     private static float Sum(float[] advances, int start, int end)
