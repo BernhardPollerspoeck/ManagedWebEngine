@@ -115,3 +115,62 @@ public interface ILineBreaker
 }
 
 public enum LineBreakKind : byte { None, Allowed, Mandatory }
+
+/// <summary>UAX #9 (Unicode Bidirectional Algorithm) embedding levels of one paragraph. Used by one engine thread per instance.</summary>
+public interface IBidiResolver
+{
+    /// <summary>
+    /// Resolves the embedding levels of the paragraph (rules P2 to I2 and L1, without line breaking): levels[i] is the level
+    /// of text[i]; both units of a surrogate pair get the same level. Characters that rule X9 removes (embedding controls,
+    /// boundary neutrals) get the level of the character before them, or the paragraph level at the start.
+    /// </summary>
+    /// <param name="baseDirection">The paragraph direction; null finds it from the first strong character (P2, P3).</param>
+    /// <returns>The paragraph embedding level: 0 for left-to-right, 1 for right-to-left.</returns>
+    byte ResolveLevels(ReadOnlySpan<char> text, TextDirection? baseDirection, Span<byte> levels);
+}
+
+/// <summary>Rule L2 of UAX #9: the visual order of the units of one line from their embedding levels.</summary>
+public static class BidiReordering
+{
+    /// <summary>
+    /// The logical indices in visual order (left to right): from the highest level down to the lowest odd level, every
+    /// maximal sequence at that level or higher is reversed.
+    /// </summary>
+    public static int[] VisualOrder(ReadOnlySpan<byte> levels)
+    {
+        var order = new int[levels.Length];
+        byte highest = 0;
+        var lowestOdd = byte.MaxValue;
+        for (var i = 0; i < levels.Length; i++)
+        {
+            order[i] = i;
+            highest = Math.Max(highest, levels[i]);
+            if ((levels[i] & 1) == 1)
+            {
+                lowestOdd = Math.Min(lowestOdd, levels[i]);
+            }
+        }
+
+        for (int level = highest; level >= lowestOdd && level > 0; level--)
+        {
+            for (var i = 0; i < order.Length; i++)
+            {
+                if (levels[order[i]] < level)
+                {
+                    continue;
+                }
+
+                var end = i;
+                while (end + 1 < order.Length && levels[order[end + 1]] >= level)
+                {
+                    end++;
+                }
+
+                Array.Reverse(order, i, end - i + 1);
+                i = end;
+            }
+        }
+
+        return order;
+    }
+}
