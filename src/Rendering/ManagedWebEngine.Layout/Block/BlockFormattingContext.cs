@@ -112,7 +112,7 @@ public sealed class BlockFormattingContext : IFormattingContext
                     Exclusions = avoidsFloats || exclusions.IsEmpty ? null : exclusions.Translate(-preMarginLeft, -top),
                 };
                 result = context.LayoutChild(child, childSpace);
-                if (childSpace.Exclusions is not null && !cleared && !IsSelfCollapsing(result.Fragment)
+                if (childSpace.Exclusions is not null && !cleared
                     && pending.With(margin.Top).With(result.CollapsedMarginBefore).Value is var collapsed
                     && !(atTop && collapseTop) && Math.Abs(y + collapsed - top) > 0.01f)
                 {
@@ -155,9 +155,12 @@ public sealed class BlockFormattingContext : IFormattingContext
             }
             else if (IsSelfCollapsing(fragment))
             {
-                // Top and bottom margins of an empty block collapse together with its contents' margins.
-                pending = pending.With(margin.Top).With(result.CollapsedMarginBefore).With(margin.Bottom);
+                // Top and bottom margins of an empty block collapse together with its contents' margins. Its top border
+                // edge (where the floats inside it hang) is placed as if it had a bottom border: its own bottom margin does
+                // not count (CSS 2.2 §8.3.1).
+                pending = pending.With(margin.Top).With(result.CollapsedMarginBefore);
                 childY = atTop && collapseTop ? 0 : y + pending.Value;
+                pending = pending.With(margin.Bottom);
             }
             else
             {

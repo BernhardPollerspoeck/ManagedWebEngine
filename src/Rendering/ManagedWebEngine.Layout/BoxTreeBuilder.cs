@@ -518,8 +518,11 @@ public sealed class BoxTreeBuilder
         _ => box.Style.Display.Outside != DisplayOutside.Inline && !IsFloat(box),
     };
 
+    // Float does not apply to flex items (CSS Flexbox 1 §3) nor to table-internal boxes.
     internal static bool IsFloat(Box box) =>
-        box is not (InlineBox or TextBox or LineBreakBox or ListMarkerBox) && box.Style.Float != Float.None;
+        box.Style.Float != Float.None && box.Parent is not FlexContainerBox
+        && box is not (InlineBox or TextBox or LineBreakBox or ListMarkerBox or TableCellBox or TableCaptionBox or TableRowBox
+            or TableRowGroupBox or TableColumnBox or TableColumnGroupBox or TableBox);
 
     private static bool IsCollapsibleWhiteSpace(Box box) =>
         box is TextBox text && text.Style.WhiteSpaceCollapse == WhiteSpaceCollapse.Collapse

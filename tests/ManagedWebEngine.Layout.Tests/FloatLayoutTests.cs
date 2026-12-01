@@ -102,6 +102,26 @@ public sealed class FloatLayoutTests
         Assert.Equal((100f, 0f), (line.X, line.Y));
     }
 
+    [Fact]
+    public void Floats_in_an_empty_block_with_a_bottom_margin_hang_at_its_top_edge()
+    {
+        var page = new LayoutHarness();
+        page.Add(page.Body, "div", BlockStyle with { Height = Px(30), MarginBottom = Px(10) });
+        var row = page.Add(page.Body, "div", BlockStyle with { MarginTop = Px(5), MarginBottom = Px(20) });
+        var floated = page.Add(row, "div", FloatStyle(Float.Left, 100, 40));
+        var p = page.Add(page.Body, "p", BlockStyle);
+        page.AddText(p, "text");
+
+        var tree = page.Layout();
+
+        // The row's top border edge is below the collapsed 10px/5px margins; its own bottom margin does not move it.
+        Assert.Equal(40, tree.BoxOf(row).Y);
+        Assert.Equal(40, tree.BoxOf(floated).Y);
+        // The paragraph follows the collapsed margins (10, 5, 20) and its line is beside the float.
+        var line = Assert.Single(tree.Lines(p));
+        Assert.Equal((100f, 50f), (line.X, line.Y));
+    }
+
     [Theory]
     [InlineData(Clear.Left, 50)]
     [InlineData(Clear.Right, 80)]
@@ -213,6 +233,25 @@ public sealed class FloatLayoutTests
 
         Assert.Equal(200, tree.BoxOf(flex).X);
         Assert.Equal(600, tree.BoxOf(flex).Width);
+    }
+
+    [Fact]
+    public void Float_does_not_apply_to_a_flex_item()
+    {
+        var page = new LayoutHarness();
+        var red = new Color(255, 0, 0, 255);
+        var green = new Color(0, 128, 0, 255);
+        var flex = page.Add(page.Body, "div", BlockStyle with { Display = new(DisplayOutside.Block, DisplayInside.Flex, false) });
+        page.Add(flex, "div", BlockStyle with { Width = Px(50), Height = Px(20), BackgroundColor = green });
+        var item = page.Add(flex, "div", FloatStyle(Float.Right, 50, 20) with { BackgroundColor = red });
+        var tree = page.Layout();
+
+        var items = new PaintPhase().BuildDisplayList(tree, new Rect(0, 0, 800, 600)).Items.ToList();
+
+        Assert.Equal((50f, 0f), (tree.BoxOf(item).X, tree.BoxOf(item).Y));
+        // Painted in tree order with the other items, not in the float step.
+        Assert.True(items.FindIndex(i => i is FillRect { Color: var c } && c == green)
+            < items.FindIndex(i => i is FillRect { Color: var c } && c == red));
     }
 
     [Fact]

@@ -107,12 +107,93 @@ public abstract class FormattingContextContract
         Assert.True(measured.Size.Height < 400);
     }
 
-    private static ConstraintSpace Fixed(float width) => new(width, null, width, null) { IsFixedInlineSize = true };
+    [Fact]
+    public void A_box_that_establishes_a_block_formatting_context_ignores_incoming_floats_and_reports_none()
+    {
+        var context = CreateContext();
+        var withFloats = Fixed(200) with { Exclusions = ExclusionSpace.Empty.Add(new Exclusion(new Rect(0, 0, 150, 500), Float.Left)) };
+
+        var plain = context.Layout(CreateBox(), Fixed(200), new TestLayoutContext());
+        var result = context.Layout(CreateBox(), withFloats, new TestLayoutContext());
+
+        Assert.Null(result.Exclusions);
+        Assert.Equal(plain.Fragment.Size, result.Fragment.Size);
+        Assert.Equal(plain.Fragment.Children.Select(c => c.Offset), result.Fragment.Children.Select(c => c.Offset));
+    }
+
+    protected static ConstraintSpace Fixed(float width) => new(width, null, width, null) { IsFixedInlineSize = true };
 }
 
-public sealed class BlockFormattingContextContract : FormattingContextContract
+/// <summary>
+/// The float part of the contract for the flow contexts (block and inline), whose boxes may or may not establish a block
+/// formatting context: <see cref="ConstraintSpace.Exclusions"/> and <see cref="LayoutResult.Exclusions"/> in the frame of the
+/// box's border box. A flex container always establishes an independent formatting context, so only the base tests apply to it.
+/// </summary>
+public abstract class FlowFormattingContextContract : FormattingContextContract
+{
+    protected static readonly ComputedStyle Floated = ComputedStyle.Initial with
+    {
+        Display = new Display(DisplayOutside.Block, DisplayInside.Flow, false),
+        Float = Float.Left,
+    };
+
+    /// <summary>A box with the <see cref="Boxed"/> style holding the given float child (and in-flow content if the context needs it).</summary>
+    protected abstract Box CreateBoxWithFloat(Box floatChild, bool establishesBfc);
+
+    private (Box Box, TestLayoutContext Layout) BoxWithFloat(bool establishesBfc)
+    {
+        var floatChild = new BlockContainerBox(null, Floated, childrenAreInline: true, establishesBfc: true);
+        var layout = new TestLayoutContext();
+        layout.SetSize(floatChild, new Size(30, 40));
+        return (CreateBoxWithFloat(floatChild, establishesBfc), layout);
+    }
+
+    [Fact]
+    public void A_block_formatting_context_root_contains_its_floats_in_its_height()
+    {
+        var (box, layout) = BoxWithFloat(establishesBfc: true);
+
+        var result = CreateContext().Layout(box, Fixed(200), layout);
+
+        Assert.Null(result.Exclusions);
+        Assert.True(result.Fragment.Size.Height >= 1 + 3 + 40);
+    }
+
+    [Fact]
+    public void A_box_without_its_own_block_formatting_context_reports_its_floats_in_its_border_box_frame()
+    {
+        var (box, layout) = BoxWithFloat(establishesBfc: false);
+
+        var result = CreateContext().Layout(box, Fixed(200), layout);
+
+        var exclusion = Assert.Single(result.Exclusions!.Exclusions);
+        // Inside the left border (2) and below the top border and padding (1 + 3).
+        Assert.Equal(new Exclusion(new Rect(2, 4, 30, 40), Float.Left), exclusion);
+    }
+
+    [Fact]
+    public void A_box_without_its_own_block_formatting_context_passes_incoming_floats_on_and_avoids_them()
+    {
+        var (box, layout) = BoxWithFloat(establishesBfc: false);
+        var incoming = new Exclusion(new Rect(0, 0, 50, 100), Float.Left);
+        var space = Fixed(200) with { Exclusions = ExclusionSpace.Empty.Add(incoming) };
+
+        var result = CreateContext().Layout(box, space, layout);
+
+        Assert.Equal([incoming, new Exclusion(new Rect(50, 4, 30, 40), Float.Left)], result.Exclusions!.Exclusions);
+    }
+}
+
+public sealed class BlockFormattingContextContract : FlowFormattingContextContract
 {
     protected override IFormattingContext CreateContext() => new BlockFormattingContext();
+
+    protected override Box CreateBoxWithFloat(Box floatChild, bool establishesBfc)
+    {
+        var box = new BlockContainerBox(null, Boxed, childrenAreInline: false, establishesBfc);
+        box.AppendChild(floatChild);
+        return box;
+    }
 
     protected override Box CreateBox(ComputedStyle style)
     {
@@ -122,9 +203,17 @@ public sealed class BlockFormattingContextContract : FormattingContextContract
     }
 }
 
-public sealed class InlineFormattingContextContract : FormattingContextContract
+public sealed class InlineFormattingContextContract : FlowFormattingContextContract
 {
     protected override IFormattingContext CreateContext() => new InlineFormattingContext();
+
+    protected override Box CreateBoxWithFloat(Box floatChild, bool establishesBfc)
+    {
+        var box = new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc);
+        box.AppendChild(floatChild);
+        box.AppendChild(new TextBox(null, ComputedStyle.InheritFrom(Boxed), "words"));
+        return box;
+    }
 
     protected override Box CreateBox(ComputedStyle style)
     {
