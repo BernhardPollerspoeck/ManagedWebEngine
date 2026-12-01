@@ -66,10 +66,10 @@ public sealed class GridFormattingContext : IFormattingContext
 
         var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, definiteHeight ?? rows.Total);
         var innerHeight = Math.Max(0, borderHeight - extrasHeight);
-        if (definiteHeight is null && innerHeight > rows.Total + Epsilon && style.AlignContent == AlignContent.Stretch)
+        if (definiteHeight is null && Math.Abs(innerHeight - rows.Total) > Epsilon)
         {
-            // min-height made the container taller than its rows: the auto rows take the rest (§12.8).
-            rows.StretchAuto(innerHeight);
+            // min-height or max-height changed the container's height: the rows are sized again against it (§12.7.1, §12.8).
+            rows.Size(placement.Areas[1], heightContributions, innerHeight, style.AlignContent == AlignContent.Stretch);
         }
 
         // §10.5: justify-content and align-content place the tracks in the content box.

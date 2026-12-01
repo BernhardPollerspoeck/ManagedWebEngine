@@ -185,8 +185,8 @@ internal sealed class Tracks
         }
     }
 
-    /// <summary>§12.8: the free space goes equally to the tracks with an auto max sizing function.</summary>
-    public void StretchAuto(float available)
+    // §12.8: the free space goes equally to the tracks with an auto max sizing function.
+    private void StretchAuto(float available)
     {
         var free = available - Total;
         var auto = Enumerable.Range(0, _base.Length).Where(t => !_collapsed[t] && _max[t].Kind == GridBreadthKind.Auto).ToList();

@@ -1602,3 +1602,15 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
 | 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
 | 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |
+
+
+### 9.7 Changes for the CSS grid formatting context (#1141)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.5.2 | `FormattingContextSet(Block, Inline, Flex, Table)` | a fifth entry `Grid`; new `FormattingContextKind.Grid` and the box `GridContainerBox` (its children are the grid items, text runs wrapped in anonymous block containers); both composition roots pass the `GridFormattingContext` (`Layout/Grid/`) | grid is not in M1; it plugs in like flex (#1141) |
+| 4.3.3 | no grid properties | `ComputedStyle`: `GridTemplateColumns`/`Rows` and `GridAutoColumns`/`Rows` (`GridTrackList` of `GridTrackGroup`s: tracks as `GridTrackSize(Min, Max)` of `GridBreadth`, repeat counts or auto-fill/auto-fit, line names), `GridTemplateAreas` (rows, columns and the named rectangles, null = none), `GridAutoFlow`, `GridRowStart`/`End`, `GridColumnStart`/`End` (`GridLine`: auto, line number and/or name, span), `JustifyItems`, `JustifySelf`; the matching `PropertyId`s; lists compare by content | grid layout needs them; the shorthands grid, grid-template, grid-area, grid-row, grid-column and place-* are expanded by the parser |
+| 4.3.1 | specified values without functions | new `CssFlex` (fr), `CssFunction(Name, Arguments)` (minmax(), repeat()) and `CssLineNames` ([a b]); grid line and area names are `CssCustomIdent`; keywords `Grid`, `InlineGrid`, `Dense`, `Span`, `MinContent`, `MaxContent`, `AutoFill`, `AutoFit` | track lists cannot be expressed with the M1 values |
+| 4.3.3 | `DisplayInside` Flow, FlowRoot, Flex, Table | plus `Grid` (display: grid, inline-grid); children of a grid container are blockified | CSS Display 3, CSS Grid 1 §6.1 |
+| 4.3.3 | justify-content: normal computes to FlexStart | `JustifyContent.Normal` (the initial value) and `JustifyContent.Stretch`; the flex context treats both as flex-start | in a grid, normal stretches the auto tracks, which flex-start must not do |
+| 4.5.2 | — | out of scope in #1141: subgrid, masonry, fit-content() track sizes (the declaration is dropped), line names in the grid-template shorthand beyond the simple form; baseline alignment of grid items behaves as start; absolutely positioned children of a grid are laid out at the start of its content box (their static position), not in a grid area | the ticket's scope |

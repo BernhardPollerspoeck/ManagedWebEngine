@@ -2,6 +2,7 @@ using ManagedWebEngine.Css;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
+using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.TestDoubles;
@@ -9,7 +10,7 @@ using ManagedWebEngine.TestDoubles;
 namespace ManagedWebEngine.Contracts.Tests.Layout;
 
 /// <summary>
-/// The contract of <see cref="IFormattingContext"/> (design section 4.5.2, "Who sizes what"), for the flow and flex contexts:
+/// The contract of <see cref="IFormattingContext"/> (design section 4.5.2, "Who sizes what"), for the flow, flex and grid contexts:
 /// one derived class per context, each with a box tree it lays out.
 /// </summary>
 public abstract class FormattingContextContract
@@ -141,6 +142,20 @@ public sealed class FlexFormattingContextContract : FormattingContextContract
     protected override Box CreateBox(ComputedStyle style)
     {
         var box = new FlexContainerBox(null, style with { Display = new Display(DisplayOutside.Block, DisplayInside.Flex, false) });
+        box.AppendChild(new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: true));
+        box.AppendChild(new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: true));
+        return box;
+    }
+}
+
+public sealed class GridFormattingContextContract : FormattingContextContract
+{
+    protected override IFormattingContext CreateContext() => new GridFormattingContext();
+
+    protected override Box CreateBox(ComputedStyle style)
+    {
+        var columns = GridTrackList.Of(GridTrackSize.Auto, new GridTrackSize(GridBreadth.Auto, new GridBreadth(GridBreadthKind.Flex, 1)));
+        var box = new GridContainerBox(null, style with { Display = new Display(DisplayOutside.Block, DisplayInside.Grid, false), GridTemplateColumns = columns });
         box.AppendChild(new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: true));
         box.AppendChild(new BlockContainerBox(null, Boxed, childrenAreInline: true, establishesBfc: true));
         return box;
