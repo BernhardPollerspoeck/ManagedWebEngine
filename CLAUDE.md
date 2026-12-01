@@ -23,10 +23,13 @@ src/Core/ManagedWebEngine.Core        pipeline, event loop and wiring; reference
 src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Net, Html, Css, Text, Images, Paint, Layout, Host)
 src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (next epic)
 src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
+src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL)
+src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
 tests/ManagedWebEngine.Net.HttpClient.Tests   unit tests of the HttpClient transport (test handler, no network)
 tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
+tests/ManagedWebEngine.<Module>.<Implementation>.Tests   unit tests of an implementation (Text.HarfBuzz, Text.Unicode)
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
 tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML parser (encoding sniffing, conversion)
 tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt
@@ -76,6 +79,7 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - The conformance suites (WPT, test262, Acid) do not belong in every ticket. They come in their own tickets and are not part of every test run. Exception (#1124): html5lib tree-construction runs in every autotest run, as a percentage that never fails the run.
 - Every ticket that changes behaviour runs the automated test suite (above) before it is done.
 - Never delete, skip or weaken a test to make a build pass.
+- Text tests use only the embedded fonts: `new HarfBuzzFontSystem(useSystemFonts: false)`, so results do not depend on the fonts installed on the machine. Render tests that need other fonts map the generic families to font files with its `genericFamilyFiles` option.
 
 ## Architecture rules (from the plan)
 

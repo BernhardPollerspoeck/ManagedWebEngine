@@ -22,7 +22,18 @@ public sealed class FixedAdvanceFontSystem : IFontSystem
 
     public FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language) => Face;
 
-    public FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0) => Add(fontData);
+    /// <summary>Accepts any data that starts with an OpenType/TrueType signature; anything else is a broken font file.</summary>
+    public FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0)
+    {
+        var span = fontData.Span;
+        var signature = span.Length >= 4 ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(span) : 0u;
+        if (signature is not (0x00010000 or 0x4F54544F or 0x74727565 or 0x74746366))
+        {
+            throw new FontLoadException("Not an OpenType or TrueType font file.");
+        }
+
+        return Add(fontData);
+    }
 
     public FontFace Get(FontFaceId id) => _faces[id];
 
