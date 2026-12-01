@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Tooling\ManagedWebEngine.Cdp\ManagedWebEngine.Cdp.csproj" />
+    <!-- The real engine behind the server: the headless host's composition root. -->
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Headless\ManagedWebEngine.Host.Headless.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\ManagedWebEngine.Host.Headless.Tests\PngReader.cs" Link="PngReader.cs" />
+  </ItemGroup>
+</Project>

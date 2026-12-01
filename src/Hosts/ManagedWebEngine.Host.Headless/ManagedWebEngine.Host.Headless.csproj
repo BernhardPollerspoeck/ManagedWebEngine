@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <RootNamespace>ManagedWebEngine.Host.Headless</RootNamespace>
-    <Description>The headless host of ManagedWebEngine: renders a page to PNG, as a library and as the console command "render".</Description>
+    <Description>The headless host of ManagedWebEngine: renders a page to PNG, as a library and as the console command "render", and the CDP server "serve".</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Headless.Tests" />
@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
+    <ProjectReference Include="..\..\Tooling\ManagedWebEngine.Cdp\ManagedWebEngine.Cdp.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations: used only by the composition root (HeadlessEngine.cs). -->

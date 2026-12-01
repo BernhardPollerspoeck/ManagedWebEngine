@@ -1,0 +1,161 @@
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using ManagedWebEngine.Host;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace ManagedWebEngine.Cdp;
+
+/// <summary>Where the server listens and the viewport of new targets in CSS px.</summary>
+public sealed record CdpServerOptions
+{
+    /// <summary>The IP address to bind to; only the local machine by default.</summary>
+    public string Address { get; init; } = "127.0.0.1";
+
+    /// <summary>The TCP port; 0 picks a free one (see <see cref="CdpServer.Port"/>).</summary>
+    public int Port { get; init; } = 9222;
+
+    public int Width { get; init; } = 1024;
+
+    public int Height { get; init; } = 768;
+}
+
+/// <summary>
+/// A minimal Chrome DevTools Protocol server on Kestrel: the HTTP endpoints <c>/json/version</c>, <c>/json/list</c> (also
+/// <c>/json</c>) and <c>/json/new</c>, the browser WebSocket and one WebSocket per page. Every target is a page of the
+/// given engine, reached only through the host messages.
+/// </summary>
+public sealed class CdpServer : IAsyncDisposable
+{
+    private readonly WebApplication _app;
+    private readonly CdpBrowser _browser;
+
+    private CdpServer(WebApplication app, CdpBrowser browser, int port, string address)
+    {
+        _app = app;
+        _browser = browser;
+        Port = port;
+        HostAndPort = $"{address}:{port}";
+    }
+
+    /// <summary>The port the server listens on.</summary>
+    public int Port { get; }
+
+    /// <summary>The URL of the browser WebSocket.</summary>
+    public string BrowserWebSocketUrl => $"ws://{HostAndPort}/devtools/browser/{_browser.Id}";
+
+    /// <summary>Completes when a client sent <c>Browser.close</c>.</summary>
+    public Task Closed => _browser.Closed;
+
+    private string HostAndPort { get; }
+
+    /// <summary>Starts the server; it uses the engine connection's one reader until disposed.</summary>
+    public static async Task<CdpServer> StartAsync(IEngineConnection engine, CdpServerOptions options,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        ArgumentNullException.ThrowIfNull(options);
+        var address = IPAddress.Parse(options.Address);
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(address, options.Port));
+        var app = builder.Build();
+        app.UseWebSockets();
+
+        var browser = new CdpBrowser(engine, options.Width, options.Height);
+        CdpServer? server = null;
+        app.Run(context => server!.HandleAsync(context));
+        await app.StartAsync(cancellationToken).ConfigureAwait(false);
+
+        var bound = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+        server = new CdpServer(app, browser, new Uri(bound).Port, options.Address);
+        browser.Start();
+        return server;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.StopAsync().ConfigureAwait(false);
+        await _browser.DisposeAsync().ConfigureAwait(false);
+        await _app.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private async Task HandleAsync(HttpContext context)
+    {
+        var path = context.Request.Path.Value?.TrimEnd('/') ?? string.Empty;
+        if (context.WebSockets.IsWebSocketRequest)
+        {
+            CdpTarget? target = null;
+            if (path == $"/devtools/browser/{_browser.Id}"
+                || (path.StartsWith("/devtools/page/", StringComparison.Ordinal)
+                    && (target = _browser.FindTarget(path["/devtools/page/".Length..])) is not null))
+            {
+                using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+                await _browser.RunClientAsync(socket, target, context.RequestAborted).ConfigureAwait(false);
+                return;
+            }
+
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        switch (path)
+        {
+            case "/json/version":
+                await WriteJsonAsync(context, new JsonObject
+                {
+                    ["Browser"] = CdpBrowser.Product,
+                    ["Protocol-Version"] = CdpBrowser.ProtocolVersion,
+                    ["User-Agent"] = CdpBrowser.UserAgent,
+                    ["V8-Version"] = string.Empty,
+                    ["WebKit-Version"] = string.Empty,
+                    ["webSocketDebuggerUrl"] = BrowserWebSocketUrl,
+                }).ConfigureAwait(false);
+                break;
+
+            case "/json" or "/json/list":
+                await WriteJsonAsync(context, new JsonArray([.. _browser.Targets().Select(TargetJson)])).ConfigureAwait(false);
+                break;
+
+            case "/json/new":
+                // As in Chrome: the whole query string is the URL, e.g. /json/new?https://example.org/.
+                var query = context.Request.QueryString.Value;
+                var url = string.IsNullOrEmpty(query) || query == "?" ? "about:blank" : Uri.UnescapeDataString(query[1..]);
+                var created = await _browser.CreateTargetAsync(url, null, null).ConfigureAwait(false);
+                await WriteJsonAsync(context, TargetJson(created)).ConfigureAwait(false);
+                break;
+
+            default:
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                break;
+        }
+    }
+
+    private JsonObject TargetJson(CdpTarget target)
+    {
+        var info = target.Info();
+        return new JsonObject
+        {
+            ["description"] = string.Empty,
+            ["devtoolsFrontendUrl"] = string.Empty,
+            ["id"] = target.Id,
+            ["title"] = info.Title,
+            ["type"] = "page",
+            ["url"] = info.Url,
+            ["webSocketDebuggerUrl"] = $"ws://{HostAndPort}/devtools/page/{target.Id}",
+        };
+    }
+
+    private static Task WriteJsonAsync(HttpContext context, JsonNode json)
+    {
+        context.Response.ContentType = "application/json; charset=UTF-8";
+        return context.Response.WriteAsync(json.ToJsonString(), Encoding.UTF8);
+    }
+}

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Cdp</RootNamespace>
+    <Description>A minimal Chrome DevTools Protocol server of ManagedWebEngine: HTTP endpoints, WebSocket sessions and the domains on top of the host messages.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Cdp.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Kestrel and its WebSockets: part of the ASP.NET Core shared framework, no extra package, Linux and Windows alike. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The headless host's own PNG encoder, shared as source: Cdp may reference only the contracts. -->
+    <Compile Include="..\..\Hosts\ManagedWebEngine.Host.Headless\PngEncoder.cs" Link="PngEncoder.cs" />
+  </ItemGroup>
+</Project>

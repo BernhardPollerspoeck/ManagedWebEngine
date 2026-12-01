@@ -1,8 +1,16 @@
 using System.Globalization;
+using ManagedWebEngine.Cdp;
 using ManagedWebEngine.Host.Headless;
 
 // render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]
-const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]";
+// serve --cdp-port <port> [--width 1024] [--height 768]
+const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]\n"
+    + "       serve --cdp-port <port> [--width 1024] [--height 768]";
+
+if (args.Length >= 1 && args[0] == "serve")
+{
+    return await ServeAsync(args);
+}
 
 if (args.Length < 2 || args[0] != "render")
 {
@@ -89,4 +97,76 @@ catch (Exception exception) when (exception is IOException or UnauthorizedAccess
 {
     Console.Error.WriteLine($"Failed to write {output}: {exception.Message}");
     return 1;
+}
+
+// Runs the CDP server on 127.0.0.1 until Ctrl+C, SIGTERM or the client's Browser.close.
+static async Task<int> ServeAsync(string[] args)
+{
+    int? port = null;
+    var width = 1024;
+    var height = 768;
+    for (var i = 1; i < args.Length; i++)
+    {
+        var hasValue = i + 1 < args.Length;
+        var value = hasValue && int.TryParse(args[i + 1], CultureInfo.InvariantCulture, out var parsed) ? parsed : -1;
+        switch (args[i])
+        {
+            case "--cdp-port" when value is >= 0 and <= 65535:
+                port = value;
+                i++;
+                break;
+            case "--width" when value > 0:
+                width = value;
+                i++;
+                break;
+            case "--height" when value > 0:
+                height = value;
+                i++;
+                break;
+            default:
+                Console.Error.WriteLine($"Invalid argument \"{args[i]}\".");
+                Console.Error.WriteLine(Usage);
+                return 2;
+        }
+    }
+
+    if (port is null)
+    {
+        Console.Error.WriteLine(Usage);
+        return 2;
+    }
+
+    using var stop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) =>
+    {
+        e.Cancel = true;
+        stop.Cancel();
+    };
+    AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Cancel();
+
+    await using var engine = HeadlessEngine.Start();
+    CdpServer server;
+    try
+    {
+        server = await CdpServer.StartAsync(engine, new CdpServerOptions { Port = port.Value, Width = width, Height = height }, stop.Token);
+    }
+    catch (IOException exception)
+    {
+        Console.Error.WriteLine($"Failed to listen on 127.0.0.1:{port}: {exception.Message}");
+        return 1;
+    }
+
+    await using (server)
+    {
+        Console.WriteLine($"DevTools listening on {server.BrowserWebSocketUrl}");
+        try
+        {
+            await server.Closed.WaitAsync(stop.Token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    return 0;
 }

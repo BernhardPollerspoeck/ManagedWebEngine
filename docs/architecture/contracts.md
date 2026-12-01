@@ -1602,3 +1602,10 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
 | 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
 | 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |
+
+### 9.7 Changes found while adding the CDP server (#1160)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 5.1, 5.2 | — | new host message `SerializeDocument(Page, long RequestId)` and engine message `DocumentSerialized(Page, long RequestId, string Html)`: the shown document (doctype and root element) serialized by Core's HTML serializer, empty before the first document | `DOM.getOuterHTML` of the CDP server |
+| 9.2 | CDP postponed | `src/Tooling/ManagedWebEngine.Cdp` (references only Host.Abstractions; Kestrel from the ASP.NET Core shared framework) and the headless console command `serve --cdp-port` | #1160, first step towards Playwright and agent control |

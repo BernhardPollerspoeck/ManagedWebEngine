@@ -26,7 +26,8 @@ src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementati
 src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
 src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL)
 src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
-src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console command "render"; HeadlessEngine.cs is its composition root, the only place that names implementations
+src/Tooling/ManagedWebEngine.Cdp      minimal Chrome DevTools Protocol server (Kestrel from the ASP.NET Core shared framework): HTTP endpoints, WebSocket sessions and domains on top of IEngineConnection, references only Host.Abstractions
+src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console commands "render" and "serve" (CDP); HeadlessEngine.cs is its composition root, the only place that names implementations
 src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app): address bar, back/forward/reload, page surface, scrollbar; DemoEngine.cs is its composition root
 src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/ and Table/ formatting contexts; its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
@@ -36,6 +37,7 @@ tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message
 tests/ManagedWebEngine.<Module>.<Implementation>.Tests   unit tests of an implementation (Text.HarfBuzz, Text.Unicode)
 tests/ManagedWebEngine.Paint.Skia.Tests  unit tests of the Skia paint backend: display lists rendered to PNG, pixels compared
 tests/ManagedWebEngine.Host.Headless.Tests   PNG encoder tests and the end-to-end tests (local HTTP server and files rendered to PNG, pixels checked)
+tests/ManagedWebEngine.Cdp.Tests     the CDP server with the real engine against a ClientWebSocket client on a free port
 tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, history, view-model against a scripted engine) and the window screenshot `screenshots/demo/start-page.png` on Avalonia's headless platform; no real window opens
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
 tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step
@@ -82,6 +84,22 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - Exit code 0 on success. On failure (network error, unsupported content type, engine fault, no frame within 60 s) it prints the reason and exits with 1; if the document could not be loaded, the PNG holds the engine's error page. Wrong arguments exit with 2.
 - Only the embedded fonts are used (Noto Sans, Noto Sans Mono), so a page renders the same on every machine.
 - Flex and table containers are laid out as block containers until their formatting contexts are merged; then `HeadlessEngine.cs` gets the real ones.
+
+### CDP server in the headless host
+
+`serve` runs the headless host as a Chrome DevTools Protocol server until Ctrl+C, SIGTERM or a client's `Browser.close`:
+
+```
+dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll \
+  serve --cdp-port <port> [--width 1024] [--height 768]
+# or: dotnet run --project src/Hosts/ManagedWebEngine.Host.Headless -c Release -- serve --cdp-port 9222
+```
+
+- It binds to `127.0.0.1` only and prints `DevTools listening on ws://127.0.0.1:<port>/devtools/browser/<id>`. `--cdp-port 0` picks a free port; `--width`/`--height` are the viewport of new targets in CSS px.
+- HTTP: `/json/version`, `/json/list` (also `/json`), `/json/new?<url>` (GET or PUT); WebSockets: the browser URL from `/json/version` and `ws://127.0.0.1:<port>/devtools/page/<targetId>` per page.
+- Domains: `Browser.getVersion`/`close`; `Target.getTargets`/`createTarget`/`closeTarget`/`attachToTarget` (flatten sessions only)/`setDiscoverTargets`; `Page.enable`/`navigate`/`reload`/`stopLoading`/`getFrameTree`/`captureScreenshot` (png, clip, captureBeyondViewport) with the events `frameNavigated`, `domContentEventFired`, `loadEventFired` and `lifecycleEvent` (init, DOMContentLoaded, load); `Emulation.setDeviceMetricsOverride`; `Input.dispatchMouseEvent`/`dispatchKeyEvent`/`insertText`; `DOM.getDocument` (root only) and `DOM.getOuterHTML` (root); `Runtime.enable`, while `Runtime.evaluate` answers with the error "JavaScript not available yet". Other methods answer with the standard error -32601 "method not found".
+- A clicked link is followed by the server (the engine leaves link navigation to the host). Playwright's `connectOverCDP` does not work yet (it needs JavaScript and more domains).
+- It needs the ASP.NET Core runtime (`Microsoft.AspNetCore.App`, part of the .NET SDK and of the ASP.NET Core runtime installers).
 
 ### Demo window (desktop app)
 
