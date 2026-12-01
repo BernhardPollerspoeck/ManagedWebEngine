@@ -360,9 +360,38 @@ public abstract class CssParserContract
     }
 
     [Fact]
-    public void Calc_with_percentages_is_dropped()
+    public void Calc_with_percentages_is_an_expression_tree()
     {
-        Assert.DoesNotContain(Declarations("width: calc(100% - 10px)"), d => d.Property == PropertyId.Width);
+        var math = Assert.IsType<CssMath>(Value(Declarations("width: calc(100% - 2rem)"), PropertyId.Width));
+
+        Assert.Equal(new CalcSum(new CalcPercentage(100), new CalcProduct(new CalcLength(2, LengthUnit.Rem), -1)), math.Expression);
+    }
+
+    [Fact]
+    public void Min_max_and_clamp_nest_into_the_expression()
+    {
+        var declarations = Declarations("max-width: min(600px, 100%); font-size: clamp(1rem, 2.5vw, 2rem); left: calc(max(10%, 20px) * 2)");
+
+        Assert.Equal(new CalcMin(new CalcLength(600, LengthUnit.Px), new CalcPercentage(100)),
+            Assert.IsType<CssMath>(Value(declarations, PropertyId.MaxWidth)).Expression);
+        Assert.Equal(
+            new CalcMax(new CalcLength(1, LengthUnit.Rem), new CalcMin(new CalcLength(2.5f, LengthUnit.Vw), new CalcLength(2, LengthUnit.Rem))),
+            Assert.IsType<CssMath>(Value(declarations, PropertyId.FontSize)).Expression);
+        Assert.Equal(new CalcProduct(new CalcMax(new CalcPercentage(10), new CalcLength(20, LengthUnit.Px)), 2),
+            Assert.IsType<CssMath>(Value(declarations, PropertyId.Left)).Expression);
+    }
+
+    [Theory]
+    [InlineData("width: calc(2px * 3px)")]
+    [InlineData("width: calc(10px + 2)")]
+    [InlineData("width: calc(4)")]
+    [InlineData("width: calc(10% / 0)")]
+    [InlineData("width: min(10px, 2)")]
+    [InlineData("width: clamp(1px, 2px)")]
+    [InlineData("color: calc(10% + 1px)")]
+    public void Invalid_math_expressions_are_dropped(string declaration)
+    {
+        Assert.Empty(Declarations(declaration));
     }
 
     [Fact]
