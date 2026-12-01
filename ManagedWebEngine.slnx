@@ -18,6 +18,7 @@
     <Project Path="src/Rendering/ManagedWebEngine.Images.Abstractions/ManagedWebEngine.Images.Abstractions.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Paint.Abstractions/ManagedWebEngine.Paint.Abstractions.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Layout.Abstractions/ManagedWebEngine.Layout.Abstractions.csproj" />
+    <Project Path="src/Rendering/ManagedWebEngine.Layout/ManagedWebEngine.Layout.csproj" />
   </Folder>
   <Folder Name="/src/Hosts/">
     <Project Path="src/Hosts/ManagedWebEngine.Host.Abstractions/ManagedWebEngine.Host.Abstractions.csproj" />
@@ -27,6 +28,7 @@
     <Project Path="tests/ManagedWebEngine.Dom.Tests/ManagedWebEngine.Dom.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Core.Tests/ManagedWebEngine.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Contracts.Tests/ManagedWebEngine.Contracts.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Layout.Tests/ManagedWebEngine.Layout.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />

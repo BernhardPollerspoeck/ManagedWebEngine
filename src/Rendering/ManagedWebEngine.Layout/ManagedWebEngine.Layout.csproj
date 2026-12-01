@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Layout</RootNamespace>
+    <Description>The own layout of ManagedWebEngine: box tree, dispatcher, block and inline formatting contexts.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Layout.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+    <ProjectReference Include="..\..\Css\ManagedWebEngine.Css.Abstractions\ManagedWebEngine.Css.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Text.Abstractions\ManagedWebEngine.Text.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Layout.Abstractions\ManagedWebEngine.Layout.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

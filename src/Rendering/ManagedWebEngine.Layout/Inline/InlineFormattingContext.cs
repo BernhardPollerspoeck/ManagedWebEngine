@@ -1,0 +1,373 @@
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Text;
+
+namespace ManagedWebEngine.Layout.Inline;
+
+/// <summary>
+/// Inline flow (CSS 2.2 §9.4.2, §10.8; CSS Text 3): lays out the inline content of a block container into line boxes:
+/// white space collapsing, text-transform, shaping through the Text contract, line breaking at the line breaker's
+/// opportunities, text-align (incl. justify), line-height, vertical-align, inline padding/borders/margins and atomic
+/// inlines (inline-blocks and inline replaced elements, laid out through <see cref="ILayoutContext.LayoutChild"/>).
+/// </summary>
+public sealed class InlineFormattingContext : IFormattingContext
+{
+    private const float Epsilon = 0.01f;
+
+    public LayoutResult Layout(Box box, in ConstraintSpace space, ILayoutContext context)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        ArgumentNullException.ThrowIfNull(context);
+        var style = box.Style;
+        var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
+        var ctx = context;
+        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, () => ComputeIntrinsicSizes(box, ctx));
+        var contentLeft = edges.Border.Left + edges.Padding.Left;
+        var contentTop = edges.Border.Top + edges.Padding.Top;
+        var contentWidth = Math.Max(0, borderWidth - contentLeft - edges.Border.Right - edges.Padding.Right);
+        var definiteHeight = LayoutHelpers.DefiniteContentBlockSize(box, edges, space);
+
+        var items = InlineItemCollector.Collect(box);
+        var paragraph = Prepare(items, context);
+        var atomics = new Dictionary<InlineItem, (LayoutResult Result, Edges Margin)>();
+        foreach (var item in items)
+        {
+            if (item.Kind == InlineItemKind.Atomic)
+            {
+                var childEdges = BoxModel.ResolveEdges(item.Box.Style, contentWidth);
+                var available = Math.Max(0, contentWidth - childEdges.Margin.Left - childEdges.Margin.Right);
+                var result = context.LayoutChild(item.Box, new ConstraintSpace(available, null, contentWidth, definiteHeight));
+                atomics[item] = (result, childEdges.Margin);
+            }
+        }
+
+        var lines = BreakLines(items, paragraph, contentWidth, contentWidth,
+            item => atomics[item].Result.Fragment.Size.Width + atomics[item].Margin.Left + atomics[item].Margin.Right);
+
+        var children = new List<Fragment>();
+        var y = 0f;
+        float? firstBaseline = null;
+        float? lastBaseline = null;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            var isLast = i == lines.Count - 1 || line.EndsWithForcedBreak;
+            var builder = new LineBuilder(box, context, contentWidth, definiteHeight, atomics);
+            var fragment = builder.Build(line, isLast, new Point(contentLeft, contentTop + y));
+            children.Add(fragment);
+            firstBaseline ??= contentTop + y + fragment.Baseline;
+            lastBaseline = contentTop + y + fragment.Baseline;
+            y += fragment.Size.Height;
+        }
+
+        if (items.FirstOrDefault(item => item.Kind == InlineItemKind.Marker) is { } markerItem)
+        {
+            var marker = context.LayoutChild(markerItem.Box, new ConstraintSpace(contentWidth, null, contentWidth, definiteHeight));
+            var markerBaseline = marker.FirstBaseline ?? 0;
+            var markerY = (firstBaseline ?? contentTop + markerBaseline) - markerBaseline;
+            children.Insert(0, LayoutHelpers.MoveTo(marker.Fragment, new Point(contentLeft - marker.Fragment.Size.Width, markerY)));
+        }
+
+        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, y);
+        var clips = LayoutHelpers.ClipsOverflow(style);
+        var boxFragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
+            children, clips, box.Background);
+        return new LayoutResult(boxFragment)
+        {
+            FirstBaseline = clips ? null : firstBaseline,
+            LastBaseline = clips ? null : lastBaseline,
+        };
+    }
+
+    public IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        ArgumentNullException.ThrowIfNull(context);
+        var items = InlineItemCollector.Collect(box);
+        var paragraph = Prepare(items, context);
+        var sizes = new Dictionary<InlineItem, (IntrinsicSizes Sizes, float Margins)>();
+        foreach (var item in items)
+        {
+            if (item.Kind == InlineItemKind.Atomic)
+            {
+                var margins = LayoutHelpers.FixedMargin(item.Box.Style.MarginLeft) + LayoutHelpers.FixedMargin(item.Box.Style.MarginRight);
+                sizes[item] = (context.GetIntrinsicSizes(item.Box), margins);
+            }
+        }
+
+        var min = BreakLines(items, paragraph, 0, 0, item => sizes[item].Sizes.MinContent + sizes[item].Margins)
+            .Select(line => line.Width).DefaultIfEmpty(0).Max();
+        var max = BreakLines(items, paragraph, float.PositiveInfinity, 0, item => sizes[item].Sizes.MaxContent + sizes[item].Margins)
+            .Select(line => line.Width).DefaultIfEmpty(0).Max();
+        return LayoutHelpers.ApplyOwnWidth(box.Style, min, max);
+    }
+
+    /// <summary>Shapes the text items and finds the break opportunities of the whole paragraph.</summary>
+    private static Paragraph Prepare(List<InlineItem> items, ILayoutContext context)
+    {
+        var text = new System.Text.StringBuilder();
+        var wrap = new List<bool>();
+        foreach (var item in items)
+        {
+            if (item.Kind == InlineItemKind.Text)
+            {
+                item.ParagraphStart = text.Length;
+                text.Append(item.Text);
+                var allowed = item.Box.Style.TextWrapMode == TextWrapMode.Wrap;
+                for (var i = 0; i < item.Text.Length; i++)
+                {
+                    wrap.Add(allowed);
+                }
+
+                var shaped = context.Shaper.Shape(item.Text, LayoutHelpers.ShapeOptionsOf(item.Box.Style));
+                var advances = new float[item.Text.Length];
+                foreach (var run in shaped.Runs)
+                {
+                    for (var g = 0; g < run.GlyphIds.Length; g++)
+                    {
+                        var cluster = run.Clusters[g];
+                        if (cluster >= 0 && cluster < advances.Length)
+                        {
+                            advances[cluster] += run.Advances[g];
+                        }
+                    }
+                }
+
+                item.Shaped = shaped;
+                item.Advances = advances;
+            }
+            else if (item.Kind == InlineItemKind.Atomic)
+            {
+                item.ParagraphStart = text.Length;
+                text.Append('￼');
+                wrap.Add(true);
+            }
+        }
+
+        var breaks = new LineBreakKind[text.Length];
+        context.LineBreaker.FindBreakOpportunities(text.ToString(), null, breaks);
+        return new Paragraph(breaks, wrap.ToArray());
+    }
+
+    private sealed record Paragraph(LineBreakKind[] Breaks, bool[] Wrap)
+    {
+        /// <summary>A break before paragraph index i is allowed, and the content before it may wrap.</summary>
+        public bool CanBreakBefore(int index) =>
+            index > 0 && index < Breaks.Length && Breaks[index] != LineBreakKind.None && Wrap[index - 1];
+    }
+
+    /// <summary>Greedy line breaking: content between two break opportunities moves to the next line as a whole.</summary>
+    private static List<LineData> BreakLines(List<InlineItem> items, Paragraph paragraph, float available, float percentageBase,
+        Func<InlineItem, float> atomicWidth)
+    {
+        var lines = new List<LineData>();
+        var line = new LineData([]);
+        var pending = new List<Piece>();
+        var open = new List<InlineBox>();
+        var paragraphIndex = 0;
+
+        void Commit()
+        {
+            if (pending.Count == 0)
+            {
+                return;
+            }
+
+            var width = pending.Sum(p => p.Width);
+            if (line.HasContent && line.Width + width - TrailingSpace(pending) > available + Epsilon)
+            {
+                Finish(forced: false);
+            }
+
+            if (!line.HasContent)
+            {
+                TrimLeadingSpace(pending);
+            }
+
+            line.Pieces.AddRange(pending);
+            line.Width += pending.Sum(p => p.Width);
+            pending.Clear();
+        }
+
+        void Finish(bool forced)
+        {
+            TrimTrailingSpace(line);
+            line.EndsWithForcedBreak = forced;
+            lines.Add(line);
+            line = new LineData([.. open]);
+        }
+
+        foreach (var item in items)
+        {
+            switch (item.Kind)
+            {
+                case InlineItemKind.Text:
+                    var start = 0;
+                    for (var j = 0; j <= item.Text.Length; j++)
+                    {
+                        var boundary = j == item.Text.Length || (j > 0 && paragraph.CanBreakBefore(item.ParagraphStart + j));
+                        if (j == 0 && paragraph.CanBreakBefore(item.ParagraphStart))
+                        {
+                            Commit();
+                        }
+
+                        if (!boundary)
+                        {
+                            continue;
+                        }
+
+                        if (j > start)
+                        {
+                            pending.Add(new Piece(item, start, j, Sum(item.Advances, start, j)));
+                        }
+
+                        if (j < item.Text.Length)
+                        {
+                            Commit();
+                        }
+
+                        start = j;
+                    }
+
+                    paragraphIndex = item.ParagraphStart + item.Text.Length;
+                    break;
+                case InlineItemKind.Open:
+                    if (paragraph.CanBreakBefore(paragraphIndex))
+                    {
+                        Commit();
+                    }
+
+                    var openEdges = BoxModel.ResolveEdges(item.Box.Style, percentageBase);
+                    pending.Add(new Piece(item, 0, 0, openEdges.Margin.Left + openEdges.Border.Left + openEdges.Padding.Left));
+                    open.Add((InlineBox)item.Box);
+                    break;
+                case InlineItemKind.Close:
+                    var closeEdges = BoxModel.ResolveEdges(item.Box.Style, percentageBase);
+                    pending.Add(new Piece(item, 0, 0, closeEdges.Margin.Right + closeEdges.Border.Right + closeEdges.Padding.Right));
+                    open.Remove((InlineBox)item.Box);
+                    break;
+                case InlineItemKind.Atomic:
+                    if (paragraph.CanBreakBefore(item.ParagraphStart))
+                    {
+                        Commit();
+                    }
+
+                    pending.Add(new Piece(item, 0, 0, atomicWidth(item)));
+                    paragraphIndex = item.ParagraphStart + 1;
+                    break;
+                case InlineItemKind.ForcedBreak:
+                    Commit();
+                    Finish(forced: true);
+                    break;
+            }
+        }
+
+        Commit();
+        if (line.Pieces.Count > 0)
+        {
+            Finish(forced: false);
+        }
+
+        lines.RemoveAll(l => !l.IsVisible);
+        return lines;
+    }
+
+    private static float Sum(float[] advances, int start, int end)
+    {
+        var sum = 0f;
+        for (var i = start; i < end; i++)
+        {
+            sum += advances[i];
+        }
+
+        return sum;
+    }
+
+    private static bool IsCollapsible(InlineItem item) =>
+        item.Box.Style.WhiteSpaceCollapse is WhiteSpaceCollapse.Collapse or WhiteSpaceCollapse.PreserveBreaks;
+
+    // Width of the collapsible spaces at the end of the pieces: they hang and do not count for fitting.
+    private static float TrailingSpace(List<Piece> pieces)
+    {
+        for (var i = pieces.Count - 1; i >= 0; i--)
+        {
+            var piece = pieces[i];
+            if (piece.Item.Kind == InlineItemKind.Close)
+            {
+                continue;
+            }
+
+            return piece.Item.Kind == InlineItemKind.Text && piece.End > piece.Start && piece.Item.Text[piece.End - 1] == ' '
+                && IsCollapsible(piece.Item)
+                ? piece.Item.Advances[piece.End - 1]
+                : 0;
+        }
+
+        return 0;
+    }
+
+    private static void TrimLeadingSpace(List<Piece> pieces)
+    {
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            var piece = pieces[i];
+            if (piece.Item.Kind == InlineItemKind.Open)
+            {
+                continue;
+            }
+
+            if (piece.Item.Kind == InlineItemKind.Text && piece.End > piece.Start && piece.Item.Text[piece.Start] == ' '
+                && IsCollapsible(piece.Item))
+            {
+                pieces[i] = piece with { Start = piece.Start + 1, Width = piece.Width - piece.Item.Advances[piece.Start] };
+            }
+
+            return;
+        }
+    }
+
+    private static void TrimTrailingSpace(LineData line)
+    {
+        var trailing = TrailingSpace(line.Pieces);
+        if (trailing == 0)
+        {
+            return;
+        }
+
+        for (var i = line.Pieces.Count - 1; i >= 0; i--)
+        {
+            var piece = line.Pieces[i];
+            if (piece.Item.Kind == InlineItemKind.Text)
+            {
+                line.Pieces[i] = piece with { End = piece.End - 1, Width = piece.Width - trailing };
+                line.Width -= trailing;
+                return;
+            }
+        }
+    }
+
+    internal readonly record struct Piece(InlineItem Item, int Start, int End, float Width);
+
+    /// <param name="OpenAtStart">Inline boxes that started on an earlier line and continue on this one.</param>
+    internal sealed class LineData(IReadOnlyList<InlineBox> openAtStart)
+    {
+        public IReadOnlyList<InlineBox> OpenAtStart { get; } = openAtStart;
+
+        public List<Piece> Pieces { get; } = [];
+
+        public float Width { get; set; }
+
+        public bool EndsWithForcedBreak { get; set; }
+
+        public bool HasContent => Pieces.Any(p => p.Item.Kind is InlineItemKind.Text or InlineItemKind.Atomic);
+
+        /// <summary>
+        /// CSS 2.2 §9.4.2: a line with no text, no preserved white space, no atomic inline and no inline box with margins,
+        /// borders or padding is treated as zero-height and dropped. A forced break makes a line.
+        /// </summary>
+        public bool IsVisible => EndsWithForcedBreak
+            || Pieces.Any(p => p.Item.Kind == InlineItemKind.Atomic
+                || (p.Item.Kind == InlineItemKind.Text && p.End > p.Start)
+                || (p.Item.Kind is InlineItemKind.Open or InlineItemKind.Close && p.Width != 0));
+    }
+}
