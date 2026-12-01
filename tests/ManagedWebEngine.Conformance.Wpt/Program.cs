@@ -38,7 +38,7 @@ var renders = new ConcurrentDictionary<string, Lazy<Task<Rendering>>>(StringComp
 var tests = Directory.EnumerateFiles(Path.Combine(wptFolder, "css"), "*", SearchOption.AllDirectories)
     .Where(path => testExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
     .Select(path => Path.GetRelativePath(wptFolder, path).Replace('\\', '/'))
-    .Where(relative => !IsSupportFile(relative))
+    .Where(relative => !IsSupportFile(relative) && !IsLeftOut(relative))
     .Where(relative => Load(server.BaseUrl + relative) is { IsReftest: true, NeedsJavaScript: false })
     .Order(StringComparer.Ordinal)
     .ToList();
@@ -205,6 +205,11 @@ static bool IsSupportFile(string relative)
     return parts[..^1].Any(part => part is "support" or "reference" or "references" or "resources")
         || name.EndsWith("-ref", StringComparison.Ordinal) || name.EndsWith("-notref", StringComparison.Ordinal);
 }
+
+// Never run, even if vendored: .sub. pages need the WPT server's template substitution ({{host}}, ?pipe=...), which
+// the static server does not do, and tentative tests check behaviour that is not specified yet.
+static bool IsLeftOut(string relative) =>
+    relative.Contains(".sub.", StringComparison.Ordinal) || relative.Contains("tentative", StringComparison.Ordinal);
 
 // css/CSS2/<chapter> for CSS 2, css/<spec> for the other specs.
 static string Area(string test)

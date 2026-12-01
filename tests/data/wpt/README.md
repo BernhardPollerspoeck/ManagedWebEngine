@@ -13,8 +13,11 @@ The reftests of [web-platform-tests](https://github.com/web-platform-tests/wpt) 
   references, and the files they use (style sheets, images, fonts found in `href`, `src`, `url()` and `@import`,
   also outside the directories, e.g. `css/support/`, `images/`), plus `fonts/Ahem.ttf` and `fonts/ahem.css`.
 - Left out: tests that need JavaScript (testharness.js tests and reftests with a script in the page or a reference;
-  listed in `needs-javascript.txt`, counted in the report), `-print`, `-manual`, `-crash` and `-tentative` tests and
-  paged-media tests, and every other WPT directory.
+  listed in `needs-javascript.txt`, counted in the report); `-print`, `-manual` and `-crash` tests and paged-media
+  tests; tentative tests (`tentative` in the file name or a `tentative/` folder: behaviour not specified yet);
+  `.sub.` tests (they need the WPT server's template substitution such as `{{host}}` or `?pipe=`, which the runner's
+  static server does not do); and every other WPT directory. A tentative file can still be here as the reference of a
+  test that is not tentative. The runner skips `.sub.` and tentative pages as well, should one be vendored again.
 - License: BSD 3-Clause, see `LICENSE.md` (copied unchanged from the upstream repository). The Ahem font is in the
   public domain (see `fonts/` upstream).
 
