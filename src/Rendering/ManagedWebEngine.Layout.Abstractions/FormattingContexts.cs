@@ -49,6 +49,13 @@ public readonly record struct ConstraintSpace(
     /// height is its content height plus borders and padding (a column flex item's content size). Not with IsFixedBlockSize.
     /// </summary>
     public bool IsContentBlockSize { get; init; }
+
+    /// <summary>
+    /// The floats of the enclosing block formatting context that this box's line boxes and children avoid, in the frame of
+    /// the box's border box (origin at its top left corner). Null or empty for a box that establishes a new block formatting
+    /// context or has no floats around it.
+    /// </summary>
+    public ExclusionSpace? Exclusions { get; init; }
 }
 
 public readonly record struct IntrinsicSizes(float MinContent, float MaxContent);
@@ -68,6 +75,12 @@ public sealed record LayoutResult(BoxFragment Fragment)
 
     /// <summary>The same through the box's bottom edge; an empty box reports the same set as before.</summary>
     public CollapsedMargins CollapsedMarginAfter { get; init; }
+
+    /// <summary>
+    /// For a box that does not establish a block formatting context: the floats of the enclosing context after this box,
+    /// the incoming ones plus those placed inside it, in the frame of the box's border box. Null if there are none.
+    /// </summary>
+    public ExclusionSpace? Exclusions { get; init; }
 }
 
 /// <summary>

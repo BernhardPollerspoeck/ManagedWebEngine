@@ -15,11 +15,14 @@ internal sealed class LineBuilder(
 {
     private enum NodeKind : byte { Root, Inline, Text, Atomic }
 
-    /// <summary>Builds the line at the given offset (relative to the container's border box).</summary>
-    public LineFragment Build(LineData line, bool isLast, Point offset)
+    /// <summary>
+    /// Builds the line at the given offset (relative to the container's border box); <paramref name="lineWidth"/> is the
+    /// width of the line box, shorter than the content width next to floats.
+    /// </summary>
+    public LineFragment Build(LineData line, bool isLast, Point offset, float lineWidth)
     {
         // Horizontal: text-align and justification.
-        var free = contentWidth - line.Width;
+        var free = lineWidth - line.Width;
         var align = container.Style.TextAlign;
         var spaces = align == TextAlign.Justify && !isLast ? CountSpaces(line) : 0;
         var extraPerSpace = spaces > 0 && free > 0 ? free / spaces : 0;
@@ -150,7 +153,7 @@ internal sealed class LineBuilder(
             BuildFragments(child, 0, above, 0, 0, children);
         }
 
-        return new LineFragment(offset, new Size(contentWidth, above + below), children, above);
+        return new LineFragment(offset, new Size(lineWidth, above + below), children, above);
     }
 
     private Node CreateStrutNode(NodeKind kind, Box box, Node? parent)
