@@ -1,7 +1,7 @@
 namespace ManagedWebEngine.Host;
 
 // All messages are sealed records of plain data (design section 5): int, long, float, bool, string,
-// enums of this assembly and other message records. No streams, delegates, interfaces or engine objects.
+// enums of this assembly, other message records and arrays of them. No streams, delegates, interfaces or engine objects.
 
 public readonly record struct PageId(int Value);
 
@@ -52,6 +52,9 @@ public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
 /// <summary>Scrolls the viewport so its top left corner is at X, Y of the document in CSS px (clamped by the engine).</summary>
 public sealed record ScrollTo(PageId Page, float X, float Y) : HostMessage(Page);
 
+/// <summary>Asks for the page as text; the engine answers with <see cref="PageText"/> carrying the same RequestId.</summary>
+public sealed record GetPageText(PageId Page, long RequestId) : HostMessage(Page);
+
 /// <summary>The host is done with the frame's buffer; the engine may reuse it and may send the next frame.</summary>
 public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
 
@@ -95,6 +98,24 @@ public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessa
 /// the host decides (its history and address bar) and sends Navigate.
 /// </summary>
 public sealed record LinkClicked(PageId Page, string Url) : EngineMessage(Page);
+
+/// <summary>
+/// The answer to <see cref="GetPageText"/>: the rendered text of the document in reading order, one paragraph per block,
+/// headings marked with "#" by level (Markdown style), and every link marked with "[n] " before its text, where n is
+/// the link's <see cref="PageTextLink.Index"/>. Empty Title, Url and Text while the page has no document.
+/// </summary>
+public sealed record PageText(PageId Page, long RequestId, string Title, string Url, string Text, PageTextLink[] Links)
+    : EngineMessage(Page)
+{
+    public bool Equals(PageText? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Title == other.Title && Url == other.Url
+        && Text == other.Text && Links.AsSpan().SequenceEqual(other.Links);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Title, Url, Text, Links.Length);
+}
+
+/// <summary>A link of <see cref="PageText"/>: Index from 1 in reading order, Href resolved, bounds in document CSS px.</summary>
+public readonly record struct PageTextLink(int Index, string Text, string Href, float X, float Y, float Width, float Height);
 
 /// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);

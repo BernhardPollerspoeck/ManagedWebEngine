@@ -85,6 +85,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.Pointer(pointer);
                 break;
 
+            case GetPageText request when _pages.TryGetValue(request.Page, out var page):
+                page.PublishText(request.RequestId);
+                break;
+
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):
                 page.Acknowledge(ack.FrameId);
                 break;

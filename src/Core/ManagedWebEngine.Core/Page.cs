@@ -175,18 +175,40 @@ internal sealed class Page : IDisposable
     /// <c>&lt;area href&gt;</c>) ancestor, resolved against <paramref name="baseUrl"/>. Null if there is none or the href
     /// is not a valid URL.
     /// </summary>
-    internal static string? ResolveLink(Node? node, Url baseUrl)
+    internal static string? ResolveLink(Node? node, Url baseUrl) =>
+        LinkElement(node)?.GetAttribute(AttributeNames.Href) is { } href && Url.TryParse(href.Trim(), baseUrl, out var url)
+            ? url!.Href
+            : null;
+
+    /// <summary>The nearest <c>&lt;a href&gt;</c> or <c>&lt;area href&gt;</c> of <paramref name="node"/> or its ancestors.</summary>
+    internal static Element? LinkElement(Node? node)
     {
         for (var current = node; current is not null; current = current.ParentNode)
         {
             if (current is Element { IsHtml: true } element && element.LocalName is HtmlNames.A or HtmlNames.Area
-                && element.GetAttribute(AttributeNames.Href) is { } href)
+                && element.HasAttribute(AttributeNames.Href))
             {
-                return Url.TryParse(href.Trim(), baseUrl, out var url) ? url!.Href : null;
+                return element;
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Publishes the page as text (<see cref="PageText"/>) from the fragments of the last frame: all empty while the page
+    /// has no document, and without text and links until the document's first frame is laid out.
+    /// </summary>
+    public void PublishText(long requestId)
+    {
+        if (_document is not { } document || _baseUrl is not { } baseUrl)
+        {
+            Publish(new PageText(_id, requestId, string.Empty, string.Empty, string.Empty, []));
+            return;
+        }
+
+        var (text, links) = _fragments is { } fragments ? PageTextBuilder.Build(fragments, baseUrl) : (string.Empty, []);
+        Publish(new PageText(_id, requestId, document.Title, document.Url.Href, text, links));
     }
 
     private Size Viewport => new(Width / DeviceScale, Height / DeviceScale);

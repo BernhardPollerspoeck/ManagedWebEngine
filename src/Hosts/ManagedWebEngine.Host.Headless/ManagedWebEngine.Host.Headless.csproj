@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Headless.Tests" />
+    <!-- The MCP server encodes its screenshots with the PNG encoder. -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Mcp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
