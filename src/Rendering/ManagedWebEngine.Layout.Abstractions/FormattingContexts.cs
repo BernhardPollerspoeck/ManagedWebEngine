@@ -19,6 +19,13 @@ public interface IFormattingContext
 
     /// <summary>Min-content and max-content inline size, for shrink-to-fit, flex basis and table column widths.</summary>
     IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context);
+
+    /// <summary>
+    /// The min-content and max-content inline size of the box's contents plus its borders and padding, ignoring the box's
+    /// own width, min-width and max-width: the content size of a flex item (automatic minimum size, flex-basis: content).
+    /// A context that does not distinguish the two falls back to <see cref="ComputeIntrinsicSizes"/>.
+    /// </summary>
+    IntrinsicSizes ComputeContentIntrinsicSizes(Box box, ILayoutContext context) => ComputeIntrinsicSizes(box, context);
 }
 
 /// <param name="AvailableInlineSize">Definite width the box may use; with IsFixedInlineSize: the box's border-box width.</param>
@@ -36,6 +43,12 @@ public readonly record struct ConstraintSpace(
 
     /// <summary>The parent dictates the height (stretched flex item, table cell height).</summary>
     public bool IsFixedBlockSize { get; init; }
+
+    /// <summary>
+    /// The parent measures the content height: the box's height, min-height and max-height are ignored and its border-box
+    /// height is its content height plus borders and padding (a column flex item's content size). Not with IsFixedBlockSize.
+    /// </summary>
+    public bool IsContentBlockSize { get; init; }
 }
 
 public readonly record struct IntrinsicSizes(float MinContent, float MaxContent);
@@ -81,6 +94,9 @@ public interface ILayoutContext
     LayoutResult LayoutChild(Box child, in ConstraintSpace space);
 
     IntrinsicSizes GetIntrinsicSizes(Box child);
+
+    /// <summary>The child's content-only intrinsic sizes (see <see cref="IFormattingContext.ComputeContentIntrinsicSizes"/>).</summary>
+    IntrinsicSizes GetContentIntrinsicSizes(Box child);
 
     IFontSystem Fonts { get; }
 

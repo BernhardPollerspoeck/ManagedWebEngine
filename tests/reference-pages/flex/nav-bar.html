@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flex: nav bar</title>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #fff; }
+  nav { display: flex; align-items: center; gap: 16px; padding: 0 16px; height: 56px; background: #234; color: #fff; }
+  .logo { font-weight: bold; font-size: 20px; }
+  nav a { color: #cde; text-decoration: none; padding: 8px 12px; background: #345; }
+  .push { margin-left: auto; }
+  .button { background: #e84; color: #fff; }
+</style>
+</head>
+<body>
+<nav>
+  <span class="logo">Brand</span>
+  <a href="#">Home</a>
+  <a href="#">Products</a>
+  <a href="#">About</a>
+  <a class="push" href="#">Sign in</a>
+  <a class="button" href="#">Sign up</a>
+</nav>
+<p>The logo and three links sit on the left; margin-left: auto pushes "Sign in" and "Sign up" to the right. All items are centred vertically in the 56px bar.</p>
+</body>
+</html>

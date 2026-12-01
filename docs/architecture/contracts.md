@@ -623,7 +623,7 @@ One sealed, immutable record with typed, init-only properties; no string lookups
 public readonly record struct LengthPercentage(float Value, bool IsPercentage);
 public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);     // Auto, Length, Percentage
 public readonly record struct MaxSize(float Value, LengthKind Kind);                  // None, Length, Percentage
-public enum LengthKind : byte { Auto, Length, Percentage, None }
+public enum LengthKind : byte { Auto, Length, Percentage, None, Content }   // Content only in FlexBasis
 
 public sealed record ComputedStyle
 {
@@ -704,7 +704,7 @@ public sealed record ComputedStyle
     public AlignSelf AlignSelf { get; init; }
     public AlignContent AlignContent { get; init; }
     public float FlexGrow { get; init; } /* FlexShrink */
-    public LengthPercentageAuto FlexBasis { get; init; }          // Auto = use width/height; content keyword later
+    public LengthPercentageAuto FlexBasis { get; init; }          // Auto = use width/height; Content = flex-basis: content
     public int Order { get; init; }
     public LengthPercentage RowGap { get; init; } /* ColumnGap */
 
@@ -918,6 +918,8 @@ public interface IFormattingContext
 
     // Min-content and max-content inline size, for shrink-to-fit, flex basis and table column widths.
     IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context);
+    // The contents' sizes plus borders and padding, without the box's own width/min-width/max-width (flex item content size, #1129).
+    IntrinsicSizes ComputeContentIntrinsicSizes(Box box, ILayoutContext context) => ComputeIntrinsicSizes(box, context);
 }
 
 public readonly record struct ConstraintSpace(
@@ -928,6 +930,7 @@ public readonly record struct ConstraintSpace(
 {
     public bool IsFixedInlineSize { get; init; }     // the parent dictates the width (block in flow, flex item, table cell)
     public bool IsFixedBlockSize { get; init; }      // the parent dictates the height (stretched flex item, table cell height)
+    public bool IsContentBlockSize { get; init; }    // the parent measures the content height: height/min/max ignored (column flex item, #1129)
 }
 
 // The CSS box model, resolved the same way by every context (CSS 2.2 §8, §10). Delivered and unit-tested by WP 0, so the
@@ -971,6 +974,7 @@ public interface ILayoutContext
     // Lays out a child box with the context from FormattingContextSet that matches child.ContentFormattingContext (dispatcher).
     LayoutResult LayoutChild(Box child, in ConstraintSpace space);
     IntrinsicSizes GetIntrinsicSizes(Box child);
+    IntrinsicSizes GetContentIntrinsicSizes(Box child);   // ComputeContentIntrinsicSizes of the child's context (#1129)
     IFontSystem Fonts { get; }
     ITextShaper Shaper { get; }
     ILineBreaker LineBreaker { get; }

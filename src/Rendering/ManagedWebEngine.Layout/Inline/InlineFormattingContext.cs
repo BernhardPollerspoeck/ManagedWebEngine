@@ -82,6 +82,20 @@ public sealed class InlineFormattingContext : IFormattingContext
     public IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context)
     {
         ArgumentNullException.ThrowIfNull(box);
+        var (min, max) = ContentSizes(box, context);
+        return LayoutHelpers.ApplyOwnWidth(box.Style, min, max);
+    }
+
+    public IntrinsicSizes ComputeContentIntrinsicSizes(Box box, ILayoutContext context)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        var (min, max) = ContentSizes(box, context);
+        return LayoutHelpers.ApplyExtras(box.Style, min, max);
+    }
+
+    // The widths of the longest line when breaking at every opportunity (min-content) and only at forced breaks (max-content).
+    private static (float Min, float Max) ContentSizes(Box box, ILayoutContext context)
+    {
         ArgumentNullException.ThrowIfNull(context);
         var items = InlineItemCollector.Collect(box);
         var paragraph = Prepare(items, context);
@@ -99,7 +113,7 @@ public sealed class InlineFormattingContext : IFormattingContext
             .Select(line => line.Width).DefaultIfEmpty(0).Max();
         var max = BreakLines(items, paragraph, float.PositiveInfinity, 0, item => sizes[item].Sizes.MaxContent + sizes[item].Margins)
             .Select(line => line.Width).DefaultIfEmpty(0).Max();
-        return LayoutHelpers.ApplyOwnWidth(box.Style, min, max);
+        return (min, max);
     }
 
     /// <summary>Shapes the text items and finds the break opportunities of the whole paragraph.</summary>
