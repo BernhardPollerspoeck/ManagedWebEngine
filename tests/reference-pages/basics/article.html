@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>A small article</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  header { padding: 16px 32px; margin: -24px -32px 24px -32px; background-color: #1e3a8a; color: #ffffff; }
+  header a { color: #bfdbfe; }
+  article { max-width: 640px; }
+  .meta { color: #6b7280; font-size: 14px; }
+  figure { margin: 16px 0; }
+  figcaption { color: #6b7280; font-size: 14px; }
+  blockquote { margin: 16px 0; padding: 8px 16px; border-left: 4px solid #93c5fd; background-color: #eff6ff; }
+  footer { margin-top: 32px; padding-top: 8px; border-top: 1px solid #e5e7eb; color: #6b7280; font-size: 14px; }
+</style>
+</head>
+<body>
+<header><strong>The Example Gazette</strong> · <a href="link-list.html">All articles</a></header>
+<article>
+  <h1>A first page in the engine</h1>
+  <p class="meta">1 December 2026 · 3 minutes to read</p>
+  <p>This article is a small, realistic page: a header bar, a heading, a byline, paragraphs, a figure with a caption,
+    a quotation and a footer. Everything on it goes through the whole pipeline: fetch, parse, style sheets, cascade,
+    layout and paint.</p>
+  <figure>
+    <img src="landscape-200x120.png" alt="A landscape">
+    <figcaption>Figure 1: an image loaded from the same folder.</figcaption>
+  </figure>
+  <p>The text wraps at the article's maximum width of 640 px, so the right part of a wide viewport stays empty.</p>
+  <blockquote>A quotation in a box with a blue left border.</blockquote>
+  <p>The last paragraph, followed by the footer.</p>
+</article>
+<footer>Self-written reference page of ManagedWebEngine.</footer>
+</body>
+</html>
