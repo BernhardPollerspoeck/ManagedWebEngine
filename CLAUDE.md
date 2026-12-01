@@ -10,6 +10,7 @@ ManagedWebEngine is an embeddable browser engine in managed .NET, delivered as a
 
 - .NET 11 (`net11.0`), C#.
 - xUnit v3 for all test projects.
+- SkiaSharp (paint backend, image decoding) with native assets for Linux (`NoDependencies`) and Windows; its version follows the Avalonia version of the demo host (see `Directory.Packages.props`).
 
 ## Layout
 
@@ -21,10 +22,12 @@ Directory.Packages.props              central package management: every package 
 src/Core/ManagedWebEngine.Dom         own DOM (namespace ManagedWebEngine.Dom) and the shared primitives (ManagedWebEngine.Primitives)
 src/Core/ManagedWebEngine.Core        pipeline, event loop and wiring; references only Dom and the Abstractions
 src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Net, Html, Css, Text, Images, Paint, Layout, Host)
-src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (next epic)
+src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (Images.Skia, Paint.Skia, ...)
+src/Rendering/ManagedWebEngine.Layout  own layout; its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
 tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
+tests/ManagedWebEngine.Paint.Skia.Tests  unit tests of the Skia paint backend: display lists rendered to PNG, pixels compared
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
 tests/run-autotest.sh                 the automated test suite (see below)
 docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages
@@ -60,7 +63,7 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - It builds the solution in Release, runs every test project with a TRX report per project into `artifacts/autotest/trx/`, keeps the console output in `artifacts/autotest/dotnet-test.log` and writes `artifacts/autotest/report.md`: per test project the passed, failed and skipped counts and the names of the failed tests.
 - Exit code 0 means every test passed. A failing test or a failed build makes it non-zero.
 - Every test runs in the agent container (no Docker, no services, no secrets). A test that cannot must be left out by name in the script, and `report.md` must say which one and why.
-- Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. Until a renderer exists, `report.md` says "No renderer yet, no render screenshots".
+- Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. The script passes the folder to the tests in the environment variable `MANAGEDWEBENGINE_SCREENSHOTS` (without it, tests write below their output folder), and `report.md` lists the screenshots written. Until the milestone integration, only `tests/ManagedWebEngine.Paint.Skia.Tests` writes some (hand-built display lists, `screenshots/paint/`).
 
 ## Test rules
 

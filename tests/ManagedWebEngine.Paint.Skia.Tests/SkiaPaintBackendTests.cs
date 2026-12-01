@@ -1,0 +1,103 @@
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.TestDoubles;
+using static ManagedWebEngine.Paint.Skia.Tests.PaintFixture;
+
+namespace ManagedWebEngine.Paint.Skia.Tests;
+
+/// <summary>Small hand-built display lists rendered to PNG; pixels compared at chosen points with a tolerance.</summary>
+public sealed class SkiaPaintBackendTests
+{
+    private static readonly Color White = new(255, 255, 255, 255);
+    private static readonly Color Black = new(0, 0, 0, 255);
+    private static readonly Color Red = new(220, 20, 60, 255);
+    private static readonly Color Blue = new(30, 90, 200, 255);
+    private static readonly Color Green = new(40, 160, 80, 255);
+    private static readonly Color Orange = new(250, 150, 20, 255);
+
+    [Fact]
+    public void Backgrounds_and_borders()
+    {
+        var radius = new Size(12, 12);
+        var radii = new CornerRadii(radius, radius, radius, radius);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 320, 120), White),
+            new FillRect(new Rect(10, 10, 80, 80), Blue),
+            new DrawBorder(new Rect(10, 10, 80, 80), new Edges(6, 6, 6, 6), Side(Red), Side(Red), Side(Red), Side(Red), default),
+            new FillRoundedRect(new Rect(110, 10, 80, 80), radii, Green),
+            new DrawBorder(new Rect(110, 10, 80, 80), new Edges(4, 4, 4, 4), Side(Black, BorderLineStyle.Dashed),
+                Side(Black, BorderLineStyle.Dotted), Side(Black, BorderLineStyle.Dashed), Side(Black, BorderLineStyle.Dotted), radii),
+            new DrawBorder(new Rect(210, 10, 80, 80), new Edges(9, 9, 9, 9), Side(Orange, BorderLineStyle.Double),
+                Side(Orange, BorderLineStyle.Double), Side(Orange, BorderLineStyle.Double), Side(Orange, BorderLineStyle.Double), default),
+        ], new Size(320, 120));
+
+        using var png = RenderToPng("backgrounds-and-borders", list, 1, new TestImages(Fonts));
+
+        AssertColor(png, 50, 50, Blue);
+        AssertColor(png, 12, 50, Red);
+        AssertColor(png, 50, 87, Red);
+        AssertColor(png, 150, 50, Green);
+        AssertColor(png, 111, 11, White, tolerance: 0);
+        AssertColor(png, 211, 50, Orange);
+        AssertColor(png, 214, 50, White);
+        AssertColor(png, 217, 50, Orange);
+        AssertColor(png, 250, 50, White);
+    }
+
+    [Fact]
+    public void Clip_and_opacity()
+    {
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 200, 100), White),
+            new PushClip(new Rect(10, 10, 50, 50), new CornerRadii(new Size(25, 25), new Size(25, 25), new Size(25, 25), new Size(25, 25))),
+            new FillRect(new Rect(0, 0, 100, 100), Blue),
+            new PopClip(),
+            new FillRect(new Rect(110, 10, 80, 80), Red),
+            new PushOpacity(0.5f),
+            new FillRect(new Rect(130, 30, 40, 40), Blue),
+            new FillRect(new Rect(130, 30, 40, 40), Blue),
+            new PopOpacity(),
+        ], new Size(200, 100));
+
+        using var png = RenderToPng("clip-and-opacity", list, 1, new TestImages(Fonts));
+
+        AssertColor(png, 35, 35, Blue);
+        AssertColor(png, 12, 12, White);
+        AssertColor(png, 80, 80, White);
+        AssertColor(png, 120, 20, Red);
+        AssertColor(png, 150, 50, new Color((byte)((Red.R + Blue.R) / 2), (byte)((Red.G + Blue.G) / 2), (byte)((Red.B + Blue.B) / 2), 255));
+    }
+
+    [Fact]
+    public void Glyphs_decorations_and_images()
+    {
+        var resources = new TestImages(Fonts);
+        var image = resources.Add(4, 4, Green);
+        var tile = resources.Add(10, 10, Orange);
+        const string text = "Hello paint";
+        var glyphs = GlyphIds(text);
+        var positions = Enumerable.Range(0, glyphs.Length).Select(i => new Point(i * 14.4f, 0)).ToArray();
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 240, 140), White),
+            new DrawGlyphs(TestFont.Id, 24, new Point(10, 34), glyphs, positions, Black),
+            new DrawLine(new Point(10, 40), new Point(170, 40), 2, Red, LineStyle.Solid),
+            new DrawLine(new Point(10, 26), new Point(170, 26), 2, Blue, LineStyle.Wavy),
+            new DrawImage(image, new Rect(0, 0, 4, 4), new Rect(10, 60, 60, 60), ImageSampling.Pixelated),
+            new DrawImageTiled(tile, new Rect(90, 60, 140, 60), new Rect(90, 60, 20, 20), TileRepeat.X),
+        ], new Size(240, 140));
+
+        using var png = RenderToPng("glyphs-decorations-images", list, 1, resources);
+
+        // The "H" stem at the start of the run is drawn in the text colour.
+        var darkest = Enumerable.Range(10, 6).SelectMany(x => Enumerable.Range(18, 14).Select(y => png.GetPixel(x, y).Red)).Min();
+        Assert.True(darkest < 60, $"no dark text pixel in the H, darkest red channel {darkest}");
+        AssertColor(png, 100, 40, Red);
+        AssertColor(png, 40, 90, Green);
+        AssertColor(png, 200, 70, Orange);
+        AssertColor(png, 200, 100, White);
+    }
+
+    private static BorderSide Side(Color color, BorderLineStyle style = BorderLineStyle.Solid) => new(color, style);
+}
