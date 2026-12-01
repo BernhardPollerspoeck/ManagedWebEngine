@@ -22,9 +22,9 @@ src/Core/ManagedWebEngine.Dom         own DOM (namespace ManagedWebEngine.Dom) a
 src/Core/ManagedWebEngine.Core        pipeline, event loop and wiring; references only Dom and the Abstractions
 src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Net, Html, Css, Text, Images, Paint, Layout, Host)
 src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (next epic)
+src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/ and Inline/ formatting contexts
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
-src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/ and Inline/ formatting contexts
 tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
 tests/reference-pages/<feature>/     self-written HTML reference pages with their own images, rendered by the headless ticket

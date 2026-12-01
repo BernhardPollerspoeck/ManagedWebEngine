@@ -36,7 +36,7 @@ public sealed class BlockFormattingContext : IFormattingContext
         var children = new List<Fragment>();
         ListMarkerBox? marker = null;
         var y = 0f;
-        var pending = 0f;
+        var pending = default(AdjoiningMargins);
         var atTop = true;
         var topEscape = 0f;
         float? firstBaseline = null;
@@ -67,30 +67,29 @@ public sealed class BlockFormattingContext : IFormattingContext
             var fragment = result.Fragment;
             var marginLeft = ResolveAutoMarginLeft(childEdges, contentWidth, fragment.Size.Width);
 
-            var before = Collapse(margin.Top, result.CollapsedMarginBefore);
             float childY;
             if (IsSelfCollapsing(fragment))
             {
                 // Top and bottom margins of an empty block collapse together with its contents' margins.
-                pending = Collapse(pending, Collapse(before, margin.Bottom));
-                childY = atTop && collapseTop ? 0 : y + pending;
+                pending = pending.With(margin.Top).With(result.CollapsedMarginBefore).With(margin.Bottom);
+                childY = atTop && collapseTop ? 0 : y + pending.Value;
             }
             else
             {
-                pending = Collapse(pending, before);
+                pending = pending.With(margin.Top).With(result.CollapsedMarginBefore);
                 if (atTop && collapseTop)
                 {
-                    topEscape = pending;
+                    topEscape = pending.Value;
                     childY = y;
                 }
                 else
                 {
-                    childY = y + pending;
+                    childY = y + pending.Value;
                 }
 
                 atTop = false;
                 y = childY + fragment.Size.Height;
-                pending = Collapse(margin.Bottom, result.CollapsedMarginAfter);
+                pending = default(AdjoiningMargins).With(margin.Bottom).With(result.CollapsedMarginAfter);
             }
 
             var relative = LayoutHelpers.RelativeOffset(child.Style, contentWidth, definiteHeight);
@@ -112,18 +111,18 @@ public sealed class BlockFormattingContext : IFormattingContext
         if (atTop && collapseTop)
         {
             // Nothing but empty blocks: their margins pass through the top, and through the bottom if this box is empty too.
-            topEscape = pending;
-            bottomEscape = collapseBottom ? pending : 0;
+            topEscape = pending.Value;
+            bottomEscape = collapseBottom ? pending.Value : 0;
             contentHeight = 0;
         }
         else if (collapseBottom)
         {
-            bottomEscape = pending;
+            bottomEscape = pending.Value;
             contentHeight = y;
         }
         else
         {
-            contentHeight = Math.Max(0, y + pending);
+            contentHeight = Math.Max(0, y + pending.Value);
         }
 
         var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, contentHeight);
@@ -192,6 +191,15 @@ public sealed class BlockFormattingContext : IFormattingContext
         && fragment.Box is BlockContainerBox { EstablishesBfc: false }
         && !fragment.Children.Any(c => c is LineFragment);
 
-    // Collapsing two adjoining margins (CSS 2.2 §8.3.1): the larger positive, the more negative, or their sum.
-    internal static float Collapse(float a, float b) => a >= 0 && b >= 0 ? Math.Max(a, b) : a < 0 && b < 0 ? Math.Min(a, b) : a + b;
+    /// <summary>
+    /// A set of adjoining margins (CSS 2.2 §8.3.1): they collapse to the largest positive margin plus the most negative one,
+    /// whatever their order. A margin that collapsed through a child's edge arrives as one value.
+    /// </summary>
+    private readonly record struct AdjoiningMargins(float Positive, float Negative)
+    {
+        public float Value => Positive + Negative;
+
+        public AdjoiningMargins With(float margin) =>
+            new(Math.Max(Positive, margin), Math.Min(Negative, margin));
+    }
 }

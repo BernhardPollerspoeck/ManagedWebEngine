@@ -295,4 +295,29 @@ public sealed class BlockLayoutTests
 
         Assert.Equal(135, page.Layout().BoxOf(box).Width);
     }
+
+    [Fact]
+    public void Three_adjoining_margins_with_mixed_signs_collapse_to_largest_positive_plus_most_negative()
+    {
+        var page = new LayoutHarness();
+        page.Add(page.Body, "div", Height(10) with { MarginBottom = Px(30) });
+        var parent = page.Add(page.Body, "div", BlockStyle with { MarginTop = Px(-5) });
+        var child = page.Add(parent, "div", Height(10) with { MarginTop = Px(20) });
+
+        var tree = page.Layout();
+
+        Assert.Equal(35, tree.BoxOf(parent).Y);
+        Assert.Equal(35, tree.BoxOf(child).Y);
+    }
+
+    [Fact]
+    public void Mixed_sign_margins_through_an_empty_block_collapse_as_one_set()
+    {
+        var page = new LayoutHarness();
+        page.Add(page.Body, "div", Height(10) with { MarginBottom = Px(30) });
+        page.Add(page.Body, "div", BlockStyle with { MarginTop = Px(-10), MarginBottom = Px(20) });
+        var last = page.Add(page.Body, "div", Height(10));
+
+        Assert.Equal(30, page.Layout().BoxOf(last).Y);
+    }
 }

@@ -274,4 +274,43 @@ public sealed class InlineLayoutTests
         Assert.Empty(tree.Lines(empty));
         Assert.Equal(26, tree.BoxOf(last).Y);
     }
+
+    [Fact]
+    public void The_start_edge_of_an_inline_box_moves_to_the_next_line_with_its_first_word()
+    {
+        var page = new LayoutHarness();
+        var p = page.Add(page.Body, "p", BlockStyle with { Width = Px(80), TextAlign = TextAlign.Right });
+        page.AddText(p, "aaaa ");
+        var span = page.Add(p, "span", InlineStyle with { BorderLeftWidth = 2, PaddingLeft = new(8, false) });
+        page.AddText(span, "bbbb");
+
+        var tree = page.Layout();
+
+        var box = tree.BoxOf(span);
+        Assert.Equal(16, box.Y + 0, 3);
+        Assert.Equal(10, ((BoxFragment)box.Fragment).Border.Left + ((BoxFragment)box.Fragment).Padding.Left);
+        var texts = tree.Texts();
+        Assert.Equal(["aaaa", "bbbb"], texts.Select(FragmentQueries.TextOf));
+        Assert.Equal(80 - 32, texts[0].X, 3);
+        Assert.Equal(80 - 32, texts[1].X, 3);
+        Assert.Equal(80 - 42, box.X, 3);
+    }
+
+    [Fact]
+    public void The_start_edge_of_an_inline_box_stays_with_a_following_image()
+    {
+        var page = new LayoutHarness();
+        var p = page.Add(page.Body, "p", BlockStyle with { Width = Px(60) });
+        page.AddText(p, "aaaa ");
+        var span = page.Add(p, "span", InlineStyle with { PaddingLeft = new(5, false) });
+        var img = page.Add(span, "img", InlineStyle with { Width = Px(20), Height = Px(10) });
+
+        var tree = page.Layout();
+
+        var box = tree.BoxOf(span);
+        var image = tree.BoxOf(img);
+        Assert.Equal(0, box.X, 3);
+        Assert.Equal(5, image.X, 3);
+        Assert.True(image.Y >= 16);
+    }
 }

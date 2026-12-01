@@ -55,14 +55,32 @@ public sealed class LayoutDispatcher : ILayoutContext
         switch (child)
         {
             case ReplacedBox replaced:
-                var width = LayoutReplaced(replaced, new ConstraintSpace(0, null, 0, null)).Fragment.Size.Width;
-                return new IntrinsicSizes(width, width);
+                return ReplacedIntrinsicSizes(replaced);
             case ListMarkerBox marker:
                 var markerWidth = LayoutMarker(marker).Fragment.Size.Width;
                 return new IntrinsicSizes(markerWidth, markerWidth);
             default:
                 return ContextOf(child).ComputeIntrinsicSizes(child, this);
         }
+    }
+
+    // CSS Sizing 3 §5.2.2: a percentage width or max-width of a replaced element behaves as auto/none for the
+    // max-content contribution, and makes the min-content contribution zero (the content box is compressible).
+    private static IntrinsicSizes ReplacedIntrinsicSizes(ReplacedBox box)
+    {
+        var style = box.Style;
+        var percentageWidth = style.Width.Kind == LengthKind.Percentage;
+        var percentageMaxWidth = style.MaxWidth.Kind == LengthKind.Percentage;
+        var sizing = style with
+        {
+            Width = percentageWidth ? default : style.Width,
+            MaxWidth = percentageMaxWidth ? new MaxSize(0, LengthKind.None) : style.MaxWidth,
+            MinWidth = style.MinWidth.Kind == LengthKind.Percentage ? default : style.MinWidth,
+        };
+        var probe = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize);
+        var max = LayoutReplaced(probe, new ConstraintSpace(0, null, 0, null)).Fragment.Size.Width;
+        var min = percentageWidth || percentageMaxWidth ? LayoutHelpers.FixedInlineExtras(style) : max;
+        return new IntrinsicSizes(min, max);
     }
 
     private IFormattingContext ContextOf(Box child) => child.ContentFormattingContext switch

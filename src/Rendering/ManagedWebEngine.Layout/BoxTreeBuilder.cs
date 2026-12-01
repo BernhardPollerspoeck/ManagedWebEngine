@@ -64,7 +64,7 @@ public sealed class BoxTreeBuilder
 
         if (display.Outside == DisplayOutside.Contents)
         {
-            BuildChildren(element, style, output);
+            BuildContent(element, style, output);
             return;
         }
 
@@ -108,10 +108,40 @@ public sealed class BoxTreeBuilder
             AddListMarker(element, style, children);
         }
 
-        BuildChildren(element, style, children);
+        BuildContent(element, style, children);
         var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow
             || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible;
         output.Add(CreateBlockContainer(element, style, children, establishesBfc, background));
+    }
+
+    // The element's children between its ::before and ::after boxes.
+    private void BuildContent(Element element, ComputedStyle style, List<Box> output)
+    {
+        var pseudo = ElementStyle.Of(element);
+        AddGenerated(pseudo?.Before, output);
+        BuildChildren(element, style, output);
+        AddGenerated(pseudo?.After, output);
+    }
+
+    // A ::before/::after box (string content only, design Q7): anonymous, by its display, holding the content as text.
+    private void AddGenerated(ComputedStyle? style, List<Box> output)
+    {
+        if (style?.Content is not { } content || style.Display.Outside is DisplayOutside.None or DisplayOutside.Contents)
+        {
+            return;
+        }
+
+        var text = new TextBox(null, ComputedStyle.InheritFrom(style), content);
+        var background = ResolveBackground(style);
+        if (style.Display.Outside == DisplayOutside.Inline && style.Display.Inside == DisplayInside.Flow)
+        {
+            var inline = new InlineBox(null, style, background);
+            inline.AppendChild(text);
+            output.Add(inline);
+            return;
+        }
+
+        output.Add(CreateBlockContainer(null, style, [text], style.Display.Outside == DisplayOutside.Inline, background));
     }
 
     private void BuildChildren(Node parent, ComputedStyle parentStyle, List<Box> output)
@@ -127,9 +157,8 @@ public sealed class BoxTreeBuilder
     private void BuildInline(Element element, ComputedStyle style, BackgroundImage? background, List<Box> output)
     {
         var children = new List<Box>();
-        BuildChildren(element, style, children);
+        BuildContent(element, style, children);
         var current = new InlineBox(element, style, background);
-        var currentUsed = false;
         foreach (var child in children)
         {
             if (IsBlockLevel(child))
@@ -137,23 +166,20 @@ public sealed class BoxTreeBuilder
                 output.Add(current);
                 output.Add(child);
                 current = new InlineBox(element, style, background);
-                currentUsed = true;
                 continue;
             }
 
             current.AppendChild(child);
         }
 
-        if (!currentUsed || current.Children.Count > 0)
-        {
-            output.Add(current);
-        }
+        // The part after the last block is kept even when empty: it carries the end edge of the inline box.
+        output.Add(current);
     }
 
     private List<Box> BuildFlexItems(Element element, ComputedStyle style)
     {
         var children = new List<Box>();
-        BuildChildren(element, style, children);
+        BuildContent(element, style, children);
         var items = new List<Box>();
         var run = new List<Box>();
         foreach (var child in children)
@@ -172,7 +198,7 @@ public sealed class BoxTreeBuilder
         return items;
     }
 
-    private BlockContainerBox CreateBlockContainer(Node node, ComputedStyle style, List<Box> children, bool establishesBfc,
+    private BlockContainerBox CreateBlockContainer(Node? node, ComputedStyle style, List<Box> children, bool establishesBfc,
         BackgroundImage? background = null)
     {
         var marker = children.Count > 0 && children[0] is ListMarkerBox ? children[0] : null;

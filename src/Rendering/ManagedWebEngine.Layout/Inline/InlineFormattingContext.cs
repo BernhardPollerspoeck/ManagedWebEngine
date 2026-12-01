@@ -165,9 +165,11 @@ public sealed class InlineFormattingContext : IFormattingContext
         var pending = new List<Piece>();
         var paragraphIndex = 0;
 
-        void Commit()
+        // Moves the pending content (everything since the last break opportunity) onto the line, or onto a new line if it
+        // does not fit. The start of an inline box stays pending until content follows, so its edge stays with that content.
+        void Commit(bool force = false)
         {
-            if (pending.Count == 0)
+            if (pending.Count == 0 || (!force && pending.All(p => p.Item.Kind == InlineItemKind.Open)))
             {
                 return;
             }
@@ -280,13 +282,13 @@ public sealed class InlineFormattingContext : IFormattingContext
                     paragraphIndex = item.ParagraphStart + 1;
                     break;
                 case InlineItemKind.ForcedBreak:
-                    Commit();
+                    Commit(force: true);
                     Finish(forced: true);
                     break;
             }
         }
 
-        Commit();
+        Commit(force: true);
         if (line.Pieces.Count > 0)
         {
             Finish(forced: false);
@@ -316,7 +318,7 @@ public sealed class InlineFormattingContext : IFormattingContext
         for (var i = pieces.Count - 1; i >= 0; i--)
         {
             var piece = pieces[i];
-            if (piece.Item.Kind == InlineItemKind.Close)
+            if (piece.Item.Kind is InlineItemKind.Close or InlineItemKind.Open)
             {
                 continue;
             }

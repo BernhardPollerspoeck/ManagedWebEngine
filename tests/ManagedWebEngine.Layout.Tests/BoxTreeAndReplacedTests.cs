@@ -107,6 +107,45 @@ public sealed class BoxTreeTests
 
         Assert.Equal(new BackgroundImage(id, new Size(4, 2)), fragment.Background);
     }
+
+    [Fact]
+    public void The_empty_part_after_a_block_inside_an_inline_is_kept_for_its_end_edge()
+    {
+        var page = new LayoutHarness();
+        var span = page.Add(page.Body, "span", InlineStyle with { BorderRightWidth = 3 });
+        page.AddText(span, "text");
+        page.Add(span, "div", BlockStyle);
+
+        var tree = page.Layout();
+        var body = page.BuildBoxes().Children[0].Children[0];
+
+        Assert.Equal(3, body.Children.Count);
+        Assert.Equal(span, Assert.IsType<InlineBox>(Assert.Single(body.Children[2].Children)).Node);
+        var parts = tree.BoxesOf(span);
+        Assert.Equal(2, parts.Count);
+        Assert.Equal(3, ((BoxFragment)parts[1].Fragment).Border.Right);
+    }
+
+    [Fact]
+    public void Before_and_after_boxes_hold_their_string_content()
+    {
+        var page = new LayoutHarness();
+        var quote = page.Element("q", InlineStyle);
+        quote.StyleData = new ElementStyle(InlineStyle,
+            before: ComputedStyle.InheritFrom(InlineStyle) with { Content = "<" },
+            after: ComputedStyle.InheritFrom(InlineStyle) with { Content = ">", Display = BlockStyle.Display });
+        page.Body.AppendChild(quote);
+        page.AddText(quote, "q");
+
+        var body = page.BuildBoxes().Children[0].Children[0];
+        var texts = page.Layout().Texts().Select(FragmentQueries.TextOf);
+
+        var before = Assert.IsType<InlineBox>(body.Children[0].Children[0].Children[0]);
+        Assert.Null(before.Node);
+        Assert.Equal("<", Assert.IsType<TextBox>(Assert.Single(before.Children)).Text);
+        Assert.IsType<BlockContainerBox>(body.Children[1]);
+        Assert.Equal(["<", "q", ">"], texts);
+    }
 }
 
 public sealed class ReplacedSizingTests
@@ -222,5 +261,35 @@ public sealed class ReplacedSizingTests
         var (page, img) = Image(BlockStyle with { MarginLeft = Auto, MarginRight = Auto });
 
         Assert.Equal(300, page.Layout().BoxOf(img).X);
+    }
+
+    [Fact]
+    public void Inline_block_shrinks_to_an_image_with_a_percentage_max_width()
+    {
+        var page = new LayoutHarness();
+        var p = page.Add(page.Body, "p", BlockStyle);
+        var block = page.Add(p, "span", InlineBlockStyle);
+        var img = page.Add(block, "img", InlineStyle with { MaxWidth = new MaxSize(100, LengthKind.Percentage) });
+        page.Images.MapElement(img, page.Images.Add(200, 100, new Color(0, 0, 255, 255)));
+
+        var tree = page.Layout();
+
+        Assert.Equal(200, tree.BoxOf(block).Width);
+        Assert.Equal(new Size(200, 100), tree.BoxOf(img).Fragment.Size);
+    }
+
+    [Fact]
+    public void Percentage_width_image_uses_its_natural_width_for_the_max_content_size()
+    {
+        var page = new LayoutHarness();
+        var p = page.Add(page.Body, "p", BlockStyle);
+        var block = page.Add(p, "span", InlineBlockStyle);
+        var img = page.Add(block, "img", InlineStyle with { Width = Percent(50) });
+        page.Images.MapElement(img, page.Images.Add(200, 100, new Color(0, 0, 255, 255)));
+
+        var tree = page.Layout();
+
+        Assert.Equal(200, tree.BoxOf(block).Width);
+        Assert.Equal(new Size(100, 50), tree.BoxOf(img).Fragment.Size);
     }
 }
