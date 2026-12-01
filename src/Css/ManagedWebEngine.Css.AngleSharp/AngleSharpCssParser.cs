@@ -92,9 +92,10 @@ public sealed partial class AngleSharpCssParser : ICssParser
                 case ICssImportRule import:
                     var (layered, layerName) = importIndex < importLayers.Count ? importLayers[importIndex] : (false, null);
                     importIndex++;
-                    if (Url.TryParse(import.Href, baseUrl, out var url) && url is not null)
+                    // An import whose media cannot be read is dropped, as before #1146: Core does not evaluate import media.
+                    if (Url.TryParse(import.Href, baseUrl, out var url) && url is not null && MapMedia(import.Media, out var readable) is var importMedia && readable)
                     {
-                        result.Add(new ImportRule(url, MapMedia(import.Media)) { Layered = layered, LayerName = layerName });
+                        result.Add(new ImportRule(url, importMedia) { Layered = layered, LayerName = layerName });
                     }
 
                     break;
@@ -104,8 +105,12 @@ public sealed partial class AngleSharpCssParser : ICssParser
         return result;
     }
 
-    private static MediaQueryList MapMedia(IMediaList media)
+    private static MediaQueryList MapMedia(IMediaList media) => MapMedia(media, out _);
+
+    /// <param name="readable">False if a query could not be read and became "not all".</param>
+    private static MediaQueryList MapMedia(IMediaList media, out bool readable)
     {
+        readable = true;
         var queries = new List<MediaQuery>();
         foreach (var medium in media)
         {
@@ -113,6 +118,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
 
             // AngleSharp keeps the feature names but loses the range operators; its serialization keeps both.
             var features = MapFeatures(medium.ToCss());
+            readable &= features is not null;
 
             // A query that cannot be understood is "not all" (Media Queries 4, 3.2).
             queries.Add(features is null ? new MediaQuery(true, "all", []) : new MediaQuery(medium.IsInverse, type, features));

@@ -505,7 +505,7 @@ public abstract record CssRule;
 public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule;
 public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rules) : CssRule;
 public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule       // Core fetches and parses the target
-{ bool Layered; string? LayerName; }                                              // @import ... layer / layer(name) (#1146); Core wraps the target's rules in a LayerBlockRule
+{ bool Layered; string? LayerName; }                                              // @import ... layer / layer(name) (#1146); Core puts the target and its own imports into one LayerBlockRule, after the leading @layer statements of the importing sheet
 public sealed record SupportsRule(string ConditionText, bool Supported, IReadOnlyList<CssRule> Rules) : CssRule;   // evaluated by the parser: supported = it maps the declaration (#1146)
 public sealed record LayerBlockRule(string? Name, IReadOnlyList<CssRule> Rules) : CssRule;  // null = anonymous; dotted = nested (#1146)
 public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;              // @layer a, b; (#1146)

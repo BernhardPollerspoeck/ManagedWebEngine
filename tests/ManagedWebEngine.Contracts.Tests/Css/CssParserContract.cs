@@ -469,6 +469,14 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Import_rule_with_unreadable_media_is_dropped()
+    {
+        var sheet = CreateParser().ParseStyleSheet("@import url(a.css) (width >= calc(1px + 2px)); p { color: red }", Author());
+
+        Assert.IsType<StyleRule>(Assert.Single(sheet.Rules));
+    }
+
+    [Fact]
     public void Unsupported_at_rules_are_dropped()
     {
         var sheet = CreateParser().ParseStyleSheet(

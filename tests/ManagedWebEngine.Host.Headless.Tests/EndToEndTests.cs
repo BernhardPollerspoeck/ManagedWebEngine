@@ -73,16 +73,37 @@ public sealed class EndToEndTests : IDisposable
         AssertRenderedPage(PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)));
     }
 
-    [Fact]
-    public async Task Layered_import_ranks_below_the_unlayered_rules_of_the_importing_sheet()
+    // In each case the box must end up rgb(0, 128, 255); red means the layers were ordered wrong.
+    [Theory]
+    [InlineData(
+        "The imported #box rule has the higher specificity but sits in a layer, so the unlayered .box rule wins",
+        "@import url(base.css) layer(base); .box { background-color: rgb(0, 128, 255) }",
+        "base.css", "#box { background-color: rgb(255, 0, 0) }",
+        null, null)]
+    [InlineData(
+        "The @layer statement before the imports fixes the order, as in Tailwind: utilities beat components",
+        "@layer components, utilities; @import url(utilities.css) layer(utilities); @import url(components.css) layer(components);",
+        "utilities.css", ".box { background-color: rgb(0, 128, 255) }",
+        "components.css", "#box { background-color: rgb(255, 0, 0) }")]
+    [InlineData(
+        "An anonymous layered import and its own import share one layer, so specificity decides between them",
+        "@import url(a.css) layer;",
+        "a.css", "@import url(b.css); .box { background-color: rgb(255, 0, 0) }",
+        "b.css", "#box { background-color: rgb(0, 128, 255) }")]
+    public async Task Layered_imports_order_the_cascade(string reason, string main, string firstName, string first, string? secondName, string? second)
     {
-        // The imported #box rule has the higher specificity but sits in a layer, so the unlayered .box rule wins.
         var files = new Dictionary<string, string>
         {
-            ["layers.html"] = "<html><head><link rel=\"stylesheet\" href=\"main.css\"></head><body><div id=\"box\" class=\"box\"></div></body></html>",
-            ["main.css"] = "@import url(base.css) layer(base); body { margin: 0 } .box { width: 100px; height: 50px; background-color: rgb(0, 128, 255) }",
-            ["base.css"] = "#box { background-color: rgb(255, 0, 0) }",
+            ["layers.html"] = "<html><head><link rel=\"stylesheet\" href=\"main.css\"><style>body { margin: 0 } .box { width: 100px; height: 50px }</style></head>"
+                + "<body><div id=\"box\" class=\"box\"></div></body></html>",
+            ["main.css"] = main,
+            [firstName] = first,
         };
+        if (secondName is not null)
+        {
+            files[secondName] = second!;
+        }
+
         foreach (var (name, text) in files)
         {
             await File.WriteAllTextAsync(Path.Combine(_folder, name), text, TestContext.Current.CancellationToken);
@@ -94,7 +115,7 @@ public sealed class EndToEndTests : IDisposable
         var result = await HeadlessRenderer.RenderToPngAsync(url, 320, 240, 1, fullPage: false, output, TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded, result.Error);
-        PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)).AssertColor(50, 25, 0, 128, 255);
+        Assert.True(PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)).Pixel(50, 25) is (0, 128, 255, _), reason);
     }
 
     [Fact]

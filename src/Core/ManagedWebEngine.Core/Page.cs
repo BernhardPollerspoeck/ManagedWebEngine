@@ -464,16 +464,29 @@ internal sealed class Page : IDisposable
         {
             var rules = sheet.Rules.OfType<ImportRule>().ToList();
             var imports = rules.Select(rule => LoadSheetAsync(rule.Url, mode, depth + 1, cancellationToken)).ToList();
+
+            // The @layer statements before the imports declare the layer order first (`@layer theme, base; @import ...
+            // layer(base)`), so they go ahead of the imported sheets; the sheet keeps them too, declaring a layer twice is harmless.
+            var leadingStatements = sheet.Rules.TakeWhile(rule => rule is LayerStatementRule or ImportRule).OfType<LayerStatementRule>().ToList<CssRule>();
+            if (rules.Exists(rule => rule.Layered) && leadingStatements.Count > 0)
+            {
+                result.Add(sheet with { Rules = leadingStatements });
+            }
+
             for (var i = 0; i < imports.Count; i++)
             {
                 var rule = rules[i];
-                foreach (var imported in await imports[i])
+                var sheets = await imports[i];
+                if (!rule.Layered || sheets.Count == 0)
                 {
-                    // @import ... layer(name): the imported rules belong to that cascade layer.
-                    result.Add(rule.Layered
-                        ? imported with { Rules = [new LayerBlockRule(rule.LayerName, imported.Rules)] }
-                        : imported);
+                    result.AddRange(sheets);
+                    continue;
                 }
+
+                // @import ... layer(name): the target and its own imports all belong to one cascade layer (one shared layer
+                // for the anonymous `layer` too), so they become one sheet with one layer block. The style engine reads only
+                // the rules and the origin of a sheet; URLs in the rules are already resolved.
+                result.Add(sheets[0] with { Rules = [new LayerBlockRule(rule.LayerName, sheets.SelectMany(s => s.Rules).ToList())] });
             }
         }
 
