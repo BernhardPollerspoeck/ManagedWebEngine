@@ -12,7 +12,9 @@ namespace ManagedWebEngine.Layout.Paint;
 /// <item>its inline content in tree order: inline box backgrounds and borders, text with its decorations, replaced images,
 /// list markers, and atomic inlines (inline-blocks) painted atomically;</item>
 /// <item>descendants that are relatively positioned or have an opacity below 1, in tree order, each painted atomically
-/// (opacity as a group).</item>
+/// (opacity as a group);</item>
+/// <item>the outlines of the root and its descendants (step 10 of Appendix E): outside the border box plus outline-offset,
+/// following border-radius, inside the overflow clips in effect where the box sits; <c>auto</c> is a 2 px focus ring.</item>
 /// </list>
 /// Overflow clipping wraps a box's descendants in a clip of its padding box, also for descendants painted later in step 4.
 /// z-index ordering, floats and absolute positioning are not part of M1.
@@ -35,9 +37,19 @@ public sealed class PaintPhase : IPaintPhase
     /// <summary>A box painted in step 4, with the clips and decorations in effect where it sits in the tree.</summary>
     private sealed record Deferred(BoxFragment Box, Point Position, PushClip[] Clips, Decoration[] Decorations);
 
+    /// <summary>An outline painted at the end of its stacking context, with the clips in effect where its box sits.</summary>
+    private sealed record Outline(ComputedStyle Style, Rect BorderBox, CornerRadii Radii, PushClip[] Clips);
+
+    /// <summary>The width of <c>outline-style: auto</c>.</summary>
+    internal const float FocusRingWidth = 2;
+
+    /// <summary>The colour of <c>outline-style: auto</c>.</summary>
+    internal static readonly Color FocusRingColor = new(0, 95, 204, 255);
+
     private sealed class Builder
     {
         private List<PushClip> _clips = [];
+        private List<Outline> _outlines = [];
 
         public List<DisplayItem> Items { get; } = [];
 
@@ -51,7 +63,9 @@ public sealed class PaintPhase : IPaintPhase
             }
 
             var savedClips = _clips;
+            var savedOutlines = _outlines;
             _clips = [];
+            _outlines = [];
             var deferred = new List<Deferred>();
             var inner = WithOwnDecoration(decorations, box.Style);
 
@@ -73,7 +87,18 @@ public sealed class PaintPhase : IPaintPhase
                 }
             }
 
+            foreach (var outline in _outlines)
+            {
+                Items.AddRange(outline.Clips);
+                PaintOutline(outline.Style, outline.BorderBox, outline.Radii);
+                for (var i = 0; i < outline.Clips.Length; i++)
+                {
+                    Items.Add(new PopClip());
+                }
+            }
+
             _clips = savedClips;
+            _outlines = savedOutlines;
             if (opacity < 1)
             {
                 Items.Add(new PopOpacity());
@@ -194,6 +219,47 @@ public sealed class PaintPhase : IPaintPhase
             var radii = Radii(box.Style, box.Size);
             PaintBackground(box.Style, box.Background, borderBox, box.Border, radii);
             PaintBorder(box.Style, borderBox, box.Border, radii);
+            AddOutline(box.Style, borderBox, radii);
+        }
+
+        private void AddOutline(ComputedStyle style, Rect borderBox, CornerRadii radii)
+        {
+            if (style.OutlineStyle != OutlineStyle.None)
+            {
+                _outlines.Add(new Outline(style, borderBox, radii, [.. _clips]));
+            }
+        }
+
+        /// <summary>CSS UI 4, §5: the outline's inner edge is the border box grown by outline-offset; corners follow border-radius.</summary>
+        private void PaintOutline(ComputedStyle style, Rect borderBox, CornerRadii radii)
+        {
+            var auto = style.OutlineStyle == OutlineStyle.Auto;
+            var width = auto ? FocusRingWidth : style.OutlineWidth;
+            if (width <= 0)
+            {
+                return;
+            }
+
+            var grow = style.OutlineOffset + width;
+            var rect = new Rect(borderBox.X - grow, borderBox.Y - grow, borderBox.Width + 2 * grow, borderBox.Height + 2 * grow);
+            if (rect.Width <= 0 || rect.Height <= 0)
+            {
+                return;
+            }
+
+            var side = auto ? new BorderSide(FocusRingColor, BorderLineStyle.Solid) : new BorderSide(style.OutlineColor, style.OutlineStyle switch
+            {
+                OutlineStyle.Dashed => BorderLineStyle.Dashed,
+                OutlineStyle.Dotted => BorderLineStyle.Dotted,
+                OutlineStyle.Double => BorderLineStyle.Double,
+                OutlineStyle.Groove => BorderLineStyle.Groove,
+                OutlineStyle.Ridge => BorderLineStyle.Ridge,
+                OutlineStyle.Inset => BorderLineStyle.Inset,
+                OutlineStyle.Outset => BorderLineStyle.Outset,
+                _ => BorderLineStyle.Solid,
+            });
+            Items.Add(new DrawBorder(rect, new Edges(width, width, width, width), side, side, side, side, new CornerRadii(
+                Grow(radii.TopLeft, grow), Grow(radii.TopRight, grow), Grow(radii.BottomRight, grow), Grow(radii.BottomLeft, grow))));
         }
 
         private void PaintBackground(ComputedStyle style, BackgroundImage? image, Rect borderBox, Edges border, CornerRadii radii)
@@ -337,6 +403,7 @@ public sealed class PaintPhase : IPaintPhase
             var radii = Radii(style, image.Size);
             PaintBackground(style, null, borderBox, border, radii);
             PaintBorder(style, borderBox, border, radii);
+            AddOutline(style, borderBox, radii);
 
             var content = image.ContentRect;
             if (content.Width <= 0 || content.Height <= 0)
@@ -438,6 +505,18 @@ public sealed class PaintPhase : IPaintPhase
     {
         var shrunk = new Size(Math.Max(0, radius.Width - horizontal), Math.Max(0, radius.Height - vertical));
         return shrunk.Width > 0 && shrunk.Height > 0 ? shrunk : default;
+    }
+
+    /// <summary>A rounded corner grown (or, for a negative amount, shrunk) by the outline; square corners stay square.</summary>
+    private static Size Grow(Size radius, float amount)
+    {
+        if (radius == default)
+        {
+            return default;
+        }
+
+        var grown = new Size(Math.Max(0, radius.Width + amount), Math.Max(0, radius.Height + amount));
+        return grown.Width > 0 && grown.Height > 0 ? grown : default;
     }
 
     private static bool IsZero(CornerRadii radii) => radii == default;
