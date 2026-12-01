@@ -71,4 +71,14 @@ public sealed class SelectorMapperTests
             [PseudoClass.Hover, PseudoClass.Active, PseudoClass.Focus, PseudoClass.AnyLink],
             list.Selectors.Select(s => ((PseudoClassSelector)s.Compounds[0].Simple[1]).Kind));
     }
+
+    [Fact]
+    public void Focus_visible_and_focus_within_parse()
+    {
+        var list = Assert.IsType<SelectorList>(SelectorMapper.Parse("a:focus-visible, nav:focus-within"));
+
+        Assert.Equal(
+            [PseudoClass.FocusVisible, PseudoClass.FocusWithin],
+            list.Selectors.Select(s => ((PseudoClassSelector)s.Compounds[0].Simple[1]).Kind));
+    }
 }
