@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Demo\ManagedWebEngine.Host.Demo.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Avalonia's headless platform (MIT): renders the window with Skia in memory for the screenshot, no window opens. -->
+    <PackageReference Include="Avalonia.Headless" />
+  </ItemGroup>
+</Project>

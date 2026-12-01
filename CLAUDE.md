@@ -27,6 +27,7 @@ src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpCl
 src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL)
 src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
 src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console command "render"; HeadlessEngine.cs is its composition root, the only place that names implementations
+src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app): address bar, back/forward/reload, page surface, scrollbar; DemoEngine.cs is its composition root
 src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/ and Table/ formatting contexts; its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
@@ -35,6 +36,7 @@ tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message
 tests/ManagedWebEngine.<Module>.<Implementation>.Tests   unit tests of an implementation (Text.HarfBuzz, Text.Unicode)
 tests/ManagedWebEngine.Paint.Skia.Tests  unit tests of the Skia paint backend: display lists rendered to PNG, pixels compared
 tests/ManagedWebEngine.Host.Headless.Tests   PNG encoder tests and the end-to-end tests (local HTTP server and files rendered to PNG, pixels checked)
+tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, history, view-model against a scripted engine) and the window screenshot `screenshots/demo/start-page.png` on Avalonia's headless platform; no real window opens
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
 tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
@@ -62,7 +64,7 @@ dotnet pack -c Release -o artifacts/packages
 
 - Build output: libraries under each project's `bin/`, NuGet packages under `artifacts/packages/`.
 - `dotnet test` runs on Microsoft.Testing.Platform (set in `global.json`). One project: `dotnet test --project tests/ManagedWebEngine.Dom.Tests -c Release`. A filter: add `--filter-method "*Attribute*"`.
-- Whoever adds a host adds to this file how it builds and which program starts (and, for a desktop app, its short name of lower-case letters, digits and hyphens). The Demo window and the Avalonia control come later.
+- Whoever adds a host adds to this file how it builds and which program starts (and, for a desktop app, its short name of lower-case letters, digits and hyphens). The Avalonia control for Vandle comes later.
 
 ### Render a page with the headless host
 
@@ -80,6 +82,18 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - Exit code 0 on success. On failure (network error, unsupported content type, engine fault, no frame within 60 s) it prints the reason and exits with 1; if the document could not be loaded, the PNG holds the engine's error page. Wrong arguments exit with 2.
 - Only the embedded fonts are used (Noto Sans, Noto Sans Mono), so a page renders the same on every machine.
 - Flex and table containers are laid out as block containers until their formatting contexts are merged; then `HeadlessEngine.cs` gets the real ones.
+
+### Demo window (desktop app)
+
+The demo window is an Avalonia desktop app (`src/Hosts/ManagedWebEngine.Host.Demo`), Windows and Linux.
+
+- Short name: `mwe-demo`
+- Build for Windows (works in the Linux agent container): `dotnet publish src/Hosts/ManagedWebEngine.Host.Demo -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o artifacts/demo-win-x64`
+- Output folder: `artifacts/demo-win-x64` (only built files: the exe, the .NET runtime, the managed assemblies, the native `libSkiaSharp.dll` and `libHarfBuzzSharp.dll`, and `StartPage.html`)
+- Program that starts: `ManagedWebEngine.Host.Demo.exe [url-or-file]`
+- On a Linux desktop, for developers: `dotnet run --project src/Hosts/ManagedWebEngine.Host.Demo -c Release -- [url-or-file]` (not tested in CI).
+- Without an argument it opens the built-in start page (`StartPage.html` next to the program). In the address bar, Enter navigates; an address without a scheme gets `https://`, a local path becomes a `file:` URL. Unexpected errors show in a red bar and are logged to `mwe-demo.log` in the user's local application data folder (`ManagedWebEngine/`).
+- The demo uses the system fonts (with the embedded Noto fonts as fallback), unlike the headless host.
 
 ## Automated test suite
 

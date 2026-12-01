@@ -1,0 +1,44 @@
+using ManagedWebEngine.Core;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Images.Skia;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Layout.Block;
+using ManagedWebEngine.Layout.Flex;
+using ManagedWebEngine.Layout.Inline;
+using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Layout.Table;
+using ManagedWebEngine.Net.HttpClient;
+using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Text.HarfBuzz;
+using ManagedWebEngine.Text.Unicode;
+
+namespace ManagedWebEngine.Host.Demo;
+
+/// <summary>
+/// The composition root of the demo host (design section 6, rule 5): the only place in it that names implementations.
+/// </summary>
+internal static class DemoEngine
+{
+    /// <summary>Starts an in-process engine with the first implementations of every contract and the system fonts.</summary>
+    public static IEngineConnection Start()
+    {
+        var fonts = new HarfBuzzFontSystem();
+        return InProcessEngine.Start(new EngineServices
+        {
+            Http = new HttpClientTransport(),
+            Html = new AngleSharpHtmlParser(),
+            CssParser = new AngleSharpCssParser(),
+            StyleEngine = parser => new AngleSharpStyleEngine(parser),
+            Fonts = fonts,
+            Shaper = new HarfBuzzTextShaper(fonts),
+            LineBreaker = new UnicodeLineBreaker(),
+            Layout = services => new LayoutEngine(services),
+            FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
+                new FlexFormattingContext(), new TableFormattingContext()),
+            PaintPhase = new PaintPhase(),
+            Paint = new SkiaPaintBackend(),
+            Images = new SkiaImageDecoder(),
+        });
+    }
+}

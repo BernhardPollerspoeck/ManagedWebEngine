@@ -1591,3 +1591,14 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.2 | `LoadStateChanged(Complete)` when style sheets and images are done | sent right before the frame that shows the complete state, so a host that waits for Complete always gets one more frame | the headless host takes the first frame after Complete |
 | 8.3 | `tests/ManagedWebEngine.Render.Tests` with fixtures next to it, 800×600 | the autotest script renders `tests/reference-pages/<feature>/*.html` through the headless console at 1024×768, full page; the end-to-end pixel checks are in `tests/ManagedWebEngine.Host.Headless.Tests` | #1131 defines the render step and the folders |
 | 7 | WP 17 composition root with the real `FormattingContextSet` | flex and table entries use the block context until their tickets are merged | the flex and table contexts run in parallel with #1131 |
+
+### 9.6 Changes found while building the demo window (#1132)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.5.1 | hit testing through `Fragment.Node`, no method | `ILayoutEngine.HitTest(FragmentTree, Point)`: the node of the topmost, deepest fragment under a point in document CSS px (nearest ancestor fragment with a node; clipped content is not hit) | link clicks and the hand cursor need it; decided by the person in #1132 |
+| 4.8 | viewport scrolling (Q8 b) | Core scrolls from `WheelInput`, `KeyInput` (arrows, PageUp/PageDown, Home/End) and `ScrollTo`; the paint phase gets the viewport at the scroll position, clamped to the document size; a new document starts at the top | #1132 |
+| 4.8, Q8 | links not in M1 (Q8 c) | Core hit-tests `PointerInput`: a hand cursor over `<a href>`/`<area href>`, and a left click (press and release on the same link) reports the href resolved against the base URL; the engine does not navigate itself | #1132; history and address bar stay in the host (decided by the person) |
+| 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
+| 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
+| 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |

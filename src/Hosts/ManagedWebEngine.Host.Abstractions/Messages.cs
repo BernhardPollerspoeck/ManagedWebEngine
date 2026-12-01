@@ -49,6 +49,9 @@ public sealed record KeyInput(PageId Page, KeyAction Action, string Key, string 
 /// <summary>Committed text (after IME).</summary>
 public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
 
+/// <summary>Scrolls the viewport so its top left corner is at X, Y of the document in CSS px (clamped by the engine).</summary>
+public sealed record ScrollTo(PageId Page, float X, float Y) : HostMessage(Page);
+
 /// <summary>The host is done with the frame's buffer; the engine may reuse it and may send the next frame.</summary>
 public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
 
@@ -81,6 +84,18 @@ public sealed record FrameReady(PageId Page, long FrameId, int Width, int Height
 /// </summary>
 public sealed record DocumentSizeChanged(PageId Page, float Width, float Height) : EngineMessage(Page);
 
+/// <summary>The viewport's scroll position in CSS px changed; sent before the frame that shows it.</summary>
+public sealed record ScrollPositionChanged(PageId Page, float X, float Y) : EngineMessage(Page);
+
+/// <summary>The cursor the host shows over the page changed (for example a hand over a link).</summary>
+public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessage(Page);
+
+/// <summary>
+/// A link was clicked; Url is the link's href resolved against the document's base URL. The engine does not navigate:
+/// the host decides (its history and address bar) and sends Navigate.
+/// </summary>
+public sealed record LinkClicked(PageId Page, string Url) : EngineMessage(Page);
+
 /// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
 
@@ -101,3 +116,5 @@ public enum KeyAction : byte { Down, Up }
 public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other }
 
 public enum LoadState : byte { Loading, Interactive, Complete }
+
+public enum CursorKind : byte { Default, Pointer }
