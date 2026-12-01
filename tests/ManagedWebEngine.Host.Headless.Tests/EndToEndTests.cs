@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 
 /// <summary>
 /// The whole engine through the headless host: a page with an external style sheet, an &lt;img&gt; and a CSS background
-/// image, served over local HTTP or read from files, rendered to PNG and checked at chosen pixels.
+/// image (and a page with a web font), served over local HTTP or read from files, rendered to PNG and checked at chosen pixels.
 /// </summary>
 public sealed class EndToEndTests : IDisposable
 {
@@ -54,6 +54,62 @@ public sealed class EndToEndTests : IDisposable
         Assert.Contains("/style.css", server.Requested);
         Assert.Contains("/red-40x30.png", server.Requested);
         Assert.Contains("/green-10x10.png", server.Requested);
+    }
+
+    [Fact]
+    public async Task A_web_font_is_fetched_over_http_relative_to_its_sheet_and_used_in_the_rendered_page()
+    {
+        // The first source answers 404, the second is Liberation Mono; both URLs are relative to the sheet in /css/.
+        var font = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fonts", "LiberationMono-Regular.ttf"),
+            TestContext.Current.CancellationToken);
+        var files = new Dictionary<string, (string ContentType, byte[] Body)>
+        {
+            ["/fonts.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes("""
+                <!DOCTYPE html>
+                <html><head><link rel="stylesheet" href="css/fonts.css"></head>
+                <body><p class="web">iiiiiiiiii</p><p class="fallback">iiiiiiiiii</p></body></html>
+                """)),
+            ["/css/fonts.css"] = ("text/css", Encoding.UTF8.GetBytes("""
+                @font-face { font-family: "E2E Mono"; src: url(../fonts/missing.ttf) format("truetype"), url(../fonts/mono.ttf) format("truetype"); }
+                html { background-color: #ffffff; }
+                body { margin: 0; }
+                p { margin: 0; height: 40px; font-size: 20px; color: #000000; }
+                .web { font-family: "E2E Mono", sans-serif; }
+                .fallback { font-family: sans-serif; }
+                """)),
+            ["/fonts/mono.ttf"] = ("font/ttf", font),
+        };
+        await using var server = LocalServer.Start(files);
+        var output = Path.Combine(_folder, "fonts.png");
+
+        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/fonts.html"), 320, 120, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Contains("/fonts/missing.ttf", server.Requested);
+        Assert.Contains("/fonts/mono.ttf", server.Requested);
+        var png = PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken));
+        // Ten "i" at 20 px: about 120 px wide in the monospaced web font (0.6 em each), about 50 px in Noto Sans.
+        Assert.InRange(RightmostInk(png, 0, 40), 100, 130);
+        Assert.InRange(RightmostInk(png, 40, 80), 30, 70);
+    }
+
+    /// <summary>The x of the rightmost dark pixel in the rows from <paramref name="top"/> to <paramref name="bottom"/>; -1 if none.</summary>
+    private static int RightmostInk(PngReader png, int top, int bottom)
+    {
+        var rightmost = -1;
+        for (var y = top; y < bottom; y++)
+        {
+            for (var x = 0; x < png.Width; x++)
+            {
+                if (png.Pixel(x, y).R < 128 && x > rightmost)
+                {
+                    rightmost = x;
+                }
+            }
+        }
+
+        return rightmost;
     }
 
     [Fact]
