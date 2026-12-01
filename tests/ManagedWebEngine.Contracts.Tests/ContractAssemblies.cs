@@ -7,15 +7,15 @@ internal static class ContractAssemblies
     /// <summary>Dom, every *.Abstractions and Host.Abstractions: the public contract surface.</summary>
     public static readonly Assembly[] All =
     [
-        typeof(Dom.Node).Assembly,
-        typeof(Net.IHttpTransport).Assembly,
-        typeof(Html.IHtmlParser).Assembly,
-        typeof(Css.ICssParser).Assembly,
+        typeof(ManagedWebEngine.Dom.Node).Assembly,
+        typeof(ManagedWebEngine.Net.IHttpTransport).Assembly,
+        typeof(ManagedWebEngine.Html.IHtmlParser).Assembly,
+        typeof(ManagedWebEngine.Css.ICssParser).Assembly,
         typeof(ManagedWebEngine.Text.ITextShaper).Assembly,
-        typeof(Images.IImageDecoder).Assembly,
-        typeof(Paint.IPaintBackend).Assembly,
-        typeof(Layout.ILayoutEngine).Assembly,
-        typeof(Host.IEngineConnection).Assembly,
+        typeof(ManagedWebEngine.Images.IImageDecoder).Assembly,
+        typeof(ManagedWebEngine.Paint.IPaintBackend).Assembly,
+        typeof(ManagedWebEngine.Layout.ILayoutEngine).Assembly,
+        typeof(ManagedWebEngine.Host.IEngineConnection).Assembly,
     ];
 
     public static string RepositoryRoot()

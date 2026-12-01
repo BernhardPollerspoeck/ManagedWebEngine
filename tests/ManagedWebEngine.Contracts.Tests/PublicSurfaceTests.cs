@@ -59,7 +59,7 @@ public sealed class PublicSurfaceTests
     [Fact]
     public void Host_abstractions_reference_nothing_but_the_runtime()
     {
-        var references = typeof(Host.IEngineConnection).Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToList();
+        var references = typeof(ManagedWebEngine.Host.IEngineConnection).Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToList();
 
         Assert.All(references, name => Assert.True(name == "netstandard" || name.StartsWith("System", StringComparison.Ordinal), name));
     }
