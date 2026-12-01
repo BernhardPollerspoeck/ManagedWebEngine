@@ -56,6 +56,38 @@ public sealed class HoverFrameTests
         Assert.True(away.FrameId > hovered.FrameId && hovered.FrameId > loaded.FrameId);
     }
 
+    [Fact]
+    public async Task Tab_focuses_the_first_link_and_Enter_reports_it()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var connection = HeadlessEngine.Start();
+        var page = new PageId(1);
+        await connection.SendAsync(new CreatePage(page, 200, 200, 1), cancellationToken);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), "data:text/html,<p>text <a href=https://example.test/one>one</a>"),
+            cancellationToken);
+        await using var messages = connection.ReadMessagesAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
+        var loaded = await NextFrameAsync(messages);
+        await connection.SendAsync(new FrameAck(page, loaded.FrameId), cancellationToken);
+
+        await connection.SendAsync(new KeyInput(page, KeyAction.Down, "Tab", "Tab", Modifiers.None, false, 0), cancellationToken);
+        await connection.SendAsync(new KeyInput(page, KeyAction.Down, "Enter", "Enter", Modifiers.None, false, 1), cancellationToken);
+
+        while (await messages.MoveNextAsync())
+        {
+            if (messages.Current is FrameReady frame)
+            {
+                await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
+            }
+            else if (messages.Current is LinkClicked clicked)
+            {
+                Assert.Equal("https://example.test/one", clicked.Url);
+                return;
+            }
+        }
+
+        Assert.Fail("No LinkClicked.");
+    }
+
     private static async Task<FrameReady> NextFrameAsync(IAsyncEnumerator<EngineMessage> messages)
     {
         while (await messages.MoveNextAsync())
