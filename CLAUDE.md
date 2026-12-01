@@ -42,8 +42,10 @@ tests/reference-pages/<feature>/     self-written HTML reference pages with thei
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
 tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML parser (encoding sniffing, conversion)
 tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt
+tests/ManagedWebEngine.Benchmarks     BenchmarkDotNet suite of the pipeline phases (a console program, not part of the autotest run)
 tests/data/html5lib-tests             vendored html5lib tree-construction .dat files with LICENSE and upstream commit (README)
 tests/run-autotest.sh                 the automated test suite (see below)
+tests/run-benchmarks.sh               the benchmark run (see below)
 docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages
 ```
 
@@ -73,12 +75,13 @@ The headless host is a one-off console command (no server, no window). It builds
 ```
 dotnet build src/Hosts/ManagedWebEngine.Host.Headless -c Release
 dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll \
-  render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]
+  render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--timings]
 # or: dotnet run --project src/Hosts/ManagedWebEngine.Host.Headless -c Release -- render tests/reference-pages/basics/article.html --out article.png
 ```
 
 - `<url-or-file>`: an `http:`, `https:`, `file:`, `data:` or `about:blank` URL, or the path of a local file.
 - `--width`/`--height`: the viewport in CSS px; `--scale`: device pixels per CSS px (the PNG is width × scale by height × scale); `--full-page`: the viewport grows to the document's height (at most 16384 device px) before the PNG is taken.
+- `--timings`: prints the phase timings of the navigation as one line, in ms: `timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3`. Parse is HTML to DOM, style the cascade and computed values, layout the box tree and formatting contexts, paint the paint phase (fragments to display list), raster the Skia backend and reading the pixels; each is summed over every frame up to the written one. Total is the wall time from the start of the navigation to the written frame, so it includes loading and is at least the sum. Core measures them (`RenderTimings`, handed to `EngineServices.Timings`).
 - Exit code 0 on success. On failure (network error, unsupported content type, engine fault, no frame within 60 s) it prints the reason and exits with 1; if the document could not be loaded, the PNG holds the engine's error page. Wrong arguments exit with 2.
 - Only the embedded fonts are used (Noto Sans, Noto Sans Mono), so a page renders the same on every machine.
 - Flex and table containers are laid out as block containers until their formatting contexts are merged; then `HeadlessEngine.cs` gets the real ones.
@@ -109,6 +112,19 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - Every test runs in the agent container (no Docker, no services, no secrets). A test that cannot must be left out by name in the script, and `report.md` must say which one and why.
 - Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. The script passes the folder to the tests in the environment variable `MANAGEDWEBENGINE_SCREENSHOTS` (without it, tests write below their output folder), and `report.md` lists the screenshots written. `tests/ManagedWebEngine.Paint.Skia.Tests` writes hand-built display lists (`screenshots/paint/`).
 - Render step: after the tests, the script renders every `tests/reference-pages/<feature>/<page>.html` with the headless host to `artifacts/autotest/screenshots/<feature>/<page>.png` (1024×768, full page; output in `render.log`). `report.md` lists the rendered pages and the pages that failed to render. A page that fails to render does not change the exit code. A new feature folder with HTML pages is picked up without changing the script.
+- Render timings: the render step passes `--timings`, and `report.md` gets a "Render timings" table: per rendered page the parse, style, layout, paint, raster and total ms of its navigation. Each page renders in a fresh process, so the numbers include warm-up (JIT): watch them for jumps between runs, not as absolute speed. The benchmarks (above) measure warm.
+
+### Benchmarks
+
+```
+tests/run-benchmarks.sh                              # results in artifacts/benchmarks
+tests/run-benchmarks.sh artifacts/benchmarks --filter '*Layout*'   # further arguments go to BenchmarkDotNet
+```
+
+- `tests/ManagedWebEngine.Benchmarks` (BenchmarkDotNet, MIT) measures Parse, Style (full cascade of the page), Layout, PaintAndRaster (display list and Skia raster of the 1024x768 viewport) and FullRender (the headless host, navigation to PNG, full page) on every reference page and on large pages generated in code (10,000 paragraphs, a 2,000-row table, 200 nested blocks, 5,000 rules); no large fixtures in the repo.
+- Short job, in process: 1 launch, 3 warm-up and 3 measured iterations of about 100 ms each. The whole suite takes a few minutes in the agent container.
+- `artifacts/benchmarks/summary.md` holds the Markdown table (mean, error, allocations per benchmark and page); BenchmarkDotNet's own reports are under `bdn/results/`, the console output in `benchmarks.log`.
+- Not part of the autotest run; numbers depend on the machine, so compare runs on the same machine only.
 
 ## Test rules
 

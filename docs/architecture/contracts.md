@@ -1186,7 +1186,11 @@ public sealed record EngineServices                  // composition root input; 
     public required IPaintPhase PaintPhase { get; init; }
     public required IPaintBackend Paint { get; init; }
     public required IImageDecoder Images { get; init; }
+    public Action<PageId, RenderTimings>? Timings { get; init; }   // optional: phase timings before each frame, on the engine thread (#1166)
 }
+
+// Phase durations of a page's navigation, summed over its frames; Total is wall time from the navigation's start (#1166).
+public sealed record RenderTimings(TimeSpan Parse, TimeSpan Style, TimeSpan Layout, TimeSpan Paint, TimeSpan Raster, TimeSpan Total);
 
 public static class InProcessEngine
 {
