@@ -101,22 +101,32 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var styleAttribute = element.GetAttribute("style") is { } text && element.IsHtml
             ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
             : null;
-        var style = StyleComputer.Compute(element, parent, Cascade(matched, PseudoElement.None, styleAttribute), context, isPseudo: false);
+        var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, styleAttribute, context);
         return new ElementStyle(
             style,
             ComputePseudo(element, style, matched, PseudoElement.Before, context),
             ComputePseudo(element, style, matched, PseudoElement.After, context));
     }
 
-    private static ComputedStyle? ComputePseudo(Element element, ComputedStyle style, List<MatchedRule> matched, PseudoElement pseudo, StyleContext context)
+    private ComputedStyle? ComputePseudo(Element element, ComputedStyle style, List<MatchedRule> matched, PseudoElement pseudo, StyleContext context)
     {
         if (!matched.Exists(m => m.Selector.PseudoElement == pseudo) || style.Display == Display.None)
         {
             return null;
         }
 
-        var computed = StyleComputer.Compute(element, style, Cascade(matched, pseudo, null), context, isPseudo: true);
+        var computed = ComputeWithVariables(element, style, matched, pseudo, null, context);
         return computed.Content is null || computed.Display == Display.None ? null : computed;
+    }
+
+    // Custom properties and var() (#1144): the custom properties first, then var() substituted into the cascaded values.
+    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? styleAttribute, StyleContext context)
+    {
+        var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
+        var values = Cascade(matched, pseudo, styleAttribute);
+        VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
+        var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None);
+        return ReferenceEquals(style.CustomProperties, customProperties) ? style : style with { CustomProperties = customProperties };
     }
 
     // CSS Cascade 4, 6.1: origin and importance, then the style attribute, specificity and order.
@@ -177,7 +187,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         return winners;
     }
 
-    private static int Rank(CssOrigin origin, bool important) => (origin, important) switch
+    internal static int Rank(CssOrigin origin, bool important) => (origin, important) switch
     {
         (CssOrigin.UserAgent, false) => 0,
         (CssOrigin.User, false) => 1,

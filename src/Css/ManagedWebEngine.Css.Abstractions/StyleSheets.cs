@@ -36,9 +36,19 @@ public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule;
 
 // @font-face, @keyframes, @supports, @layer: not in M1 (design Q7); the parser drops them.
 
-public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations);
+public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations)
+{
+    /// <summary>The custom properties (<c>--*</c>) of the block in source order; they cascade by name, apart from the longhands.</summary>
+    public IReadOnlyList<CustomPropertyDeclaration> CustomProperties { get; init; } = [];
+}
 
 public readonly record struct Declaration(PropertyId Property, CssValue Value, bool Important);
+
+/// <summary>
+/// A custom property (<c>--brand: #0a66c2</c>): the name as written (case-sensitive, with the two dashes) and the value as
+/// token text, trimmed; var() inside it is substituted by the style engine at computed-value time. The CSS-wide keywords stay text.
+/// </summary>
+public readonly record struct CustomPropertyDeclaration(string Name, string Value, bool Important);
 
 /// <summary>Every longhand of the computed style (design 4.3.3); shorthands are expanded by the parser.</summary>
 public enum PropertyId : ushort

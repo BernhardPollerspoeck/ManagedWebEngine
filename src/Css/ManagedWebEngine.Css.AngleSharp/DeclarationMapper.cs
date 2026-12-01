@@ -8,7 +8,8 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// <summary>
 /// Maps AngleSharp's longhand declarations to the own <see cref="Declaration"/>s. AngleSharp has expanded the shorthands;
 /// colors come from its typed color value, everything else from its normalized serialization. Values the own model
-/// cannot express (calc(), var(), gradients, unknown keywords) drop the declaration (design 4.3.1 and Q7).
+/// cannot express (calc() with percentages, gradients, unknown keywords) drop the declaration (design 4.3.1 and Q7); values
+/// with var() stay unresolved and custom properties are kept (#1144, <see cref="UnresolvedDeclarations"/>).
 /// </summary>
 internal static class DeclarationMapper
 {
@@ -128,12 +129,25 @@ internal static class DeclarationMapper
     public static DeclarationBlock Map(ICssStyleDeclaration style, Url baseUrl)
     {
         var result = new List<Declaration>();
+        List<CustomPropertyDeclaration>? customProperties = null;
         string? repeatX = null, repeatY = null;
         var repeatImportant = false;
         foreach (var property in style)
         {
+            if (UnresolvedDeclarations.IsCustomProperty(property.Name))
+            {
+                (customProperties ??= []).Add(UnresolvedDeclarations.Custom(property));
+                continue;
+            }
+
             var name = property.Name.ToLowerInvariant();
             var text = property.Value?.Trim() ?? string.Empty;
+            if (UnresolvedDeclarations.Of(name, text, style, baseUrl) is { } unresolved)
+            {
+                AddUnresolved(result, name, unresolved, property.IsImportant);
+                continue;
+            }
+
             switch (name)
             {
                 case "background-repeat-x":
@@ -163,7 +177,37 @@ internal static class DeclarationMapper
             result.Add(new Declaration(PropertyId.BackgroundRepeat, repeat, repeatImportant));
         }
 
-        return new DeclarationBlock(result);
+        return customProperties is null ? new DeclarationBlock(result) : new DeclarationBlock(result) { CustomProperties = customProperties };
+    }
+
+    // A value with var() (#1144): every longhand the name stands for gets the unresolved value.
+    private static void AddUnresolved(List<Declaration> result, string name, CssUnresolved value, bool important)
+    {
+        switch (name)
+        {
+            case "background-repeat-x" or "background-repeat-y":
+                if (!result.Exists(d => d.Property == PropertyId.BackgroundRepeat && d.Value == value))
+                {
+                    result.Add(new Declaration(PropertyId.BackgroundRepeat, value, important));
+                }
+
+                break;
+            case "white-space":
+                result.Add(new Declaration(PropertyId.WhiteSpaceCollapse, value, important));
+                result.Add(new Declaration(PropertyId.TextWrapMode, value, important));
+                break;
+            case "overflow":
+                result.Add(new Declaration(PropertyId.OverflowX, value, important));
+                result.Add(new Declaration(PropertyId.OverflowY, value, important));
+                break;
+            default:
+                if (Properties.TryGetValue(name, out var id))
+                {
+                    result.Add(new Declaration(id, value, important));
+                }
+
+                break;
+        }
     }
 
     private static CssValue? MapValue(PropertyId id, string text, ICssValue? raw, Url baseUrl)
@@ -173,7 +217,8 @@ internal static class DeclarationMapper
             return wide;
         }
 
-        if (text.Contains("var(", StringComparison.OrdinalIgnoreCase))
+        // var() never reaches here from Map (it keeps such values unresolved); a substituted value has none left.
+        if (UnresolvedDeclarations.Contains(text))
         {
             return null;
         }
