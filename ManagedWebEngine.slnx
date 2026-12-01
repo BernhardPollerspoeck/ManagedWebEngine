@@ -7,6 +7,7 @@
   <Folder Name="/src/Net/">
     <Project Path="src/Net/ManagedWebEngine.Net.Abstractions/ManagedWebEngine.Net.Abstractions.csproj" />
     <Project Path="src/Net/ManagedWebEngine.Net.HttpClient/ManagedWebEngine.Net.HttpClient.csproj" />
+    <Project Path="src/Net/ManagedWebEngine.Net.Cache/ManagedWebEngine.Net.Cache.csproj" />
   </Folder>
   <Folder Name="/src/Html/">
     <Project Path="src/Html/ManagedWebEngine.Html.Abstractions/ManagedWebEngine.Html.Abstractions.csproj" />

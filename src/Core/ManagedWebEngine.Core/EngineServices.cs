@@ -12,6 +12,10 @@ namespace ManagedWebEngine.Core;
 public sealed record EngineServices
 {
     public required IHttpTransport Http { get; init; }
+
+    /// <summary>The HTTP cache shared by the engine's pages; without one every request goes to the network.</summary>
+    public IHttpCache? HttpCache { get; init; }
+
     public required IHtmlParser Html { get; init; }
     public required ICssParser CssParser { get; init; }
     public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }

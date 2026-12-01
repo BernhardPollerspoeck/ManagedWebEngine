@@ -60,7 +60,7 @@ internal sealed class Page : IDisposable
         Width = width;
         Height = height;
         DeviceScale = deviceScale;
-        _loader = new ResourceLoader(services.Http);
+        _loader = new ResourceLoader(services.Http, services.HttpCache);
         _images = new ImageCache(services.Fonts);
         _styleEngine = services.StyleEngine(services.CssParser);
         var layout = services.Layout(new LayoutServices(services.Fonts, services.Shaper, services.LineBreaker, _images,
@@ -202,22 +202,26 @@ internal sealed class Page : IDisposable
         return ResolveLink(_pipeline.HitTest(fragments, point), baseUrl);
     }
 
-    public void Navigate(NavigationId navigation, string url)
+    public void Navigate(NavigationId navigation, string url) => Navigate(navigation, url, revalidate: false);
+
+    /// <summary>Navigates to the current URL again; its loads revalidate what the HTTP cache holds.</summary>
+    public void Reload(NavigationId navigation)
+    {
+        if (_currentUrl is { } url)
+        {
+            Navigate(navigation, url, revalidate: true);
+        }
+    }
+
+    private void Navigate(NavigationId navigation, string url, bool revalidate)
     {
         Stop();
+        _loader.Revalidate = revalidate;
         var loading = new CancellationTokenSource();
         _loading = loading;
         _navigation = navigation;
         _currentUrl = url;
         _ = NavigateAsync(navigation, url, loading.Token);
-    }
-
-    public void Reload(NavigationId navigation)
-    {
-        if (_currentUrl is { } url)
-        {
-            Navigate(navigation, url);
-        }
     }
 
     /// <summary>Cancels the running navigation and its outstanding loads.</summary>
