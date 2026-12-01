@@ -26,6 +26,8 @@ src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementati
 src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
 src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL)
 src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
+src/Script/ManagedWebEngine.Script.Abstractions   the script contract: IScriptEngine (a realm per document), IScriptRealm (evaluate a classic script with URL and line offset, invoke callbacks, DefineGlobal for the later bindings), ScriptError, ScriptLimits, IScriptHost (console, timers, microtasks; implemented by Core)
+src/Script/ManagedWebEngine.Script.Jint   IScriptEngine on Jint (BSD-2-Clause): console, globalThis/window/self, timers, queueMicrotask, read-only location.href; Jint's time, statement, memory and recursion limits
 src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console command "render"; HeadlessEngine.cs is its composition root, the only place that names implementations
 src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app): address bar, back/forward/reload, page surface, scrollbar; DemoEngine.cs is its composition root
 src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/ and Table/ formatting contexts; its Paint folder holds the paint phase (fragments to display list)
@@ -73,12 +75,14 @@ The headless host is a one-off console command (no server, no window). It builds
 ```
 dotnet build src/Hosts/ManagedWebEngine.Host.Headless -c Release
 dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll \
-  render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]
+  render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console]
 # or: dotnet run --project src/Hosts/ManagedWebEngine.Host.Headless -c Release -- render tests/reference-pages/basics/article.html --out article.png
 ```
 
 - `<url-or-file>`: an `http:`, `https:`, `file:`, `data:` or `about:blank` URL, or the path of a local file.
 - `--width`/`--height`: the viewport in CSS px; `--scale`: device pixels per CSS px (the PNG is width × scale by height × scale); `--full-page`: the viewport grows to the document's height (at most 16384 device px) before the PNG is taken.
+- `--console`: prints the page's console lines (console calls of its scripts, uncaught script errors, scripts that failed to load or were skipped) to stdout as `[console.<level>] <text> (<source>:<line>)`.
+- The page's classic scripts run (Jint): inline and external, blocking in document order after the parse, then `defer`, `async` on arrival; `type=module` is skipped with a console warning, `nomodule` scripts do not run. No DOM bindings yet.
 - Exit code 0 on success. On failure (network error, unsupported content type, engine fault, no frame within 60 s) it prints the reason and exits with 1; if the document could not be loaded, the PNG holds the engine's error page. Wrong arguments exit with 2.
 - Only the embedded fonts are used (Noto Sans, Noto Sans Mono), so a page renders the same on every machine.
 - Flex and table containers are laid out as block containers until their formatting contexts are merged; then `HeadlessEngine.cs` gets the real ones.
@@ -92,7 +96,7 @@ The demo window is an Avalonia desktop app (`src/Hosts/ManagedWebEngine.Host.Dem
 - Output folder: `artifacts/demo-win-x64` (only built files: the exe, the .NET runtime, the managed assemblies, the native `libSkiaSharp.dll` and `libHarfBuzzSharp.dll`, and `StartPage.html`)
 - Program that starts: `ManagedWebEngine.Host.Demo.exe [url-or-file]`
 - On a Linux desktop, for developers: `dotnet run --project src/Hosts/ManagedWebEngine.Host.Demo -c Release -- [url-or-file]` (not tested in CI).
-- Without an argument it opens the built-in start page (`StartPage.html` next to the program). In the address bar, Enter navigates; an address without a scheme gets `https://`, a local path becomes a `file:` URL. Unexpected errors show in a red bar and are logged to `mwe-demo.log` in the user's local application data folder (`ManagedWebEngine/`).
+- Without an argument it opens the built-in start page (`StartPage.html` next to the program). In the address bar, Enter navigates; an address without a scheme gets `https://`, a local path becomes a `file:` URL. Unexpected errors show in a red bar and are logged to `mwe-demo.log` in the user's local application data folder (`ManagedWebEngine/`); the pages' console lines are logged there too.
 - The demo uses the system fonts (with the embedded Noto fonts as fallback), unlike the headless host.
 
 ## Automated test suite
