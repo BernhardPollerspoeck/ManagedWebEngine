@@ -401,7 +401,7 @@ public sealed class WebView : Control
         var width = (int)Math.Ceiling(_surface.Bounds.Width * scale);
         var height = (int)Math.Ceiling(_surface.Bounds.Height * scale);
         var viewport = (width, height, (float)(scale * _zoomFactor));
-        if (width <= 0 || height <= 0 || viewport == _reportedViewport)
+        if (Connection is null || width <= 0 || height <= 0 || viewport == _reportedViewport)
         {
             return;
         }
