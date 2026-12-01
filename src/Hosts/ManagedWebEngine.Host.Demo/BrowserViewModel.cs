@@ -231,6 +231,10 @@ internal sealed class BrowserViewModel(IEngineConnection connection) : INotifyPr
                 await SendNavigateAsync(link.Url);
                 break;
 
+            case ConsoleMessage line:
+                DemoLog.Console(line);
+                break;
+
             case EngineFault fault:
                 DemoLog.Error($"Engine fault: {fault.Message}");
                 Error = $"The engine reported an error: {fault.Message}";

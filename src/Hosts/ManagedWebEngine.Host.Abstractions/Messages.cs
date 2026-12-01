@@ -99,6 +99,12 @@ public sealed record LinkClicked(PageId Page, string Url) : EngineMessage(Page);
 /// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
 
+/// <summary>
+/// A console line of the page: a script's console call, or an error the engine reports there (an uncaught script error,
+/// a script that failed to load or was skipped). Source is the script's URL, Line its 1-based line (0 if unknown).
+/// </summary>
+public sealed record ConsoleMessage(PageId Page, ConsoleLevel Level, string Text, string Source, int Line) : EngineMessage(Page);
+
 public enum PointerAction : byte { Move, Down, Up, Leave }
 
 public enum MouseButton : byte { None, Left, Middle, Right, Back, Forward }
@@ -118,3 +124,5 @@ public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, 
 public enum LoadState : byte { Loading, Interactive, Complete }
 
 public enum CursorKind : byte { Default, Pointer }
+
+public enum ConsoleLevel : byte { Log, Info, Warn, Error, Debug }

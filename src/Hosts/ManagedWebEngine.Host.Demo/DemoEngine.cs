@@ -10,6 +10,7 @@ using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
 
@@ -39,6 +40,7 @@ internal static class DemoEngine
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
             Images = new SkiaImageDecoder(),
+            Script = new JintScriptEngine(),
         });
     }
 }
