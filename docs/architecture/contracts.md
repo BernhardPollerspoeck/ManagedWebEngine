@@ -1236,7 +1236,7 @@ The messages are in section 5. Hosts of M1:
 
 ## 5. Engine to host messages
 
-All messages are sealed records with only these member types: `int`, `long`, `float`, `bool`, `string`, enums defined in `Host.Abstractions`, `byte[]` (only where noted), and other message records. No `Stream`, no delegates, no interfaces, no references to engine objects (`Node`, `Document`, `Bitmap`), no `Uri` (URLs are strings). Every message carries the `PageId` it belongs to, so several pages (tabs) can share one connection later.
+All messages are sealed records with only these member types: `int`, `long`, `float`, `bool`, `string`, enums defined in `Host.Abstractions`, `byte[]` (only where noted), other message records, and arrays of plain value records of `Host.Abstractions` (`PageTextLink[]`; such a message compares its arrays by content). No `Stream`, no delegates, no interfaces, no references to engine objects (`Node`, `Document`, `Bitmap`), no `Uri` (URLs are strings). Every message carries the `PageId` it belongs to, so several pages (tabs) can share one connection later.
 
 ```csharp
 public readonly record struct PageId(int Value);
@@ -1260,6 +1260,7 @@ public abstract record EngineMessage(PageId Page);
 | `WheelInput` | `Page`, `float X`, `float Y`, `float DeltaX`, `float DeltaY`, `WheelDeltaMode Mode` (Pixel, Line, Page), `Modifiers Modifiers`, `long TimestampMs` | Scroll wheel and touchpad. |
 | `KeyInput` | `Page`, `KeyAction Action` (Down, Up), `string Key` (DOM `key`), `string Code` (DOM `code`), `Modifiers Modifiers`, `bool Repeat`, `long TimestampMs` | Keys, DOM `KeyboardEvent` names so no host key enum leaks in. |
 | `TextInput` | `Page`, `string Text` | Committed text (after IME). |
+| `GetPageText` | `Page`, `long RequestId` | Asks for the page as text; the engine answers with `PageText` and the same `RequestId` (#1161). |
 | `FrameAck` | `Page`, `long FrameId` | The host is done with the frame's buffer; the engine may reuse it and may send the next frame. |
 
 ### 5.2 Engine to host
@@ -1273,6 +1274,7 @@ public abstract record EngineMessage(PageId Page);
 | `LoadStateChanged` | `Page`, `NavigationId Navigation`, `LoadState State` (Loading, Interactive, Complete) | Interactive: document parsed and first frame painted; Complete: style sheets and images done. |
 | `TitleChanged` | `Page`, `string Title` | |
 | `FrameReady` | `Page`, `long FrameId`, `int Width`, `int Height`, `float DeviceScale`, `FrameBufferHandle Buffer` | A new frame; pixels via `IFrameBuffers.GetPixels(Buffer)`. |
+| `PageText` | `Page`, `long RequestId`, `string Title`, `string Url`, `string Text`, `PageTextLink[] Links` | The answer to `GetPageText`, read from the fragments of the last frame: the rendered, visible text in reading order, one paragraph per block container, headings marked `#` to `######` by level, each link marked `[n] ` before its text. `PageTextLink(int Index, string Text, string Href, float X, float Y, float Width, float Height)`: Index from 1, Href resolved against the base URL, bounds in document CSS px (union of the link's fragments). All empty without a document (#1161). |
 | `EngineFault` | `Page`, `string Message` | An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging. |
 
 ```csharp

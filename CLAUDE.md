@@ -28,6 +28,7 @@ src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: Harf
 src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
 src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console command "render"; HeadlessEngine.cs is its composition root, the only place that names implementations
 src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app): address bar, back/forward/reload, page surface, scrollbar; DemoEngine.cs is its composition root
+src/Tooling/ManagedWebEngine.Mcp   the MCP server for agents (stdio): one page driven through the host messages, history kept by the server; it uses the headless host's composition root
 src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/ and Table/ formatting contexts; its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
@@ -37,6 +38,7 @@ tests/ManagedWebEngine.<Module>.<Implementation>.Tests   unit tests of an implem
 tests/ManagedWebEngine.Paint.Skia.Tests  unit tests of the Skia paint backend: display lists rendered to PNG, pixels compared
 tests/ManagedWebEngine.Host.Headless.Tests   PNG encoder tests and the end-to-end tests (local HTTP server and files rendered to PNG, pixels checked)
 tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, history, view-model against a scripted engine) and the window screenshot `screenshots/demo/start-page.png` on Avalonia's headless platform; no real window opens
+tests/ManagedWebEngine.Mcp.Tests      the MCP tools called through an in-process MCP client and server over pipes, against the local pages in Pages/
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
 tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
@@ -82,6 +84,39 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - Exit code 0 on success. On failure (network error, unsupported content type, engine fault, no frame within 60 s) it prints the reason and exits with 1; if the document could not be loaded, the PNG holds the engine's error page. Wrong arguments exit with 2.
 - Only the embedded fonts are used (Noto Sans, Noto Sans Mono), so a page renders the same on every machine.
 - Flex and table containers are laid out as block containers until their formatting contexts are merged; then `HeadlessEngine.cs` gets the real ones.
+
+### MCP server for agents
+
+`src/Tooling/ManagedWebEngine.Mcp` is a console program that speaks MCP over stdio (official MCP C# SDK `ModelContextProtocol`, Apache-2.0 with MIT parts). An agent uses it as its browser: one page per server process, viewport 1024×768 CSS px.
+
+```
+dotnet build src/Tooling/ManagedWebEngine.Mcp -c Release
+dotnet src/Tooling/ManagedWebEngine.Mcp/bin/Release/net11.0/ManagedWebEngine.Mcp.dll [--system-fonts]
+```
+
+- Without options only the embedded fonts are used (like the headless host); `--system-fonts` adds the system fonts with the embedded ones as fallback. Wrong arguments exit with 2.
+- stdout carries only the MCP protocol; the server logs nothing.
+- Tools: `navigate(url)` (a URL or a local file path), `screenshot(full_page?)` (PNG image content), `read_page()` (title, URL, scroll position, text with `#` headings and `[n]` link markers, list of links), `click(link?, x?, y?)` (link number from `read_page`, or a point of the viewport in CSS px), `scroll(dy)`, `back()`, `forward()`, `reload()`. Every tool waits for load state Complete (and the frame after it) or 30 s, and returns failures (timeouts, failed navigations, no such link, no page yet) as tool errors.
+- The engine never navigates on its own: a click on a link is reported by the engine, and the server navigates and keeps the history.
+
+Register it with an MCP client, for example Claude Code (use the absolute path of the built dll):
+
+```
+claude mcp add managedwebengine -- dotnet /path/to/repo/src/Tooling/ManagedWebEngine.Mcp/bin/Release/net11.0/ManagedWebEngine.Mcp.dll
+```
+
+or in a client's JSON configuration (`.mcp.json`, `claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "managedwebengine": {
+      "command": "dotnet",
+      "args": ["/path/to/repo/src/Tooling/ManagedWebEngine.Mcp/bin/Release/net11.0/ManagedWebEngine.Mcp.dll"]
+    }
+  }
+}
+```
 
 ### Demo window (desktop app)
 
