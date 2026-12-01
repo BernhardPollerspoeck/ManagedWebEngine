@@ -120,7 +120,7 @@ public sealed class TableFormattingContext : IFormattingContext
         BorderTopWidth = 0, BorderRightWidth = 0, BorderBottomWidth = 0, BorderLeftWidth = 0,
         BorderTopStyle = BorderStyle.None, BorderRightStyle = BorderStyle.None,
         BorderBottomStyle = BorderStyle.None, BorderLeftStyle = BorderStyle.None,
-        BackgroundColor = default, BackgroundImage = null,
+        BackgroundColor = default, BackgroundLayers = [BackgroundLayer.Initial],
     };
 }
 
@@ -575,7 +575,7 @@ internal sealed class TableModel
         var style = _table.Style;
         var fragmentStyle = (_collapse ? TableFormattingContext.Undecorated(style) with
         {
-            BackgroundColor = style.BackgroundColor, BackgroundImage = style.BackgroundImage,
+            BackgroundColor = style.BackgroundColor, BackgroundLayers = style.BackgroundLayers,
         } : style) with { Position = Position.Static, Opacity = 1 };
         return new BoxFragment(default, new Size(tableWidth, tableHeight), _table, fragmentStyle, Edges.Border, Edges.Padding,
             children, LayoutHelpers.ClipsOverflow(style), _table.Background);
@@ -652,7 +652,7 @@ internal sealed class TableModel
         {
             // CSS 2.2 §17.6.1.1: no borders and no background around an empty cell.
             style = TableFormattingContext.Undecorated(style);
-            background = null;
+            background = [];
         }
 
         var children = fragment.Children.Select(child => Shift(child, dx, dy + shift)).ToList();
@@ -665,7 +665,7 @@ internal sealed class TableModel
 
     private static BoxFragment Plain(Box box, Rect rect) =>
         new(new Point(rect.X, rect.Y), new Size(Math.Max(0, rect.Width), Math.Max(0, rect.Height)), box,
-            TableFormattingContext.Undecorated(box.Style) with { BackgroundColor = box.Style.BackgroundColor, BackgroundImage = box.Style.BackgroundImage },
+            TableFormattingContext.Undecorated(box.Style) with { BackgroundColor = box.Style.BackgroundColor, BackgroundLayers = box.Style.BackgroundLayers },
             default, default, [], false, box.Background);
 
     private static Fragment Shift(Fragment fragment, float dx, float dy)

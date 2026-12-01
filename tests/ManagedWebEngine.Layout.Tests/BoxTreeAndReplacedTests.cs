@@ -101,11 +101,11 @@ public sealed class BoxTreeTests
         Url.TryParse("https://example.test/bg.png", null, out var url);
         var id = page.Images.Add(4, 2, new Color(255, 0, 0, 255));
         page.Images.MapUrl(url!, id);
-        var div = page.Add(page.Body, "div", BlockStyle with { BackgroundImage = url, Height = Px(10) });
+        var div = page.Add(page.Body, "div", BlockStyle with { BackgroundLayers = [BackgroundLayer.Initial with { Image = new UrlImage(url!) }], Height = Px(10) });
 
         var fragment = (BoxFragment)page.Layout().BoxOf(div).Fragment;
 
-        Assert.Equal(new BackgroundImage(id, new Size(4, 2)), fragment.Background);
+        Assert.Equal(new BackgroundImage(id, new Size(4, 2)), Assert.Single(fragment.Background));
     }
 
     [Fact]

@@ -185,12 +185,19 @@ public abstract class PaintPhaseContract
     {
         var style = ComputedStyle.Initial with
         {
-            BackgroundRepeat = BackgroundRepeat.NoRepeat,
-            BackgroundPositionX = new LengthPercentage(50, true),
-            BackgroundPositionY = new LengthPercentage(10, false),
+            BackgroundLayers =
+            [
+                BackgroundLayer.Initial with
+                {
+                    Image = new UrlImage(TestUrl),
+                    Repeat = BackgroundRepeat.NoRepeat,
+                    PositionX = new LengthPercentage(50, true),
+                    PositionY = new LengthPercentage(10, false),
+                },
+            ],
         };
         var root = Box(default, new Size(100, 50), style, border: new Edges(1, 1, 1, 1),
-            background: new BackgroundImage(new ImageId(3), new Size(20, 10)));
+            background: [new BackgroundImage(new ImageId(3), new Size(20, 10))]);
 
         var items = Build(root);
 
@@ -212,13 +219,15 @@ public abstract class PaintPhaseContract
         Assert.Equal<DisplayItem>([new FillRoundedRect(new Rect(0, 0, 100, 50), new CornerRadii(corner, corner, corner, corner), Red)], items);
     }
 
+    private static Url TestUrl => Url.TryParse("https://example.test/bg.png", null, out var url) ? url! : throw new InvalidOperationException();
+
     private List<DisplayItem> Build(BoxFragment root) =>
         [.. CreatePaintPhase().BuildDisplayList(new FragmentTree(root, root.Size), Viewport).Items];
 
     private static ComputedStyle Block(Color background) => ComputedStyle.Initial with { BackgroundColor = background };
 
     private static BoxFragment Box(Point offset, Size size, ComputedStyle style, IReadOnlyList<Fragment>? children = null,
-        Edges border = default, bool clips = false, BackgroundImage? background = null) =>
+        Edges border = default, bool clips = false, IReadOnlyList<BackgroundImage?>? background = null) =>
         new(offset, size, new BlockContainerBox(null, style, false, false, background), style, border, default, children ?? [], clips, background);
 
     /// <summary>One glyph per character, glyph id = code unit, 8 px advance, size 16.</summary>

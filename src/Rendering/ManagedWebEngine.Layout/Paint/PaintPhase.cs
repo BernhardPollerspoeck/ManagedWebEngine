@@ -22,7 +22,7 @@ public sealed class PaintPhase : IPaintPhase
     public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx)
     {
         ArgumentNullException.ThrowIfNull(fragments);
-        var builder = new Builder();
+        var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height));
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, []);
@@ -35,7 +35,7 @@ public sealed class PaintPhase : IPaintPhase
     /// <summary>A box painted in step 4, with the clips and decorations in effect where it sits in the tree.</summary>
     private sealed record Deferred(BoxFragment Box, Point Position, PushClip[] Clips, Decoration[] Decorations);
 
-    private sealed class Builder
+    private sealed class Builder(Rect viewport)
     {
         private List<PushClip> _clips = [];
 
@@ -192,53 +192,115 @@ public sealed class PaintPhase : IPaintPhase
 
             var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
             var radii = Radii(box.Style, box.Size);
-            PaintBackground(box.Style, box.Background, borderBox, box.Border, radii);
+            PaintBackground(box.Style, box.Background, borderBox, box.Border, box.Padding, radii, box, position);
             PaintBorder(box.Style, borderBox, box.Border, radii);
         }
 
-        private void PaintBackground(ComputedStyle style, BackgroundImage? image, Rect borderBox, Edges border, CornerRadii radii)
+        /// <summary>
+        /// The background colour, then one draw per layer from the bottom (last) layer to the top (first). The colour is
+        /// clipped like the bottom layer (CSS Backgrounds 3, §3.2). <paramref name="textBox"/> provides the glyphs of
+        /// background-clip: text.
+        /// </summary>
+        private void PaintBackground(ComputedStyle style, IReadOnlyList<BackgroundImage?> images, Rect borderBox, Edges border, Edges padding,
+            CornerRadii radii, BoxFragment? textBox, Point position)
         {
-            var rounded = !IsZero(radii);
+            var layers = style.BackgroundLayers;
+            List<DrawGlyphs>? glyphs = null;
             if (style.BackgroundColor.A > 0)
             {
-                Items.Add(rounded
-                    ? new FillRoundedRect(borderBox, radii, style.BackgroundColor)
-                    : new FillRect(borderBox, style.BackgroundColor));
+                var clip = layers[^1].Clip;
+                if (PushLayerClip(clip, borderBox, border, padding, textBox, position, ref glyphs) is { } area)
+                {
+                    var areaRadii = LayerRadii(clip, radii, border, padding);
+                    Items.Add(IsZero(areaRadii) || clip == BackgroundBox.Text
+                        ? new FillRect(area, style.BackgroundColor)
+                        : new FillRoundedRect(area, areaRadii, style.BackgroundColor));
+                    if (clip == BackgroundBox.Text)
+                    {
+                        Items.Add(new PopClip());
+                    }
+                }
             }
 
-            if (image is null || image.NaturalSize.Width <= 0 || image.NaturalSize.Height <= 0)
+            for (var i = layers.Count - 1; i >= 0; i--)
             {
-                return;
+                var layer = layers[i];
+                var image = i < images.Count ? images[i] : null;
+                if (layer.Image is null || (layer.Image is UrlImage && (image is null || image.NaturalSize.Width <= 0 || image.NaturalSize.Height <= 0)))
+                {
+                    continue;
+                }
+
+                // background-origin gives the positioning area; fixed layers are positioned in the viewport.
+                var origin = layer.Attachment == BackgroundAttachment.Fixed ? viewport : BoxOf(layer.Origin, borderBox, border, padding);
+                var areaSize = new Size(origin.Width, origin.Height);
+                var tileSize = image is not null ? TileSize(layer.Size, image.NaturalSize, areaSize) : GradientTileSize(layer.Size, areaSize);
+                if (tileSize.Width <= 0 || tileSize.Height <= 0)
+                {
+                    continue;
+                }
+
+                var tile = new Rect(
+                    origin.X + Resolve(layer.PositionX, origin.Width - tileSize.Width),
+                    origin.Y + Resolve(layer.PositionY, origin.Height - tileSize.Height),
+                    tileSize.Width, tileSize.Height);
+                var repeat = layer.Repeat switch
+                {
+                    BackgroundRepeat.NoRepeat => TileRepeat.None,
+                    BackgroundRepeat.RepeatX => TileRepeat.X,
+                    BackgroundRepeat.RepeatY => TileRepeat.Y,
+                    _ => TileRepeat.Both,
+                };
+
+                var clipRadii = LayerRadii(layer.Clip, radii, border, padding);
+                var rounded = layer.Clip != BackgroundBox.Text && !IsZero(clipRadii);
+                if (PushLayerClip(layer.Clip, borderBox, border, padding, textBox, position, ref glyphs) is not { } paintArea)
+                {
+                    continue;
+                }
+
+                if (rounded)
+                {
+                    Items.Add(new PushClip(paintArea, clipRadii));
+                }
+
+                Items.Add(layer.Image is Gradient gradient
+                    ? new DrawGradient(paintArea, tile, repeat, GradientResolver.Resolve(gradient, tileSize))
+                    : new DrawImageTiled(image!.Image, paintArea, tile, repeat));
+                if (rounded || layer.Clip == BackgroundBox.Text)
+                {
+                    Items.Add(new PopClip());
+                }
+            }
+        }
+
+        /// <summary>The painting area of a layer; for background-clip: text also pushes the glyph clip. Null if there is nothing to paint.</summary>
+        private Rect? PushLayerClip(BackgroundBox clip, Rect borderBox, Edges border, Edges padding, BoxFragment? textBox,
+            Point position, ref List<DrawGlyphs>? glyphs)
+        {
+            if (clip != BackgroundBox.Text)
+            {
+                return BoxOf(clip, borderBox, border, padding);
             }
 
-            // The positioning area is the padding box; the painting area the border box (background-origin/-clip initial values).
-            var area = Deflate(borderBox, border);
-            var tileSize = TileSize(style.BackgroundSize, image.NaturalSize, new Size(area.Width, area.Height));
-            if (tileSize.Width <= 0 || tileSize.Height <= 0)
+            if (textBox is null)
             {
-                return;
+                return null;
             }
 
-            var x = area.X + Resolve(style.BackgroundPositionX, area.Width - tileSize.Width);
-            var y = area.Y + Resolve(style.BackgroundPositionY, area.Height - tileSize.Height);
-            var repeat = style.BackgroundRepeat switch
+            if (glyphs is null)
             {
-                BackgroundRepeat.NoRepeat => TileRepeat.None,
-                BackgroundRepeat.RepeatX => TileRepeat.X,
-                BackgroundRepeat.RepeatY => TileRepeat.Y,
-                _ => TileRepeat.Both,
-            };
-
-            if (rounded)
-            {
-                Items.Add(new PushClip(borderBox, radii));
+                glyphs = [];
+                CollectGlyphs(textBox, position, glyphs);
             }
 
-            Items.Add(new DrawImageTiled(image.Image, borderBox, new Rect(x, y, tileSize.Width, tileSize.Height), repeat));
-            if (rounded)
+            if (glyphs.Count == 0)
             {
-                Items.Add(new PopClip());
+                return null;
             }
+
+            Items.Add(new PushGlyphClip(glyphs));
+            return borderBox;
         }
 
         private void PaintBorder(ComputedStyle style, Rect borderBox, Edges widths, CornerRadii radii)
@@ -288,19 +350,9 @@ public sealed class PaintPhase : IPaintPhase
                 }
             }
 
-            var count = run.GlyphIds.Length;
-            if (count > 0)
+            if (Glyphs(text, position) is { } glyphs)
             {
-                var positions = new Point[count];
-                var pen = 0f;
-                for (var i = 0; i < count; i++)
-                {
-                    var offset = i < run.Offsets.Length ? run.Offsets[i] : default;
-                    positions[i] = new Point(pen + offset.X, offset.Y);
-                    pen += i < run.Advances.Length ? run.Advances[i] : 0;
-                }
-
-                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color));
+                Items.Add(glyphs);
             }
 
             foreach (var decoration in all)
@@ -310,6 +362,56 @@ public sealed class PaintPhase : IPaintPhase
                     AddLine(position.X, text.Size.Width, baseline.Y - run.SizePx * 0.3f, thickness, decoration);
                 }
             }
+        }
+
+        /// <summary>The glyph runs of the text inside a box (for background-clip: text), positioned as PaintForeground paints them.</summary>
+        private static void CollectGlyphs(BoxFragment box, Point position, List<DrawGlyphs> output)
+        {
+            foreach (var child in box.Children)
+            {
+                CollectGlyphs(child, box.Size, position, output);
+            }
+        }
+
+        private static void CollectGlyphs(Fragment fragment, Size parentSize, Point parentPosition, List<DrawGlyphs> output)
+        {
+            switch (fragment)
+            {
+                case TextFragment text when text.Style.Visibility == Visibility.Visible && Glyphs(text, Add(parentPosition, text.Offset)) is { } glyphs:
+                    output.Add(glyphs);
+                    break;
+                case LineFragment line:
+                    foreach (var item in line.Children)
+                    {
+                        CollectGlyphs(item, line.Size, Add(parentPosition, line.Offset), output);
+                    }
+
+                    break;
+                case BoxFragment child:
+                    CollectGlyphs(child, Add(Add(parentPosition, child.Offset), RelativeOffset(child.Style, parentSize)), output);
+                    break;
+            }
+        }
+
+        private static DrawGlyphs? Glyphs(TextFragment text, Point position)
+        {
+            var run = text.Glyphs;
+            var count = run.GlyphIds.Length;
+            if (count == 0)
+            {
+                return null;
+            }
+
+            var positions = new Point[count];
+            var pen = 0f;
+            for (var i = 0; i < count; i++)
+            {
+                var offset = i < run.Offsets.Length ? run.Offsets[i] : default;
+                positions[i] = new Point(pen + offset.X, offset.Y);
+                pen += i < run.Advances.Length ? run.Advances[i] : 0;
+            }
+
+            return new DrawGlyphs(run.Font, run.SizePx, new Point(position.X, position.Y + text.Baseline), run.GlyphIds, positions, text.Style.Color);
         }
 
         private void AddLine(float x, float width, float y, float thickness, Decoration decoration)
@@ -335,7 +437,7 @@ public sealed class PaintPhase : IPaintPhase
                 HasLine(style.BorderBottomStyle) ? style.BorderBottomWidth : 0,
                 HasLine(style.BorderLeftStyle) ? style.BorderLeftWidth : 0);
             var radii = Radii(style, image.Size);
-            PaintBackground(style, null, borderBox, border, radii);
+            PaintBackground(style, [], borderBox, border, default, radii, null, position);
             PaintBorder(style, borderBox, border, radii);
 
             var content = image.ContentRect;
@@ -441,6 +543,38 @@ public sealed class PaintPhase : IPaintPhase
     }
 
     private static bool IsZero(CornerRadii radii) => radii == default;
+
+    /// <summary>The border, padding or content box (background-clip and background-origin).</summary>
+    private static Rect BoxOf(BackgroundBox box, Rect borderBox, Edges border, Edges padding) => box switch
+    {
+        BackgroundBox.PaddingBox => Deflate(borderBox, border),
+        BackgroundBox.ContentBox => Deflate(Deflate(borderBox, border), padding),
+        _ => borderBox,
+    };
+
+    /// <summary>The corner radii of the clip box: the border radii reduced by the border (and padding) widths (CSS Backgrounds 3, §5.3).</summary>
+    private static CornerRadii LayerRadii(BackgroundBox box, CornerRadii outer, Edges border, Edges padding)
+    {
+        if (box is BackgroundBox.BorderBox or BackgroundBox.Text || IsZero(outer))
+        {
+            return outer;
+        }
+
+        var inset = box == BackgroundBox.ContentBox
+            ? new Edges(border.Top + padding.Top, border.Right + padding.Right, border.Bottom + padding.Bottom, border.Left + padding.Left)
+            : border;
+        return new CornerRadii(
+            Shrink(outer.TopLeft, inset.Left, inset.Top),
+            Shrink(outer.TopRight, inset.Right, inset.Top),
+            Shrink(outer.BottomRight, inset.Right, inset.Bottom),
+            Shrink(outer.BottomLeft, inset.Left, inset.Bottom));
+    }
+
+    /// <summary>background-size for an image without natural size (a gradient): auto, cover and contain fill the positioning area.</summary>
+    private static Size GradientTileSize(BackgroundSize size, Size area) => size.Kind == BackgroundSizeKind.Explicit
+        ? new Size(size.Width.Kind == LengthKind.Auto ? area.Width : Resolve(size.Width, area.Width),
+            size.Height.Kind == LengthKind.Auto ? area.Height : Resolve(size.Height, area.Height))
+        : area;
 
     /// <summary>background-size; auto keeps the natural size and aspect ratio (CSS Backgrounds 3, §3.9).</summary>
     private static Size TileSize(BackgroundSize size, Size natural, Size area)

@@ -511,9 +511,15 @@ internal sealed class Page : IDisposable
                 urls.Add(source);
             }
 
-            if (ElementStyle.Of(element)?.Style.BackgroundImage is { } background)
+            if (ElementStyle.Of(element)?.Style is { } style)
             {
-                urls.Add(background);
+                foreach (var layer in style.BackgroundLayers)
+                {
+                    if (layer.Image is UrlImage { Url: var background })
+                    {
+                        urls.Add(background);
+                    }
+                }
             }
         }
 

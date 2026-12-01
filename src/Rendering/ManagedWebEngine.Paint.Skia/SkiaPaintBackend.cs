@@ -58,6 +58,15 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 
                         open++;
                         break;
+                    case PushGlyphClip glyphClip:
+                        canvas.Save();
+                        using (var path = GlyphPath(glyphClip, resources))
+                        {
+                            canvas.ClipPath(path, SKClipOperation.Intersect, true);
+                        }
+
+                        open++;
+                        break;
                     case PushOpacity opacity:
                         using (var layerPaint = new SKPaint { Color = new SKColor(0, 0, 0, ToByte(opacity.Opacity)) })
                         {
@@ -133,7 +142,38 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
             case DrawImageTiled tiled:
                 DrawTiled(canvas, tiled, resources);
                 break;
+            case DrawGradient gradient:
+                GradientPainter.Draw(canvas, gradient);
+                break;
         }
+    }
+
+    /// <summary>The outlines of the glyph runs; a face Skia cannot read adds nothing (the clip is then empty there).</summary>
+    private SKPath GlyphPath(PushGlyphClip clip, IPaintResources resources)
+    {
+        var path = new SKPath();
+        foreach (var run in clip.Runs)
+        {
+            if (GetTypeface(run.Font, resources) is not { } typeface)
+            {
+                continue;
+            }
+
+            using var font = new SKFont(typeface, run.SizePx);
+            var count = Math.Min(run.GlyphIds.Length, run.Positions.Length);
+            for (var i = 0; i < count; i++)
+            {
+                using var glyph = font.GetGlyphPath(run.GlyphIds[i]);
+                if (glyph is null)
+                {
+                    continue;
+                }
+
+                path.AddPath(glyph, run.Origin.X + run.Positions[i].X, run.Origin.Y + run.Positions[i].Y);
+            }
+        }
+
+        return path;
     }
 
     private void DrawText(SKCanvas canvas, DrawGlyphs glyphs, IPaintResources resources)
