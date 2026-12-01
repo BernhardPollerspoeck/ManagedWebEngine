@@ -530,6 +530,7 @@ public sealed record CssString(string Value) : CssValue;
 public sealed record CssUrl(Url Value) : CssValue;
 public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separator) : CssValue;   // font-family, background layers
 public sealed record CssCustomIdent(string Value) : CssValue;             // family names
+public sealed record CssFitContent(CssValue Limit) : CssValue;             // fit-content(<length>) (#1143)
 public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;   // calc() on lengths: the sum of its terms, one per unit (#1125)
 
 public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q }
@@ -621,9 +622,11 @@ One sealed, immutable record with typed, init-only properties; no string lookups
 
 ```csharp
 public readonly record struct LengthPercentage(float Value, bool IsPercentage);
-public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);     // Auto, Length, Percentage
-public readonly record struct MaxSize(float Value, LengthKind Kind);                  // None, Length, Percentage
-public enum LengthKind : byte { Auto, Length, Percentage, None, Content }   // Content only in FlexBasis
+public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);     // Auto, Length, Percentage, sizing keywords
+public readonly record struct MaxSize(float Value, LengthKind Kind);                  // None, Length, Percentage, sizing keywords
+public enum LengthKind : byte { Auto, Length, Percentage, None, Content,    // Content only in FlexBasis
+    MinContent, MaxContent, FitContent, FitContentLength }                   // sizing keywords (#1143); FitContentLength: fit-content(<length>), Value in px
+public readonly record struct AspectRatio(float Ratio, bool PreferNatural);  // Ratio = width / height, 0 = auto; PreferNatural = "auto <ratio>"
 
 public sealed record ComputedStyle
 {
@@ -721,6 +724,12 @@ public sealed record ComputedStyle
 
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }
+    public LengthPercentage ObjectPositionX { get; init; }        // initial 50%
+    public LengthPercentage ObjectPositionY { get; init; }        // initial 50%
+
+    // Sizing and text overflow (#1143)
+    public AspectRatio AspectRatio { get; init; }
+    public TextOverflow TextOverflow { get; init; }               // Clip, Ellipsis
 }
 
 public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem)
