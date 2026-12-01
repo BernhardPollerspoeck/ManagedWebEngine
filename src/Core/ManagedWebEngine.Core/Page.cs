@@ -462,10 +462,18 @@ internal sealed class Page : IDisposable
         var result = new List<StyleSheet>();
         if (depth < MaxImportDepth)
         {
-            var imports = sheet.Rules.OfType<ImportRule>().Select(rule => LoadSheetAsync(rule.Url, mode, depth + 1, cancellationToken)).ToList();
-            foreach (var import in imports)
+            var rules = sheet.Rules.OfType<ImportRule>().ToList();
+            var imports = rules.Select(rule => LoadSheetAsync(rule.Url, mode, depth + 1, cancellationToken)).ToList();
+            for (var i = 0; i < imports.Count; i++)
             {
-                result.AddRange(await import);
+                var rule = rules[i];
+                foreach (var imported in await imports[i])
+                {
+                    // @import ... layer(name): the imported rules belong to that cascade layer.
+                    result.Add(rule.Layered
+                        ? imported with { Rules = [new LayerBlockRule(rule.LayerName, imported.Rules)] }
+                        : imported);
+                }
             }
         }
 

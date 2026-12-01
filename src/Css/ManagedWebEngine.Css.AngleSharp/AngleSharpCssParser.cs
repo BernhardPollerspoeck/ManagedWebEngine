@@ -1,3 +1,7 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using AngleSharp;
 using AngleSharp.Css.Dom;
 using AngleSharp.Css.Parser;
 using ManagedWebEngine.Primitives;
@@ -6,9 +10,9 @@ namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
 /// <see cref="ICssParser"/> on AngleSharp.Css: CSS text in, the own stylesheet model out. Never throws;
-/// invalid declarations and rules are dropped, as are @font-face, @keyframes, @supports and @layer (design Q7).
+/// invalid declarations and rules are dropped, as are @font-face and @keyframes (design Q7).
 /// </summary>
-public sealed class AngleSharpCssParser : ICssParser
+public sealed partial class AngleSharpCssParser : ICssParser
 {
     private readonly CssParser _parser = new(new CssParserOptions
     {
@@ -20,8 +24,12 @@ public sealed class AngleSharpCssParser : ICssParser
     public StyleSheet ParseStyleSheet(string text, in CssParseOptions options)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var sheet = _parser.ParseStyleSheet(text);
-        return new StyleSheet(MapRules(sheet.Rules, options.BaseUrl), options.BaseUrl, options.Origin);
+
+        // AngleSharp does not know layer() in @import and turns such an import into "not all"; take it out first.
+        var importLayers = ExtractImportLayers(text, out var rewritten);
+        var sheet = _parser.ParseStyleSheet(rewritten);
+        var importIndex = 0;
+        return new StyleSheet(MapRules(sheet.Rules, options.BaseUrl, importLayers, ref importIndex), options.BaseUrl, options.Origin);
     }
 
     public DeclarationBlock ParseDeclarations(string text, in CssParseOptions options)
@@ -37,7 +45,22 @@ public sealed class AngleSharpCssParser : ICssParser
         return SelectorMapper.Parse(text);
     }
 
-    private static List<CssRule> MapRules(ICssRuleList rules, Url baseUrl)
+    /// <summary>
+    /// The one check behind @supports: a property and value are supported when the engine maps them to at least one
+    /// own declaration, so every property the mapper learns later counts automatically.
+    /// </summary>
+    internal bool IsSupported(string property, string value)
+    {
+        if (value.Contains('!', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var style = _parser.ParseDeclaration(property + ": " + value);
+        return style is not null && DeclarationMapper.Map(style, UserAgentStyleSheet.BaseUrl).Declarations.Count > 0;
+    }
+
+    private List<CssRule> MapRules(ICssRuleList rules, Url baseUrl, List<(bool Layered, string? Name)> importLayers, ref int importIndex)
     {
         var result = new List<CssRule>();
         foreach (var rule in rules)
@@ -47,11 +70,33 @@ public sealed class AngleSharpCssParser : ICssParser
                 case ICssStyleRule style when style.Selector is not null && SelectorMapper.Map(style.Selector) is { } selectors:
                     result.Add(new StyleRule(selectors, DeclarationMapper.Map(style.Style, baseUrl)));
                     break;
-                case ICssMediaRule media when MapMedia(media.Media) is { } queries:
-                    result.Add(new MediaRule(queries, MapRules(media.Rules, baseUrl)));
+                case ICssMediaRule media:
+                    result.Add(new MediaRule(MapMedia(media.Media), MapRules(media.Rules, baseUrl, importLayers, ref importIndex)));
                     break;
-                case ICssImportRule import when Url.TryParse(import.Href, baseUrl, out var url) && url is not null && MapMedia(import.Media) is { } importMedia:
-                    result.Add(new ImportRule(url, importMedia));
+                case ICssSupportsRule supports:
+                    var condition = supports.ConditionText ?? string.Empty;
+                    result.Add(new SupportsRule(condition, new SupportsEvaluator(condition, this).Evaluate(), MapRules(supports.Rules, baseUrl, importLayers, ref importIndex)));
+                    break;
+                case ICssLayerRule { IsStatement: true } layer:
+                    var names = layer.Name.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                    if (names.Length > 0)
+                    {
+                        result.Add(new LayerStatementRule(names));
+                    }
+
+                    break;
+                case ICssLayerRule layer:
+                    var name = string.IsNullOrWhiteSpace(layer.Name) ? null : layer.Name.Trim();
+                    result.Add(new LayerBlockRule(name, MapRules(layer.Rules, baseUrl, importLayers, ref importIndex)));
+                    break;
+                case ICssImportRule import:
+                    var (layered, layerName) = importIndex < importLayers.Count ? importLayers[importIndex] : (false, null);
+                    importIndex++;
+                    if (Url.TryParse(import.Href, baseUrl, out var url) && url is not null)
+                    {
+                        result.Add(new ImportRule(url, MapMedia(import.Media)) { Layered = layered, LayerName = layerName });
+                    }
+
                     break;
             }
         }
@@ -59,52 +104,424 @@ public sealed class AngleSharpCssParser : ICssParser
         return result;
     }
 
-    private static MediaQueryList? MapMedia(IMediaList media)
+    private static MediaQueryList MapMedia(IMediaList media)
     {
         var queries = new List<MediaQuery>();
         foreach (var medium in media)
         {
-            var features = new List<MediaFeature>();
-            foreach (var feature in medium.Features)
-            {
-                var name = feature.Name.ToLowerInvariant();
-                if (string.IsNullOrEmpty(feature.Value))
-                {
-                    features.Add(new MediaFeature(name, MediaComparison.Boolean, null));
-                    continue;
-                }
-
-                if (MapFeatureValue(feature.Value) is not { } value)
-                {
-                    return null;
-                }
-
-                features.Add(new MediaFeature(name, MediaComparison.Equal, value));
-            }
-
             var type = string.IsNullOrEmpty(medium.Type) ? "all" : medium.Type.ToLowerInvariant();
-            queries.Add(new MediaQuery(medium.IsInverse, type, features));
+
+            // AngleSharp keeps the feature names but loses the range operators; its serialization keeps both.
+            var features = MapFeatures(medium.ToCss());
+
+            // A query that cannot be understood is "not all" (Media Queries 4, 3.2).
+            queries.Add(features is null ? new MediaQuery(true, "all", []) : new MediaQuery(medium.IsInverse, type, features));
         }
 
         return new MediaQueryList(queries);
     }
 
+    /// <summary>The features of one query: every top-level (...) group of its text; null if one cannot be read.</summary>
+    private static List<MediaFeature>? MapFeatures(string text)
+    {
+        var features = new List<MediaFeature>();
+        var depth = 0;
+        var start = -1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '(')
+            {
+                if (depth++ == 0)
+                {
+                    start = i + 1;
+                }
+            }
+            else if (text[i] == ')' && depth > 0 && --depth == 0)
+            {
+                if (!AddFeature(text[start..i].Trim(), features))
+                {
+                    return null;
+                }
+            }
+        }
+
+        return features;
+    }
+
+    private static bool AddFeature(string text, List<MediaFeature> features)
+    {
+        var colon = text.IndexOf(':', StringComparison.Ordinal);
+        if (colon >= 0)
+        {
+            if (MapFeatureValue(text[(colon + 1)..]) is not { } value)
+            {
+                return false;
+            }
+
+            features.Add(new MediaFeature(text[..colon].Trim().ToLowerInvariant(), MediaComparison.Equal, value));
+            return true;
+        }
+
+        var parts = RangeOperator().Split(text).Select(p => p.Trim()).ToArray();
+        if (parts.Length == 1)
+        {
+            features.Add(new MediaFeature(text.ToLowerInvariant(), MediaComparison.Boolean, null));
+            return true;
+        }
+
+        // The split keeps the operators: name op value, value op name, or value op name op value.
+        switch (parts.Length)
+        {
+            case 3 when MapFeatureValue(parts[2]) is { } value && IsFeatureName(parts[0]):
+                features.Add(new MediaFeature(parts[0].ToLowerInvariant(), Comparison(parts[1]), value));
+                return true;
+            case 3 when MapFeatureValue(parts[0]) is { } value && IsFeatureName(parts[2]):
+                features.Add(new MediaFeature(parts[2].ToLowerInvariant(), Flip(Comparison(parts[1])), value));
+                return true;
+            case 5 when MapFeatureValue(parts[0]) is { } low && MapFeatureValue(parts[4]) is { } high && IsFeatureName(parts[2])
+                && parts[1][0] == parts[3][0] && parts[1][0] != '=':
+                var name = parts[2].ToLowerInvariant();
+                features.Add(new MediaFeature(name, Flip(Comparison(parts[1])), low));
+                features.Add(new MediaFeature(name, Comparison(parts[3]), high));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsFeatureName(string text) => text.Length > 0 && text.All(c => char.IsAsciiLetter(c) || c == '-');
+
+    private static MediaComparison Comparison(string op) => op switch
+    {
+        "<" => MediaComparison.LessThan,
+        "<=" => MediaComparison.LessThanOrEqual,
+        ">" => MediaComparison.GreaterThan,
+        ">=" => MediaComparison.GreaterThanOrEqual,
+        _ => MediaComparison.Equal,
+    };
+
+    // value < name is name > value.
+    private static MediaComparison Flip(MediaComparison comparison) => comparison switch
+    {
+        MediaComparison.LessThan => MediaComparison.GreaterThan,
+        MediaComparison.LessThanOrEqual => MediaComparison.GreaterThanOrEqual,
+        MediaComparison.GreaterThan => MediaComparison.LessThan,
+        MediaComparison.GreaterThanOrEqual => MediaComparison.LessThanOrEqual,
+        _ => comparison,
+    };
+
     private static CssValue? MapFeatureValue(string text)
     {
-        if (DeclarationMapper.MapLength(text.Trim()) is { } length)
+        var trimmed = text.Trim().ToLowerInvariant();
+        var slash = trimmed.IndexOf('/', StringComparison.Ordinal);
+        if (slash >= 0)
+        {
+            return TryNumber(trimmed[..slash].Trim(), out var numerator) && TryNumber(trimmed[(slash + 1)..].Trim(), out var denominator)
+                && numerator >= 0 && denominator >= 0
+                ? new CssRatio(numerator, denominator)
+                : null;
+        }
+
+        if (MapResolution(trimmed) is { } resolution)
+        {
+            return resolution;
+        }
+
+        if (DeclarationMapper.MapLength(trimmed) is { } length)
         {
             return length;
         }
 
-        var trimmed = text.Trim().ToLowerInvariant();
         return trimmed switch
         {
             "light" => new CssKeyword(Keyword.Light),
             "dark" => new CssKeyword(Keyword.Dark),
             "landscape" => new CssKeyword(Keyword.Landscape),
             "portrait" => new CssKeyword(Keyword.Portrait),
-            _ when float.TryParse(trimmed, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number) => new CssNumber(number),
+            _ when TryNumber(trimmed, out var number) => new CssNumber(number),
+            _ when IsFeatureName(trimmed) => new CssCustomIdent(trimmed),
             _ => null,
         };
+    }
+
+    private static CssResolution? MapResolution(string text)
+    {
+        (string Unit, float Factor)[] units = [("dppx", 1), ("dpcm", 2.54f / 96), ("dpi", 1f / 96), ("x", 1)];
+        foreach (var (unit, factor) in units)
+        {
+            if (text.EndsWith(unit, StringComparison.Ordinal) && TryNumber(text[..^unit.Length], out var number) && number >= 0)
+            {
+                return new CssResolution(number * factor);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryNumber(string text, out float number) =>
+        float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+
+    [GeneratedRegex("(<=|>=|<|>|=)")]
+    private static partial Regex RangeOperator();
+
+    [GeneratedRegex(@"(?<![\w-])layer(\(\s*([^)]*?)\s*\))?(?![\w-])", RegexOptions.IgnoreCase)]
+    private static partial Regex ImportLayer();
+
+    /// <summary>
+    /// The layer() of every @import at the start of the sheet (only @charset and @layer statements may come before an
+    /// @import), in order; the layer keywords are removed from the text handed to AngleSharp.
+    /// </summary>
+    private static List<(bool Layered, string? Name)> ExtractImportLayers(string text, out string rewritten)
+    {
+        var layers = new List<(bool, string?)>();
+        var builder = new StringBuilder(text.Length);
+        var copied = 0;
+        var i = 0;
+        while (true)
+        {
+            i = SkipWhitespaceAndComments(text, i);
+            var isImport = At(text, i, "@import");
+            if (!isImport && !At(text, i, "@charset") && !At(text, i, "@layer"))
+            {
+                break;
+            }
+
+            var end = PreludeEnd(text, i);
+            if (end >= text.Length || text[end] != ';')
+            {
+                break;
+            }
+
+            if (isImport)
+            {
+                var targetEnd = ImportTargetEnd(text, i + "@import".Length, end);
+                var match = ImportLayer().Match(text[targetEnd..end]);
+                if (match.Success)
+                {
+                    var name = match.Groups[1].Success ? match.Groups[2].Value : null;
+                    layers.Add((true, string.IsNullOrWhiteSpace(name) ? null : name));
+                    builder.Append(text, copied, targetEnd + match.Index - copied);
+                    copied = targetEnd + match.Index + match.Length;
+                }
+                else
+                {
+                    layers.Add((false, null));
+                }
+            }
+
+            i = end + 1;
+        }
+
+        builder.Append(text, copied, text.Length - copied);
+        rewritten = copied == 0 ? text : builder.ToString();
+        return layers;
+    }
+
+    private static bool At(string text, int index, string word) =>
+        string.Compare(text, index, word, 0, word.Length, StringComparison.OrdinalIgnoreCase) == 0
+        && (index + word.Length >= text.Length || !char.IsAsciiLetterOrDigit(text[index + word.Length]) && text[index + word.Length] != '-');
+
+    private static int SkipWhitespaceAndComments(string text, int i)
+    {
+        while (i < text.Length)
+        {
+            if (char.IsWhiteSpace(text[i]))
+            {
+                i++;
+            }
+            else if (i + 1 < text.Length && text[i] == '/' && text[i + 1] == '*')
+            {
+                var close = text.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = close < 0 ? text.Length : close + 2;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        return i;
+    }
+
+    /// <summary>The index of the ';' or '{' that ends the prelude starting at <paramref name="i"/>, outside strings and parentheses.</summary>
+    private static int PreludeEnd(string text, int i)
+    {
+        var depth = 0;
+        for (; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c is '"' or '\'')
+            {
+                var close = text.IndexOf(c, i + 1);
+                i = close < 0 ? text.Length : close;
+            }
+            else if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                depth = Math.Max(0, depth - 1);
+            }
+            else if (depth == 0 && c is ';' or '{')
+            {
+                return i;
+            }
+        }
+
+        return i;
+    }
+
+    /// <summary>The end of the string or url() that follows @import.</summary>
+    private static int ImportTargetEnd(string text, int i, int end)
+    {
+        i = SkipWhitespaceAndComments(text, i);
+        if (i < end && text[i] is '"' or '\'')
+        {
+            var close = text.IndexOf(text[i], i + 1);
+            return close < 0 || close > end ? end : close + 1;
+        }
+
+        if (At(text, i, "url"))
+        {
+            var close = text.IndexOf(')', i);
+            return close < 0 || close > end ? end : close + 1;
+        }
+
+        return i;
+    }
+
+    /// <summary>
+    /// The condition of @supports (CSS Conditional 3, 6.1): (property: value), not, and, or, selector(...). Anything else
+    /// in parentheses or a function is false; a condition that cannot be read is false.
+    /// </summary>
+    private sealed class SupportsEvaluator(string text, AngleSharpCssParser parser)
+    {
+        private int _position;
+
+        public bool Evaluate()
+        {
+            try
+            {
+                var result = Condition();
+                SkipWhitespace();
+                return result && _position == text.Length;
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+        }
+
+        private bool Condition()
+        {
+            SkipWhitespace();
+            if (Keyword("not"))
+            {
+                return !InParens();
+            }
+
+            var result = InParens();
+            string? combinator = null;
+            while (true)
+            {
+                SkipWhitespace();
+                var next = Keyword("and") ? "and" : Keyword("or") ? "or" : null;
+                if (next is null)
+                {
+                    return result;
+                }
+
+                // and and or must not be mixed without parentheses.
+                if (combinator is not null && combinator != next)
+                {
+                    throw new FormatException();
+                }
+
+                combinator = next;
+                var operand = InParens();
+                result = next == "and" ? result && operand : result || operand;
+            }
+        }
+
+        private bool InParens()
+        {
+            SkipWhitespace();
+            if (_position < text.Length && text[_position] == '(')
+            {
+                var content = Balanced().Trim();
+                if (content.StartsWith('(') || StartsWithKeyword(content, "not") || content.StartsWith("selector(", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new SupportsEvaluator(content, parser).Evaluate();
+                }
+
+                var colon = content.IndexOf(':', StringComparison.Ordinal);
+                return colon > 0 && parser.IsSupported(content[..colon].Trim(), content[(colon + 1)..].Trim());
+            }
+
+            var start = _position;
+            while (_position < text.Length && (char.IsAsciiLetterOrDigit(text[_position]) || text[_position] == '-'))
+            {
+                _position++;
+            }
+
+            if (_position == start || _position >= text.Length || text[_position] != '(')
+            {
+                throw new FormatException();
+            }
+
+            var function = text[start.._position];
+            var argument = Balanced();
+            return function.Equals("selector", StringComparison.OrdinalIgnoreCase) && SelectorMapper.Parse(argument.Trim()) is not null;
+        }
+
+        /// <summary>The text inside the parentheses at the position; moves past the closing one.</summary>
+        private string Balanced()
+        {
+            var start = _position + 1;
+            var depth = 0;
+            for (; _position < text.Length; _position++)
+            {
+                var c = text[_position];
+                if (c is '"' or '\'')
+                {
+                    var close = text.IndexOf(c, _position + 1);
+                    _position = close < 0 ? throw new FormatException() : close;
+                }
+                else if (c == '(')
+                {
+                    depth++;
+                }
+                else if (c == ')' && --depth == 0)
+                {
+                    _position++;
+                    return text[start..(_position - 1)];
+                }
+            }
+
+            throw new FormatException();
+        }
+
+        private bool Keyword(string word)
+        {
+            if (!StartsWithKeyword(text[_position..], word))
+            {
+                return false;
+            }
+
+            _position += word.Length;
+            return true;
+        }
+
+        private static bool StartsWithKeyword(string text, string word) =>
+            text.StartsWith(word, StringComparison.OrdinalIgnoreCase) && text.Length > word.Length && (char.IsWhiteSpace(text[word.Length]) || text[word.Length] == '(');
+
+        private void SkipWhitespace()
+        {
+            while (_position < text.Length && char.IsWhiteSpace(text[_position]))
+            {
+                _position++;
+            }
+        }
     }
 }

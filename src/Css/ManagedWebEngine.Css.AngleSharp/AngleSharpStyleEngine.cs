@@ -119,11 +119,11 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         return computed.Content is null || computed.Display == Display.None ? null : computed;
     }
 
-    // CSS Cascade 4, 6.1: origin and importance, then the style attribute, specificity and order.
+    // CSS Cascade 5, 6.1: origin and importance, then the style attribute, cascade layers, specificity and order.
     // The winning declaration per property is the last one in this order.
     private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? styleAttribute)
     {
-        var entries = new List<(int Rank, bool StyleAttribute, Specificity Specificity, int Order, int Index, Declaration Declaration)>();
+        var entries = new List<(int Rank, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, Declaration Declaration)>();
         foreach (var rule in matched)
         {
             if (rule.Selector.PseudoElement != pseudo)
@@ -134,7 +134,10 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var declarations = rule.Declarations.Declarations;
             for (var i = 0; i < declarations.Count; i++)
             {
-                entries.Add((Rank(rule.Origin, declarations[i].Important), false, rule.Selector.Specificity, rule.Order, i, declarations[i]));
+                // Important declarations reverse the layer order: the first layer wins, unlayered rules lose (Cascade 5, 6.4).
+                var important = declarations[i].Important;
+                var layer = important ? -rule.Layer.Rank : rule.Layer.Rank;
+                entries.Add((Rank(rule.Origin, important), false, layer, rule.Selector.Specificity, rule.Order, i, declarations[i]));
             }
         }
 
@@ -143,7 +146,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var declarations = styleAttribute.Declarations;
             for (var i = 0; i < declarations.Count; i++)
             {
-                entries.Add((Rank(CssOrigin.Author, declarations[i].Important), true, default, int.MaxValue, i, declarations[i]));
+                entries.Add((Rank(CssOrigin.Author, declarations[i].Important), true, 0, default, int.MaxValue, i, declarations[i]));
             }
         }
 
@@ -153,6 +156,11 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             if (result == 0)
             {
                 result = a.StyleAttribute.CompareTo(b.StyleAttribute);
+            }
+
+            if (result == 0)
+            {
+                result = a.Layer.CompareTo(b.Layer);
             }
 
             if (result == 0)
@@ -199,7 +207,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 }
 
-internal readonly record struct MatchedRule(ComplexSelector Selector, DeclarationBlock Declarations, CssOrigin Origin, int Order);
+internal readonly record struct MatchedRule(ComplexSelector Selector, DeclarationBlock Declarations, CssOrigin Origin, int Order, CascadeLayer Layer);
 
 internal sealed record StyleContext(StyleEnvironment Environment, Element? Root);
 

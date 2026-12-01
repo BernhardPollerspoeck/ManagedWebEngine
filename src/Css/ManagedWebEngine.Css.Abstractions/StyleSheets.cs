@@ -32,9 +32,28 @@ public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarat
 public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rules) : CssRule;
 
 /// <summary>Core fetches and parses the target.</summary>
-public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule;
+public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule
+{
+    /// <summary><c>@import ... layer</c> or <c>layer(name)</c>: the target's rules go into a cascade layer.</summary>
+    public bool Layered { get; init; }
 
-// @font-face, @keyframes, @supports, @layer: not in M1 (design Q7); the parser drops them.
+    /// <summary>The layer of <c>layer(name)</c> as written (dotted for nested layers); null for the anonymous <c>layer</c>.</summary>
+    public string? LayerName { get; init; }
+}
+
+/// <summary>
+/// <c>@supports</c>: the condition is evaluated by the parser, because only the parser knows which properties and values
+/// it maps ("supported" means the parser turns the declaration into at least one <see cref="Declaration"/>).
+/// </summary>
+public sealed record SupportsRule(string ConditionText, bool Supported, IReadOnlyList<CssRule> Rules) : CssRule;
+
+/// <summary><c>@layer name { ... }</c>; Name null for an anonymous layer. A dotted name (a.b) names a nested layer.</summary>
+public sealed record LayerBlockRule(string? Name, IReadOnlyList<CssRule> Rules) : CssRule;
+
+/// <summary><c>@layer a, b.c;</c>: declares the order of the layers without rules.</summary>
+public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;
+
+// @font-face, @keyframes: not in M1 (design Q7); the parser drops them.
 
 public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations);
 
