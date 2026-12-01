@@ -1,0 +1,399 @@
+using System.Diagnostics;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Dom;
+
+/// <summary>A document: the root of a DOM tree and the factory of its nodes.</summary>
+public sealed class Document : Node
+{
+    private readonly Dictionary<string, List<Element>> _idMap = new(StringComparer.Ordinal);
+    private Document? _templateContentsOwner;
+    private IDomMutationListener? _mutationListener;
+    private int _ownerThreadId;
+
+    public Document(Url url, string contentType = "text/html") : base(null, NodeType.Document)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        ArgumentNullException.ThrowIfNull(contentType);
+        Url = url;
+        ContentType = contentType;
+    }
+
+    public override string NodeName => "#document";
+
+    public override string? TextContent
+    {
+        get => null;
+        set { }
+    }
+
+    public Url Url { get; }
+
+    /// <summary>WHATWG encoding name, e.g. "UTF-8"; set by the parser.</summary>
+    public string CharacterSet { get; set; } = "UTF-8";
+
+    /// <summary>"text/html" in M1.</summary>
+    public string ContentType { get; }
+
+    /// <summary>Set by the parser (quirks).</summary>
+    public DocumentMode Mode { get; set; }
+
+    public DocumentType? Doctype
+    {
+        get
+        {
+            for (var child = FirstChild; child is not null; child = child.NextSibling)
+            {
+                if (child is DocumentType doctype)
+                {
+                    return doctype;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    public Element? DocumentElement
+    {
+        get
+        {
+            for (var child = FirstChild; child is not null; child = child.NextSibling)
+            {
+                if (child is Element element)
+                {
+                    return element;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    public Element? Head => FindHtmlChildOfRoot(HtmlNames.Head, null);
+
+    public Element? Body => FindHtmlChildOfRoot(HtmlNames.Body, HtmlNames.Frameset);
+
+    /// <summary>The text of the first &lt;title&gt;, with ASCII whitespace stripped and collapsed.</summary>
+    public string Title
+    {
+        get
+        {
+            var title = FindFirstElement(this, HtmlNames.Title);
+            return title is null ? string.Empty : StripAndCollapseAsciiWhitespace(title.ChildTextContent());
+        }
+    }
+
+    /// <summary>The listener for Core; null while the parser builds a document that is not yet handed to a page.</summary>
+    public IDomMutationListener? MutationListener
+    {
+        get => _mutationListener;
+        set
+        {
+            _mutationListener = value;
+            // The page's engine thread attaches the listener; from then on only that thread may mutate (debug check).
+            _ownerThreadId = value is null ? 0 : Environment.CurrentManagedThreadId;
+        }
+    }
+
+    /// <summary>Per-document slot for Core (e.g. style sheets); one owner.</summary>
+    public object? EngineData { get; set; }
+
+    internal bool IsHtmlDocument => string.Equals(ContentType, "text/html", StringComparison.Ordinal);
+
+    /// <summary>The inert document that owns the contents of this document's templates.</summary>
+    internal Document TemplateContentsOwner => _templateContentsOwner ??= CreateTemplateContentsOwner();
+
+    private bool IsTemplateContentsOwner { get; init; }
+
+    /// <summary>Sets LayoutDirty on the document; DOM mutations call it, Core calls it e.g. after an image finished loading.</summary>
+    public void MarkLayoutDirty() => SetFlag(NodeFlags.LayoutDirty);
+
+    /// <summary>Called by Core after a layout pass.</summary>
+    public void ClearLayoutDirty() => ClearFlag(NodeFlags.LayoutDirty);
+
+    /// <summary>Creates an element in the HTML namespace; the name is lower-cased in an HTML document.</summary>
+    public Element CreateElement(string localName)
+    {
+        ArgumentNullException.ThrowIfNull(localName);
+        NameValidation.EnsureValidElementName(localName);
+        var name = DomNames.Intern(IsHtmlDocument ? NameValidation.ToAsciiLowerCase(localName) : localName);
+        return CreateElementCore(Namespaces.Html, null, name);
+    }
+
+    public Element CreateElementNS(string? namespaceUri, string qualifiedName)
+    {
+        ArgumentNullException.ThrowIfNull(qualifiedName);
+        var (ns, prefix, localName) = NameValidation.ValidateAndExtract(namespaceUri, qualifiedName, isElement: true);
+        return CreateElementCore(ns, prefix, localName);
+    }
+
+    public Text CreateTextNode(string data) => new(this, data ?? string.Empty);
+
+    public Comment CreateComment(string data) => new(this, data ?? string.Empty);
+
+    public DocumentFragment CreateDocumentFragment() => new(this);
+
+    public DocumentType CreateDocumentType(string name, string publicId, string systemId) =>
+        new(this, name ?? string.Empty, publicId ?? string.Empty, systemId ?? string.Empty);
+
+    public ProcessingInstruction CreateProcessingInstruction(string target, string data)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        data ??= string.Empty;
+        NameValidation.EnsureValidAttributeLocalName(target);
+        if (data.Contains("?>", StringComparison.Ordinal))
+        {
+            throw new DomException("InvalidCharacterError", "Processing instruction data must not contain \"?>\".");
+        }
+
+        return new ProcessingInstruction(this, target, data);
+    }
+
+    /// <summary>The first element in tree order with the given id; backed by an id map.</summary>
+    public Element? GetElementById(string id)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        if (!_idMap.TryGetValue(id, out var elements))
+        {
+            return null;
+        }
+
+        if (elements.Count == 1)
+        {
+            return elements[0];
+        }
+
+        // Several elements share the id: the first in tree order wins.
+        var first = elements[0];
+        for (var i = 1; i < elements.Count; i++)
+        {
+            if (Precedes(elements[i], first))
+            {
+                first = elements[i];
+            }
+        }
+
+        return first;
+    }
+
+    /// <summary>Checks in debug builds that the thread that attached the mutation listener mutates the document.</summary>
+    [Conditional("DEBUG")]
+    public void VerifyAccess()
+    {
+        if (_ownerThreadId != 0 && _ownerThreadId != Environment.CurrentManagedThreadId)
+        {
+            throw new InvalidOperationException("The document is owned by another thread.");
+        }
+    }
+
+    // The DOM standard's "adopt": removes the node from its parent and moves it into this document.
+    internal void Adopt(Node node)
+    {
+        node.DetachFromParent();
+        if (node.NodeDocument != this)
+        {
+            node.SetNodeDocumentRecursive(this);
+        }
+    }
+
+    internal void AdoptTemplateContent(DocumentFragment content)
+    {
+        if (content.NodeDocument != this)
+        {
+            content.SetNodeDocumentRecursive(this);
+        }
+    }
+
+    internal void RegisterIds(Node root)
+    {
+        if (root is Element element && element.Id is { } id)
+        {
+            AddId(id, element);
+        }
+
+        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        {
+            RegisterIds(child);
+        }
+    }
+
+    internal void UnregisterIds(Node root)
+    {
+        if (root is Element element && element.Id is { } id)
+        {
+            RemoveId(id, element);
+        }
+
+        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        {
+            UnregisterIds(child);
+        }
+    }
+
+    internal void AddId(string id, Element element)
+    {
+        if (!_idMap.TryGetValue(id, out var elements))
+        {
+            elements = new List<Element>(1);
+            _idMap.Add(id, elements);
+        }
+
+        elements.Add(element);
+    }
+
+    internal void RemoveId(string id, Element element)
+    {
+        if (_idMap.TryGetValue(id, out var elements))
+        {
+            elements.Remove(element);
+            if (elements.Count == 0)
+            {
+                _idMap.Remove(id);
+            }
+        }
+    }
+
+    private Element CreateElementCore(string? namespaceUri, string? prefix, string localName) =>
+        namespaceUri == Namespaces.Html && localName == HtmlNames.Template
+            ? new TemplateElement(this, prefix)
+            : new Element(this, namespaceUri, prefix, localName);
+
+    private Document CreateTemplateContentsOwner()
+    {
+        if (IsTemplateContentsOwner)
+        {
+            return this;
+        }
+
+        var owner = new Document(Url, ContentType) { IsTemplateContentsOwner = true };
+        owner._templateContentsOwner = owner;
+        return owner;
+    }
+
+    private Element? FindHtmlChildOfRoot(string localName, string? alternative)
+    {
+        var root = DocumentElement;
+        if (root is null || !root.IsHtml || root.LocalName != HtmlNames.Html)
+        {
+            return null;
+        }
+
+        for (var child = root.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            if (child.IsHtml && (child.LocalName == localName || child.LocalName == alternative))
+            {
+                return child;
+            }
+        }
+
+        return null;
+    }
+
+    private static Element? FindFirstElement(Node parent, string localName)
+    {
+        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Element element)
+            {
+                if (element.IsHtml && element.LocalName == localName)
+                {
+                    return element;
+                }
+
+                if (FindFirstElement(element, localName) is { } found)
+                {
+                    return found;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string StripAndCollapseAsciiWhitespace(string value)
+    {
+        var parts = value.Split(NameValidation.AsciiWhitespace, StringSplitOptions.RemoveEmptyEntries);
+        return string.Join(' ', parts);
+    }
+
+    // True if a precedes b in tree order (both connected in this document).
+    private static bool Precedes(Node a, Node b)
+    {
+        var pathA = AncestorPath(a);
+        var pathB = AncestorPath(b);
+        var i = 0;
+        while (i < pathA.Count && i < pathB.Count && pathA[i] == pathB[i])
+        {
+            i++;
+        }
+
+        if (i == pathA.Count)
+        {
+            return true; // a is an ancestor of b
+        }
+
+        if (i == pathB.Count)
+        {
+            return false;
+        }
+
+        for (var sibling = pathA[i].NextSibling; sibling is not null; sibling = sibling.NextSibling)
+        {
+            if (sibling == pathB[i])
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static List<Node> AncestorPath(Node node)
+    {
+        var path = new List<Node>();
+        for (var current = node; current is not null; current = current.ParentNode)
+        {
+            path.Add(current);
+        }
+
+        path.Reverse();
+        return path;
+    }
+}
+
+/// <summary>A doctype node.</summary>
+public sealed class DocumentType : Node
+{
+    internal DocumentType(Document document, string name, string publicId, string systemId)
+        : base(document, NodeType.DocumentType)
+    {
+        Name = name;
+        PublicId = publicId;
+        SystemId = systemId;
+    }
+
+    public override string NodeName => Name;
+
+    public override string? TextContent
+    {
+        get => null;
+        set { }
+    }
+
+    public string Name { get; }
+
+    public string PublicId { get; }
+
+    public string SystemId { get; }
+}
+
+/// <summary>A document fragment; inserting it moves its children.</summary>
+public sealed class DocumentFragment : Node
+{
+    internal DocumentFragment(Document document) : base(document, NodeType.DocumentFragment)
+    {
+    }
+
+    public override string NodeName => "#document-fragment";
+}

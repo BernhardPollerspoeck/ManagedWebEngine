@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Dom</RootNamespace>
+    <Description>The own DOM of ManagedWebEngine and the shared primitive types of all contracts.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Dom.Tests" />
+  </ItemGroup>
+</Project>

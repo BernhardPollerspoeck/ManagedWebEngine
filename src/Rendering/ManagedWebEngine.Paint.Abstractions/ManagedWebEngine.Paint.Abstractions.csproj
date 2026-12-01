@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Paint</RootNamespace>
+    <Description>The display list and paint backend contracts of ManagedWebEngine.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Text.Abstractions\ManagedWebEngine.Text.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

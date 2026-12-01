@@ -13,40 +13,62 @@ ManagedWebEngine is an embeddable browser engine in managed .NET, delivered as a
 
 ## Layout
 
-There is no code yet. The first code ticket creates the solution and the first projects, and keeps the commands in this file true. The target layout comes from the plan (section "Repo structure (example)"):
-
 ```
-ManagedWebEngine.sln                  one solution file in the repo root
-src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module
-src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations
-src/Core/ManagedWebEngine.Dom         own DOM, core types of all contracts
-tests/                                unit tests, contract tests, conformance, benchmarks
-data/                                 data files, e.g. the per-site exception list (data/site-overrides)
+ManagedWebEngine.slnx                 the one solution file in the repo root
+global.json                           pins the .NET 11 SDK and the Microsoft.Testing.Platform test runner
+Directory.Build.props                 net11.0, nullable, implicit usings, warnings as errors, MIT package metadata
+Directory.Packages.props              central package management: every package version lives here, projects name no versions
+src/Core/ManagedWebEngine.Dom         own DOM (namespace ManagedWebEngine.Dom) and the shared primitives (ManagedWebEngine.Primitives)
+src/Core/ManagedWebEngine.Core        pipeline, event loop and wiring; references only Dom and the Abstractions
+src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Net, Html, Css, Text, Images, Paint, Layout, Host)
+src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (next epic)
+tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
+tests/ManagedWebEngine.Core.Tests     unit tests of Core
+tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
+tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
+tests/run-autotest.sh                 the automated test suite (see below)
+docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages
 ```
 
-Areas in the plan: Core, Net, Html, Css, Script, WebApi, Rendering, Gpu, Media, Rtc, Security, Process, Accessibility, Tooling, Hosts. Test projects in the plan: `ManagedWebEngine.Contracts.Tests`, `ManagedWebEngine.Conformance.Wpt`, `ManagedWebEngine.Conformance.Test262`, `ManagedWebEngine.Conformance.Html5Lib`, `ManagedWebEngine.Benchmarks`.
+Areas in the plan: Core, Net, Html, Css, Script, WebApi, Rendering, Gpu, Media, Rtc, Security, Process, Accessibility, Tooling, Hosts. Later test projects in the plan: `ManagedWebEngine.Conformance.Wpt`, `ManagedWebEngine.Conformance.Test262`, `ManagedWebEngine.Conformance.Html5Lib`, `ManagedWebEngine.Benchmarks`, `ManagedWebEngine.Render.Tests`.
+
+The project references follow the dependency graph in `docs/architecture/contracts.md` (section 6); `tests/ManagedWebEngine.Contracts.Tests` checks it. Dom and the Abstractions reference no package.
 
 ## Commands
 
-Planned. They are valid once the solution exists:
+Run from the repo root; the .NET 11 SDK is picked by `global.json`.
 
 ```
 dotnet restore
 dotnet build -c Release
 dotnet test -c Release
-dotnet pack -c Release -o artifacts/
+dotnet pack -c Release -o artifacts/packages
 ```
 
-- Build output: libraries under each project's `bin/`, NuGet packages under `artifacts/`.
+- Build output: libraries under each project's `bin/`, NuGet packages under `artifacts/packages/`.
+- `dotnet test` runs on Microsoft.Testing.Platform (set in `global.json`). One project: `dotnet test --project tests/ManagedWebEngine.Dom.Tests -c Release`. A filter: add `--filter-method "*Attribute*"`.
 - No program starts yet. The hosts (Headless, Demo runtime, Avalonia control) come later. Whoever adds a host adds to this file how it builds and which program starts (and, for a desktop app, its short name of lower-case letters, digits and hyphens).
+
+## Automated test suite
+
+`.huaibridge/autotest.json` runs `tests/run-autotest.sh artifacts/autotest`. Run it locally the same way:
+
+```
+tests/run-autotest.sh            # results in artifacts/autotest
+```
+
+- It builds the solution in Release, runs every test project with a TRX report per project into `artifacts/autotest/trx/`, keeps the console output in `artifacts/autotest/dotnet-test.log` and writes `artifacts/autotest/report.md`: per test project the passed, failed and skipped counts and the names of the failed tests.
+- Exit code 0 means every test passed. A failing test or a failed build makes it non-zero.
+- Every test runs in the agent container (no Docker, no services, no secrets). A test that cannot must be left out by name in the script, and `report.md` must say which one and why.
+- Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. Until a renderer exists, `report.md` says "No renderer yet, no render screenshots".
 
 ## Test rules
 
 - Every ticket that changes behaviour adds or updates unit tests (xUnit v3).
-- Every ticket that adds or changes a contract (a `*.Abstractions` project) adds contract tests in `tests/ManagedWebEngine.Contracts.Tests`. They run against every implementation of that contract, e.g. as theories over the implementations.
-- Every ticket that changes what a person sees (rendering, layout, paint, a host's window) adds or updates automated tests with screenshots: rendered PNGs of reference pages. The HTML test pages live as fixtures next to the tests.
+- Every ticket that adds or changes a contract (a `*.Abstractions` project) adds contract tests in `tests/ManagedWebEngine.Contracts.Tests`. They run against every implementation of that contract: one abstract test class per contract, one small derived class per implementation (see `Text/LineBreakerContract.cs`).
+- Every ticket that changes what a person sees (rendering, layout, paint, a host's window) adds or updates automated tests with screenshots: rendered PNGs of reference pages, written to `<results>/screenshots/<feature>/`. The HTML test pages live as fixtures next to the tests. Until the milestone integration (WP 17), the layout work packages and Core test values only (`docs/architecture/contracts.md`, section 8.3 and Q18).
 - The conformance suites (WPT, test262, html5lib, Acid) do not belong in every ticket. They come in their own tickets and are not part of every test run.
-- Until `.huaibridge/autotest.json` exists, `dotnet test` is the way to run the tests.
+- Every ticket that changes behaviour runs the automated test suite (above) before it is done.
 - Never delete, skip or weaken a test to make a build pass.
 
 ## Architecture rules (from the plan)

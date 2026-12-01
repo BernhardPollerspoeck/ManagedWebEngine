@@ -1,6 +1,6 @@
 # ManagedWebEngine: Contracts of the first milestone
 
-Status: design for review, no code exists yet. As of: 2026-11-30.
+Status: decided. As of: 2026-12-01. The person accepted every recommendation of section 9.1, Q15 option (a) and Q17 option (b) (2026-12-01). The foundation ticket (#1122) implemented the DOM, every Abstractions project and the Core skeleton from this document; what implementing changed or completed is listed in section 9.3.
 
 This document fixes the own DOM, every contract of the first milestone, the messages between engine and host, the project dependency graph and the cut into work packages. The foundation ticket implements the Abstractions and the DOM from it; the work packages in section 7 implement the rest.
 
@@ -295,7 +295,7 @@ public interface IDomMutationListener
 - A `Document` and all its nodes are **single-threaded**: they belong to exactly one thread at a time, the engine thread of the page that owns them (section 4.8). No locks, no `volatile`, no concurrent collections inside the DOM.
 - **Ownership transfer** is allowed while a document is not attached to a page: the parser may build a `Document` on a worker thread and hand the finished object to the engine thread. After the handover only the engine thread touches it.
 - Style, layout and paint (display list building) run on the engine thread in M1 and read the DOM while nothing mutates it (the event loop runs them between tasks). Parallel styling later would rely on the same guarantee: the DOM is read-only during the rendering update.
-- Debug builds check thread affinity on mutation (`Document.VerifyAccess()`); release builds do not.
+- Debug builds check thread affinity on mutation (`Document.VerifyAccess()`); release builds do not. The owning thread is the one that attaches `MutationListener` (Core does it on the page's engine thread when it takes the document over); before that the check passes, so the parser may build on any thread.
 - The one exception is the process-wide name table (section 2.2), which is thread-safe by design.
 
 ### 2.8 Shared primitives (`ManagedWebEngine.Primitives`, in the Dom assembly)
@@ -511,6 +511,8 @@ public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations);
 public readonly record struct Declaration(PropertyId Property, CssValue Value, bool Important);
 
 public enum PropertyId : ushort { /* every longhand listed in 4.3.3; shorthands are expanded by the parser */ }
+// The full list is in the code. ColumnSpan and RowSpan have none (they come from attributes); border-spacing is one
+// property (BorderSpacing) whose value is one length or a CssList of two.
 ```
 
 Specified values, own types:
@@ -539,7 +541,7 @@ public sealed record SelectorList(IReadOnlyList<ComplexSelector> Selectors);
 public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, IReadOnlyList<Combinator> Combinators)
 {
     public Specificity Specificity { get; }
-    public PseudoElement PseudoElement { get; }                // None, Before, After (see Q7)
+    public PseudoElement PseudoElement { get; init; }          // None, Before, After (see Q7); set by the parser, no simple selector carries it
 }
 public sealed record CompoundSelector(IReadOnlyList<SimpleSelector> Simple);
 public enum Combinator : byte { Descendant, Child, NextSibling, SubsequentSibling }
@@ -634,6 +636,9 @@ public sealed record ComputedStyle
     // Style of a child that is not an element (text): the parent's inherited properties.
     public static ComputedStyle InheritFrom(ComputedStyle parent);
 
+    // The inherited properties: the same set InheritFrom copies; the cascade uses it.
+    public static bool IsInherited(PropertyId property);
+
     // Box generation and positioning
     public Display Display { get; init; }                // outer/inner pair, see below
     public Position Position { get; init; }              // Static, Relative, Absolute, Fixed, Sticky (see Q7)
@@ -655,7 +660,7 @@ public sealed record ComputedStyle
     public float BorderTopWidth { get; init; } /* ...Right, Bottom, Left; 0 if style none/hidden */
     public BorderStyle BorderTopStyle { get; init; } /* ... */
     public Color BorderTopColor { get; init; } /* ... */
-    public LengthPercentage BorderTopLeftRadius { get; init; } /* the four corners, horizontal and vertical radius */
+    public CornerRadius BorderTopLeftRadius { get; init; } /* the four corners; CornerRadius(LengthPercentage Horizontal, LengthPercentage Vertical) */
 
     // Fonts and text
     public IReadOnlyList<string> FontFamily { get; init; }   // generic families as "serif", "sans-serif", "monospace", ...
@@ -763,6 +768,10 @@ public sealed class FontFace
     public int CollectionIndex { get; }
     public int UnitsPerEm { get; }
     public FontMetrics GetMetrics(float sizePx);           // ascent, descent, line gap, x-height, cap height, underline position/thickness
+
+    // Built by the font system; designMetrics in font units, GetMetrics scales them to the size.
+    public FontFace(FontFaceId id, string familyName, int weight, FontSlant slant, ReadOnlyMemory<byte> data,
+        int collectionIndex, int unitsPerEm, FontMetrics designMetrics);
 }
 
 public readonly record struct FontMetrics(float Ascent, float Descent, float LineGap, float XHeight, float CapHeight,
@@ -809,7 +818,7 @@ public enum LineBreakKind : byte { None, Allowed, Mandatory }
 - Shaping with HarfBuzzSharp: `Blob` over the pinned `FontFace.Data` (`new Blob(IntPtr, int, MemoryMode.ReadOnly)`), `new Face(blob, index)`, `new Font(face)` with `SetScale` to the size in 26.6 or units-per-em scale; per run a `Buffer` with `AddUtf16(ReadOnlySpan<char>, start, length)`, `Direction`, `Script`, `Language` (or `GuessSegmentProperties()`), `ClusterLevel = MonotoneCharacters`, then `Font.Shape(buffer, features)`. `GlyphInfos` give glyph id (`Codepoint`) and `Cluster`, `GlyphPositions` give `XAdvance`, `XOffset`, `YOffset`. Metrics from `Font.TryGetHorizontalFontExtents` and the OS/2 table.
 - Itemization: split the text where the primary face has no glyph (via `Font.TryGetGlyph`), find a fallback face with `IFontSystem.MatchForCodePoint`, and by Unicode script.
 - Font discovery: HarfBuzz has no font enumeration. The implementation uses SkiaSharp's `SKFontManager.Default` (`MatchFamily`, `MatchCharacter`) to find installed fonts and `SKTypeface.OpenStream` to read their bytes into `FontFace.Data`. This is an implementation detail of `Text.HarfBuzz` (allowed: the rule is about contract signatures), so `Text.HarfBuzz` references SkiaSharp too. A later own font discovery (fontconfig files on Linux, the Fonts folder or DirectWrite on Windows) replaces it without touching the contract.
-- Line breaking: neither HarfBuzzSharp nor SkiaSharp exposes UAX #14. `ILineBreaker`'s first implementation is therefore our own UAX #14 implementation (pair table plus the line break property data from the Unicode Character Database), placed in `Text.HarfBuzz` for M1 and tested against the Unicode `LineBreakTest.txt` (see Q17).
+- Line breaking: neither HarfBuzzSharp nor SkiaSharp exposes UAX #14. `ILineBreaker`'s first implementation is therefore our own UAX #14 implementation (pair table plus the line break property data from the Unicode Character Database), in its own project `ManagedWebEngine.Text.Unicode` (`src/Rendering`), a separate implementation of `ILineBreaker` that any text implementation can use, tested against the Unicode `LineBreakTest.txt` (decided in Q17).
 
 ### 4.5 Layout (`ManagedWebEngine.Layout.Abstractions`)
 
@@ -891,8 +900,8 @@ public sealed class FlexContainerBox : Box { }        // Flex
 public sealed class TableWrapperBox : Box { }         // Table: the whole table, i.e. the table box plus its captions
 public sealed class TableBox : Box { }                // Internal: the grid, laid out by the table context as part of the wrapper
 public sealed class TableRowGroupBox : Box { } /* TableRowBox, TableColumnBox, TableColumnGroupBox: Internal */
-public sealed class TableCellBox : Box { }            // Block or Inline by its children, like a block container; the table context lays out its contents through LayoutChild
-public sealed class TableCaptionBox : Box { }         // Block or Inline by its children; the table context lays it out through LayoutChild
+public sealed class TableCellBox : Box { public TableCellBox(Node? node, ComputedStyle style, bool childrenAreInline, BackgroundImage? background = null); public bool ChildrenAreInline { get; } }   // Block or Inline by ChildrenAreInline, like a block container; the table context lays out its contents through LayoutChild
+public sealed class TableCaptionBox : Box { public TableCaptionBox(Node? node, ComputedStyle style, bool childrenAreInline, BackgroundImage? background = null); public bool ChildrenAreInline { get; } }   // Block or Inline by ChildrenAreInline; the table context lays it out through LayoutChild
 public sealed class ListMarkerBox : Box { public string Text { get; } }   // Atom: outside marker ("•", "1."); inside markers are generated as TextBox
 
 // The formatting contexts the dispatcher may use, one per kind. The host's composition root (WP 17) fills it
@@ -1179,7 +1188,7 @@ Inside Core (not contracts, listed so the wiring work package knows its scope):
 - **Pipeline for one navigation.** Load the document bytes → `IHtmlParser.ParseDocument` (off the engine thread) → hand over the document → collect `<style>` and `<link rel=stylesheet>` in document order, fetch linked sheets and `@import` targets, parse with `ICssParser` → `IStyleEngine.SetStyleSheets` (UA sheet first) → first rendering update → fetch and decode `<img src>` and `background-image` URLs in parallel (decoding off the engine thread), each finished image calls `Document.MarkLayoutDirty()` → load state `Complete` when the document, all style sheets and all images are done or failed.
 - **UA style sheet.** The HTML standard's "Rendering" section as an embedded CSS resource in Core.
 - **Image cache.** Assigns `ImageId`s, implements `IImageLookup` and `IPaintResources`.
-- **Viewport scrolling** from wheel events, if Q8 says so.
+- **Viewport scrolling** from wheel events and the arrow and page keys (Q8, option b).
 
 ### 4.9 Host (`ManagedWebEngine.Host.Abstractions`)
 
@@ -1289,6 +1298,7 @@ ManagedWebEngine.Html.AngleSharp         → Html.Abstractions, Dom             
 ManagedWebEngine.Css.AngleSharp          → Css.Abstractions, Dom                          + AngleSharp, AngleSharp.Css
 ManagedWebEngine.Css.Cascade             → Css.Abstractions, Dom
 ManagedWebEngine.Text.HarfBuzz           → Text.Abstractions, Dom                         + HarfBuzzSharp, SkiaSharp (font discovery)
+ManagedWebEngine.Text.Unicode            → Text.Abstractions, Dom
 ManagedWebEngine.Images.Skia             → Images.Abstractions, Dom                       + SkiaSharp
 ManagedWebEngine.Paint.Skia              → Paint.Abstractions, Text.Abstractions, Images.Abstractions, Dom   + SkiaSharp
 ManagedWebEngine.Layout                  → Layout.Abstractions, Css.Abstractions, Text.Abstractions, Images.Abstractions, Paint.Abstractions, Dom
@@ -1316,12 +1326,12 @@ Every work package (WP) below is one ticket. Each lists its project(s), what it 
 
 | WP | Ticket | Projects | Needs | Delivers |
 |---|---|---|---|---|
-| 0 | **Foundation** | solution, `Directory.Build.props`, all `*.Abstractions` of section 4 (incl. `ComputedStyle.Initial`/`CreateAnonymous`/`InheritFrom`, box and fragment types with their constructors, `FormattingContextSet`), `Host.Abstractions`, `Dom` (complete implementation incl. primitives, thread-safe name table, dirty flags), `BoxModel` in Layout.Abstractions with unit tests, `tests/ManagedWebEngine.Contracts.Tests` (abstract base classes, no implementations yet), `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Dom.Tests`, the dependency-rule test | this document | Everything the other WPs compile and test against. |
+| 0 | **Foundation** | solution, `Directory.Build.props`, all `*.Abstractions` of section 4 (incl. `ComputedStyle.Initial`/`CreateAnonymous`/`InheritFrom`, box and fragment types with their constructors, `FormattingContextSet`), `Host.Abstractions`, `Dom` (complete implementation incl. primitives, thread-safe name table, dirty flags), `BoxModel` in Layout.Abstractions with unit tests, `tests/ManagedWebEngine.Contracts.Tests` (the per-implementation pattern with `LineBreakerContract` and `TextShaperContract`, run against the test doubles; public-surface, message serializability and dependency-rule tests), `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Dom.Tests`, the dependency-rule test | this document | Everything the other WPs compile and test against. |
 | 1 | Net.HttpClient | `Net.HttpClient` + its contract tests | Net.Abstractions | `IHttpTransport` |
 | 2 | Html.AngleSharp | `Html.AngleSharp` + contract tests + `tests/ManagedWebEngine.Conformance.Html5Lib` with `report.md` | Html.Abstractions, Dom | `IHtmlParser`, html5lib percentage |
 | 3 | Css.AngleSharp | `Css.AngleSharp` + contract tests | Css.Abstractions | `ICssParser` |
 | 4 | Css.Cascade | `Css.Cascade` + contract tests | Css.Abstractions, Dom; a test `ICssParser` double returning hand-written `StyleSheet` objects | `IStyleEngine`: matching, cascade, computed values, blockification, presentational hints |
-| 5 | Text.HarfBuzz | `Text.HarfBuzz` + contract tests (incl. `LineBreakTest.txt`) | Text.Abstractions | `IFontSystem`, `ITextShaper`, `ILineBreaker`; a constructor option of the font system that turns off system fonts and maps the generic families to given font files (used by the render tests, section 8.3) |
+| 5 | Text.HarfBuzz and Text.Unicode | `Text.HarfBuzz`, `Text.Unicode` (UAX #14, Q17) + contract tests (incl. `LineBreakTest.txt`) | Text.Abstractions | `IFontSystem`, `ITextShaper` (HarfBuzz), `ILineBreaker` (Unicode); a constructor option of the font system that turns off system fonts and maps the generic families to given font files (used by the render tests, section 8.3) |
 | 6 | Images.Skia | `Images.Skia` + contract tests (PngSuite subset as fixtures) | Images.Abstractions | `IImageDecoder` |
 | 7 | Paint.Skia | `Paint.Skia` + contract tests, screenshots of hand-built display lists | Paint.Abstractions; fonts and images through a test `IPaintResources` with a test font file | `IPaintBackend` |
 | 8 | Layout: box tree and dispatcher | `Layout` (box tree builder with all box generation of section 4.5.2 incl. resolving images through `IImageLookup` into `ReplacedBox` and `Box.Background`, `ILayoutEngine`, `ILayoutContext` dispatcher over `FormattingContextSet`, layout of atoms: replaced sizing and list markers) | Layout/Css/Text/Images Abstractions, Dom; styled DOMs set up by hand (`ElementStyle` from `ComputedStyle.Initial with { ... }`); stub formatting contexts from the test doubles that return fixed-size fragments | `ILayoutEngine`; box trees and atom fragments checked as values |
@@ -1371,7 +1381,7 @@ public sealed class AngleSharpHtmlParserContract : HtmlParserContract
 }
 ```
 
-When `Html.Native` arrives, it adds one derived class and inherits the whole suite. WP 0 writes the abstract classes with a first set of tests from this document; each implementation WP adds its derived class and extends the abstract tests where it finds gaps. Also in this project: the message serializability test of section 5.4 and the "no third-party type in a public contract signature" test (reflection over the public surface of every `*.Abstractions`, `Dom` and `Host.Abstractions` assembly against an allow-list of namespaces: `System`, `System.Collections.Generic`, `System.Threading`, `System.Threading.Tasks`, `System.IO`, `ManagedWebEngine.*`).
+When `Html.Native` arrives, it adds one derived class and inherits the whole suite. WP 0 wrote the pattern with `LineBreakerContract` and `TextShaperContract`, proven against the test doubles; every other contract's abstract class comes with the first implementation WP of that contract (an abstract class without any implementation never runs, so its tests could not be checked in WP 0). Each implementation WP adds its derived class and extends the abstract tests where it finds gaps. Also in this project: the message serializability test of section 5.4 and the "no third-party type in a public contract signature" test (reflection over the public surface of every `*.Abstractions`, `Dom` and `Host.Abstractions` assembly against an allow-list of namespaces: `System`, `System.Collections.Generic`, `System.Threading`, `System.Threading.Tasks`, `System.IO`, `ManagedWebEngine.*`).
 
 ### 8.2 Unit tests per project
 
@@ -1380,10 +1390,11 @@ When `Html.Native` arrives, it adds one derived class and inherits the whole sui
 ### 8.3 Render screenshots (`tests/ManagedWebEngine.Render.Tests`)
 
 - Reference pages as HTML fixtures next to the tests, grouped by feature: `fixtures/block/`, `fixtures/inline/`, `fixtures/flex/`, `fixtures/table/`, `fixtures/text/`, `fixtures/images/`, `fixtures/backgrounds-borders/`, plus one page per milestone demo.
-- Each test renders one page through `Host.Headless` at a fixed viewport (800×600, scale 1) with the font system restricted to bundled test fonts (the constructor option of `Text.HarfBuzz` that WP 5 delivers, so results do not depend on the fonts installed on the machine) and writes `<results>/<feature>/<page>.png`.
+- Each test renders one page through `Host.Headless` at a fixed viewport (800×600, scale 1) with the font system restricted to bundled test fonts (the constructor option of `Text.HarfBuzz` that WP 5 delivers, so results do not depend on the fonts installed on the machine) and writes `<results>/screenshots/<feature>/<page>.png`.
 - M1 assertions: the PNG exists, is not blank, and a few probe pixels at known positions have the expected colour. Comparison against committed reference images is a later decision (see Q12).
 - Started in WP 17, the first point where a whole page can become pixels.
-- Before that, the WPs that produce pixels on their own write screenshots too: WP 7 (hand-built display lists rendered by `Paint.Skia`, `<results>/paint/<case>.png`), WP 15 (a synthetic frame written as PNG) and WP 16 (the demo window with a synthetic frame, through Avalonia's headless test platform; the WP verifies that it works with Avalonia 12).
+- How the suite runs: `.huaibridge/autotest.json` calls `tests/run-autotest.sh`, which writes `report.md` into the results folder (see `CLAUDE.md`). One PNG per reference page or state, no near-duplicates; until the first one exists, `report.md` says "No renderer yet, no render screenshots".
+- Before that, the WPs that produce pixels on their own write screenshots too: WP 7 (hand-built display lists rendered by `Paint.Skia`, `<results>/screenshots/paint/<case>.png`), WP 15 (a synthetic frame written as PNG) and WP 16 (the demo window with a synthetic frame, through Avalonia's headless test platform; the WP verifies that it works with Avalonia 12).
 - The layout WPs (8 to 13) and Core (14) change what a person will see, but cannot produce pixels without the other WPs' implementations; they test box trees, fragments and display lists as values. **This deviates from CLAUDE.md** (#1120: every ticket that changes rendering, layout or paint adds screenshot tests); see Q18 and section 9.2.
 
 ### 8.4 html5lib-tests (`tests/ManagedWebEngine.Conformance.Html5Lib`)
@@ -1400,6 +1411,8 @@ When `Html.Native` arrives, it adds one derived class and inherits the whole sui
 ### 9.1 Open questions for the person
 
 Each question has options, the consequence of each, and a recommendation. The sketches above follow the recommendation.
+
+**Decided (2026-12-01):** every recommendation is accepted: Q1 (a), Q2 (a), Q3 (a), Q4 (a), Q5 (a), Q6 (a), Q7 as recommended (M1 list plus `::before`/`::after` string content and relative positioning), Q8 (b), Q9 (a), Q10 (b), Q11 (a), Q12 (a), Q13 (a), Q14 (a), Q16 (a), Q18 (a). Q15: (a), images under `src/Rendering`. Q17: (b), the UAX #14 line breaker gets its own project `ManagedWebEngine.Text.Unicode`.
 
 **Q1. DOM threading model.**
 - (a) Single-threaded per page, ownership transfer allowed before attachment (section 2.7). Fast, no locks; parallel style later works only during the read-only rendering phase.
@@ -1506,7 +1519,7 @@ Each question has options, the consequence of each, and a recommendation. The sk
 | 1, 2.8 | Dom holds "core types of all contracts" | primitives in namespace `ManagedWebEngine.Primitives` in the Dom assembly | clean DOM namespace |
 | 4.1 | Net: HTTP transport and TLS contract | no TLS contract in M1; transport does not follow redirects | nothing can implement TLS yet; Fetch handles redirects |
 | 4.3 | `Css.Abstractions`, `Css.AngleSharp`, `Css.Native` | plus `Css.Cascade` (Q4) | cascade must run on our DOM |
-| 4.4 | Text.HarfBuzz | uses SkiaSharp for font discovery; own UAX #14 (Q17) | HarfBuzz has neither |
+| 4.4 | Text.HarfBuzz | uses SkiaSharp for font discovery; own UAX #14 in `Text.Unicode` (Q17) | HarfBuzz has neither |
 | 4.5.4 | no project between layout and paint backend | paint phase in `Layout` | painting order is engine logic |
 | 4.6, 5 | "Out: pixels onto a Skia surface" | out: BGRA8 frames in own buffers (Q9) | host contract must be message-capable |
 | 4.7 | images under "Graphics", no project | `Images.Abstractions`, `Images.Skia` (Q15) | needed for M1 |
@@ -1515,3 +1528,28 @@ Each question has options, the consequence of each, and a recommendation. The sk
 | 7 | — | `tests/ManagedWebEngine.TestDoubles`, `tests/ManagedWebEngine.Render.Tests` | shared doubles for parallel WPs; render screenshots |
 | 4.3.3, 4.5.2 | abstraction projects hold the contract | two small pieces of shared static code live in Abstractions: `ComputedStyle.Initial`/`CreateAnonymous`/`InheritFrom` and `BoxModel` (delivered by WP 0) | the cascade, the box tree builder and the four parallel formatting contexts must compute these identically |
 | 7, 8.3 | CLAUDE.md (#1120): every rendering, layout, paint or host window ticket adds screenshot tests | layout WPs 8–13 and Core (WP 14) test values only; full render screenshots start with WP 17 (Q18) | no pixels exist before the implementations meet |
+
+### 9.3 Changes found while implementing the foundation (#1122)
+
+Where implementing showed a sketch above to be wrong or incomplete, the code decides and this list says what changed. The sketches above are updated where the change touches a signature.
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 2.2 | `HtmlNames` constants | `HtmlNames` (elements) and `AttributeNames` (attributes) as constants; SVG and MathML names are in the frozen seed set without constants | element and attribute names collide (`style`, `title`, ...) |
+| 2.7 | `Document.VerifyAccess()` without an owner | owner = the thread that attaches `MutationListener`; `[Conditional("DEBUG")]` | ownership transfer from the parser's thread needs a point where the engine thread takes over |
+| 2.8 | `Url.Query`, `Url.Fragment` | without the leading `?`/`#`; `Port` null for the scheme's default port | the URL standard's query and fragment |
+| 4.1 | `HttpResponse : IAsyncDisposable` | disposing the response disposes `Body` | the sketch said so in a comment |
+| 4.3.1 | `ComplexSelector.PseudoElement { get; }` | `{ get; init; }`; `Specificity` computed from the compounds (Selectors Level 4, incl. `:is`/`:not`/`:where`/`:nth-child(of S)`) plus the pseudo-element | no simple selector type carries a pseudo-element, so the parser must set it |
+| 4.3.1 | `Keyword`, `WideKeyword`, `ListSeparator`, `MediaComparison`, `PropertyId` named only | full enums in the code; `MediaComparison` = Boolean, Equal and the range operators, `(min-width: x)` keeps its name with Equal | the sketch left the members open |
+| 4.3.3 | `BorderTopLeftRadius` etc. as `LengthPercentage` "horizontal and vertical" | `CornerRadius(LengthPercentage Horizontal, LengthPercentage Vertical)` per corner | one property must carry both radii |
+| 4.3.3 | value types of `LineHeight`, `VerticalAlign`, `BackgroundSize` and the property enums | `LineHeight(Kind, Value)`, `VerticalAlign(Kind, Value)`, `BackgroundSize(Kind, Width, Height)`, enums with the keywords of the specifications; `JustifyContent`, `AlignItems`, `AlignContent` have no `Normal` (it computes to its flex behaviour) | the sketch left them open |
+| 4.3.3 | `ComputedStyle` overrides `Equals`/`GetHashCode` for `FontFamily` | the list is held in a private field of a struct that compares by content, so the record's generated equality compares it by content | same effect without a hand-written comparison of 100 properties |
+| 4.3.3 | which properties are inherited "is part of the type" | `ComputedStyle.IsInherited(PropertyId)` | the cascade needs it as a call |
+| 4.4 | `FontFace` without a constructor | public constructor with metrics in font design units | the font system and test doubles must create faces; no delegate in a contract type |
+| 4.5.2 | `TableCellBox`, `TableCaptionBox` "Block or Inline by its children" | constructor flag `childrenAreInline`, like `BlockContainerBox` | the builder decides it once, as for block containers |
+| 4.5.2 | box constructors "(node, style, plus its own values)" | boxes that can paint a background take an optional `BackgroundImage? background`; `TableWrapperBox`, `TextBox`, `LineBreakBox`, `ListMarkerBox` take none | `Box.Background` must be settable by the builder |
+| 4.6.1 | `LineStyle`, `TileRepeat` named only | `LineStyle` = Solid, Double, Dotted, Dashed, Wavy (text-decoration-style); `TileRepeat` = None, X, Y, Both | the sketch left them open |
+| 4.8 | Core skeleton | engine thread with task queue and `SynchronizationContext`, in-process connection over two channels, frame buffer pool, rendering pipeline call order; `CreatePage`/`ClosePage`/`Resize` handled; `Navigate` answers `NavigationFailed` until WP 14 wires loading | WP 14 implements the rest against this skeleton |
+| 5.1 | `MouseButton`, `MouseButtons`, `Modifiers` named only | `MouseButton` = None, Left, Middle, Right, Back, Forward; `MouseButtons` and `Modifiers` (Shift, Control, Alt, Meta) as flags | the sketch left them open |
+| 7, 8.1 | WP 0 writes the abstract contract test classes of every contract | WP 0 writes the pattern with two contracts (line breaker, shaper) against the test doubles; the other abstract classes come with the first implementation of each contract | tests without an implementation never run and cannot be checked |
+

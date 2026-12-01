@@ -1,0 +1,39 @@
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Images;
+using ManagedWebEngine.Paint;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Text;
+
+namespace ManagedWebEngine.Layout;
+
+public interface ILayoutEngine
+{
+    /// <summary>
+    /// Builds the box tree from the styled DOM and lays it out into fragments. Synchronous, engine thread.
+    /// Requires IStyleEngine.UpdateStyles to have run.
+    /// </summary>
+    FragmentTree Layout(Document document, in LayoutEnvironment environment);
+}
+
+public readonly record struct LayoutEnvironment(Size ViewportCssPx, float DevicePixelRatio);
+
+/// <summary>Implemented by Core's image cache: what layout needs to know about images.</summary>
+public interface IImageLookup
+{
+    /// <summary>Image of a replaced element (&lt;img&gt;): natural size in CSS px and the handle, if decoded. False while loading or broken.</summary>
+    bool TryGetImage(Element element, out Size naturalSize, out ImageId image);
+
+    /// <summary>Image of a CSS url() (background-image); the Url in ComputedStyle is already absolute.</summary>
+    bool TryGetImage(Url url, out Size naturalSize, out ImageId image);
+}
+
+/// <summary>The services <see cref="ILayoutEngine"/>'s implementation receives in its constructor.</summary>
+public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IImageLookup Images,
+    FormattingContextSet FormattingContexts);
+
+/// <summary>Walks the fragment tree in CSS painting order (CSS 2.2 Appendix E) and produces the display list for the viewport.</summary>
+public interface IPaintPhase
+{
+    /// <summary>Needs nothing but the fragments: images are already resolved to ImageIds.</summary>
+    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx);
+}

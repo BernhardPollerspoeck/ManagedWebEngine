@@ -1,0 +1,130 @@
+namespace ManagedWebEngine.Css;
+
+public sealed record SelectorList(IReadOnlyList<ComplexSelector> Selectors);
+
+/// <summary>
+/// Compound selectors joined by combinators, left to right: <c>Combinators[i]</c> joins <c>Compounds[i]</c> and <c>Compounds[i + 1]</c>.
+/// </summary>
+public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, IReadOnlyList<Combinator> Combinators)
+{
+    /// <summary>Selectors Level 4 specificity, computed from the compounds and the pseudo-element.</summary>
+    public Specificity Specificity
+    {
+        get
+        {
+            var specificity = SpecificityOf(Compounds);
+            return PseudoElement == PseudoElement.None ? specificity : specificity with { Types = specificity.Types + 1 };
+        }
+    }
+
+    /// <summary>None, Before, After (design Q7); set by the parser for a trailing pseudo-element.</summary>
+    public PseudoElement PseudoElement { get; init; }
+
+    private static Specificity SpecificityOf(IReadOnlyList<CompoundSelector> compounds)
+    {
+        var result = default(Specificity);
+        foreach (var compound in compounds)
+        {
+            foreach (var simple in compound.Simple)
+            {
+                result = Add(result, simple switch
+                {
+                    IdSelector => new Specificity(1, 0, 0),
+                    ClassSelector or AttributeSelector => new Specificity(0, 1, 0),
+                    TypeSelector type => type.LocalName == "*" ? default : new Specificity(0, 0, 1),
+                    PseudoClassSelector pseudo => SpecificityOf(pseudo),
+                    _ => default,
+                });
+            }
+        }
+
+        return result;
+    }
+
+    private static Specificity SpecificityOf(PseudoClassSelector pseudo) => pseudo.Kind switch
+    {
+        PseudoClass.Where => default,
+        PseudoClass.Is or PseudoClass.Not => MaxOf(pseudo.Argument),
+        PseudoClass.NthChild or PseudoClass.NthLastChild => Add(new Specificity(0, 1, 0), MaxOf(pseudo.Argument)),
+        _ => new Specificity(0, 1, 0),
+    };
+
+    private static Specificity MaxOf(SelectorList? list)
+    {
+        var max = default(Specificity);
+        if (list is not null)
+        {
+            foreach (var selector in list.Selectors)
+            {
+                var specificity = selector.Specificity;
+                if (specificity.CompareTo(max) > 0)
+                {
+                    max = specificity;
+                }
+            }
+        }
+
+        return max;
+    }
+
+    private static Specificity Add(Specificity a, Specificity b) => new(a.Ids + b.Ids, a.Classes + b.Classes, a.Types + b.Types);
+}
+
+public sealed record CompoundSelector(IReadOnlyList<SimpleSelector> Simple);
+
+public enum Combinator : byte { Descendant, Child, NextSibling, SubsequentSibling }
+
+public abstract record SimpleSelector;
+
+/// <summary>LocalName "*" is the universal selector; NamespaceUri null means any namespace.</summary>
+public sealed record TypeSelector(string? NamespaceUri, string LocalName) : SimpleSelector;
+
+public sealed record IdSelector(string Id) : SimpleSelector;
+
+public sealed record ClassSelector(string ClassName) : SimpleSelector;
+
+public sealed record AttributeSelector(string LocalName, AttributeMatch Match, string? Value, bool CaseInsensitive) : SimpleSelector;
+
+/// <summary>:not(), :is(), :where(), :nth-child(an+b of S) carry their argument.</summary>
+public sealed record PseudoClassSelector(PseudoClass Kind, NthPattern? Nth, SelectorList? Argument) : SimpleSelector;
+
+public enum AttributeMatch : byte { Exists, Equals, Includes, DashMatch, Prefix, Suffix, Substring }
+
+public enum PseudoClass : byte
+{
+    Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
+    NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus, Unknown,
+}
+
+/// <summary>an+b.</summary>
+public readonly record struct NthPattern(int A, int B);
+
+public readonly record struct Specificity(int Ids, int Classes, int Types) : IComparable<Specificity>
+{
+    public int CompareTo(Specificity other)
+    {
+        var result = Ids.CompareTo(other.Ids);
+        if (result == 0)
+        {
+            result = Classes.CompareTo(other.Classes);
+        }
+
+        return result == 0 ? Types.CompareTo(other.Types) : result;
+    }
+}
+
+public enum PseudoElement : byte { None, Before, After, Unknown }
+
+/// <summary>Empty = all.</summary>
+public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);
+
+public sealed record MediaQuery(bool Not, string MediaType, IReadOnlyList<MediaFeature> Features);
+
+/// <summary>width, min-width, max-width, height, orientation, prefers-color-scheme.</summary>
+public sealed record MediaFeature(string Name, MediaComparison Comparison, CssValue? Value);
+
+/// <summary>
+/// How a media feature compares. <c>(min-width: 10px)</c> is Name "min-width" with Equal, as written;
+/// the range syntax <c>(width &gt;= 10px)</c> uses the comparison operators. Boolean: <c>(color)</c> without a value.
+/// </summary>
+public enum MediaComparison : byte { Boolean, Equal, LessThan, LessThanOrEqual, GreaterThan, GreaterThanOrEqual }
