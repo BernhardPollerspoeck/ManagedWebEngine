@@ -39,6 +39,12 @@ public sealed record DrawBoxShadow(Rect Rect, CornerRadii Radii, Point Offset, f
 /// </summary>
 public sealed record DrawTextShadow(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color, float Blur) : DisplayItem;
 
+/// <summary>
+/// The text-shadow of a text decoration line (CSS Text Decoration 3, §4): the line, already moved by the shadow offset,
+/// painted in the shadow colour and blurred with a Gaussian of sigma Blur / 2.
+/// </summary>
+public sealed record DrawLineShadow(Point From, Point To, float Thickness, Color Color, LineStyle Style, float Blur) : DisplayItem;
+
 public sealed record PushClip(Rect Rect, CornerRadii Radii) : DisplayItem;
 
 public sealed record PopClip : DisplayItem;

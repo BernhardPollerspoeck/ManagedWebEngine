@@ -15,6 +15,8 @@
   .layered { box-shadow: 0 0 0 4px #4a8, 0 10px 20px 2px rgba(0, 0, 0, 0.3); }
   .button { display: inline-block; padding: 10px 20px; border-radius: 8px; background: #dde3ee; color: #2a4d9b; font-weight: bold;
             box-shadow: inset 2px 3px 6px rgba(0, 0, 0, 0.4), inset -2px -2px 0 rgba(255, 255, 255, 0.8); }
+  .glow { margin-top: 24px; font-size: 22px; color: #b03060; text-shadow: 0 0 6px, 2px 2px 0 rgba(0, 0, 0, 0.15); }
+  .glow a { color: #2a8; }
   .note { margin-top: 24px; font-size: 14px; color: #555; text-shadow: 1px 1px 0 #fff, 2px 2px 3px #9ab; }
 </style>
 </head>
@@ -26,6 +28,7 @@
   <div class="card layered"><h2>Two shadows</h2><p>A green spread ring on top of a large blurred shadow.</p></div>
 </div>
 <span class="button">Pressed button</span>
+<p class="glow">A glow in the text colour, and a <a href="#">link that glows in its own colour</a>, underline included.</p>
 <p class="note">Shadows paint outside the box and do not change the layout or the page height.</p>
 </body>
 </html>

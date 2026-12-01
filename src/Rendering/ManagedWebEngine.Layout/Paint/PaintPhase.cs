@@ -308,15 +308,45 @@ public sealed class PaintPhase : IPaintPhase
                 pen += i < run.Advances.Length ? run.Advances[i] : 0;
             }
 
-            // Text shadows below the text and its decorations, the first shadow on top (CSS Text Decoration 3, §4).
+            var underlineY = baseline.Y + Math.Max(1, run.SizePx / 10);
+            var overlineY = position.Y + thickness / 2;
+            var lineThroughY = baseline.Y - run.SizePx * 0.3f;
+
+            // Text shadows of the text and its decorations below all of them, the first shadow on top (CSS Text Decoration 3, §4).
             var shadows = style.TextShadow;
-            for (var i = shadows.Count - 1; i >= 0 && count > 0; i--)
+            for (var i = shadows.Count - 1; i >= 0; i--)
             {
                 var shadow = shadows[i];
-                if (shadow.Color.A > 0)
+                if (shadow.Color.A == 0)
+                {
+                    continue;
+                }
+
+                foreach (var decoration in all)
+                {
+                    if (decoration.Line.HasFlag(TextDecorationLine.Underline))
+                    {
+                        AddLineShadow(position.X, text.Size.Width, underlineY, thickness, decoration, shadow);
+                    }
+
+                    if (decoration.Line.HasFlag(TextDecorationLine.Overline))
+                    {
+                        AddLineShadow(position.X, text.Size.Width, overlineY, thickness, decoration, shadow);
+                    }
+                }
+
+                if (count > 0)
                 {
                     Items.Add(new DrawTextShadow(run.Font, run.SizePx, new Point(baseline.X + shadow.OffsetX, baseline.Y + shadow.OffsetY),
                         run.GlyphIds, positions, shadow.Color, shadow.Blur));
+                }
+
+                foreach (var decoration in all)
+                {
+                    if (decoration.Line.HasFlag(TextDecorationLine.LineThrough))
+                    {
+                        AddLineShadow(position.X, text.Size.Width, lineThroughY, thickness, decoration, shadow);
+                    }
                 }
             }
 
@@ -325,12 +355,12 @@ public sealed class PaintPhase : IPaintPhase
             {
                 if (decoration.Line.HasFlag(TextDecorationLine.Underline))
                 {
-                    AddLine(position.X, text.Size.Width, baseline.Y + Math.Max(1, run.SizePx / 10), thickness, decoration);
+                    AddLine(position.X, text.Size.Width, underlineY, thickness, decoration);
                 }
 
                 if (decoration.Line.HasFlag(TextDecorationLine.Overline))
                 {
-                    AddLine(position.X, text.Size.Width, position.Y + thickness / 2, thickness, decoration);
+                    AddLine(position.X, text.Size.Width, overlineY, thickness, decoration);
                 }
             }
 
@@ -343,7 +373,7 @@ public sealed class PaintPhase : IPaintPhase
             {
                 if (decoration.Line.HasFlag(TextDecorationLine.LineThrough))
                 {
-                    AddLine(position.X, text.Size.Width, baseline.Y - run.SizePx * 0.3f, thickness, decoration);
+                    AddLine(position.X, text.Size.Width, lineThroughY, thickness, decoration);
                 }
             }
         }
@@ -353,6 +383,15 @@ public sealed class PaintPhase : IPaintPhase
             if (width > 0)
             {
                 Items.Add(new DrawLine(new Point(x, y), new Point(x + width, y), thickness, decoration.Color, decoration.Style));
+            }
+        }
+
+        private void AddLineShadow(float x, float width, float y, float thickness, Decoration decoration, Shadow shadow)
+        {
+            if (width > 0)
+            {
+                Items.Add(new DrawLineShadow(new Point(x + shadow.OffsetX, y + shadow.OffsetY), new Point(x + width + shadow.OffsetX, y + shadow.OffsetY),
+                    thickness, shadow.Color, decoration.Style, shadow.Blur));
             }
         }
 

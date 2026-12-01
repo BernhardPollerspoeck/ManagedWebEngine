@@ -90,6 +90,35 @@ public abstract class ShadowPaintContract
         Assert.Equal((glyphs.Font, glyphs.SizePx), (above.Font, above.SizePx));
     }
 
+    [Fact]
+    public void Text_shadows_cover_the_decoration_lines_below_all_of_them()
+    {
+        var style = ComputedStyle.Initial with
+        {
+            TextDecorationLine = TextDecorationLine.Underline | TextDecorationLine.LineThrough,
+            TextDecorationColor = Green,
+            TextDecorationStyle = TextDecorationStyle.Dashed,
+            TextShadow = [new Shadow(2, 3, 1, 0, Gray, false)],
+        };
+        var run = new GlyphRun(new FontFaceId(1), 16, 0, 2, [(ushort)'a', (ushort)'b'], [8f, 8f], new Point[2], [0, 1], 16);
+        var text = new TextFragment(default, new Size(16, 20), null, style, run, 16);
+        var block = Box(new Size(100, 20), ComputedStyle.Initial, children: [new LineFragment(default, new Size(100, 20), [text], 16)]);
+
+        var items = Build(block);
+
+        Assert.Equal(6, items.Count);
+        var underlineShadow = Assert.IsType<DrawLineShadow>(items[0]);
+        Assert.IsType<DrawTextShadow>(items[1]);
+        var lineThroughShadow = Assert.IsType<DrawLineShadow>(items[2]);
+        var underline = Assert.IsType<DrawLine>(items[3]);
+        Assert.IsType<DrawGlyphs>(items[4]);
+        var lineThrough = Assert.IsType<DrawLine>(items[5]);
+        Assert.Equal(new DrawLineShadow(new Point(underline.From.X + 2, underline.From.Y + 3), new Point(underline.To.X + 2, underline.To.Y + 3),
+            underline.Thickness, Gray, LineStyle.Dashed, 1), underlineShadow);
+        Assert.Equal(new DrawLineShadow(new Point(lineThrough.From.X + 2, lineThrough.From.Y + 3), new Point(lineThrough.To.X + 2, lineThrough.To.Y + 3),
+            lineThrough.Thickness, Gray, LineStyle.Dashed, 1), lineThroughShadow);
+    }
+
     private List<DisplayItem> Build(BoxFragment root) =>
         [.. CreatePaintPhase().BuildDisplayList(new FragmentTree(root, root.Size), new Rect(0, 0, 200, 100)).Items];
 

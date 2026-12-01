@@ -139,6 +139,13 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
             case DrawTextShadow shadow:
                 DrawTextShadow(canvas, shadow, resources);
                 break;
+            case DrawLineShadow shadow:
+                using (var blur = ShadowPainter.Blur(shadow.Blur))
+                {
+                    DecorationPainter.Draw(canvas, new DrawLine(shadow.From, shadow.To, shadow.Thickness, shadow.Color, shadow.Style), blur);
+                }
+
+                break;
         }
     }
 

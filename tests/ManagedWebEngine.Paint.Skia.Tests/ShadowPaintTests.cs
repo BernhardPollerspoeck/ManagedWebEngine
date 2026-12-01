@@ -49,7 +49,9 @@ public sealed class ShadowPaintTests
 
             // Text shadows: a sharp one offset by 3/3 below black text, and a blurred one alone.
             new DrawTextShadow(font, 32, new Point(143, 173), glyphs, positions, Blue, 0),
+            new DrawLineShadow(new Point(143, 179), new Point(258, 179), 2, Blue, LineStyle.Solid, 0),
             new DrawGlyphs(font, 32, new Point(140, 170), glyphs, positions, Black),
+            new DrawLine(new Point(140, 176), new Point(255, 176), 2, Black, LineStyle.Solid),
             new DrawTextShadow(font, 32, new Point(140, 210), glyphs, positions, Red, 8),
         ], new Size(400, 240));
 
@@ -89,6 +91,11 @@ public sealed class ShadowPaintTests
         AssertColor(png, 34, 160, Green);
         AssertColor(png, 70, 160, Red);
         AssertColor(png, 34, 124, White, tolerance: 0);
+
+        // The underline's shadow sits 3 px below and right of the underline.
+        AssertColor(png, 200, 176, Black);
+        AssertColor(png, 200, 179, Blue);
+        AssertColor(png, 257, 179, Blue);
 
         // Text shadows: blue pixels only where the shadow peeks out; the blurred red one has no full-strength pixel.
         Assert.True(Count(png, new SKRectI(140, 140, 400, 182), c => Near(c, Blue)) > 20, "sharp text shadow");
