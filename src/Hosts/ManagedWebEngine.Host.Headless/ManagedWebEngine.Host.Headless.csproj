@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Host.Headless</RootNamespace>
+    <Description>The headless host of ManagedWebEngine: renders a page to PNG, as a library and as the console command "render".</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Headless.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The implementations: used only by the composition root (HeadlessEngine.cs). -->
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
+    <ProjectReference Include="..\..\Html\ManagedWebEngine.Html.AngleSharp\ManagedWebEngine.Html.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Skia\ManagedWebEngine.Images.Skia.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
+  </ItemGroup>
+</Project>

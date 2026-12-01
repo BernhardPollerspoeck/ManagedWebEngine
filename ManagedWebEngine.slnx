@@ -29,6 +29,7 @@
   </Folder>
   <Folder Name="/src/Hosts/">
     <Project Path="src/Hosts/ManagedWebEngine.Host.Abstractions/ManagedWebEngine.Host.Abstractions.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ManagedWebEngine.TestDoubles/ManagedWebEngine.TestDoubles.csproj" />
