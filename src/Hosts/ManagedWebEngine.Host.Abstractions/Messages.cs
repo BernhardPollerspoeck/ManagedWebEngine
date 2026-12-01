@@ -1,0 +1,97 @@
+namespace ManagedWebEngine.Host;
+
+// All messages are sealed records of plain data (design section 5): int, long, float, bool, string,
+// enums of this assembly and other message records. No streams, delegates, interfaces or engine objects.
+
+public readonly record struct PageId(int Value);
+
+public readonly record struct NavigationId(long Value);
+
+/// <summary>Pixel format is always BGRA8 premultiplied.</summary>
+public readonly record struct FrameBufferHandle(int BufferIndex, int Stride, long ByteLength);
+
+public abstract record HostMessage(PageId Page);
+
+public abstract record EngineMessage(PageId Page);
+
+// Host to engine
+
+/// <summary>New page with a viewport in device pixels.</summary>
+public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale) : HostMessage(Page);
+
+/// <summary>Releases the page and its frame buffers.</summary>
+public sealed record ClosePage(PageId Page) : HostMessage(Page);
+
+/// <summary>Starts a navigation; the host picks the id so it can match replies.</summary>
+public sealed record Navigate(PageId Page, NavigationId Navigation, string Url) : HostMessage(Page);
+
+/// <summary>Navigates to the current URL again.</summary>
+public sealed record Reload(PageId Page, NavigationId Navigation) : HostMessage(Page);
+
+/// <summary>Cancels the running navigation and outstanding loads.</summary>
+public sealed record Stop(PageId Page) : HostMessage(Page);
+
+/// <summary>New viewport size in device pixels and device pixel ratio.</summary>
+public sealed record Resize(PageId Page, int Width, int Height, float DeviceScale) : HostMessage(Page);
+
+/// <summary>Mouse and pen; X and Y in device px.</summary>
+public sealed record PointerInput(PageId Page, PointerAction Action, float X, float Y, MouseButton Button, MouseButtons Buttons,
+    Modifiers Modifiers, long TimestampMs) : HostMessage(Page);
+
+/// <summary>Scroll wheel and touchpad.</summary>
+public sealed record WheelInput(PageId Page, float X, float Y, float DeltaX, float DeltaY, WheelDeltaMode Mode, Modifiers Modifiers,
+    long TimestampMs) : HostMessage(Page);
+
+/// <summary>Keys, with DOM KeyboardEvent names (key, code) so no host key enum leaks in.</summary>
+public sealed record KeyInput(PageId Page, KeyAction Action, string Key, string Code, Modifiers Modifiers, bool Repeat,
+    long TimestampMs) : HostMessage(Page);
+
+/// <summary>Committed text (after IME).</summary>
+public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
+
+/// <summary>The host is done with the frame's buffer; the engine may reuse it and may send the next frame.</summary>
+public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
+
+// Engine to host
+
+/// <summary>The page exists and accepts messages.</summary>
+public sealed record PageCreated(PageId Page) : EngineMessage(Page);
+
+public sealed record NavigationStarted(PageId Page, NavigationId Navigation, string Url) : EngineMessage(Page);
+
+/// <summary>The new document replaces the old one; Url after redirects.</summary>
+public sealed record NavigationCommitted(PageId Page, NavigationId Navigation, string Url, int HttpStatus) : EngineMessage(Page);
+
+/// <summary>The engine shows nothing new; the host shows the error.</summary>
+public sealed record NavigationFailed(PageId Page, NavigationId Navigation, string Url, NavigationError Error, string Message)
+    : EngineMessage(Page);
+
+/// <summary>Interactive: document parsed and first frame painted; Complete: style sheets and images done.</summary>
+public sealed record LoadStateChanged(PageId Page, NavigationId Navigation, LoadState State) : EngineMessage(Page);
+
+public sealed record TitleChanged(PageId Page, string Title) : EngineMessage(Page);
+
+/// <summary>A new frame; pixels via <see cref="IFrameBuffers.GetPixels"/>.</summary>
+public sealed record FrameReady(PageId Page, long FrameId, int Width, int Height, float DeviceScale, FrameBufferHandle Buffer)
+    : EngineMessage(Page);
+
+/// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
+public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
+
+public enum PointerAction : byte { Move, Down, Up, Leave }
+
+public enum MouseButton : byte { None, Left, Middle, Right, Back, Forward }
+
+[Flags]
+public enum MouseButtons : byte { None = 0, Left = 1, Right = 2, Middle = 4, Back = 8, Forward = 16 }
+
+[Flags]
+public enum Modifiers : byte { None = 0, Shift = 1, Control = 2, Alt = 4, Meta = 8 }
+
+public enum WheelDeltaMode : byte { Pixel, Line, Page }
+
+public enum KeyAction : byte { Down, Up }
+
+public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other }
+
+public enum LoadState : byte { Loading, Interactive, Complete }

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Layout</RootNamespace>
+    <Description>The layout contracts of ManagedWebEngine: box tree, formatting contexts, fragments, paint phase.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+    <ProjectReference Include="..\..\Css\ManagedWebEngine.Css.Abstractions\ManagedWebEngine.Css.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Text.Abstractions\ManagedWebEngine.Text.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Paint.Abstractions\ManagedWebEngine.Paint.Abstractions.csproj" />
+  </ItemGroup>
+</Project>
