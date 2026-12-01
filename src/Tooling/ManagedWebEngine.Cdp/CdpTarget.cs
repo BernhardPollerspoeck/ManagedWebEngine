@@ -15,6 +15,9 @@ internal sealed record CdpFrame(byte[] Pixels, int Width, int Height, int Stride
 internal sealed class CdpTarget
 {
     private readonly CdpBrowser _browser;
+
+    // Keeps "this is the current navigation" and its Navigate message in the same order for the engine.
+    private readonly SemaphoreSlim _navigationOrder = new(1, 1);
     private readonly Dictionary<long, string> _loaders = [];
     private readonly Dictionary<long, TaskCompletionSource<string?>> _navigations = [];
     private readonly Dictionary<long, TaskCompletionSource<string>> _serializations = [];
@@ -102,27 +105,44 @@ internal sealed class CdpTarget
         var navigation = _browser.NextId();
         var loaderId = CdpBrowser.NewId();
         var committed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_browser.Gate)
+        await _navigationOrder.WaitAsync().ConfigureAwait(false);
+        try
         {
-            _currentNavigation = navigation;
-            _loaders[navigation] = loaderId;
-            _navigations[navigation] = committed;
+            lock (_browser.Gate)
+            {
+                _currentNavigation = navigation;
+                _loaders[navigation] = loaderId;
+                _navigations[navigation] = committed;
+            }
+
+            await Engine.SendAsync(new Navigate(Page, new NavigationId(navigation), url)).ConfigureAwait(false);
+        }
+        finally
+        {
+            _navigationOrder.Release();
         }
 
-        await Engine.SendAsync(new Navigate(Page, new NavigationId(navigation), url)).ConfigureAwait(false);
         return (loaderId, committed.Task);
     }
 
     public async Task ReloadAsync()
     {
         var navigation = _browser.NextId();
-        lock (_browser.Gate)
+        await _navigationOrder.WaitAsync().ConfigureAwait(false);
+        try
         {
-            _currentNavigation = navigation;
-            _loaders[navigation] = CdpBrowser.NewId();
-        }
+            lock (_browser.Gate)
+            {
+                _currentNavigation = navigation;
+                _loaders[navigation] = CdpBrowser.NewId();
+            }
 
-        await Engine.SendAsync(new Reload(Page, new NavigationId(navigation))).ConfigureAwait(false);
+            await Engine.SendAsync(new Reload(Page, new NavigationId(navigation))).ConfigureAwait(false);
+        }
+        finally
+        {
+            _navigationOrder.Release();
+        }
     }
 
     /// <summary>New viewport in CSS px and device scale; zero keeps the current value (as in Chrome).</summary>
@@ -200,16 +220,25 @@ internal sealed class CdpTarget
         switch (message)
         {
             case NavigationCommitted committed:
+                bool superseded;
                 lock (_browser.Gate)
                 {
-                    if (committed.Navigation.Value != _currentNavigation)
+                    superseded = committed.Navigation.Value != _currentNavigation;
+                    if (!superseded)
                     {
-                        break;
+                        _url = committed.Url;
+                        _loaderId = _loaders.GetValueOrDefault(committed.Navigation.Value) ?? CdpBrowser.NewId();
+                        _scrollX = _scrollY = 0;
                     }
 
-                    _url = committed.Url;
-                    _loaderId = _loaders.GetValueOrDefault(committed.Navigation.Value) ?? CdpBrowser.NewId();
-                    _scrollX = _scrollY = 0;
+                    _loaders.Remove(committed.Navigation.Value);
+                }
+
+                if (superseded)
+                {
+                    // A newer navigation started while this commit was on its way; its document is not shown.
+                    Complete(committed.Navigation, "net::ERR_ABORTED");
+                    break;
                 }
 
                 _browser.EmitPageEvent(this, "Page.frameNavigated", new JsonObject { ["frame"] = FrameJson(), ["type"] = "Navigation" });
@@ -219,6 +248,11 @@ internal sealed class CdpTarget
                 break;
 
             case NavigationFailed failed:
+                lock (_browser.Gate)
+                {
+                    _loaders.Remove(failed.Navigation.Value);
+                }
+
                 Complete(failed.Navigation, ErrorText(failed.Error));
                 break;
 

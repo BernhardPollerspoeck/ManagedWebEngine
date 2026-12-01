@@ -64,8 +64,8 @@ internal static class HtmlSerializer
                 break;
 
             case Dom.Text text:
-                if (text.ParentNode is Element { IsHtml: true } parent
-                    && (RawTextElements.Contains(parent.LocalName) || parent.LocalName == "noscript"))
+                // noscript counts as raw text only with scripting enabled; this engine has no JavaScript yet.
+                if (text.ParentNode is Element { IsHtml: true } parent && RawTextElements.Contains(parent.LocalName))
                 {
                     builder.Append(text.Data);
                 }

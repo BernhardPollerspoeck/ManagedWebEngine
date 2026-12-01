@@ -95,8 +95,9 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 # or: dotnet run --project src/Hosts/ManagedWebEngine.Host.Headless -c Release -- serve --cdp-port 9222
 ```
 
+- Like Chrome's debugging server it answers 403 to a Host header that is not an IP address or `localhost` (DNS rebinding) and refuses WebSocket connections that carry an `Origin` header (web pages); CDP clients such as Playwright send none.
 - It binds to `127.0.0.1` only and prints `DevTools listening on ws://127.0.0.1:<port>/devtools/browser/<id>`. `--cdp-port 0` picks a free port; `--width`/`--height` are the viewport of new targets in CSS px.
-- HTTP: `/json/version`, `/json/list` (also `/json`), `/json/new?<url>` (GET or PUT); WebSockets: the browser URL from `/json/version` and `ws://127.0.0.1:<port>/devtools/page/<targetId>` per page.
+- HTTP: `/json/version`, `/json/list` (also `/json`), `/json/new?<url>` (PUT only, as Chrome since version 111); WebSockets: the browser URL from `/json/version` and `ws://127.0.0.1:<port>/devtools/page/<targetId>` per page.
 - Domains: `Browser.getVersion`/`close`; `Target.getTargets`/`createTarget`/`closeTarget`/`attachToTarget` (flatten sessions only)/`setDiscoverTargets`; `Page.enable`/`navigate`/`reload`/`stopLoading`/`getFrameTree`/`captureScreenshot` (png, clip, captureBeyondViewport) with the events `frameNavigated`, `domContentEventFired`, `loadEventFired` and `lifecycleEvent` (init, DOMContentLoaded, load); `Emulation.setDeviceMetricsOverride`; `Input.dispatchMouseEvent`/`dispatchKeyEvent`/`insertText`; `DOM.getDocument` (root only) and `DOM.getOuterHTML` (root); `Runtime.enable`, while `Runtime.evaluate` answers with the error "JavaScript not available yet". Other methods answer with the standard error -32601 "method not found".
 - A clicked link is followed by the server (the engine leaves link navigation to the host). Playwright's `connectOverCDP` does not work yet (it needs JavaScript and more domains).
 - It needs the ASP.NET Core runtime (`Microsoft.AspNetCore.App`, part of the .NET SDK and of the ASP.NET Core runtime installers).

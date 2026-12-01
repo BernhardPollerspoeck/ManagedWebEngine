@@ -158,6 +158,64 @@ public sealed class CdpServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Json_new_refuses_get()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var http = new HttpClient();
+
+        using var response = await http.GetAsync($"http://127.0.0.1:{_server.Port}/json/new?{IndexUrl}", ct);
+
+        Assert.Equal(System.Net.HttpStatusCode.MethodNotAllowed, response.StatusCode);
+        Assert.Empty(await http.GetFromJsonAsync<JsonArray>($"http://127.0.0.1:{_server.Port}/json/list", ct) ?? []);
+    }
+
+    [Theory]
+    [InlineData("evil.example", System.Net.HttpStatusCode.Forbidden)]
+    [InlineData("localhost", System.Net.HttpStatusCode.OK)]
+    [InlineData("127.0.0.1", System.Net.HttpStatusCode.OK)]
+    public async Task Only_an_ip_literal_or_localhost_is_accepted_as_host(string host, System.Net.HttpStatusCode expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var http = new HttpClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{_server.Port}/json/version");
+        request.Headers.Host = $"{host}:{_server.Port}";
+
+        using var response = await http.SendAsync(request, ct);
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_websocket_with_an_origin_header_is_refused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("Origin", "https://evil.example");
+
+        await Assert.ThrowsAsync<WebSocketException>(() => socket.ConnectAsync(new Uri(_server.BrowserWebSocketUrl), ct));
+    }
+
+    [Fact]
+    public async Task A_navigation_superseded_by_the_next_one_is_still_answered()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await CdpTestClient.ConnectAsync(_server.BrowserWebSocketUrl, ct);
+        var targetId = (await client.SendAsync("Target.createTarget", new JsonObject { ["url"] = "about:blank" }))["targetId"]!.GetValue<string>();
+        var sessionId = (await client.SendAsync("Target.attachToTarget",
+            new JsonObject { ["targetId"] = targetId, ["flatten"] = true }))["sessionId"]!.GetValue<string>();
+
+        var first = client.SendAsync("Page.navigate", new JsonObject { ["url"] = IndexUrl }, sessionId);
+        var second = client.SendAsync("Page.navigate", new JsonObject { ["url"] = IndexUrl.Replace("index.html", "second.html") }, sessionId);
+
+        // The first one is aborted, by the engine's cancel or because its commit arrives after the second one started; only
+        // if it committed before the second Navigate reached the engine does it succeed. Either way it gets an answer.
+        Assert.Contains((await first)["errorText"]?.GetValue<string>(), new[] { "net::ERR_ABORTED", null });
+        Assert.Null((await second)["errorText"]);
+        var tree = await client.SendAsync("Page.getFrameTree", sessionId: sessionId);
+        Assert.EndsWith("/second.html", tree["frameTree"]!["frame"]!["url"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Browser_close_completes_the_server()
     {
         var ct = TestContext.Current.CancellationToken;

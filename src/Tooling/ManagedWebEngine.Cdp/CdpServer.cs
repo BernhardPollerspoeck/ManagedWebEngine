@@ -36,16 +36,17 @@ public sealed class CdpServer : IAsyncDisposable
     private readonly WebApplication _app;
     private readonly CdpBrowser _browser;
 
-    private CdpServer(WebApplication app, CdpBrowser browser, int port, string address)
+    private readonly string _address;
+
+    private CdpServer(WebApplication app, CdpBrowser browser, string address)
     {
         _app = app;
         _browser = browser;
-        Port = port;
-        HostAndPort = $"{address}:{port}";
+        _address = address;
     }
 
     /// <summary>The port the server listens on.</summary>
-    public int Port { get; }
+    public int Port { get; private set; }
 
     /// <summary>The URL of the browser WebSocket.</summary>
     public string BrowserWebSocketUrl => $"ws://{HostAndPort}/devtools/browser/{_browser.Id}";
@@ -53,7 +54,7 @@ public sealed class CdpServer : IAsyncDisposable
     /// <summary>Completes when a client sent <c>Browser.close</c>.</summary>
     public Task Closed => _browser.Closed;
 
-    private string HostAndPort { get; }
+    private string HostAndPort => $"{_address}:{Port}";
 
     /// <summary>Starts the server; it uses the engine connection's one reader until disposed.</summary>
     public static async Task<CdpServer> StartAsync(IEngineConnection engine, CdpServerOptions options,
@@ -70,12 +71,12 @@ public sealed class CdpServer : IAsyncDisposable
         app.UseWebSockets();
 
         var browser = new CdpBrowser(engine, options.Width, options.Height);
-        CdpServer? server = null;
-        app.Run(context => server!.HandleAsync(context));
+        var server = new CdpServer(app, browser, options.Address);
+        app.Run(server.HandleAsync);
         await app.StartAsync(cancellationToken).ConfigureAwait(false);
 
         var bound = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
-        server = new CdpServer(app, browser, new Uri(bound).Port, options.Address);
+        server.Port = new Uri(bound).Port;
         browser.Start();
         return server;
     }
@@ -89,9 +90,26 @@ public sealed class CdpServer : IAsyncDisposable
 
     private async Task HandleAsync(HttpContext context)
     {
+        // As Chrome's debugging server: against DNS rebinding only an IP literal or localhost as Host, and no WebSocket from
+        // a web page (browsers always send Origin, CDP clients do not).
+        if (!IsAllowedHost(context.Request.Host.Host))
+        {
+            await WriteErrorAsync(context, StatusCodes.Status403Forbidden,
+                "Host header is specified and is not an IP address or localhost.").ConfigureAwait(false);
+            return;
+        }
+
         var path = context.Request.Path.Value?.TrimEnd('/') ?? string.Empty;
         if (context.WebSockets.IsWebSocketRequest)
         {
+            if (context.Request.Headers.Origin.Count > 0)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status403Forbidden,
+                    "Rejected a WebSocket connection with an Origin header; connections from web pages are not allowed.")
+                    .ConfigureAwait(false);
+                return;
+            }
+
             CdpTarget? target = null;
             if (path == $"/devtools/browser/{_browser.Id}"
                 || (path.StartsWith("/devtools/page/", StringComparison.Ordinal)
@@ -124,6 +142,12 @@ public sealed class CdpServer : IAsyncDisposable
                 await WriteJsonAsync(context, new JsonArray([.. _browser.Targets().Select(TargetJson)])).ConfigureAwait(false);
                 break;
 
+            case "/json/new" when !HttpMethods.IsPut(context.Request.Method):
+                // PUT only (as Chrome since version 111), so a web page cannot open targets with a plain cross-site GET.
+                await WriteErrorAsync(context, StatusCodes.Status405MethodNotAllowed,
+                    "Using unsafe HTTP verb GET to invoke /json/new. This action supports only PUT verb.").ConfigureAwait(false);
+                break;
+
             case "/json/new":
                 // As in Chrome: the whole query string is the URL, e.g. /json/new?https://example.org/.
                 var query = context.Request.QueryString.Value;
@@ -151,6 +175,16 @@ public sealed class CdpServer : IAsyncDisposable
             ["url"] = info.Url,
             ["webSocketDebuggerUrl"] = $"ws://{HostAndPort}/devtools/page/{target.Id}",
         };
+    }
+
+    private static bool IsAllowedHost(string host) =>
+        host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || IPAddress.TryParse(host.Trim('[', ']'), out _);
+
+    private static Task WriteErrorAsync(HttpContext context, int status, string message)
+    {
+        context.Response.StatusCode = status;
+        context.Response.ContentType = "text/plain; charset=UTF-8";
+        return context.Response.WriteAsync(message, Encoding.UTF8);
     }
 
     private static Task WriteJsonAsync(HttpContext context, JsonNode json)
