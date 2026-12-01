@@ -30,6 +30,7 @@
   <Folder Name="/src/Hosts/">
     <Project Path="src/Hosts/ManagedWebEngine.Host.Abstractions/ManagedWebEngine.Host.Abstractions.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.Avalonia/ManagedWebEngine.Host.Avalonia.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Demo/ManagedWebEngine.Host.Demo.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -46,6 +47,7 @@
     <Project Path="tests/ManagedWebEngine.Paint.Skia.Tests/ManagedWebEngine.Paint.Skia.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Layout.Tests/ManagedWebEngine.Layout.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Host.Avalonia.Tests/ManagedWebEngine.Host.Avalonia.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Demo.Tests/ManagedWebEngine.Host.Demo.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">

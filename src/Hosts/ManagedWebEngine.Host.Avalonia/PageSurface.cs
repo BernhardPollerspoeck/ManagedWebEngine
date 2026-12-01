@@ -5,44 +5,38 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 
-namespace ManagedWebEngine.Host.Demo;
+namespace ManagedWebEngine.Host.Avalonia;
 
 /// <summary>
-/// The page surface: shows the engine's frames (BGRA8 premultiplied, in device pixels) through Avalonia's Skia renderer at
-/// the window's scale factor, reports its size in device pixels, and turns pointer, wheel and key events into input
-/// messages. Knows only the host messages, so it can later move into ManagedWebEngine.Host.Avalonia.
+/// The page surface of a <see cref="WebView"/>: shows the engine's frames (BGRA8 premultiplied, in device pixels) through
+/// Avalonia's renderer at the window's scale factor and turns pointer, wheel and key events into input messages. Positions
+/// are sent in device pixels (the window's scale, without zoom); the engine divides them by the device scale it got.
 /// </summary>
-internal sealed class PageView : Control
+internal sealed class PageSurface : Control
 {
+    private readonly Action<HostMessage> _send;
     private WriteableBitmap? _bitmap;
-    private float _frameScale = 1;
-    private (int Width, int Height, float Scale) _reportedViewport;
 
-    public PageView()
+    public PageSurface(Action<HostMessage> send)
     {
+        _send = send;
         Focusable = true;
         ClipToBounds = true;
     }
 
-    /// <summary>The page's size in device pixels and the scale changed.</summary>
-    public event Action<int, int, float>? ViewportChanged;
-
-    public IEngineConnection? Connection { get; set; }
-
     public PageId Page { get; set; }
 
+    /// <summary>Device pixels per DIP of the window (its render scaling); zoom is not part of it.</summary>
     public float Scale => (float)(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
 
     /// <summary>Copies a frame into the bitmap and redraws.</summary>
     public void ShowFrame(FrameReady frame, ReadOnlySpan<byte> pixels)
     {
         var size = new PixelSize(frame.Width, frame.Height);
-        if (_bitmap is null || _bitmap.PixelSize != size || _frameScale != frame.DeviceScale)
+        if (_bitmap is null || _bitmap.PixelSize != size)
         {
             _bitmap?.Dispose();
-            _bitmap = new WriteableBitmap(size, new Vector(96 * frame.DeviceScale, 96 * frame.DeviceScale), PixelFormat.Bgra8888,
-                AlphaFormat.Premul);
-            _frameScale = frame.DeviceScale;
+            _bitmap = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
         }
 
         using (var target = _bitmap.Lock())
@@ -64,35 +58,16 @@ internal sealed class PageView : Control
     public void SetCursor(CursorKind cursor) =>
         Cursor = cursor == CursorKind.Pointer ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
 
-    /// <summary>Reports the viewport again (size or scale may have changed).</summary>
-    public void ReportViewport()
-    {
-        var scale = Scale;
-        var viewport = ((int)Math.Ceiling(Bounds.Width * scale), (int)Math.Ceiling(Bounds.Height * scale), scale);
-        if (viewport.Item1 <= 0 || viewport.Item2 <= 0 || viewport == _reportedViewport)
-        {
-            return;
-        }
-
-        _reportedViewport = viewport;
-        ViewportChanged?.Invoke(viewport.Item1, viewport.Item2, viewport.scale);
-    }
-
     public override void Render(DrawingContext context)
     {
         context.FillRectangle(Brushes.White, new Rect(Bounds.Size));
         if (_bitmap is { } bitmap)
         {
+            // The frame has the surface's size in device pixels (zoom changes only the device scale the engine lays out with).
             var size = bitmap.PixelSize;
-            context.DrawImage(bitmap, new Rect(0, 0, size.Width, size.Height),
-                new Rect(0, 0, size.Width / _frameScale, size.Height / _frameScale));
+            var scale = Scale;
+            context.DrawImage(bitmap, new Rect(0, 0, size.Width, size.Height), new Rect(0, 0, size.Width / scale, size.Height / scale));
         }
-    }
-
-    protected override void OnSizeChanged(SizeChangedEventArgs e)
-    {
-        base.OnSizeChanged(e);
-        ReportViewport();
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -163,13 +138,7 @@ internal sealed class PageView : Control
             ModifiersOf(e.KeyModifiers), (long)e.Timestamp));
     }
 
-    private void Send(HostMessage message)
-    {
-        if (Connection is { } connection)
-        {
-            _ = connection.SendAsync(message).AsTask();
-        }
-    }
+    private void Send(HostMessage message) => _send(message);
 
     private static MouseButton ButtonOf(PointerUpdateKind kind) => kind switch
     {
@@ -181,13 +150,13 @@ internal sealed class PageView : Control
         _ => MouseButton.None,
     };
 
-    private static MouseButton ButtonOf(Avalonia.Input.MouseButton button) => button switch
+    private static MouseButton ButtonOf(global::Avalonia.Input.MouseButton button) => button switch
     {
-        Avalonia.Input.MouseButton.Left => MouseButton.Left,
-        Avalonia.Input.MouseButton.Right => MouseButton.Right,
-        Avalonia.Input.MouseButton.Middle => MouseButton.Middle,
-        Avalonia.Input.MouseButton.XButton1 => MouseButton.Back,
-        Avalonia.Input.MouseButton.XButton2 => MouseButton.Forward,
+        global::Avalonia.Input.MouseButton.Left => MouseButton.Left,
+        global::Avalonia.Input.MouseButton.Right => MouseButton.Right,
+        global::Avalonia.Input.MouseButton.Middle => MouseButton.Middle,
+        global::Avalonia.Input.MouseButton.XButton1 => MouseButton.Back,
+        global::Avalonia.Input.MouseButton.XButton2 => MouseButton.Forward,
         _ => MouseButton.None,
     };
 

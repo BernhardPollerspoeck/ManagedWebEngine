@@ -1,6 +1,6 @@
-namespace ManagedWebEngine.Host.Demo;
+namespace ManagedWebEngine.Host.Avalonia;
 
-/// <summary>The back/forward list of the window: the entries and the current position.</summary>
+/// <summary>The back/forward list of a web view: the entries and the current position.</summary>
 internal sealed class NavigationHistory
 {
     private readonly List<string> _entries = [];
