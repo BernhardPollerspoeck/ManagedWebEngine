@@ -1,0 +1,5 @@
+{
+  "command": "tests/run-autotest.sh artifacts/autotest",
+  "results": "artifacts/autotest",
+  "timeoutMinutes": 20
+}

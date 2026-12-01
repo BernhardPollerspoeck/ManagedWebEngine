@@ -1,0 +1,117 @@
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Text;
+
+/// <summary>Font discovery and loading. Thread-safe: fonts are shared across pages.</summary>
+public interface IFontSystem
+{
+    /// <summary>Best face for the family list; walks the list, then the generic family, then the system default. Never null.</summary>
+    FontFace Match(in FontQuery query);
+
+    /// <summary>A face that has a glyph for the code point, for fallback. Null if no installed face has one.</summary>
+    FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language);
+
+    /// <summary>Faces from bytes (web fonts later; test fonts now). A broken font file throws <see cref="FontLoadException"/>.</summary>
+    FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0);
+
+    FontFace Get(FontFaceId id);
+}
+
+public readonly record struct FontQuery(IReadOnlyList<string> Families, int Weight, FontSlant Slant, int Stretch = 100);
+
+public enum FontSlant : byte { Upright, Italic, Oblique }
+
+public readonly record struct FontFaceId(int Value);
+
+/// <summary>One font face, identified by its id; the font file bytes are shared, never copied per use.</summary>
+public sealed class FontFace
+{
+    private readonly FontMetrics _designMetrics;
+
+    /// <param name="designMetrics">The metrics in font design units (per <paramref name="unitsPerEm"/>), read from the font file.</param>
+    public FontFace(FontFaceId id, string familyName, int weight, FontSlant slant, ReadOnlyMemory<byte> data,
+        int collectionIndex, int unitsPerEm, FontMetrics designMetrics)
+    {
+        ArgumentNullException.ThrowIfNull(familyName);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(unitsPerEm);
+        Id = id;
+        FamilyName = familyName;
+        Weight = weight;
+        Slant = slant;
+        Data = data;
+        CollectionIndex = collectionIndex;
+        UnitsPerEm = unitsPerEm;
+        _designMetrics = designMetrics;
+    }
+
+    public FontFaceId Id { get; }
+
+    public string FamilyName { get; }
+
+    public int Weight { get; }
+
+    public FontSlant Slant { get; }
+
+    /// <summary>The font file bytes.</summary>
+    public ReadOnlyMemory<byte> Data { get; }
+
+    public int CollectionIndex { get; }
+
+    public int UnitsPerEm { get; }
+
+    /// <summary>Ascent, descent, line gap, x-height, cap height, underline position/thickness.</summary>
+    public FontMetrics GetMetrics(float sizePx)
+    {
+        var scale = sizePx / UnitsPerEm;
+        var m = _designMetrics;
+        return new FontMetrics(m.Ascent * scale, m.Descent * scale, m.LineGap * scale, m.XHeight * scale, m.CapHeight * scale,
+            m.UnderlineOffset * scale, m.UnderlineThickness * scale);
+    }
+}
+
+public readonly record struct FontMetrics(float Ascent, float Descent, float LineGap, float XHeight, float CapHeight,
+    float UnderlineOffset, float UnderlineThickness);
+
+/// <summary>A font file that cannot be read.</summary>
+public sealed class FontLoadException : Exception
+{
+    public FontLoadException(string message, Exception? inner = null) : base(message, inner)
+    {
+    }
+}
+
+/// <summary>Shapes text. Used by one engine thread per instance.</summary>
+public interface ITextShaper
+{
+    /// <summary>Itemizes the text by font fallback and script, shapes each run. Text is one paragraph-level segment of one style.</summary>
+    ShapedText Shape(ReadOnlySpan<char> text, in ShapeOptions options);
+}
+
+public readonly record struct ShapeOptions(FontQuery Font, float SizePx, TextDirection Direction)
+{
+    /// <summary>BCP 47, from lang="".</summary>
+    public string? Language { get; init; }
+
+    public float LetterSpacing { get; init; }
+
+    public float WordSpacing { get; init; }
+}
+
+public enum TextDirection : byte { Ltr, Rtl }
+
+public sealed record ShapedText(IReadOnlyList<GlyphRun> Runs, float Width);
+
+/// <summary>A shaped run of one face. Clusters: text index of each glyph.</summary>
+public sealed record GlyphRun(
+    FontFaceId Font, float SizePx, int TextStart, int TextLength,
+    ushort[] GlyphIds, float[] Advances, Point[] Offsets, int[] Clusters,
+    float Width);
+
+/// <summary>UAX #14 line break opportunities. Used by one engine thread per instance.</summary>
+public interface ILineBreaker
+{
+    /// <summary>result[i] says whether a break is allowed before text[i].</summary>
+    void FindBreakOpportunities(ReadOnlySpan<char> text, string? language, Span<LineBreakKind> result);
+}
+
+public enum LineBreakKind : byte { None, Allowed, Mandatory }

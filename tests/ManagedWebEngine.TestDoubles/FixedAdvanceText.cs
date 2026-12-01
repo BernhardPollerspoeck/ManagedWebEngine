@@ -1,0 +1,61 @@
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Text;
+
+namespace ManagedWebEngine.TestDoubles;
+
+/// <summary>A font system with one synthetic face (1000 units per em, ascent 800, descent 200) for every query.</summary>
+public sealed class FixedAdvanceFontSystem : IFontSystem
+{
+    public static readonly FontMetrics DesignMetrics = new(800, 200, 0, 500, 700, -100, 50);
+
+    private readonly Dictionary<FontFaceId, FontFace> _faces = [];
+
+    public FixedAdvanceFontSystem()
+    {
+        Face = Add(ReadOnlyMemory<byte>.Empty);
+    }
+
+    /// <summary>The face every query matches.</summary>
+    public FontFace Face { get; }
+
+    public FontFace Match(in FontQuery query) => Face;
+
+    public FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language) => Face;
+
+    public FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0) => Add(fontData);
+
+    public FontFace Get(FontFaceId id) => _faces[id];
+
+    private FontFace Add(ReadOnlyMemory<byte> data)
+    {
+        var face = new FontFace(new FontFaceId(_faces.Count + 1), "Test", 400, FontSlant.Upright, data, 0, 1000, DesignMetrics);
+        _faces.Add(face.Id, face);
+        return face;
+    }
+}
+
+/// <summary>
+/// A shaper that maps every UTF-16 code unit to one glyph (glyph id = code unit) with an advance of
+/// <c>SizePx * AdvanceEm</c> plus letter spacing (and word spacing after a space), in one run of the matched face.
+/// </summary>
+public sealed class FixedAdvanceShaper(IFontSystem fonts, float advanceEm = 0.5f) : ITextShaper
+{
+    public ShapedText Shape(ReadOnlySpan<char> text, in ShapeOptions options)
+    {
+        var face = fonts.Match(options.Font);
+        var glyphs = new ushort[text.Length];
+        var advances = new float[text.Length];
+        var clusters = new int[text.Length];
+        var width = 0f;
+        for (var i = 0; i < text.Length; i++)
+        {
+            glyphs[i] = text[i];
+            advances[i] = options.SizePx * advanceEm + options.LetterSpacing + (text[i] == ' ' ? options.WordSpacing : 0);
+            clusters[i] = i;
+            width += advances[i];
+        }
+
+        var run = new GlyphRun(face.Id, options.SizePx, 0, text.Length, glyphs, advances, new Point[text.Length], clusters, width);
+        return new ShapedText([run], width);
+    }
+}

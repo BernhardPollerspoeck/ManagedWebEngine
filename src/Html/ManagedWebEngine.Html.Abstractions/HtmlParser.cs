@@ -1,0 +1,36 @@
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Html;
+
+/// <summary>The HTML parser. Synchronous and CPU-bound; never throws on markup.</summary>
+public interface IHtmlParser
+{
+    /// <summary>Bytes plus encoding hint in, finished Document out.</summary>
+    HtmlParseResult ParseDocument(ReadOnlySpan<byte> bytes, in HtmlParseOptions options);
+
+    /// <summary>The HTML fragment parsing algorithm (innerHTML later; html5lib "document-fragment" tests now).</summary>
+    IReadOnlyList<Node> ParseFragment(string markup, Element context, in HtmlParseOptions options);
+}
+
+public readonly record struct HtmlParseOptions(Url DocumentUrl)
+{
+    /// <summary>Charset label from Content-Type, e.g. "iso-8859-1".</summary>
+    public string? TransportEncoding { get; init; }
+
+    /// <summary>Affects &lt;noscript&gt;; false in M1 (no JS).</summary>
+    public bool ScriptingEnabled { get; init; }
+
+    /// <summary>Fill <see cref="HtmlParseResult.Errors"/>.</summary>
+    public bool CollectErrors { get; init; }
+}
+
+public sealed record HtmlParseResult(Document Document, string Encoding, EncodingConfidence Confidence)
+{
+    public IReadOnlyList<HtmlParseError> Errors { get; init; } = [];
+}
+
+public enum EncodingConfidence : byte { Tentative, Certain, Irrelevant }
+
+/// <summary>A parse error with its WHATWG code, e.g. "eof-in-tag".</summary>
+public readonly record struct HtmlParseError(int Line, int Column, string Code);

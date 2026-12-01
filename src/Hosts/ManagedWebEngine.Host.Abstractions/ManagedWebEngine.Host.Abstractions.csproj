@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Host</RootNamespace>
+    <Description>The engine-host messages of ManagedWebEngine.</Description>
+  </PropertyGroup>
+</Project>

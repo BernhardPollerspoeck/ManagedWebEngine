@@ -1,0 +1,33 @@
+using System.Reflection;
+
+namespace ManagedWebEngine.Contracts.Tests;
+
+internal static class ContractAssemblies
+{
+    /// <summary>Dom, every *.Abstractions and Host.Abstractions: the public contract surface.</summary>
+    public static readonly Assembly[] All =
+    [
+        typeof(ManagedWebEngine.Dom.Node).Assembly,
+        typeof(ManagedWebEngine.Net.IHttpTransport).Assembly,
+        typeof(ManagedWebEngine.Html.IHtmlParser).Assembly,
+        typeof(ManagedWebEngine.Css.ICssParser).Assembly,
+        typeof(ManagedWebEngine.Text.ITextShaper).Assembly,
+        typeof(ManagedWebEngine.Images.IImageDecoder).Assembly,
+        typeof(ManagedWebEngine.Paint.IPaintBackend).Assembly,
+        typeof(ManagedWebEngine.Layout.ILayoutEngine).Assembly,
+        typeof(ManagedWebEngine.Host.IEngineConnection).Assembly,
+    ];
+
+    public static string RepositoryRoot()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "ManagedWebEngine.slnx")))
+            {
+                return directory.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("ManagedWebEngine.slnx not found above the test output folder.");
+    }
+}

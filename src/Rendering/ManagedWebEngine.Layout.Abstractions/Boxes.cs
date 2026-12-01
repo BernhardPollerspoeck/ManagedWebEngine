@@ -1,0 +1,213 @@
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Images;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Layout;
+
+/// <summary>A box of the box tree, built by the box tree builder before any formatting context runs.</summary>
+public abstract class Box
+{
+    private readonly List<Box> _children = [];
+
+    protected Box(Node? node, ComputedStyle style, BackgroundImage? background = null)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        Node = node;
+        Style = style;
+        Background = background;
+    }
+
+    /// <summary>Null for anonymous boxes.</summary>
+    public Node? Node { get; }
+
+    public ComputedStyle Style { get; }
+
+    /// <summary>Style.BackgroundImage resolved through IImageLookup by the builder; null if none, loading or broken.</summary>
+    public BackgroundImage? Background { get; }
+
+    public Box? Parent { get; private set; }
+
+    public IReadOnlyList<Box> Children => _children;
+
+    /// <summary>Which formatting context lays out this box's contents; the dispatcher picks the context from it.</summary>
+    public abstract FormattingContextKind ContentFormattingContext { get; }
+
+    /// <summary>Used by the box tree builder and by tests; formatting contexts never call it.</summary>
+    public void AppendChild(Box child)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        if (child.Parent is not null)
+        {
+            throw new InvalidOperationException("The box already has a parent.");
+        }
+
+        child.Parent = this;
+        _children.Add(child);
+    }
+}
+
+public enum FormattingContextKind : byte
+{
+    /// <summary>Laid out by the block context of FormattingContextSet.</summary>
+    Block,
+
+    /// <summary>Laid out by the inline context.</summary>
+    Inline,
+
+    /// <summary>Laid out by the flex context.</summary>
+    Flex,
+
+    /// <summary>Laid out by the table context.</summary>
+    Table,
+
+    /// <summary>ReplacedBox, ListMarkerBox: laid out by the dispatcher itself.</summary>
+    Atom,
+
+    /// <summary>
+    /// TextBox, LineBreakBox, InlineBox, table-internal boxes: laid out inside their parent's context,
+    /// never passed to LayoutChild (doing so throws InvalidOperationException).
+    /// </summary>
+    Internal,
+}
+
+/// <summary>ContentFormattingContext = Inline if ChildrenAreInline, else Block.</summary>
+public sealed class BlockContainerBox : Box
+{
+    public BlockContainerBox(Node? node, ComputedStyle style, bool childrenAreInline, bool establishesBfc, BackgroundImage? background = null)
+        : base(node, style, background)
+    {
+        ChildrenAreInline = childrenAreInline;
+        EstablishesBfc = establishesBfc;
+    }
+
+    public bool ChildrenAreInline { get; }
+
+    public bool EstablishesBfc { get; }
+
+    public override FormattingContextKind ContentFormattingContext =>
+        ChildrenAreInline ? FormattingContextKind.Inline : FormattingContextKind.Block;
+}
+
+/// <summary>Internal: &lt;span&gt;, &lt;a&gt;, ...; laid out by the inline context of its block container.</summary>
+public sealed class InlineBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
+}
+
+/// <summary>Internal; whitespace not yet collapsed.</summary>
+public sealed class TextBox : Box
+{
+    public TextBox(Node? node, ComputedStyle style, string text) : base(node, style)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        Text = text;
+    }
+
+    public string Text { get; }
+
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
+}
+
+/// <summary>Internal: &lt;br&gt;.</summary>
+public sealed class LineBreakBox(Node? node, ComputedStyle style) : Box(node, style)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
+}
+
+/// <summary>Atom: &lt;img&gt;, resolved through IImageLookup by the builder. Image and NaturalSize are null while loading or broken.</summary>
+public sealed class ReplacedBox : Box
+{
+    public ReplacedBox(Node? node, ComputedStyle style, ImageId? image, Size? naturalSize, BackgroundImage? background = null)
+        : base(node, style, background)
+    {
+        Image = image;
+        NaturalSize = naturalSize;
+    }
+
+    public ImageId? Image { get; }
+
+    public Size? NaturalSize { get; }
+
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Atom;
+}
+
+/// <summary>Flex.</summary>
+public sealed class FlexContainerBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Flex;
+}
+
+/// <summary>Table: the whole table, i.e. the table box plus its captions.</summary>
+public sealed class TableWrapperBox(Node? node, ComputedStyle style) : Box(node, style)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Table;
+}
+
+/// <summary>Internal: the grid, laid out by the table context as part of the wrapper.</summary>
+public sealed class TableBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
+}
+
+/// <summary>Internal.</summary>
+public sealed class TableRowGroupBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
+}
+
+/// <summary>Internal.</summary>
+public sealed class TableRowBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
+}
+
+/// <summary>Internal.</summary>
+public sealed class TableColumnBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
+}
+
+/// <summary>Internal.</summary>
+public sealed class TableColumnGroupBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
+}
+
+/// <summary>Block or Inline by its children, like a block container; the table context lays out its contents through LayoutChild.</summary>
+public sealed class TableCellBox : Box
+{
+    public TableCellBox(Node? node, ComputedStyle style, bool childrenAreInline, BackgroundImage? background = null)
+        : base(node, style, background) => ChildrenAreInline = childrenAreInline;
+
+    public bool ChildrenAreInline { get; }
+
+    public override FormattingContextKind ContentFormattingContext =>
+        ChildrenAreInline ? FormattingContextKind.Inline : FormattingContextKind.Block;
+}
+
+/// <summary>Block or Inline by its children; the table context lays it out through LayoutChild.</summary>
+public sealed class TableCaptionBox : Box
+{
+    public TableCaptionBox(Node? node, ComputedStyle style, bool childrenAreInline, BackgroundImage? background = null)
+        : base(node, style, background) => ChildrenAreInline = childrenAreInline;
+
+    public bool ChildrenAreInline { get; }
+
+    public override FormattingContextKind ContentFormattingContext =>
+        ChildrenAreInline ? FormattingContextKind.Inline : FormattingContextKind.Block;
+}
+
+/// <summary>Atom: outside marker ("•", "1."); inside markers are generated as TextBox.</summary>
+public sealed class ListMarkerBox : Box
+{
+    public ListMarkerBox(Node? node, ComputedStyle style, string text) : base(node, style)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        Text = text;
+    }
+
+    public string Text { get; }
+
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Atom;
+}
