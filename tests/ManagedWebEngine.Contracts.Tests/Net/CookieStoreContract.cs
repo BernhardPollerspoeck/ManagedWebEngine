@@ -108,7 +108,8 @@ public abstract class CookieStoreContract
         Assert.Equal("api=1; root=1", Header(store, "https://example.com/api/items"));
         Assert.Equal("api=1; root=1", Header(store, "https://example.com/api"));
         Assert.Equal("root=1", Header(store, "https://example.com/apis"));
-        Assert.Equal("root=1", Header(store, "https://example.com/docs"));
+        Assert.Equal("default=1; root=1", Header(store, "https://example.com/docs"));
+        Assert.Equal("root=1", Header(store, "https://example.com/documents"));
     }
 
     [Fact]
