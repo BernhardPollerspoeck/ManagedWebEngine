@@ -1,5 +1,7 @@
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.TestDoubles;
+using ManagedWebEngine.Text;
+using SkiaSharp;
 using static ManagedWebEngine.Paint.Skia.Tests.PaintFixture;
 
 namespace ManagedWebEngine.Paint.Skia.Tests;
@@ -97,6 +99,42 @@ public sealed class SkiaPaintBackendTests
         AssertColor(png, 40, 90, Green);
         AssertColor(png, 200, 70, Orange);
         AssertColor(png, 200, 100, White);
+    }
+
+    [Fact]
+    public void Synthetic_bold_is_wider_and_synthetic_oblique_is_skewed()
+    {
+        var bar = GlyphIds("|");
+        Point[] origin = [new(0, 0)];
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 180, 80), White),
+            new DrawGlyphs(TestFont.Id, 48, new Point(10, 60), bar, origin, Black),
+            new DrawGlyphs(TestFont.Id, 48, new Point(70, 60), bar, origin, Black) { Synthesis = FontSynthesis.Bold },
+            new DrawGlyphs(TestFont.Id, 48, new Point(130, 60), bar, origin, Black) { Synthesis = FontSynthesis.Oblique },
+        ], new Size(180, 80));
+
+        using var png = RenderToPng("synthetic-bold-oblique", list, 1, new TestImages(Fonts));
+
+        // The vertical bar's ink at mid height: wider when emboldened.
+        var regular = InkSpan(png, 0, 60, 45);
+        var bold = InkSpan(png, 60, 120, 45);
+        Assert.True(bold.Width > regular.Width + 1, $"regular {regular.Width} px, synthetic bold {bold.Width} px");
+
+        // Skewed: the bar's ink leans to the right, higher up it starts further right.
+        var top = InkSpan(png, 120, 180, 30);
+        var bottom = InkSpan(png, 120, 180, 55);
+        var upright = InkSpan(png, 0, 60, 30).Start - InkSpan(png, 0, 60, 55).Start;
+        Assert.Equal(0, upright);
+        Assert.True(top.Start - bottom.Start >= 4, $"oblique bar starts at {top.Start} px at the top and {bottom.Start} px at the bottom");
+    }
+
+    /// <summary>First dark pixel and the number of dark pixels in the row between the two columns.</summary>
+    private static (int Start, int Width) InkSpan(SKBitmap png, int from, int to, int y)
+    {
+        var dark = Enumerable.Range(from, to - from).Where(x => png.GetPixel(x, y).Red < 128).ToList();
+        Assert.NotEmpty(dark);
+        return (dark[0], dark.Count);
     }
 
     private static BorderSide Side(Color color, BorderLineStyle style = BorderLineStyle.Solid) => new(color, style);

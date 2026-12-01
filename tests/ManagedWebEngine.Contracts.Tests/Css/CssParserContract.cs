@@ -259,6 +259,36 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Font_variant_shorthand_expands_into_caps_numeric_and_ligatures()
+    {
+        var declarations = Declarations("font-variant: small-caps tabular-nums");
+
+        Assert.Equal(new CssKeyword(Keyword.SmallCaps), Value(declarations, PropertyId.FontVariantCaps));
+        Assert.Equal(new CssKeyword(Keyword.TabularNums), Value(declarations, PropertyId.FontVariantNumeric));
+        Assert.Equal(new CssKeyword(Keyword.Normal), Value(declarations, PropertyId.FontVariantLigatures));
+    }
+
+    [Fact]
+    public void Font_feature_settings_are_a_comma_list_of_tag_and_value()
+    {
+        var value = Assert.IsType<CssList>(Value(Declarations("font-feature-settings: \"liga\" off, \"tnum\""), PropertyId.FontFeatureSettings));
+
+        Assert.Equal(ListSeparator.Comma, value.Separator);
+        Assert.Equal(2, value.Items.Count);
+        Assert.Equal([new CssString("liga"), new CssInteger(0)], Assert.IsType<CssList>(value.Items[0]).Items);
+        Assert.Equal([new CssString("tnum"), new CssInteger(1)], Assert.IsType<CssList>(value.Items[1]).Items);
+    }
+
+    [Fact]
+    public void Font_stretch_and_kerning_map_to_their_values()
+    {
+        var declarations = Declarations("font-stretch: 87.5%; font-kerning: none");
+
+        Assert.Equal(new CssPercentage(87.5f), Value(declarations, PropertyId.FontStretch));
+        Assert.Equal(new CssKeyword(Keyword.None), Value(declarations, PropertyId.FontKerning));
+    }
+
+    [Fact]
     public void Background_color_and_image_resolved_against_the_base_url()
     {
         var declarations = Declarations("background: url(img/bg.png) #fff");

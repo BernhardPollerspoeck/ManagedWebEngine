@@ -130,7 +130,7 @@ internal static class LayoutHelpers
         FontStyle.Italic => FontSlant.Italic,
         FontStyle.Oblique => FontSlant.Oblique,
         _ => FontSlant.Upright,
-    }, (int)MathF.Round(style.FontStretch));
+    }, (int)MathF.Round(style.FontStretch, MidpointRounding.AwayFromZero));
 
     public static ShapeOptions ShapeOptionsOf(ComputedStyle style) =>
         new(FontQueryOf(style), style.FontSize, style.Direction == Direction.Rtl ? TextDirection.Rtl : TextDirection.Ltr)
