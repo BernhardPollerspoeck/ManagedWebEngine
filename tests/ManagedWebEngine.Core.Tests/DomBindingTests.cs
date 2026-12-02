@@ -331,7 +331,8 @@ public sealed class DomBindingTests
         var cssParser = new AngleSharpCssParser();
         var log = new List<string>();
         using var runner = new ScriptRunner(new JintScriptEngine(), document, cssParser, new AngleSharpStyleEngine(cssParser),
-            ScriptLimits.Default, (level, text, _, _) => log.Add(level == Host.ConsoleLevel.Log ? text : $"{level}: {text}"));
+            ScriptLimits.Default, (level, text, _, _) => log.Add(level == Host.ConsoleLevel.Log ? text : $"{level}: {text}"),
+            (_, _) => null, (_, _) => null);
         runner.Run(new ScriptSource("function log(...args) { console.log(args.map(String).join(' ')); }\n" + script, url.Href));
         return (log, document);
     }
