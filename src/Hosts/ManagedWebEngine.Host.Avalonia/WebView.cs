@@ -259,7 +259,8 @@ public sealed class WebView : Control
 
         HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
-        IsLoading = true;
+        // A crashed page that never navigated comes back empty: no navigation follows, so it does not load.
+        IsLoading = _history.Current is not null;
         Send(new Reload(_page, _currentNavigation));
     }
 

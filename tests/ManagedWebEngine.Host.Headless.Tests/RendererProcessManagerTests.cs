@@ -45,6 +45,8 @@ public sealed class RendererProcessManagerTests : IDisposable
         Assert.NotNull(secondProcess);
         Assert.NotEqual(firstProcess, secondProcess);
 
+        // The inspector is open on the first page; it must work again after the reload.
+        await manager.SendAsync(new SetInspectorEnabled(First, true), timeout.Token);
         using (var renderer = Process.GetProcessById(firstProcess.Value))
         {
             renderer.Kill();
@@ -76,6 +78,12 @@ public sealed class RendererProcessManagerTests : IDisposable
         Assert.NotEqual(firstProcess, manager.GetProcessId(First));
         Assert.DoesNotContain(reader.Seen, m => m is PageCrashed { Page.Value: 2 });
 
+        // The inspector hears that the old document is gone, and the new renderer answers it.
+        Assert.Contains(reader.Seen, m => m is DomDocumentReplaced { Page.Value: 1 });
+        await manager.SendAsync(new GetDomChildren(First, 9, 0), timeout.Token);
+        var children = (DomChildren)await reader.UntilAsync(m => m is DomChildren { RequestId: 9 });
+        Assert.NotEmpty(children.Children);
+
         // Closing a page ends its process.
         var reloaded = manager.GetProcessId(First)!.Value;
         await manager.SendAsync(new ClosePage(First), timeout.Token);
@@ -96,6 +104,13 @@ public sealed class RendererProcessManagerTests : IDisposable
         var process = manager.GetProcessId(First)!.Value;
 
         await manager.HangForTestAsync(First);
+        // The page still gets input (the pointer moving over it): far more than the connection buffers, so writes to the hung
+        // renderer block. The heartbeat must notice it all the same.
+        var text = new string('x', 4096);
+        for (var i = 0; i < 2000; i++)
+        {
+            await manager.SendAsync(new TextInput(First, text), timeout.Token);
+        }
 
         var crash = (PageCrashed)await reader.UntilAsync(m => m is PageCrashed);
         Assert.Equal(First, crash.Page);
@@ -110,6 +125,10 @@ public sealed class RendererProcessManagerTests : IDisposable
         {
             // Already gone.
         }
+
+        // Neither closing the page nor disposing waits for the writes that were blocked.
+        await manager.SendAsync(new ClosePage(First), timeout.Token);
+        await manager.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20), timeout.Token);
     }
 
     [Fact]

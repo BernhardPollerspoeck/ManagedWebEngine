@@ -209,6 +209,19 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task Reload_of_a_crashed_page_without_url_restarts_it_without_loading() => Run((view, engine) =>
+    {
+        engine.Deliver(new PageCrashed(Page, PageCrashReason.Exited, "The renderer process ended unexpectedly (exit code 137)."));
+        Pump(() => view.IsCrashed);
+
+        view.Reload();
+
+        Assert.IsType<Reload>(engine.Sent[^1]);
+        Assert.False(view.IsCrashed);
+        Assert.False(view.IsLoading);
+    }, startUrl: null);
+
+    [Fact]
     public Task Copied_text_from_the_engine_goes_to_the_window_clipboard() => Run((view, engine) =>
     {
         var clipboard = TopLevel.GetTopLevel(view)!.Clipboard!;
@@ -228,16 +241,20 @@ public sealed class WebViewTests
     private static Navigate LastNavigate(ScriptedEngineConnection engine) => engine.Sent.OfType<Navigate>().Last();
 
     /// <summary>Shows a web view (navigated to https://start.test/ before it is shown) in a 400x300 window and runs the test.</summary>
-    private static async Task Run(Action<WebView, ScriptedEngineConnection> test)
+    private static async Task Run(Action<WebView, ScriptedEngineConnection> test, string? startUrl = "https://start.test/")
     {
         var engine = new ScriptedEngineConnection();
         await Session.Dispatch(() =>
         {
             var view = new WebView { Connection = engine };
-            view.Navigate("https://start.test/");
+            if (startUrl is not null)
+            {
+                view.Navigate(startUrl);
+            }
+
             var window = new Window { Width = 400, Height = 300, Content = view };
             window.Show();
-            Pump(() => engine.Sent.Count >= 2);
+            Pump(() => engine.Sent.Count >= (startUrl is null ? 1 : 2));
             try
             {
                 test(view, engine);

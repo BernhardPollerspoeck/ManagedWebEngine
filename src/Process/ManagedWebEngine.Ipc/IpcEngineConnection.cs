@@ -185,9 +185,10 @@ public sealed class IpcEngineConnection : IEngineConnection
 
         _disposed = true;
         await _stop.CancelAsync().ConfigureAwait(false);
-        await _heartbeat.ConfigureAwait(false);
-        // Closing the stream ends the renderer: it sees the end of its stream and exits.
+        // Closing the stream ends the renderer: it sees the end of its stream and exits. It also ends a write that a hung
+        // renderer blocks.
         await _stream.DisposeAsync().ConfigureAwait(false);
+        await _heartbeat.ConfigureAwait(false);
         await _reader.ConfigureAwait(false);
         if (_process is not null)
         {
@@ -206,7 +207,6 @@ public sealed class IpcEngineConnection : IEngineConnection
 
         _limits?.Dispose();
         _frames.Dispose();
-        _writeLock.Dispose();
         _stop.Dispose();
         TryDelete(_sessionDirectory);
         _toHost.Writer.TryComplete();
@@ -289,10 +289,14 @@ public sealed class IpcEngineConnection : IEngineConnection
 
     // Sends a heartbeat every interval; a renderer whose last reply is older than the timeout is ended as unresponsive. Until
     // the renderer sent its first message it is still building its engine, and gets the connect allowance (30 s) instead.
+    // The check never waits for a write: a hung renderer stops reading, so a write to it (a heartbeat or the host's input) can
+    // block once the pipe's buffer is full. A heartbeat is only sent when the previous one went out; ending the process
+    // breaks the connection, which ends every blocked write.
     private async Task HeartbeatLoopAsync(TimeSpan interval, TimeSpan timeout)
     {
         var startup = timeout > StartupAllowance ? timeout : StartupAllowance;
         var sequence = 0L;
+        var sending = Task.CompletedTask;
         using var timer = new PeriodicTimer(interval);
         try
         {
@@ -324,8 +328,25 @@ public sealed class IpcEngineConnection : IEngineConnection
                     return;
                 }
 
-                await WriteControlAsync(new Heartbeat(++sequence), _stop.Token).ConfigureAwait(false);
+                if (sending.IsCompleted)
+                {
+                    sending = SendHeartbeatAsync(++sequence);
+                }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // The connection stops.
+        }
+
+        await sending.ConfigureAwait(false);
+    }
+
+    private async Task SendHeartbeatAsync(long sequence)
+    {
+        try
+        {
+            await WriteControlAsync(new Heartbeat(sequence), _stop.Token).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is OperationCanceledException or IOException or ObjectDisposedException)
         {

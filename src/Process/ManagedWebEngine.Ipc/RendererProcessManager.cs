@@ -82,7 +82,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 return ValueTask.CompletedTask;
             }
 
-            // What a restart needs: the page's viewport, proxy and URL.
+            // What a restart needs: the page's viewport, proxy, URL and inspector state.
             switch (message)
             {
                 case Resize resize:
@@ -94,10 +94,17 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 case Navigate navigate:
                     page.Url = navigate.Url;
                     break;
+                case SetInspectorEnabled inspector:
+                    page.InspectorEnabled = inspector.Enabled;
+                    page.InspectMode &= inspector.Enabled;
+                    break;
+                case SetInspectMode mode:
+                    page.InspectMode = mode.Enabled;
+                    break;
                 case ClosePage:
                     _pages.Remove(message.Page);
                     DropBuffers(page.Current);
-                    page.Current.Outgoing.Writer.TryComplete();
+                    page.Current.End();
                     return ValueTask.CompletedTask;
                 case FrameAck ack:
                     foreach (var (index, _) in _buffers.Where(b => b.Value.Renderer.Page == ack.Page && b.Value.FrameId == ack.FrameId).ToList())
@@ -117,6 +124,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             switch (message)
             {
                 case Reload reload:
+                    // Without a URL there is nothing to load: the page comes back empty, as it was.
                     Start(page, page.Url is { } url ? [new Navigate(page.Create.Page, reload.Navigation, url)] : []);
                     break;
                 case Navigate navigate:
@@ -167,7 +175,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             _disposed = true;
             foreach (var page in _pages.Values)
             {
-                page.Current.Outgoing.Writer.TryComplete();
+                page.Current.End();
             }
 
             _pages.Clear();
@@ -191,16 +199,29 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         await (connection ?? throw new InvalidOperationException($"Page {page.Value} has no running renderer.")).HangForTestAsync().ConfigureAwait(false);
     }
 
-    // Called under _lock: a new renderer process for the page, which gets CreatePage first and then the queued messages.
+    // Called under _lock: a new renderer process for the page, which gets CreatePage first and then the queued messages. After
+    // a crash the new engine also gets the inspector state of the old one; the host's inspector hears that the old document
+    // (and every node id of it) is gone, so it asks again.
     private void Start(PageState page, HostMessage[] first)
     {
         var renderer = new Renderer(page.Create.Page);
+        var id = page.Create.Page;
         page.Current = renderer;
         page.Crashed = false;
         page.CrashMessage = null;
-        foreach (var message in (HostMessage[])[page.Create, .. first])
+        HostMessage[] restore =
+        [
+            .. page.InspectorEnabled ? [new SetInspectorEnabled(id, true)] : Array.Empty<HostMessage>(),
+            .. page.InspectMode ? [new SetInspectMode(id, true)] : Array.Empty<HostMessage>(),
+        ];
+        foreach (var message in (HostMessage[])[page.Create, .. restore, .. first])
         {
             renderer.Outgoing.Writer.TryWrite(message);
+        }
+
+        if (page.InspectorEnabled)
+        {
+            _toHost.Writer.TryWrite(new DomDocumentReplaced(id));
         }
 
         var task = Task.Run(() => RunAsync(renderer));
@@ -233,9 +254,16 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
 
         var reading = Task.Run(() => ReadAsync(renderer, connection));
-        await foreach (var message in renderer.Outgoing.Reader.ReadAllAsync().ConfigureAwait(false))
+        try
         {
-            await connection.SendAsync(message).ConfigureAwait(false);
+            // A write to a renderer that stopped reading can block: closing the page, disposing or the crash cancel it.
+            await foreach (var message in renderer.Outgoing.Reader.ReadAllAsync(renderer.Stopping).ConfigureAwait(false))
+            {
+                await connection.SendAsync(message, renderer.Stopping).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
 
         // The page was closed, the manager disposed or the renderer crashed: closing the connection ends the process.
@@ -282,7 +310,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     {
         lock (_lock)
         {
-            renderer.Outgoing.Writer.TryComplete();
+            renderer.End();
             if (!_pages.TryGetValue(renderer.Page, out var page) || page.Current != renderer || page.Crashed)
             {
                 return;
@@ -317,6 +345,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         public bool Crashed { get; set; }
 
         public string? CrashMessage { get; set; }
+
+        /// <summary>The host's inspector is on (<see cref="SetInspectorEnabled"/>), and in inspect mode (<see cref="SetInspectMode"/>).</summary>
+        public bool InspectorEnabled { get; set; }
+
+        public bool InspectMode { get; set; }
     }
 
     /// <summary>One renderer process of a page: its queue of host messages and, once it connected, its connection.</summary>
@@ -326,6 +359,18 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         public Channel<HostMessage> Outgoing { get; } = Channel.CreateUnbounded<HostMessage>(new UnboundedChannelOptions { SingleReader = true });
 
+        private readonly CancellationTokenSource _stop = new();
+
         public IpcEngineConnection? Connection { get; set; }
+
+        /// <summary>Cancelled by <see cref="End"/>.</summary>
+        public CancellationToken Stopping => _stop.Token;
+
+        /// <summary>No more messages for this process; a write that waits for it stops.</summary>
+        public void End()
+        {
+            Outgoing.Writer.TryComplete();
+            _stop.Cancel();
+        }
     }
 }
