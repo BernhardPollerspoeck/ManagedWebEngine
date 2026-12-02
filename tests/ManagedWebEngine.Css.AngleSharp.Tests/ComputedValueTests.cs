@@ -32,6 +32,88 @@ public sealed class ComputedValueTests
     }
 
     [Fact]
+    public void Calc_with_percentages_keeps_the_percentage_and_computes_the_lengths_to_px()
+    {
+        // Viewport 800 x 600, font size 16px.
+        var style = StyledDocument.Declarations(
+            "width: calc(100% - 2rem); max-width: min(600px, 100%); margin-left: calc(50% - 1em * 2); padding-top: clamp(1rem, 10%, 5vw)");
+
+        Assert.Equal(new LengthPercentageAuto(0, LengthKind.Percentage)
+        {
+            Calc = new CalcMax(new CalcSum(new CalcPercentage(100), new CalcLength(-32, LengthUnit.Px)), new CalcLength(0, LengthUnit.Px)),
+        }, style.Width);
+        Assert.Equal(400, style.Width.Resolve(432));
+        Assert.Equal(0, style.Width.Resolve(10));
+        Assert.Equal(300, style.MaxWidth.Resolve(300));
+        Assert.Equal(600, style.MaxWidth.Resolve(1000));
+        Assert.Equal(68, style.MarginLeft.Resolve(200));
+        Assert.Equal(16, style.PaddingTop.Resolve(100));
+        Assert.Equal(30, style.PaddingTop.Resolve(300));
+        Assert.Equal(40, style.PaddingTop.Resolve(1000));
+    }
+
+    [Theory]
+    [InlineData("calc(10px + 2em)", 42f)]
+    [InlineData("min(10vw, 30px)", 30f)]
+    [InlineData("max(1rem, 5px * 2)", 16f)]
+    [InlineData("clamp(10px, 5vh, 20px)", 20f)]
+    [InlineData("calc(min(10px, 1em) + max(2px, 1px))", 12f)]
+    [InlineData("calc(10px - 20px)", 0f)]
+    public void Math_without_percentages_folds_to_a_length(string text, float px)
+    {
+        Assert.Equal(new LengthPercentageAuto(px, LengthKind.Length), StyledDocument.Declarations("width: " + text).Width);
+    }
+
+    [Fact]
+    public void Math_of_only_percentages_folds_to_a_percentage()
+    {
+        var style = StyledDocument.Declarations("width: calc(25% * 2 + 10%); padding-left: calc(10% - 4%)");
+
+        Assert.Equal(new LengthPercentageAuto(60, LengthKind.Percentage), style.Width);
+        Assert.Equal(new LengthPercentage(6, true), style.PaddingLeft);
+    }
+
+    [Fact]
+    public void Font_size_and_line_height_resolve_math_in_css()
+    {
+        // clamp(1rem, 2.5vw, 2rem) at 800px viewport: 2.5vw = 20px; a percentage of font-size is of the parent's 16px.
+        var style = StyledDocument.Declarations("font-size: clamp(1rem, 2.5vw, 2rem); line-height: calc(100% + 4px)");
+        var percent = StyledDocument.Declarations("font-size: calc(150% - 2px); line-height: calc(1em + 2px)");
+
+        Assert.Equal(20, style.FontSize);
+        Assert.Equal(new LineHeight(LineHeightKind.Length, 24), style.LineHeight);
+        Assert.Equal(22, percent.FontSize);
+        Assert.Equal(new LineHeight(LineHeightKind.Length, 24), percent.LineHeight);
+    }
+
+    [Fact]
+    public void Math_in_gaps_offsets_flex_basis_text_indent_and_border_radius()
+    {
+        var style = StyledDocument.Declarations(
+            "column-gap: calc(1em + 2%); top: clamp(1px, 50%, 30px); flex-basis: calc(30% + 2px); text-indent: calc(2em - 5%); " +
+            "border-top-left-radius: calc(10% + 2px) min(5px, 2%)");
+
+        Assert.Equal(26, style.ColumnGap.Resolve(500));
+        Assert.Equal(30, style.Top.Resolve(500));
+        Assert.Equal(152, style.FlexBasis.Resolve(500));
+        Assert.Equal(7, style.TextIndent.Resolve(500));
+        Assert.Equal(52, style.BorderTopLeftRadius.Horizontal.Resolve(500));
+        Assert.Equal(4, style.BorderTopLeftRadius.Vertical.Resolve(200));
+    }
+
+    [Fact]
+    public void Invalid_math_keeps_the_previous_value()
+    {
+        var page = new StyledDocument();
+        var div = page.Add("div");
+        page.Style("div { width: 10px; height: 5px } div { width: calc(2px * 3px); height: min(1px, 2) }");
+        var style = StyledDocument.Of(div);
+
+        Assert.Equal(new LengthPercentageAuto(10, LengthKind.Length), style.Width);
+        Assert.Equal(new LengthPercentageAuto(5, LengthKind.Length), style.Height);
+    }
+
+    [Fact]
     public void Em_refers_to_the_element_font_size_and_font_size_em_to_the_parent()
     {
         var style = StyledDocument.Declarations("font-size: 2em; margin-left: 1em; line-height: 150%");

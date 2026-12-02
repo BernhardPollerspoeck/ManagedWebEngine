@@ -249,17 +249,18 @@ public sealed class GridFormattingContext : IFormattingContext
         }
 
         var max = style.MaxHeight;
-        if (space.IsContentBlockSize || max.Kind == LengthKind.None || (max.Kind == LengthKind.Percentage && space.PercentageResolutionBlockSize is null))
+        if (space.IsContentBlockSize || max.Kind is not (LengthKind.Length or LengthKind.Percentage)
+            || (max.Kind == LengthKind.Percentage && space.PercentageResolutionBlockSize is null))
         {
             return null;
         }
 
-        var value = max.Kind == LengthKind.Percentage ? max.Value / 100f * space.PercentageResolutionBlockSize!.Value : max.Value;
+        var value = max.Resolve(space.PercentageResolutionBlockSize ?? 0);
         return Math.Max(0, style.BoxSizing == BoxSizing.BorderBox ? value - extrasHeight : value);
     }
 
     private static float Gap(LengthPercentage gap, float? basis) =>
-        gap.IsPercentage ? basis is { } b ? gap.Value / 100f * b : 0 : gap.Value;
+        gap.IsPercentage ? basis is { } b ? gap.Resolve(b) : 0 : gap.Value;
 
     private static bool Stretches(JustifyContent justify) => justify is JustifyContent.Normal or JustifyContent.Stretch;
 

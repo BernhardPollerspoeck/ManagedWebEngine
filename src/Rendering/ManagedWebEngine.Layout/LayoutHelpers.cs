@@ -216,17 +216,14 @@ internal static class LayoutHelpers
             return default;
         }
 
-        var x = style.Left.Kind != LengthKind.Auto ? Resolve(style.Left, containingInlineSize)
-            : style.Right.Kind != LengthKind.Auto ? -Resolve(style.Right, containingInlineSize) : 0;
+        var x = style.Left.Kind != LengthKind.Auto ? style.Left.Resolve(containingInlineSize)
+            : style.Right.Kind != LengthKind.Auto ? -style.Right.Resolve(containingInlineSize) : 0;
         var y = style.Top.Kind != LengthKind.Auto && (style.Top.Kind != LengthKind.Percentage || containingBlockSize is not null)
-            ? Resolve(style.Top, containingBlockSize ?? 0)
+            ? style.Top.Resolve(containingBlockSize ?? 0)
             : style.Bottom.Kind != LengthKind.Auto && (style.Bottom.Kind != LengthKind.Percentage || containingBlockSize is not null)
-                ? -Resolve(style.Bottom, containingBlockSize ?? 0) : 0;
+                ? -style.Bottom.Resolve(containingBlockSize ?? 0) : 0;
         return new Point(x, y);
     }
-
-    private static float Resolve(LengthPercentageAuto value, float basis) =>
-        value.Kind == LengthKind.Percentage ? value.Value / 100f * basis : value.Value;
 
     /// <summary>The same fragment at another offset (fragments are immutable).</summary>
     public static BoxFragment MoveTo(BoxFragment fragment, Point offset) =>

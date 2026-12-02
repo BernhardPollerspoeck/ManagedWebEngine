@@ -25,10 +25,10 @@ public static class BoxModel
             Resolve(style.MarginLeft, percentageBaseInlineSize, AutoMargins.Left, ref auto));
         var border = new Edges(style.BorderTopWidth, style.BorderRightWidth, style.BorderBottomWidth, style.BorderLeftWidth);
         var padding = new Edges(
-            Resolve(style.PaddingTop, percentageBaseInlineSize),
-            Resolve(style.PaddingRight, percentageBaseInlineSize),
-            Resolve(style.PaddingBottom, percentageBaseInlineSize),
-            Resolve(style.PaddingLeft, percentageBaseInlineSize));
+            style.PaddingTop.Resolve(percentageBaseInlineSize),
+            style.PaddingRight.Resolve(percentageBaseInlineSize),
+            style.PaddingBottom.Resolve(percentageBaseInlineSize),
+            style.PaddingLeft.Resolve(percentageBaseInlineSize));
         return new BoxEdges(margin, border, padding, auto);
     }
 
@@ -41,7 +41,7 @@ public static class BoxModel
             return null;
         }
 
-        var specified = BorderBox(Resolve(style.Width, percentageBaseInlineSize), style.BoxSizing, InlineExtras(edges));
+        var specified = BorderBox(style.Width.Resolve(percentageBaseInlineSize), style.BoxSizing, InlineExtras(edges));
         return ClampInlineSize(style, edges, specified, percentageBaseInlineSize);
     }
 
@@ -65,8 +65,7 @@ public static class BoxModel
         var size = height.Kind switch
         {
             LengthKind.Length => BorderBox(height.Value, style.BoxSizing, extras),
-            LengthKind.Percentage when percentageBaseBlockSize is { } basis =>
-                BorderBox(height.Value / 100f * basis, style.BoxSizing, extras),
+            LengthKind.Percentage when percentageBaseBlockSize is { } basis => BorderBox(height.Resolve(basis), style.BoxSizing, extras),
             _ => contentBlockSize + extras,
         };
 
@@ -86,13 +85,12 @@ public static class BoxModel
         var result = borderBoxSize;
         if (max.Kind is LengthKind.Length or LengthKind.Percentage)
         {
-            var maxValue = max.Kind == LengthKind.Percentage ? max.Value / 100f * basis : max.Value;
-            result = Math.Min(result, BorderBox(maxValue, boxSizing, extras));
+            result = Math.Min(result, BorderBox(max.Resolve(basis), boxSizing, extras));
         }
 
         if (min.Kind is LengthKind.Length or LengthKind.Percentage)
         {
-            result = Math.Max(result, BorderBox(Resolve(min, basis), boxSizing, extras));
+            result = Math.Max(result, BorderBox(min.Resolve(basis), boxSizing, extras));
         }
 
         return Math.Max(result, extras);
@@ -113,15 +111,6 @@ public static class BoxModel
             return 0;
         }
 
-        return Resolve(value, basis);
+        return value.Resolve(basis);
     }
-
-    private static float Resolve(LengthPercentageAuto value, float basis) => value.Kind switch
-    {
-        LengthKind.Length => value.Value,
-        LengthKind.Percentage => value.Value / 100f * basis,
-        _ => 0,
-    };
-
-    private static float Resolve(LengthPercentage value, float basis) => value.IsPercentage ? value.Value / 100f * basis : value.Value;
 }

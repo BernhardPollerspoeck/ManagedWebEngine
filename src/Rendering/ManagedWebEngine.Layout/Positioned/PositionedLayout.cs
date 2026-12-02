@@ -260,10 +260,6 @@ internal static class PositionedLayout
         return new Axis(staticTop, marginTop, height);
     }
 
-    private static float? Offset(LengthPercentageAuto value, float basis) => value.Kind switch
-    {
-        LengthKind.Length => value.Value,
-        LengthKind.Percentage => value.Value / 100f * basis,
-        _ => null,
-    };
+    private static float? Offset(LengthPercentageAuto value, float basis) =>
+        value.Kind is LengthKind.Length or LengthKind.Percentage ? value.Resolve(basis) : null;
 }

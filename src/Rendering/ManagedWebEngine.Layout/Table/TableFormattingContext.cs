@@ -287,7 +287,8 @@ internal sealed class TableModel
 
     private void ApplyWidth(int column, LengthPercentageAuto width)
     {
-        if (width.Kind == LengthKind.Percentage)
+        // A calc() with percentages has no single percentage to reserve: auto layout treats it as auto, as browsers do.
+        if (width.Kind == LengthKind.Percentage && width.Calc is null)
         {
             _percent[column] = Math.Max(_percent[column] ?? 0, width.Value);
         }
@@ -412,7 +413,7 @@ internal sealed class TableModel
         {
             if (_grid.Columns[c].Box?.Style.Width is { Kind: LengthKind.Length or LengthKind.Percentage } width)
             {
-                widths[c] = width.Kind == LengthKind.Length ? width.Value : width.Value / 100 * grid;
+                widths[c] = width.Resolve(grid);
                 known[c] = true;
             }
         }
@@ -423,7 +424,7 @@ internal sealed class TableModel
             float? cellWidth = style.Width.Kind switch
             {
                 LengthKind.Length => LayoutHelpers.FixedBorderBoxWidth(style) - OwnBorders(style) + CollapsedBorders(cell),
-                LengthKind.Percentage => style.Width.Value / 100 * grid,
+                LengthKind.Percentage => style.Width.Resolve(grid),
                 _ => null,
             };
             var columns = Enumerable.Range(cell.Column, cell.ColumnSpan).Where(c => !isKnown[c]).ToList();
@@ -613,7 +614,7 @@ internal sealed class TableModel
         return height.Kind switch
         {
             LengthKind.Length => height.Value,
-            LengthKind.Percentage when percentageBase is { } basis => height.Value / 100 * basis,
+            LengthKind.Percentage when percentageBase is { } basis => height.Resolve(basis),
             _ => 0,
         };
     }

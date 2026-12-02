@@ -210,8 +210,7 @@ public sealed class LayoutDispatcher : ILayoutContext
         return new Rect(Position(style.ObjectPositionX, width - w), Position(style.ObjectPositionY, height - h), w, h);
     }
 
-    private static float Position(LengthPercentage position, float free) =>
-        position.IsPercentage ? position.Value / 100f * free : position.Value;
+    private static float Position(LengthPercentage position, float free) => position.Resolve(free);
 
     private static float? Attribute(Element? element, string name) =>
         element?.GetAttribute(name) is { } value

@@ -29,12 +29,15 @@ public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separa
 
 /// <summary>
 /// calc() on lengths: the sum of its terms, at most one per unit (calc(1em + 2px - 0.5em) is 0.5em plus 2px).
-/// Products and quotients with numbers are folded into the terms; calc() with percentages is not supported in M1.
+/// Products and quotients with numbers are folded into the terms. With percentages or min(), max(), clamp() it is a <see cref="CssMath"/>.
 /// </summary>
 public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;
 
 /// <summary>fit-content(&lt;length&gt;) of width, height and their min/max.</summary>
 public sealed record CssFitContent(CssValue Limit) : CssValue;
+
+/// <summary>calc(), min(), max() or clamp() with percentages or comparison functions: the expression tree, lengths in their units.</summary>
+public sealed record CssMath(CalcNode Expression) : CssValue;
 
 /// <summary>
 /// A value with var() that the parser cannot map yet: the style engine substitutes the custom properties into

@@ -53,4 +53,43 @@ public sealed class ComputedStyleTests
         Assert.Equal(a.GetHashCode(), b.GetHashCode());
         Assert.NotEqual(a, ComputedStyle.Initial);
     }
+
+    [Fact]
+    public void Resolve_takes_percentages_and_calc_expressions_of_the_basis()
+    {
+        var calc = new CalcSum(new CalcPercentage(100), new CalcLength(-32, LengthUnit.Px));
+
+        Assert.Equal(10, new LengthPercentage(10, false).Resolve(500));
+        Assert.Equal(50, new LengthPercentage(10, true).Resolve(500));
+        Assert.Equal(468, new LengthPercentage(0, true) { Calc = calc }.Resolve(500));
+        Assert.Equal(468, new LengthPercentageAuto(0, LengthKind.Percentage) { Calc = calc }.Resolve(500));
+        Assert.Equal(0, new LengthPercentageAuto(0, LengthKind.Auto).Resolve(500));
+        Assert.Equal(400, new MaxSize(80, LengthKind.Percentage).Resolve(500));
+        Assert.Equal(0, new MaxSize(0, LengthKind.None).Resolve(500));
+    }
+
+    [Fact]
+    public void Min_max_and_clamp_resolve_against_the_basis()
+    {
+        // min(600px, 100%) and clamp(16px, 2.5%, 32px)
+        var min = new MaxSize(0, LengthKind.Percentage) { Calc = new CalcMin(new CalcLength(600, LengthUnit.Px), new CalcPercentage(100)) };
+        var clamp = new CalcMax(new CalcLength(16, LengthUnit.Px), new CalcMin(new CalcPercentage(2.5f), new CalcLength(32, LengthUnit.Px)));
+
+        Assert.Equal(400, min.Resolve(400));
+        Assert.Equal(600, min.Resolve(1000));
+        Assert.Equal(16, clamp.Resolve(400));
+        Assert.Equal(25, clamp.Resolve(1000));
+        Assert.Equal(32, clamp.Resolve(2000));
+    }
+
+    [Fact]
+    public void Lengths_with_equal_calc_expressions_are_equal()
+    {
+        var a = new LengthPercentage(0, true) { Calc = new CalcSum(new CalcPercentage(50), new CalcLength(4, LengthUnit.Px)) };
+        var b = new LengthPercentage(0, true) { Calc = new CalcSum(new CalcPercentage(50), new CalcLength(4, LengthUnit.Px)) };
+
+        Assert.Equal(a, b);
+        Assert.NotEqual(a, new LengthPercentage(0, true));
+        Assert.Throws<InvalidOperationException>(() => new CalcLength(1, LengthUnit.Em).Resolve(100));
+    }
 }
