@@ -98,6 +98,34 @@ internal sealed class Engine : IAsyncDisposable
                 _connection.Publish(new DocumentSerialized(serialize.Page, serialize.RequestId, page.SerializeDocument()));
                 break;
 
+            case SetInspectorEnabled inspector when _pages.TryGetValue(inspector.Page, out var page):
+                page.SetInspectorEnabled(inspector.Enabled);
+                break;
+
+            case GetDomChildren request when _pages.TryGetValue(request.Page, out var page):
+                page.PublishDomChildren(request.RequestId, request.ParentNodeId);
+                break;
+
+            case GetNodeStyles request when _pages.TryGetValue(request.Page, out var page):
+                page.PublishNodeStyles(request.RequestId, request.NodeId);
+                break;
+
+            case GetBoxModel request when _pages.TryGetValue(request.Page, out var page):
+                page.PublishBoxModel(request.RequestId, request.NodeId);
+                break;
+
+            case HighlightNode highlight when _pages.TryGetValue(highlight.Page, out var page):
+                page.Highlight(highlight.NodeId);
+                break;
+
+            case ClearHighlight clear when _pages.TryGetValue(clear.Page, out var page):
+                page.Highlight(-1);
+                break;
+
+            case SetInspectMode mode when _pages.TryGetValue(mode.Page, out var page):
+                page.SetInspectMode(mode.Enabled);
+                break;
+
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):
                 page.Acknowledge(ack.FrameId);
                 break;

@@ -124,5 +124,14 @@ public sealed record NodeBoxModel(PageId Page, long RequestId, long NodeId, bool
 
 public readonly record struct BoxRect(float X, float Y, float Width, float Height);
 
-/// <summary>The inspect-element click selected this element; the inspect mode is over.</summary>
-public sealed record NodeInspected(PageId Page, long NodeId) : EngineMessage(Page);
+/// <summary>
+/// The inspect-element click selected this element; the inspect mode is over. Path: the nodes from a child of the document
+/// down to the element itself, so the host can expand its tree to it.
+/// </summary>
+public sealed record NodeInspected(PageId Page, long NodeId, DomNode[] Path) : EngineMessage(Page)
+{
+    public bool Equals(NodeInspected? other) =>
+        other is not null && base.Equals(other) && NodeId == other.NodeId && Path.AsSpan().SequenceEqual(other.Path);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), NodeId, Path.Length);
+}

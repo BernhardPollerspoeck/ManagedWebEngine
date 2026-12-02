@@ -27,7 +27,14 @@ public sealed record StyleSheet(IReadOnlyList<CssRule> Rules, Url BaseUrl, CssOr
 
 public abstract record CssRule;
 
-public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule;
+public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule
+{
+    /// <summary>The selector list as text (for the inspector); empty if the parser does not keep it.</summary>
+    public string SelectorText { get; init; } = string.Empty;
+
+    /// <summary>The 1-based line of the rule's selector in the sheet's text (for the inspector); 0 if unknown.</summary>
+    public int Line { get; init; }
+}
 
 public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rules) : CssRule;
 

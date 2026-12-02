@@ -18,7 +18,24 @@ public interface IStyleEngine
     /// writes them to <see cref="Element.StyleData"/> and clears the flags.
     /// </summary>
     void UpdateStyles(Document document, in StyleEnvironment environment);
+
+    /// <summary>
+    /// The rules that match the element (not its pseudo-elements) in the environment of the last <see cref="UpdateStyles"/>,
+    /// for the inspector: highest precedence first, as the cascade orders them, the style attribute as a rule without
+    /// selector first of all. Each declaration says whether a declaration of higher precedence (including the presentational
+    /// hints) sets the same property. Empty before the first <see cref="UpdateStyles"/> of the element's document.
+    /// </summary>
+    IReadOnlyList<MatchedStyleRule> GetMatchedRules(Element element);
 }
+
+/// <summary>
+/// A rule that matches an element. Rule is null for the style attribute; Sheet is the style sheet the rule came from (null for
+/// the style attribute); Origin is the sheet's origin.
+/// </summary>
+public sealed record MatchedStyleRule(StyleRule? Rule, StyleSheet? Sheet, CssOrigin Origin, IReadOnlyList<MatchedDeclaration> Declarations);
+
+/// <summary>A declaration of a matched rule; Overridden if a declaration of higher precedence sets the same property.</summary>
+public readonly record struct MatchedDeclaration(Declaration Declaration, bool Overridden);
 
 public readonly record struct StyleEnvironment(Size ViewportCssPx, float DevicePixelRatio)
 {

@@ -33,6 +33,79 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         document.MarkSubtreeStyleDirty();
     }
 
+    public IReadOnlyList<MatchedStyleRule> GetMatchedRules(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (!_documents.TryGetValue(element.NodeDocument, out var state) || state.Rules is not { } rules)
+        {
+            return [];
+        }
+
+        var matched = rules.Match(element).Where(m => m.Selector.PseudoElement == PseudoElement.None).ToList();
+        var styleAttribute = StyleAttributeOf(element);
+        var hints = PresentationalHints.Of(element, _parser, state.Environment);
+        var entries = CascadeEntries(matched, PseudoElement.None, hints, styleAttribute);
+        var winners = new Dictionary<PropertyId, (int Source, int Index)>();
+        foreach (var entry in entries)
+        {
+            winners[entry.Declaration.Property] = (entry.Source, entry.Index);
+        }
+
+        // The rules in the cascade's order of their selectors (a rule matched by two selectors of its list counts once, at the
+        // more specific one), highest precedence first.
+        var ordered = matched.Select((m, i) => (Rule: m, Source: i))
+            .OrderByDescending(x => (x.Rule.Origin, x.Rule.Layer.Rank, x.Rule.Selector.Specificity, x.Rule.Order), RuleOrder.Instance)
+            .DistinctBy(x => x.Rule.Order)
+            .ToList();
+        var result = new List<MatchedStyleRule>();
+        if (styleAttribute is not null)
+        {
+            result.Add(new MatchedStyleRule(null, null, CssOrigin.Author, Declarations(styleAttribute, StyleAttributeSource, winners)));
+        }
+
+        foreach (var (rule, source) in ordered)
+        {
+            result.Add(new MatchedStyleRule(rule.Rule, rule.Sheet, rule.Origin, Declarations(rule.Declarations, source, winners)));
+        }
+
+        return result;
+    }
+
+    private const int StyleAttributeSource = -1;
+    private const int HintsSource = -2;
+
+    private static MatchedDeclaration[] Declarations(DeclarationBlock block, int source, Dictionary<PropertyId, (int Source, int Index)> winners)
+    {
+        var declarations = block.Declarations;
+        var result = new MatchedDeclaration[declarations.Count];
+        for (var i = 0; i < declarations.Count; i++)
+        {
+            var winner = winners.GetValueOrDefault(declarations[i].Property, (int.MinValue, -1));
+            result[i] = new MatchedDeclaration(declarations[i], winner != (source, i));
+        }
+
+        return result;
+    }
+
+    // Origin, then layer, specificity and source order: the order of normal declarations, used to list the rules.
+    private sealed class RuleOrder : IComparer<(CssOrigin Origin, int Layer, Specificity Specificity, int Order)>
+    {
+        public static readonly RuleOrder Instance = new();
+
+        public int Compare((CssOrigin Origin, int Layer, Specificity Specificity, int Order) a, (CssOrigin Origin, int Layer, Specificity Specificity, int Order) b)
+        {
+            var result = a.Origin.CompareTo(b.Origin);
+            result = result != 0 ? result : a.Layer.CompareTo(b.Layer);
+            result = result != 0 ? result : a.Specificity.CompareTo(b.Specificity);
+            return result != 0 ? result : a.Order.CompareTo(b.Order);
+        }
+    }
+
+    private DeclarationBlock? StyleAttributeOf(Element element) =>
+        element.GetAttribute("style") is { } text && element.IsHtml
+            ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
+            : null;
+
     /// <summary>How many elements the last <see cref="UpdateStyles"/> recomputed (for tests of the invalidation).</summary>
     internal int RestyledElements { get; private set; }
 
@@ -108,9 +181,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     private ElementStyle Compute(Element element, ComputedStyle? parent, RuleSet rules, StyleContext context)
     {
         var matched = rules.Match(element);
-        var styleAttribute = element.GetAttribute("style") is { } text && element.IsHtml
-            ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
-            : null;
+        var styleAttribute = StyleAttributeOf(element);
         var hints = PresentationalHints.Of(element, _parser, context.Environment);
         var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, hints, styleAttribute, context);
         return new ElementStyle(
@@ -145,9 +216,23 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     // with specificity 0 before every author sheet and layer (HTML standard, 15.1), so any author rule overrides them.
     private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute)
     {
-        var entries = new List<(int Rank, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, Declaration Declaration)>();
-        foreach (var rule in matched)
+        var winners = new Dictionary<PropertyId, CssValue>();
+        foreach (var entry in CascadeEntries(matched, pseudo, hints, styleAttribute))
         {
+            winners[entry.Declaration.Property] = entry.Declaration.Value;
+        }
+
+        return winners;
+    }
+
+    /// <summary>The declarations in cascade order, lowest precedence first; Source is the index in <paramref name="matched"/>.</summary>
+    private static List<(int Rank, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, int Source, Declaration Declaration)> CascadeEntries(
+        List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute)
+    {
+        var entries = new List<(int Rank, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, int Source, Declaration Declaration)>();
+        for (var source = 0; source < matched.Count; source++)
+        {
+            var rule = matched[source];
             if (rule.Selector.PseudoElement != pseudo)
             {
                 continue;
@@ -159,7 +244,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
                 // Important declarations reverse the layer order: the first layer wins, unlayered rules lose (Cascade 5, 6.4).
                 var important = declarations[i].Important;
                 var layer = important ? -rule.Layer.Rank : rule.Layer.Rank;
-                entries.Add((Rank(rule.Origin, important), false, layer, rule.Selector.Specificity, rule.Order, i, declarations[i]));
+                entries.Add((Rank(rule.Origin, important), false, layer, rule.Selector.Specificity, rule.Order, i, source, declarations[i]));
             }
         }
 
@@ -168,7 +253,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var declarations = hints.Declarations;
             for (var i = 0; i < declarations.Count; i++)
             {
-                entries.Add((Rank(CssOrigin.Author, important: false), false, int.MinValue, default, -1, i, declarations[i]));
+                entries.Add((Rank(CssOrigin.Author, important: false), false, int.MinValue, default, -1, i, HintsSource, declarations[i]));
             }
         }
 
@@ -177,7 +262,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var declarations = styleAttribute.Declarations;
             for (var i = 0; i < declarations.Count; i++)
             {
-                entries.Add((Rank(CssOrigin.Author, declarations[i].Important), true, 0, default, int.MaxValue, i, declarations[i]));
+                entries.Add((Rank(CssOrigin.Author, declarations[i].Important), true, 0, default, int.MaxValue, i, StyleAttributeSource, declarations[i]));
             }
         }
 
@@ -207,13 +292,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             return result == 0 ? a.Index.CompareTo(b.Index) : result;
         });
 
-        var winners = new Dictionary<PropertyId, CssValue>();
-        foreach (var entry in entries)
-        {
-            winners[entry.Declaration.Property] = entry.Declaration.Value;
-        }
-
-        return winners;
+        return entries;
     }
 
     internal static int Rank(CssOrigin origin, bool important) => (origin, important) switch
@@ -238,7 +317,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 }
 
-internal readonly record struct MatchedRule(ComplexSelector Selector, DeclarationBlock Declarations, CssOrigin Origin, int Order, CascadeLayer Layer);
+internal readonly record struct MatchedRule(ComplexSelector Selector, DeclarationBlock Declarations, CssOrigin Origin, int Order, CascadeLayer Layer)
+{
+    /// <summary>The rule and sheet the selector came from, for the inspector.</summary>
+    public StyleRule? Rule { get; init; }
+
+    public StyleSheet? Sheet { get; init; }
+}
 
 internal sealed record StyleContext(StyleEnvironment Environment, Element? Root);
 

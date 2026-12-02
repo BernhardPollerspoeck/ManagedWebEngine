@@ -1,0 +1,122 @@
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Host;
+
+namespace ManagedWebEngine.Core;
+
+/// <summary>The page's side of the inspector messages (F12): DOM tree, changes, styles, box model, highlight, inspect mode.</summary>
+internal sealed partial class Page
+{
+    private bool _inspectorEnabled;
+    private DomInspector? _inspector;
+    private Node? _highlight;
+    private bool _inspectMode;
+
+    /// <summary>The node the overlay is painted over, null without highlight.</summary>
+    internal Node? Highlighted => _highlight;
+
+    public void SetInspectorEnabled(bool enabled)
+    {
+        _inspectorEnabled = enabled;
+        if (!enabled)
+        {
+            DetachInspector();
+            SetHighlight(null);
+            _inspectMode = false;
+        }
+    }
+
+    public void PublishDomChildren(long requestId, long parentNodeId) =>
+        Publish(Inspector() is { } inspector
+            ? inspector.Children(requestId, parentNodeId)
+            : new DomChildren(_id, requestId, parentNodeId, [], []));
+
+    public void PublishNodeStyles(long requestId, long nodeId) =>
+        Publish(InspectorData.Styles(_id, requestId, nodeId, Inspector()?.Find(nodeId) as Element, _styleEngine));
+
+    public void PublishBoxModel(long requestId, long nodeId) =>
+        Publish(InspectorData.BoxModel(_id, requestId, nodeId, Inspector()?.Find(nodeId), _fragments));
+
+    public void Highlight(long nodeId) => SetHighlight(Inspector()?.Find(nodeId));
+
+    public void SetInspectMode(bool enabled) => _inspectMode = enabled;
+
+    /// <summary>The inspector of the shown document (created on first use), null without document.</summary>
+    private DomInspector? Inspector()
+    {
+        if (_document is not { } document)
+        {
+            return null;
+        }
+
+        if (_inspector?.Document != document)
+        {
+            DetachInspector();
+            _inspector = new DomInspector(document, Publish, _id);
+            if (_inspectorEnabled)
+            {
+                document.MutationListener = _inspector;
+            }
+        }
+
+        return _inspector;
+    }
+
+    /// <summary>A new document is shown: every node id handed out is gone.</summary>
+    private void InspectorDocumentReplaced()
+    {
+        var hadInspector = _inspector is not null;
+        DetachInspector();
+        _highlight = null;
+        if (_inspectorEnabled && hadInspector)
+        {
+            Publish(new DomDocumentReplaced(_id));
+        }
+    }
+
+    private void DetachInspector()
+    {
+        if (_inspector is { } inspector && ReferenceEquals(inspector.Document.MutationListener, inspector))
+        {
+            inspector.Document.MutationListener = null;
+        }
+
+        _inspector = null;
+    }
+
+    private void SetHighlight(Node? node)
+    {
+        if (!ReferenceEquals(node, _highlight))
+        {
+            _highlight = node;
+            _needsFrame = true;
+        }
+    }
+
+    /// <summary>In inspect mode the pointer belongs to the inspector: hover highlights, a click selects. True if it took the input.</summary>
+    private bool InspectPointer(PointerInput pointer)
+    {
+        if (!_inspectMode)
+        {
+            return false;
+        }
+
+        var target = pointer.Action == PointerAction.Leave ? null : NodeAt(pointer.X, pointer.Y);
+        var element = target as Element ?? target?.ParentElement;
+        switch (pointer.Action)
+        {
+            case PointerAction.Move:
+                SetHighlight(element);
+                break;
+            case PointerAction.Down when pointer.Button == MouseButton.Left && element is not null && Inspector() is { } inspector:
+                _inspectMode = false;
+                SetHighlight(element);
+                Publish(new NodeInspected(_id, element.NodeId, inspector.PathTo(element)));
+                break;
+            case PointerAction.Leave:
+                SetHighlight(null);
+                break;
+        }
+
+        return true;
+    }
+}

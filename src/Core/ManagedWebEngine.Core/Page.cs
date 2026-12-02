@@ -184,6 +184,11 @@ internal sealed partial class Page : IDisposable
     /// </summary>
     public void Pointer(PointerInput pointer)
     {
+        if (InspectPointer(pointer))
+        {
+            return;
+        }
+
         var target = pointer.Action == PointerAction.Leave ? null : NodeAt(pointer.X, pointer.Y);
         var link = target is not null && _baseUrl is { } baseUrl ? ResolveLink(target, baseUrl) : null;
         _input.Hover(target);
@@ -390,7 +395,7 @@ internal sealed partial class Page : IDisposable
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
         var rendered = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride, _scroll,
-            _selection.Range);
+            _selection.Range, _highlight);
         _fragments = rendered.Fragments;
         _scroll = rendered.Scroll;
         _styleTime += rendered.Style;
@@ -529,6 +534,7 @@ internal sealed partial class Page : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         _styleEngine.SetStyleSheets(document, sheets);
 
+        InspectorDocumentReplaced();
         _document = document;
         _documentSize = default;
         _baseUrl = baseUrl;
