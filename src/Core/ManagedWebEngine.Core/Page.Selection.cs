@@ -40,7 +40,8 @@ internal sealed partial class Page
                 _lastPress = new Point(pointer.X, pointer.Y);
                 _selecting = false;
                 var position = TextPositionAt(pointer.X, pointer.Y);
-                if (position is not { } press || !TextSelection.IsSelectable(press.Node))
+                // A press into a text field selects inside the field (Page.Forms.cs), not on the page.
+                if (FocusedTextControl is not null || position is not { } press || !TextSelection.IsSelectable(press.Node))
                 {
                     SetSelection(null);
                 }
