@@ -24,6 +24,18 @@ public sealed record CssString(string Value) : CssValue;
 
 public sealed record CssUrl(Url Value) : CssValue;
 
+/// <summary>A time of the transition and animation durations and delays, in milliseconds (s and ms resolved).</summary>
+public sealed record CssTime(float Milliseconds) : CssValue;
+
+/// <summary>An easing function of transition-timing-function and animation-timing-function; the keywords resolved.</summary>
+public sealed record CssEasing(EasingFunction Value) : CssValue;
+
+/// <summary>
+/// A custom identifier as written: a keyframes name of animation-name (case-sensitive), or a property name of
+/// transition-property (lower case).
+/// </summary>
+public sealed record CssIdent(string Value) : CssValue;
+
 /// <summary>font-family, background layers, two-value properties.</summary>
 public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separator) : CssValue;
 
@@ -174,4 +186,7 @@ public enum Keyword : ushort
 
     // user-select (text above)
     All,
+
+    // animations (none, normal, both and all above)
+    Infinite, Reverse, Alternate, AlternateReverse, Forwards, Backwards, Running, Paused,
 }

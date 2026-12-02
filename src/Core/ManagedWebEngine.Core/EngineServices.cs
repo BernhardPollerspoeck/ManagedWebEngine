@@ -55,4 +55,11 @@ public sealed record EngineServices
     /// goes out (so a host has them when it reads the frame). Measuring hosts (the headless host's --timings) set it.
     /// </summary>
     public Action<PageId, RenderTimings>? Timings { get; init; }
+
+    /// <summary>
+    /// Optional: a fixed animation time (#1184). Every CSS transition and animation is then shown this long after it started
+    /// instead of running on the clock, and no animation frames follow, so screenshots are reproducible (the headless host's
+    /// --animation-time). Null: animations run in real time.
+    /// </summary>
+    public TimeSpan? AnimationTime { get; init; }
 }

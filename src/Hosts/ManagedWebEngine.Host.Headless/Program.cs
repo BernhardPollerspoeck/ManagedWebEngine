@@ -3,9 +3,9 @@ using System.Runtime.InteropServices;
 using ManagedWebEngine.Cdp;
 using ManagedWebEngine.Host.Headless;
 
-// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings]
+// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>]
 // serve --cdp-port <port> [--width 1024] [--height 768]
-const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings]\n"
+const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>]\n"
     + "       serve --cdp-port <port> [--width 1024] [--height 768]";
 
 if (args.Length >= 1 && args[0] == "serve")
@@ -27,6 +27,7 @@ var scale = 1f;
 var fullPage = false;
 var printConsole = false;
 var printTimings = false;
+TimeSpan? animationTime = null;
 for (var i = 1; i < args.Length; i++)
 {
     var arg = args[i];
@@ -57,6 +58,10 @@ for (var i = 1; i < args.Length; i++)
         case "--timings":
             printTimings = true;
             break;
+        case "--animation-time" when hasValue && double.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out var ms) && ms >= 0:
+            animationTime = TimeSpan.FromMilliseconds(ms);
+            i++;
+            break;
         default:
             if (target is null && !arg.StartsWith("--", StringComparison.Ordinal))
             {
@@ -83,7 +88,7 @@ using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 try
 {
     var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage, output, timeout.Token,
-        printConsole ? message => Console.WriteLine(ConsoleLine.Format(message)) : null);
+        printConsole ? message => Console.WriteLine(ConsoleLine.Format(message)) : null, animationTime);
     if (printTimings && result.Timings is { } timings)
     {
         Console.WriteLine(HeadlessRenderer.FormatTimings(timings));

@@ -31,8 +31,10 @@ public static class HeadlessEngine
     /// are used, so a page renders the same on every machine (CLAUDE.md, test rules); <paramref name="useSystemFonts"/>
     /// adds the system fonts, with the embedded ones as fallback (the MCP server's option). <paramref name="timings"/>, if
     /// given, receives the phase timings of each page before its frames (see <see cref="EngineServices.Timings"/>).
+    /// <paramref name="animationTime"/> fixes the animation time (see <see cref="EngineServices.AnimationTime"/>).
     /// </summary>
-    public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null)
+    public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null,
+        TimeSpan? animationTime = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var block = new BlockFormattingContext();
@@ -60,6 +62,7 @@ public static class HeadlessEngine
             Timings = timings,
             // Frames of the headless host are screenshots: the caret of a focused field stays on.
             CaretBlinkInterval = null,
+            AnimationTime = animationTime,
         });
     }
 }

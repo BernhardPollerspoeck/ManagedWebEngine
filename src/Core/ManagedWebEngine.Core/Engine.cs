@@ -119,6 +119,9 @@ internal sealed class Engine : IAsyncDisposable
         }
     }
 
+    /// <summary>See <see cref="Page.AnimatesAfterLastFrame"/>; for tests.</summary>
+    internal bool AnimatesAfterLastFrame(PageId page) => _pages.TryGetValue(page, out var found) && found.AnimatesAfterLastFrame;
+
     private void RenderPages()
     {
         foreach (var (id, page) in _pages)

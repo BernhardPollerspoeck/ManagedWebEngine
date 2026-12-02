@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using ManagedWebEngine.Core.Animations;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
@@ -47,6 +48,8 @@ internal sealed partial class Page : IDisposable
     private bool _completeSent;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
+    private AnimationTimeline? _animations;
+    private bool _frameTickPending;
 
     private IRenderSurface? _surface;
     private long _frameId;
@@ -618,7 +621,14 @@ internal sealed partial class Page : IDisposable
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
         var rendered = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride, _scroll,
-            _selection.Range, _elementScroll);
+            _selection.Range, _elementScroll, _animations);
+        _animations?.Events.Clear();
+        AnimatesAfterLastFrame = _animations is { NeedsFrames: true };
+        if (AnimatesAfterLastFrame)
+        {
+            ScheduleFrameTick();
+        }
+
         _fragments = rendered.Fragments;
         _scrollContainers = rendered.ScrollContainers;
         _scroll = rendered.Scroll;
@@ -654,6 +664,38 @@ internal sealed partial class Page : IDisposable
             _needsFrame |= _loadsDone;
         }
     }
+
+    /// <summary>
+    /// Whether the timeline asked for another animation frame when the last frame was rendered (tests: an idle page asks for
+    /// none). It changes only with the next frame, which waits for the host's FrameAck.
+    /// </summary>
+    internal bool AnimatesAfterLastFrame { get; private set; }
+
+    // The frame clock (#1184): while something animates, a frame about every 16 ms, still only after the host acknowledged
+    // the previous one (RenderIfNeeded waits for FrameAck); nothing while the page is idle.
+    private void ScheduleFrameTick()
+    {
+        if (_frameTickPending)
+        {
+            return;
+        }
+
+        _frameTickPending = true;
+        var document = _document;
+        _ = TickAsync();
+
+        async Task TickAsync()
+        {
+            await Task.Delay(FrameInterval);
+            _frameTickPending = false;
+            if (_document == document && document is not null)
+            {
+                _needsFrame = true;
+            }
+        }
+    }
+
+    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(16);
 
     public void Dispose()
     {
@@ -760,6 +802,9 @@ internal sealed partial class Page : IDisposable
         _styleEngine.SetStyleSheets(document, sheets);
 
         _document = document;
+        var started = _navigationStarted;
+        _animations = new AnimationTimeline(_styleEngine, () => Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+            _services.AnimationTime?.TotalMilliseconds);
         _documentSize = default;
         _baseUrl = baseUrl;
         _fragments = null;

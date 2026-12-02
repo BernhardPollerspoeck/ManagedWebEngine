@@ -42,17 +42,30 @@ if [ -f "$headless" ]; then
   while IFS= read -r page; do
     feature=$(basename "$(dirname "$page")")
     name=$(basename "$page" .html)
-    out="$results/screenshots/$feature/$name.png"
-    mkdir -p "$(dirname "$out")"
-    if message=$(timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page --timings 2>&1); then
-      rendered+=("$feature/$name")
-      # "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3" -> "| page | 1.2 | 3.4 | 5.6 | 0.7 | 2.1 | 40.3 |"
-      timings=$(echo "$message" | grep -m1 '^timings ' | sed -E 's/^timings parse=([^ ]*) style=([^ ]*) layout=([^ ]*) paint=([^ ]*) raster=([^ ]*) total=([^ ]*)$/| \1 | \2 | \3 | \4 | \5 | \6 |/')
-      if [ -n "$timings" ]; then render_timings+=("| $feature/$name $timings"); fi
+    mkdir -p "$results/screenshots/$feature"
+    # The animations pages (1 s animations) are shown at fixed times: 0 ms, 500 ms (50 %) and 1000 ms (end), as
+    # <page>-0.png, <page>-50.png and <page>-end.png (--animation-time, #1184); every other page once, as <page>.png.
+    if [ "$feature" = "animations" ]; then
+      shots=("$name-0:0" "$name-50:500" "$name-end:1000")
     else
-      render_failed+=("$feature/$name: $(echo "$message" | head -1)")
+      shots=("$name:")
     fi
-    echo "$message" >> "$results/render.log"
+    for shot in "${shots[@]}"; do
+      shot_name=${shot%%:*}
+      time=${shot#*:}
+      out="$results/screenshots/$feature/$shot_name.png"
+      extra=()
+      if [ -n "$time" ]; then extra=(--animation-time "$time"); fi
+      if message=$(timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page --timings "${extra[@]}" 2>&1); then
+        rendered+=("$feature/$shot_name")
+        # "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3" -> "| page | 1.2 | 3.4 | 5.6 | 0.7 | 2.1 | 40.3 |"
+        timings=$(echo "$message" | grep -m1 '^timings ' | sed -E 's/^timings parse=([^ ]*) style=([^ ]*) layout=([^ ]*) paint=([^ ]*) raster=([^ ]*) total=([^ ]*)$/| \1 | \2 | \3 | \4 | \5 | \6 |/')
+        if [ -n "$timings" ]; then render_timings+=("| $feature/$shot_name $timings"); fi
+      else
+        render_failed+=("$feature/$shot_name: $(echo "$message" | head -1)")
+      fi
+      echo "$message" >> "$results/render.log"
+    done
   done < <(find tests/reference-pages -mindepth 2 -maxdepth 2 -name '*.html' | sort)
 fi
 
