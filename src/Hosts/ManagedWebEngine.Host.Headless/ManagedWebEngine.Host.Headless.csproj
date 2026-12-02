@@ -19,6 +19,7 @@
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Skia\ManagedWebEngine.Images.Skia.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Svg\ManagedWebEngine.Images.Svg.csproj" />
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
   </ItemGroup>

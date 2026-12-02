@@ -3,6 +3,7 @@ using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
+using ManagedWebEngine.Images.Svg;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
@@ -42,6 +43,7 @@ public static class HeadlessEngine
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
             Images = new SkiaImageDecoder(),
+            VectorImages = new SvgImageDecoder(),
         });
     }
 }

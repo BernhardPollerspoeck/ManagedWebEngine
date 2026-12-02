@@ -11,7 +11,7 @@ namespace ManagedWebEngine.Core;
 /// Frame delivery and input are the page's (<see cref="Page"/>); the pipeline paints the viewport at the scroll position.
 /// </summary>
 internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine layoutEngine, IPaintPhase paintPhase,
-    IPaintBackend paintBackend, IPaintResources resources)
+    IPaintBackend paintBackend, IPaintResources resources, ImageCache? images = null)
 {
     /// <summary>True if the document needs a rendering update.</summary>
     public static bool NeedsUpdate(Document document) =>
@@ -34,6 +34,11 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
         scroll = ClampScroll(scroll, fragments.DocumentSize, viewport);
         var displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height));
+        if (images is not null)
+        {
+            displayList = images.RasterizeVectorImages(displayList, devicePixelRatio);
+        }
+
         paintBackend.Render(displayList, surface, devicePixelRatio, resources);
         surface.ReadPixels(destination, stride);
         return new RenderedFrame(fragments, scroll);

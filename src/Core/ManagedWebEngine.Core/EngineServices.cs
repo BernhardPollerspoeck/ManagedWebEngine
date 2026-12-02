@@ -23,4 +23,7 @@ public sealed record EngineServices
     public required IPaintPhase PaintPhase { get; init; }
     public required IPaintBackend Paint { get; init; }
     public required IImageDecoder Images { get; init; }
+
+    /// <summary>SVG images; without it, an SVG image stays broken.</summary>
+    public IVectorImageDecoder? VectorImages { get; init; }
 }
