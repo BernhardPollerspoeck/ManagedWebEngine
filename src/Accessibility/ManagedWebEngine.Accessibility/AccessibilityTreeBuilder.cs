@@ -227,23 +227,36 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
         return builder.ToString().Trim();
     }
 
-    // The union of the fragments of every node and its descendants, in document CSS px.
+    // In document CSS px: an element with box fragments has their union (its border boxes); a node without (text, inline
+    // elements) the union of its own fragments and those of its descendants.
     private static Dictionary<Node, Rect> BoundsOf(FragmentTree fragments)
     {
-        var bounds = new Dictionary<Node, Rect>();
+        var direct = new Dictionary<Node, Rect>();
+        var boxed = new HashSet<Node>();
         Walk(fragments.Root, 0, 0);
+        var bounds = new Dictionary<Node, Rect>(direct);
+        foreach (var (node, rect) in direct)
+        {
+            for (var ancestor = node.ParentNode; ancestor is not null and not Document && !boxed.Contains(ancestor);
+                 ancestor = ancestor.ParentNode)
+            {
+                bounds[ancestor] = bounds.TryGetValue(ancestor, out var old) ? Union(old, rect) : rect;
+            }
+        }
+
         return bounds;
 
         void Walk(Fragment fragment, float originX, float originY)
         {
             var x = originX + fragment.Offset.X;
             var y = originY + fragment.Offset.Y;
-            if (fragment.Node is { } node && fragment.Size.Width + fragment.Size.Height > 0)
+            if (fragment.Node is { } node and not Document && fragment.Size.Width + fragment.Size.Height > 0)
             {
                 var rect = new Rect(x, y, fragment.Size.Width, fragment.Size.Height);
-                for (Node? current = node; current is not null and not Document; current = current.ParentNode)
+                direct[node] = direct.TryGetValue(node, out var old) ? Union(old, rect) : rect;
+                if (fragment is BoxFragment)
                 {
-                    bounds[current] = bounds.TryGetValue(current, out var old) ? Union(old, rect) : rect;
+                    boxed.Add(node);
                 }
             }
 
