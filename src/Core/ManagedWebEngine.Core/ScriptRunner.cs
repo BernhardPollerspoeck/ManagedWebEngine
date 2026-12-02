@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Script;
 
@@ -8,27 +10,47 @@ namespace ManagedWebEngine.Core;
 /// The scripts of one document on the engine thread: its realm, the timers (setTimeout, setInterval) and the microtask
 /// queue (queueMicrotask). Every script and every timer callback is followed by a microtask checkpoint; every timer
 /// callback runs as its own task of the engine thread, so the rendering update and host messages run in between.
+/// The realm gets the document for its DOM bindings; the selector operations it cannot reach itself (matches, closest,
+/// querySelector) parse with the CSS parser and match with the page's style engine.
 /// </summary>
 internal sealed class ScriptRunner : IScriptHost, IDisposable
 {
     private readonly IScriptRealm _realm;
+    private readonly ICssParser _cssParser;
+    private readonly IStyleEngine _styleEngine;
     private readonly ScriptLimits _limits;
     private readonly Action<ConsoleLevel, string, string, int> _console;
+    private readonly Func<string, string, string?> _resolveModule;
+    private readonly Func<string, TimeSpan?, ScriptSource?> _loadModule;
     private readonly Queue<ScriptCallback> _microtasks = new();
     private readonly Dictionary<int, ScriptTimer> _timers = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private double _callStarted;
     private int _lastTimerId;
     private long _sequence;
     private bool _inCheckpoint;
     private bool _disposed;
     private CancellationTokenSource? _wake;
     private double _wakeAt;
+    private string? _lastSelectorText;
+    private SelectorList? _lastSelectors;
 
-    public ScriptRunner(IScriptEngine engine, string documentUrl, ScriptLimits limits, Action<ConsoleLevel, string, string, int> console)
+    /// <param name="resolveModule">A module specifier and the referrer's URL to the module's URL (null if it names none).</param>
+    /// <param name="loadModule">
+    /// The module script at a URL, fetched while the engine thread waits at most the given time (the time left of the running
+    /// script's time limit; null for no limit); null if it failed to load or did not arrive in time.
+    /// </param>
+    public ScriptRunner(IScriptEngine engine, Document document, ICssParser cssParser, IStyleEngine styleEngine, ScriptLimits limits,
+        Action<ConsoleLevel, string, string, int> console,
+        Func<string, string, string?> resolveModule, Func<string, TimeSpan?, ScriptSource?> loadModule)
     {
         _limits = limits;
         _console = console;
-        _realm = engine.CreateRealm(new ScriptRealmOptions(documentUrl, this) { Limits = limits });
+        _cssParser = cssParser;
+        _styleEngine = styleEngine;
+        _resolveModule = resolveModule;
+        _loadModule = loadModule;
+        _realm = engine.CreateRealm(new ScriptRealmOptions(document.Url.Href, this) { Limits = limits, Document = document });
     }
 
     /// <summary>Runs a classic script, reports an error to the console, then performs a microtask checkpoint.</summary>
@@ -39,7 +61,22 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
             return;
         }
 
-        Report(_realm.Evaluate(source));
+        Report(Timed(() => _realm.Evaluate(source)));
+        PerformMicrotaskCheckpoint();
+    }
+
+    /// <summary>
+    /// Runs a module script with its import graph (an <paramref name="inline"/> one under the document's URL), reports an
+    /// error to the console, then performs a microtask checkpoint.
+    /// </summary>
+    public void RunModule(ScriptSource source, bool inline)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Report(Timed(() => _realm.EvaluateModule(source, inline)));
         PerformMicrotaskCheckpoint();
     }
 
@@ -69,6 +106,53 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
 
     void IScriptHost.QueueMicrotask(ScriptCallback callback) => _microtasks.Enqueue(callback);
 
+    bool IScriptHost.MatchesSelector(Element element, string selectors) => _styleEngine.Matches(ParseSelectors(selectors), element);
+
+    Element? IScriptHost.QuerySelector(Node root, string selectors)
+    {
+        var list = ParseSelectors(selectors);
+        foreach (var element in Descendants(root))
+        {
+            if (_styleEngine.Matches(list, element))
+            {
+                return element;
+            }
+        }
+
+        return null;
+    }
+
+    IReadOnlyList<Element> IScriptHost.QuerySelectorAll(Node root, string selectors)
+    {
+        var list = ParseSelectors(selectors);
+        var matches = new List<Element>();
+        foreach (var element in Descendants(root))
+        {
+            if (_styleEngine.Matches(list, element))
+            {
+                matches.Add(element);
+            }
+        }
+
+        return matches;
+    }
+
+    string? IScriptHost.ResolveModule(string specifier, string referrerUrl) => _resolveModule(specifier, referrerUrl);
+
+    ScriptSource? IScriptHost.LoadModule(string url) => _disposed ? null : _loadModule(url, TimeLeft);
+
+    /// <summary>The time left of the running script's or callback's time limit; null without a time limit.</summary>
+    private TimeSpan? TimeLeft => _limits.Timeout is { } timeout
+        ? TimeSpan.FromMilliseconds(Math.Max(0, timeout.TotalMilliseconds - (Now - _callStarted)))
+        : null;
+
+    /// <summary>A script or callback in the realm, with its start noted for <see cref="TimeLeft"/>.</summary>
+    private ScriptResult Timed(Func<ScriptResult> call)
+    {
+        _callStarted = Now;
+        return call();
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -87,6 +171,47 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
 
     private double Now => _clock.Elapsed.TotalMilliseconds;
 
+    /// <summary>The parsed selector list; the last one is kept, as closest() and loops parse the same text again and again.</summary>
+    private SelectorList ParseSelectors(string text)
+    {
+        if (text == _lastSelectorText && _lastSelectors is not null)
+        {
+            return _lastSelectors;
+        }
+
+        var list = _cssParser.ParseSelector(text)
+                   ?? throw new DomException("SyntaxError", $"'{text}' is not a valid selector.");
+        _lastSelectorText = text;
+        _lastSelectors = list;
+        return list;
+    }
+
+    /// <summary>The element descendants of <paramref name="root"/> in tree order (pre-order, without the root).</summary>
+    private static IEnumerable<Element> Descendants(Node root)
+    {
+        var node = root.FirstChild;
+        while (node is not null)
+        {
+            if (node is Element element)
+            {
+                yield return element;
+            }
+
+            if (node.FirstChild is { } child)
+            {
+                node = child;
+                continue;
+            }
+
+            while (node is not null && node != root && node.NextSibling is null)
+            {
+                node = node.ParentNode;
+            }
+
+            node = node is null || node == root ? null : node.NextSibling;
+        }
+    }
+
     /// <summary>Runs queued microtasks until the queue is empty; a queue that keeps refilling is cut off after the time limit.</summary>
     private void PerformMicrotaskCheckpoint()
     {
@@ -101,7 +226,7 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
         {
             while (!_disposed && _microtasks.TryDequeue(out var microtask))
             {
-                Report(_realm.Invoke(microtask));
+                Report(Timed(() => _realm.Invoke(microtask)));
                 if (_limits.Timeout is { } timeout && Now - started > timeout.TotalMilliseconds && _microtasks.Count > 0)
                 {
                     _console(ConsoleLevel.Error,
@@ -194,7 +319,7 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
             _timers.Remove(timer.Id);
         }
 
-        Report(_realm.Invoke(timer.Callback));
+        Report(Timed(() => _realm.Invoke(timer.Callback)));
         PerformMicrotaskCheckpoint();
     }
 

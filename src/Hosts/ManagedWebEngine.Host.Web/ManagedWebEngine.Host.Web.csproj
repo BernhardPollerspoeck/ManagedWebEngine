@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Host.Web</RootNamespace>
+    <Description>The test browser of ManagedWebEngine as a web host: a page in the person's browser drives an engine page over one WebSocket (frames as PNG, input, history, console, timings, source, viewport and screenshots).</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Web.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Kestrel and its WebSockets: part of the ASP.NET Core shared framework, no extra package (as ManagedWebEngine.Cdp). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <!-- The headless host's composition root (HeadlessEngine.cs), PNG encoder and full-page renderer, as the MCP server uses them. -->
+    <ProjectReference Include="..\ManagedWebEngine.Host.Headless\ManagedWebEngine.Host.Headless.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The demo's address normalisation, shared as source so both hosts treat typed addresses the same. -->
+    <Compile Include="..\ManagedWebEngine.Host.Demo\AddressNormalizer.cs" Link="AddressNormalizer.cs" />
+    <!-- The demo's start page, opened in every new browser tab. -->
+    <None Include="..\ManagedWebEngine.Host.Demo\StartPage.html" Link="StartPage.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The client: one static page, served from the assembly. -->
+    <EmbeddedResource Include="wwwroot\*" LogicalName="ManagedWebEngine.Host.Web.wwwroot.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

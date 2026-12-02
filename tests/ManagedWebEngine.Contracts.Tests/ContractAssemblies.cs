@@ -27,6 +27,7 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Net.Cookies.InMemoryCookieStore).Assembly,
         typeof(ManagedWebEngine.Net.Cache.MemoryHttpCache).Assembly,
         typeof(ManagedWebEngine.Script.Jint.JintScriptEngine).Assembly,
+        typeof(ManagedWebEngine.Ipc.IpcEngineConnection).Assembly,
     ];
 
     public static string RepositoryRoot()

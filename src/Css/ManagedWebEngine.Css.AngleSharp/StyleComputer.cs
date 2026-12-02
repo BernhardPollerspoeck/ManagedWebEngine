@@ -533,6 +533,98 @@ internal static partial class StyleComputer
                 return Enum<Appearance>(value) is { } appearance ? s with { Appearance = appearance } : s;
             case PropertyId.UserSelect:
                 return Enum<UserSelect>(value) is { } userSelect ? s with { UserSelect = userSelect } : s;
+            case >= PropertyId.TransitionProperty and <= PropertyId.AnimationDelay when value is CssList { Items.Count: > 0 } list:
+                return ApplyAnimationProperty(s, property, list.Items);
+            default:
+                return s;
+        }
+    }
+
+    // The transition and animation longhands (#1184): the parser's comma list, item by item; an item of another type keeps
+    // the property as it was.
+    private static ComputedStyle ApplyAnimationProperty(ComputedStyle s, PropertyId property, IReadOnlyList<CssValue> items)
+    {
+        List<T>? Each<T>(Func<CssValue, T?> map) where T : struct
+        {
+            var result = new List<T>(items.Count);
+            foreach (var item in items)
+            {
+                if (map(item) is not { } mapped)
+                {
+                    return null;
+                }
+
+                result.Add(mapped);
+            }
+
+            return result;
+        }
+
+        static float? Ms(CssValue value) => value is CssTime time ? time.Milliseconds : null;
+
+        switch (property)
+        {
+            case PropertyId.TransitionProperty:
+                if (items is [CssKeyword { Value: Keyword.None }])
+                {
+                    return s with { TransitionProperty = [] };
+                }
+
+                return items.All(i => i is CssIdent) ? s with { TransitionProperty = [.. items.Select(i => ((CssIdent)i).Value)] } : s;
+            case PropertyId.AnimationName:
+                return items.All(i => i is CssIdent or CssKeyword { Value: Keyword.None })
+                    ? s with { AnimationName = [.. items.Select(i => (i as CssIdent)?.Value)] }
+                    : s;
+            case PropertyId.TransitionTimingFunction or PropertyId.AnimationTimingFunction:
+                if (!items.All(i => i is CssEasing))
+                {
+                    return s;
+                }
+
+                var easings = items.Select(i => ((CssEasing)i).Value).ToList();
+                return property == PropertyId.TransitionTimingFunction
+                    ? s with { TransitionTimingFunction = easings }
+                    : s with { AnimationTimingFunction = easings };
+            case PropertyId.TransitionDuration:
+                return Each(Ms) is { } transitionDuration ? s with { TransitionDuration = transitionDuration } : s;
+            case PropertyId.TransitionDelay:
+                return Each(Ms) is { } transitionDelay ? s with { TransitionDelay = transitionDelay } : s;
+            case PropertyId.AnimationDuration:
+                return Each(Ms) is { } animationDuration ? s with { AnimationDuration = animationDuration } : s;
+            case PropertyId.AnimationDelay:
+                return Each(Ms) is { } animationDelay ? s with { AnimationDelay = animationDelay } : s;
+            case PropertyId.AnimationIterationCount:
+                return Each<float>(v => v switch
+                {
+                    CssKeyword { Value: Keyword.Infinite } => float.PositiveInfinity,
+                    CssNumber number => number.Value,
+                    _ => null,
+                }) is { } counts ? s with { AnimationIterationCount = counts } : s;
+            case PropertyId.AnimationDirection:
+                return Each<AnimationDirection>(v => v switch
+                {
+                    CssKeyword { Value: Keyword.Normal } => AnimationDirection.Normal,
+                    CssKeyword { Value: Keyword.Reverse } => AnimationDirection.Reverse,
+                    CssKeyword { Value: Keyword.Alternate } => AnimationDirection.Alternate,
+                    CssKeyword { Value: Keyword.AlternateReverse } => AnimationDirection.AlternateReverse,
+                    _ => null,
+                }) is { } directions ? s with { AnimationDirection = directions } : s;
+            case PropertyId.AnimationFillMode:
+                return Each<AnimationFillMode>(v => v switch
+                {
+                    CssKeyword { Value: Keyword.None } => AnimationFillMode.None,
+                    CssKeyword { Value: Keyword.Forwards } => AnimationFillMode.Forwards,
+                    CssKeyword { Value: Keyword.Backwards } => AnimationFillMode.Backwards,
+                    CssKeyword { Value: Keyword.Both } => AnimationFillMode.Both,
+                    _ => null,
+                }) is { } fillModes ? s with { AnimationFillMode = fillModes } : s;
+            case PropertyId.AnimationPlayState:
+                return Each<AnimationPlayState>(v => v switch
+                {
+                    CssKeyword { Value: Keyword.Running } => AnimationPlayState.Running,
+                    CssKeyword { Value: Keyword.Paused } => AnimationPlayState.Paused,
+                    _ => null,
+                }) is { } playStates ? s with { AnimationPlayState = playStates } : s;
             default:
                 return s;
         }
@@ -657,6 +749,18 @@ internal static partial class StyleComputer
         PropertyId.FontKerning => s with { FontKerning = source.FontKerning },
         PropertyId.Appearance => s with { Appearance = source.Appearance },
         PropertyId.UserSelect => s with { UserSelect = source.UserSelect },
+        PropertyId.TransitionProperty => s with { TransitionProperty = source.TransitionProperty },
+        PropertyId.TransitionDuration => s with { TransitionDuration = source.TransitionDuration },
+        PropertyId.TransitionTimingFunction => s with { TransitionTimingFunction = source.TransitionTimingFunction },
+        PropertyId.TransitionDelay => s with { TransitionDelay = source.TransitionDelay },
+        PropertyId.AnimationName => s with { AnimationName = source.AnimationName },
+        PropertyId.AnimationDuration => s with { AnimationDuration = source.AnimationDuration },
+        PropertyId.AnimationTimingFunction => s with { AnimationTimingFunction = source.AnimationTimingFunction },
+        PropertyId.AnimationIterationCount => s with { AnimationIterationCount = source.AnimationIterationCount },
+        PropertyId.AnimationDirection => s with { AnimationDirection = source.AnimationDirection },
+        PropertyId.AnimationFillMode => s with { AnimationFillMode = source.AnimationFillMode },
+        PropertyId.AnimationPlayState => s with { AnimationPlayState = source.AnimationPlayState },
+        PropertyId.AnimationDelay => s with { AnimationDelay = source.AnimationDelay },
         _ => s,
     };
 

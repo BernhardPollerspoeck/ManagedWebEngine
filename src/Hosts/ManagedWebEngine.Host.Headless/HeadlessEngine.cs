@@ -1,9 +1,11 @@
+using System.Globalization;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Images.Svg;
+using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
@@ -31,8 +33,10 @@ public static class HeadlessEngine
     /// are used, so a page renders the same on every machine (CLAUDE.md, test rules); <paramref name="useSystemFonts"/>
     /// adds the system fonts, with the embedded ones as fallback (the MCP server's option). <paramref name="timings"/>, if
     /// given, receives the phase timings of each page before its frames (see <see cref="EngineServices.Timings"/>).
+    /// <paramref name="animationTime"/> fixes the animation time (see <see cref="EngineServices.AnimationTime"/>).
     /// </summary>
-    public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null)
+    public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null,
+        TimeSpan? animationTime = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var block = new BlockFormattingContext();
@@ -58,6 +62,33 @@ public static class HeadlessEngine
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),
             Timings = timings,
+            // Frames of the headless host are screenshots: the caret of a focused field stays on.
+            CaretBlinkInterval = null,
+            AnimationTime = animationTime,
         });
     }
+
+    /// <summary>
+    /// Starts the same engine in its own process (the renderer program next to this assembly) and returns the host's end of
+    /// the connection to it; see <see cref="IpcEngineConnection"/>. The phase timings stay in that process. As in
+    /// <see cref="Start"/>, the caret of a focused field stays on and <paramref name="animationTime"/> fixes the animation time.
+    /// </summary>
+    public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null)
+    {
+        List<string> arguments = ["--no-caret-blink"];
+        if (useSystemFonts)
+        {
+            arguments.Add("--system-fonts");
+        }
+
+        if (animationTime is { } time)
+        {
+            arguments.AddRange(["--animation-time", time.TotalMilliseconds.ToString(CultureInfo.InvariantCulture)]);
+        }
+
+        return IpcEngineConnection.Start(RendererPath, arguments);
+    }
+
+    /// <summary>The renderer program, copied next to the headless host by the build.</summary>
+    public static string RendererPath => Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll");
 }

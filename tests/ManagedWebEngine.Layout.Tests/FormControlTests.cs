@@ -119,6 +119,43 @@ public sealed class FormControlTests
     }
 
     [Fact]
+    public void The_form_state_value_replaces_the_attribute_and_a_password_state_is_masked()
+    {
+        var page = new LayoutHarness();
+        var text = Control(page, "input", BareControlStyle, ("value", "attribute"));
+        var password = Control(page, "input", BareControlStyle, ("type", "password"), ("value", "abc"));
+        var textarea = Control(page, "textarea", BareControlStyle);
+        text.GetOrCreateFormState("attribute").SetValue("typed", 5);
+        password.GetOrCreateFormState("abc").SetValue("secret", 6);
+        textarea.GetOrCreateFormState(string.Empty).SetValue("note", 4);
+
+        var texts = page.Layout().Texts().Select(FragmentQueries.TextOf).Where(t => t.Trim().Length > 0).ToList();
+
+        Assert.Equal(["typed", "••••••", "note"], texts);
+    }
+
+    [Fact]
+    public void A_value_wider_than_the_field_scrolls_so_the_caret_at_its_end_stays_visible()
+    {
+        var page = new LayoutHarness();
+        var input = Control(page, "input", BareControlStyle, ("size", "5"));
+        var state = input.GetOrCreateFormState(string.Empty);
+        state.SetValue("abcdefghij", 10);
+
+        var tree = page.Layout();
+        var box = tree.BoxOf(input);
+        var text = tree.Texts().Single(t => FragmentQueries.TextOf(t) == "abcdefghij");
+
+        // Ten characters of 8 px in a 40 px field: shifted left so the caret (1 px) at the end fits.
+        Assert.Equal(10 * 8 + 1 - 5 * 8, state.ScrollLeft);
+        Assert.Equal(box.X - state.ScrollLeft, text.X);
+
+        state.Select(0, 0);
+        page.Layout();
+        Assert.Equal(0, state.ScrollLeft);
+    }
+
+    [Fact]
     public void Hidden_inputs_generate_no_box()
     {
         var page = new LayoutHarness();

@@ -3,7 +3,10 @@ using Avalonia.Threading;
 
 namespace ManagedWebEngine.Host.Demo;
 
-/// <summary>The demo window: <c>ManagedWebEngine.Host.Demo [url-or-file]</c>; without an argument the built-in start page opens.</summary>
+/// <summary>
+/// The demo window: <c>ManagedWebEngine.Host.Demo [--out-of-process] [url-or-file]</c>; without a URL the built-in start page
+/// opens, with --out-of-process the engine runs in its own process (the renderer program).
+/// </summary>
 internal static class Program
 {
     /// <summary>The built-in start page next to the program.</summary>

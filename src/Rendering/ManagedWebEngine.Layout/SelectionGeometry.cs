@@ -1,3 +1,4 @@
+using ManagedWebEngine.Text;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Primitives;
@@ -43,23 +44,71 @@ internal static class SelectionGeometry
         return pen;
     }
 
+    /// <summary>
+    /// The horizontal extent, from the fragment's left edge, of the glyphs of the rendered characters from
+    /// <paramref name="from"/> to <paramref name="to"/> (exclusive). In a right-to-left run the glyphs are in visual order, so
+    /// the extent is the one of the glyphs whose cluster lies in the range, not the distance between two boundaries.
+    /// </summary>
+    public static (float Left, float Right) SpanX(TextFragment text, int from, int to)
+    {
+        var run = text.Glyphs;
+        var pen = 0f;
+        float? left = null;
+        var right = 0f;
+        for (var g = 0; g < run.GlyphIds.Length; g++)
+        {
+            var advance = run.Advances[g];
+            if (run.Clusters[g] >= from && run.Clusters[g] < to)
+            {
+                left ??= pen;
+                right = pen + advance;
+            }
+
+            pen += advance;
+        }
+
+        return left is { } start ? (start, right) : (BoundaryX(text, from), BoundaryX(text, from));
+    }
+
+    /// <summary>True if the glyphs of the run are in visual order of a right-to-left run: the clusters fall from left to right.</summary>
+    private static bool IsRightToLeft(GlyphRun run) => run.Clusters.Length > 1 && run.Clusters[0] > run.Clusters[^1];
+
+    // The text index after the characters of the glyph's cluster: the next higher cluster of the run, or the end of the run.
+    private static int ClusterEnd(GlyphRun run, int glyph, int runEnd)
+    {
+        var cluster = run.Clusters[glyph];
+        var next = runEnd;
+        foreach (var other in run.Clusters)
+        {
+            if (other > cluster && other < next)
+            {
+                next = other;
+            }
+        }
+
+        return next;
+    }
+
     /// <summary>The rendered character boundary nearest to <paramref name="x"/> (from the fragment's left edge).</summary>
     public static int BoundaryAt(TextFragment text, float x)
     {
         var run = text.Glyphs;
+        var end = run.TextStart + run.TextLength;
+        var rtl = IsRightToLeft(run);
         var pen = 0f;
         for (var g = 0; g < run.GlyphIds.Length; g++)
         {
             var advance = run.Advances[g];
             if (x < pen + advance / 2)
             {
-                return run.Clusters[g];
+                // In a right-to-left run the left half of a glyph is the end of its characters, the right half their start.
+                return rtl ? ClusterEnd(run, g, end) : run.Clusters[g];
             }
 
             pen += advance;
         }
 
-        return run.TextStart + run.TextLength;
+        return rtl ? run.Clusters[^1] : end;
     }
 
     /// <summary>The nearest text position to the point, or null if there is no text.</summary>
@@ -104,8 +153,7 @@ internal static class SelectionGeometry
                 continue;
             }
 
-            var left = BoundaryX(placed.Text, from);
-            var right = BoundaryX(placed.Text, to);
+            var (left, right) = SpanX(placed.Text, from, to);
             rects.Add(new Rect(placed.Position.X + left, placed.Position.Y, right - left, placed.Text.Size.Height));
         }
 

@@ -3,6 +3,7 @@ using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Images.Svg;
+using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
@@ -51,4 +52,11 @@ internal static class DemoEngine
             Script = new JintScriptEngine(),
         });
     }
+
+    /// <summary>
+    /// Starts the engine in its own process: the renderer program next to the demo, with the system fonts like
+    /// <see cref="Start"/>; see <see cref="IpcEngineConnection"/>.
+    /// </summary>
+    public static IEngineConnection StartOutOfProcess() =>
+        IpcEngineConnection.Start(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"]);
 }

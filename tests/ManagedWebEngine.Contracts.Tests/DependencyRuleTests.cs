@@ -25,6 +25,9 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.Host.Abstractions"] = [],
     };
 
+    // Section 6: the accessibility tree is a library of the engine (no contract of its own), used by Core.
+    private const string Accessibility = "ManagedWebEngine.Accessibility";
+
     private static readonly Dictionary<string, Project> Projects = LoadProjects();
 
     [Fact]
@@ -49,12 +52,38 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
-    public void Core_references_only_dom_and_abstractions()
+    public void Core_references_only_dom_abstractions_and_the_accessibility_library()
     {
         var core = Projects["ManagedWebEngine.Core"];
 
         Assert.Empty(core.PackageReferences);
-        Assert.All(core.ProjectReferences, name => Assert.True(IsContract(name), name));
+        Assert.All(core.ProjectReferences, name => Assert.True(IsContract(name) || name == Accessibility, name));
+    }
+
+    [Fact]
+    public void Accessibility_references_exactly_the_designed_projects_and_no_package()
+    {
+        var accessibility = Projects[Accessibility];
+
+        Assert.Empty(accessibility.PackageReferences);
+        Assert.Equal(
+            ["ManagedWebEngine.Css.Abstractions", "ManagedWebEngine.Dom", "ManagedWebEngine.Host.Abstractions",
+                "ManagedWebEngine.Layout.Abstractions"],
+            accessibility.ProjectReferences.Order());
+    }
+
+    [Fact]
+    public void Ipc_references_only_the_host_contract_and_no_package_and_the_renderer_is_a_composition_root()
+    {
+        var ipc = Projects["ManagedWebEngine.Ipc"];
+        var renderer = Projects["ManagedWebEngine.Renderer"];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions"], ipc.ProjectReferences);
+        Assert.Empty(ipc.PackageReferences);
+        Assert.False(ipc.IsHost);
+        Assert.True(renderer.IsHost);
+        Assert.Contains("ManagedWebEngine.Ipc", renderer.ProjectReferences);
+        Assert.Contains("ManagedWebEngine.Core", renderer.ProjectReferences);
     }
 
     [Fact]
@@ -64,6 +93,28 @@ public sealed class DependencyRuleTests
 
         Assert.All(implementations, project =>
             Assert.All(project.ProjectReferences, name => Assert.True(IsContract(name), $"{project.Name} -> {name}")));
+    }
+
+    [Fact]
+    public void The_web_host_references_only_host_abstractions_and_the_headless_host_and_no_package()
+    {
+        var web = Projects["ManagedWebEngine.Host.Web"];
+
+        Assert.True(web.IsHost);
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Headless"], web.ProjectReferences.Order());
+        Assert.Empty(web.PackageReferences);
+    }
+
+    // Section 6: the Avalonia controls carry no engine: Host.Abstractions and Avalonia only.
+    [Theory]
+    [InlineData("ManagedWebEngine.Host.Avalonia")]
+    [InlineData("ManagedWebEngine.Host.Avalonia.DevTools")]
+    public void Avalonia_controls_reference_only_host_abstractions_and_avalonia(string name)
+    {
+        var project = Projects[name];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions"], project.ProjectReferences);
+        Assert.Equal(["Avalonia"], project.PackageReferences);
     }
 
     private static bool IsContract(string name) =>
@@ -86,8 +137,9 @@ public sealed class DependencyRuleTests
                 .Select(e => Path.GetFileNameWithoutExtension(e.Attribute("Include")!.Value.Replace('\\', '/')))
                 .ToList();
             var packageReferences = xml.Descendants("PackageReference").Select(e => e.Attribute("Include")!.Value).ToList();
-            // Hosts and tools (the MCP server) are composition roots: they may name implementations.
-            var isHost = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) is "Hosts" or "Tooling";
+            // Hosts, tools (the MCP server) and the renderer program are composition roots: they may name implementations.
+            var isHost = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) is "Hosts" or "Tooling"
+                || Path.GetFileNameWithoutExtension(path) == "ManagedWebEngine.Renderer";
             return new Project(Path.GetFileNameWithoutExtension(path), isHost, projectReferences, packageReferences);
         }
     }

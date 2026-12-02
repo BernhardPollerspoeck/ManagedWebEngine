@@ -124,6 +124,8 @@ public sealed class LineBreakBox(Node? node, ComputedStyle style) : Box(node, st
 /// <summary>
 /// Atom: &lt;img&gt;, resolved through IImageLookup by the builder. Image and NaturalSize are null while loading or broken;
 /// NaturalSize is also null for an image without a natural size, whose NaturalRatio may still be known (an SVG with a viewBox).
+/// An &lt;iframe&gt; is a replaced box without image and natural size (300×150 by default) whose <see cref="Frame"/> holds
+/// its nested document, resolved through IFrameLookup by the builder.
 /// </summary>
 public sealed class ReplacedBox : Box
 {
@@ -142,6 +144,9 @@ public sealed class ReplacedBox : Box
 
     /// <summary>The natural aspect ratio (width / height) when NaturalSize is null; null if the image has none.</summary>
     public float? NaturalRatio { get; }
+
+    /// <summary>The nested document of an iframe, placed into its content box as a <see cref="FrameFragment"/>; null otherwise.</summary>
+    public FrameContent? Frame { get; init; }
 
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Atom;
 }

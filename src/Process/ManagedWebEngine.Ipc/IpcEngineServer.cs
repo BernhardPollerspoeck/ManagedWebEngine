@@ -1,0 +1,76 @@
+using ManagedWebEngine.Host;
+
+namespace ManagedWebEngine.Ipc;
+
+/// <summary>
+/// The renderer's side of the boundary: serves one engine over one connection. Host messages from the stream go to the
+/// engine; engine messages go to the stream, with each frame's pixels copied into shared memory first. The host's FrameAck
+/// frees the frame's slot and is passed on to the engine, so the engine keeps its back-pressure (one frame per page in flight).
+/// </summary>
+public static class IpcEngineServer
+{
+    /// <summary>Runs until the host closes the connection (or the process on the other side ends).</summary>
+    public static async Task ServeAsync(IEngineConnection engine, Stream stream, string framesDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentException.ThrowIfNullOrEmpty(framesDirectory);
+
+        using var frames = new SharedFrameWriter(framesDirectory);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, stop), CancellationToken.None);
+        try
+        {
+            while (await MessageFraming.ReadAsync(stream, stop.Token).ConfigureAwait(false) is { } json)
+            {
+                var message = IpcSerializer.DeserializeHostMessage(json);
+                if (message is FrameAck ack)
+                {
+                    frames.Release(ack.Page, ack.FrameId);
+                }
+
+                await engine.SendAsync(message, stop.Token).ConfigureAwait(false);
+                if (message is ClosePage close)
+                {
+                    frames.ReleasePage(close.Page);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or OperationCanceledException)
+        {
+            // The host is gone or the caller stopped the server.
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            await toHost.ConfigureAwait(false);
+        }
+    }
+
+    // If this direction stops (the host is gone, a frame cannot be copied), the other one stops too, so the renderer ends and
+    // the host sees the end of the connection instead of waiting for messages that never come.
+    private static async Task ForwardToHostAsync(IEngineConnection engine, Stream stream, SharedFrameWriter frames,
+        CancellationTokenSource stop)
+    {
+        var cancellationToken = stop.Token;
+        try
+        {
+            await foreach (var message in engine.ReadMessagesAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var outgoing = message is FrameReady frame
+                    ? frame with { Buffer = frames.Write(frame.Page, frame.FrameId, engine.Frames.GetPixels(frame.Buffer), frame.Buffer.Stride) }
+                    : message;
+                await MessageFraming.WriteAsync(stream, IpcSerializer.Serialize(outgoing), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The host is gone or the server stops.
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+        }
+    }
+}

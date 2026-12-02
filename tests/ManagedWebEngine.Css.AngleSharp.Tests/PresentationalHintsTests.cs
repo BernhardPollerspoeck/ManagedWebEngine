@@ -211,6 +211,22 @@ public sealed class PresentationalHintsTests
         Assert.Equal(LengthKind.Auto, StyledDocument.Of(zero).Width.Kind);
     }
 
+    [Fact]
+    public void Width_and_height_on_iframes_map_to_the_dimension_properties_below_author_styles()
+    {
+        var page = new StyledDocument();
+        var embed = page.Add("iframe", ("width", "560"), ("height", "315"));
+        var percent = page.Add("iframe", ("width", "50%"), ("height", "0"));
+        var styled = page.Add("iframe", ("width", "560"), ("id", "s"));
+        page.Style("#s { width: 100px }");
+
+        Assert.Equal(new LengthPercentageAuto(560, LengthKind.Length), StyledDocument.Of(embed).Width);
+        Assert.Equal(new LengthPercentageAuto(315, LengthKind.Length), StyledDocument.Of(embed).Height);
+        Assert.Equal(new LengthPercentageAuto(50, LengthKind.Percentage), StyledDocument.Of(percent).Width);
+        Assert.Equal(new LengthPercentageAuto(0, LengthKind.Length), StyledDocument.Of(percent).Height);
+        Assert.Equal(new LengthPercentageAuto(100, LengthKind.Length), StyledDocument.Of(styled).Width);
+    }
+
     [Theory]
     [InlineData("1", 12)]
     [InlineData("2", 14.222222f)]

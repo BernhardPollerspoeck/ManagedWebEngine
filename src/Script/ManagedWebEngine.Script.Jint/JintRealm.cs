@@ -9,18 +9,32 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
+using Jint.Runtime.Modules;
+using ManagedWebEngine.Script.Jint.Bindings;
 
 namespace ManagedWebEngine.Script.Jint;
 
 /// <summary>
 /// The realm of one document on its own Jint engine. Jint resets its constraints (statements, time) for every script;
-/// <see cref="Invoke"/> resets them itself, so every evaluation and callback gets the full budget.
+/// <see cref="Invoke"/> and <see cref="EvaluateModule"/> reset them themselves, so every evaluation and callback gets the full
+/// budget. Module scripts run on Jint's module support: <see cref="HostModuleLoader"/> resolves and fetches through the host,
+/// and Jint's own module cache per engine is the realm's module map (one evaluation per URL).
 /// </summary>
 internal sealed partial class JintRealm : IScriptRealm
 {
     private readonly Engine _engine;
     private readonly IScriptHost _host;
     private readonly string _documentUrl;
+
+    // The text of the module script EvaluateModule is running, by its key, while it runs.
+    private readonly Dictionary<string, string> _entryTexts = new(StringComparer.Ordinal);
+
+    // Inline module scripts run under a key of their own (they are never in the module map); the key's document URL.
+    private readonly Dictionary<string, string> _inlineUrls = new(StringComparer.Ordinal);
+    private int _inlineModules;
+
+    // The base URL of a module whose response came from another URL (a redirect), by its key.
+    private readonly Dictionary<string, string> _baseUrls = new(StringComparer.Ordinal);
 
     public JintRealm(ScriptRealmOptions options)
     {
@@ -29,6 +43,7 @@ internal sealed partial class JintRealm : IScriptRealm
         var limits = options.Limits;
         _engine = new Engine(engineOptions =>
         {
+            engineOptions.EnableModules(new HostModuleLoader(this));
             if (limits.Timeout is { } timeout)
             {
                 engineOptions.TimeoutInterval(timeout);
@@ -50,6 +65,10 @@ internal sealed partial class JintRealm : IScriptRealm
             }
         });
         DefineStandardGlobals();
+        if (options.Document is { } document)
+        {
+            _ = new DomBindings(_engine, _host, document);
+        }
     }
 
     public ScriptResult Evaluate(ScriptSource source)
@@ -66,6 +85,39 @@ internal sealed partial class JintRealm : IScriptRealm
         catch (Exception exception) when (ToError(exception, source.Url) is { } error)
         {
             return new ScriptResult(error);
+        }
+    }
+
+    public ScriptResult EvaluateModule(ScriptSource source, bool inline = false)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
+        var key = source.Url;
+        if (inline)
+        {
+            key = $"{source.Url}#inline-module-{++_inlineModules}";
+            _inlineUrls[key] = source.Url;
+        }
+
+        _entryTexts[key] = text;
+        if (source.BaseUrl is { } baseUrl && baseUrl != key)
+        {
+            _baseUrls[key] = baseUrl;
+        }
+
+        try
+        {
+            _engine.Constraints.Reset();
+            _engine.Modules.Import(key);
+            return ScriptResult.Success;
+        }
+        catch (Exception exception) when (ToError(exception, source.Url) is { } error)
+        {
+            return new ScriptResult(error);
+        }
+        finally
+        {
+            _entryTexts.Remove(key);
         }
     }
 
@@ -185,16 +237,16 @@ internal sealed partial class JintRealm : IScriptRealm
     private PropertyDescriptor Method(string name, Func<JsValue, JsValue[], JsValue> body) =>
         new(new ClrFunction(_engine, name, body), writable: true, enumerable: true, configurable: true);
 
-    /// <summary>The script position of the running host call: the innermost script frame.</summary>
+    /// <summary>The script position of the running host call: the innermost script frame of a page script.</summary>
     private (string Url, int Line) CallerPosition()
     {
         // Jint's stack text has one frame per line, innermost first: "   at name (url:line:column)".
         foreach (var frame in _engine.Advanced.StackTrace.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var match = FramePosition().Match(frame.Trim());
-            if (match.Success)
+            if (match.Success && match.Groups["url"].Value != DomBindings.SourceUrl)
             {
-                return (match.Groups["url"].Value, int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
+                return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }
         }
 
@@ -287,7 +339,10 @@ internal sealed partial class JintRealm : IScriptRealm
         return value is global::Jint.Native.Function.Function ? new JintCallback(value, [], null) : Display(value);
     }
 
-    private static ScriptError? ToError(Exception exception, string url)
+    /// <summary>The URL to show for a script position: an inline module script's key becomes its document's URL.</summary>
+    private string DisplayUrl(string location) => _inlineUrls.TryGetValue(location, out var url) ? url : location;
+
+    private ScriptError? ToError(Exception exception, string url)
     {
         switch (exception)
         {
@@ -304,9 +359,14 @@ internal sealed partial class JintRealm : IScriptRealm
                 var name = script.Error is ObjectInstance error && error.Get("name") is JsString errorName ? errorName.ToString() : null;
                 var message = name is null ? script.Message : $"{name}: {script.Message}";
                 var kind = name == "SyntaxError" ? ScriptErrorKind.Syntax : ScriptErrorKind.Runtime;
-                return new ScriptError(kind, message, script.JavaScriptStackTrace, location.SourceFile ?? url, location.Start.Line,
-                    location.Start.Column + 1);
+                var file = string.IsNullOrEmpty(location.SourceFile) ? url : DisplayUrl(location.SourceFile);
+                return new ScriptError(kind, message, script.JavaScriptStackTrace, file, location.Start.Line,
+                    location.Start.Line > 0 ? location.Start.Column + 1 : 0);
             }
+
+            case PromiseRejectedException rejected:
+                // A module whose top-level await rejected.
+                return new ScriptError(ScriptErrorKind.Runtime, rejected.Message, null, url, 0, 0);
 
             case TimeoutException:
                 return new ScriptError(ScriptErrorKind.Limit, "The script ran longer than the time limit and was stopped.", null, url, 0, 0);
@@ -328,6 +388,54 @@ internal sealed partial class JintRealm : IScriptRealm
 
     [GeneratedRegex(@"^at (?:.* \()?(?<url>.*):(?<line>\d+):(?<column>\d+)\)?$")]
     private static partial Regex FramePosition();
+
+    /// <summary>
+    /// Resolves module specifiers and fetches module scripts through the host. The module script <see cref="EvaluateModule"/>
+    /// runs comes from its text instead; JSON and CSS modules (import attributes) are not supported. A module is keyed by
+    /// its requested URL; its relative imports resolve against its base URL (the response URL after a redirect).
+    /// </summary>
+    private sealed class HostModuleLoader(JintRealm realm) : IModuleLoader
+    {
+        public ResolvedSpecifier Resolve(string? referencingModuleLocation, ModuleRequest moduleRequest)
+        {
+            var specifier = moduleRequest.Specifier;
+            if (referencingModuleLocation is null && realm._entryTexts.ContainsKey(specifier))
+            {
+                return new ResolvedSpecifier(moduleRequest, specifier, null, SpecifierType.RelativeOrAbsolute);
+            }
+
+            if (moduleRequest.Attributes is { Length: > 0 })
+            {
+                throw new JavaScriptException(realm._engine.Intrinsics.TypeError,
+                    $"Failed to load the module \"{specifier}\": JSON and CSS modules are not supported.");
+            }
+
+            var referrer = string.IsNullOrEmpty(referencingModuleLocation) ? realm._documentUrl
+                : realm._baseUrls.TryGetValue(referencingModuleLocation, out var baseUrl) ? baseUrl
+                : realm.DisplayUrl(referencingModuleLocation);
+            var url = realm._host.ResolveModule(specifier, referrer)
+                ?? throw new JavaScriptException(realm._engine.Intrinsics.TypeError,
+                    $"Failed to resolve module specifier \"{specifier}\" from {referrer}.");
+            return new ResolvedSpecifier(moduleRequest, url, null, SpecifierType.RelativeOrAbsolute);
+        }
+
+        public Module LoadModule(Engine engine, ResolvedSpecifier resolved)
+        {
+            if (realm._entryTexts.TryGetValue(resolved.Key, out var entry))
+            {
+                return ModuleFactory.BuildSourceTextModule(engine, resolved, entry);
+            }
+
+            var loaded = realm._host.LoadModule(resolved.Key)
+                ?? throw new JavaScriptException(engine.Intrinsics.TypeError, $"Failed to fetch the module script {resolved.Key}.");
+            if (loaded.BaseUrl is { } baseUrl && baseUrl != resolved.Key)
+            {
+                realm._baseUrls[resolved.Key] = baseUrl;
+            }
+
+            return ModuleFactory.BuildSourceTextModule(engine, resolved, loaded.Text);
+        }
+    }
 
     /// <summary>A script function (with its extra timer arguments) or, for a string timer handler, the code to evaluate.</summary>
     private sealed class JintCallback(JsValue function, JsValue[] arguments, string? code) : ScriptCallback

@@ -23,7 +23,7 @@ public sealed class TextSelectionTests
     // Lines of 30 px: the first paragraph from y 0 to 30, the second from 30 to 60.
     private const string Style = "<style>body{margin:0;font:20px/30px sans-serif;color:#000;background:#fff}p{margin:0}</style>";
 
-    private static readonly PageId Page = new(1);
+    internal static readonly PageId Page = new(1);
 
     [Fact]
     public async Task Drag_over_two_paragraphs_selects_both_and_copies_them_with_a_line_feed_between()
@@ -131,10 +131,158 @@ public sealed class TextSelectionTests
         Assert.Equal(60, scroll.Y);
     }
 
-    private static PointerInput Pointer(PointerAction action, float x, float y, long time, MouseButton button, MouseButtons buttons) =>
+    [Fact]
+    public async Task Shift_click_extends_the_selection_from_the_anchor_in_both_directions()
+    {
+        await using var session = await Session.OpenAsync(Style + "<p>Hello world</p><p>Second paragraph</p><p>Third</p>");
+
+        await session.ClickAsync(1, 15, 1000);
+        await session.ClickAsync(390, 45, 3000, Modifiers.Shift);
+        Assert.Equal("Hello world\nSecond paragraph", await session.CopyAsync());
+
+        // A later Shift+click above the anchor turns the selection round: the anchor stays where the first click put it.
+        await session.ClickAsync(390, 75, 5000);
+        await session.ClickAsync(1, 45, 7000, Modifiers.Shift);
+        Assert.Equal("Second paragraph\nThird", await session.CopyAsync());
+    }
+
+    [Fact]
+    public async Task Shift_right_extends_by_a_character_and_shift_left_takes_it_back()
+    {
+        await using var session = await Session.OpenAsync(Style + "<p>Hello world again</p>");
+        await session.ClickAsync(1, 15, 1000);
+
+        for (var i = 0; i < 3; i++)
+        {
+            await session.KeyAsync("ArrowRight", Modifiers.Shift);
+        }
+
+        Assert.Equal("Hel", await session.CopyAsync());
+
+        await session.KeyAsync("ArrowLeft", Modifiers.Shift);
+        Assert.Equal("He", await session.CopyAsync());
+    }
+
+    [Fact]
+    public async Task Ctrl_shift_right_and_left_extend_by_a_word()
+    {
+        await using var session = await Session.OpenAsync(Style + "<p>Hello   world again</p><p>Next block</p>");
+        await session.ClickAsync(1, 15, 1000);
+
+        await session.KeyAsync("ArrowRight", Modifiers.Shift | Modifiers.Control);
+        Assert.Equal("Hello ", await session.CopyAsync());
+
+        await session.KeyAsync("ArrowRight", Modifiers.Shift | Modifiers.Control);
+        Assert.Equal("Hello world ", await session.CopyAsync());
+
+        await session.KeyAsync("ArrowLeft", Modifiers.Shift | Modifiers.Control);
+        Assert.Equal("Hello ", await session.CopyAsync());
+
+        // From the end of the first paragraph the next word is in the next block.
+        await session.KeyAsync("ArrowRight", Modifiers.Shift | Modifiers.Control);
+        await session.KeyAsync("ArrowRight", Modifiers.Shift | Modifiers.Control);
+        await session.KeyAsync("ArrowRight", Modifiers.Shift | Modifiers.Control);
+        Assert.Equal("Hello world again\nNext ", await session.CopyAsync());
+    }
+
+    [Fact]
+    public async Task Shift_arrows_do_nothing_without_a_selection_and_the_page_scrolls_instead()
+    {
+        // A line wider than the viewport, so the page can scroll sideways.
+        await using var session = await Session.OpenAsync(Style + "<p style=\"width:2000px\">A very wide line</p>");
+
+        await session.KeyAsync("ArrowRight", Modifiers.Shift);
+
+        var scroll = await session.ReadUntilAsync<ScrollPositionChanged>();
+        Assert.Equal(40, scroll.X);
+        Assert.Null(await session.CopyAsync());
+    }
+
+    [Fact]
+    public async Task Shift_right_goes_on_logically_through_a_right_to_left_word_in_a_left_to_right_paragraph()
+    {
+        await using var session = await Session.OpenAsync(Style + "<meta charset=\"utf-8\"><p>ab \u05D0\u05D1\u05D2 cd</p>");
+        await session.ClickAsync(1, 15, 1000);
+
+        // The paragraph's direction decides: Right always moves forward in the text, also inside the Hebrew run.
+        for (var i = 0; i < 5; i++)
+        {
+            await session.KeyAsync("ArrowRight", Modifiers.Shift);
+        }
+
+        Assert.Equal("ab \u05D0\u05D1", await session.CopyAsync());
+    }
+
+    [Fact]
+    public async Task Triple_click_selects_the_paragraph_around_the_click()
+    {
+        await using var session = await Session.OpenAsync(Style + "<p>Hello world</p><p>Second <b>bold</b> paragraph</p><p>Third</p>");
+
+        // The second paragraph, clicked in the bold word: the text of the nearest block, not of the inline element.
+        await session.ClickAsync(95, 45, 2000);
+        await session.ClickAsync(95, 45, 2100);
+        await session.ClickAsync(95, 45, 2200);
+        Assert.Equal("Second bold paragraph", await session.CopyAsync());
+
+        // A press far apart in time starts again with a single click, which clears.
+        await session.ClickAsync(40, 15, 9000);
+        Assert.Null(await session.CopyAsync());
+    }
+
+    [Fact]
+    public async Task Copying_a_line_with_right_to_left_text_gives_the_logical_order()
+    {
+        await using var session = await Session.OpenAsync(Style + "<meta charset=\"utf-8\"><p>abc \u05D0\u05D1\u05D2 def</p><p dir=\"rtl\">\u05D0\u05D1\u05D2 xyz \u05D3\u05D4</p>");
+
+        await session.SendAsync(new KeyInput(Page, KeyAction.Down, "a", "KeyA", Modifiers.Control, false, 0));
+
+        Assert.Equal("abc \u05D0\u05D1\u05D2 def\n\u05D0\u05D1\u05D2 xyz \u05D3\u05D4", await session.CopyAsync());
+    }
+
+    [Fact]
+    public async Task Selecting_right_to_left_text_highlights_the_glyphs_of_the_characters_and_arrows_move_visually()
+    {
+        // Five Hebrew letters, right aligned: the first letter is the right-most one.
+        await using var session = await Session.OpenAsync(Style + "<meta charset=\"utf-8\"><p dir=\"rtl\">\u05D0\u05D1\u05D2\u05D3\u05D4</p>");
+
+        // A press right of the line puts the anchor at the logical start; Shift+Left (visually left) takes in the next letters.
+        await session.ClickAsync(398, 15, 1000);
+        await session.KeyAsync("ArrowLeft", Modifiers.Shift);
+        await session.KeyAsync("ArrowLeft", Modifiers.Shift);
+        var pixels = await session.FramePixelsAsync();
+
+        Assert.Equal("\u05D0\u05D1", await session.CopyAsync());
+        var highlight = PaintPhase.Highlight;
+        Assert.Equal((highlight.R, highlight.G, highlight.B), Probe(pixels, 395, 4));
+        Assert.Equal((255, 255, 255), Probe(pixels, 340, 4));
+        Assert.Equal((255, 255, 255), Probe(pixels, 3, 4));
+    }
+
+    [Fact]
+    public async Task Selection_pseudo_element_sets_the_colours_of_selected_text_and_inherits_into_children()
+    {
+        await using var session = await Session.OpenAsync(
+            Style + "<style>.a::selection{background:#ff0000;color:#00ff00}.b::selection{background:#0000ff}</style>"
+            + "<p class=\"a\"><span>Red background</span></p><p class=\"b\">Blue only</p><p>Plain</p>");
+
+        await session.SendAsync(new KeyInput(Page, KeyAction.Down, "a", "KeyA", Modifiers.Control, false, 0));
+        var pixels = await session.FramePixelsAsync();
+
+        // The span inherits the ::selection of its paragraph; the background fills the line.
+        Assert.Equal((255, 0, 0), Probe(pixels, 3, 4));
+        Assert.Contains(Row(pixels, 20), pixel => pixel == (0, 255, 0));
+        Assert.Equal((0, 0, 255), Probe(pixels, 3, 34));
+        // Only the background is set there: the glyphs keep the text colour (black), not the system's white.
+        Assert.Contains(Row(pixels, 50), pixel => pixel == (0, 0, 0));
+        // Without a ::selection rule the system colours stay.
+        var highlight = PaintPhase.Highlight;
+        Assert.Equal((highlight.R, highlight.G, highlight.B), Probe(pixels, 3, 64));
+    }
+
+    internal static PointerInput Pointer(PointerAction action, float x, float y, long time, MouseButton button, MouseButtons buttons) =>
         new(Page, action, x, y, button, buttons, Modifiers.None, time);
 
-    private static (byte R, byte G, byte B) Probe(byte[] pixels, int x, int y)
+    internal static (byte R, byte G, byte B) Probe(byte[] pixels, int x, int y)
     {
         var i = (y * Width + x) * 4;
         return (pixels[i + 2], pixels[i + 1], pixels[i]);
@@ -143,7 +291,7 @@ public sealed class TextSelectionTests
     private static IEnumerable<(byte R, byte G, byte B)> Row(byte[] pixels, int y) => Enumerable.Range(0, Width).Select(x => Probe(pixels, x, y));
 
     /// <summary>One page of an in-process engine with the real implementations, loaded and complete.</summary>
-    private sealed class Session : IAsyncDisposable
+    internal sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
         private readonly IAsyncEnumerator<EngineMessage> _messages;
@@ -166,6 +314,7 @@ public sealed class TextSelectionTests
                 Fonts = fonts,
                 Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
                 LineBreaker = new UnicodeLineBreaker(),
+                BidiResolver = new UnicodeBidiResolver(),
                 Layout = layout => new LayoutEngine(layout),
                 FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
                     new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
@@ -181,11 +330,14 @@ public sealed class TextSelectionTests
 
         public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
 
-        public async Task ClickAsync(float x, float y, long time)
+        public async Task ClickAsync(float x, float y, long time, Modifiers modifiers = Modifiers.None)
         {
-            await SendAsync(Pointer(PointerAction.Down, x, y, time, MouseButton.Left, MouseButtons.Left));
-            await SendAsync(Pointer(PointerAction.Up, x, y, time + 50, MouseButton.Left, MouseButtons.None));
+            await SendAsync(new PointerInput(Page, PointerAction.Down, x, y, MouseButton.Left, MouseButtons.Left, modifiers, time));
+            await SendAsync(new PointerInput(Page, PointerAction.Up, x, y, MouseButton.Left, MouseButtons.None, modifiers, time + 50));
         }
+
+        public ValueTask KeyAsync(string key, Modifiers modifiers) =>
+            SendAsync(new KeyInput(Page, KeyAction.Down, key, key, modifiers, false, 0));
 
         /// <summary>Presses Ctrl+C and returns the copied text, or null if nothing was copied.</summary>
         public async Task<string?> CopyAsync()
@@ -226,7 +378,7 @@ public sealed class TextSelectionTests
         /// Waits until the engine handled every message sent so far, and returns the page's messages until then: the engine
         /// answers in order, so the reply to a marker page created now comes after them.
         /// </summary>
-        private async Task<List<EngineMessage>> SyncAsync()
+        public async Task<List<EngineMessage>> SyncAsync()
         {
             var marker = new PageId(_nextMarker++);
             await SendAsync(new CreatePage(marker, 1, 1, 1));

@@ -14,10 +14,13 @@ public sealed partial class BoxTreeBuilder
     private readonly IImageLookup _images;
     private readonly IFontSystem _fonts;
     private readonly ITextShaper _shaper;
+    private readonly IFrameLookup? _frames;
 
     /// <param name="fonts">With <paramref name="shaper"/>: measures the intrinsic sizes of form controls.</param>
-    public BoxTreeBuilder(IImageLookup images, IFontSystem fonts, ITextShaper shaper)
+    /// <param name="frames">The nested documents of iframes; null leaves every iframe empty.</param>
+    public BoxTreeBuilder(IImageLookup images, IFontSystem fonts, ITextShaper shaper, IFrameLookup? frames = null)
     {
+        _frames = frames;
         ArgumentNullException.ThrowIfNull(images);
         ArgumentNullException.ThrowIfNull(fonts);
         ArgumentNullException.ThrowIfNull(shaper);
@@ -83,6 +86,14 @@ public sealed partial class BoxTreeBuilder
             var complete = naturalSize is { Width: > 0, Height: > 0 };
             output.Add(new ReplacedBox(element, style, found ? image : null, found && complete ? naturalSize : null, background,
                 found && !complete ? _images.GetNaturalRatio(image) : null));
+            return;
+        }
+
+        if (element.IsHtml && element.LocalName == HtmlNames.Iframe)
+        {
+            // A replaced element without natural size (300×150 by default); its children are never rendered.
+            FrameContent? frame = _frames is not null && _frames.TryGetFrame(element, out var content) ? content : null;
+            output.Add(new ReplacedBox(element, style, null, null, background) { Frame = frame });
             return;
         }
 

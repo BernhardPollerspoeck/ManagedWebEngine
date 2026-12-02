@@ -1,12 +1,13 @@
 using System.Reflection;
-using System.Text.Json;
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Ipc;
 
 namespace ManagedWebEngine.Contracts.Tests;
 
 /// <summary>
 /// Engine-host messages are plain data (design section 5): only allowed member types, and every message survives a
-/// round trip through bytes. The serializer here is test-local; the wire format of the later IPC is not decided (Q10).
+/// round trip through bytes in the wire format of the process boundary (Q10: System.Text.Json, <see cref="IpcSerializer"/>),
+/// sent as its base type the way the boundary sends it.
 /// </summary>
 public sealed class MessageSerializabilityTests
 {
@@ -50,9 +51,14 @@ public sealed class MessageSerializabilityTests
         var type = FindType(typeName);
         var original = CreateSample(type);
 
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(original, type);
-        var copy = JsonSerializer.Deserialize(bytes, type);
+        object copy = original switch
+        {
+            HostMessage message => IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(message)),
+            EngineMessage message => IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(message)),
+            _ => throw new InvalidOperationException(type.Name),
+        };
 
+        Assert.IsType(type, copy);
         Assert.Equal(original, copy);
     }
 
@@ -64,7 +70,7 @@ public sealed class MessageSerializabilityTests
     {
         var original = new CursorChanged(new PageId(3), cursor);
 
-        var copy = JsonSerializer.Deserialize<CursorChanged>(JsonSerializer.SerializeToUtf8Bytes(original));
+        var copy = IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(original));
 
         Assert.Equal(original, copy);
     }
@@ -86,6 +92,14 @@ public sealed class MessageSerializabilityTests
     }
 
     [Fact]
+    public void A_message_without_or_with_an_unknown_type_is_rejected()
+    {
+        Assert.ThrowsAny<Exception>(() => IpcSerializer.DeserializeHostMessage("{\"Page\":{\"Value\":1}}"u8));
+        Assert.ThrowsAny<Exception>(() => IpcSerializer.DeserializeHostMessage("{\"$type\":\"Unknown\",\"Page\":{\"Value\":1}}"u8));
+        Assert.ThrowsAny<Exception>(() => IpcSerializer.DeserializeEngineMessage("{\"$type\":\"Navigate\",\"Page\":{\"Value\":1}}"u8));
+    }
+
+    [Fact]
     public void Proxy_password_does_not_show_in_the_text_of_a_message()
     {
         var proxy = new ProxySettings(ProxyScheme.Http, "proxy.test", 3128, "user", "top-secret", "intranet.test");
@@ -97,14 +111,28 @@ public sealed class MessageSerializabilityTests
         Assert.Contains("Host = proxy.test, Port = 3128, User = user", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Accessibility_messages_compare_their_nodes_by_content()
+    {
+        AccessibilityNode Node() => new(2, 1, 0, "button", "Save", "Saves the file", "", AccessibilityStates.Focusable
+            | AccessibilityStates.Focused, 0, 8, 16, 80, 24);
+
+        Assert.Equal(new AccessibilityTree(new PageId(1), 7, [Node()]), new AccessibilityTree(new PageId(1), 7, [Node()]));
+        Assert.NotEqual(new AccessibilityTree(new PageId(1), 7, [Node()]), new AccessibilityTree(new PageId(1), 7, []));
+        Assert.Equal(new AccessibilityTreeChanged(new PageId(1), [Node()], [3, 4]),
+            new AccessibilityTreeChanged(new PageId(1), [Node()], [3, 4]));
+        Assert.NotEqual(new AccessibilityTreeChanged(new PageId(1), [Node()], [3]),
+            new AccessibilityTreeChanged(new PageId(1), [Node()], [4]));
+    }
+
     private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
 
-    // int, long, float, bool, string, enums of Host.Abstractions, byte[], other plain records of Host.Abstractions and
+    // int, long, float, bool, string, enums of Host.Abstractions, byte[], int[] (ids), other plain records of Host.Abstractions and
     // arrays of those records, also as optional (nullable) values.
     private static bool IsAllowed(Type type) =>
         Nullable.GetUnderlyingType(type) is { } underlying ? IsAllowed(underlying) :
         type == typeof(int) || type == typeof(long) || type == typeof(float) || type == typeof(bool) || type == typeof(string)
-        || type == typeof(byte[])
+        || type == typeof(byte[]) || type == typeof(int[])
         || (type.IsArray && type.GetElementType() is { Assembly: var assembly, IsValueType: true } element && assembly == HostAssembly
             && IsAllowed(element))
         || (type.IsEnum && type.Assembly == HostAssembly)

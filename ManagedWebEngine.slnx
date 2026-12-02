@@ -34,11 +34,20 @@
     <Project Path="src/Rendering/ManagedWebEngine.Paint.Skia/ManagedWebEngine.Paint.Skia.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Layout/ManagedWebEngine.Layout.csproj" />
   </Folder>
+  <Folder Name="/src/Accessibility/">
+    <Project Path="src/Accessibility/ManagedWebEngine.Accessibility/ManagedWebEngine.Accessibility.csproj" />
+  </Folder>
   <Folder Name="/src/Hosts/">
     <Project Path="src/Hosts/ManagedWebEngine.Host.Abstractions/ManagedWebEngine.Host.Abstractions.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Avalonia/ManagedWebEngine.Host.Avalonia.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.Avalonia.DevTools/ManagedWebEngine.Host.Avalonia.DevTools.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Demo/ManagedWebEngine.Host.Demo.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.Web/ManagedWebEngine.Host.Web.csproj" />
+  </Folder>
+  <Folder Name="/src/Process/">
+    <Project Path="src/Process/ManagedWebEngine.Ipc/ManagedWebEngine.Ipc.csproj" />
+    <Project Path="src/Process/ManagedWebEngine.Renderer/ManagedWebEngine.Renderer.csproj" />
   </Folder>
   <Folder Name="/src/Tooling/">
     <Project Path="src/Tooling/ManagedWebEngine.Cdp/ManagedWebEngine.Cdp.csproj" />
@@ -48,6 +57,7 @@
     <Project Path="tests/ManagedWebEngine.TestDoubles/ManagedWebEngine.TestDoubles.csproj" />
     <Project Path="tests/ManagedWebEngine.Dom.Tests/ManagedWebEngine.Dom.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Core.Tests/ManagedWebEngine.Core.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Accessibility.Tests/ManagedWebEngine.Accessibility.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Contracts.Tests/ManagedWebEngine.Contracts.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Net.HttpClient.Tests/ManagedWebEngine.Net.HttpClient.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Net.Cookies.Tests/ManagedWebEngine.Net.Cookies.Tests.csproj" />
@@ -55,6 +65,10 @@
     <Project Path="tests/ManagedWebEngine.Conformance.Html5Lib/ManagedWebEngine.Conformance.Html5Lib.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Wpt/ManagedWebEngine.Conformance.Wpt.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Wpt.Tests/ManagedWebEngine.Conformance.Wpt.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.RenderCompare/ManagedWebEngine.RenderCompare.csproj" />
+    <Project Path="tests/ManagedWebEngine.RenderCompare.Tests/ManagedWebEngine.RenderCompare.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Conformance.History/ManagedWebEngine.Conformance.History.csproj" />
+    <Project Path="tests/ManagedWebEngine.Conformance.History.Tests/ManagedWebEngine.Conformance.History.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Benchmarks/ManagedWebEngine.Benchmarks.csproj" />
     <Project Path="tests/ManagedWebEngine.Css.AngleSharp.Tests/ManagedWebEngine.Css.AngleSharp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Text.HarfBuzz.Tests/ManagedWebEngine.Text.HarfBuzz.Tests.csproj" />
@@ -63,9 +77,11 @@
     <Project Path="tests/ManagedWebEngine.Layout.Tests/ManagedWebEngine.Layout.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Avalonia.Tests/ManagedWebEngine.Host.Avalonia.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Host.Avalonia.DevTools.Tests/ManagedWebEngine.Host.Avalonia.DevTools.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Demo.Tests/ManagedWebEngine.Host.Demo.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Cdp.Tests/ManagedWebEngine.Cdp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Mcp.Tests/ManagedWebEngine.Mcp.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Host.Web.Tests/ManagedWebEngine.Host.Web.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />

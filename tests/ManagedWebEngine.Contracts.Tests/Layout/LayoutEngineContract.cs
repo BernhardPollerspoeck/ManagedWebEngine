@@ -84,6 +84,39 @@ public abstract class LayoutEngineContract
     }
 
     [Fact]
+    public void An_iframe_is_a_300_by_150_replaced_box_whose_nested_document_comes_through_the_frame_lookup()
+    {
+        var (document, body) = CreateDocument();
+        var empty = Append(body, "iframe", BlockStyle);
+        empty.AppendChild(document.CreateTextNode("never rendered"));
+        var framed = Append(body, "iframe", BlockStyle with { Width = new LengthPercentageAuto(200, LengthKind.Length) });
+        var (nestedDocument, _) = CreateDocument();
+        var nested = CreateEngine(Services()).Layout(nestedDocument, new LayoutEnvironment(new Size(200, 150), 1));
+        var content = new FrameContent(nested, new Point(0, 30));
+        var services = Services() with { Frames = new Frames(framed, content) };
+
+        var fragments = Walk(CreateEngine(services).Layout(document, new LayoutEnvironment(new Size(640, 480), 1)).Root).ToList();
+
+        var emptyBox = (BoxFragment)fragments.Single(f => f.Node == empty && f is BoxFragment);
+        Assert.Equal(new Size(300, 150), emptyBox.Size);
+        Assert.Empty(emptyBox.Children);
+        Assert.DoesNotContain(fragments, f => f is TextFragment);
+        var frame = Assert.Single(fragments.OfType<FrameFragment>());
+        Assert.Equal(framed, frame.Node);
+        Assert.Equal(new Size(200, 150), frame.Size);
+        Assert.Same(content, frame.Content);
+    }
+
+    private sealed class Frames(Element element, FrameContent content) : IFrameLookup
+    {
+        public bool TryGetFrame(Element candidate, out FrameContent found)
+        {
+            found = content;
+            return candidate == element;
+        }
+    }
+
+    [Fact]
     public void Unknown_display_lays_out_as_block_without_throwing()
     {
         var (document, body) = CreateDocument();
@@ -143,6 +176,27 @@ public abstract class LayoutEngineContract
         Assert.Equal(header, engine.HitTest(tree, new Point(10, 1010), new Point(0, 1000)));
         Assert.Equal(content, engine.HitTest(tree, new Point(10, 10), new Point(0, 1000)));
         Assert.Equal(new Size(640, 3000), tree.DocumentSize);
+    }
+
+    [Fact]
+    public void Scroll_containers_get_their_scrollable_overflow_and_hit_testing_follows_their_scroll_offset()
+    {
+        var (document, body) = CreateDocument();
+        var scroller = Append(body, "div", BlockStyle with
+        {
+            Height = new LengthPercentageAuto(100, LengthKind.Length), OverflowX = Overflow.Hidden, OverflowY = Overflow.Auto,
+        });
+        var first = Append(scroller, "p", BlockStyle with { Height = new LengthPercentageAuto(100, LengthKind.Length) });
+        var second = Append(scroller, "p", BlockStyle with { Height = new LengthPercentageAuto(100, LengthKind.Length) });
+        var engine = CreateEngine(Services());
+        var tree = engine.Layout(document, new LayoutEnvironment(new Size(640, 480), 1));
+        var fragment = (BoxFragment)Walk(tree.Root).Single(f => f.Node == scroller);
+
+        Assert.True(fragment.IsScrollContainer);
+        Assert.Equal(200, fragment.ScrollableOverflow.Height);
+        Assert.Equal(100, fragment.MaxScrollOffset.Y);
+        Assert.Equal(first, engine.HitTest(tree, new Point(10, 50), default, null));
+        Assert.Equal(second, engine.HitTest(tree, new Point(10, 50), default, new Dictionary<Node, Point> { [scroller] = new Point(0, 80) }));
     }
 
     [Fact]

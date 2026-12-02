@@ -18,7 +18,44 @@ public interface IStyleEngine
     /// writes them to <see cref="Element.StyleData"/> and clears the flags.
     /// </summary>
     void UpdateStyles(Document document, in StyleEnvironment environment);
+
+    /// <summary>
+    /// True if <paramref name="element"/> matches any selector of <paramref name="selectors"/>, with the same matcher the
+    /// cascade uses (for <c>matches</c>, <c>closest</c> and <c>querySelector</c>). Needs no style sheets or computed styles.
+    /// </summary>
+    bool Matches(SelectorList selectors, Element element);
+
+    /// <summary>
+    /// The keyframes of the @keyframes rule <paramref name="name"/> for an element, computed against its current style
+    /// (#1184): one entry per distinct offset, in offset order, each the element's style with that keyframe's declarations on
+    /// top (em, %, var() and currentcolor resolved as for the element). Empty if no such rule applies. Core's animation
+    /// timeline calls it right after <see cref="UpdateStyles"/>, while the element's style is still its own.
+    /// </summary>
+    IReadOnlyList<ComputedKeyframe> ResolveKeyframes(Element element, string name) => [];
+
+    /// <summary>
+    /// The rules that match the element (not its pseudo-elements) in the environment of the last <see cref="UpdateStyles"/>,
+    /// for the inspector: highest precedence first, as the cascade orders them, the style attribute as a rule without
+    /// selector first of all. Each declaration says whether a declaration of higher precedence (including the presentational
+    /// hints) sets the same property. Empty before the first <see cref="UpdateStyles"/> of the element's document.
+    /// </summary>
+    IReadOnlyList<MatchedStyleRule> GetMatchedRules(Element element);
 }
+
+/// <summary>
+/// One computed keyframe: its offset from 0 to 1, the element's style with the keyframe applied, the longhands the keyframe
+/// sets (only these are animated by it) and its animation-timing-function (null: the animation's own).
+/// </summary>
+public sealed record ComputedKeyframe(float Offset, ComputedStyle Style, IReadOnlySet<PropertyId> Properties, EasingFunction? Easing);
+
+/// <summary>
+/// A rule that matches an element. Rule is null for the style attribute; Sheet is the style sheet the rule came from (null for
+/// the style attribute); Origin is the sheet's origin.
+/// </summary>
+public sealed record MatchedStyleRule(StyleRule? Rule, StyleSheet? Sheet, CssOrigin Origin, IReadOnlyList<MatchedDeclaration> Declarations);
+
+/// <summary>A declaration of a matched rule; Overridden if a declaration of higher precedence sets the same property.</summary>
+public readonly record struct MatchedDeclaration(Declaration Declaration, bool Overridden);
 
 public readonly record struct StyleEnvironment(Size ViewportCssPx, float DevicePixelRatio)
 {
@@ -30,15 +67,22 @@ public readonly record struct StyleEnvironment(Size ViewportCssPx, float DeviceP
 
 public enum ColorScheme : byte { Light, Dark }
 
+/// <summary>
+/// The properties of ::selection that apply to selected text: the colour of the text and the background colour; null for
+/// one a ::selection rule does not set (the paint phase then takes the one of the parent's ::selection, else its default).
+/// </summary>
+public readonly record struct SelectionStyle(Color? Color, Color? BackgroundColor);
+
 /// <summary>The content of <see cref="Element.StyleData"/>.</summary>
 public sealed class ElementStyle
 {
-    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null)
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null)
     {
         ArgumentNullException.ThrowIfNull(style);
         Style = style;
         Before = before;
         After = after;
+        Selection = selection;
     }
 
     public ComputedStyle Style { get; }
@@ -48,6 +92,9 @@ public sealed class ElementStyle
 
     /// <summary>::after, null if content is none.</summary>
     public ComputedStyle? After { get; }
+
+    /// <summary>::selection of this element's text: only what a ::selection rule sets; null if no such rule matches (#1183).</summary>
+    public SelectionStyle? Selection { get; }
 
     /// <summary>Typed read of the slot, no interface call.</summary>
     public static ElementStyle? Of(Element element) => element.StyleData as ElementStyle;

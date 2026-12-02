@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Compares the rendered reference pages with their committed reference images: a console program, not an xUnit
+    project. tests/run-autotest.sh runs it after the render step; a changed page makes the run fail. Its own logic is
+    unit-tested in tests/ManagedWebEngine.RenderCompare.Tests.
+  -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.RenderCompare</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3.mtp-v2" />
+    <Using Remove="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.RenderCompare.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The WPT runner's pixel comparison and <meta name=fuzzy> parsing, shared as source: one comparer for both. -->
+    <Compile Include="..\ManagedWebEngine.Conformance.Wpt\PixelCompare.cs" Link="Wpt\PixelCompare.cs" />
+    <Compile Include="..\ManagedWebEngine.Conformance.Wpt\Fuzzy.cs" Link="Wpt\Fuzzy.cs" />
+    <Compile Include="..\ManagedWebEngine.Conformance.Wpt\Reftest.cs" Link="Wpt\Reftest.cs" />
+    <Compile Include="..\ManagedWebEngine.Conformance.Wpt\ReftestJudge.cs" Link="Wpt\ReftestJudge.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Decodes the PNGs and encodes the diff images. -->
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" />
+  </ItemGroup>
+</Project>

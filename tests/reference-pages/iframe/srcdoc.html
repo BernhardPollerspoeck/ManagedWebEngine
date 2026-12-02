@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>iframe srcdoc</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; }
+  h1 { font-size: 22px; }
+  iframe { margin-right: 12px; vertical-align: top; }
+</style>
+</head>
+<body>
+  <h1>iframe with srcdoc</h1>
+  <p>Default size (300×150) with the default inset border, and a styled one:</p>
+  <iframe srcdoc="<body style='margin:8px;font-family:sans-serif;background:#fde'><h3 style='margin:0;color:#a03'>Hello from srcdoc</h3><p>This document comes from the srcdoc attribute.</p></body>"></iframe>
+  <iframe style="width: 360px; height: 120px; border: 4px solid #333;" srcdoc="<body style='margin:0;background:linear-gradient(90deg,#3a7,#37a);color:white;font:16px sans-serif'><p style='margin:12px'>A gradient page clipped to its iframe.</p><div style='width:600px;height:20px;background:#fff8'></div></body>"></iframe>
+  <p>Text after the iframes.</p>
+</body>
+</html>

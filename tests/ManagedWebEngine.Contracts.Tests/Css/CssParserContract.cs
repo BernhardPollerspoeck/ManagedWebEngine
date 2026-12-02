@@ -27,6 +27,32 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Style_rules_keep_their_selector_text_and_source_line()
+    {
+        var css = "/* header\n comment */\np { color: red }\n\n@media screen {\n  div.a > span,\n  em { color: blue }\n}\nb::after { content: \"{\" }\ni { }";
+
+        var sheet = CreateParser().ParseStyleSheet(css, new CssParseOptions(Base, CssOrigin.Author));
+
+        var p = Assert.IsType<StyleRule>(sheet.Rules[0]);
+        Assert.Equal(("p", 3), (p.SelectorText, p.Line));
+        var nested = Assert.IsType<StyleRule>(Assert.IsType<MediaRule>(sheet.Rules[1]).Rules[0]);
+        Assert.Equal(6, nested.Line);
+        Assert.Contains("div.a", nested.SelectorText, StringComparison.Ordinal);
+        Assert.Contains("em", nested.SelectorText, StringComparison.Ordinal);
+        Assert.Equal(9, Assert.IsType<StyleRule>(sheet.Rules[2]).Line);
+        Assert.Equal(10, Assert.IsType<StyleRule>(sheet.Rules[3]).Line);
+    }
+
+    [Fact]
+    public void Rule_lines_count_from_the_first_line_of_the_options()
+    {
+        var sheet = CreateParser().ParseStyleSheet("p { color: red }\n\nem { color: blue }",
+            new CssParseOptions(Base, CssOrigin.Author) { FirstLine = 10 });
+
+        Assert.Equal([10, 12], sheet.Rules.OfType<StyleRule>().Select(r => r.Line));
+    }
+
+    [Fact]
     public void Font_face_rule_with_family_sources_ranges_and_display()
     {
         var sheet = CreateParser().ParseStyleSheet(
@@ -152,6 +178,15 @@ public abstract class CssParserContract
         var selector = Single(CreateParser().ParseSelector("p::before"));
 
         Assert.Equal(PseudoElement.Before, selector.PseudoElement);
+        Assert.Equal([new TypeSelector(null, "p")], selector.Compounds[0].Simple);
+    }
+
+    [Fact]
+    public void Selection_sets_the_pseudo_element()
+    {
+        var selector = Single(CreateParser().ParseSelector("p::selection"));
+
+        Assert.Equal(PseudoElement.Selection, selector.PseudoElement);
         Assert.Equal([new TypeSelector(null, "p")], selector.Compounds[0].Simple);
     }
 
@@ -617,10 +652,105 @@ public abstract class CssParserContract
     public void Unsupported_at_rules_are_dropped()
     {
         var sheet = CreateParser().ParseStyleSheet(
-            "@font-face { font-family: x; src: url(x.woff) } @keyframes k { from { opacity: 0 } } p { color: red }", Author());
+            "@font-face { font-family: x; src: url(x.woff) } @page { margin: 1cm } @keyframes k { from { opacity: 0 } } p { color: red }",
+            Author());
 
-        // @font-face is supported since #1153; @keyframes is still dropped.
-        Assert.Collection(sheet.Rules, rule => Assert.IsType<FontFaceRule>(rule), rule => Assert.IsType<StyleRule>(rule));
+        // @font-face is supported since #1153, @keyframes since #1184; @page is still dropped.
+        Assert.Collection(sheet.Rules, rule => Assert.IsType<FontFaceRule>(rule), rule => Assert.IsType<KeyframesRule>(rule),
+            rule => Assert.IsType<StyleRule>(rule));
+    }
+
+    [Fact]
+    public void Keyframes_rule_keeps_its_name_offsets_and_declarations()
+    {
+        var sheet = CreateParser().ParseStyleSheet("""
+            @keyframes Spin {
+              from { transform: rotate(0deg); animation-timing-function: linear }
+              50%, 75% { opacity: 0.5; color: red !important; animation-duration: 3s }
+              to { transform: rotate(360deg) }
+              bogus { opacity: 1 }
+            }
+            """, Author());
+
+        var rule = Assert.IsType<KeyframesRule>(Assert.Single(sheet.Rules));
+        Assert.Equal("Spin", rule.Name);
+        Assert.Collection(rule.Keyframes,
+            frame =>
+            {
+                Assert.Equal([0f], frame.Offsets);
+                Assert.Equal([PropertyId.Transform, PropertyId.AnimationTimingFunction], frame.Declarations.Declarations.Select(d => d.Property));
+            },
+            frame =>
+            {
+                Assert.Equal([0.5f, 0.75f], frame.Offsets);
+
+                // !important and the animation longhands other than the timing function are ignored in keyframes.
+                Assert.Equal(new CssNumber(0.5f), Assert.Single(frame.Declarations.Declarations).Value);
+            },
+            frame => Assert.Equal([1f], frame.Offsets));
+    }
+
+    [Fact]
+    public void Transition_shorthand_sets_its_longhands_per_entry()
+    {
+        var declarations = Declarations("transition: opacity 200ms ease-in, transform 1s steps(4, jump-none) -0.5s, 2s");
+
+        Assert.Equal(Comma(new CssIdent("opacity"), new CssIdent("transform"), new CssIdent("all")), Items(declarations, PropertyId.TransitionProperty));
+        Assert.Equal(Comma(new CssTime(200), new CssTime(1000), new CssTime(2000)), Items(declarations, PropertyId.TransitionDuration));
+        Assert.Equal(Comma(new CssEasing(EasingFunction.EaseIn), new CssEasing(new StepsEasing(4, StepPosition.JumpNone)),
+            new CssEasing(EasingFunction.Ease)), Items(declarations, PropertyId.TransitionTimingFunction));
+        Assert.Equal(Comma(new CssTime(0), new CssTime(-500), new CssTime(0)), Items(declarations, PropertyId.TransitionDelay));
+    }
+
+    [Fact]
+    public void Transition_none_and_invalid_values()
+    {
+        Assert.Equal(Comma(new CssKeyword(Keyword.None)), Items(Declarations("transition: none"), PropertyId.TransitionProperty));
+        Assert.Empty(Declarations("transition: none, opacity 1s"));
+        Assert.Empty(Declarations("transition: opacity 1s 2s 3s"));
+        Assert.Empty(Declarations("transition-duration: -1s"));
+        Assert.Empty(Declarations("transition-timing-function: cubic-bezier(2, 0, 1, 1)"));
+        Assert.Empty(Declarations("transition-timing-function: steps(0)"));
+    }
+
+    [Fact]
+    public void Animation_shorthand_sets_its_longhands_per_entry()
+    {
+        var declarations = Declarations(
+            "animation: spin 2s cubic-bezier(0.1, 0.7, 1, 0.1) 500ms infinite alternate both paused, fade 1s");
+
+        Assert.Equal(Comma(new CssIdent("spin"), new CssIdent("fade")), Items(declarations, PropertyId.AnimationName));
+        Assert.Equal(Comma(new CssTime(2000), new CssTime(1000)), Items(declarations, PropertyId.AnimationDuration));
+        Assert.Equal(Comma(new CssEasing(new CubicBezierEasing(0.1f, 0.7f, 1, 0.1f)), new CssEasing(EasingFunction.Ease)),
+            Items(declarations, PropertyId.AnimationTimingFunction));
+        Assert.Equal(Comma(new CssTime(500), new CssTime(0)), Items(declarations, PropertyId.AnimationDelay));
+        Assert.Equal(Comma(new CssKeyword(Keyword.Infinite), new CssNumber(1)), Items(declarations, PropertyId.AnimationIterationCount));
+        Assert.Equal(Comma(new CssKeyword(Keyword.Alternate), new CssKeyword(Keyword.Normal)), Items(declarations, PropertyId.AnimationDirection));
+        Assert.Equal(Comma(new CssKeyword(Keyword.Both), new CssKeyword(Keyword.None)), Items(declarations, PropertyId.AnimationFillMode));
+        Assert.Equal(Comma(new CssKeyword(Keyword.Paused), new CssKeyword(Keyword.Running)), Items(declarations, PropertyId.AnimationPlayState));
+    }
+
+    [Fact]
+    public void Animation_longhands()
+    {
+        var declarations = Declarations(
+            "animation-name: a, none; animation-iteration-count: 2.5; animation-direction: alternate-reverse; animation-timing-function: step-start");
+
+        Assert.Equal(Comma(new CssIdent("a"), new CssKeyword(Keyword.None)), Items(declarations, PropertyId.AnimationName));
+        Assert.Equal(Comma(new CssNumber(2.5f)), Items(declarations, PropertyId.AnimationIterationCount));
+        Assert.Equal(Comma(new CssKeyword(Keyword.AlternateReverse)), Items(declarations, PropertyId.AnimationDirection));
+        Assert.Equal(Comma(new CssEasing(EasingFunction.StepStart)), Items(declarations, PropertyId.AnimationTimingFunction));
+        Assert.Empty(Declarations("animation-iteration-count: -1"));
+    }
+
+    private static IEnumerable<CssValue> Comma(params CssValue[] items) => items;
+
+    // The transition and animation longhands are comma lists, also with one item.
+    private static IEnumerable<CssValue> Items(IReadOnlyList<Declaration> declarations, PropertyId property)
+    {
+        var list = Assert.IsType<CssList>(Value(declarations, property));
+        Assert.Equal(ListSeparator.Comma, list.Separator);
+        return list.Items;
     }
 
     [Fact]

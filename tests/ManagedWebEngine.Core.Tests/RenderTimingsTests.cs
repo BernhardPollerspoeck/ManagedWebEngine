@@ -89,6 +89,10 @@ public sealed class RenderTimingsTests
             Thread.Sleep(Delay);
             _inner.UpdateStyles(document, environment);
         }
+
+        public bool Matches(SelectorList selectors, Element element) => _inner.Matches(selectors, element);
+
+        public IReadOnlyList<MatchedStyleRule> GetMatchedRules(Element element) => _inner.GetMatchedRules(element);
     }
 
     private sealed class SlowLayoutEngine(List<string> log) : ILayoutEngine

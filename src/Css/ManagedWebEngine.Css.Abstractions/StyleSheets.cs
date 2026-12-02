@@ -19,6 +19,12 @@ public readonly record struct CssParseOptions(Url BaseUrl, CssOrigin Origin)
 {
     /// <summary>Quirks: unitless lengths, case-insensitive class/id.</summary>
     public DocumentMode Mode { get; init; }
+
+    /// <summary>
+    /// The line of the source the text starts at (a style element's line in its document), so <see cref="StyleRule.Line"/>
+    /// counts in that source; 1 (or 0, the default) for a sheet of its own.
+    /// </summary>
+    public int FirstLine { get; init; }
 }
 
 public enum CssOrigin : byte { UserAgent, User, Author }
@@ -27,7 +33,14 @@ public sealed record StyleSheet(IReadOnlyList<CssRule> Rules, Url BaseUrl, CssOr
 
 public abstract record CssRule;
 
-public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule;
+public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule
+{
+    /// <summary>The selector list as text (for the inspector); empty if the parser does not keep it.</summary>
+    public string SelectorText { get; init; } = string.Empty;
+
+    /// <summary>The 1-based line of the rule's selector in the sheet's text (for the inspector); 0 if unknown.</summary>
+    public int Line { get; init; }
+}
 
 public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rules) : CssRule;
 
@@ -83,7 +96,18 @@ public sealed record LayerBlockRule(string? Name, IReadOnlyList<CssRule> Rules) 
 /// <summary><c>@layer a, b.c;</c>: declares the order of the layers without rules.</summary>
 public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;
 
-// @keyframes: not in M1 (design Q7); the parser drops them.
+/// <summary>
+/// <c>@keyframes name { ... }</c> (CSS Animations 1, §3): the name as written (case-sensitive), the keyframe blocks in
+/// source order. Which rule of a name wins (the last one, also across sheets) is the style engine's.
+/// </summary>
+public sealed record KeyframesRule(string Name, IReadOnlyList<Keyframe> Keyframes) : CssRule;
+
+/// <summary>
+/// One keyframe block: its selectors as offsets from 0 to 1 (from = 0, to = 1, 50% = 0.5) and its declarations.
+/// !important declarations and the animation and transition longhands are dropped (§3), except animation-timing-function:
+/// it is the easing from this keyframe to the next.
+/// </summary>
+public sealed record Keyframe(IReadOnlyList<float> Offsets, DeclarationBlock Declarations);
 
 public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations)
 {
@@ -167,4 +191,9 @@ public enum PropertyId : ushort
 
     // User interface
     UserSelect,
+
+    // Transitions and animations (ticket #1184); every value is a comma-separated CssList, also with one item.
+    TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay,
+    AnimationName, AnimationDuration, AnimationTimingFunction, AnimationIterationCount, AnimationDirection,
+    AnimationFillMode, AnimationPlayState, AnimationDelay,
 }

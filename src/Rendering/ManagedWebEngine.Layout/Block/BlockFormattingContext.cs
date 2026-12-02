@@ -25,6 +25,7 @@ public sealed class BlockFormattingContext : IFormattingContext
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var ctx = context;
         var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, ctx, () => ComputeIntrinsicSizes(box, ctx));
+        edges = LayoutHelpers.WithScrollbarGutter(box, edges, context);
         var contentLeft = edges.Border.Left + edges.Padding.Left;
         var contentTop = edges.Border.Top + edges.Padding.Top;
         var contentWidth = Math.Max(0, borderWidth - contentLeft - edges.Border.Right - edges.Padding.Right);
@@ -265,7 +266,8 @@ public sealed class BlockFormattingContext : IFormattingContext
 
         var boxFragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
             children, LayoutHelpers.ClipsOverflow(style), box.Background);
-        var hasLineBaseline = !LayoutHelpers.ClipsOverflow(style);
+        // A scroll container's baseline is synthesized; overflow: clip makes none, so its line baselines stay (CSS Overflow 3).
+        var hasLineBaseline = style.OverflowX is Overflow.Visible or Overflow.Clip && style.OverflowY is Overflow.Visible or Overflow.Clip;
         return new LayoutResult(boxFragment)
         {
             FirstBaseline = hasLineBaseline ? firstBaseline : null,

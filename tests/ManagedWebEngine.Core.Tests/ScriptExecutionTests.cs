@@ -120,25 +120,158 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task Modules_are_skipped_with_a_warning_and_nomodule_and_data_blocks_do_not_run()
+    public async Task Module_scripts_run_deferred_in_document_order_with_imports_import_maps_and_dynamic_import()
     {
         var site = new Site
         {
             ["index.html"] = Html("""
-                <script type="module">console.log('module')</script>
+                <script type="importmap">{"imports": {"lib": "./lib/index.js", "pkg/": "./vendor/pkg/"}}</script>
+                <script type="module" async src="async.js"></script>
+                <script type="module" src="main.js"></script>
+                <script defer src="defer.js"></script>
+                <script type="module">import { name } from 'lib'; console.log('inline module sees ' + name);</script>
+                <script>console.log('classic')</script>
                 <script nomodule>console.log('nomodule')</script>
-                <script type="text/plain">console.log('data block')</script>
-                <script type="text/javascript">console.log('classic')</script>
-                <script language="javascript">console.log('language')</script>
                 """),
+            ["main.js"] = Js("""
+                import { name } from 'lib';
+                import './cycle-a.js';
+                import './shared.js';
+                console.log('main sees ' + name);
+                import('pkg/dynamic.js').then(m => console.log('dynamic ' + m.value));
+                """, delayMs: 100),
+            ["lib/index.js"] = Js("import '../shared.js'; export const name = 'lib';"),
+            ["shared.js"] = Js("console.log('shared');"),
+            ["cycle-a.js"] = Js("import { b } from './cycle-b.js'; export const a = 'a'; console.log('cycle a, ' + b());"),
+            ["cycle-b.js"] = Js("import { a } from './cycle-a.js'; console.log('cycle b'); export function b() { return 'b sees ' + a; }"),
+            ["vendor/pkg/dynamic.js"] = Js("export const value = 'from the import map';"),
+            ["defer.js"] = Js("console.log('defer')"),
+            ["async.js"] = Js("console.log('async module')", delayMs: 600),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        Assert.Equal(
+        [
+            "classic", "shared", "cycle b", "cycle a, b sees a", "main sees lib", "dynamic from the import map", "defer",
+            "inline module sees lib", "async module",
+        ], Texts(messages));
+        Assert.All(messages.OfType<ConsoleMessage>(), m => Assert.Equal(ConsoleLevel.Log, m.Level));
+        // Each module was fetched once, although main.js, lib/index.js and the inline module import it more than once.
+        Assert.Equal(1, site.Requests.Count(path => path == "shared.js"));
+        Assert.Equal(1, site.Requests.Count(path => path == "lib/index.js"));
+        Assert.Equal(1, site.Requests.Count(path => path == "cycle-a.js"));
+    }
+
+    [Fact]
+    public async Task A_failing_module_reports_a_console_error_with_its_source_and_the_other_scripts_still_run()
+    {
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script type="module">import './missing.js'; console.log('not reached 1');</script>
+                <script type="module">import 'unmapped'; console.log('not reached 2');</script>
+                <script type="module" src="uses-broken.js"></script>
+                <script>console.log('classic')</script>
+                <script defer src="defer.js"></script>
+                """),
+            ["uses-broken.js"] = Js("import './broken.js';"),
+            ["broken.js"] = Js("console.log('ok');\nexport const = ;"),
+            ["defer.js"] = Js("console.log('defer')"),
         };
 
         var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete });
 
         var console = messages.OfType<ConsoleMessage>().ToList();
-        Assert.Equal(ConsoleLevel.Warn, console[0].Level);
-        Assert.Contains("Module scripts are not supported", console[0].Text, StringComparison.Ordinal);
-        Assert.Equal(["classic", "language"], console.Skip(1).Select(c => c.Text));
+        Assert.Equal(6, console.Count);
+        Assert.Equal("classic", console[0].Text);
+        Assert.Equal((ConsoleLevel.Error, Origin + "missing.js"), (console[1].Level, console[1].Source));
+        Assert.Contains("Failed to load the module script", console[1].Text, StringComparison.Ordinal);
+        Assert.Equal((ConsoleLevel.Error, Origin + "index.html"), (console[2].Level, console[2].Source));
+        Assert.StartsWith("Uncaught TypeError: Failed to fetch the module script " + Origin + "missing.js", console[2].Text, StringComparison.Ordinal);
+        Assert.Equal((ConsoleLevel.Error, Origin + "index.html"), (console[3].Level, console[3].Source));
+        Assert.StartsWith("Uncaught TypeError: Failed to resolve module specifier \"unmapped\"", console[3].Text, StringComparison.Ordinal);
+        Assert.Equal((ConsoleLevel.Error, Origin + "broken.js", 2), (console[4].Level, console[4].Source, console[4].Line));
+        Assert.StartsWith("Uncaught SyntaxError", console[4].Text, StringComparison.Ordinal);
+        Assert.Equal("defer", console[5].Text);
+    }
+
+    [Fact]
+    public async Task A_module_slower_than_the_time_limit_is_a_console_error_and_does_not_hold_the_engine()
+    {
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script type="module">import './slow.js'; console.log('not reached');</script>
+                <script type="module">console.log('next module');</script>
+                <script>console.log('classic')</script>
+                """),
+            ["slow.js"] = Js("console.log('slow arrived');", delayMs: 10_000),
+        };
+        var started = System.Diagnostics.Stopwatch.StartNew();
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Interactive },
+            new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(300) });
+
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), $"The page waited {started.Elapsed} for the slow module.");
+        var console = messages.OfType<ConsoleMessage>().ToList();
+        Assert.Equal(4, console.Count);
+        Assert.Equal("classic", console[0].Text);
+        Assert.Equal((ConsoleLevel.Error, Origin + "slow.js"), (console[1].Level, console[1].Source));
+        Assert.Contains("no response within the script time limit", console[1].Text, StringComparison.Ordinal);
+        Assert.StartsWith("Uncaught TypeError: Failed to fetch the module script " + Origin + "slow.js", console[2].Text, StringComparison.Ordinal);
+        Assert.Equal("next module", console[3].Text);
+    }
+
+    [Fact]
+    public async Task A_redirected_module_is_keyed_by_its_requested_url_and_imports_relative_to_the_response_url()
+    {
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script type="module" src="old/entry.js"></script>
+                <script type="module">import 'https://scripts.test/old/entry.js'; import './old/lib.js'; console.log('inline done');</script>
+                """),
+            ["old/entry.js"] = new Resource([], "text/plain", Status: 302, Location: Origin + "new/entry.js"),
+            ["new/entry.js"] = Js("import './dep.js'; console.log('entry');"),
+            ["old/lib.js"] = new Resource([], "text/plain", Status: 302, Location: Origin + "new/lib.js"),
+            ["new/lib.js"] = Js("import './dep.js'; console.log('lib');"),
+            ["new/dep.js"] = Js("console.log('dep');"),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        // entry.js runs once (first as an entry, then imported by its requested URL); both redirected modules import new/dep.js.
+        Assert.Equal(["dep", "entry", "lib", "inline done"], Texts(messages));
+        Assert.Equal(1, site.Requests.Count(path => path == "old/entry.js"));
+        Assert.DoesNotContain("old/dep.js", site.Requests);
+    }
+
+    [Fact]
+    public async Task Module_scripts_load_from_local_files()
+    {
+        var folder = Directory.CreateTempSubdirectory("mwe-modules-");
+        try
+        {
+            File.WriteAllText(Path.Combine(folder.FullName, "index.html"),
+                "<!DOCTYPE html><script type=\"module\" src=\"app/main.js\"></script><script defer src=\"app/classic.js\"></script>");
+            Directory.CreateDirectory(Path.Combine(folder.FullName, "app"));
+            File.WriteAllText(Path.Combine(folder.FullName, "app", "main.js"),
+                "import { greet } from '../lib/greet.js'; console.log(greet('file')); import('./later.js').then(m => console.log(m.default));");
+            File.WriteAllText(Path.Combine(folder.FullName, "app", "later.js"), "export default 'dynamic from a file';");
+            File.WriteAllText(Path.Combine(folder.FullName, "app", "classic.js"), "console.log('classic defer');");
+            Directory.CreateDirectory(Path.Combine(folder.FullName, "lib"));
+            File.WriteAllText(Path.Combine(folder.FullName, "lib", "greet.js"), "export function greet(who) { return 'hello ' + who; }");
+
+            var messages = await LoadAsync(new Site(), until: m => m is LoadStateChanged { State: LoadState.Complete },
+                url: new Uri(Path.Combine(folder.FullName, "index.html")).AbsoluteUri);
+
+            Assert.Equal(["hello file", "dynamic from a file", "classic defer"], Texts(messages));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
     }
 
     [Fact]
@@ -178,7 +311,8 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
         messages.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
 
     /// <summary>Navigates to index.html of the site and collects the messages (acknowledging frames) until one matches.</summary>
-    private async Task<List<EngineMessage>> LoadAsync(Site site, Func<EngineMessage, bool> until, ScriptLimits? limits = null)
+    private async Task<List<EngineMessage>> LoadAsync(Site site, Func<EngineMessage, bool> until, ScriptLimits? limits = null,
+        string? url = null)
     {
         var services = Fakes.Services() with
         {
@@ -189,7 +323,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
         };
         _connection = InProcessEngine.Start(services);
         await _connection.SendAsync(new CreatePage(Page, 400, 300, 1), TestContext.Current.CancellationToken);
-        await _connection.SendAsync(new Navigate(Page, new NavigationId(1), Origin + "index.html"), TestContext.Current.CancellationToken);
+        await _connection.SendAsync(new Navigate(Page, new NavigationId(1), url ?? Origin + "index.html"), TestContext.Current.CancellationToken);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -243,14 +377,18 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
     private static readonly PageId Page = new(1);
 
-    private sealed record Resource(byte[] Body, string ContentType, int DelayMs = 0);
+    private sealed record Resource(byte[] Body, string ContentType, int DelayMs = 0, int Status = 200, string? Location = null);
 
     /// <summary>Serves the resources below <see cref="Origin"/>; anything else is a 404.</summary>
     private sealed class Site : Dictionary<string, Resource>, IHttpTransport
     {
+        /// <summary>The requested paths, in order (module scripts are fetched off the engine thread).</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<string> Requests { get; } = new();
+
         public async Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {
             var path = request.Url.Href[Origin.Length..];
+            Requests.Enqueue(path);
             var found = TryGetValue(path, out var resource);
             if (resource is { DelayMs: > 0 })
             {
@@ -259,10 +397,15 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
             var headers = new HeaderList();
             headers.Add("Content-Type", resource?.ContentType ?? "text/plain");
+            if (resource?.Location is { } location)
+            {
+                headers.Add("Location", location);
+            }
+
             return new HttpResponse
             {
                 Url = request.Url,
-                Status = found ? 200 : 404,
+                Status = resource?.Status ?? 404,
                 StatusText = found ? "OK" : "Not Found",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,

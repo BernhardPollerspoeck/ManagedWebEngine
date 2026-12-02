@@ -131,6 +131,37 @@ public sealed class InputStateTests
     }
 
     [Fact]
+    public void Tab_visits_positive_tabindex_first_in_ascending_order_then_the_rest_in_tree_order()
+    {
+        var plain = Add(_body, "input");
+        var three = Add(_body, "button", ("tabindex", "3"));
+        var one = Add(_body, "a", ("href", "/1"), ("tabindex", "1"));
+        var zero = Add(_body, "span", ("tabindex", "0"));
+        var threeAgain = Add(_body, "textarea", ("tabindex", "3"));
+        var input = new InputState();
+
+        var visited = new List<Element>();
+        for (var i = 0; i < 5; i++)
+        {
+            input.MoveFocus(_document, backwards: false);
+            visited.Add(input.Focused!);
+        }
+
+        Assert.Equal([one, three, threeAgain, plain, zero], visited);
+    }
+
+    [Fact]
+    public void Pointer_focus_on_a_text_field_is_focus_visible()
+    {
+        var field = Add(_body, "input");
+        var input = new InputState();
+
+        input.Press(field);
+
+        Assert.True(field.State.HasFlag(ElementState.FocusVisible));
+    }
+
+    [Fact]
     public void Focus_visible_only_after_keyboard_focus()
     {
         var first = Add(_body, "a", ("href", "/1"));

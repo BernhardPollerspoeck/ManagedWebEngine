@@ -26,6 +26,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var ctx = context;
         var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, ctx, () => ComputeIntrinsicSizes(box, ctx));
+        edges = LayoutHelpers.WithScrollbarGutter(box, edges, context);
         var contentLeft = edges.Border.Left + edges.Padding.Left;
         var contentTop = edges.Border.Top + edges.Padding.Top;
         var contentWidth = Math.Max(0, borderWidth - contentLeft - edges.Border.Right - edges.Padding.Right);
@@ -451,7 +452,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         {
             item.Min = minSize;
         }
-        else if (minProperty.Kind == LengthKind.Auto && !IsScrollContainer(style))
+        else if (minProperty.Kind == LengthKind.Auto && !LayoutHelpers.IsScrollContainer(style))
         {
             // §4.5: the content size suggestion, capped by a specified size suggestion and the max main size.
             var suggestion = isRow ? ContentMainSize(item, isRow, contentWidth, definiteHeight, context, min: true) : ContentSize();
@@ -589,10 +590,6 @@ public sealed class FlexFormattingContext : IFormattingContext
     };
 
     // §4.5: only scroll containers lose the automatic minimum size; overflow: clip does not make one.
-    private static bool IsScrollContainer(ComputedStyle style) =>
-        style.OverflowX is Overflow.Hidden or Overflow.Scroll or Overflow.Auto
-        || style.OverflowY is Overflow.Hidden or Overflow.Scroll or Overflow.Auto;
-
     private static bool CrossSizeIsSpecified(Item item, bool isRow, float? definiteHeight)
     {
         var style = item.Box.Style;

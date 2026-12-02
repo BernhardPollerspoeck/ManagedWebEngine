@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the solution, runs every test project and writes a Markdown summary.
 # Usage: tests/run-autotest.sh [results-folder]   (default: artifacts/autotest)
-# Exit code 0 means every test passed; any failing test or a failed build makes it non-zero.
+# Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
+# its committed reference image makes it non-zero.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -27,6 +28,14 @@ dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
   2>&1 | tee "$results/wpt.log"
 wpt_status=${PIPESTATUS[0]}
 
+# Acid2: test.html#top and reference.html of tests/data/acid/acid2 from the WPT runner's local server, compared pixel by
+# pixel; both PNGs go to <results>/screenshots/acid/, the line "Acid2: passed" or "failed (N differing pixels)" into
+# report.md, never the exit code.
+dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
+  --acid2 tests/data/acid/acid2 "$results/acid2" "$results/screenshots/acid" \
+  2>&1 | tee "$results/acid2.log"
+acid2_status=${PIPESTATUS[0]}
+
 # Render step: every tests/reference-pages/<feature>/<page>.html through the headless host to
 # <results>/screenshots/<feature>/<page>.png (1024x768, full page). A page that fails to render is listed in report.md
 # but does not change the exit code.
@@ -42,25 +51,64 @@ if [ -f "$headless" ]; then
   while IFS= read -r page; do
     feature=$(basename "$(dirname "$page")")
     name=$(basename "$page" .html)
-    out="$results/screenshots/$feature/$name.png"
-    mkdir -p "$(dirname "$out")"
-    if message=$(timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page --timings 2>&1); then
-      rendered+=("$feature/$name")
-      # "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3" -> "| page | 1.2 | 3.4 | 5.6 | 0.7 | 2.1 | 40.3 |"
-      timings=$(echo "$message" | grep -m1 '^timings ' | sed -E 's/^timings parse=([^ ]*) style=([^ ]*) layout=([^ ]*) paint=([^ ]*) raster=([^ ]*) total=([^ ]*)$/| \1 | \2 | \3 | \4 | \5 | \6 |/')
-      if [ -n "$timings" ]; then render_timings+=("| $feature/$name $timings"); fi
+    mkdir -p "$results/screenshots/$feature"
+    # The animations pages (1 s animations) are shown at fixed times: 0 ms, 500 ms (50 %) and 1000 ms (end), as
+    # <page>-0.png, <page>-50.png and <page>-end.png (--animation-time, #1184); every other page once, as <page>.png.
+    if [ "$feature" = "animations" ]; then
+      shots=("$name-0:0" "$name-50:500" "$name-end:1000")
     else
-      render_failed+=("$feature/$name: $(echo "$message" | head -1)")
+      shots=("$name:")
     fi
-    echo "$message" >> "$results/render.log"
+    for shot in "${shots[@]}"; do
+      shot_name=${shot%%:*}
+      time=${shot#*:}
+      out="$results/screenshots/$feature/$shot_name.png"
+      extra=()
+      if [ -n "$time" ]; then extra=(--animation-time "$time"); fi
+      if message=$(timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page --timings "${extra[@]}" 2>&1); then
+        rendered+=("$feature/$shot_name")
+        # "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3" -> "| page | 1.2 | 3.4 | 5.6 | 0.7 | 2.1 | 40.3 |"
+        timings=$(echo "$message" | grep -m1 '^timings ' | sed -E 's/^timings parse=([^ ]*) style=([^ ]*) layout=([^ ]*) paint=([^ ]*) raster=([^ ]*) total=([^ ]*)$/| \1 | \2 | \3 | \4 | \5 | \6 |/')
+        if [ -n "$timings" ]; then render_timings+=("| $feature/$shot_name $timings"); fi
+      else
+        render_failed+=("$feature/$shot_name: $(echo "$message" | head -1)")
+      fi
+      echo "$message" >> "$results/render.log"
+    done
   done < <(find tests/reference-pages -mindepth 2 -maxdepth 2 -name '*.html' | sort)
 fi
+
+# Render comparison: every rendered page against its committed reference tests/reference-pages/<feature>/<page>.png.
+# A changed page makes the run fail (a changed rendering must be accepted on purpose with tests/update-references.sh);
+# a page without a reference is reported as new and does not. Diff images go to <results>/screenshots/diff/.
+compare_status=0
+if [ "$render_ran" -eq 1 ]; then
+  dotnet run --project tests/ManagedWebEngine.RenderCompare -c Release -- \
+    tests/reference-pages "$results/screenshots" "$results/screenshots/diff" "$results/render-compare" \
+    2>&1 | tee "$results/render-compare.log"
+  compare_status=${PIPESTATUS[0]}
+  if [ "$status" -eq 0 ] && [ "$compare_status" -ne 0 ]; then status=$compare_status; fi
+fi
+
+# Conformance history: the passed share of every suite over time, from the git history of tests/*/baseline.txt, to
+# <results>/conformance-history.csv and <results>/conformance-history/<suite>.svg. Without history (a shallow clone) it
+# says so in report.md; it never changes the exit code.
+dotnet run --project tests/ManagedWebEngine.Conformance.History -c Release -- . "$results" \
+  2>&1 | tee "$results/conformance-history.log"
+history_status=${PIPESTATUS[0]}
 
 report="$results/report.md"
 {
   echo "# Automated tests"
   echo
   if [ "$status" -eq 0 ]; then echo "Result: **passed**"; else echo "Result: **failed** (exit code $status)"; fi
+  if [ "$compare_status" -eq 1 ]; then
+    echo
+    echo "The render comparison found changed pages (see \"Render comparison\")."
+  elif [ "$compare_status" -ne 0 ]; then
+    echo
+    echo "The render comparison did not run (exit code $compare_status). See \`render-compare.log\`."
+  fi
   echo
   echo "| Suite | Passed | Failed | Skipped |"
   echo "|---|---:|---:|---:|"
@@ -103,10 +151,28 @@ report="$results/report.md"
     echo "The WPT reftests did not run (exit code $wpt_status). See \`wpt.log\`."
   fi
   echo
+  if [ "$acid2_status" -eq 0 ] && [ -f "$results/acid2/report-section.md" ]; then
+    cat "$results/acid2/report-section.md"
+  else
+    echo "## Acid2"
+    echo
+    echo "Acid2 did not run (exit code $acid2_status). See \`acid2.log\`."
+  fi
+  echo
+  if [ "$history_status" -eq 0 ] && [ -f "$results/conformance-history/report-section.md" ]; then
+    cat "$results/conformance-history/report-section.md"
+  else
+    echo "## Conformance history"
+    echo
+    echo "The conformance history did not run (exit code $history_status). See \`conformance-history.log\`."
+  fi
+  echo
   echo "## Left out"
   echo
   echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
-  echo "Of the conformance suites html5lib tree-construction and the WPT reftests without JavaScript run here; test262 and Acid come in their own tickets."
+  echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
+  echo "Of the conformance suites html5lib tree-construction, the WPT reftests without JavaScript and Acid2 run here; test262 and Acid3 (needs JavaScript) come in their own tickets."
+  echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."
   echo
   echo "## Rendered reference pages"
   echo
@@ -127,6 +193,14 @@ report="$results/report.md"
       for failure in "${render_failed[@]}"; do echo "- $failure"; done
     else
       echo "No page failed to render."
+    fi
+    echo
+    if [ -f "$results/render-compare/report-section.md" ]; then
+      cat "$results/render-compare/report-section.md"
+    else
+      echo "## Render comparison"
+      echo
+      echo "The render comparison did not run (exit code $compare_status). See \`render-compare.log\`."
     fi
     echo
     echo "## Render timings"

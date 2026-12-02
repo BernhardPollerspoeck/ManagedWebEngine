@@ -34,6 +34,23 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Matches_tests_an_element_against_a_parsed_selector_list_without_styles()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div", ("class", "box"));
+        var a = Add(document, div, "a", ("id", "link"), ("href", "x"));
+        var parser = CreateParser();
+        var engine = CreateEngine(parser);
+
+        Assert.True(engine.Matches(parser.ParseSelector("div.box > a")!, a));
+        Assert.True(engine.Matches(parser.ParseSelector("p, #link")!, a));
+        Assert.True(engine.Matches(parser.ParseSelector("a[href]:link")!, a));
+        Assert.False(engine.Matches(parser.ParseSelector("body > a")!, a));
+        Assert.False(engine.Matches(parser.ParseSelector(".box")!, a));
+        Assert.True(engine.Matches(parser.ParseSelector("body .box")!, div));
+    }
+
+    [Fact]
     public void Higher_specificity_wins_over_source_order()
     {
         var (document, body) = Page();
@@ -316,6 +333,26 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Selection_holds_only_the_colours_a_selection_rule_sets()
+    {
+        var (document, body) = Page();
+        var both = Add(document, body, "p");
+        var onlyBackground = Add(document, body, "div");
+        var none = Add(document, body, "span");
+
+        Update(document, "p::selection { color: white; background-color: #ff0000; width: 10px } div::selection { background: yellow }");
+
+        var selection = ElementStyle.Of(both)!.Selection!.Value;
+        Assert.Equal(new Color(255, 255, 255, 255), selection.Color);
+        Assert.Equal(new Color(255, 0, 0, 255), selection.BackgroundColor);
+        var background = ElementStyle.Of(onlyBackground)!.Selection!.Value;
+        Assert.Null(background.Color);
+        Assert.Equal(new Color(255, 255, 0, 255), background.BackgroundColor);
+        Assert.Null(ElementStyle.Of(none)!.Selection);
+        Assert.Null(ElementStyle.Of(both)!.Before);
+    }
+
+    [Fact]
     public void Custom_properties_inherit_and_var_is_substituted()
     {
         var (document, body) = Page();
@@ -330,6 +367,76 @@ public abstract class StyleEngineContract
         Assert.Equal(LengthKind.Auto, Style(p).Width.Kind);
     }
 
+    [Fact]
+    public void Keyframes_resolve_against_the_element_merged_per_offset_in_offset_order()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+        var engine = Engine(document, """
+            @keyframes k { from { opacity: 0 } }
+            @keyframes k {
+              to { width: 10em; animation-timing-function: steps(2) }
+              from { opacity: 0.5; color: var(--c) }
+              from { opacity: 0.25 }
+            }
+            p { font-size: 20px; color: red; --c: blue }
+            """);
+        engine.UpdateStyles(document, Environment);
+
+        var keyframes = engine.ResolveKeyframes(p, "k");
+
+        // The last @keyframes of a name wins; keyframes of one offset merge, the later declaration winning.
+        Assert.Collection(keyframes,
+            from =>
+            {
+                Assert.Equal(0, from.Offset);
+                Assert.Equal(0.25f, from.Style.Opacity);
+                Assert.Equal(new Color(0, 0, 255, 255), from.Style.Color);
+                Assert.Equal(new HashSet<PropertyId> { PropertyId.Opacity, PropertyId.Color }, from.Properties);
+                Assert.Null(from.Easing);
+            },
+            to =>
+            {
+                Assert.Equal(1, to.Offset);
+                // em of the element's own font size; the rest of the style is the element's.
+                Assert.Equal(new LengthPercentageAuto(200, LengthKind.Length), to.Style.Width);
+                Assert.Equal(new Color(255, 0, 0, 255), to.Style.Color);
+                Assert.Equal(new StepsEasing(2, StepPosition.JumpEnd), to.Easing);
+                Assert.Equal(new HashSet<PropertyId> { PropertyId.Width }, to.Properties);
+            });
+        Assert.Empty(engine.ResolveKeyframes(p, "K"));
+    }
+
+    [Fact]
+    public void Matched_rules_come_highest_precedence_first_with_overridden_declarations()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p", ("id", "x"), ("class", "c"), ("style", "color: green"));
+        var engine = Engine(document, "p { color: red; margin-top: 3px } .c { color: blue } #x { color: navy !important } div { color: gray }");
+        engine.UpdateStyles(document, Environment);
+
+        var matched = engine.GetMatchedRules(p);
+
+        Assert.Null(matched[0].Rule);
+        Assert.Equal(["#x", ".c", "p"], matched.Skip(1).Where(m => m.Origin == CssOrigin.Author).Select(m => m.Rule!.SelectorText));
+        Assert.Contains(matched, m => m.Origin == CssOrigin.UserAgent);
+        Assert.All(matched.Where(m => m.Rule is not null), m => Assert.NotNull(m.Sheet));
+        var author = matched.Where(m => m.Origin == CssOrigin.Author && m.Rule is not null).ToList();
+        Assert.False(author[0].Declarations.Single().Overridden);
+        Assert.True(author[1].Declarations.Single().Overridden);
+        Assert.Equal([true, false], author[2].Declarations.Select(d => d.Overridden));
+        Assert.True(matched[0].Declarations.Single().Overridden);
+    }
+
+    [Fact]
+    public void Matched_rules_are_empty_before_the_first_update()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+
+        Assert.Empty(CreateEngine(CreateParser()).GetMatchedRules(p));
+    }
+
     private void Update(Document document, string css) => Engine(document, css).UpdateStyles(document, Environment);
 
     private IStyleEngine Engine(Document document, string css)
@@ -341,6 +448,48 @@ public abstract class StyleEngineContract
     }
 
     private static ComputedStyle Style(Element element) => ElementStyle.Of(element)!.Style;
+
+    [Fact]
+    public void Transition_and_animation_properties_compute_to_lists()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+
+        Update(document, """
+            p { transition: opacity 0.2s linear, transform 1s; animation: spin 2s steps(4) infinite reverse forwards paused }
+            """);
+
+        var style = Style(p);
+        Assert.Equal(["opacity", "transform"], style.TransitionProperty);
+        Assert.Equal([200f, 1000f], style.TransitionDuration);
+        Assert.Equal([EasingFunction.Linear, EasingFunction.Ease], style.TransitionTimingFunction);
+        Assert.Equal([0f, 0f], style.TransitionDelay);
+        Assert.Equal(["spin"], style.AnimationName);
+        Assert.Equal([2000f], style.AnimationDuration);
+        Assert.Equal([new StepsEasing(4, StepPosition.JumpEnd)], style.AnimationTimingFunction);
+        Assert.Equal([float.PositiveInfinity], style.AnimationIterationCount);
+        Assert.Equal([AnimationDirection.Reverse], style.AnimationDirection);
+        Assert.Equal([AnimationFillMode.Forwards], style.AnimationFillMode);
+        Assert.Equal([AnimationPlayState.Paused], style.AnimationPlayState);
+    }
+
+    [Fact]
+    public void Transition_and_animation_properties_start_initial_and_do_not_inherit()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+
+        Update(document, "body { transition: none; animation: spin 1s }");
+
+        var style = Style(p);
+        Assert.Empty(Style(body).TransitionProperty);
+        Assert.Equal(["all"], style.TransitionProperty);
+        Assert.Equal([0f], style.TransitionDuration);
+        Assert.Equal([EasingFunction.Ease], style.TransitionTimingFunction);
+        Assert.Equal([(string?)null], style.AnimationName);
+        Assert.Equal([1f], style.AnimationIterationCount);
+        Assert.Equal([AnimationPlayState.Running], style.AnimationPlayState);
+    }
 
     private static (Document Document, Element Body) Page()
     {
