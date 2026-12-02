@@ -301,7 +301,7 @@ internal sealed partial class Page : IDisposable
 
     /// <summary>
     /// A left press on a scroll container's scrollbar: on the thumb it starts dragging it, on the track it pages towards the
-    /// press. True if the press hit a scrollbar.
+    /// press. True if the press hit a scrollbar that is not covered or clipped away there.
     /// </summary>
     private bool ScrollbarPress(float deviceX, float deviceY)
     {
@@ -313,6 +313,15 @@ internal sealed partial class Page : IDisposable
             var local = new Point(point.X - container.Origin.X, point.Y - container.Origin.Y);
             var box = container.Fragment;
             var offset = ElementScrollOffset(container.Element);
+            var onBar = Scrollbars.VerticalTrack(box) is { } bar && Inside(bar, local)
+                || Scrollbars.HorizontalTrack(box) is { } across && Inside(across, local);
+            // A bar counts only where the container itself is hit there: not under a box that covers it, not clipped away
+            // by an outer scroll container.
+            if (!onBar || NodeAt(deviceX, deviceY) != container.Element)
+            {
+                continue;
+            }
+
             if (Scrollbars.VerticalTrack(box) is { } vertical && Inside(vertical, local))
             {
                 if (Scrollbars.VerticalThumb(box, offset.Y) is { } thumb && Inside(thumb, local))
@@ -379,11 +388,18 @@ internal sealed partial class Page : IDisposable
         {
             switch (pointer.Action)
             {
+                // A move without the left button: it was released outside the view, the drag ends.
+                case PointerAction.Move when (pointer.Buttons & MouseButtons.Left) == 0:
+                    _drag = null;
+                    break;
                 case PointerAction.Move:
                     ScrollbarDragMove(drag, pointer.X, pointer.Y);
                     return;
-                case PointerAction.Up or PointerAction.Leave:
+                case PointerAction.Up:
                     _drag = null;
+                    return;
+                case PointerAction.Leave:
+                    // The pointer left the view while dragging: the drag goes on until the button is released.
                     return;
             }
         }

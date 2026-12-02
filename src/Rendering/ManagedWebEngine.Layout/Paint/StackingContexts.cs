@@ -209,7 +209,7 @@ internal static class StackingContexts
         }
 
         var inside = Contains(position, box.Size, point);
-        if ((inside || !box.ClipsOverflow) && HitChildren(box.Children, ParentOf(box), Scrolled(box, position, offsets), point, offsets) is { } flow)
+        if (InsideClip(box, position, point) && HitChildren(box.Children, ParentOf(box), Scrolled(box, position, offsets), point, offsets) is { } flow)
         {
             return flow;
         }
@@ -248,7 +248,7 @@ internal static class StackingContexts
     private static Node? HitBox(BoxFragment box, Point position, Point point, IReadOnlyDictionary<Node, Point>? offsets)
     {
         var inside = Contains(position, box.Size, point);
-        if ((inside || !box.ClipsOverflow) && HitChildren(box.Children, ParentOf(box), Scrolled(box, position, offsets), point, offsets) is { } node)
+        if (InsideClip(box, position, point) && HitChildren(box.Children, ParentOf(box), Scrolled(box, position, offsets), point, offsets) is { } node)
         {
             return node;
         }
@@ -289,6 +289,11 @@ internal static class StackingContexts
 
     /// <summary>The children of an inline box are inline-level: they have no parent box for <see cref="Classify"/>.</summary>
     private static BoxFragment? ParentOf(BoxFragment box) => box.Box is InlineBox ? null : box;
+
+    // The flow children of a clipping box are hit only inside its clip: the padding box without the scrollbars, as painted.
+    private static bool InsideClip(BoxFragment box, Point position, Point point) =>
+        PaintPhase.OverflowClip(box, position) is not { } clip
+        || Contains(new Point(clip.Rect.X, clip.Rect.Y), new Size(clip.Rect.Width, clip.Rect.Height), point);
 
     private static bool Contains(Point position, Size size, Point point) =>
         point.X >= position.X && point.Y >= position.Y && point.X < position.X + size.Width && point.Y < position.Y + size.Height;
