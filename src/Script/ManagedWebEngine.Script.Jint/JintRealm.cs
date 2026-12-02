@@ -296,16 +296,19 @@ internal sealed partial class JintRealm : IScriptRealm
 
             case ParseErrorException parse:
                 return new ScriptError(ScriptErrorKind.Syntax, $"SyntaxError: {parse.Description}", null, url, parse.LineNumber,
-                    parse.Column);
+                    parse.Column) { Name = "SyntaxError" };
 
             case JavaScriptException script:
             {
                 var location = script.Location;
                 var name = script.Error is ObjectInstance error && error.Get("name") is JsString errorName ? errorName.ToString() : null;
                 var message = name is null ? script.Message : $"{name}: {script.Message}";
+                // An error class without its own name property (as test262's Test262Error) still has a constructor name.
+                var constructorName = name ?? (script.Error is ObjectInstance thrown && thrown.Get("constructor") is ObjectInstance constructor
+                    && constructor.Get("name") is JsString ctorName && ctorName.ToString().Length > 0 ? ctorName.ToString() : null);
                 var kind = name == "SyntaxError" ? ScriptErrorKind.Syntax : ScriptErrorKind.Runtime;
                 return new ScriptError(kind, message, script.JavaScriptStackTrace, location.SourceFile ?? url, location.Start.Line,
-                    location.Start.Column + 1);
+                    location.Start.Column + 1) { Name = constructorName };
             }
 
             case TimeoutException:
@@ -319,7 +322,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
             case RecursionDepthOverflowException recursion:
                 return new ScriptError(ScriptErrorKind.Limit,
-                    $"RangeError: Maximum call stack size exceeded ({recursion.CallChain}).", null, url, 0, 0);
+                    $"RangeError: Maximum call stack size exceeded ({recursion.CallChain}).", null, url, 0, 0) { Name = "RangeError" };
 
             default:
                 return null;

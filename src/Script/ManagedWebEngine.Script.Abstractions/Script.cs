@@ -60,7 +60,16 @@ public sealed record ScriptResult(ScriptError? Error)
 /// <c>"SyntaxError: Unexpected token"</c> or <c>"TypeError: x is not a function"</c>), the script stack as text, and the
 /// position in the resource (line 1-based, line offset applied; 0 if unknown).
 /// </summary>
-public sealed record ScriptError(ScriptErrorKind Kind, string Message, string? Stack, string Url, int Line, int Column);
+public sealed record ScriptError(ScriptErrorKind Kind, string Message, string? Stack, string Url, int Line, int Column)
+{
+    /// <summary>
+    /// The name of the error's constructor, as script sees it in <c>error.name</c>: <c>"SyntaxError"</c> for a script that
+    /// does not parse, <c>"TypeError"</c>, <c>"ReferenceError"</c>, ... or a script's own error class for a thrown error,
+    /// <c>"RangeError"</c> for the recursion limit. Null when the thrown value is no error object (for example
+    /// <c>throw 1</c>) and for the time, statement and memory limits.
+    /// </summary>
+    public string? Name { get; init; }
+}
 
 public enum ScriptErrorKind
 {
