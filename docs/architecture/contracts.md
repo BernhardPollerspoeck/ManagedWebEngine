@@ -719,7 +719,7 @@ public sealed record ComputedStyle
 
     // Box generation and positioning
     public Display Display { get; init; }                // outer/inner pair, see below
-    public Position Position { get; init; }              // Static, Relative, Absolute, Fixed, Sticky (see Q7)
+    public Position Position { get; init; }              // Static, Relative, Absolute, Fixed, Sticky (see Q7; sticky: laid out in flow, moved at paint and hit-test time, #1182)
     public Float Float { get; init; }                    // None, Left, Right (see Q7)
     public Clear Clear { get; init; }
     public LengthPercentageAuto Top { get; init; } /* Right, Bottom, Left */

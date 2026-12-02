@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sticky: table head in a scroll area</title>
+<style>
+  body { margin: 0; padding: 20px; background: #fff; font-family: sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .table-box { width: 460px; height: 240px; overflow: auto; border: 1px solid #999; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { position: sticky; top: 0; background: #369; color: #fff; text-align: left; padding: 6px 8px; }
+  td { padding: 5px 8px; border-bottom: 1px solid #ddd; }
+  tr:nth-child(even) td { background: #f3f6fa; }
+  td.number { text-align: right; }
+</style>
+</head>
+<body>
+<h1>Orders (the head stays while the table scrolls)</h1>
+<div class="table-box" id="orders">
+  <table>
+    <thead><tr><th>No.</th><th>Customer</th><th>State</th><th>Amount</th></tr></thead>
+    <tbody>
+      <tr><td>1001</td><td>Customer B1</td><td>Shipped</td><td class="number">57.00</td></tr>
+      <tr><td>1002</td><td>Customer C2</td><td>Open</td><td class="number">94.00</td></tr>
+      <tr><td>1003</td><td>Customer D3</td><td>Paid</td><td class="number">131.00</td></tr>
+      <tr><td>1004</td><td>Customer E4</td><td>Shipped</td><td class="number">168.00</td></tr>
+      <tr><td>1005</td><td>Customer F5</td><td>Open</td><td class="number">205.00</td></tr>
+      <tr><td>1006</td><td>Customer G6</td><td>Paid</td><td class="number">242.00</td></tr>
+      <tr><td>1007</td><td>Customer H7</td><td>Shipped</td><td class="number">279.00</td></tr>
+      <tr><td>1008</td><td>Customer I8</td><td>Open</td><td class="number">316.00</td></tr>
+      <tr><td>1009</td><td>Customer J9</td><td>Paid</td><td class="number">353.00</td></tr>
+      <tr><td>1010</td><td>Customer K10</td><td>Shipped</td><td class="number">390.00</td></tr>
+      <tr><td>1011</td><td>Customer L11</td><td>Open</td><td class="number">427.00</td></tr>
+      <tr><td>1012</td><td>Customer M12</td><td>Paid</td><td class="number">464.00</td></tr>
+      <tr><td>1013</td><td>Customer N13</td><td>Shipped</td><td class="number">1.00</td></tr>
+      <tr><td>1014</td><td>Customer O14</td><td>Open</td><td class="number">38.00</td></tr>
+      <tr><td>1015</td><td>Customer P15</td><td>Paid</td><td class="number">75.00</td></tr>
+      <tr><td>1016</td><td>Customer Q16</td><td>Shipped</td><td class="number">112.00</td></tr>
+      <tr><td>1017</td><td>Customer R17</td><td>Open</td><td class="number">149.00</td></tr>
+      <tr><td>1018</td><td>Customer S18</td><td>Paid</td><td class="number">186.00</td></tr>
+      <tr><td>1019</td><td>Customer T19</td><td>Shipped</td><td class="number">223.00</td></tr>
+      <tr><td>1020</td><td>Customer U20</td><td>Open</td><td class="number">260.00</td></tr>
+      <tr><td>1021</td><td>Customer V21</td><td>Paid</td><td class="number">297.00</td></tr>
+      <tr><td>1022</td><td>Customer W22</td><td>Shipped</td><td class="number">334.00</td></tr>
+      <tr><td>1023</td><td>Customer X23</td><td>Open</td><td class="number">371.00</td></tr>
+      <tr><td>1024</td><td>Customer Y24</td><td>Paid</td><td class="number">408.00</td></tr>
+      <tr><td>1025</td><td>Customer Z25</td><td>Shipped</td><td class="number">445.00</td></tr>
+      <tr><td>1026</td><td>Customer A26</td><td>Open</td><td class="number">482.00</td></tr>
+      <tr><td>1027</td><td>Customer B27</td><td>Paid</td><td class="number">19.00</td></tr>
+      <tr><td>1028</td><td>Customer C28</td><td>Shipped</td><td class="number">56.00</td></tr>
+      <tr><td>1029</td><td>Customer D29</td><td>Open</td><td class="number">93.00</td></tr>
+      <tr><td>1030</td><td>Customer E30</td><td>Paid</td><td class="number">130.00</td></tr>
+    </tbody>
+  </table>
+</div>
+</body>
+</html>
