@@ -9,7 +9,12 @@
 
   const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   socket.binaryType = 'blob';
-  const send = message => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
+  // Returns whether the message went out: before the socket is open nothing is sent.
+  const send = message => {
+    if (socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify(message));
+    return true;
+  };
 
   // Viewport: the client area in CSS px (the stage, or a fixed preset), the device pixel ratio and the zoom.
   function viewportSize() {
@@ -21,10 +26,10 @@
     const size = viewportSize();
     const message = { type: 'viewport', width: size.width, height: size.height, dpr: window.devicePixelRatio || 1, zoom: state.zoom / 100 };
     const key = JSON.stringify(message);
-    if (key === state.sentViewport) return;
-    state.sentViewport = key;
     $('size').textContent = `${size.width} × ${size.height} CSS px at ${state.zoom} %`;
-    send(message);
+    if (key === state.sentViewport) return;
+    // Remembered only once sent: a resize reported before the socket opened is sent again on open.
+    if (send(message)) state.sentViewport = key;
   }
   new ResizeObserver(() => { if (state.preset === 'window') sendViewport(); }).observe(stage);
   window.addEventListener('resize', sendViewport);
@@ -41,7 +46,8 @@
   $('zoom-out').onclick = zoomOut;
   $('zoom-reset').onclick = () => setZoom(100);
 
-  socket.addEventListener('open', () => { sendViewport(); send({ type: 'home' }); });
+  // The server creates the page from the first viewport, so it goes out before home.
+  socket.addEventListener('open', () => { state.sentViewport = ''; sendViewport(); send({ type: 'home' }); });
   socket.addEventListener('close', () => showError('The connection to the server is closed. Reload this page to start again.'));
   socket.addEventListener('message', event => {
     if (typeof event.data !== 'string') { onBinary(event.data); return; }

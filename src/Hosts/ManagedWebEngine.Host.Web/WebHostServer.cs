@@ -91,8 +91,10 @@ internal sealed class WebHostServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _app.StopAsync().ConfigureAwait(false);
+        // The stop token ends the open tabs (their WebSocket handlers) and the pump first, so Kestrel does not wait for
+        // open browser tabs until its shutdown timeout.
         await _stop.CancelAsync().ConfigureAwait(false);
+        await _app.StopAsync().ConfigureAwait(false);
         try
         {
             await _pump.ConfigureAwait(false);
@@ -132,7 +134,8 @@ internal sealed class WebHostServer : IAsyncDisposable
             _tabs[page.Value] = tab;
             try
             {
-                await tab.RunAsync(context.RequestAborted).ConfigureAwait(false);
+                using var stopOrAbort = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _stop.Token);
+                await tab.RunAsync(stopOrAbort.Token).ConfigureAwait(false);
             }
             finally
             {

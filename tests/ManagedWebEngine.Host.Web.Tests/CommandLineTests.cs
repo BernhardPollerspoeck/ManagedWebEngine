@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Net.WebSockets;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace ManagedWebEngine.Host.Web.Tests;
 
@@ -76,9 +78,18 @@ public sealed class CommandLineTests
             Assert.Contains("Testbrowser", html, StringComparison.Ordinal);
         }
 
+        // An open browser tab must not hold the shutdown up (Kestrel would wait for it until its 30 s shutdown timeout).
+        using var tab = new ClientWebSocket();
+        var port = new Uri(line![(Prefix.Length - "http://127.0.0.1:".Length)..]).Port;
+        await tab.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/ws"), TestContext.Current.CancellationToken);
+        await tab.SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"viewport\",\"width\":320,\"height\":240,\"dpr\":1,\"zoom\":1}"),
+            WebSocketMessageType.Text, true, TestContext.Current.CancellationToken);
+        await tab.SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"home\"}"), WebSocketMessageType.Text, true,
+            TestContext.Current.CancellationToken);
+
         Assert.Equal(0, Kill(process.Id, signal));
 
-        await AssertExitsWithAsync(process, 0);
+        await AssertExitsWithAsync(process, 0, TimeSpan.FromSeconds(10));
     }
 
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
@@ -101,9 +112,9 @@ public sealed class CommandLineTests
         return Process.Start(start)!;
     }
 
-    private static async Task AssertExitsWithAsync(Process process, int exitCode)
+    private static async Task AssertExitsWithAsync(Process process, int exitCode, TimeSpan? within = null)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var timeout = new CancellationTokenSource(within ?? TimeSpan.FromSeconds(20));
         try
         {
             await process.WaitForExitAsync(timeout.Token);
@@ -111,7 +122,7 @@ public sealed class CommandLineTests
         catch (OperationCanceledException)
         {
             process.Kill();
-            Assert.Fail("The process did not end within 20 s.");
+            Assert.Fail($"The process did not end within {(within ?? TimeSpan.FromSeconds(20)).TotalSeconds:0} s.");
         }
 
         Assert.Equal(exitCode, process.ExitCode);

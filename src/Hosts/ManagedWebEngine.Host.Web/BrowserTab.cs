@@ -214,7 +214,7 @@ internal sealed class BrowserTab
             case "key" when IsCreated():
                 await _engine.SendAsync(new KeyInput(_page, Text(command, "action") == "up" ? KeyAction.Up : KeyAction.Down,
                     Text(command, "key") ?? string.Empty, Text(command, "code") ?? string.Empty, ModifiersOf(command),
-                    command["repeat"]?.GetValue<bool>() == true, time), cancellationToken).ConfigureAwait(false);
+                    Flag(command, "repeat"), time), cancellationToken).ConfigureAwait(false);
                 break;
 
             case "text" when IsCreated() && Text(command, "text") is { Length: > 0 } text:
@@ -551,6 +551,9 @@ internal sealed class BrowserTab
 
     private static string? Text(JsonObject command, string name) =>
         command[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static bool Flag(JsonObject command, string name) =>
+        command[name] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
 
     private static double Number(JsonObject command, string name, double fallback = 0) =>
         command[name] is JsonValue value && value.TryGetValue<double>(out var number) && double.IsFinite(number) ? number : fallback;

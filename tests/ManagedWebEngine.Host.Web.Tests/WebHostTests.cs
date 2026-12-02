@@ -225,6 +225,22 @@ public sealed class WebHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_malformed_command_is_ignored_and_the_tab_keeps_working()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+
+        await client.SendAsync(new JsonObject
+        {
+            ["type"] = "key", ["action"] = "down", ["key"] = "a", ["code"] = "KeyA", ["repeat"] = "yes", ["modifiers"] = "none",
+        });
+        await client.SendAsync(new JsonObject { ["type"] = "pointer", ["action"] = 5, ["x"] = "left", ["buttons"] = true });
+        var frame = await client.NavigateAsync(Page("probe.html"));
+
+        PngReader.Read(frame.Png!).AssertColor(50, 50, 255, 0, 0);
+        Assert.Equal(1, _server.PageCount);
+    }
+
+    [Fact]
     public void Cursors_get_their_css_keywords()
     {
         Assert.Equal("pointer", BrowserTab.CssCursor(CursorKind.Pointer));
