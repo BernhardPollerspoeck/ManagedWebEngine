@@ -1602,3 +1602,13 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
 | 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
 | 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |
+
+### 9.7 Changes found while implementing floats (#1138)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.5.2 | floats postponed (Q7); no float state between formatting contexts | new `ExclusionSpace` (immutable list of `Exclusion(Rect MarginBox, Float Side)` with `Band`, `PlaceFloat` after CSS 2.2 §9.5.1, `ClearanceEdge`, `NextBottomBelow`, `Bottom`, `Translate`) in Layout.Abstractions | the block context, the inline context and the float placement share one model of the floats of a block formatting context |
+| 4.5.2 | `ConstraintSpace` without floats | `ConstraintSpace.Exclusions` (init, nullable): the floats of the enclosing block formatting context in the frame of the child's border box; a box that establishes a new block formatting context gets none | a block that does not establish a BFC passes the floats on, so the lines of its descendants get shorter next to floats placed outside them |
+| 4.5.2 | `LayoutResult` without floats | `LayoutResult.Exclusions` (nullable): for a box that does not establish a BFC, the floats after it (incoming plus those placed inside it) in the frame of its border box | floats placed in one block shorten the lines of the following blocks; a BFC root contains its floats in its height and reports none |
+| 4.5.2 | box generation | a float stays inside inline content (it does not make its siblings block-level, so no anonymous blocks around it), floats between block-level boxes stay direct children of the block container, and a float establishes a BFC | CSS 2.2 §9.2.1.1 and §9.5; Css already blockifies floated elements |
+| 4.6 | paint order of M1 without floats | floats are painted in their own step after the block backgrounds and before the inline content, each atomically, without the text decorations of their ancestors (CSS 2.2 Appendix E step 5) | #1138 |

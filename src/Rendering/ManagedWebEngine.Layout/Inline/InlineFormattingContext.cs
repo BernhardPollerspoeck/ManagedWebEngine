@@ -41,23 +41,22 @@ public sealed class InlineFormattingContext : IFormattingContext
             }
         }
 
-        var lines = BreakLines(items, paragraph, contentWidth, contentWidth,
-            item => atomics[item].Result.Fragment.Size.Width + atomics[item].Margin.Left + atomics[item].Margin.Right);
+        // A box that establishes a block formatting context starts without floats and contains its own (CSS 2.2 §10.6.7).
+        var establishesBfc = box is not BlockContainerBox { EstablishesBfc: false };
+        var incoming = establishesBfc ? ExclusionSpace.Empty : space.Exclusions ?? ExclusionSpace.Empty;
+        var flow = new LineFlow(box, context, contentLeft, contentTop, contentWidth, definiteHeight, atomics,
+            incoming.Translate(-contentLeft, -contentTop));
+        BreakLines(items, paragraph, contentWidth, contentWidth,
+            item => atomics[item].Result.Fragment.Size.Width + atomics[item].Margin.Left + atomics[item].Margin.Right, flow);
+        flow.PlaceQueued();
 
-        var children = new List<Fragment>();
-        var y = 0f;
-        float? firstBaseline = null;
-        float? lastBaseline = null;
-        for (var i = 0; i < lines.Count; i++)
+        var children = flow.Fragments;
+        var y = flow.Y;
+        var firstBaseline = flow.FirstBaseline;
+        var lastBaseline = flow.LastBaseline;
+        if (establishesBfc && flow.Exclusions.Bottom is { } floatBottom)
         {
-            var line = lines[i];
-            var isLast = i == lines.Count - 1 || line.EndsWithForcedBreak;
-            var builder = new LineBuilder(box, context, contentWidth, definiteHeight, atomics);
-            var fragment = builder.Build(line, isLast, new Point(contentLeft, contentTop + y));
-            children.Add(fragment);
-            firstBaseline ??= contentTop + y + fragment.Baseline;
-            lastBaseline = contentTop + y + fragment.Baseline;
-            y += fragment.Size.Height;
+            y = Math.Max(y, floatBottom);
         }
 
         if (items.FirstOrDefault(item => item.Kind == InlineItemKind.Marker) is { } markerItem)
@@ -76,6 +75,7 @@ public sealed class InlineFormattingContext : IFormattingContext
         {
             FirstBaseline = clips ? null : firstBaseline,
             LastBaseline = clips ? null : lastBaseline,
+            Exclusions = establishesBfc || flow.Exclusions.IsEmpty ? null : flow.Exclusions.Translate(contentLeft, contentTop),
         };
     }
 
@@ -113,7 +113,26 @@ public sealed class InlineFormattingContext : IFormattingContext
             .Select(line => line.Width).DefaultIfEmpty(0).Max();
         var max = BreakLines(items, paragraph, float.PositiveInfinity, 0, item => sizes[item].Sizes.MaxContent + sizes[item].Margins)
             .Select(line => line.Width).DefaultIfEmpty(0).Max();
-        return (min, max);
+
+        // Floats: the widest one sets a lower bound; at max-content the floats of a row sit beside the longest line
+        // (a float with clear starts a new row).
+        var row = 0f;
+        var widestRow = 0f;
+        foreach (var item in items.Where(item => item.Kind == InlineItemKind.Float))
+        {
+            var floatSizes = context.GetIntrinsicSizes(item.Box);
+            var margins = LayoutHelpers.FixedMargin(item.Box.Style.MarginLeft) + LayoutHelpers.FixedMargin(item.Box.Style.MarginRight);
+            min = Math.Max(min, floatSizes.MinContent + margins);
+            if (item.Box.Style.Clear != Clear.None)
+            {
+                row = 0;
+            }
+
+            row += floatSizes.MaxContent + margins;
+            widestRow = Math.Max(widestRow, row);
+        }
+
+        return (min, max + widestRow);
     }
 
     /// <summary>Shapes the text items and finds the break opportunities of the whole paragraph.</summary>
@@ -171,8 +190,9 @@ public sealed class InlineFormattingContext : IFormattingContext
     }
 
     /// <summary>Greedy line breaking: content between two break opportunities moves to the next line as a whole.</summary>
+    /// <param name="flow">With layout: places the lines next to the floats as they are broken; null for intrinsic sizes.</param>
     private static List<LineData> BreakLines(List<InlineItem> items, Paragraph paragraph, float available, float percentageBase,
-        Func<InlineItem, float> atomicWidth)
+        Func<InlineItem, float> atomicWidth, LineFlow? flow = null)
     {
         var lines = new List<LineData>();
         var line = new LineData([]);
@@ -189,9 +209,14 @@ public sealed class InlineFormattingContext : IFormattingContext
             }
 
             var width = pending.Sum(p => p.Width);
-            if (line.HasContent && line.Width + width - TrailingSpace(pending) > available + Epsilon)
+            if (line.HasContent && line.Width + width - TrailingSpace(pending) > (flow?.Available ?? available) + Epsilon)
             {
                 Finish(forced: false);
+            }
+
+            if (!line.HasContent && flow is not null)
+            {
+                flow.FitDown(width - TrailingSpace(pending));
             }
 
             if (!line.HasContent)
@@ -218,11 +243,12 @@ public sealed class InlineFormattingContext : IFormattingContext
             pending.Clear();
         }
 
-        void Finish(bool forced)
+        void Finish(bool forced, bool last = false)
         {
             TrimTrailingSpace(line);
             line.EndsWithForcedBreak = forced;
             lines.Add(line);
+            flow?.LineFinished(line, last || forced);
             var stillOpen = new List<InlineBox>(line.OpenAtStart);
             foreach (var piece in line.Pieces)
             {
@@ -299,13 +325,17 @@ public sealed class InlineFormattingContext : IFormattingContext
                     Commit(force: true);
                     Finish(forced: true);
                     break;
+                case InlineItemKind.Float:
+                    flow?.Float(item, line.Width + pending.Sum(p => p.Width),
+                        line.HasContent || pending.Any(p => p.Item.Kind is InlineItemKind.Text or InlineItemKind.Atomic));
+                    break;
             }
         }
 
         Commit(force: true);
         if (line.Pieces.Count > 0)
         {
-            Finish(forced: false);
+            Finish(forced: false, last: true);
         }
 
         lines.RemoveAll(l => !l.IsVisible);

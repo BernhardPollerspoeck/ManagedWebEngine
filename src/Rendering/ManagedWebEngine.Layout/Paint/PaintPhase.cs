@@ -9,13 +9,14 @@ namespace ManagedWebEngine.Layout.Paint;
 /// <list type="number">
 /// <item>the stacking context root's background and border;</item>
 /// <item>the backgrounds and borders of its block-level descendants, in tree order;</item>
+/// <item>its floats in tree order, each painted atomically (CSS 2.2 Appendix E step 5);</item>
 /// <item>its inline content in tree order: inline box backgrounds and borders, text with its decorations, replaced images,
 /// list markers, and atomic inlines (inline-blocks) painted atomically;</item>
 /// <item>descendants that are relatively positioned or have an opacity below 1, in tree order, each painted atomically
 /// (opacity as a group).</item>
 /// </list>
 /// Overflow clipping wraps a box's descendants in a clip of its padding box, also for descendants painted later in step 4.
-/// z-index ordering, floats and absolute positioning are not part of M1.
+/// z-index ordering and absolute positioning are not part of M1.
 /// </summary>
 public sealed class PaintPhase : IPaintPhase
 {
@@ -39,6 +40,9 @@ public sealed class PaintPhase : IPaintPhase
     {
         private List<PushClip> _clips = [];
 
+        // The floats of the stacking context being painted, collected in step 2 and painted before the inline content.
+        private List<Deferred> _floats = [];
+
         public List<DisplayItem> Items { get; } = [];
 
         /// <summary>Paints a box and its descendants atomically; <paramref name="position"/> is its border box origin in viewport space.</summary>
@@ -52,6 +56,8 @@ public sealed class PaintPhase : IPaintPhase
 
             var savedClips = _clips;
             _clips = [];
+            var savedFloats = _floats;
+            _floats = [];
             var deferred = new List<Deferred>();
             var inner = WithOwnDecoration(decorations, box.Style);
 
@@ -59,6 +65,8 @@ public sealed class PaintPhase : IPaintPhase
             PushOverflowClip(box, position);
             PaintBlockBackgrounds(box, position, deferred, inner);
             PopOverflowClip(box);
+            PaintFloats();
+            _floats = savedFloats;
             PushOverflowClip(box, position);
             PaintForeground(box, position, deferred, inner);
             PopOverflowClip(box);
@@ -80,6 +88,21 @@ public sealed class PaintPhase : IPaintPhase
             }
         }
 
+        /// <summary>Step 5: the floats, each painted as if it established a stacking context, inside the clips around it.</summary>
+        private void PaintFloats()
+        {
+            foreach (var entry in _floats)
+            {
+                Items.AddRange(entry.Clips);
+                // Text decorations do not propagate into floats (CSS Text Decoration 3 §2.1).
+                PaintStackingContext(entry.Box, entry.Position, []);
+                for (var i = 0; i < entry.Clips.Length; i++)
+                {
+                    Items.Add(new PopClip());
+                }
+            }
+        }
+
         /// <summary>Step 2: backgrounds and borders of block-level descendants. Line content waits for step 3.</summary>
         private void PaintBlockBackgrounds(BoxFragment parent, Point parentPosition, List<Deferred> deferred, Decoration[] decorations)
         {
@@ -94,6 +117,12 @@ public sealed class PaintPhase : IPaintPhase
                 if (IsPaintedAtomically(box))
                 {
                     deferred.Add(new Deferred(box, position, [.. _clips], decorations));
+                    continue;
+                }
+
+                if (IsFloat(box))
+                {
+                    _floats.Add(new Deferred(box, position, [.. _clips], decorations));
                     continue;
                 }
 
@@ -112,7 +141,7 @@ public sealed class PaintPhase : IPaintPhase
                 switch (child)
                 {
                     case BoxFragment box:
-                        if (IsPaintedAtomically(box))
+                        if (IsPaintedAtomically(box) || IsFloat(box))
                         {
                             break;
                         }
@@ -378,6 +407,8 @@ public sealed class PaintPhase : IPaintPhase
             }
         }
     }
+
+    private static bool IsFloat(BoxFragment box) => BoxTreeBuilder.IsFloat(box.Box);
 
     private static bool IsPaintedAtomically(BoxFragment box) => box.Style.Position == Position.Relative || box.Style.Opacity < 1;
 

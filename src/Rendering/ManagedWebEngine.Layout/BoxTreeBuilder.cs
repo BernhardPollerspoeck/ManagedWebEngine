@@ -121,8 +121,8 @@ public sealed class BoxTreeBuilder
         }
 
         BuildContent(element, style, children);
-        // A flex item establishes an independent formatting context (CSS Flexbox 1 §4).
-        var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow
+        // A flex item establishes an independent formatting context (CSS Flexbox 1 §4), and so does a float (CSS 2.2 §9.4.1).
+        var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow || style.Float != Float.None
             || parentStyle.Display.Inside == DisplayInside.Flex || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible;
         output.Add(CreateBlockContainer(element, style, children, establishesBfc, background));
     }
@@ -434,6 +434,14 @@ public sealed class BoxTreeBuilder
             return;
         }
 
+        // Floats between block-level boxes stay children of the block container (they are out of flow, CSS 2.2 §9.5).
+        if (!inline && run.Any(IsFloat) && run.All(box => IsFloat(box) || IsCollapsibleWhiteSpace(box)))
+        {
+            output.AddRange(run.Where(IsFloat));
+            run.Clear();
+            return;
+        }
+
         if (!run.All(IsCollapsibleWhiteSpace))
         {
             var anonymous = new BlockContainerBox(null,
@@ -502,11 +510,19 @@ public sealed class BoxTreeBuilder
     private BackgroundImage? ResolveBackground(ComputedStyle style) =>
         style.BackgroundImage is { } url && _images.TryGetImage(url, out var size, out var image) ? new BackgroundImage(image, size) : null;
 
+    // A float is blockified but out of flow: it does not make its siblings block-level, and inside inline content it stays
+    // in the inline formatting context, which places it (CSS 2.2 §9.2.1.1, §9.5).
     internal static bool IsBlockLevel(Box box) => box switch
     {
         InlineBox or TextBox or LineBreakBox or ListMarkerBox => false,
-        _ => box.Style.Display.Outside != DisplayOutside.Inline,
+        _ => box.Style.Display.Outside != DisplayOutside.Inline && !IsFloat(box),
     };
+
+    // Float does not apply to flex items (CSS Flexbox 1 §3) nor to table-internal boxes.
+    internal static bool IsFloat(Box box) =>
+        box.Style.Float != Float.None && box.Parent is not FlexContainerBox
+        && box is not (InlineBox or TextBox or LineBreakBox or ListMarkerBox or TableCellBox or TableCaptionBox or TableRowBox
+            or TableRowGroupBox or TableColumnBox or TableColumnGroupBox or TableBox);
 
     private static bool IsCollapsibleWhiteSpace(Box box) =>
         box is TextBox text && text.Style.WhiteSpaceCollapse == WhiteSpaceCollapse.Collapse
