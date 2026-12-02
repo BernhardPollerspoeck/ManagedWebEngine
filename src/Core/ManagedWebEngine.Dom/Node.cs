@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Dom;
 /// A node of the own DOM. Tree links are plain fields behind non-virtual properties (fine seam, design section 3).
 /// A document and its nodes are single-threaded (design section 2.7).
 /// </summary>
-public abstract partial class Node
+public abstract partial class Node : EventTarget
 {
     private static long s_lastNodeId;
     private Document _document;
@@ -61,12 +61,6 @@ public abstract partial class Node
 
     /// <summary>True if the node is in a Document's tree.</summary>
     public bool IsConnected => GetRoot() is Document;
-
-    /// <summary>
-    /// The script binding's wrapper of this node (design section 3.3): set once by the bindings, so the same node is always
-    /// the same script object. The DOM stores it and never looks into it; no script engine type enters the DOM.
-    /// </summary>
-    public object? ScriptWrapper { get; set; }
 
     public virtual string? NodeValue
     {

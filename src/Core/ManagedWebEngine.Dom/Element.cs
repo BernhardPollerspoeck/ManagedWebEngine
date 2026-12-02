@@ -283,6 +283,10 @@ public class Element : Node
 
         NodeDocument.MarkLayoutDirty();
         NodeDocument.MutationListener?.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName, oldValue);
+        if (attribute.NamespaceUri is null && attribute.LocalName.StartsWith("on", StringComparison.Ordinal))
+        {
+            NodeDocument.EventHandlerAttributeChanged?.Invoke(this, attribute.LocalName, newValue);
+        }
     }
 
     private void UpdateId(string? newValue)

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Events: click, key and preventDefault</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #f4f4f8; }
+  .box { position: absolute; top: 20px; width: 180px; height: 100px; background: rgb(255, 0, 0); color: white;
+         display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
+  .box.done { background: rgb(0, 128, 0); }
+  #counter { left: 20px; }
+  #link { left: 220px; }
+  #inline { left: 420px; }
+  #key { position: absolute; left: 20px; top: 140px; width: 560px; height: 60px; padding-left: 20px; background: white;
+         border: 4px solid rgb(255, 0, 0); display: flex; align-items: center; }
+  #key.done { border-color: rgb(0, 128, 0); }
+  #note { position: absolute; left: 20px; top: 220px; margin: 0; color: #444; }
+</style>
+</head>
+<body>
+<!-- An interactive page for testers: each box starts red and turns green when a person uses it. Click the first box (it
+     counts the clicks), click the link (a listener cancels its navigation), click the third box (an inline onclick), and
+     press a key (the field shows key, code and modifiers). -->
+<div class="box" id="counter">click me<br>clicks: 0</div>
+<a class="box" id="link" href="https://example.com/">click the link<br>(navigation canceled)</a>
+<div class="box" id="inline" onclick="this.classList.add('done'); this.textContent = 'inline onclick ran'">inline onclick</div>
+<div id="key">press a key</div>
+<p id="note">Each box turns green when its event arrived.</p>
+<script>
+  var clicks = 0;
+  var counter = document.getElementById('counter');
+  counter.addEventListener('click', function (event) {
+    clicks++;
+    counter.classList.add('done');
+    counter.textContent = 'clicked at ' + event.clientX + ', ' + event.clientY + ' – clicks: ' + clicks;
+  });
+  var link = document.getElementById('link');
+  link.addEventListener('click', function (event) {
+    event.preventDefault();
+    link.classList.add('done');
+    link.textContent = 'navigation canceled';
+  });
+  document.addEventListener('keydown', function (event) {
+    var modifiers = ['ctrlKey', 'shiftKey', 'altKey', 'metaKey'].filter(function (name) { return event[name]; });
+    var key = document.getElementById('key');
+    key.classList.add('done');
+    key.textContent = 'keydown: key "' + event.key + '", code ' + event.code + ', modifiers: ' + (modifiers.join(' ') || 'none');
+  });
+</script>
+</body>
+</html>

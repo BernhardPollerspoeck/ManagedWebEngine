@@ -111,6 +111,9 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>True once the parser-blocking and deferred scripts have run.</summary>
     public bool ScriptsReady => _scriptsReady;
 
+    /// <summary>The scripts of the current document; null while it has no realm (no scripts and no event handler attributes).</summary>
+    internal ScriptRunner? Scripts => _scripts;
+
     /// <summary>The context and all its nested contexts are done loading (the top-level Complete waits for this).</summary>
     public bool AllLoaded => LoadsDone && _children.All(child => child.AllLoaded);
 
@@ -440,13 +443,29 @@ internal sealed class BrowsingContext : IDisposable
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _scriptsReady = true;
+        FireLoadEvent(document, new Event("DOMContentLoaded") { Bubbles = true, IsTrusted = true });
         _page.RequestFrame();
 
         await Task.WhenAll(images, asyncScripts);
         cancellationToken.ThrowIfCancellationRequested();
 
         LoadsDone = true;
+        if (document.DefaultView is { } window)
+        {
+            FireLoadEvent(window, new Event("load") { IsTrusted = true });
+        }
+
         _page.RequestFrame();
+    }
+
+    /// <summary>
+    /// Fires DOMContentLoaded (at the document, after the deferred scripts) or load (at the window, after every load of the
+    /// document), then runs the microtasks the listeners queued.
+    /// </summary>
+    private void FireLoadEvent(EventTarget target, Event @event)
+    {
+        target.DispatchEvent(@event);
+        _scripts?.RunMicrotasks();
     }
 
     private void CreateChildren(Document document, Url baseUrl)
@@ -497,20 +516,31 @@ internal sealed class BrowsingContext : IDisposable
         var blocking = new List<Task<ScriptSource?>>();
         var deferred = new List<(Task<ScriptSource?> Fetch, bool Module, bool Inline)>();
         var asynchronous = new List<Task>();
-        foreach (var element in Elements(document))
+        ScriptRunner Runner()
         {
-            if (element.LocalName != HtmlNames.Script)
-            {
-                continue;
-            }
-
             ScriptRunner? created = null;
-            var scripts = _scripts ??= created = new ScriptRunner(engine, document, _page.Services.Html, _page.Services.CssParser,
+            return _scripts ??= created = new ScriptRunner(engine, document, _page.Services.Html, _page.Services.CssParser,
                 _styleEngine,
                 _page.Services.ScriptLimits,
                 (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
                 (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),
                 (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken));
+        }
+
+        foreach (var element in Elements(document))
+        {
+            // A document without scripts still needs its realm for event handler attributes (onclick="...").
+            if (_scripts is null && HasEventHandlerAttribute(element))
+            {
+                Runner();
+            }
+
+            if (element.LocalName != HtmlNames.Script)
+            {
+                continue;
+            }
+
+            var scripts = Runner();
             var kind = ScriptKindOf(element);
             if (kind == ScriptKind.ImportMap)
             {
@@ -581,6 +611,19 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         return Task.WhenAll(asynchronous);
+    }
+
+    private static bool HasEventHandlerAttribute(Element element)
+    {
+        foreach (var attribute in element.Attributes)
+        {
+            if (attribute.NamespaceUri is null && attribute.LocalName.StartsWith("on", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void RunScript(ScriptRunner? scripts, ScriptSource source, bool module, bool inline)

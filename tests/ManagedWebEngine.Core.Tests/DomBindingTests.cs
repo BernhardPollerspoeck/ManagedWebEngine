@@ -323,6 +323,75 @@ public sealed class DomBindingTests
         Assert.StartsWith("Error: Uncaught NotFoundError:", line, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Event_listeners_run_in_dispatch_order_with_once_signal_and_handlers()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main'), p = main.querySelector('p');
+            const order = [];
+            window.addEventListener('ping', e => order.push('window-capture:' + e.eventPhase), true);
+            addEventListener('ping', () => order.push('window'));
+            main.addEventListener('ping', function (e) { order.push('main:' + (this === main) + ':' + (e.currentTarget === main)); });
+            p.addEventListener('ping', { handleEvent(e) { order.push('p:' + e.eventPhase + ':' + (e.target === p)); } });
+            p.addEventListener('ping', () => order.push('once'), { once: true });
+            const controller = new AbortController();
+            p.addEventListener('ping', () => order.push('signalled'), { signal: controller.signal });
+            const event = new CustomEvent('ping', { bubbles: true, cancelable: true, detail: { n: 1 } });
+            log(p.dispatchEvent(event), event.detail.n, event.isTrusted, event instanceof Event, event.eventPhase, event.currentTarget);
+            controller.abort();
+            log(controller.signal.aborted, controller.signal.reason.name);
+            p.dispatchEvent(new Event('ping', { bubbles: true }));
+            log(order.join(' '));
+            p.addEventListener('click', e => { e.preventDefault(); throw new Error('boom'); });
+            p.onclick = () => false;
+            const click = new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 5, ctrlKey: true, button: 2 });
+            log(p.dispatchEvent(click), click.defaultPrevented, click.clientX, click.ctrlKey, click.button, typeof p.onclick);
+            main.setAttribute('onclick', 'log("inline", event.type, this === main, tagName)');
+            p.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            log(typeof main.onclick, new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', shiftKey: true }).getModifierState('Shift'));
+            try { new Event(); } catch (e) { log(e instanceof TypeError); }
+            try { Event('x'); } catch (e) { log(e instanceof TypeError); }
+            log(window instanceof EventTarget, document instanceof EventTarget, new EventTarget() instanceof EventTarget);
+            """);
+
+        Assert.Equal(
+        [
+            "true 1 false true 0 null",
+            "true AbortError",
+            "window-capture:1 p:2:true once signalled main:true:true window window-capture:1 p:2:true main:true:true window",
+            "Error: Uncaught Error: boom",
+            "false true 5 true 2 function",
+            "Error: Uncaught Error: boom",
+            "inline click true DIV",
+            "function true",
+            "true",
+            "true",
+            "true true true",
+        ], log);
+    }
+
+    [Fact]
+    public void An_event_handler_attribute_that_closes_its_function_early_is_a_syntax_error_and_runs_nothing()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            main.setAttribute('onclick', "}; log('escaped'); function x() {");
+            log(main.onclick);
+            main.setAttribute('onclick', "log('handler', event.type)");
+            main.dispatchEvent(new Event('click'));
+            const controller = new AbortController();
+            log(Object.getOwnPropertyNames(controller).length, controller.signal === controller.signal, controller.signal.aborted);
+            """);
+
+        Assert.Equal(
+        [
+            "Error: Uncaught SyntaxError: The event handler is not a valid function body.",
+            "null",
+            "handler click",
+            "0 true false",
+        ], log);
+    }
+
     /// <summary>Runs <paramref name="script"/> on <see cref="Page"/>; <c>log(...)</c> joins its arguments with spaces.</summary>
     [Fact]
     public void InnerHTML_and_outerHTML_read_and_write_markup_and_inserted_scripts_do_not_run()
