@@ -146,8 +146,36 @@ public sealed partial class BoxTreeBuilder
             new Display(DisplayOutside.Block, DisplayInside.Flow, false)) with { MarginLeft = new LengthPercentageAuto(-scroll, LengthKind.Length) },
             childrenAreInline: true, establishesBfc: false);
         shifted.AppendChild(line);
+        if (state.ValidationMessage is { Length: > 0 })
+        {
+            // The validation bubble below the field must not be clipped by it: an inner box clips the value instead.
+            children.Add(ClipBox(control, [shifted], null));
+            return control;
+        }
+
         children.Add(shifted);
         return control with { OverflowX = Overflow.Clip, OverflowY = Overflow.Clip };
+    }
+
+    /// <summary>
+    /// An anonymous block that clips <paramref name="content"/> (to <paramref name="height"/> when given): used instead of
+    /// clipping the control itself while its validation bubble shows, since the bubble is a child of the control (#1180).
+    /// </summary>
+    private static BlockContainerBox ClipBox(ComputedStyle control, IEnumerable<Box> content, float? height)
+    {
+        var style = ComputedStyle.CreateAnonymous(control, new Display(DisplayOutside.Block, DisplayInside.FlowRoot, false)) with
+        {
+            OverflowX = Overflow.Clip,
+            OverflowY = Overflow.Clip,
+            Height = height is { } fixedHeight ? new LengthPercentageAuto(fixedHeight, LengthKind.Length) : default,
+        };
+        var box = new BlockContainerBox(null, style, childrenAreInline: false, establishesBfc: true);
+        foreach (var child in content)
+        {
+            box.AppendChild(child);
+        }
+
+        return box;
     }
 
     /// <summary>The width of the caret paint draws in a focused text control, in CSS px.</summary>
@@ -266,6 +294,15 @@ public sealed partial class BoxTreeBuilder
 
         var rows = FormControls.PositiveInt(element, AttributeNames.Size, element.HasAttribute(AttributeNames.Multiple) ? DefaultListBoxSize : 1);
         // More options than rows are cut off: the list box is no scroll container (#1181) yet.
+        if (element.FormState?.ValidationMessage is { Length: > 0 })
+        {
+            // The validation bubble below the list box must not be clipped by it: an inner box clips the rows instead.
+            var rowsBox = ClipBox(control, [.. children], rows * lineHeight);
+            children.Clear();
+            children.Add(rowsBox);
+            return WithContentHeight(WithContentWidth(control, widest), rows * lineHeight);
+        }
+
         var clipped = control with { OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden };
         return WithContentHeight(WithContentWidth(clipped, widest), rows * lineHeight);
     }

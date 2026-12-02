@@ -610,7 +610,8 @@ internal static class Forms
 
                 break;
             case "url":
-                if (!Uri.TryCreate(value, UriKind.Absolute, out _))
+                // The own URL parser without a base: a path like "/foo" is no absolute URL (Uri would take it as a file path).
+                if (!Url.TryParse(value, null, out _))
                 {
                     return "Please enter a URL.";
                 }

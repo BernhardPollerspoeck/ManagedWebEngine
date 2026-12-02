@@ -162,6 +162,48 @@ public sealed class FormSubmissionTests
         Assert.Equal(server.Url("/echo?e=bad%40example.org&n=3&p=abc"), form.Url);
     }
 
+    [Theory]
+    [InlineData("/foo", false)]
+    [InlineData("not a url", false)]
+    [InlineData("https://example.test/a", true)]
+    public async Task A_url_field_accepts_only_absolute_urls(string value, bool submits)
+    {
+        await using var server = EchoServer($"""
+            <form action="/echo"><input name="u" type="url" value="{value}">
+            <button class="a" style="top:60px;width:60px;height:24px">Send</button></form>
+            """);
+        await using var session = await OpenAsync(server);
+
+        await session.ClickAsync(40, 72, 1000);
+
+        Assert.Equal(submits, await SubmittedAsync(session) is not null);
+    }
+
+    [Fact]
+    public async Task The_validation_bubble_of_a_list_box_is_not_clipped_by_it()
+    {
+        await using var server = EchoServer("""
+            <form action="/echo">
+              <select name="s" multiple required size="2" class="a" style="top:0;width:120px"><option>A</option><option>B</option></select>
+              <button class="a" style="top:150px;width:60px;height:24px">Send</button>
+            </form>
+            """);
+        await using var session = await OpenAsync(server);
+
+        await session.ClickAsync(40, 162, 1000);
+        Assert.Null(await SubmittedAsync(session));
+
+        // The light yellow bubble shows below the list box (two rows of about 22 px), outside its box.
+        var pixels = await session.FramePixelsAsync();
+        Assert.Contains(Enumerable.Range(50, 40), y => Pixel(pixels, 20, y) is (255, 255, 225));
+    }
+
+    private static (byte R, byte G, byte B) Pixel(byte[] bgra, int x, int y)
+    {
+        var index = (y * 400 + x) * 4;
+        return (bgra[index + 2], bgra[index + 1], bgra[index]);
+    }
+
     [Fact]
     public async Task The_drop_down_opens_picks_by_mouse_and_keys_and_reset_restores_it()
     {
