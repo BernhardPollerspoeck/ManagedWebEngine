@@ -28,6 +28,7 @@ public sealed class GridFormattingContext : IFormattingContext
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var ctx = context;
         var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, ctx, () => ComputeIntrinsicSizes(box, ctx));
+        edges = LayoutHelpers.WithScrollbarGutter(box, edges, context);
         var contentLeft = edges.Border.Left + edges.Padding.Left;
         var contentTop = edges.Border.Top + edges.Padding.Top;
         var contentWidth = Math.Max(0, borderWidth - contentLeft - edges.Border.Right - edges.Padding.Right);

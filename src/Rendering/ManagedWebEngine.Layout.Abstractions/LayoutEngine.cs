@@ -30,6 +30,14 @@ public interface ILayoutEngine
     Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scrollCssPx) => HitTest(fragments, pointCssPx);
 
     /// <summary>
+    /// <see cref="HitTest(FragmentTree, Point, Point)"/> with the scroll containers scrolled by
+    /// <paramref name="scrollOffsets"/> (per element, CSS px): the content of a scrolled container is found where it is
+    /// painted, moved by its offset. The default ignores the offsets.
+    /// </summary>
+    Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scrollCssPx, IReadOnlyDictionary<Node, Point>? scrollOffsets) =>
+        HitTest(fragments, pointCssPx, scrollCssPx);
+
+    /// <summary>
     /// The text position nearest to <paramref name="pointCssPx"/> (document coordinates in CSS px), for selection: the
     /// character boundary closest to the point on the nearest text fragment, nearest first vertically, then horizontally.
     /// Null if the fragments hold no text of a DOM text node.
@@ -79,4 +87,12 @@ public interface IPaintPhase
     /// the HighlightText colour.
     /// </summary>
     DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null);
+
+    /// <summary>
+    /// <see cref="BuildDisplayList(FragmentTree, in Rect, TextRange?)"/> with the scroll containers scrolled by
+    /// <paramref name="scrollOffsets"/> (per element, CSS px): their content moves by the offset inside their clip, and the
+    /// scrollbars of overflow auto and scroll are drawn inside the box. The default ignores the offsets.
+    /// </summary>
+    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
+        IReadOnlyDictionary<Node, Point>? scrollOffsets) => BuildDisplayList(fragments, viewportCssPx, selection);
 }
