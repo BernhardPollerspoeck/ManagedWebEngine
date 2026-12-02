@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forms: checkboxes, radio buttons and selects</title>
+<style>
+  /* Fixed positions: the screenshot test clicks the controls and opens the drop-down (FormControlScreenshotTests). */
+  body { margin: 0; font: 14px sans-serif; background: #f4f4f8; }
+  form { position: absolute; left: 20px; top: 20px; width: 360px; height: 340px; padding: 16px; background: #fff; border: 1px solid #ccd; }
+  form > * { position: absolute; margin: 0; }
+  input[type=checkbox], input[type=radio] { width: 16px; height: 16px; }
+  .text { left: 40px; }
+</style>
+</head>
+<body>
+<form action="/subscribe" method="post">
+  <input type="checkbox" id="news" name="news" checked style="left:16px;top:16px">
+  <label for="news" class="text" style="top:16px">Newsletter (checked)</label>
+  <input type="checkbox" id="terms" name="terms" style="left:16px;top:48px">
+  <label for="terms" class="text" style="top:48px">I accept the terms</label>
+  <input type="radio" id="free" name="plan" value="free" checked style="left:16px;top:80px">
+  <label for="free" class="text" style="top:80px">Free</label>
+  <input type="radio" id="pro" name="plan" value="pro" style="left:120px;top:80px">
+  <label for="pro" style="left:144px;top:80px">Pro</label>
+  <select id="country" name="country" style="left:16px;top:120px;width:200px;height:24px">
+    <option>Austria</option>
+    <option selected>Germany</option>
+    <option>Switzerland</option>
+    <option>Italy</option>
+    <option disabled>France</option>
+  </select>
+  <select name="topics" multiple size="3" style="left:16px;top:260px;width:200px">
+    <option selected>Engines</option>
+    <option>Layout</option>
+    <option selected>Forms</option>
+  </select>
+  <button style="left:240px;top:260px">Subscribe</button>
+</form>
+</body>
+</html>

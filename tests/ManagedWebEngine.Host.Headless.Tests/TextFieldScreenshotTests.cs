@@ -9,8 +9,8 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// </summary>
 public sealed class TextFieldScreenshotTests
 {
-    private const int Width = 420;
-    private const int Height = 400;
+    internal const int Width = 420;
+    internal const int Height = 400;
 
     // The form starts at 20 px with a 1 px border and 16 px padding; each row is 44 px with a 16 px label.
     private const float FieldX = 60;
@@ -50,11 +50,11 @@ public sealed class TextFieldScreenshotTests
         Assert.Contains(Enumerable.Range(40, 200), x => selected.Pixel(x, (int)CommentY) is (0x00, 0x78, 0xD7, _));
     }
 
-    private static PointerInput Pointer(PageId page, PointerAction action, float x, float y, MouseButton button, MouseButtons buttons) =>
+    internal static PointerInput Pointer(PageId page, PointerAction action, float x, float y, MouseButton button, MouseButtons buttons) =>
         new(page, action, x, y, button, buttons, Modifiers.None, 0);
 
     // A Resize to the same size after the input forces a frame that shows everything sent before it.
-    private static async Task<byte[]> FrameAfterSyncAsync(IEngineConnection connection, IAsyncEnumerator<EngineMessage> messages, PageId page)
+    internal static async Task<byte[]> FrameAfterSyncAsync(IEngineConnection connection, IAsyncEnumerator<EngineMessage> messages, PageId page)
     {
         var marker = new PageId(99);
         await connection.SendAsync(new CreatePage(marker, 1, 1, 1), TestContext.Current.CancellationToken);
@@ -65,7 +65,7 @@ public sealed class TextFieldScreenshotTests
     }
 
     // Reads messages (acknowledging frames) until one matches, then returns the PNG of the next frame of the page.
-    private static async Task<byte[]> NextFrameAfterAsync(IEngineConnection connection, IAsyncEnumerator<EngineMessage> messages, PageId page,
+    internal static async Task<byte[]> NextFrameAfterAsync(IEngineConnection connection, IAsyncEnumerator<EngineMessage> messages, PageId page,
         Func<EngineMessage, bool> after)
     {
         var seen = false;
@@ -92,14 +92,14 @@ public sealed class TextFieldScreenshotTests
         throw new InvalidOperationException("The engine stopped before the frame.");
     }
 
-    private static async Task SaveAsync(string name, byte[] png, CancellationToken cancellation)
+    internal static async Task SaveAsync(string name, byte[] png, CancellationToken cancellation)
     {
         var folder = Path.Combine(ScreenshotFolder(), "forms-input");
         Directory.CreateDirectory(folder);
         await File.WriteAllBytesAsync(Path.Combine(folder, name), png, cancellation);
     }
 
-    private static string RepositoryRoot()
+    internal static string RepositoryRoot()
     {
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
         {

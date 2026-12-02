@@ -265,7 +265,7 @@ public sealed partial class BoxTreeBuilder
         }
 
         var rows = FormControls.PositiveInt(element, AttributeNames.Size, element.HasAttribute(AttributeNames.Multiple) ? DefaultListBoxSize : 1);
-        // More options than rows are cut off (scrolling comes with the scroll containers of #1181).
+        // More options than rows are cut off: the list box is no scroll container (#1181) yet.
         var clipped = control with { OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden };
         return WithContentHeight(WithContentWidth(clipped, widest), rows * lineHeight);
     }
