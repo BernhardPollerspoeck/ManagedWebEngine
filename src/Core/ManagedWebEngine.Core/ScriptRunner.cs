@@ -20,9 +20,12 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     private readonly IStyleEngine _styleEngine;
     private readonly ScriptLimits _limits;
     private readonly Action<ConsoleLevel, string, string, int> _console;
+    private readonly Func<string, string, string?> _resolveModule;
+    private readonly Func<string, TimeSpan?, ScriptSource?> _loadModule;
     private readonly Queue<ScriptCallback> _microtasks = new();
     private readonly Dictionary<int, ScriptTimer> _timers = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private double _callStarted;
     private int _lastTimerId;
     private long _sequence;
     private bool _inCheckpoint;
@@ -32,13 +35,21 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     private string? _lastSelectorText;
     private SelectorList? _lastSelectors;
 
+    /// <param name="resolveModule">A module specifier and the referrer's URL to the module's URL (null if it names none).</param>
+    /// <param name="loadModule">
+    /// The module script at a URL, fetched while the engine thread waits at most the given time (the time left of the running
+    /// script's time limit; null for no limit); null if it failed to load or did not arrive in time.
+    /// </param>
     public ScriptRunner(IScriptEngine engine, Document document, ICssParser cssParser, IStyleEngine styleEngine, ScriptLimits limits,
-        Action<ConsoleLevel, string, string, int> console)
+        Action<ConsoleLevel, string, string, int> console,
+        Func<string, string, string?> resolveModule, Func<string, TimeSpan?, ScriptSource?> loadModule)
     {
         _limits = limits;
         _console = console;
         _cssParser = cssParser;
         _styleEngine = styleEngine;
+        _resolveModule = resolveModule;
+        _loadModule = loadModule;
         _realm = engine.CreateRealm(new ScriptRealmOptions(document.Url.Href, this) { Limits = limits, Document = document });
     }
 
@@ -50,7 +61,22 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
             return;
         }
 
-        Report(_realm.Evaluate(source));
+        Report(Timed(() => _realm.Evaluate(source)));
+        PerformMicrotaskCheckpoint();
+    }
+
+    /// <summary>
+    /// Runs a module script with its import graph (an <paramref name="inline"/> one under the document's URL), reports an
+    /// error to the console, then performs a microtask checkpoint.
+    /// </summary>
+    public void RunModule(ScriptSource source, bool inline)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Report(Timed(() => _realm.EvaluateModule(source, inline)));
         PerformMicrotaskCheckpoint();
     }
 
@@ -109,6 +135,22 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
         }
 
         return matches;
+    }
+
+    string? IScriptHost.ResolveModule(string specifier, string referrerUrl) => _resolveModule(specifier, referrerUrl);
+
+    ScriptSource? IScriptHost.LoadModule(string url) => _disposed ? null : _loadModule(url, TimeLeft);
+
+    /// <summary>The time left of the running script's or callback's time limit; null without a time limit.</summary>
+    private TimeSpan? TimeLeft => _limits.Timeout is { } timeout
+        ? TimeSpan.FromMilliseconds(Math.Max(0, timeout.TotalMilliseconds - (Now - _callStarted)))
+        : null;
+
+    /// <summary>A script or callback in the realm, with its start noted for <see cref="TimeLeft"/>.</summary>
+    private ScriptResult Timed(Func<ScriptResult> call)
+    {
+        _callStarted = Now;
+        return call();
     }
 
     public void Dispose()
@@ -184,7 +226,7 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
         {
             while (!_disposed && _microtasks.TryDequeue(out var microtask))
             {
-                Report(_realm.Invoke(microtask));
+                Report(Timed(() => _realm.Invoke(microtask)));
                 if (_limits.Timeout is { } timeout && Now - started > timeout.TotalMilliseconds && _microtasks.Count > 0)
                 {
                     _console(ConsoleLevel.Error,
@@ -277,7 +319,7 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
             _timers.Remove(timer.Id);
         }
 
-        Report(_realm.Invoke(timer.Callback));
+        Report(Timed(() => _realm.Invoke(timer.Callback)));
         PerformMicrotaskCheckpoint();
     }
 
