@@ -80,7 +80,7 @@ public sealed class BlockFormattingContext : IFormattingContext
                 continue;
             }
 
-            var fixedWidth = child is BlockContainerBox or FlexContainerBox;
+            var fixedWidth = child is BlockContainerBox or FlexContainerBox or GridContainerBox;
             var estimatedY = atTop && collapseTop ? y : y + pending.With(margin.Top).Value;
             var top = estimatedY;
             var cleared = false;

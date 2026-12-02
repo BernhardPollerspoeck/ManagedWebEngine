@@ -5,6 +5,7 @@ using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
+using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Table;
@@ -36,7 +37,7 @@ internal static class DemoEngine
             BidiResolver = new UnicodeBidiResolver(),
             Layout = services => new LayoutEngine(services),
             FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
-                new FlexFormattingContext(), new TableFormattingContext()),
+                new FlexFormattingContext(), new TableFormattingContext(), new GridFormattingContext()),
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
             Images = new SkiaImageDecoder(),

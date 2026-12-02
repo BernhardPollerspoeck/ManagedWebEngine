@@ -164,7 +164,7 @@ internal static class StyleComputer
             style = style with { ColumnSpan = Span(element.GetAttribute("colspan"), 1, 1000), RowSpan = Span(element.GetAttribute("rowspan"), 0, 65534) };
         }
 
-        var blockify = isRoot || parent?.Display.Inside == DisplayInside.Flex || style.Float != Float.None
+        var blockify = isRoot || parent?.Display.Inside is DisplayInside.Flex or DisplayInside.Grid || style.Float != Float.None
             || style.Position is Position.Absolute or Position.Fixed;
         return blockify ? style with { Display = Blockify(style.Display) } : style;
     }
@@ -378,7 +378,7 @@ internal static class StyleComputer
             case PropertyId.FlexWrap:
                 return Enum<FlexWrap>(value) is { } flexWrap ? s with { FlexWrap = flexWrap } : s;
             case PropertyId.JustifyContent:
-                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifyContent = JustifyContent.FlexStart }
+                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifyContent = JustifyContent.Normal }
                     : Enum<JustifyContent>(value) is { } justify ? s with { JustifyContent = justify } : s;
             case PropertyId.AlignItems:
                 return value is CssKeyword { Value: Keyword.Normal } ? s with { AlignItems = AlignItems.Stretch }
@@ -402,6 +402,34 @@ internal static class StyleComputer
                 return Gap(value, lengths) is { } rowGap ? s with { RowGap = rowGap } : s;
             case PropertyId.ColumnGap:
                 return Gap(value, lengths) is { } columnGap ? s with { ColumnGap = columnGap } : s;
+            // Grid
+            case PropertyId.GridTemplateColumns:
+                return GridTemplate(value, lengths) is { } templateColumns ? s with { GridTemplateColumns = templateColumns } : s;
+            case PropertyId.GridTemplateRows:
+                return GridTemplate(value, lengths) is { } templateRows ? s with { GridTemplateRows = templateRows } : s;
+            case PropertyId.GridTemplateAreas:
+                return value is CssKeyword { Value: Keyword.None } ? s with { GridTemplateAreas = null }
+                    : GridAreas(value) is { } areas ? s with { GridTemplateAreas = areas } : s;
+            case PropertyId.GridAutoColumns:
+                return GridAutoTracks(value, lengths) is { } autoColumns ? s with { GridAutoColumns = autoColumns } : s;
+            case PropertyId.GridAutoRows:
+                return GridAutoTracks(value, lengths) is { } autoRows ? s with { GridAutoRows = autoRows } : s;
+            case PropertyId.GridAutoFlow:
+                return GridFlow(value) is { } flow ? s with { GridAutoFlow = flow } : s;
+            case PropertyId.GridRowStart:
+                return GridLineOf(value) is { } rowStart ? s with { GridRowStart = rowStart } : s;
+            case PropertyId.GridRowEnd:
+                return GridLineOf(value) is { } rowEnd ? s with { GridRowEnd = rowEnd } : s;
+            case PropertyId.GridColumnStart:
+                return GridLineOf(value) is { } columnStart ? s with { GridColumnStart = columnStart } : s;
+            case PropertyId.GridColumnEnd:
+                return GridLineOf(value) is { } columnEnd ? s with { GridColumnEnd = columnEnd } : s;
+            case PropertyId.JustifyItems:
+                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifyItems = JustifyItems.Stretch }
+                    : Enum<JustifyItems>(value) is { } justifyItems ? s with { JustifyItems = justifyItems } : s;
+            case PropertyId.JustifySelf:
+                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifySelf = JustifySelf.Stretch }
+                    : Enum<JustifySelf>(value) is { } justifySelf ? s with { JustifySelf = justifySelf } : s;
             case PropertyId.BorderCollapse:
                 return Enum<BorderCollapse>(value) is { } borderCollapse ? s with { BorderCollapse = borderCollapse } : s;
             case PropertyId.BorderSpacing:
@@ -510,6 +538,18 @@ internal static class StyleComputer
         PropertyId.Order => s with { Order = source.Order },
         PropertyId.RowGap => s with { RowGap = source.RowGap },
         PropertyId.ColumnGap => s with { ColumnGap = source.ColumnGap },
+        PropertyId.GridTemplateColumns => s with { GridTemplateColumns = source.GridTemplateColumns },
+        PropertyId.GridTemplateRows => s with { GridTemplateRows = source.GridTemplateRows },
+        PropertyId.GridTemplateAreas => s with { GridTemplateAreas = source.GridTemplateAreas },
+        PropertyId.GridAutoColumns => s with { GridAutoColumns = source.GridAutoColumns },
+        PropertyId.GridAutoRows => s with { GridAutoRows = source.GridAutoRows },
+        PropertyId.GridAutoFlow => s with { GridAutoFlow = source.GridAutoFlow },
+        PropertyId.GridRowStart => s with { GridRowStart = source.GridRowStart },
+        PropertyId.GridRowEnd => s with { GridRowEnd = source.GridRowEnd },
+        PropertyId.GridColumnStart => s with { GridColumnStart = source.GridColumnStart },
+        PropertyId.GridColumnEnd => s with { GridColumnEnd = source.GridColumnEnd },
+        PropertyId.JustifyItems => s with { JustifyItems = source.JustifyItems },
+        PropertyId.JustifySelf => s with { JustifySelf = source.JustifySelf },
         PropertyId.BorderCollapse => s with { BorderCollapse = source.BorderCollapse },
         PropertyId.BorderSpacing => s with { BorderSpacingHorizontal = source.BorderSpacingHorizontal, BorderSpacingVertical = source.BorderSpacingVertical },
         PropertyId.TableLayout => s with { TableLayout = source.TableLayout },
@@ -560,6 +600,8 @@ internal static class StyleComputer
         Keyword.ListItem => new Display(DisplayOutside.Block, DisplayInside.Flow, true),
         Keyword.Flex => new Display(DisplayOutside.Block, DisplayInside.Flex, false),
         Keyword.InlineFlex => new Display(DisplayOutside.Inline, DisplayInside.Flex, false),
+        Keyword.Grid => new Display(DisplayOutside.Block, DisplayInside.Grid, false),
+        Keyword.InlineGrid => new Display(DisplayOutside.Inline, DisplayInside.Grid, false),
         Keyword.Table => new Display(DisplayOutside.Block, DisplayInside.Table, false),
         Keyword.InlineTable => new Display(DisplayOutside.Inline, DisplayInside.Table, false),
         Keyword.TableRowGroup => new Display(DisplayOutside.TableRowGroup, DisplayInside.Flow, false),
@@ -580,6 +622,271 @@ internal static class StyleComputer
         DisplayOutside.Inline => display with { Outside = DisplayOutside.Block },
         _ => new Display(DisplayOutside.Block, DisplayInside.Flow, display.ListItem),
     };
+
+    // Grid track lists (CSS Grid 1 §7.2): sizes, line names and repeat() into groups.
+    private static GridTrackList? GridTemplate(CssValue value, Lengths lengths)
+    {
+        if (value is CssKeyword { Value: Keyword.None })
+        {
+            return GridTrackList.None;
+        }
+
+        var items = value is CssList list ? list.Items : [value];
+        var groups = new List<GridTrackGroup>();
+        var tracks = new List<GridTrackSize>();
+        var names = new List<IReadOnlyList<string>> { new List<string>() };
+        var autoRepeat = false;
+        foreach (var item in items)
+        {
+            switch (item)
+            {
+                case CssLineNames lineNames:
+                    ((List<string>)names[^1]).AddRange(lineNames.Names);
+                    break;
+                case CssFunction { Name: "repeat", Arguments: [var countValue, var body] }:
+                    if (GridRepeat(countValue, body, lengths) is not { } repeat || (autoRepeat && repeat.Kind != GridRepeatKind.Count))
+                    {
+                        return null;
+                    }
+
+                    autoRepeat |= repeat.Kind != GridRepeatKind.Count;
+                    groups.Add(new GridTrackGroup(GridRepeatKind.Count, 1, tracks, names));
+                    groups.Add(repeat);
+                    tracks = [];
+                    names = [new List<string>()];
+                    break;
+                default:
+                    if (GridTrack(item, lengths) is not { } track)
+                    {
+                        return null;
+                    }
+
+                    tracks.Add(track);
+                    names.Add(new List<string>());
+                    break;
+            }
+        }
+
+        groups.Add(new GridTrackGroup(GridRepeatKind.Count, 1, tracks, names));
+        groups.RemoveAll(g => g.Tracks.Count == 0 && g.LineNames[0].Count == 0);
+        if (!groups.Any(g => g.Tracks.Count > 0))
+        {
+            return null;
+        }
+
+        // auto-fill and auto-fit repeat fixed sizes only, and then every other track must be fixed too (§7.2.3.2).
+        if (autoRepeat && groups.SelectMany(g => g.Tracks).Any(t => !IsFixed(t)))
+        {
+            return null;
+        }
+
+        return new GridTrackList(groups);
+    }
+
+    private static bool IsFixed(GridTrackSize track) =>
+        track.Min.Kind is GridBreadthKind.Length or GridBreadthKind.Percentage || track.Max.Kind is GridBreadthKind.Length or GridBreadthKind.Percentage;
+
+    private static GridTrackGroup? GridRepeat(CssValue countValue, CssValue body, Lengths lengths)
+    {
+        var (kind, count) = countValue switch
+        {
+            CssInteger { Value: >= 1 } integer => (GridRepeatKind.Count, Math.Min(integer.Value, 10000)),
+            CssKeyword { Value: Keyword.AutoFill } => (GridRepeatKind.AutoFill, 0),
+            CssKeyword { Value: Keyword.AutoFit } => (GridRepeatKind.AutoFit, 0),
+            _ => (GridRepeatKind.Count, 0),
+        };
+        if (kind == GridRepeatKind.Count && count == 0)
+        {
+            return null;
+        }
+
+        var tracks = new List<GridTrackSize>();
+        var names = new List<IReadOnlyList<string>> { new List<string>() };
+        foreach (var item in body is CssList list ? list.Items : [body])
+        {
+            if (item is CssLineNames lineNames)
+            {
+                ((List<string>)names[^1]).AddRange(lineNames.Names);
+            }
+            else if (item is not CssFunction { Name: "repeat" } && GridTrack(item, lengths) is { } track)
+            {
+                tracks.Add(track);
+                names.Add(new List<string>());
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return tracks.Count == 0 ? null : new GridTrackGroup(kind, count, tracks, names);
+    }
+
+    private static GridTrackList? GridAutoTracks(CssValue value, Lengths lengths)
+    {
+        var tracks = new List<GridTrackSize>();
+        foreach (var item in value is CssList list ? list.Items : [value])
+        {
+            if (GridTrack(item, lengths) is not { } track)
+            {
+                return null;
+            }
+
+            tracks.Add(track);
+        }
+
+        return GridTrackList.Of([.. tracks]);
+    }
+
+    private static GridTrackSize? GridTrack(CssValue value, Lengths lengths)
+    {
+        if (value is CssFunction { Name: "minmax", Arguments: [var minValue, var maxValue] })
+        {
+            return GridBreadthOf(minValue, lengths) is { Kind: not GridBreadthKind.Flex } min && GridBreadthOf(maxValue, lengths) is { } max
+                ? new GridTrackSize(min, max)
+                : null;
+        }
+
+        return GridBreadthOf(value, lengths) switch
+        {
+            { Kind: GridBreadthKind.Flex } flex => new GridTrackSize(GridBreadth.Auto, flex),
+            { } breadth => new GridTrackSize(breadth, breadth),
+            null => null,
+        };
+    }
+
+    private static GridBreadth? GridBreadthOf(CssValue value, Lengths lengths) => value switch
+    {
+        CssFlex flex => new GridBreadth(GridBreadthKind.Flex, flex.Value),
+        CssPercentage { Value: >= 0 } percentage => new GridBreadth(GridBreadthKind.Percentage, percentage.Value),
+        CssInteger { Value: 0 } => new GridBreadth(GridBreadthKind.Length, 0),
+        CssKeyword { Value: Keyword.Auto } => GridBreadth.Auto,
+        CssKeyword { Value: Keyword.MinContent } => new GridBreadth(GridBreadthKind.MinContent, 0),
+        CssKeyword { Value: Keyword.MaxContent } => new GridBreadth(GridBreadthKind.MaxContent, 0),
+        _ when lengths.Px(value) is { } px && px >= 0 => new GridBreadth(GridBreadthKind.Length, px),
+        _ => null,
+    };
+
+    // grid-template-areas (§7.3): every string a row of the same number of cells, every name a rectangle.
+    private static GridTemplateAreas? GridAreas(CssValue value)
+    {
+        var rows = new List<string[]>();
+        foreach (var item in value is CssList list ? list.Items : [value])
+        {
+            if (item is not CssString row)
+            {
+                return null;
+            }
+
+            var cells = row.Value.Split([' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .SelectMany(cell => cell.All(c => c == '.') ? ["."] : new[] { cell }).ToArray();
+            if (cells.Length == 0 || (rows.Count > 0 && cells.Length != rows[0].Length))
+            {
+                return null;
+            }
+
+            rows.Add(cells);
+        }
+
+        var areas = new List<GridNamedArea>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var r = 0; r < rows.Count; r++)
+        {
+            for (var c = 0; c < rows[r].Length; c++)
+            {
+                var name = rows[r][c];
+                if (name == "." || !seen.Add(name))
+                {
+                    continue;
+                }
+
+                var columnEnd = c;
+                while (columnEnd < rows[r].Length && rows[r][columnEnd] == name)
+                {
+                    columnEnd++;
+                }
+
+                var rowEnd = r;
+                while (rowEnd < rows.Count && rows[rowEnd][c] == name)
+                {
+                    rowEnd++;
+                }
+
+                areas.Add(new GridNamedArea(name, r + 1, rowEnd + 1, c + 1, columnEnd + 1));
+            }
+        }
+
+        // Every cell must belong to the rectangle of its name.
+        for (var r = 0; r < rows.Count; r++)
+        {
+            for (var c = 0; c < rows[r].Length; c++)
+            {
+                var name = rows[r][c];
+                if (name != "." && !areas.Any(a => a.Name == name && r + 1 >= a.RowStart && r + 1 < a.RowEnd && c + 1 >= a.ColumnStart && c + 1 < a.ColumnEnd))
+                {
+                    return null;
+                }
+            }
+        }
+
+        var cellCount = areas.Sum(a => (a.RowEnd - a.RowStart) * (a.ColumnEnd - a.ColumnStart));
+        return cellCount == rows.Sum(r => r.Count(cell => cell != ".")) ? new GridTemplateAreas(rows.Count, rows[0].Length, areas) : null;
+    }
+
+    private static GridAutoFlow? GridFlow(CssValue value) => value switch
+    {
+        CssKeyword { Value: Keyword.Row } => GridAutoFlow.Row,
+        CssKeyword { Value: Keyword.Column } => GridAutoFlow.Column,
+        CssKeyword { Value: Keyword.Dense } => GridAutoFlow.RowDense,
+        CssList { Items: [CssKeyword { Value: var a }, CssKeyword { Value: var b }] } => (a, b) switch
+        {
+            (Keyword.Row, Keyword.Dense) or (Keyword.Dense, Keyword.Row) => GridAutoFlow.RowDense,
+            (Keyword.Column, Keyword.Dense) or (Keyword.Dense, Keyword.Column) => GridAutoFlow.ColumnDense,
+            _ => null,
+        },
+        _ => null,
+    };
+
+    // <grid-line> (§8.3): auto | <custom-ident> | [<integer> && <custom-ident>?] | [span && [<integer> || <custom-ident>]].
+    private static GridLine? GridLineOf(CssValue value)
+    {
+        var items = value is CssList list ? list.Items : [value];
+        if (items is [CssKeyword { Value: Keyword.Auto }])
+        {
+            return default(GridLine);
+        }
+
+        var span = false;
+        int? number = null;
+        string? name = null;
+        foreach (var item in items)
+        {
+            switch (item)
+            {
+                case CssKeyword { Value: Keyword.Span } when !span:
+                    span = true;
+                    break;
+                case CssInteger integer when number is null && integer.Value != 0:
+                    number = Math.Clamp(integer.Value, -10000, 10000);
+                    break;
+                case CssCustomIdent ident when name is null && !ident.Value.Equals("span", StringComparison.OrdinalIgnoreCase)
+                    && !ident.Value.Equals("auto", StringComparison.OrdinalIgnoreCase):
+                    name = ident.Value;
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        if (span)
+        {
+            return number is null or > 0 && (number is not null || name is not null)
+                ? new GridLine(GridLineKind.Span, number ?? 1, name)
+                : null;
+        }
+
+        return number is not null || name is not null ? new GridLine(GridLineKind.Line, number ?? 0, name) : null;
+    }
 
     private static T? Enum<T>(CssValue value)
         where T : struct, System.Enum =>

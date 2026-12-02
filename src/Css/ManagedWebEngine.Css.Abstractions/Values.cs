@@ -33,8 +33,17 @@ public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separa
 /// </summary>
 public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;
 
-/// <summary>Family names.</summary>
+/// <summary>Family names, grid line and area names.</summary>
 public sealed record CssCustomIdent(string Value) : CssValue;
+
+/// <summary>A flexible length in fr (grid track sizes).</summary>
+public sealed record CssFlex(float Value) : CssValue;
+
+/// <summary>A function with its comma-separated arguments: minmax() and repeat() of grid track lists.</summary>
+public sealed record CssFunction(string Name, IReadOnlyList<CssValue> Arguments) : CssValue;
+
+/// <summary>Bracketed grid line names, [a b].</summary>
+public sealed record CssLineNames(IReadOnlyList<string> Names) : CssValue;
 
 public enum WideKeyword : byte { Initial, Inherit, Unset }
 
@@ -92,4 +101,7 @@ public enum Keyword : ushort
 
     // media queries
     Landscape, Portrait, Light, Dark,
+
+    // grid
+    Grid, InlineGrid, Dense, Span, MinContent, MaxContent, AutoFill, AutoFit,
 }

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Grid: holy-grail layout with named areas</title>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #fff; }
+  .page {
+    display: grid;
+    min-height: 600px;
+    grid-template:
+      "header header header" 64px
+      "nav    main   aside" 1fr
+      "footer footer footer" 48px
+      / 180px 1fr 200px;
+    gap: 8px;
+    padding: 8px;
+    background: #dde;
+  }
+  header { grid-area: header; background: #357; color: #fff; padding: 16px; font-size: 22px; }
+  nav { grid-area: nav; background: #cfe3d4; padding: 12px; }
+  main { grid-area: main; background: #fff; padding: 16px; }
+  aside { grid-area: aside; background: #f4e7c5; padding: 12px; }
+  footer { grid-area: footer; background: #555; color: #fff; padding: 12px; }
+  nav a { display: block; margin-bottom: 8px; color: #253; }
+  h1 { margin: 0 0 12px; font-size: 24px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>Site header</header>
+  <nav><a href="#">Home</a><a href="#">Articles</a><a href="#">About</a></nav>
+  <main>
+    <h1>Main content</h1>
+    <p>The header and footer span all three columns; navigation, main content and the aside share the middle row,
+    which takes the height the fixed rows leave. The side columns are fixed, the main column takes the rest.</p>
+  </main>
+  <aside>An aside with some extra links and notes.</aside>
+  <footer>Footer</footer>
+</div>
+</body>
+</html>

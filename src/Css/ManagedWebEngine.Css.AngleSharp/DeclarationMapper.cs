@@ -110,7 +110,31 @@ internal static class DeclarationMapper
         ["object-fit"] = PropertyId.ObjectFit,
         ["box-shadow"] = PropertyId.BoxShadow,
         ["text-shadow"] = PropertyId.TextShadow,
+
+        // Grid; AngleSharp expands grid, grid-template, grid-area, grid-row, grid-column and place-* into these.
+        ["grid-template-columns"] = PropertyId.GridTemplateColumns,
+        ["grid-template-rows"] = PropertyId.GridTemplateRows,
+        ["grid-template-areas"] = PropertyId.GridTemplateAreas,
+        ["grid-auto-columns"] = PropertyId.GridAutoColumns,
+        ["grid-auto-rows"] = PropertyId.GridAutoRows,
+        ["grid-auto-flow"] = PropertyId.GridAutoFlow,
+        ["grid-row-start"] = PropertyId.GridRowStart,
+        ["grid-row-end"] = PropertyId.GridRowEnd,
+        ["grid-column-start"] = PropertyId.GridColumnStart,
+        ["grid-column-end"] = PropertyId.GridColumnEnd,
+        ["justify-items"] = PropertyId.JustifyItems,
+        ["justify-self"] = PropertyId.JustifySelf,
     };
+
+    private static readonly HashSet<PropertyId> GridTrackProperties =
+    [
+        PropertyId.GridTemplateColumns, PropertyId.GridTemplateRows, PropertyId.GridAutoColumns, PropertyId.GridAutoRows,
+    ];
+
+    private static readonly HashSet<PropertyId> GridLineProperties =
+    [
+        PropertyId.GridRowStart, PropertyId.GridRowEnd, PropertyId.GridColumnStart, PropertyId.GridColumnEnd,
+    ];
 
     // Properties whose unitless numbers stay numbers; elsewhere a unitless 0 is the length 0px.
     private static readonly HashSet<PropertyId> NumberProperties =
@@ -182,6 +206,11 @@ internal static class DeclarationMapper
             return null;
         }
 
+        if (GridTrackProperties.Contains(id) || GridLineProperties.Contains(id) || id == PropertyId.GridTemplateAreas)
+        {
+            return MapGrid(id, text);
+        }
+
         if (text.Contains("calc(", StringComparison.OrdinalIgnoreCase))
         {
             // calc() on lengths only, and only where a length can stand (ticket #1125); percentages drop it.
@@ -249,6 +278,192 @@ internal static class DeclarationMapper
 
         return MapKeyword(token);
     }
+
+    // The grid properties. The grid shorthand leaves the longhands it resets empty: they take their initial value.
+    private static CssValue? MapGrid(PropertyId id, string text)
+    {
+        if (text.Length == 0)
+        {
+            return new CssWideKeyword(Css.WideKeyword.Initial);
+        }
+
+        if (id == PropertyId.GridTemplateAreas)
+        {
+            return MapKeyword(text) is CssKeyword { Value: Keyword.None } none ? none : MapAreaStrings(text);
+        }
+
+        if (GridLineProperties.Contains(id))
+        {
+            return MapGridLine(text);
+        }
+
+        return text.Contains("calc(", StringComparison.OrdinalIgnoreCase) ? null : MapTrackList(text);
+    }
+
+    // "a a" "b c": the strings as CssString items.
+    private static CssValue? MapAreaStrings(string text)
+    {
+        var items = new List<CssValue>();
+        var rest = text.AsSpan().Trim();
+        while (rest.Length > 0)
+        {
+            var quote = rest[0];
+            if (quote is not ('"' or '\''))
+            {
+                return null;
+            }
+
+            var end = rest[1..].IndexOf(quote);
+            if (end < 0)
+            {
+                return null;
+            }
+
+            items.Add(new CssString(rest.Slice(1, end).ToString()));
+            rest = rest[(end + 2)..].TrimStart();
+        }
+
+        return items.Count == 1 ? items[0] : new CssList(items, ListSeparator.Space);
+    }
+
+    // auto | <integer> | <custom-ident> | span, each as one item: span 2 name is [span, 2, name].
+    private static CssValue? MapGridLine(string text)
+    {
+        var items = new List<CssValue>();
+        foreach (var token in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (int.TryParse(token, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
+            {
+                items.Add(new CssInteger(number));
+            }
+            else if (token.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            {
+                items.Add(new CssKeyword(Keyword.Auto));
+            }
+            else if (token.Equals("span", StringComparison.OrdinalIgnoreCase))
+            {
+                items.Add(new CssKeyword(Keyword.Span));
+            }
+            else if (IsIdent(token))
+            {
+                items.Add(new CssCustomIdent(token));
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return items.Count switch
+        {
+            0 => null,
+            1 => items[0],
+            _ => new CssList(items, ListSeparator.Space),
+        };
+    }
+
+    // A track list: sizes, [names], minmax(...) and repeat(...) separated by spaces; none and auto as keywords.
+    private static CssValue? MapTrackList(string text)
+    {
+        var items = new List<CssValue>();
+        foreach (var part in SplitTopLevel(text, ' '))
+        {
+            if (MapTrackItem(part) is not { } item)
+            {
+                return null;
+            }
+
+            items.Add(item);
+        }
+
+        return items.Count switch
+        {
+            0 => null,
+            1 => items[0],
+            _ => new CssList(items, ListSeparator.Space),
+        };
+    }
+
+    private static CssValue? MapTrackItem(string token)
+    {
+        if (token.StartsWith('[') && token.EndsWith(']'))
+        {
+            var names = token[1..^1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return names.All(IsIdent) ? new CssLineNames(names) : null;
+        }
+
+        var open = token.IndexOf('(', StringComparison.Ordinal);
+        if (open > 0 && token.EndsWith(')'))
+        {
+            var name = token[..open].ToLowerInvariant();
+            if (name is not ("minmax" or "repeat"))
+            {
+                return null;
+            }
+
+            var arguments = new List<CssValue>();
+            foreach (var argument in SplitTopLevel(token[(open + 1)..^1], ','))
+            {
+                if (MapTrackList(argument) is not { } value)
+                {
+                    return null;
+                }
+
+                arguments.Add(value);
+            }
+
+            return new CssFunction(name, arguments);
+        }
+
+        if (TryParseDimension(token, out var number, out var unit) && unit == "fr")
+        {
+            return number >= 0 ? new CssFlex(number) : null;
+        }
+
+        if (int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var integer))
+        {
+            // The repetition count of repeat(); a plain 0 elsewhere is the length 0px, which the computer accepts too.
+            return new CssInteger(integer);
+        }
+
+        return MapToken(PropertyId.Width, token);
+    }
+
+    // Splits at the separator outside parentheses and brackets; the parts are trimmed and never empty.
+    private static List<string> SplitTopLevel(string text, char separator)
+    {
+        var parts = new List<string>();
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i <= text.Length; i++)
+        {
+            var c = i < text.Length ? text[i] : separator;
+            if (c is '(' or '[')
+            {
+                depth++;
+            }
+            else if (c is ')' or ']')
+            {
+                depth--;
+            }
+            else if (c == separator && depth == 0)
+            {
+                var part = text[start..i].Trim();
+                if (part.Length > 0)
+                {
+                    parts.Add(part);
+                }
+
+                start = i + 1;
+            }
+        }
+
+        return parts;
+    }
+
+    private static bool IsIdent(string token) =>
+        token.Length > 0 && (char.IsAsciiLetter(token[0]) || token[0] is '_' or '-' && token.Length > 1 && !char.IsAsciiDigit(token[1]))
+        && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     private static CssValue? MapColor(string text, ICssValue? raw)
     {

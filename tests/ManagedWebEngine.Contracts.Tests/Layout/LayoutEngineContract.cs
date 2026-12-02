@@ -167,7 +167,7 @@ public abstract class LayoutEngineContract
         var fonts = new FixedAdvanceFontSystem();
         var stub = new FixedSizeFormattingContext(new Size(10, 10));
         return new LayoutServices(fonts, new FixedAdvanceShaper(fonts), new SpaceLineBreaker(), images ?? new TestImages(),
-            new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), stub, stub));
+            new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), stub, stub, stub));
     }
 
     private static (Document Document, Element Body) CreateDocument()

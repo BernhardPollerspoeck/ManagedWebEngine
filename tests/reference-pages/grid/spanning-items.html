@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Grid: spanning items, explicit lines, dense packing and alignment</title>
+<style>
+  body { margin: 0; padding: 16px; font-family: sans-serif; background: #fff; }
+  h2 { font-size: 16px; margin: 16px 0 8px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 60px; gap: 8px; }
+  .dense { grid-auto-flow: row dense; }
+  .grid > div { background: #cfe3d4; border: 1px solid #697; padding: 6px; }
+  .wide { grid-column: span 2; background: #f4e7c5 !important; }
+  .tall { grid-row: span 2; background: #d6dcf2 !important; }
+  .big { grid-column: 2 / 4; grid-row: 1 / 3; background: #f2c9c9 !important; }
+  .last { grid-column: -2 / -1; }
+  .align { display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 100px; gap: 8px; background: #eee; }
+  .align > div { background: #357; color: #fff; padding: 6px; }
+  .start { justify-self: start; align-self: start; }
+  .center { justify-self: center; align-self: center; }
+  .end { justify-self: end; align-self: end; }
+</style>
+</head>
+<body>
+<h2>Explicit lines and spans</h2>
+<div class="grid">
+  <div class="big">grid-column: 2 / 4; grid-row: 1 / 3</div>
+  <div>1</div>
+  <div class="last">-2 / -1</div>
+  <div class="tall">span 2 rows</div>
+  <div class="wide">span 2 columns</div>
+  <div>2</div>
+  <div>3</div>
+</div>
+<h2>Sparse (top) and dense (bottom) auto-placement</h2>
+<div class="grid">
+  <div>1</div><div class="wide">2 wide</div><div class="wide">3 wide</div><div>4</div><div>5</div>
+</div>
+<div class="grid dense" style="margin-top: 8px">
+  <div>1</div><div class="wide">2 wide</div><div class="wide">3 wide</div><div>4</div><div>5</div>
+</div>
+<h2>Item alignment in the grid area</h2>
+<div class="align">
+  <div class="start">start</div>
+  <div class="center">center</div>
+  <div class="end">end</div>
+</div>
+</body>
+</html>

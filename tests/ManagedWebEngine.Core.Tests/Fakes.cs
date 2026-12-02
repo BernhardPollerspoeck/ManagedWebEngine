@@ -25,7 +25,7 @@ internal static class Fakes
         Shaper = new Unused(),
         LineBreaker = new Unused(),
         Layout = _ => new LayoutEngine([]),
-        FormattingContexts = new FormattingContextSet(new Unused(), new Unused(), new Unused(), new Unused()),
+        FormattingContexts = new FormattingContextSet(new Unused(), new Unused(), new Unused(), new Unused(), new Unused()),
         PaintPhase = new PaintPhase([]),
         Paint = new PaintBackend([]),
         Images = new Unused(),

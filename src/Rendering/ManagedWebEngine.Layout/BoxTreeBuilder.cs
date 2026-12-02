@@ -95,6 +95,18 @@ public sealed class BoxTreeBuilder
             return;
         }
 
+        if (display.Inside == DisplayInside.Grid)
+        {
+            var grid = new GridContainerBox(element, style, background);
+            foreach (var item in BuildFlexItems(element, style))
+            {
+                grid.AppendChild(item);
+            }
+
+            output.Add(grid);
+            return;
+        }
+
         if (display.Inside == DisplayInside.Table)
         {
             output.Add(CreateTable(element, style, BuildContentList(element, style), background));
@@ -121,9 +133,10 @@ public sealed class BoxTreeBuilder
         }
 
         BuildContent(element, style, children);
-        // A flex item establishes an independent formatting context (CSS Flexbox 1 §4), and so does a float (CSS 2.2 §9.4.1).
+        // A flex or grid item establishes an independent formatting context (CSS Flexbox 1 §4, CSS Grid 1 §6.2), and so does
+        // a float (CSS 2.2 §9.4.1).
         var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow || style.Float != Float.None
-            || parentStyle.Display.Inside == DisplayInside.Flex || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible
+            || parentStyle.Display.Inside is DisplayInside.Flex or DisplayInside.Grid || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible
             || IsOutOfFlow(style);
         output.Add(CreateBlockContainer(element, style, children, establishesBfc, background));
     }
@@ -196,6 +209,7 @@ public sealed class BoxTreeBuilder
         output.Add(current);
     }
 
+    // The items of a flex or grid container: runs of inline-level children go into anonymous block containers.
     private List<Box> BuildFlexItems(Element element, ComputedStyle style)
     {
         var children = WrapTableParts(style, BuildContentList(element, style), inlineParent: false);
@@ -522,10 +536,10 @@ public sealed class BoxTreeBuilder
         _ => box.Style.Display.Outside != DisplayOutside.Inline && !IsFloat(box),
     };
 
-    // Float does not apply to flex items (CSS Flexbox 1 §3) nor to table-internal boxes, and not to absolutely positioned
+    // Float does not apply to flex and grid items (CSS Flexbox 1 §3, CSS Grid 1 §6.1) nor to table-internal boxes, and not to absolutely positioned
     // or fixed boxes (CSS 2.2 §9.7).
     internal static bool IsFloat(Box box) =>
-        box.Style.Float != Float.None && box.Parent is not FlexContainerBox && !IsOutOfFlow(box.Style)
+        box.Style.Float != Float.None && box.Parent is not (FlexContainerBox or GridContainerBox) && !IsOutOfFlow(box.Style)
         && box is not (InlineBox or TextBox or LineBreakBox or ListMarkerBox or TableCellBox or TableCaptionBox or TableRowBox
             or TableRowGroupBox or TableColumnBox or TableColumnGroupBox or TableBox);
 

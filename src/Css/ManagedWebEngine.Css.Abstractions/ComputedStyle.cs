@@ -187,7 +187,7 @@ public sealed record ComputedStyle
     // Flexbox
     public FlexDirection FlexDirection { get; init; }
     public FlexWrap FlexWrap { get; init; }
-    public JustifyContent JustifyContent { get; init; }
+    public JustifyContent JustifyContent { get; init; } = JustifyContent.Normal;
     public AlignItems AlignItems { get; init; }
     public AlignSelf AlignSelf { get; init; }
     public AlignContent AlignContent { get; init; }
@@ -199,6 +199,24 @@ public sealed record ComputedStyle
     public int Order { get; init; }
     public LengthPercentage RowGap { get; init; }
     public LengthPercentage ColumnGap { get; init; }
+
+    // Grid (CSS Grid Layout 1); RowGap and ColumnGap above are the grid's gutters too
+    public GridTrackList GridTemplateColumns { get; init; } = GridTrackList.None;
+    public GridTrackList GridTemplateRows { get; init; } = GridTrackList.None;
+
+    /// <summary>Null = none.</summary>
+    public GridTemplateAreas? GridTemplateAreas { get; init; }
+
+    /// <summary>The sizes of implicit tracks: one plain group, never empty.</summary>
+    public GridTrackList GridAutoColumns { get; init; } = GridTrackList.Auto;
+    public GridTrackList GridAutoRows { get; init; } = GridTrackList.Auto;
+    public GridAutoFlow GridAutoFlow { get; init; }
+    public GridLine GridRowStart { get; init; }
+    public GridLine GridRowEnd { get; init; }
+    public GridLine GridColumnStart { get; init; }
+    public GridLine GridColumnEnd { get; init; }
+    public JustifyItems JustifyItems { get; init; }
+    public JustifySelf JustifySelf { get; init; }
 
     // Tables
     public BorderCollapse BorderCollapse { get; init; }
@@ -350,7 +368,7 @@ public enum DisplayOutside : byte
     TableRow, TableCell, TableColumnGroup, TableColumn, TableCaption,
 }
 
-public enum DisplayInside : byte { Flow, FlowRoot, Flex, Table }
+public enum DisplayInside : byte { Flow, FlowRoot, Flex, Table, Grid }
 
 public enum Position : byte { Static, Relative, Absolute, Fixed, Sticky }
 
@@ -399,8 +417,8 @@ public enum FlexDirection : byte { Row, RowReverse, Column, ColumnReverse }
 
 public enum FlexWrap : byte { NoWrap, Wrap, WrapReverse }
 
-/// <summary>"normal" computes to its flex behaviour (FlexStart).</summary>
-public enum JustifyContent : byte { FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly, Start, End, Left, Right }
+/// <summary>Normal and Stretch behave as FlexStart in a flex container; in a grid container they stretch the auto tracks.</summary>
+public enum JustifyContent : byte { FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly, Start, End, Left, Right, Normal, Stretch }
 
 /// <summary>"normal" computes to its flex behaviour (Stretch).</summary>
 public enum AlignItems : byte { Stretch, FlexStart, FlexEnd, Center, Baseline, Start, End, SelfStart, SelfEnd }

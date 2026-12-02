@@ -45,12 +45,13 @@ internal sealed record StackingLayers(IReadOnlyList<StackingEntry> Negative, IRe
 internal static class StackingContexts
 {
     /// <summary>
-    /// The triggers of a stacking context below the root (the root always is one): a positioned box or a flex item with a
-    /// z-index other than auto, and an opacity below 1. Further triggers (transforms, grid items) are added here.
+    /// The triggers of a stacking context below the root (the root always is one): a positioned box, a flex item or a grid
+    /// item with a z-index other than auto, and an opacity below 1. Further triggers (transforms) are added here.
     /// </summary>
     public static bool CreatesStackingContext(BoxFragment box, BoxFragment? parent) =>
         box.Style.Opacity < 1
-        || (box.Style.ZIndex is not null && (box.Style.Position != Position.Static || parent?.Box is FlexContainerBox));
+        || (box.Style.ZIndex is not null
+            && (box.Style.Position != Position.Static || parent?.Box is FlexContainerBox or GridContainerBox));
 
     /// <summary>How <paramref name="box"/> paints; <paramref name="parent"/> is its parent box, or null inside a line or inline box.</summary>
     public static StackingKind Classify(BoxFragment box, BoxFragment? parent)
