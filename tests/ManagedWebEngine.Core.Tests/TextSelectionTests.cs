@@ -188,12 +188,29 @@ public sealed class TextSelectionTests
     [Fact]
     public async Task Shift_arrows_do_nothing_without_a_selection_and_the_page_scrolls_instead()
     {
-        var paragraphs = string.Concat(Enumerable.Range(1, 20).Select(i => $"<p>Line {i}</p>"));
-        await using var session = await Session.OpenAsync(Style + paragraphs);
+        // A line wider than the viewport, so the page can scroll sideways.
+        await using var session = await Session.OpenAsync(Style + "<p style=\"width:2000px\">A very wide line</p>");
 
         await session.KeyAsync("ArrowRight", Modifiers.Shift);
 
+        var scroll = await session.ReadUntilAsync<ScrollPositionChanged>();
+        Assert.Equal(40, scroll.X);
         Assert.Null(await session.CopyAsync());
+    }
+
+    [Fact]
+    public async Task Shift_right_goes_on_logically_through_a_right_to_left_word_in_a_left_to_right_paragraph()
+    {
+        await using var session = await Session.OpenAsync(Style + "<meta charset=\"utf-8\"><p>ab \u05D0\u05D1\u05D2 cd</p>");
+        await session.ClickAsync(1, 15, 1000);
+
+        // The paragraph's direction decides: Right always moves forward in the text, also inside the Hebrew run.
+        for (var i = 0; i < 5; i++)
+        {
+            await session.KeyAsync("ArrowRight", Modifiers.Shift);
+        }
+
+        Assert.Equal("ab \u05D0\u05D1", await session.CopyAsync());
     }
 
     [Fact]

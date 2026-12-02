@@ -50,6 +50,9 @@ internal sealed class CaretMap
                 continue;
             }
 
+            // The direction of the element (the paragraph), not of the bidi run: a move always goes on logically through the
+            // text and never gets stuck at a run boundary. Inside a run of the other direction (a Hebrew word in a
+            // left-to-right paragraph, English in a dir="rtl" one) the selection therefore grows against the visual direction.
             var rtl = text.Style.Direction == Direction.Rtl;
             if (block is not null && piece.Block != block)
             {
@@ -107,7 +110,7 @@ internal sealed class CaretMap
     /// <summary>The position of a caret index: the start of the character after it, the end of the last character at the end.</summary>
     public TextPosition At(int index) => index < _starts.Count ? _starts[index] : _ends[^1];
 
-    /// <summary>True if the text around the caret index is right-to-left: the arrow keys then move the other way.</summary>
+    /// <summary>True if the element of the text around the caret index is right-to-left: the arrow keys then move the other way.</summary>
     public bool IsRtl(int index) => _rtl[Math.Clamp(index, 0, _rtl.Count - 1)];
 
     /// <summary>
