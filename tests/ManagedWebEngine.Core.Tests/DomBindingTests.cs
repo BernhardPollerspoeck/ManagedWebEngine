@@ -324,13 +324,172 @@ public sealed class DomBindingTests
     }
 
     /// <summary>Runs <paramref name="script"/> on <see cref="Page"/>; <c>log(...)</c> joins its arguments with spaces.</summary>
+    [Fact]
+    public void InnerHTML_and_outerHTML_read_and_write_markup_and_inserted_scripts_do_not_run()
+    {
+        var (log, document) = Run("""
+            const main = document.getElementById('main');
+            log(main.querySelector('p.a').outerHTML, main.querySelector('a').innerHTML);
+            main.innerHTML = '<span class="x">a &amp; b</span><script>log("ran")<' + '/script>';
+            log(main.childNodes.length, main.firstChild.tagName, main.firstChild.textContent, main.lastChild.tagName);
+            log(main.innerHTML);
+            main.querySelector('span').outerHTML = '<em>1</em><em>2</em>';
+            log(main.innerHTML);
+            const loose = document.createElement('div');
+            loose.outerHTML = '<p>ignored</p>';
+            log(loose.outerHTML);
+            try { document.documentElement.outerHTML = '<p>x</p>'; } catch (e) { log(e.name); }
+            main.innerHTML = null;
+            log(main.childNodes.length);
+            """);
+
+        Assert.Equal(
+        [
+            "<p class=\"a\">one</p> link",
+            "2 SPAN a & b SCRIPT",
+            "<span class=\"x\">a &amp; b</span><script>log(\"ran\")</script>",
+            "<em>1</em><em>2</em><script>log(\"ran\")</script>",
+            "<div></div>",
+            "NoModificationAllowedError",
+            "0",
+        ], log);
+        Assert.Null(document.GetElementById("main")!.FirstChild);
+    }
+
+    [Fact]
+    public void Template_content_round_trips_through_innerHTML()
+    {
+        var (log, _) = Run("""
+            const template = document.createElement('template');
+            template.innerHTML = '<li class="row">one</li><li>two</li>';
+            log(template.childNodes.length, template.content.childNodes.length, template.content.firstChild.className);
+            log(template.innerHTML);
+            const wrapper = document.createElement('div');
+            wrapper.innerHTML = template.outerHTML;
+            log(wrapper.firstChild.content.childNodes.length, wrapper.innerHTML === template.outerHTML);
+            """);
+
+        Assert.Equal(
+        [
+            "0 2 row",
+            "<li class=\"row\">one</li><li>two</li>",
+            "2 true",
+        ], log);
+    }
+
+    [Fact]
+    public void InsertAdjacent_methods_insert_at_all_four_positions()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            const p = main.querySelector('p.a');
+            p.insertAdjacentHTML('beforeBegin', '<i>1</i>');
+            p.insertAdjacentHTML('afterbegin', '<i>2</i>');
+            p.insertAdjacentHTML('beforeend', '<i>3</i>');
+            p.insertAdjacentHTML('AFTEREND', '<i>4</i>');
+            log(main.querySelector('p.a').outerHTML, p.previousSibling.outerHTML, p.nextSibling.outerHTML);
+            const b = document.createElement('b');
+            log(p.insertAdjacentElement('afterend', b) === b, p.nextSibling === b);
+            p.insertAdjacentText('beforeend', '!');
+            log(p.textContent, p.lastChild.nodeType);
+            const loose = document.createElement('div');
+            log(loose.insertAdjacentElement('beforebegin', document.createElement('u')));
+            try { p.insertAdjacentHTML('middle', 'x'); } catch (e) { log(e.name); }
+            try { loose.insertAdjacentHTML('afterend', 'x'); } catch (e) { log(e.name); }
+            document.body.insertAdjacentHTML('afterbegin', '<tr><td>cell</td></tr>');
+            log(document.body.firstChild.nodeType, document.body.firstChild.textContent);
+            """);
+
+        Assert.Equal(
+        [
+            "<p class=\"a\"><i>2</i>one<i>3</i></p> <i>1</i> <i>4</i>",
+            "true true",
+            "2one3! 3",
+            "null",
+            "SyntaxError",
+            "NoModificationAllowedError",
+            "3 cell",
+        ], log);
+    }
+
+    [Fact]
+    public void Element_style_reads_and_writes_the_style_attribute()
+    {
+        var (log, document) = Run("""
+            const main = document.getElementById('main');
+            const style = main.style;
+            log(style === main.style, style instanceof CSSStyleDeclaration, style.length, JSON.stringify(style.color));
+            style.backgroundColor = 'rgb(0, 128, 0)';
+            style['margin-top'] = '4px';
+            style.setProperty('color', 'red', 'important');
+            log(main.getAttribute('style'));
+            log(style.length, style[0], style.item(1), style.getPropertyValue('background-color'), style.marginTop);
+            log(style.getPropertyPriority('color'), style.getPropertyPriority('margin-top'));
+            style.color = 'not a color';
+            style.width = '';
+            style.foo = 'bar';
+            log(style.color, style.foo, main.getAttribute('style').includes('foo'));
+            log(style.removeProperty('margin-top'), style.removeProperty('margin-top') === '', style.cssText);
+            style.cssText = 'width: 10px; bogus: 1; height: 20px !important; --brand: #00f';
+            log(main.getAttribute('style'), style.getPropertyValue('--brand'), style.height);
+            style.cssFloat = 'left';
+            style.webkitTransform = 'rotate(1deg)';
+            log(style.float, style.cssFloat, 'paddingLeft' in style, 'nope' in style);
+            main.setAttribute('style', 'COLOR: blue');
+            log(style.color, style.cssText);
+            main.style = 'width: 5px';
+            log(style.cssText);
+            """);
+
+        Assert.Equal(
+        [
+            "true true 0 \"\"",
+            "background-color: rgb(0, 128, 0); margin-top: 4px; color: red !important;",
+            "3 background-color margin-top rgb(0, 128, 0) 4px",
+            "important ",
+            "red bar false",
+            "4px true background-color: rgb(0, 128, 0); color: red !important;",
+            "width: 10px; height: 20px !important; --brand: #00f; #00f 20px",
+            "left left true false",
+            "blue color: blue;",
+            "width: 5px;",
+        ], log);
+        Assert.Equal("width: 5px", document.GetElementById("main")!.GetAttribute("style"));
+    }
+
+    [Fact]
+    public void Dataset_maps_to_data_attributes()
+    {
+        var (log, document) = Run("""
+            const main = document.getElementById('main');
+            main.setAttribute('data-user-id', '7');
+            const data = main.dataset;
+            log(data === main.dataset, data instanceof DOMStringMap, data.userId, data.missing, 'userId' in data);
+            data.fooBar = 42;
+            data.x = 'y';
+            log(main.getAttribute('data-foo-bar'), Object.keys(data).join(','));
+            delete data.userId;
+            log(main.hasAttribute('data-user-id'), JSON.stringify(data));
+            try { data['bad-name'] = 1; } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(
+        [
+            "true true 7 undefined true",
+            "42 userId,fooBar,x",
+            "false {\"fooBar\":\"42\",\"x\":\"y\"}",
+            "SyntaxError",
+        ], log);
+        Assert.Equal("y", document.GetElementById("main")!.GetAttribute("data-x"));
+    }
+
     private static (List<string> Log, Document Document) Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();
         var document = new AngleSharpHtmlParser().ParseDocument(Encoding.UTF8.GetBytes(Page), new HtmlParseOptions(url)).Document;
         var cssParser = new AngleSharpCssParser();
         var log = new List<string>();
-        using var runner = new ScriptRunner(new JintScriptEngine(), document, cssParser, new AngleSharpStyleEngine(cssParser),
+        using var runner = new ScriptRunner(new JintScriptEngine(), document, new AngleSharpHtmlParser(), cssParser, new AngleSharpStyleEngine(cssParser),
             ScriptLimits.Default, (level, text, _, _) => log.Add(level == Host.ConsoleLevel.Log ? text : $"{level}: {text}"),
             (_, _) => null, (_, _) => null);
         runner.Run(new ScriptSource("function log(...args) { console.log(args.map(String).join(' ')); }\n" + script, url.Href));

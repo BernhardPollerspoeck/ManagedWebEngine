@@ -347,6 +347,31 @@ public abstract class ScriptEngineContract
         return (realm, host);
     }
 
+    [Fact]
+    public void Markup_and_style_bindings_go_through_the_host()
+    {
+        var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
+        var body = document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
+        var engine = CreateEngine();
+        var host = new RecordingHost();
+        using var realm = engine.CreateRealm(new ScriptRealmOptions(Url, host) { Document = document });
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const body = document.body;
+            console.log(body.innerHTML, body.outerHTML);
+            body.innerHTML = '<b>x</b>';
+            body.style.color = 'red';
+            body.style.width = '10px';
+            console.log(body.style.cssText, body.style.width);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("<b>x</b>", body.FirstChild!.TextContent);
+        Assert.Equal("color: red;", ((Element)body).GetAttribute("style"));
+        // width is no property this host knows: it stays an ordinary property of the object.
+        Assert.Equal(["inner BODY outer BODY", "color: red; 10px"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
     private readonly Dictionary<IScriptRealm, RecordingHost> _hosts = [];
 
     private ScriptCallback Microtask(IScriptRealm realm) => Assert.Single(_hosts[realm].Microtasks);
@@ -412,6 +437,24 @@ public abstract class ScriptEngineContract
                 }
             }
         }
+
+        /// <summary>Markup becomes one text node with the markup as its data; serialization names the node.</summary>
+        public DocumentFragment ParseFragment(string markup, Element context)
+        {
+            var fragment = context.NodeDocument.CreateDocumentFragment();
+            fragment.AppendChild(context.NodeDocument.CreateTextNode(markup));
+            return fragment;
+        }
+
+        public string SerializeNode(Node node, bool includeNode) => (includeNode ? "outer " : "inner ") + node.NodeName;
+
+        /// <summary>Only the property color is known; every value of it is valid.</summary>
+        public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text) =>
+            text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(part => part.Split(':', 2, StringSplitOptions.TrimEntries))
+                .Where(pair => pair is ["color", { Length: > 0 }])
+                .Select(pair => new StyleDeclaration(pair[0], pair[1], false))
+                .ToList();
 
         // Relative and absolute URLs only: a bare specifier does not resolve (there is no import map here).
         public string? ResolveModule(string specifier, string referrerUrl) =>
