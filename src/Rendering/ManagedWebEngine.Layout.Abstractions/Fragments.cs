@@ -73,6 +73,45 @@ public sealed class BoxFragment : Fragment
 
     /// <summary>Copied from Box.Background by the context that builds the fragment.</summary>
     public IReadOnlyList<BackgroundImage?> Background { get; }
+
+    /// <summary>
+    /// True for a scroll container (overflow auto, scroll or hidden in either axis): its content can be scrolled by an
+    /// offset that Core keeps per element; with hidden only by script, without scrollbars.
+    /// </summary>
+    public bool IsScrollContainer { get; init; }
+
+    /// <summary>
+    /// The scrollable overflow rectangle of a scroll container, relative to its border box: the scrollport grown to every
+    /// descendant's border box (and the end padding). Empty if the box is no scroll container.
+    /// </summary>
+    public Rect ScrollableOverflow { get; init; }
+
+    /// <summary>The width of the vertical scrollbar of a scroll container, between its right border and padding (0 for none).</summary>
+    public float VerticalScrollbarWidth { get; init; }
+
+    /// <summary>The height of the horizontal scrollbar of a scroll container, above its bottom border (0 for none).</summary>
+    public float HorizontalScrollbarHeight { get; init; }
+
+    /// <summary>The scrollport, relative to the border box: the padding box without the scrollbars.</summary>
+    public Rect Scrollport => new(Border.Left, Border.Top,
+        Math.Max(0, Size.Width - Border.Left - Border.Right - VerticalScrollbarWidth),
+        Math.Max(0, Size.Height - Border.Top - Border.Bottom - HorizontalScrollbarHeight));
+
+    /// <summary>The largest scroll offset of a scroll container in each axis (0 if its content fits).</summary>
+    public Point MaxScrollOffset
+    {
+        get
+        {
+            if (!IsScrollContainer)
+            {
+                return default;
+            }
+
+            var port = Scrollport;
+            return new Point(Math.Max(0, ScrollableOverflow.X + ScrollableOverflow.Width - port.X - port.Width),
+                Math.Max(0, ScrollableOverflow.Y + ScrollableOverflow.Height - port.Y - port.Height));
+        }
+    }
 }
 
 /// <summary>
@@ -180,4 +219,24 @@ public sealed class ImageFragment : Fragment
     public ImageId Image { get; }
 
     public Rect ContentRect { get; }
+}
+
+/// <summary>
+/// The content box of an &lt;iframe&gt; with its nested document: the paint phase paints the nested fragments clipped to
+/// this fragment, scrolled by <see cref="FrameContent.Scroll"/>; the hit test stops here (Core routes into the nested document).
+/// </summary>
+public sealed class FrameFragment : Fragment
+{
+    public FrameFragment(Point offset, Size size, Node? node, ComputedStyle style, FrameContent content)
+        : base(offset, size, node)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        ArgumentNullException.ThrowIfNull(content);
+        Style = style;
+        Content = content;
+    }
+
+    public ComputedStyle Style { get; }
+
+    public FrameContent Content { get; }
 }

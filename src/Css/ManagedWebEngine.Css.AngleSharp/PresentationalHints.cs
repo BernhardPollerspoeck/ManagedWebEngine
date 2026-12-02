@@ -48,6 +48,11 @@ internal static class PresentationalHints
             case "caption":
                 Caption(element, css);
                 break;
+            case "iframe":
+                // HTML rendering 15.4.3: the width and height attributes of iframe map to the dimension properties.
+                Dimension(css, "width", element.GetAttribute("width"), ignoreZero: false);
+                Dimension(css, "height", element.GetAttribute("height"), ignoreZero: false);
+                break;
             case "table":
                 Table(element, css, parser);
                 break;

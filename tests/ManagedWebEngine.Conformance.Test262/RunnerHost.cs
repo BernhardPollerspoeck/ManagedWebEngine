@@ -1,3 +1,4 @@
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Script;
 
 namespace ManagedWebEngine.Conformance.Test262;
@@ -5,7 +6,8 @@ namespace ManagedWebEngine.Conformance.Test262;
 /// <summary>
 /// The runner's own <see cref="IScriptHost"/> for one test: keeps what the test prints (<c>print</c> and the console) and
 /// queues microtasks and timers, which <see cref="Test262Runner"/> runs after the test script until both queues are empty.
-/// Timers do not wait for their delay: they run in the order of their delay, then of their creation.
+/// Timers do not wait for their delay: they run in the order of their delay, then of their creation. Module specifiers
+/// resolve as URLs against the importing module (the test's <c>file:</c> URL), and modules load from those files.
 /// </summary>
 internal sealed class RunnerHost : IScriptHost
 {
@@ -27,6 +29,32 @@ internal sealed class RunnerHost : IScriptHost
     public void ClearTimer(int id) => _timers.RemoveAll(timer => timer.Id == id);
 
     public void QueueMicrotask(ScriptCallback callback) => _microtasks.Enqueue(callback);
+
+    public string? ResolveModule(string specifier, string referrerUrl)
+    {
+        var relative = specifier.StartsWith("./", StringComparison.Ordinal) || specifier.StartsWith("../", StringComparison.Ordinal)
+            || specifier.StartsWith('/');
+        if (Uri.TryCreate(specifier, UriKind.Absolute, out var absolute) && !relative)
+        {
+            return absolute.AbsoluteUri;
+        }
+
+        // A bare specifier ("x") has no import map to resolve it.
+        return relative && Uri.TryCreate(new Uri(referrerUrl), specifier, out var url) ? url.AbsoluteUri : null;
+    }
+
+    public ScriptSource? LoadModule(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsFile && File.Exists(uri.LocalPath)
+            ? new ScriptSource(File.ReadAllText(uri.LocalPath), url)
+            : null;
+
+    // test262 realms have no document: the DOM bindings, and so these, are never called.
+    public bool MatchesSelector(Element element, string selectors) => throw new NotSupportedException("No DOM in test262 realms.");
+
+    public Element? QuerySelector(Node root, string selectors) => throw new NotSupportedException("No DOM in test262 realms.");
+
+    public IReadOnlyList<Element> QuerySelectorAll(Node root, string selectors) =>
+        throw new NotSupportedException("No DOM in test262 realms.");
 
     /// <summary>The next callback to run: a microtask first, else the timer with the smallest delay; null when both are empty.</summary>
     public ScriptCallback? Next()

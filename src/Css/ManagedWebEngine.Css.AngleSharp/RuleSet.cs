@@ -13,13 +13,16 @@ internal sealed class RuleSet
     private readonly Dictionary<string, List<MatchedRule>> _byTag = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<MatchedRule> _universal = [];
 
+    /// <summary>The @keyframes rules by name (case-sensitive); the last one of a name wins (CSS Animations 1, §3).</summary>
+    public Dictionary<string, KeyframesRule> Keyframes { get; } = new(StringComparer.Ordinal);
+
     public RuleSet(IReadOnlyList<StyleSheet> sheets, StyleEnvironment environment)
     {
         var order = 0;
         var unlayered = new CascadeLayer();
         foreach (var sheet in sheets)
         {
-            Add(sheet.Rules, sheet.Origin, environment, unlayered, ref order);
+            Add(sheet, sheet.Rules, sheet.Origin, environment, unlayered, ref order);
         }
 
         var rank = 0;
@@ -93,7 +96,7 @@ internal sealed class RuleSet
         }
     }
 
-    private void Add(IReadOnlyList<CssRule> rules, CssOrigin origin, StyleEnvironment environment, CascadeLayer layer, ref int order)
+    private void Add(StyleSheet sheet, IReadOnlyList<CssRule> rules, CssOrigin origin, StyleEnvironment environment, CascadeLayer layer, ref int order)
     {
         foreach (var rule in rules)
         {
@@ -102,19 +105,22 @@ internal sealed class RuleSet
                 case StyleRule style:
                     foreach (var selector in style.Selectors.Selectors)
                     {
-                        Index(new MatchedRule(selector, style.Declarations, origin, order, layer));
+                        Index(new MatchedRule(selector, style.Declarations, origin, order, layer) { Rule = style, Sheet = sheet });
                     }
 
                     order++;
                     break;
                 case MediaRule media when MediaEvaluator.Matches(media.Media, environment):
-                    Add(media.Rules, origin, environment, layer, ref order);
+                    Add(sheet, media.Rules, origin, environment, layer, ref order);
+                    break;
+                case KeyframesRule keyframes:
+                    Keyframes[keyframes.Name] = keyframes;
                     break;
                 case SupportsRule { Supported: true } supports:
-                    Add(supports.Rules, origin, environment, layer, ref order);
+                    Add(sheet, supports.Rules, origin, environment, layer, ref order);
                     break;
                 case LayerBlockRule block:
-                    Add(block.Rules, origin, environment, block.Name is null ? layer.AddAnonymous() : layer.Find(block.Name), ref order);
+                    Add(sheet, block.Rules, origin, environment, block.Name is null ? layer.AddAnonymous() : layer.Find(block.Name), ref order);
                     break;
                 case LayerStatementRule statement:
                     foreach (var name in statement.Names)

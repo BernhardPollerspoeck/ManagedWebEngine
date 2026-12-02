@@ -15,9 +15,6 @@ internal enum TestResult
     Pass,
     Fail,
 
-    /// <summary>A module test: the script contract has no module evaluation yet (#1175).</summary>
-    SkipModule,
-
     /// <summary>A test that needs a feature on <see cref="FeatureSkipList"/>.</summary>
     SkipFeature,
 
@@ -31,7 +28,9 @@ internal enum TestResult
 /// <summary>
 /// Runs test262 files against an <see cref="IScriptEngine"/> as INTERPRETING.md describes: each run in a fresh realm,
 /// first the prelude (<c>$262</c>, <c>print</c>), then the harness includes, then the test; in strict and non-strict mode
-/// unless the flags say otherwise. A negative test passes when the error's constructor name is the expected type.
+/// unless the flags say otherwise, a module test (flag <c>module</c>) once with <see cref="IScriptRealm.EvaluateModule"/>.
+/// The test's URL is its file URL, so its module imports and <c>import()</c> load the files next to it (the fixtures).
+/// A negative test passes when the error's constructor name is the expected type.
 /// </summary>
 internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder)
 {
@@ -94,7 +93,8 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder)
     private readonly Dictionary<string, string> _harness = new(StringComparer.Ordinal);
     private readonly Lock _harnessLock = new();
 
-    public TestOutcome Run(string source)
+    /// <summary>Runs the test <paramref name="source"/> of the file at <paramref name="url"/> (a <c>file:</c> URL).</summary>
+    public TestOutcome Run(string source, string url)
     {
         var meta = Frontmatter.Parse(source);
         if (meta.CanBlock || meta.Includes.Contains("atomicsHelper.js"))
@@ -109,31 +109,43 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder)
 
         if (meta.Module)
         {
-            return new TestOutcome(TestResult.SkipModule, "module test, no module evaluation in the script contract yet (#1175)");
+            return RunOnce(source, meta, url, Mode.Module);
         }
 
         if (meta.Raw || meta.NoStrict)
         {
-            return RunOnce(source, meta, strict: false);
+            return RunOnce(source, meta, url, Mode.NonStrict);
         }
 
         if (meta.OnlyStrict)
         {
-            return RunOnce(source, meta, strict: true);
+            return RunOnce(source, meta, url, Mode.Strict);
         }
 
-        var sloppy = RunOnce(source, meta, strict: false);
-        return sloppy.Result != TestResult.Pass ? sloppy : RunOnce(source, meta, strict: true);
+        var sloppy = RunOnce(source, meta, url, Mode.NonStrict);
+        return sloppy.Result != TestResult.Pass ? sloppy : RunOnce(source, meta, url, Mode.Strict);
     }
 
-    private TestOutcome RunOnce(string source, Frontmatter meta, bool strict)
+    private enum Mode
     {
-        var mode = strict ? "strict" : "non-strict";
+        NonStrict,
+        Strict,
+        Module,
+    }
+
+    private TestOutcome RunOnce(string source, Frontmatter meta, string url, Mode runMode)
+    {
+        var mode = runMode switch
+        {
+            Mode.Strict => "strict",
+            Mode.Module => "module",
+            _ => "non-strict",
+        };
         var host = new RunnerHost();
         var realms = new List<IScriptRealm>();
         try
         {
-            var realm = CreateRealm(host, realms);
+            var realm = CreateRealm(host, realms, url);
             if (!meta.Raw)
             {
                 var includes = new List<string> { "assert.js", "sta.js" };
@@ -153,7 +165,12 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder)
                 }
             }
 
-            var result = realm.Evaluate(new ScriptSource(strict ? "\"use strict\";\n" + source : source, "test.js"));
+            var result = runMode switch
+            {
+                Mode.Module => realm.EvaluateModule(new ScriptSource(source, url)),
+                Mode.Strict => realm.Evaluate(new ScriptSource("\"use strict\";\n" + source, url)),
+                _ => realm.Evaluate(new ScriptSource(source, url)),
+            };
             if (meta.NegativeType is { } expected)
             {
                 if (result.Error is not { } error)
@@ -228,12 +245,12 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder)
     }
 
     /// <summary>A realm with the prelude; realm number n of a run is <c>$262.createRealm()</c> number n.</summary>
-    private IScriptRealm CreateRealm(RunnerHost host, List<IScriptRealm> realms)
+    private IScriptRealm CreateRealm(RunnerHost host, List<IScriptRealm> realms, string url)
     {
-        var realm = engine.CreateRealm(new ScriptRealmOptions("about:blank", host) { Limits = Limits });
+        var realm = engine.CreateRealm(new ScriptRealmOptions(url, host) { Limits = Limits });
         realm.DefineGlobal("__test262Self", realms.Count);
         realms.Add(realm);
-        DefineHostFunctions(realm, host, realms);
+        DefineHostFunctions(realm, host, realms, url);
         var prelude = realm.Evaluate(new ScriptSource(Prelude, "test262-prelude.js"));
         if (prelude.Error is { } error)
         {
@@ -243,7 +260,7 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder)
         return realm;
     }
 
-    private void DefineHostFunctions(IScriptRealm realm, RunnerHost host, List<IScriptRealm> realms)
+    private void DefineHostFunctions(IScriptRealm realm, RunnerHost host, List<IScriptRealm> realms, string url)
     {
         realm.DefineGlobal("__test262Print", new ScriptFunction(arguments =>
         {
@@ -252,7 +269,7 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder)
         }));
         realm.DefineGlobal("__test262CreateRealm", new ScriptFunction(_ =>
         {
-            CreateRealm(host, realms);
+            CreateRealm(host, realms, url);
             return realms.Count - 1;
         }));
         // evalScript runs the code as a global script of the target realm; its completion value does not cross the

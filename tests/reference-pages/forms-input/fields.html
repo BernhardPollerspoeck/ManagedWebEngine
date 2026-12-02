@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forms: editing text fields</title>
+<style>
+  /* Fixed positions: the screenshot test clicks into the fields (TextFieldScreenshotTests). */
+  body { margin: 0; font-family: sans-serif; background: #f4f4f8; }
+  form { position: absolute; left: 20px; top: 20px; width: 360px; padding: 16px; background: #fff; border: 1px solid #ccd; }
+  .row { height: 44px; }
+  label { display: block; font-size: 12px; height: 16px; }
+  input, textarea { display: block; width: 240px; box-sizing: border-box; }
+  textarea { height: 60px; }
+</style>
+</head>
+<body>
+<form>
+  <div class="row"><label for="name">Name (type here)</label><input id="name" name="name"></div>
+  <div class="row"><label for="search">Search (placeholder)</label><input id="search" type="search" placeholder="Search the docs"></div>
+  <div class="row"><label for="long">Long value (autofocus, scrolled to the caret)</label>
+    <input id="long" autofocus value="A value much longer than the field is wide, so it scrolls to show the caret at its end"></div>
+  <div class="row"><label for="secret">Password (masked)</label><input id="secret" type="password" value="hunter22"></div>
+  <div class="row"><label for="fixed">Read-only</label><input id="fixed" readonly value="cannot change" maxlength="20"></div>
+  <label for="comment">Comment (textarea)</label>
+  <textarea id="comment">First line of the comment
+second line</textarea>
+</form>
+</body>
+</html>

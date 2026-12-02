@@ -3,16 +3,19 @@ using ManagedWebEngine.Script.Jint;
 namespace ManagedWebEngine.Conformance.Test262.Tests;
 
 /// <summary>The runner against Jint and the vendored harness of tests/data/test262.</summary>
-public sealed class Test262RunnerTests
+public sealed class Test262RunnerTests : IDisposable
 {
     private readonly Test262Runner _runner = new(new JintScriptEngine(), HarnessFolder());
+    private readonly string _folder = Directory.CreateTempSubdirectory("test262-runner-").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
 
     [Fact]
     public void A_passing_test_passes_and_a_failing_assert_fails()
     {
-        Assert.Equal(TestResult.Pass, _runner.Run("/*---\ndescription: ok\n---*/\nassert.sameValue(1 + 1, 2);").Result);
+        Assert.Equal(TestResult.Pass, Run("/*---\ndescription: ok\n---*/\nassert.sameValue(1 + 1, 2);").Result);
 
-        var failing = _runner.Run("/*---\ndescription: bad\n---*/\nassert.sameValue(1, 2, 'one is not two');");
+        var failing = Run("/*---\ndescription: bad\n---*/\nassert.sameValue(1, 2, 'one is not two');");
 
         Assert.Equal(TestResult.Fail, failing.Result);
         Assert.Contains("one is not two", failing.Note, StringComparison.Ordinal);
@@ -27,11 +30,11 @@ public sealed class Test262RunnerTests
         const string NoError = "/*---\nnegative:\n  phase: runtime\n  type: TypeError\n---*/\nvar ok = 1;";
         const string OwnClass = "/*---\nnegative:\n  phase: runtime\n  type: Test262Error\n---*/\nthrow new Test262Error('x');";
 
-        Assert.Equal(TestResult.Pass, _runner.Run(Parse).Result);
-        Assert.Equal(TestResult.Pass, _runner.Run(Runtime).Result);
-        Assert.Equal(TestResult.Fail, _runner.Run(WrongName).Result);
-        Assert.Equal(TestResult.Fail, _runner.Run(NoError).Result);
-        Assert.Equal(TestResult.Pass, _runner.Run(OwnClass).Result);
+        Assert.Equal(TestResult.Pass, Run(Parse).Result);
+        Assert.Equal(TestResult.Pass, Run(Runtime).Result);
+        Assert.Equal(TestResult.Fail, Run(WrongName).Result);
+        Assert.Equal(TestResult.Fail, Run(NoError).Result);
+        Assert.Equal(TestResult.Pass, Run(OwnClass).Result);
     }
 
     [Fact]
@@ -42,12 +45,12 @@ public sealed class Test262RunnerTests
         const string DoneWithError = "/*---\nflags: [async]\n---*/\nPromise.reject(new TypeError('nope')).then($DONE, $DONE);";
         const string NeverDone = "/*---\nflags: [async]\n---*/\nvar x = 1;";
 
-        Assert.Equal(TestResult.Pass, _runner.Run(Done).Result);
-        Assert.Equal(TestResult.Pass, _runner.Run(DoneLater).Result);
-        var failed = _runner.Run(DoneWithError);
+        Assert.Equal(TestResult.Pass, Run(Done).Result);
+        Assert.Equal(TestResult.Pass, Run(DoneLater).Result);
+        var failed = Run(DoneWithError);
         Assert.Equal(TestResult.Fail, failed.Result);
         Assert.Contains("TypeError: nope", failed.Note, StringComparison.Ordinal);
-        Assert.Equal(TestResult.Fail, _runner.Run(NeverDone).Result);
+        Assert.Equal(TestResult.Fail, Run(NeverDone).Result);
     }
 
     [Fact]
@@ -56,24 +59,24 @@ public sealed class Test262RunnerTests
         // Assigning to an undeclared name works in non-strict code and throws in strict code.
         const string Undeclared = "undeclared = 1;";
 
-        var both = _runner.Run("/*---\ndescription: both\n---*/\n" + Undeclared);
+        var both = Run("/*---\ndescription: both\n---*/\n" + Undeclared);
         Assert.Equal(TestResult.Fail, both.Result);
         Assert.StartsWith("strict:", both.Note, StringComparison.Ordinal);
-        Assert.Equal(TestResult.Pass, _runner.Run("/*---\nflags: [noStrict]\n---*/\n" + Undeclared).Result);
-        Assert.Equal(TestResult.Fail, _runner.Run("/*---\nflags: [onlyStrict]\n---*/\n" + Undeclared).Result);
-        Assert.Equal(TestResult.Pass, _runner.Run("/*---\nflags: [onlyStrict]\n---*/\nassert.sameValue(this, undefined === this ? undefined : this); (function () { assert.sameValue(this, undefined); })();").Result);
+        Assert.Equal(TestResult.Pass, Run("/*---\nflags: [noStrict]\n---*/\n" + Undeclared).Result);
+        Assert.Equal(TestResult.Fail, Run("/*---\nflags: [onlyStrict]\n---*/\n" + Undeclared).Result);
+        Assert.Equal(TestResult.Pass, Run("/*---\nflags: [onlyStrict]\n---*/\nassert.sameValue(this, undefined === this ? undefined : this); (function () { assert.sameValue(this, undefined); })();").Result);
     }
 
     [Fact]
     public void A_raw_test_runs_without_harness_and_without_strict_prefix()
     {
-        Assert.Equal(TestResult.Pass, _runner.Run("/*---\nflags: [raw]\n---*/\nif (typeof assert !== 'undefined') throw 1; with ({}) {}").Result);
+        Assert.Equal(TestResult.Pass, Run("/*---\nflags: [raw]\n---*/\nif (typeof assert !== 'undefined') throw 1; with ({}) {}").Result);
     }
 
     [Fact]
     public void Prelude_provides_262_and_print()
     {
-        var result = _runner.Run("""
+        var result = Run("""
             /*---
             description: $262
             ---*/
@@ -92,12 +95,46 @@ public sealed class Test262RunnerTests
     }
 
     [Fact]
-    public void Module_agent_and_skipped_features_are_skipped_separately()
+    public void Agent_tests_and_skipped_features_are_skipped()
     {
-        Assert.Equal(TestResult.SkipModule, _runner.Run("/*---\nflags: [module]\n---*/\nexport var x = 1;").Result);
-        Assert.Equal(TestResult.SkipAgent, _runner.Run("/*---\nflags: [CanBlockIsTrue]\n---*/\n").Result);
-        Assert.Equal(TestResult.SkipAgent, _runner.Run("/*---\nincludes: [atomicsHelper.js]\n---*/\n").Result);
-        Assert.Equal(TestResult.SkipFeature, _runner.Run("/*---\nfeatures: [cross-realm]\n---*/\n").Result);
+        Assert.Equal(TestResult.SkipAgent, Run("/*---\nflags: [CanBlockIsTrue]\n---*/\n").Result);
+        Assert.Equal(TestResult.SkipAgent, Run("/*---\nincludes: [atomicsHelper.js]\n---*/\n").Result);
+        Assert.Equal(TestResult.SkipFeature, Run("/*---\nfeatures: [cross-realm]\n---*/\n").Result);
+    }
+
+    [Fact]
+    public void A_module_test_runs_as_module_and_imports_the_files_next_to_it()
+    {
+        File.WriteAllText(Path.Combine(_folder, "answer_FIXTURE.js"), "export var answer = 42;");
+
+        var module = Run("/*---\nflags: [module]\n---*/\nimport { answer } from './answer_FIXTURE.js';\n" +
+                         "assert.sameValue(answer, 42); assert.sameValue(this, undefined);");
+        var missing = Run("/*---\nflags: [module]\nnegative:\n  phase: resolution\n  type: SyntaxError\n---*/\n" +
+                          "$DONOTEVALUATE();\nimport { nothing } from './answer_FIXTURE.js';");
+        var parse = Run("/*---\nflags: [module]\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\n$DONOTEVALUATE();\nawait = 1;");
+
+        Assert.Equal(TestResult.Pass, module.Result);
+        Assert.Equal(TestResult.Pass, missing.Result);
+        Assert.Equal(TestResult.Pass, parse.Result);
+    }
+
+    [Fact]
+    public void Dynamic_import_in_a_classic_test_loads_the_file_next_to_it()
+    {
+        File.WriteAllText(Path.Combine(_folder, "value_FIXTURE.js"), "export default 'loaded';");
+
+        var result = Run("/*---\nflags: [async]\n---*/\nimport('./value_FIXTURE.js').then(function (ns) {\n" +
+                         "  assert.sameValue(ns.default, 'loaded'); }).then($DONE, $DONE);");
+
+        Assert.Equal(TestResult.Pass, result.Result);
+    }
+
+    /// <summary>Runs a test as the file test.js in this test's own folder.</summary>
+    private TestOutcome Run(string source)
+    {
+        var path = Path.Combine(_folder, "test.js");
+        File.WriteAllText(path, source);
+        return _runner.Run(source, new Uri(path).AbsoluteUri);
     }
 
     private static string HarnessFolder()

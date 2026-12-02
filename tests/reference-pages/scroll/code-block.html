@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scroll: code block with overflow auto</title>
+<style>
+  body { margin: 0; padding: 20px; background: #fff; font-family: sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  pre { margin: 0; width: 420px; height: 220px; overflow: auto; padding: 8px; background: #f6f8fa; border: 1px solid #ccd;
+    font-size: 13px; line-height: 18px; }
+  .n { color: #999; }
+  p { width: 420px; color: #444; }
+</style>
+</head>
+<body>
+<h1>Code block</h1>
+<pre id="code"><span class="n"> 1</span>  using System;
+<span class="n"> 2</span>  
+<span class="n"> 3</span>  namespace Demo;
+<span class="n"> 4</span>  
+<span class="n"> 5</span>  public static class Program
+<span class="n"> 6</span>  {
+<span class="n"> 7</span>      public static int Main(string[] args)
+<span class="n"> 8</span>      {
+<span class="n"> 9</span>          var total = 0;
+<span class="n">10</span>          foreach (var arg in args)
+<span class="n">11</span>          {
+<span class="n">12</span>              if (int.TryParse(arg, out var number))
+<span class="n">13</span>              {
+<span class="n">14</span>                  total += number; // a long comment that runs past the right edge of the code block, so it scrolls sideways
+<span class="n">15</span>              }
+<span class="n">16</span>          }
+<span class="n">17</span>  
+<span class="n">18</span>          Console.WriteLine($"Sum of {args.Length} arguments: {total}");
+<span class="n">19</span>          return total > 0 ? 0 : 1;
+<span class="n">20</span>      }
+<span class="n">21</span>  }
+<span class="n">22</span>  
+<span class="n">23</span>  // The end of the file.
+<span class="n">24</span>  </pre>
+<p>The code block is 220 px high and scrolls both ways with the wheel, the keyboard and its scrollbars.</p>
+</body>
+</html>

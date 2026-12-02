@@ -4,7 +4,7 @@ namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// The engine side of the host messages: owns the engine thread and the pages, dispatches the host messages to them and
-/// runs the rendering update after every task (design sections 4.8 and 5). Text input is accepted and ignored.
+/// runs the rendering update after every task (design sections 4.8 and 5). Typed and pasted text goes to the page's focused text field.
 /// </summary>
 internal sealed class Engine : IAsyncDisposable
 {
@@ -86,6 +86,14 @@ internal sealed class Engine : IAsyncDisposable
                 page.Key(key);
                 break;
 
+            case TextInput text when _pages.TryGetValue(text.Page, out var page):
+                page.TextInput(text.Text);
+                break;
+
+            case PasteText paste when _pages.TryGetValue(paste.Page, out var page):
+                page.Paste(paste.Text);
+                break;
+
             case PointerInput pointer when _pages.TryGetValue(pointer.Page, out var page):
                 page.Pointer(pointer);
                 break;
@@ -96,6 +104,42 @@ internal sealed class Engine : IAsyncDisposable
 
             case SerializeDocument serialize when _pages.TryGetValue(serialize.Page, out var page):
                 _connection.Publish(new DocumentSerialized(serialize.Page, serialize.RequestId, page.SerializeDocument()));
+                break;
+
+            case GetAccessibilityTree request when _pages.TryGetValue(request.Page, out var page):
+                page.PublishAccessibilityTree(request.RequestId);
+                break;
+
+            case PerformAccessibilityAction action when _pages.TryGetValue(action.Page, out var page):
+                page.PerformAccessibilityAction(action.Node, action.Action);
+                break;
+
+            case SetInspectorEnabled inspector when _pages.TryGetValue(inspector.Page, out var page):
+                page.SetInspectorEnabled(inspector.Enabled);
+                break;
+
+            case GetDomChildren request when _pages.TryGetValue(request.Page, out var page):
+                page.PublishDomChildren(request.RequestId, request.ParentNodeId);
+                break;
+
+            case GetNodeStyles request when _pages.TryGetValue(request.Page, out var page):
+                page.PublishNodeStyles(request.RequestId, request.NodeId);
+                break;
+
+            case GetBoxModel request when _pages.TryGetValue(request.Page, out var page):
+                page.PublishBoxModel(request.RequestId, request.NodeId);
+                break;
+
+            case HighlightNode highlight when _pages.TryGetValue(highlight.Page, out var page):
+                page.Highlight(highlight.NodeId);
+                break;
+
+            case ClearHighlight clear when _pages.TryGetValue(clear.Page, out var page):
+                page.Highlight(-1);
+                break;
+
+            case SetInspectMode mode when _pages.TryGetValue(mode.Page, out var page):
+                page.SetInspectMode(mode.Enabled);
                 break;
 
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):
@@ -110,6 +154,9 @@ internal sealed class Engine : IAsyncDisposable
                 break;
         }
     }
+
+    /// <summary>See <see cref="Page.AnimatesAfterLastFrame"/>; for tests.</summary>
+    internal bool AnimatesAfterLastFrame(PageId page) => _pages.TryGetValue(page, out var found) && found.AnimatesAfterLastFrame;
 
     private void RenderPages()
     {

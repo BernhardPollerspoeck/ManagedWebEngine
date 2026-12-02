@@ -1,5 +1,6 @@
-# Nightly run of the automated test suite with its conformance numbers (html5lib tree-construction, WPT reftests, test262),
-# kept as a downloadable artifact. No secrets, nothing is published.
+# Nightly run of the automated test suite with its conformance numbers (html5lib tree-construction, WPT reftests, test262)
+# and their curve over time (conformance history, from the git history of the baseline files), kept as a downloadable
+# artifact. No secrets, nothing is published.
 name: Nightly conformance
 
 on:
@@ -20,6 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The whole history: the conformance history reads every commit of tests/*/baseline.txt.
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json

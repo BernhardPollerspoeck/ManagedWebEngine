@@ -110,10 +110,65 @@ public sealed class WindowScreenshotTests
         Assert.Contains('\n', result.Copied);
     }
 
-    // Runs the UI thread's jobs and renders until the condition holds, at most 60 s.
-    private static void RunUntil(Func<bool> done)
+    [Fact]
+    public async Task F12_docks_the_inspector_with_the_selected_heading_highlighted_and_its_styles()
     {
-        var deadline = DateTime.UtcNow.AddSeconds(60);
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            var devTools = window.DevTools;
+            window.Show();
+            RunUntil(() => IsDone(view, 1));
+
+            window.ToggleDevTools();
+            Assert.True(devTools.IsVisible);
+            var html = Expand(() => devTools.Tree.Items.OfType<global::Avalonia.Controls.TreeViewItem>()
+                .FirstOrDefault(i => i.Header is global::Avalonia.Controls.Border { Child: global::Avalonia.Controls.TextBlock { Inlines.Count: > 0 } }));
+            var body = Expand(() => html.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Skip(1).FirstOrDefault());
+            var main = Expand(() => body.Items.OfType<global::Avalonia.Controls.TreeViewItem>().FirstOrDefault(i => i.Tag is long));
+            global::Avalonia.Controls.TreeViewItem? heading = null;
+            RunUntil(() => (heading = main.Items.OfType<global::Avalonia.Controls.TreeViewItem>().FirstOrDefault(i => i.Tag is long)) is not null);
+
+            var before = view.LastFrame!.FrameId;
+            devTools.Tree.SelectedItem = heading;
+            RunUntil(() => view.LastFrame!.FrameId > before && devTools.StylesPanel.Children.Count > 3);
+            Assert.Equal((long)heading!.Tag!, devTools.SelectedNodeId);
+            RunUntil(() => false, TimeSpan.FromMilliseconds(300));
+
+            var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var file = Path.Combine(ScreenshotFolder(), "demo", "inspector.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            frame.Save(file, new PngBitmapEncoderOptions());
+
+            window.ToggleDevTools();
+            Assert.False(devTools.IsVisible);
+            window.Close();
+            return (File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    // Waits for the tree item, expands it and waits until its children (not the placeholder) are there.
+    private static global::Avalonia.Controls.TreeViewItem Expand(Func<global::Avalonia.Controls.TreeViewItem?> find)
+    {
+        global::Avalonia.Controls.TreeViewItem? item = null;
+        RunUntil(() => (item = find()) is not null);
+        Assert.NotNull(item);
+        item.IsExpanded = true;
+        RunUntil(() => item.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Any(i => i.Tag is long));
+        return item;
+    }
+
+    // Runs the UI thread's jobs and renders until the condition holds, at most 60 s.
+    private static void RunUntil(Func<bool> done, TimeSpan? timeout = null)
+    {
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(60));
         while (!done() && DateTime.UtcNow < deadline)
         {
             Dispatcher.UIThread.RunJobs();

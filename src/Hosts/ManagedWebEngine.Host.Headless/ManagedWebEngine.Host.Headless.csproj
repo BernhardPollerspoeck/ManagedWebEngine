@@ -8,11 +8,16 @@
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Headless.Tests" />
     <!-- The MCP server encodes its screenshots with the PNG encoder. -->
     <InternalsVisibleTo Include="ManagedWebEngine.Mcp" />
+    <!-- So does the web host (test browser). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Web" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
     <ProjectReference Include="..\..\Tooling\ManagedWebEngine.Cdp\ManagedWebEngine.Cdp.csproj" />
+    <!-- The out-of-process option: the client end of the process boundary, and the renderer program, which lands next to this one. -->
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations: used only by the composition root (HeadlessEngine.cs). -->

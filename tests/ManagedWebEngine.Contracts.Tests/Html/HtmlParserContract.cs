@@ -37,6 +37,18 @@ public abstract class HtmlParserContract
     }
 
     [Fact]
+    public void Elements_know_the_source_line_of_their_start_tag()
+    {
+        var document = Parse("<!DOCTYPE html>\n<html><head>\n<title>T</title>\n\n<style>p { color: red }</style>\n</head><body><p>x").Document;
+
+        var style = document.Head!.FirstElementChild!.NextElementSibling!;
+        Assert.Equal("style", style.LocalName);
+        Assert.Equal(5, style.SourceLine);
+        Assert.Equal(6, document.Body!.FirstElementChild!.SourceLine);
+        Assert.Equal(0, document.CreateElement("p").SourceLine);
+    }
+
+    [Fact]
     public void Document_has_the_url_of_the_options()
     {
         var document = Parse("<p>x").Document;

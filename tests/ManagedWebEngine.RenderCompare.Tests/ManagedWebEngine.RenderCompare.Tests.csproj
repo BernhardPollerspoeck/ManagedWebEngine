@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.RenderCompare\ManagedWebEngine.RenderCompare.csproj" />
+  </ItemGroup>
+</Project>

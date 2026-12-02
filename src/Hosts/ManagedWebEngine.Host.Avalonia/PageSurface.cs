@@ -16,11 +16,15 @@ namespace ManagedWebEngine.Host.Avalonia;
 internal sealed class PageSurface : Control
 {
     private readonly Action<HostMessage> _send;
+    private readonly Action _paste;
     private WriteableBitmap? _bitmap;
 
-    public PageSurface(Action<HostMessage> send)
+    /// <param name="send">Sends an input message to the engine.</param>
+    /// <param name="paste">Ctrl+V: the web view reads its clipboard and sends the text as <see cref="PasteText"/>.</param>
+    public PageSurface(Action<HostMessage> send, Action paste)
     {
         _send = send;
+        _paste = paste;
         Focusable = true;
         ClipToBounds = true;
     }
@@ -137,19 +141,34 @@ internal sealed class PageSurface : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (DomKeyOf(e.Key) is { } key)
+        if (DomKeyOf(e.Key, e.KeyModifiers) is { } key)
         {
             Send(new KeyInput(Page, KeyAction.Down, key, key, ModifiersOf(e.KeyModifiers), false, 0));
             e.Handled = true;
+            if (key == "v")
+            {
+                _paste();
+            }
         }
     }
 
     protected override void OnKeyUp(KeyEventArgs e)
     {
         base.OnKeyUp(e);
-        if (DomKeyOf(e.Key) is { } key)
+        if (DomKeyOf(e.Key, e.KeyModifiers) is { } key)
         {
             Send(new KeyInput(Page, KeyAction.Up, key, key, ModifiersOf(e.KeyModifiers), false, 0));
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>Committed text (typing, after IME) goes to the page's focused text field.</summary>
+    protected override void OnTextInput(TextInputEventArgs e)
+    {
+        base.OnTextInput(e);
+        if (!string.IsNullOrEmpty(e.Text))
+        {
+            Send(new TextInput(Page, e.Text));
             e.Handled = true;
         }
     }
@@ -197,8 +216,12 @@ internal sealed class PageSurface : Control
     // DOM key names of the keys the engine handles: scrolling, Tab and Shift+Tab (focus), Enter (a focused link), and A and C
     // for select all and copy (with Ctrl); key and code are the same for these. Marking Tab handled keeps Avalonia from
     // moving its own focus out of the page.
-    private static string? DomKeyOf(Key key) => key switch
+    // Letters are keys only with Ctrl (shortcuts); typed letters arrive as text input.
+    private static string? DomKeyOf(Key key, KeyModifiers modifiers) => key switch
     {
+        Key.A or Key.C or Key.V or Key.X when !modifiers.HasFlag(KeyModifiers.Control) => null,
+        Key.Back => "Backspace",
+        Key.Delete => "Delete",
         Key.Tab => "Tab",
         Key.Enter => "Enter",
         Key.Down => "ArrowDown",
@@ -209,8 +232,11 @@ internal sealed class PageSurface : Control
         Key.PageUp => "PageUp",
         Key.Home => "Home",
         Key.End => "End",
+        Key.Space => " ",
         Key.A => "a",
         Key.C => "c",
+        Key.V => "v",
+        Key.X => "x",
         _ => null,
     };
 }

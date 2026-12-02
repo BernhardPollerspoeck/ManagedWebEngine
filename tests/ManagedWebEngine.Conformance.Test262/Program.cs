@@ -37,7 +37,8 @@ var workers = Enumerable.Range(0, Environment.ProcessorCount).Select(_ => new Th
     {
         try
         {
-            outcomes[index] = runner.Run(File.ReadAllText(Path.Combine(testFolder, tests[index])));
+            var path = Path.GetFullPath(Path.Combine(testFolder, tests[index]));
+            outcomes[index] = runner.Run(File.ReadAllText(path), new Uri(path).AbsoluteUri);
         }
         catch (Exception exception)
         {
@@ -59,7 +60,7 @@ clock.Stop();
 
 var results = new StringBuilder("test\tresult\tnote\n");
 var perDirectory = new SortedDictionary<string, int[]>(StringComparer.Ordinal);
-var totals = new int[5];
+var totals = new int[4];
 for (var i = 0; i < tests.Length; i++)
 {
     var outcome = outcomes[i];
@@ -68,7 +69,7 @@ for (var i = 0; i < tests.Length; i++)
     var directory = parts.Length > 2 ? parts[0] + "/" + parts[1] : parts[0];
     if (!perDirectory.TryGetValue(directory, out var counts))
     {
-        counts = new int[5];
+        counts = new int[4];
         perDirectory[directory] = counts;
     }
 
@@ -83,11 +84,11 @@ for (var i = 0; i < tests.Length; i++)
 }
 
 int passed = totals[(int)TestResult.Pass], failed = totals[(int)TestResult.Fail];
-int skipModule = totals[(int)TestResult.SkipModule], skipFeature = totals[(int)TestResult.SkipFeature];
+int skipFeature = totals[(int)TestResult.SkipFeature];
 int skipAgent = totals[(int)TestResult.SkipAgent];
 var run = passed + failed;
 var percent = run == 0 ? 0 : 100.0 * passed / run;
-var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim(), CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
+var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim().Split(" of ")[0], CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
 var change = prefix.Length > 0
     ? $"only the tests below {prefix}, no comparison with the baseline"
     : baseline switch
@@ -102,17 +103,18 @@ foreach (var (directory, counts) in perDirectory)
 {
     var directoryRun = counts[0] + counts[1];
     var directoryPercent = directoryRun == 0 ? "-" : (100.0 * counts[0] / directoryRun).ToString("0.0", CultureInfo.InvariantCulture);
-    table.Append(CultureInfo.InvariantCulture, $"| {directory} | {counts[0]} | {counts[1]} | {counts[2] + counts[3] + counts[4]} | {directoryPercent} |\n");
+    table.Append(CultureInfo.InvariantCulture, $"| {directory} | {counts[0]} | {counts[1]} | {counts[2] + counts[3]} | {directoryPercent} |\n");
 }
 
 var minutes = clock.Elapsed.TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture);
 var section = new StringBuilder()
     .Append("## test262\n\n")
     .Append(CultureInfo.InvariantCulture, $"test262: {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
-    .Append("| Passed | Failed | Skipped: module | Skipped: feature | Skipped: Atomics/agent |\n|---:|---:|---:|---:|---:|\n")
-    .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} | {skipModule} | {skipFeature} | {skipAgent} |\n\n")
+    .Append("| Passed | Failed | Skipped: feature | Skipped: Atomics/agent |\n|---:|---:|---:|---:|\n")
+    .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} | {skipFeature} | {skipAgent} |\n\n")
     .Append("Engine: Jint through `IScriptEngine`; `test/language` and `test/built-ins`, a test passes when it passes in every mode it runs in. ")
-    .Append("Skipped: module tests (no module evaluation in the script contract yet, #1175), tests that need a feature on the runner's skip list, ")
+    .Append("Module tests run with `EvaluateModule`, their imports load the files next to them. ")
+    .Append("Skipped: tests that need a feature on the runner's skip list, ")
     .Append("Atomics/agent tests (CanBlock flag or `$262.agent`). Failing conformance tests do not fail the run. ")
     .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
     .Append("Per test: `test262/results.tsv`, per directory: `test262/per-dir.md`.\n\n")
@@ -121,5 +123,5 @@ var section = new StringBuilder()
 File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
-Console.WriteLine($"test262: {passed} of {run} passed, skipped {skipModule} module, {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
+Console.WriteLine($"test262: {passed} of {run} passed, skipped {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
 return 0;

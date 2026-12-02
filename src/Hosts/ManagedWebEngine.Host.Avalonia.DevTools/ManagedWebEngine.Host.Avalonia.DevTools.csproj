@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Host.Avalonia.DevTools</RootNamespace>
+    <Description>The native F12 inspector of ManagedWebEngine for Avalonia: the DOM tree, the highlight of the hovered element in the page, the matched CSS rules, the computed style and the box model of the selected element, over the host messages of an engine connection.</Description>
+    <PackageTags>browser;web-engine;devtools;inspector;avalonia</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia.DevTools.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Demo.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's own README instead of the repository's. -->
+    <None Remove="$(MSBuildThisFileDirectory)..\..\..\README.md" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+  </ItemGroup>
+</Project>

@@ -4,12 +4,13 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using ManagedWebEngine.Host.Avalonia;
+using ManagedWebEngine.Host.Avalonia.DevTools;
 
 namespace ManagedWebEngine.Host.Demo;
 
 /// <summary>
 /// One window: back, forward, reload, the address bar and a loading indicator above the web view (the page and its
-/// scrollbar). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page.
+/// scrollbar). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page; F12 docks the inspector below the page and closes it again.
 /// </summary>
 internal sealed class MainWindow : Window
 {
@@ -26,6 +27,9 @@ internal sealed class MainWindow : Window
     private readonly TextBlock _error = new() { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
     private readonly Border _errorBar;
     private readonly WebView _view = new();
+    private readonly DevToolsView _devTools = new() { IsVisible = false };
+    private readonly GridSplitter _devToolsSplitter = new() { ResizeDirection = GridResizeDirection.Rows, Height = 4, IsVisible = false };
+    private readonly Grid _pageArea = new() { RowDefinitions = new RowDefinitions("*,Auto,0") };
 
     public MainWindow(IEngineConnection connection, string? startUrl)
     {
@@ -70,10 +74,18 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(toolbar, Dock.Top);
         DockPanel.SetDock(_loading, Dock.Top);
         DockPanel.SetDock(_errorBar, Dock.Top);
-        content.Children.AddRange([toolbar, _loading, _errorBar, _view]);
+        Grid.SetRow(_devToolsSplitter, 1);
+        Grid.SetRow(_devTools, 2);
+        _devToolsSplitter.Background = Brushes.Gray;
+        _pageArea.Children.AddRange([_view, _devToolsSplitter, _devTools]);
+        content.Children.AddRange([toolbar, _loading, _errorBar, _pageArea]);
         Content = content;
 
         _view.Connection = connection;
+        _devTools.Connection = connection;
+        _devTools.Page = _view.Page;
+        // The web view reads the connection; the inspector gets the page's messages from it.
+        _view.EngineMessageReceived += (_, message) => _devTools.HandleMessage(message);
         _view.PropertyChanged += OnViewChanged;
         _view.Error += (_, e) =>
         {
@@ -90,6 +102,18 @@ internal sealed class MainWindow : Window
     }
 
     internal WebView WebView => _view;
+
+    internal DevToolsView DevTools => _devTools;
+
+    /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
+    internal void ToggleDevTools()
+    {
+        var open = !_devTools.IsInspectorOpen;
+        _pageArea.RowDefinitions[2].Height = open ? new GridLength(Math.Max(200, Bounds.Height / 3)) : new GridLength(0);
+        _devTools.IsVisible = open;
+        _devToolsSplitter.IsVisible = open;
+        _devTools.IsInspectorOpen = open;
+    }
 
     /// <summary>The window title for a page title.</summary>
     internal static string WindowTitleFor(string pageTitle) =>
@@ -121,6 +145,10 @@ internal sealed class MainWindow : Window
         else if (e.Key == Key.Right && e.KeyModifiers == KeyModifiers.Alt)
         {
             _view.GoForward();
+        }
+        else if (e.Key == Key.F12 && e.KeyModifiers == KeyModifiers.None)
+        {
+            ToggleDevTools();
         }
         else if (e.Key == Key.L && e.KeyModifiers == KeyModifiers.Control)
         {
@@ -167,6 +195,9 @@ internal sealed class MainWindow : Window
             UpdateButtons();
         }
     }
+
+    /// <summary>Shows an error from the start (the renderer did not start) until the next navigation.</summary>
+    internal void ShowStartError(string message) => ShowError(message);
 
     private void ShowError(string? message)
     {

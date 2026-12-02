@@ -24,7 +24,7 @@ public sealed class LayoutEngine : ILayoutEngine
     public FragmentTree Layout(Document document, in LayoutEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(document);
-        var root = new BoxTreeBuilder(_services.Images, _services.Fonts, _services.Shaper).Build(document);
+        var root = new BoxTreeBuilder(_services.Images, _services.Fonts, _services.Shaper, _services.Frames).Build(document);
         var dispatcher = new LayoutDispatcher(_services.FormattingContexts, _services.Fonts, _services.Shaper, _services.LineBreaker,
             environment) { BidiResolver = _services.BidiResolver };
         var viewport = environment.ViewportCssPx;
@@ -51,6 +51,12 @@ public sealed class LayoutEngine : ILayoutEngine
         // The painting order walked back to front: positioned boxes and stacking contexts above in-flow content, fixed boxes
         // moved by the scroll position (where they are painted).
         return StackingContexts.HitTest(fragments, pointCssPx, scrollCssPx);
+    }
+
+    public Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scrollCssPx, IReadOnlyDictionary<Node, Point>? scrollOffsets)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        return StackingContexts.HitTest(fragments, pointCssPx, scrollCssPx, scrollOffsets);
     }
 
     public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx)

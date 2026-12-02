@@ -1,3 +1,4 @@
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Script;
 
 namespace ManagedWebEngine.Contracts.Tests.Script;
@@ -245,10 +246,171 @@ public abstract class ScriptEngineContract
         Assert.IsAssignableFrom<ScriptCallback>(received[5]);
     }
 
-    private (IScriptRealm Realm, RecordingHost Host) CreateRealm(ScriptLimits? limits = null)
+    [Fact]
+    public void A_realm_without_a_document_has_no_document_global()
+    {
+        var (realm, host) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource("console.log(typeof document, typeof Node);", Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log undefined undefined @{Url}:1"], host.Console);
+    }
+
+    [Fact]
+    public void The_document_of_the_options_is_document_in_script_and_changes_reach_the_dom()
+    {
+        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
+        var html = document.AppendChild(document.CreateElement("html"));
+        var body = html.AppendChild(document.CreateElement("body"));
+        var (realm, host) = CreateRealm(document: document);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const p = document.createElement('p');
+            p.textContent = 'hi';
+            document.body.appendChild(p);
+            console.log(document.body === document.body, p instanceof HTMLParagraphElement, document.URL);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true true {PageUrl} @{PageUrl}:4"], host.Console);
+        var p = Assert.IsType<Element>(body.FirstChild);
+        Assert.Equal(("p", "hi"), (p.LocalName, p.TextContent));
+    }
+
+    [Fact]
+    public void Selector_operations_go_to_the_host_and_its_syntax_error_becomes_a_DOMException()
+    {
+        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
+        var html = document.AppendChild(document.CreateElement("html"));
+        html.AppendChild(document.CreateElement("body"));
+        var (realm, host) = CreateRealm(document: document);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const matched = document.body.matches('body'), found = document.querySelector('body') === document.body;
+            console.log(matched, found, document.querySelectorAll('body').length);
+            try { document.querySelector('!!'); } catch (e) { console.log(e instanceof DOMException, e.name, e.code); }
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true true 1 @{PageUrl}:2", $"Log true SyntaxError 12 @{PageUrl}:3"], host.Console);
+        Assert.Equal(["matches body", "querySelector body", "querySelectorAll body", "querySelector !!"], host.Selectors);
+    }
+
+    [Fact]
+    public void Static_imports_in_a_graph_with_a_cycle_run_each_module_once_in_post_order()
+    {
+        var (realm, host) = CreateRealm();
+        host.Modules["https://example.test/a.js"] = "import { b } from './b.js'; export const a = 'A'; console.log('a', b());";
+        host.Modules["https://example.test/b.js"] = "import { a } from './a.js'; import './c.js'; console.log('b');" +
+                                                     "export function b() { return 'b sees ' + a; }";
+        host.Modules["https://example.test/c.js"] = "console.log('c');";
+
+        var result = realm.EvaluateModule(new ScriptSource(host.Modules["https://example.test/a.js"], "https://example.test/a.js"));
+        var again = realm.EvaluateModule(new ScriptSource(host.Modules["https://example.test/a.js"], "https://example.test/a.js"));
+        var inline = realm.EvaluateModule(new ScriptSource("import './c.js'; import { a } from './a.js'; console.log('inline', a);", Url),
+            inline: true);
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.True(again.Succeeded, again.Error?.Message);
+        Assert.True(inline.Succeeded, inline.Error?.Message);
+        Assert.Equal(
+        [
+            "Log c @https://example.test/c.js:1", "Log b @https://example.test/b.js:1", "Log a b sees A @https://example.test/a.js:1",
+            $"Log inline A @{Url}:1",
+        ], host.Console);
+        // The entry came with its text; b and c were fetched once each.
+        Assert.Equal(["https://example.test/b.js", "https://example.test/c.js"], host.Loaded);
+    }
+
+    [Fact]
+    public void Dynamic_import_resolves_from_a_module_and_from_a_classic_script()
+    {
+        var (realm, host) = CreateRealm();
+        host.Modules["https://example.test/lib/d.js"] = "export default 42; console.log('d evaluated');";
+
+        var module = realm.EvaluateModule(new ScriptSource(
+            "import('./lib/d.js').then(m => console.log('module got', m.default));", Url), inline: true);
+        var classic = realm.Evaluate(new ScriptSource(
+            "import('https://example.test/lib/d.js').then(function (m) { console.log('classic got', m.default); });", Url));
+
+        Assert.True(module.Succeeded, module.Error?.Message);
+        Assert.True(classic.Succeeded, classic.Error?.Message);
+        Assert.Equal(["d evaluated", "module got 42", "classic got 42"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+        Assert.Equal(["https://example.test/lib/d.js"], host.Loaded);
+    }
+
+    [Fact]
+    public void A_failing_import_is_an_error_with_its_url_and_the_realm_runs_the_next_script()
+    {
+        var (realm, host) = CreateRealm();
+        host.Modules["https://example.test/broken.js"] = "export const = 1;";
+        host.Modules["https://example.test/throws.js"] = "\nnull.x;";
+
+        var bare = realm.EvaluateModule(new ScriptSource("import 'lodash';", Url), inline: true);
+        var missing = realm.EvaluateModule(new ScriptSource("import './missing.js';", Url), inline: true);
+        var syntax = realm.EvaluateModule(new ScriptSource("import './broken.js';", Url), inline: true);
+        var thrown = realm.EvaluateModule(new ScriptSource("import './throws.js';", Url), inline: true);
+        var dynamic = realm.EvaluateModule(new ScriptSource("import('./missing.js').catch(e => console.log('caught', e.name));", Url),
+            inline: true);
+        var next = realm.EvaluateModule(new ScriptSource("console.log('next');", Url), inline: true);
+
+        Assert.Equal(ScriptErrorKind.Runtime, bare.Error!.Kind);
+        Assert.Contains("Failed to resolve module specifier \"lodash\"", bare.Error.Message, StringComparison.Ordinal);
+        Assert.Equal(Url, bare.Error.Url);
+        Assert.StartsWith("TypeError", missing.Error!.Message, StringComparison.Ordinal);
+        Assert.Contains("https://example.test/missing.js", missing.Error.Message, StringComparison.Ordinal);
+        Assert.Equal(ScriptErrorKind.Syntax, syntax.Error!.Kind);
+        Assert.Equal(("https://example.test/broken.js", 1), (syntax.Error.Url, syntax.Error.Line));
+        Assert.StartsWith("TypeError", thrown.Error!.Message, StringComparison.Ordinal);
+        Assert.Equal(("https://example.test/throws.js", 2), (thrown.Error.Url, thrown.Error.Line));
+        Assert.True(dynamic.Succeeded, dynamic.Error?.Message);
+        Assert.True(next.Succeeded, next.Error?.Message);
+        Assert.Equal([$"Log caught TypeError @{Url}:1", $"Log next @{Url}:1"], host.Console);
+    }
+
+    [Fact]
+    public void Module_errors_carry_the_constructor_name()
+    {
+        var (realm, host) = CreateRealm();
+        host.Modules["https://example.test/broken.js"] = "export const = 1;";
+
+        var syntax = realm.EvaluateModule(new ScriptSource("import './broken.js';", Url), inline: true);
+        var thrown = realm.EvaluateModule(new ScriptSource("null.x;", Url), inline: true);
+        var rejected = realm.EvaluateModule(new ScriptSource("await Promise.reject(new RangeError('r'));", Url), inline: true);
+
+        Assert.Equal("SyntaxError", syntax.Error!.Name);
+        Assert.Equal("TypeError", thrown.Error!.Name);
+        Assert.Equal("RangeError", rejected.Error!.Name);
+    }
+
+    [Fact]
+    public void A_module_with_a_base_url_imports_relative_to_it_and_stays_keyed_by_its_url()
+    {
+        var (realm, host) = CreateRealm();
+        host.Modules["https://example.test/old/lib.js"] = "import './dep.js'; console.log('lib');";
+        host.BaseUrls["https://example.test/old/lib.js"] = "https://example.test/new/lib.js";
+        host.Modules["https://example.test/new/dep.js"] = "console.log('dep');";
+        host.Modules["https://example.test/new/entry.js"] = "console.log('entry dep');";
+
+        var entry = realm.EvaluateModule(new ScriptSource("import './entry.js'; console.log('entry');", "https://example.test/old/entry.js",
+            BaseUrl: "https://example.test/new/entry.js"));
+        var inline = realm.EvaluateModule(new ScriptSource(
+            "import './old/entry.js'; import './old/lib.js'; console.log('inline');", Url), inline: true);
+
+        Assert.True(entry.Succeeded, entry.Error?.Message);
+        Assert.True(inline.Succeeded, inline.Error?.Message);
+        Assert.Equal(["entry dep", "entry", "dep", "lib", "inline"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+        Assert.Equal(["https://example.test/new/entry.js", "https://example.test/old/lib.js", "https://example.test/new/dep.js"], host.Loaded);
+    }
+
+    private const string PageUrl = "https://example.test/dom.html";
+
+    private (IScriptRealm Realm, RecordingHost Host) CreateRealm(ScriptLimits? limits = null, Document? document = null)
     {
         var host = new RecordingHost();
-        var options = new ScriptRealmOptions(Url, host) { Limits = limits ?? ScriptLimits.Default };
+        var options = new ScriptRealmOptions(Url, host) { Limits = limits ?? ScriptLimits.Default, Document = document };
         var realm = CreateEngine().CreateRealm(options);
         _hosts[realm] = host;
         return (realm, host);
@@ -264,6 +426,9 @@ public abstract class ScriptEngineContract
         public List<(int Id, ScriptCallback Callback, double Delay, bool Repeat)> Timers { get; } = [];
         public List<int> Cleared { get; } = [];
         public List<ScriptCallback> Microtasks { get; } = [];
+        public Dictionary<string, string> Modules { get; } = [];
+        public List<string> Loaded { get; } = [];
+        public Dictionary<string, string> BaseUrls { get; } = [];
 
         void IScriptHost.Console(ScriptConsoleLevel level, string text, string url, int line) => Console.Add($"{level} {text} @{url}:{line}");
 
@@ -276,6 +441,59 @@ public abstract class ScriptEngineContract
         public void ClearTimer(int id) => Cleared.Add(id);
 
         public void QueueMicrotask(ScriptCallback callback) => Microtasks.Add(callback);
+
+        /// <summary>The selector calls; this host matches only the selector "body" (by local name) and rejects anything else.</summary>
+        public List<string> Selectors { get; } = [];
+
+        public bool MatchesSelector(Element element, string selectors)
+        {
+            Selectors.Add($"matches {selectors}");
+            return Match(element, selectors);
+        }
+
+        public Element? QuerySelector(Node root, string selectors)
+        {
+            Selectors.Add($"querySelector {selectors}");
+            return Descendants(root).FirstOrDefault(element => Match(element, selectors));
+        }
+
+        public IReadOnlyList<Element> QuerySelectorAll(Node root, string selectors)
+        {
+            Selectors.Add($"querySelectorAll {selectors}");
+            return Descendants(root).Where(element => Match(element, selectors)).ToList();
+        }
+
+        private static bool Match(Element element, string selectors) =>
+            selectors == "body" ? element.LocalName == "body" : throw new DomException("SyntaxError", "Not a selector this host knows.");
+
+        private static IEnumerable<Element> Descendants(Node node)
+        {
+            for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+            {
+                if (child is Element element)
+                {
+                    yield return element;
+                }
+
+                foreach (var descendant in Descendants(child))
+                {
+                    yield return descendant;
+                }
+            }
+        }
+
+        // Relative and absolute URLs only: a bare specifier does not resolve (there is no import map here).
+        public string? ResolveModule(string specifier, string referrerUrl) =>
+            specifier.StartsWith("./", StringComparison.Ordinal) || specifier.StartsWith("../", StringComparison.Ordinal)
+            || specifier.StartsWith('/') || Uri.IsWellFormedUriString(specifier, UriKind.Absolute)
+                ? new Uri(new Uri(referrerUrl), specifier).AbsoluteUri
+                : null;
+
+        public ScriptSource? LoadModule(string url)
+        {
+            Loaded.Add(url);
+            return Modules.TryGetValue(url, out var text) ? new ScriptSource(text, url, BaseUrl: BaseUrls.GetValueOrDefault(url)) : null;
+        }
     }
 }
 

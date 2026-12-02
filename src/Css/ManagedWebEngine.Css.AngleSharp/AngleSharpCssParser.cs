@@ -11,7 +11,7 @@ namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
 /// <see cref="ICssParser"/> on AngleSharp.Css: CSS text in, the own stylesheet model out. Never throws;
-/// invalid declarations and rules are dropped, as is @keyframes (design Q7).
+/// invalid declarations and rules are dropped. @keyframes is kept as <see cref="KeyframesRule"/> (#1184).
 /// </summary>
 public sealed partial class AngleSharpCssParser : ICssParser
 {
@@ -29,6 +29,12 @@ public sealed partial class AngleSharpCssParser : ICssParser
     {
         var factory = new DefaultDeclarationFactory();
         factory.Unregister("font-variant");
+
+        // The transition and animation properties are parsed by DeclarationMapper (#1184).
+        foreach (var name in DeclarationMapper.AnimationPropertyNames)
+        {
+            factory.Unregister(name);
+        }
         return factory;
     }
 
@@ -40,7 +46,8 @@ public sealed partial class AngleSharpCssParser : ICssParser
         var importLayers = ExtractImportLayers(text, out var rewritten);
         var sheet = _parser.ParseStyleSheet(rewritten);
         var importIndex = 0;
-        return new StyleSheet(MapRules(sheet.Rules, options.BaseUrl, importLayers, ref importIndex), options.BaseUrl, options.Origin);
+        var lines = new RuleLines(rewritten, Math.Max(0, options.FirstLine - 1));
+        return new StyleSheet(MapRules(sheet.Rules, options.BaseUrl, importLayers, ref importIndex, lines), options.BaseUrl, options.Origin);
     }
 
     public DeclarationBlock ParseDeclarations(string text, in CssParseOptions options)
@@ -71,7 +78,8 @@ public sealed partial class AngleSharpCssParser : ICssParser
         return style is not null && DeclarationMapper.Map(style, UserAgentStyleSheet.BaseUrl).Declarations.Count > 0;
     }
 
-    private List<CssRule> MapRules(ICssRuleList rules, Url baseUrl, List<(bool Layered, string? Name)> importLayers, ref int importIndex)
+    private List<CssRule> MapRules(ICssRuleList rules, Url baseUrl, List<(bool Layered, string? Name)> importLayers, ref int importIndex,
+        RuleLines lines)
     {
         var result = new List<CssRule>();
         foreach (var rule in rules)
@@ -79,14 +87,18 @@ public sealed partial class AngleSharpCssParser : ICssParser
             switch (rule)
             {
                 case ICssStyleRule style when style.Selector is not null && SelectorMapper.Map(style.Selector) is { } selectors:
-                    result.Add(new StyleRule(selectors, DeclarationMapper.Map(style.Style, baseUrl)));
+                    result.Add(new StyleRule(selectors, DeclarationMapper.Map(style.Style, baseUrl))
+                    {
+                        SelectorText = style.SelectorText,
+                        Line = lines.Find(style.SelectorText),
+                    });
                     break;
                 case ICssMediaRule media:
-                    result.Add(new MediaRule(MapMedia(media.Media), MapRules(media.Rules, baseUrl, importLayers, ref importIndex)));
+                    result.Add(new MediaRule(MapMedia(media.Media), MapRules(media.Rules, baseUrl, importLayers, ref importIndex, lines)));
                     break;
                 case ICssSupportsRule supports:
                     var condition = supports.ConditionText ?? string.Empty;
-                    result.Add(new SupportsRule(condition, new SupportsEvaluator(condition, this).Evaluate(), MapRules(supports.Rules, baseUrl, importLayers, ref importIndex)));
+                    result.Add(new SupportsRule(condition, new SupportsEvaluator(condition, this).Evaluate(), MapRules(supports.Rules, baseUrl, importLayers, ref importIndex, lines)));
                     break;
                 case ICssLayerRule { IsStatement: true } layer:
                     var names = layer.Name.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -98,7 +110,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
                     break;
                 case ICssLayerRule layer:
                     var name = string.IsNullOrWhiteSpace(layer.Name) ? null : layer.Name.Trim();
-                    result.Add(new LayerBlockRule(name, MapRules(layer.Rules, baseUrl, importLayers, ref importIndex)));
+                    result.Add(new LayerBlockRule(name, MapRules(layer.Rules, baseUrl, importLayers, ref importIndex, lines)));
                     break;
                 case ICssImportRule import:
                     var (layered, layerName) = importIndex < importLayers.Count ? importLayers[importIndex] : (false, null);
@@ -113,10 +125,75 @@ public sealed partial class AngleSharpCssParser : ICssParser
                 case ICssFontFaceRule fontFace when FontFaceMapper.Map(fontFace, baseUrl) is { } face:
                     result.Add(face);
                     break;
+                case ICssKeyframesRule keyframes when MapKeyframes(keyframes, baseUrl) is { } keyframesRule:
+                    result.Add(keyframesRule);
+                    break;
             }
         }
 
         return result;
+    }
+
+    // @keyframes (CSS Animations 1, §3): a block with an invalid selector is dropped, the rule itself stays.
+    private static KeyframesRule? MapKeyframes(ICssKeyframesRule rule, Url baseUrl)
+    {
+        var name = rule.Name?.Trim() ?? string.Empty;
+        if (name.Length >= 2 && name[0] is '"' or '\'' && name[^1] == name[0])
+        {
+            name = name[1..^1];
+        }
+
+        if (name.Length == 0 || name.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var keyframes = new List<Keyframe>();
+        foreach (var child in rule.Rules)
+        {
+            if (child is not ICssKeyframeRule keyframe || KeyframeOffsets(keyframe.KeyText) is not { } offsets)
+            {
+                continue;
+            }
+
+            var declarations = DeclarationMapper.Map(keyframe.Style, baseUrl);
+            var kept = declarations.Declarations.Where(d => !d.Important && IsAnimatableInKeyframe(d.Property)).ToList();
+            keyframes.Add(new Keyframe(offsets, declarations with { Declarations = kept }));
+        }
+
+        return new KeyframesRule(name, keyframes);
+    }
+
+    private static bool IsAnimatableInKeyframe(PropertyId property) =>
+        property == PropertyId.AnimationTimingFunction || property is not (>= PropertyId.TransitionProperty and <= PropertyId.AnimationDelay);
+
+    // "from, 50%, to" → 0, 0.5, 1; null if a selector is not from, to or a percentage from 0% to 100%.
+    private static List<float>? KeyframeOffsets(string? keyText)
+    {
+        var offsets = new List<float>();
+        foreach (var part in (keyText ?? string.Empty).Split(',', StringSplitOptions.TrimEntries))
+        {
+            var lower = part.ToLowerInvariant();
+            if (lower == "from")
+            {
+                offsets.Add(0);
+            }
+            else if (lower == "to")
+            {
+                offsets.Add(1);
+            }
+            else if (lower.EndsWith('%') && float.TryParse(lower[..^1], NumberStyles.Float, CultureInfo.InvariantCulture, out var percent)
+                && percent is >= 0 and <= 100)
+            {
+                offsets.Add(percent / 100);
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return offsets.Count > 0 ? offsets : null;
     }
 
     private static MediaQueryList MapMedia(IMediaList media) => MapMedia(media, out _);

@@ -22,7 +22,8 @@ internal sealed class InputState
 
     /// <summary>
     /// The left button went down over <paramref name="target"/>: it and its ancestors become active, and the focus moves
-    /// to its nearest focusable ancestor (or away, if there is none). Focus from the pointer is not focus-visible.
+    /// to its nearest focusable ancestor (or away, if there is none). Focus from the pointer is not focus-visible, except on
+    /// a text control, which takes keyboard input (CSS Selectors 4, :focus-visible heuristics).
     /// </summary>
     public void Press(Node? target)
     {
@@ -36,7 +37,7 @@ internal sealed class InputState
             }
         }
 
-        Focus(focusable, visible: false);
+        Focus(focusable, visible: focusable is not null && TextFields.IsTextControl(focusable));
     }
 
     /// <summary>The left button went up, or the pointer left the page: nothing is active any more.</summary>
@@ -44,12 +45,15 @@ internal sealed class InputState
 
     /// <summary>
     /// Tab (or Shift+Tab when <paramref name="backwards"/>): the focus moves to the next (previous) element of the sequential
-    /// focus order, in tree order, wrapping around at the end. Focus from the keyboard is focus-visible.
+    /// focus order (HTML 6.6.3: elements with a positive tabindex first, ascending, then those with 0 or none; ties in tree
+    /// order), wrapping around at the end. Focus from the keyboard is focus-visible.
     /// </summary>
     public void MoveFocus(Document document, bool backwards)
     {
-        var order = new List<Element>();
-        CollectTabbable(document, order);
+        var tabbable = new List<Element>();
+        CollectTabbable(document, tabbable);
+        // OrderBy is stable, so equal tabindex values keep their tree order.
+        var order = tabbable.OrderBy(e => TabIndex(e) is { } index and > 0 ? index : int.MaxValue).ToList();
         if (order.Count == 0)
         {
             return;
@@ -89,7 +93,17 @@ internal sealed class InputState
         };
     }
 
-    private void Focus(Element? element, bool visible)
+    /// <summary>Moves the focus to <paramref name="element"/> if it is focusable (an accessibility action).</summary>
+    public void FocusElement(Element element, bool visible)
+    {
+        if (IsFocusable(element))
+        {
+            Focus(element, visible);
+        }
+    }
+
+    /// <summary>Moves the focus to <paramref name="element"/> (null: to the document), e.g. for autofocus.</summary>
+    internal void Focus(Element? element, bool visible)
     {
         if (Focused is { } old && old != element)
         {

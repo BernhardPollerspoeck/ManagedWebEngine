@@ -39,6 +39,10 @@ internal static class Fakes
 
         public void UpdateStyles(Document document, in StyleEnvironment environment) =>
             log.Add($"styles {environment.ViewportCssPx.Width}x{environment.ViewportCssPx.Height}");
+
+        public bool Matches(SelectorList selectors, Element element) => false;
+
+        public IReadOnlyList<MatchedStyleRule> GetMatchedRules(Element element) => [];
     }
 
     public sealed class LayoutEngine(List<string> log) : ILayoutEngine

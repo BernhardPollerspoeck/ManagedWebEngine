@@ -65,6 +65,7 @@ internal static class DomConverter
             }
         }
 
+        element.SourceLine = source.SourceReference?.Position.Line ?? 0;
         foreach (var attribute in source.Attributes)
         {
             try

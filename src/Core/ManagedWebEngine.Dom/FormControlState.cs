@@ -1,0 +1,122 @@
+namespace ManagedWebEngine.Dom;
+
+/// <summary>The direction of a text control's selection (HTML: selectionDirection).</summary>
+public enum SelectionDirection : byte { None, Forward, Backward }
+
+/// <summary>
+/// The state of a form control that is not in its attributes (HTML 4.10.17.1, #1179): the current value of a text control
+/// (the dirty value, initialised from the value attribute or a textarea's text), its selection, and the checkedness and
+/// selectedness of #1180. Layout and paint read it from <see cref="Element.FormState"/>; Core writes it. Every change of
+/// what is shown marks the document's layout dirty. Engine thread only.
+/// </summary>
+public sealed class FormControlState
+{
+    private readonly Element _owner;
+    private string _value;
+    private int _selectionStart;
+    private int _selectionEnd;
+    private bool _caretVisible = true;
+    private bool _checked;
+
+    internal FormControlState(Element owner, string value)
+    {
+        _owner = owner;
+        _value = value;
+        _selectionStart = _selectionEnd = value.Length;
+    }
+
+    /// <summary>The current value; layout shows it instead of the value attribute or the textarea's text.</summary>
+    public string Value => _value;
+
+    /// <summary>True once the value was changed by the user (or a script); then the attribute no longer feeds it.</summary>
+    public bool Dirty { get; private set; }
+
+    /// <summary>Start of the selection in UTF-16 code units of <see cref="Value"/>; equal to the end for a caret.</summary>
+    public int SelectionStart => _selectionStart;
+
+    /// <summary>End of the selection (exclusive).</summary>
+    public int SelectionEnd => _selectionEnd;
+
+    public SelectionDirection SelectionDirection { get; private set; }
+
+    /// <summary>The caret position: the end the selection was extended to (the start for a backward selection).</summary>
+    public int Caret => SelectionDirection == SelectionDirection.Backward ? _selectionStart : _selectionEnd;
+
+    /// <summary>The other end of the selection, where it was started.</summary>
+    public int Anchor => SelectionDirection == SelectionDirection.Backward ? _selectionEnd : _selectionStart;
+
+    /// <summary>The blink phase of the caret: Core toggles it while the control has the focus; paint draws the caret only when true.</summary>
+    public bool CaretVisible
+    {
+        get => _caretVisible;
+        set
+        {
+            if (_caretVisible != value)
+            {
+                _caretVisible = value;
+                Changed();
+            }
+        }
+    }
+
+    /// <summary>
+    /// How far a single-line control's text is scrolled to the left, in CSS px. A used value: layout writes it while it builds
+    /// the control, so the caret stays visible; writing it marks nothing dirty.
+    /// </summary>
+    public float ScrollLeft { get; set; }
+
+    /// <summary>Checkedness of a checkbox or radio button (#1180).</summary>
+    public bool Checked
+    {
+        get => _checked;
+        set
+        {
+            if (_checked != value)
+            {
+                _checked = value;
+                Changed();
+            }
+        }
+    }
+
+    /// <summary>Selectedness of an option (#1180).</summary>
+    public bool Selected { get; set; }
+
+    /// <summary>Replaces the value (the dirty flag goes on) and puts the caret at <paramref name="caret"/>.</summary>
+    public void SetValue(string value, int caret)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        _value = value;
+        Dirty = true;
+        caret = Math.Clamp(caret, 0, value.Length);
+        _selectionStart = _selectionEnd = caret;
+        SelectionDirection = SelectionDirection.None;
+        Changed();
+    }
+
+    /// <summary>Selects from <paramref name="anchor"/> to <paramref name="caret"/> (clamped to the value); equal ends are a caret.</summary>
+    public void Select(int anchor, int caret)
+    {
+        anchor = Math.Clamp(anchor, 0, _value.Length);
+        caret = Math.Clamp(caret, 0, _value.Length);
+        var start = Math.Min(anchor, caret);
+        var end = Math.Max(anchor, caret);
+        var direction = anchor == caret ? SelectionDirection.None
+            : caret < anchor ? SelectionDirection.Backward : SelectionDirection.Forward;
+        if (start == _selectionStart && end == _selectionEnd && direction == SelectionDirection)
+        {
+            return;
+        }
+
+        _selectionStart = start;
+        _selectionEnd = end;
+        SelectionDirection = direction;
+        Changed();
+    }
+
+    private void Changed()
+    {
+        _owner.NodeDocument.VerifyAccess();
+        _owner.NodeDocument.MarkLayoutDirty();
+    }
+}

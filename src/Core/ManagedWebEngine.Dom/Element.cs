@@ -122,8 +122,31 @@ public class Element : Node
     /// <summary>Called by the style engine after it handled the state changes.</summary>
     public void ClearChangedState() => ChangedState = ElementState.None;
 
+    /// <summary>
+    /// The 1-based line of the element's start tag in the document's source, set by the HTML parser for the inspector (the
+    /// line of a style element's rules); 0 if unknown (created by script, from a fragment).
+    /// </summary>
+    public int SourceLine { get; set; }
+
     /// <summary>Style slot (design section 2.5): written only by the style engine.</summary>
     public object? StyleData { get; set; }
+
+    /// <summary>
+    /// The form control state of an input, textarea, select or option (#1179); null until Core first needs it (layout then
+    /// shows the attributes). Created by <see cref="GetOrCreateFormState"/>.
+    /// </summary>
+    public FormControlState? FormState { get; private set; }
+
+    /// <summary>
+    /// The form control state, created on first use with <paramref name="initialValue"/> as its value (the value attribute
+    /// or a textarea's text) and the caret at its end.
+    /// </summary>
+    public FormControlState GetOrCreateFormState(string initialValue)
+    {
+        ArgumentNullException.ThrowIfNull(initialValue);
+        NodeDocument.VerifyAccess();
+        return FormState ??= new FormControlState(this, initialValue);
+    }
 
     public string? GetAttribute(string qualifiedName)
     {
@@ -212,7 +235,7 @@ public class Element : Node
         return builder.ToString();
     }
 
-    private void AppendAttribute(Attribute attribute)
+    internal void AppendAttribute(Attribute attribute)
     {
         NodeDocument.VerifyAccess();
         Attributes.Add(attribute);

@@ -1,4 +1,5 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
@@ -35,10 +36,15 @@ public sealed class PaintPhase : IPaintPhase
     /// <summary>The CSS system colour HighlightText (selected text).</summary>
     public static readonly Color HighlightText = new(0xFF, 0xFF, 0xFF, 0xFF);
 
-    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null)
+    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null) =>
+        BuildDisplayList(fragments, viewportCssPx, selection, null);
+
+    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
+        IReadOnlyDictionary<Node, Point>? scrollOffsets)
     {
         ArgumentNullException.ThrowIfNull(fragments);
-        var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null);
+        var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null,
+            scrollOffsets);
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y));
@@ -57,13 +63,19 @@ public sealed class PaintPhase : IPaintPhase
     /// </summary>
     private sealed record Outline(ComputedStyle Style, Rect BorderBox, CornerRadii Radii, PushClip[] Clips);
 
+    /// <summary>The track colour of the scrollbars of scroll containers.</summary>
+    internal static readonly Color ScrollbarTrack = new(0xF0, 0xF0, 0xF0, 0xFF);
+
+    /// <summary>The thumb colour of the scrollbars of scroll containers.</summary>
+    internal static readonly Color ScrollbarThumb = new(0x8A, 0x8A, 0x8A, 0xFF);
+
     /// <summary>The width of <c>outline-style: auto</c>.</summary>
     internal const float FocusRingWidth = 2;
 
     /// <summary>The colour of <c>outline-style: auto</c>.</summary>
     internal static readonly Color FocusRingColor = new(0, 95, 204, 255);
 
-    private sealed class Builder(Rect viewport, TextRange? selection)
+    private sealed class Builder(Rect viewport, TextRange? selection, IReadOnlyDictionary<Node, Point>? offsets)
     {
         private List<PushClip> _clips = [];
 
@@ -74,6 +86,9 @@ public sealed class PaintPhase : IPaintPhase
         private PushClip[] _outerClips = [];
 
         public List<DisplayItem> Items { get; } = [];
+
+        // The focused text control whose decorations were painted last; its text follows them.
+        private FormControlPainter.FocusedField? _field;
 
         /// <summary>
         /// Paints a stacking context and its layers; <paramref name="position"/> is its border box origin in viewport space,
@@ -101,8 +116,9 @@ public sealed class PaintPhase : IPaintPhase
             _outerClips = [];
 
             var inner = WithOwnDecoration(decorations, box.Style);
-            var layers = StackingContexts.Collect(box, position, inner, scroll);
+            var layers = StackingContexts.Collect(box, position, inner, scroll, offsets);
             PaintBoxDecorations(box, position);
+            PaintScrollbars(box, position);
             PaintEntries(layers.Negative);
             PaintFlow(box, position, inner);
             PaintEntries(layers.Zero);
@@ -144,6 +160,7 @@ public sealed class PaintPhase : IPaintPhase
             _clips = [];
             _outerClips = outerClips;
             PaintBoxDecorations(box, position);
+            PaintScrollbars(box, position);
             PaintFlow(box, position, WithOwnDecoration(decorations, box.Style));
             _clips = savedClips;
             _outerClips = savedOuterClips;
@@ -178,7 +195,7 @@ public sealed class PaintPhase : IPaintPhase
             var floats = new List<Deferred>();
 
             PushOverflowClip(box, position);
-            PaintBlockBackgrounds(box, position, floats, decorations);
+            PaintBlockBackgrounds(box, StackingContexts.Scrolled(box, position, offsets), floats, decorations);
             PopOverflowClip(box);
             foreach (var entry in floats)
             {
@@ -191,7 +208,7 @@ public sealed class PaintPhase : IPaintPhase
             }
 
             PushOverflowClip(box, position);
-            PaintForeground(box, position, decorations);
+            PaintForeground(box, StackingContexts.Scrolled(box, position, offsets), decorations);
             PopOverflowClip(box);
             _clips = savedClips;
         }
@@ -218,8 +235,9 @@ public sealed class PaintPhase : IPaintPhase
                 }
 
                 PaintBoxDecorations(box, position);
+                PaintScrollbars(box, position);
                 PushOverflowClip(box, position);
-                PaintBlockBackgrounds(box, position, floats, WithOwnDecoration(decorations, box.Style));
+                PaintBlockBackgrounds(box, StackingContexts.Scrolled(box, position, offsets), floats, WithOwnDecoration(decorations, box.Style));
                 PopOverflowClip(box);
             }
         }
@@ -239,7 +257,7 @@ public sealed class PaintPhase : IPaintPhase
 
                         var position = PositionOf(box, parentPosition);
                         PushOverflowClip(box, position);
-                        PaintForeground(box, position, WithOwnDecoration(decorations, box.Style));
+                        PaintForeground(box, StackingContexts.Scrolled(box, position, offsets), WithOwnDecoration(decorations, box.Style));
                         PopOverflowClip(box);
                         break;
                     case LineFragment line:
@@ -266,6 +284,9 @@ public sealed class PaintPhase : IPaintPhase
                     break;
                 case ImageFragment image:
                     PaintImage(image, Add(parentPosition, image.Offset));
+                    break;
+                case FrameFragment frame:
+                    PaintFrame(frame, Add(parentPosition, frame.Offset));
                     break;
                 case LineFragment line:
                     foreach (var item in line.Children)
@@ -321,6 +342,15 @@ public sealed class PaintPhase : IPaintPhase
             PaintShadows(box.Style, borderBox, box.Border, radii, inset: true);
             PaintBorder(box.Style, borderBox, box.Border, radii);
             FormControlPainter.PaintMarks(box, borderBox, Items);
+            // A focused text control: its text is painted after its decorations, with its selection and caret.
+            if (FormControlPainter.FocusedFieldOf(box, borderBox) is { } field)
+            {
+                _field = field;
+                if (field.ShowCaret && field.FallbackCaret is { } caret)
+                {
+                    Items.Add(new FillRect(caret, field.CaretColor));
+                }
+            }
             AddOutline(box.Style, borderBox, radii);
         }
 
@@ -559,13 +589,19 @@ public sealed class PaintPhase : IPaintPhase
             var lineThroughY = baseline.Y - run.SizePx * 0.3f;
 
             // The selection background goes under the shadows, the decorations and the glyphs.
+            var selectedColor = HighlightText;
+            var field = _field is { } focused && focused.Texts.Contains(text) ? focused : null;
             (int From, int To)? selected = selection is not null && style.UserSelect != UserSelect.None
-                && text.TryGetSelectedCharacters(selection, out var from, out var to) ? (from, to) : null;
+                && text.TryGetSelectedCharacters(selection, out var from, out var to) ? (from, to)
+                : field is not null && FormControlPainter.TryGetSelectedCharacters(text, field.State, out var fieldFrom, out var fieldTo)
+                    ? (fieldFrom, fieldTo)
+                    : null;
             if (selected is { } span)
             {
-                var left = SelectionGeometry.BoundaryX(text, span.From);
-                var right = SelectionGeometry.BoundaryX(text, span.To);
-                Items.Add(new FillRect(new Rect(position.X + left, position.Y, right - left, text.Size.Height), Highlight));
+                var (left, right) = SelectionGeometry.SpanX(text, span.From, span.To);
+                var (background, foreground) = SelectionColors(text.Node, style.Color);
+                Items.Add(new FillRect(new Rect(position.X + left, position.Y, right - left, text.Size.Height), background));
+                selectedColor = foreground;
             }
 
             // Text shadows of the text and its decorations below all of them, the first shadow on top (CSS Text Decoration 3, §4).
@@ -625,12 +661,19 @@ public sealed class PaintPhase : IPaintPhase
                 if (selected is { From: var first, To: var last })
                 {
                     AddGlyphs(run, baseline, positions, style.Color, cluster => cluster < first || cluster >= last);
-                    AddGlyphs(run, baseline, positions, HighlightText, cluster => cluster >= first && cluster < last);
+                    AddGlyphs(run, baseline, positions, selectedColor, cluster => cluster >= first && cluster < last);
                 }
                 else
                 {
                     Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color) { Synthesis = run.Synthesis });
                 }
+            }
+
+            // The caret of a focused text control, on top of its glyphs.
+            if (field is { ShowCaret: true, CaretText: { } caretText } && caretText == text)
+            {
+                Items.Add(new FillRect(new Rect(position.X + field.CaretX, position.Y, BoxTreeBuilder.CaretWidth, text.Size.Height),
+                    field.CaretColor));
             }
 
             foreach (var decoration in all)
@@ -640,6 +683,28 @@ public sealed class PaintPhase : IPaintPhase
                     AddLine(position.X, text.Size.Width, lineThroughY, thickness, decoration);
                 }
             }
+        }
+
+        /// <summary>
+        /// The background and the text colour of selected text: the nearest ancestor element's ::selection that sets each
+        /// (highlight inheritance), else the system colours Highlight and HighlightText (the text keeps its own colour when only
+        /// the background is set).
+        /// </summary>
+        private static (Color Background, Color Foreground) SelectionColors(Node? node, Color textColor)
+        {
+            Color? background = null;
+            Color? foreground = null;
+            for (var element = node?.ParentNode as Element; element is not null && (background is null || foreground is null); element = element.ParentNode as Element)
+            {
+                if (ElementStyle.Of(element)?.Selection is { } selection)
+                {
+                    background ??= selection.BackgroundColor;
+                    foreground ??= selection.Color;
+                }
+            }
+
+            // A page that sets only the background keeps the text colour, as browsers do; with no ::selection the system pair applies.
+            return (background ?? Highlight, foreground ?? (background is null ? HighlightText : textColor));
         }
 
         /// <summary>The glyph runs of the text inside a box (for background-clip: text), positioned as PaintForeground paints them.</summary>
@@ -732,6 +797,25 @@ public sealed class PaintPhase : IPaintPhase
             }
         }
 
+        // The nested document of an iframe: its own display list (its viewport is the content box, scrolled by the frame's
+        // scroll position), moved to the content box and clipped to it.
+        private void PaintFrame(FrameFragment frame, Point position)
+        {
+            if (frame.Style.Visibility != Visibility.Visible || frame.Size.Width <= 0 || frame.Size.Height <= 0)
+            {
+                return;
+            }
+
+            var scroll = frame.Content.Scroll;
+            var nested = new PaintPhase().BuildDisplayList(frame.Content.Fragments,
+                new Rect(scroll.X, scroll.Y, frame.Size.Width, frame.Size.Height), frame.Content.Selection, frame.Content.ScrollOffsets);
+            Items.Add(new PushClip(new Rect(position.X, position.Y, frame.Size.Width, frame.Size.Height), default));
+            Items.Add(new PushTransform(new Matrix2D(1, 0, 0, 1, position.X, position.Y)));
+            Items.AddRange(nested.Items);
+            Items.Add(new PopTransform());
+            Items.Add(new PopClip());
+        }
+
         private void PaintImage(ImageFragment image, Point position)
         {
             var style = image.Style;
@@ -782,6 +866,40 @@ public sealed class PaintPhase : IPaintPhase
             }
         }
 
+        // The thin scrollbars of an overflow auto or scroll container, inside its border box over the gutter: a light track and a
+        // rounded grey thumb, like the viewport scrollbar of the Avalonia WebView. Painted right after the box's background and
+        // border (the content is clipped to the scrollport, which leaves the bars out), so later siblings cover them.
+        private void PaintScrollbars(BoxFragment box, Point position)
+        {
+            if (!box.IsScrollContainer || box.Style.Visibility != Visibility.Visible || (box.VerticalScrollbarWidth <= 0 && box.HorizontalScrollbarHeight <= 0))
+            {
+                return;
+            }
+
+            var offset = box.Node is { } node && offsets is not null && offsets.TryGetValue(node, out var o) ? o : default;
+            PaintScrollbar(Scrollbars.VerticalTrack(box), Scrollbars.VerticalThumb(box, offset.Y), position);
+            PaintScrollbar(Scrollbars.HorizontalTrack(box), Scrollbars.HorizontalThumb(box, offset.X), position);
+        }
+
+        private void PaintScrollbar(Rect? track, Rect? thumb, Point position)
+        {
+            if (track is not { } t)
+            {
+                return;
+            }
+
+            Items.Add(new FillRect(new Rect(position.X + t.X, position.Y + t.Y, t.Width, t.Height), ScrollbarTrack));
+            if (thumb is { } th)
+            {
+                const float inset = 2;
+                var rect = new Rect(position.X + th.X + inset, position.Y + th.Y + inset, Math.Max(0, th.Width - 2 * inset),
+                    Math.Max(0, th.Height - 2 * inset));
+                var radius = Math.Min(rect.Width, rect.Height) / 2;
+                var corner = new Size(radius, radius);
+                Items.Add(new FillRoundedRect(rect, new CornerRadii(corner, corner, corner, corner), ScrollbarThumb));
+            }
+        }
+
         private void PushOverflowClip(BoxFragment box, Point position)
         {
             if (OverflowClip(box, position) is { } clip)
@@ -812,7 +930,14 @@ public sealed class PaintPhase : IPaintPhase
         var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
         var outer = Radii(box.Style, box.Size);
         var b = box.Border;
-        return new PushClip(Deflate(borderBox, b), new CornerRadii(
+        // A scroll container's scrollbars are not part of its scrollport.
+        var paddingBox = Deflate(borderBox, b);
+        paddingBox = paddingBox with
+        {
+            Width = Math.Max(0, paddingBox.Width - box.VerticalScrollbarWidth),
+            Height = Math.Max(0, paddingBox.Height - box.HorizontalScrollbarHeight),
+        };
+        return new PushClip(paddingBox, new CornerRadii(
             Shrink(outer.TopLeft, b.Left, b.Top),
             Shrink(outer.TopRight, b.Right, b.Top),
             Shrink(outer.BottomRight, b.Right, b.Bottom),

@@ -53,6 +53,27 @@ public abstract class PaintPhaseContract
     }
 
     [Fact]
+    public void A_frame_paints_its_nested_document_scrolled_moved_to_its_content_box_and_clipped_to_it()
+    {
+        var nested = Box(default, new Size(60, 100), Block(Green));
+        var frame = new FrameFragment(new Point(10, 10), new Size(60, 40), null, ComputedStyle.Initial,
+            new FrameContent(new FragmentTree(nested, new Size(60, 100)), new Point(0, 20)));
+        var root = Box(default, new Size(100, 50), Block(Red), [frame]);
+
+        var items = Build(root);
+
+        Assert.Equal<DisplayItem>(
+        [
+            new FillRect(new Rect(0, 0, 100, 50), Red),
+            new PushClip(new Rect(10, 10, 60, 40), default),
+            new PushTransform(new Matrix2D(1, 0, 0, 1, 10, 10)),
+            new FillRect(new Rect(0, -20, 60, 100), Green),
+            new PopTransform(),
+            new PopClip(),
+        ], items);
+    }
+
+    [Fact]
     public void Overflow_clip_wraps_descendants_in_the_padding_box()
     {
         var child = Box(new Point(0, 0), new Size(300, 300), Block(Green));
@@ -427,6 +448,34 @@ public abstract class PaintPhaseContract
 
         var glyphs = Assert.IsType<DrawGlyphs>(Assert.Single(items));
         Assert.Equal(Green, glyphs.Color);
+    }
+
+    [Fact]
+    public void Content_of_a_scroll_container_moves_by_its_scroll_offset_inside_its_clip()
+    {
+        Url.TryParse("https://example.test/", null, out var url);
+        var element = new Document(url!).CreateElement("div");
+        var style = Block(Red) with { OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden };
+        var child = Box(default, new Size(100, 200), Block(Green));
+        var scroller = new BoxFragment(default, new Size(100, 50), new BlockContainerBox(element, style, false, false, null), style,
+            default, default, [child], true, null)
+        {
+            IsScrollContainer = true,
+            ScrollableOverflow = new Rect(0, 0, 100, 200),
+        };
+        var tree = new FragmentTree(scroller, scroller.Size);
+
+        var still = CreatePaintPhase().BuildDisplayList(tree, Viewport, null, null).Items;
+        var scrolled = CreatePaintPhase().BuildDisplayList(tree, Viewport, null,
+            new Dictionary<Node, Point> { [element] = new Point(0, 30) }).Items;
+
+        Assert.Contains(new FillRect(new Rect(0, 0, 100, 200), Green), still);
+        Assert.Contains(new FillRect(new Rect(0, -30, 100, 200), Green), scrolled);
+        // The moved content stays inside the container's clip.
+        var clip = scrolled.ToList().FindIndex(i => i is PushClip);
+        var fill = scrolled.ToList().IndexOf(new FillRect(new Rect(0, -30, 100, 200), Green));
+        Assert.InRange(clip, 0, fill - 1);
+        Assert.Contains(scrolled.Skip(fill), i => i is PopClip);
     }
 
     // The text "abcd" of a DOM text node on one line.

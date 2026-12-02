@@ -15,6 +15,7 @@ namespace ManagedWebEngine.Layout;
 public sealed class LayoutDispatcher : ILayoutContext
 {
     private readonly FormattingContextSet _contexts;
+    private readonly Dictionary<Box, float> _gutters = [];
 
     public LayoutDispatcher(FormattingContextSet contexts, IFontSystem fonts, ITextShaper shaper, ILineBreaker lineBreaker,
         LayoutEnvironment environment)
@@ -47,8 +48,124 @@ public sealed class LayoutDispatcher : ILayoutContext
         {
             ReplacedBox replaced => LayoutReplaced(replaced, space),
             ListMarkerBox marker => LayoutMarker(marker),
-            _ => ContextOf(child).Layout(child, space, this),
+            _ => IsScrollContainer(child) ? LayoutScrollContainer(child, space) : ContextOf(child).Layout(child, space, this),
         };
+    }
+
+    /// <summary>The vertical scrollbar gutter of <paramref name="box"/> while the dispatcher lays it out (0 for none).</summary>
+    internal float GutterOf(Box box) => _gutters.TryGetValue(box, out var gutter) ? gutter : 0;
+
+    /// <summary>
+    /// A scroll container: overflow hidden, scroll or auto, except on the root element and on a body whose overflow the
+    /// viewport takes over (CSS Overflow 3 §3.3); the viewport scrolls those.
+    /// </summary>
+    internal static bool IsScrollContainer(Box box)
+    {
+        if (!LayoutHelpers.IsScrollContainer(box.Style) || box.Node is not Element element)
+        {
+            return false;
+        }
+
+        var root = element.OwnerDocument?.DocumentElement;
+        if (root == element)
+        {
+            return false;
+        }
+
+        return !(element.IsHtml && element.LocalName == HtmlNames.Body && element.ParentElement == root
+            && box.Parent is { } parent && !LayoutHelpers.ClipsOverflow(parent.Style));
+    }
+
+    // A scroll container: the vertical scrollbar takes its gutter from the content width, always for overflow-y: scroll and
+    // for auto in a second layout pass when the content overflows the box's height. The horizontal scrollbar takes its height
+    // below the content: a box whose height follows its content grows by it, a box with a given height keeps it and the bar
+    // covers the bottom of its padding box (the content then scrolls by that much more).
+    private LayoutResult LayoutScrollContainer(Box box, in ConstraintSpace space)
+    {
+        var style = box.Style;
+        var context = ContextOf(box);
+        var reservesGutter = box.ContentFormattingContext is FormattingContextKind.Block or FormattingContextKind.Inline
+            or FormattingContextKind.Flex or FormattingContextKind.Grid;
+        var vertical = style.OverflowY == Overflow.Scroll ? Scrollbars.Thickness : 0;
+        var horizontal = style.OverflowX == Overflow.Scroll ? Scrollbars.Thickness : 0;
+        var result = LayoutWithGutter(context, box, space, reservesGutter ? vertical : 0);
+        var fragment = Finish(result.Fragment, space, reservesGutter ? vertical : 0, vertical, horizontal);
+        if (style.OverflowX == Overflow.Auto && fragment.MaxScrollOffset.X > 0)
+        {
+            horizontal = Scrollbars.Thickness;
+            fragment = Finish(result.Fragment, space, reservesGutter ? vertical : 0, vertical, horizontal);
+        }
+
+        if (style.OverflowY == Overflow.Auto && fragment.MaxScrollOffset.Y > 0)
+        {
+            vertical = Scrollbars.Thickness;
+            if (reservesGutter)
+            {
+                result = LayoutWithGutter(context, box, space, vertical);
+            }
+
+            fragment = Finish(result.Fragment, space, reservesGutter ? vertical : 0, vertical, horizontal);
+            if (style.OverflowX == Overflow.Auto && horizontal == 0 && fragment.MaxScrollOffset.X > 0)
+            {
+                horizontal = Scrollbars.Thickness;
+                fragment = Finish(result.Fragment, space, reservesGutter ? vertical : 0, vertical, horizontal);
+            }
+        }
+
+        return result with { Fragment = fragment };
+    }
+
+    private LayoutResult LayoutWithGutter(IFormattingContext context, Box box, in ConstraintSpace space, float gutter)
+    {
+        if (gutter <= 0)
+        {
+            return context.Layout(box, space, this);
+        }
+
+        _gutters[box] = gutter;
+        try
+        {
+            return context.Layout(box, space, this);
+        }
+        finally
+        {
+            _gutters.Remove(box);
+        }
+    }
+
+    // The fragment of a scroll container: the gutter taken back out of the padding, the scrollbars, the height of the
+    // horizontal scrollbar added below the content where the box's height follows its content, and the scrollable overflow.
+    private static BoxFragment Finish(BoxFragment laidOut, in ConstraintSpace space, float reservedGutter, float vertical, float horizontal)
+    {
+        var style = laidOut.Style;
+        var bar = style.OverflowX == Overflow.Hidden ? 0 : horizontal;
+        var height = laidOut.Size.Height;
+        if (bar > 0 && space.IsContentBlockSize)
+        {
+            height += bar;
+        }
+        else if (bar > 0 && !space.IsFixedBlockSize)
+        {
+            // Only where the content sets the height: a given height or a min-height that wins keeps the box's size.
+            var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
+            var extras = laidOut.Border.Top + laidOut.Border.Bottom + laidOut.Padding.Top + laidOut.Padding.Bottom;
+            var withoutContent = BoxModel.ResolveBlockSize(style, edges, 0, space.PercentageResolutionBlockSize);
+            if (height > withoutContent + 0.01f)
+            {
+                height = BoxModel.ResolveBlockSize(style, edges, Math.Max(0, height - extras) + bar, space.PercentageResolutionBlockSize);
+            }
+        }
+
+        var padding = laidOut.Padding with { Right = laidOut.Padding.Right - reservedGutter };
+        var fragment = new BoxFragment(laidOut.Offset, new Size(laidOut.Size.Width, Math.Max(laidOut.Size.Height, height)),
+            laidOut.Box, style, laidOut.Border, padding, laidOut.Children, laidOut.ClipsOverflow, laidOut.Background)
+        {
+            IsScrollContainer = true,
+            VerticalScrollbarWidth = style.OverflowY == Overflow.Hidden ? 0 : vertical,
+            HorizontalScrollbarHeight = bar,
+            ScrollableOverflow = laidOut.ScrollableOverflow,
+        };
+        return LayoutHelpers.WithScrollableOverflow(fragment);
     }
 
     public IntrinsicSizes GetIntrinsicSizes(Box child)
@@ -62,7 +179,11 @@ public sealed class LayoutDispatcher : ILayoutContext
                 var markerWidth = LayoutMarker(marker).Fragment.Size.Width;
                 return new IntrinsicSizes(markerWidth, markerWidth);
             default:
-                return ContextOf(child).ComputeIntrinsicSizes(child, this);
+                var sizes = ContextOf(child).ComputeIntrinsicSizes(child, this);
+                // overflow-y: scroll always has its vertical scrollbar, which adds to the box's width.
+                return child.Style.OverflowY == Overflow.Scroll && IsScrollContainer(child)
+                    ? new IntrinsicSizes(sizes.MinContent + Scrollbars.Thickness, sizes.MaxContent + Scrollbars.Thickness)
+                    : sizes;
         }
     }
 
@@ -121,7 +242,7 @@ public sealed class LayoutDispatcher : ILayoutContext
         {
             // The content height: as if height, min-height and max-height were auto.
             var sizing = box.Style with { Height = default, MinHeight = default, MaxHeight = new MaxSize(0, LengthKind.None) };
-            box = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize, box.Background, box.NaturalRatio);
+            box = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize, box.Background, box.NaturalRatio) { Frame = box.Frame };
         }
 
         var style = box.Style;
@@ -181,7 +302,9 @@ public sealed class LayoutDispatcher : ILayoutContext
         IReadOnlyList<Fragment> children = box.Image is { } image
             ? [new ImageFragment(new Point(content.X, content.Y), new Size(content.Width, content.Height), box.Node, style, image,
                 ObjectFit(style, natural, content.Width, content.Height))]
-            : [];
+            : box.Frame is { } frame
+                ? [new FrameFragment(new Point(content.X, content.Y), new Size(content.Width, content.Height), box.Node, style, frame)]
+                : [];
         var fragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
             children, LayoutHelpers.ClipsOverflow(style), box.Background);
         return new LayoutResult(fragment) { FirstBaseline = borderHeight, LastBaseline = borderHeight };

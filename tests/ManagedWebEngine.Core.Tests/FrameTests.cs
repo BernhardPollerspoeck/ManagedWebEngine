@@ -1,0 +1,376 @@
+using System.Collections.Concurrent;
+using System.Text;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Layout.Block;
+using ManagedWebEngine.Layout.Inline;
+using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Net;
+using ManagedWebEngine.Net.Cookies;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.Jint;
+using ManagedWebEngine.Text.HarfBuzz;
+using ManagedWebEngine.Text.Unicode;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// iframes as nested browsing contexts, end to end through the engine's messages with the real parser, style engine, layout
+/// and paint: nested load states, navigation inside an iframe, input routing and scrolling per frame, sandboxed scripts.
+/// </summary>
+public sealed class FrameTests : IAsyncDisposable
+{
+    private const string Origin = "https://frames.test/";
+    private static readonly PageId Page = new(1);
+
+    // A green 300×150 iframe without border at the top left; its document is 100 px red, then green.
+    private const string FramedIndex = "<body style=\"margin:0\"><iframe src=\"frame.html\" style=\"display:block;border:0;width:300px;height:150px\"></iframe>"
+        + "<div style=\"height:3000px\"></div></body>";
+
+    private readonly Site _site = new();
+    private readonly RecordingCookies _cookies = new();
+    private IEngineConnection? _connection;
+    private IAsyncEnumerator<EngineMessage>? _messages;
+
+    [Fact]
+    public async Task The_top_level_Complete_waits_for_nested_iframes_and_only_the_top_level_navigation_is_reported()
+    {
+        _site["index.html"] = Html("<iframe src=\"outer.html\"></iframe>");
+        _site["outer.html"] = Html("<iframe src=\"inner.html\"></iframe>");
+        _site["inner.html"] = Html("<p>inner</p>", delayMs: 400);
+
+        var messages = await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        Assert.Contains("inner.html", _site.Served);
+        Assert.Single(messages, m => m is NavigationStarted);
+        Assert.Single(messages, m => m is NavigationCommitted);
+        Assert.Equal([LoadState.Loading, LoadState.Interactive, LoadState.Complete],
+            messages.OfType<LoadStateChanged>().Select(m => m.State));
+    }
+
+    [Fact]
+    public async Task A_link_in_an_iframe_navigates_the_iframe_and_a_link_with_target_top_reaches_the_host()
+    {
+        _site["index.html"] = Html(FramedIndex);
+        _site["frame.html"] = Html("<body style=\"margin:0\"><a href=\"second.html\" style=\"display:block;height:50px\">self</a>"
+            + "<a href=\"other.html\" target=\"_top\" style=\"display:block;height:50px\">top</a></body>");
+        _site["second.html"] = Html("<p>second</p>");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var toTop = await ClickAsync(10, 70, until: m => m is LinkClicked);
+        Assert.Equal(Origin + "other.html", Assert.IsType<LinkClicked>(toTop[^1]).Url);
+
+        var inFrame = await ClickAsync(10, 10, until: m => m is FrameReady && _site.Served.Contains("second.html"));
+        Assert.DoesNotContain(inFrame, m => m is LinkClicked or NavigationStarted);
+        Assert.Contains("second.html", _site.Served);
+    }
+
+    [Fact]
+    public async Task The_pointer_reaches_the_innermost_frame_through_hit_testing()
+    {
+        _site["index.html"] = Html(FramedIndex);
+        _site["frame.html"] = Html("<body style=\"margin:0\"><div style=\"height:60px\"></div>"
+            + "<a href=\"x.html\" style=\"display:block;height:40px\">link</a></body>");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var over = await SendUntilAsync(new PointerInput(Page, PointerAction.Move, 20, 80, MouseButton.Left, MouseButtons.None, Modifiers.None, 0),
+            m => m is CursorChanged);
+        Assert.Equal(CursorKind.Pointer, Assert.IsType<CursorChanged>(over[^1]).Cursor);
+
+        var outside = await SendUntilAsync(new PointerInput(Page, PointerAction.Move, 20, 300, MouseButton.Left, MouseButtons.None, Modifiers.None, 0),
+            m => m is CursorChanged);
+        Assert.Equal(CursorKind.Default, Assert.IsType<CursorChanged>(outside[^1]).Cursor);
+    }
+
+    [Fact]
+    public async Task The_wheel_scrolls_the_frame_under_the_pointer_and_each_frame_keeps_its_own_scroll_position()
+    {
+        _site["index.html"] = Html(FramedIndex);
+        _site["frame.html"] = Html("<body style=\"margin:0\"><div style=\"height:100px;background:#f00\"></div>"
+            + "<div style=\"height:2000px;background:#0f0\"></div></body>");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+        var before = await NextFrameAsync();
+        Assert.Equal((255, 0, 0), before);
+
+        // Over the iframe: the iframe scrolls, the top-level page does not.
+        var scrolled = await SendUntilAsync(new WheelInput(Page, 10, 10, 0, 120, WheelDeltaMode.Pixel, Modifiers.None, 0), m => m is FrameReady);
+        Assert.DoesNotContain(scrolled, m => m is ScrollPositionChanged);
+        Assert.Equal((0, 255, 0), PixelOf((FrameReady)scrolled[^1], 10, 10));
+        await AcknowledgeAsync(scrolled[^1]);
+
+        // Outside the iframe: the top-level page scrolls.
+        var top = await SendUntilAsync(new WheelInput(Page, 10, 250, 0, 40, WheelDeltaMode.Pixel, Modifiers.None, 0),
+            m => m is ScrollPositionChanged);
+        Assert.Equal(40, Assert.IsType<ScrollPositionChanged>(top[^1]).Y);
+    }
+
+    [Fact]
+    public async Task Each_frame_has_its_own_selection_and_focus_and_copy_takes_the_focused_frame()
+    {
+        _site["index.html"] = Html("<body style=\"margin:0\"><iframe src=\"frame.html\" style=\"display:block;border:0;width:300px;height:150px\"></iframe>"
+            + "<p>outside text</p></body>");
+        _site["frame.html"] = Html("<body style=\"margin:0\"><p style=\"margin:0\">framed words</p></body>");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        await ClickAsync(5, 5, until: m => m is FrameReady);
+        await _connection!.SendAsync(new KeyInput(Page, KeyAction.Down, "a", "KeyA", Modifiers.Control, false, 0), TestContext.Current.CancellationToken);
+        var copied = await SendUntilAsync(new KeyInput(Page, KeyAction.Down, "c", "KeyC", Modifiers.Control, false, 0),
+            m => m is CopyToClipboard);
+
+        Assert.Equal("framed words", Assert.IsType<CopyToClipboard>(copied[^1]).Text.Trim());
+    }
+
+    [Theory]
+    [InlineData("display:none")]
+    [InlineData("width:0;height:0;border:0")]
+    public async Task An_iframe_without_a_content_box_loads_but_asks_for_no_more_frames(string style)
+    {
+        _site["index.html"] = Html($"<p>page</p><iframe src=\"frame.html\" style=\"{style}\"></iframe>");
+        _site["frame.html"] = Html("<p>hidden frame</p>");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var later = await ReadForAsync(TimeSpan.FromSeconds(1));
+
+        Assert.Contains("frame.html", _site.Served);
+        // At most the frame that shows Complete, then the page rests.
+        Assert.True(later.Count(m => m is FrameReady) <= 1, $"{later.Count(m => m is FrameReady)} frames after Complete");
+    }
+
+    [Fact]
+    public async Task The_width_and_height_attributes_size_the_iframe()
+    {
+        _site["index.html"] = Html("<body style=\"margin:0\"><iframe src=\"frame.html\" width=\"120\" height=\"60\" style=\"display:block;border:0\"></iframe></body>");
+        _site["frame.html"] = Html("<body style=\"margin:0;background:#0f0\"><div style=\"height:400px\"></div></body>");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var frame = (FrameReady)(await ReadUntilAsync(m => m is FrameReady, acknowledgeLast: false))[^1];
+
+        Assert.Equal((0, 255, 0), PixelOf(frame, 115, 55));
+        // Outside the 120×60 box (a default 300×150 iframe would still be green there).
+        Assert.NotEqual((0, 255, 0), PixelOf(frame, 125, 10));
+        Assert.NotEqual((0, 255, 0), PixelOf(frame, 10, 65));
+    }
+
+    [Fact]
+    public async Task Requests_of_an_iframe_use_the_top_level_document_as_the_site_for_cookies()
+    {
+        _site["index.html"] = Html("<iframe src=\"frame.html\"></iframe><iframe srcdoc=\"<link rel=stylesheet href=srcdoc.css>\"></iframe>");
+        _site["frame.html"] = Html("<link rel=\"stylesheet\" href=\"frame.css\"><p>frame</p>");
+        _site["frame.css"] = new Resource([], "text/css");
+        _site["srcdoc.css"] = new Resource([], "text/css");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var top = Origin + "index.html";
+        Assert.Equal(CookieContext.Navigation, _cookies.ContextOf(top));
+        Assert.Equal(new CookieContext(Url.TryParse(top, null, out var topUrl) ? topUrl : null, false), _cookies.ContextOf(Origin + "frame.html"));
+        Assert.Equal(topUrl, _cookies.ContextOf(Origin + "frame.css").SiteForCookies);
+        Assert.False(_cookies.ContextOf(Origin + "frame.css").IsTopLevelNavigation);
+        Assert.Equal(topUrl, _cookies.ContextOf(Origin + "srcdoc.css").SiteForCookies);
+    }
+
+    [Fact]
+    public async Task A_page_that_frames_itself_is_not_loaded_again_inside_itself()
+    {
+        _site["index.html"] = Html("<iframe src=\"index.html\"></iframe><iframe src=\"index.html#again\"></iframe>");
+
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        Assert.Equal(1, _site.Served.Count(path => path.StartsWith("index.html", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Scripts_are_off_in_a_sandboxed_iframe_unless_it_allows_scripts()
+    {
+        _site["index.html"] = Html("<iframe sandbox srcdoc=\"<script>console.log('sandboxed')</script>\"></iframe>"
+            + "<iframe sandbox=\"allow-scripts\" srcdoc=\"<script>console.log('allowed')</script>\"></iframe>"
+            + "<iframe src=\"plain.html\"></iframe>");
+        _site["plain.html"] = Html("<script>console.log('plain')</script>");
+
+        var messages = await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var console = messages.OfType<ConsoleMessage>().Select(m => m.Text).Order().ToList();
+        Assert.Equal(["allowed", "plain"], console);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_messages is not null)
+        {
+            await _messages.DisposeAsync();
+        }
+
+        if (_connection is not null)
+        {
+            await _connection.DisposeAsync();
+        }
+    }
+
+    private static Resource Html(string body, int delayMs = 0) =>
+        new(Encoding.UTF8.GetBytes($"<!DOCTYPE html><html>{(body.StartsWith("<body", StringComparison.Ordinal) ? body : "<body>" + body + "</body>")}</html>"),
+            "text/html; charset=utf-8", delayMs);
+
+    private async Task<List<EngineMessage>> OpenAsync(Func<EngineMessage, bool> until)
+    {
+        var services = Fakes.Services() with
+        {
+            Http = _site,
+            Cookies = _cookies,
+            Html = new AngleSharpHtmlParser(),
+            CssParser = new AngleSharpCssParser(),
+            StyleEngine = parser => new AngleSharpStyleEngine(parser),
+            Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
+            Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
+            LineBreaker = new UnicodeLineBreaker(),
+            Layout = layout => new LayoutEngine(layout),
+            FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
+                new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
+            PaintPhase = new PaintPhase(),
+            Paint = new SkiaPaintBackend(),
+            Script = new JintScriptEngine(),
+        };
+        _connection = InProcessEngine.Start(services);
+        _messages = _connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
+        await _connection.SendAsync(new CreatePage(Page, 400, 300, 1), TestContext.Current.CancellationToken);
+        await _connection.SendAsync(new Navigate(Page, new NavigationId(1), Origin + "index.html"), TestContext.Current.CancellationToken);
+        return await ReadUntilAsync(until);
+    }
+
+    private async Task<List<EngineMessage>> ClickAsync(float x, float y, Func<EngineMessage, bool> until)
+    {
+        await _connection!.SendAsync(new PointerInput(Page, PointerAction.Down, x, y, MouseButton.Left, MouseButtons.Left, Modifiers.None, 0),
+            TestContext.Current.CancellationToken);
+        return await SendUntilAsync(new PointerInput(Page, PointerAction.Up, x, y, MouseButton.Left, MouseButtons.None, Modifiers.None, 50), until);
+    }
+
+    private async Task<List<EngineMessage>> SendUntilAsync(HostMessage command, Func<EngineMessage, bool> until)
+    {
+        await _connection!.SendAsync(command, TestContext.Current.CancellationToken);
+        return await ReadUntilAsync(until, acknowledgeLast: false);
+    }
+
+    /// <summary>The colour at (10, 10) of the first frame after Complete: the frame that follows it, acknowledged.</summary>
+    private async Task<(int R, int G, int B)> NextFrameAsync()
+    {
+        var frame = await ReadUntilAsync(m => m is FrameReady, acknowledgeLast: false);
+        var pixel = PixelOf((FrameReady)frame[^1], 10, 10);
+        await AcknowledgeAsync(frame[^1]);
+        return pixel;
+    }
+
+    private (int R, int G, int B) PixelOf(FrameReady frame, int x, int y)
+    {
+        var pixels = _connection!.Frames.GetPixels(frame.Buffer);
+        var i = (y * frame.Width + x) * 4;
+        return (pixels[i + 2], pixels[i + 1], pixels[i]);
+    }
+
+    /// <summary>Reads messages, acknowledging frames, until one matches; the matching frame is left unacknowledged if asked.</summary>
+    private async Task<List<EngineMessage>> ReadUntilAsync(Func<EngineMessage, bool> until, bool acknowledgeLast = true)
+    {
+        var messages = new List<EngineMessage>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (true)
+        {
+            var next = _messages!.MoveNextAsync().AsTask();
+            if (await Task.WhenAny(next, Task.Delay(Timeout.Infinite, timeout.Token)) != next || !await next)
+            {
+                throw new TimeoutException("No matching message from the engine.");
+            }
+
+            var message = _messages.Current;
+            Assert.IsNotType<EngineFault>(message);
+            messages.Add(message);
+            var matched = until(message);
+            if (!matched || acknowledgeLast)
+            {
+                await AcknowledgeAsync(message);
+            }
+
+            if (matched)
+            {
+                return messages;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The page's messages over about <paramref name="duration"/>, frames acknowledged as they come: every 100 ms a marker page
+    /// is created and everything up to its PageCreated is read (the engine handles its queue in order).
+    /// </summary>
+    private async Task<List<EngineMessage>> ReadForAsync(TimeSpan duration)
+    {
+        var messages = new List<EngineMessage>();
+        for (var round = 0; round * 100 < duration.TotalMilliseconds; round++)
+        {
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+            var marker = new PageId(100 + round);
+            await _connection!.SendAsync(new CreatePage(marker, 1, 1, 1), TestContext.Current.CancellationToken);
+            messages.AddRange(await ReadUntilAsync(m => m is PageCreated created && created.Page == marker));
+        }
+
+        return messages.Where(m => m.Page == Page).ToList();
+    }
+
+    private async Task AcknowledgeAsync(EngineMessage message)
+    {
+        if (message is FrameReady frame)
+        {
+            await _connection!.SendAsync(new FrameAck(Page, frame.FrameId), TestContext.Current.CancellationToken);
+        }
+    }
+
+    private sealed record Resource(byte[] Body, string ContentType, int DelayMs = 0);
+
+    /// <summary>The cookie jar, recording the context of the first request of every URL.</summary>
+    private sealed class RecordingCookies : ICookieStore
+    {
+        private readonly InMemoryCookieStore _store = new();
+        private readonly ConcurrentDictionary<string, CookieContext> _contexts = new();
+
+        public CookieContext ContextOf(string url) => _contexts[url];
+
+        public IReadOnlyList<Cookie> GetCookies(Url url, CookieContext context)
+        {
+            _contexts.TryAdd(url.Href, context);
+            return _store.GetCookies(url, context);
+        }
+
+        public void SetCookies(Url url, HeaderList responseHeaders, CookieContext context) => _store.SetCookies(url, responseHeaders, context);
+
+        public void Clear() => _store.Clear();
+    }
+
+    /// <summary>Serves the resources below <see cref="Origin"/> (anything else is a 404) and records what it served.</summary>
+    private sealed class Site : Dictionary<string, Resource>, IHttpTransport
+    {
+        private readonly ConcurrentQueue<string> _served = new();
+
+        public IReadOnlyCollection<string> Served => _served;
+
+        public async Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
+        {
+            var path = request.Url.Href[Origin.Length..];
+            var found = TryGetValue(path, out var resource);
+            if (resource is { DelayMs: > 0 })
+            {
+                await Task.Delay(resource.DelayMs, cancellationToken);
+            }
+
+            _served.Enqueue(path);
+            var headers = new HeaderList();
+            headers.Add("Content-Type", resource?.ContentType ?? "text/plain");
+            return new HttpResponse
+            {
+                Url = request.Url,
+                Status = found ? 200 : 404,
+                StatusText = found ? "OK" : "Not Found",
+                Headers = headers,
+                Protocol = HttpProtocol.Http11,
+                Body = new MemoryStream(resource?.Body ?? []),
+            };
+        }
+    }
+}

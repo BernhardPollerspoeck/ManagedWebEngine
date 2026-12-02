@@ -22,6 +22,18 @@ public sealed record ComputedStyle
     private LayerList _backgroundLayers = new([BackgroundLayer.Initial]);
     private TransformList _transform = new([]);
     private FeatureList _fontFeatureSettings = new([]);
+    private ValueList<string> _transitionProperty = new(["all"]);
+    private ValueList<float> _transitionDuration = new([0f]);
+    private ValueList<EasingFunction> _transitionTimingFunction = new([EasingFunction.Ease]);
+    private ValueList<float> _transitionDelay = new([0f]);
+    private ValueList<string?> _animationName = new([null]);
+    private ValueList<float> _animationDuration = new([0f]);
+    private ValueList<EasingFunction> _animationTimingFunction = new([EasingFunction.Ease]);
+    private ValueList<float> _animationIterationCount = new([1f]);
+    private ValueList<AnimationDirection> _animationDirection = new([Css.AnimationDirection.Normal]);
+    private ValueList<AnimationFillMode> _animationFillMode = new([Css.AnimationFillMode.None]);
+    private ValueList<AnimationPlayState> _animationPlayState = new([Css.AnimationPlayState.Running]);
+    private ValueList<float> _animationDelay = new([0f]);
 
     private ComputedStyle()
     {
@@ -327,6 +339,107 @@ public sealed record ComputedStyle
         public bool Equals(ShadowList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
 
         public override bool Equals(object? obj) => obj is ShadowList other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (var item in Items)
+            {
+                hash.Add(item);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+
+    // Transitions and animations (CSS Transitions 1, CSS Animations 1; not inherited). Each is the list as written, one item
+    // per comma-separated entry; the lists are not repeated or cut to the length of transition-property or animation-name,
+    // that is done where they are used (CSS Animations 1, §4.2). Times are in milliseconds.
+
+    /// <summary>transition-property: lower-case property names or "all"; empty = none.</summary>
+    public IReadOnlyList<string> TransitionProperty
+    {
+        get => _transitionProperty.Items;
+        init => _transitionProperty = new(value);
+    }
+
+    public IReadOnlyList<float> TransitionDuration
+    {
+        get => _transitionDuration.Items;
+        init => _transitionDuration = new(value);
+    }
+
+    public IReadOnlyList<EasingFunction> TransitionTimingFunction
+    {
+        get => _transitionTimingFunction.Items;
+        init => _transitionTimingFunction = new(value);
+    }
+
+    /// <summary>transition-delay; negative delays start the transition part-way through.</summary>
+    public IReadOnlyList<float> TransitionDelay
+    {
+        get => _transitionDelay.Items;
+        init => _transitionDelay = new(value);
+    }
+
+    /// <summary>animation-name: the keyframes names as written (case-sensitive); null for an entry "none".</summary>
+    public IReadOnlyList<string?> AnimationName
+    {
+        get => _animationName.Items;
+        init => _animationName = new(value);
+    }
+
+    public IReadOnlyList<float> AnimationDuration
+    {
+        get => _animationDuration.Items;
+        init => _animationDuration = new(value);
+    }
+
+    public IReadOnlyList<EasingFunction> AnimationTimingFunction
+    {
+        get => _animationTimingFunction.Items;
+        init => _animationTimingFunction = new(value);
+    }
+
+    /// <summary>animation-iteration-count; infinite is <see cref="float.PositiveInfinity"/>.</summary>
+    public IReadOnlyList<float> AnimationIterationCount
+    {
+        get => _animationIterationCount.Items;
+        init => _animationIterationCount = new(value);
+    }
+
+    public IReadOnlyList<AnimationDirection> AnimationDirection
+    {
+        get => _animationDirection.Items;
+        init => _animationDirection = new(value);
+    }
+
+    public IReadOnlyList<AnimationFillMode> AnimationFillMode
+    {
+        get => _animationFillMode.Items;
+        init => _animationFillMode = new(value);
+    }
+
+    public IReadOnlyList<AnimationPlayState> AnimationPlayState
+    {
+        get => _animationPlayState.Items;
+        init => _animationPlayState = new(value);
+    }
+
+    public IReadOnlyList<float> AnimationDelay
+    {
+        get => _animationDelay.Items;
+        init => _animationDelay = new(value);
+    }
+
+    // Compared by content, like the other lists.
+    private readonly struct ValueList<T>(IReadOnlyList<T> items) : IEquatable<ValueList<T>>
+    {
+        public IReadOnlyList<T> Items { get; } = items ?? throw new ArgumentNullException(nameof(items));
+
+        public bool Equals(ValueList<T> other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is ValueList<T> other && Equals(other);
 
         public override int GetHashCode()
         {

@@ -72,7 +72,7 @@ public sealed class AngleSharpHtmlParser : IHtmlParser
 
     private static HtmlParser CreateParser(in HtmlParseOptions options, List<HtmlParseError>? errors)
     {
-        var parser = new HtmlParser(new HtmlParserOptions { IsScripting = options.ScriptingEnabled });
+        var parser = new HtmlParser(new HtmlParserOptions { IsScripting = options.ScriptingEnabled, IsKeepingSourceReferences = true });
         if (errors is not null)
         {
             parser.Error += (_, e) =>

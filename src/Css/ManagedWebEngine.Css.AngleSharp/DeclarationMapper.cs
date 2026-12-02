@@ -255,6 +255,22 @@ internal static partial class DeclarationMapper
                 case "font-variant":
                     AddFontVariant(result, text, property.IsImportant);
                     continue;
+                case "transition":
+                    AddTransition(result, text, property.IsImportant);
+                    continue;
+                case "animation":
+                    AddAnimation(result, text, property.IsImportant);
+                    continue;
+            }
+
+            if (AnimationProperties.TryGetValue(name, out var animationId))
+            {
+                if (MapAnimationLonghand(animationId, text) is { } animationValue)
+                {
+                    result.Add(new Declaration(animationId, animationValue, property.IsImportant));
+                }
+
+                continue;
             }
 
             if (Properties.TryGetValue(name, out var id) && MapValue(id, text, property.RawValue, baseUrl) is { } value)
@@ -294,6 +310,12 @@ internal static partial class DeclarationMapper
                 }
 
                 break;
+            case "transition":
+                result.AddRange(TransitionLonghands.Select(longhand => new Declaration(longhand, value, important)));
+                break;
+            case "animation":
+                result.AddRange(AnimationLonghands.Select(longhand => new Declaration(longhand, value, important)));
+                break;
             case "white-space":
                 result.Add(new Declaration(PropertyId.WhiteSpaceCollapse, value, important));
                 result.Add(new Declaration(PropertyId.TextWrapMode, value, important));
@@ -303,7 +325,7 @@ internal static partial class DeclarationMapper
                 result.Add(new Declaration(PropertyId.OverflowY, value, important));
                 break;
             default:
-                if (Properties.TryGetValue(name, out var id))
+                if (Properties.TryGetValue(name, out var id) || AnimationProperties.TryGetValue(name, out id))
                 {
                     result.Add(new Declaration(id, value, important));
                 }

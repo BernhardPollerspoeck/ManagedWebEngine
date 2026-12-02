@@ -1,0 +1,304 @@
+using System.Globalization;
+using Jint;
+using Jint.Native;
+using Jint.Native.Object;
+using Jint.Runtime;
+using Jint.Runtime.Descriptors;
+using ManagedWebEngine.Dom;
+
+namespace ManagedWebEngine.Script.Jint.Bindings;
+
+/// <summary>
+/// The script object of one node. Its prototype is the node's interface prototype; the [SameObject] attributes
+/// (childNodes, children, classList, attributes) are created once and kept here.
+/// </summary>
+internal sealed class NodeWrapper : ObjectInstance
+{
+    public NodeWrapper(DomBindings bindings, Node node, ObjectInstance prototype) : base(bindings.Engine)
+    {
+        Bindings = bindings;
+        Node = node;
+        Prototype = prototype;
+    }
+
+    public DomBindings Bindings { get; }
+
+    public Node Node { get; }
+
+    public NodeListWrapper? ChildNodes { get; set; }
+
+    public HtmlCollectionWrapper? Children { get; set; }
+
+    public DomTokenListWrapper? ClassList { get; set; }
+
+    public NamedNodeMapWrapper? Attributes { get; set; }
+
+    /// <summary>The Attr objects handed out for this element, by namespace and local name, so each stays the same object.</summary>
+    public Dictionary<(string? Namespace, string LocalName), AttrWrapper>? Attrs { get; set; }
+}
+
+/// <summary>
+/// The base of the array-like wrappers (NodeList, HTMLCollection, NamedNodeMap, DOMTokenList): indexed own properties
+/// from 0 to length - 1, read on every access, so the live collections always show the current tree.
+/// </summary>
+internal abstract class ListWrapper : ObjectInstance
+{
+    protected ListWrapper(DomBindings bindings, ObjectInstance prototype) : base(bindings.Engine)
+    {
+        Bindings = bindings;
+        Prototype = prototype;
+    }
+
+    public DomBindings Bindings { get; }
+
+    public abstract int Length { get; }
+
+    /// <summary>The item at <paramref name="index"/>, or null past the end.</summary>
+    public abstract JsValue? Item(int index);
+
+    public override PropertyDescriptor GetOwnProperty(JsValue property)
+    {
+        if (TryGetIndex(property, out var index) && Item(index) is { } item)
+        {
+            return new PropertyDescriptor(item, writable: false, enumerable: true, configurable: true);
+        }
+
+        return base.GetOwnProperty(property);
+    }
+
+    public override JsValue Get(JsValue property, JsValue receiver)
+    {
+        if (TryGetIndex(property, out var index))
+        {
+            return Item(index) ?? JsValue.Undefined;
+        }
+
+        return base.Get(property, receiver);
+    }
+
+    public override bool Set(JsValue property, JsValue value, JsValue receiver) =>
+        !TryGetIndex(property, out _) && base.Set(property, value, receiver);
+
+    public override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc) =>
+        !TryGetIndex(property, out _) && base.DefineOwnProperty(property, desc);
+
+    public override List<JsValue> GetOwnPropertyKeys(Types types = Types.Empty | Types.String | Types.Symbol)
+    {
+        var keys = new List<JsValue>();
+        if ((types & Types.String) != 0)
+        {
+            var length = Length;
+            for (var i = 0; i < length; i++)
+            {
+                keys.Add(new JsString(i.ToString(CultureInfo.InvariantCulture)));
+            }
+        }
+
+        keys.AddRange(base.GetOwnPropertyKeys(types));
+        return keys;
+    }
+
+    /// <summary>An array index property key: a number or its canonical decimal string.</summary>
+    private static bool TryGetIndex(JsValue property, out int index)
+    {
+        index = -1;
+        if (property.IsNumber())
+        {
+            var number = property.AsNumber();
+            if (number >= 0 && number < int.MaxValue && Math.Floor(number) == number)
+            {
+                index = (int)number;
+                return true;
+            }
+
+            return false;
+        }
+
+        if (!property.IsString())
+        {
+            return false;
+        }
+
+        var text = property.AsString();
+        if (text.Length == 0 || text.Length > 10 || (text.Length > 1 && text[0] == '0'))
+        {
+            return false;
+        }
+
+        foreach (var c in text)
+        {
+            if (c is < '0' or > '9')
+            {
+                return false;
+            }
+        }
+
+        if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out index))
+        {
+            index = -1;
+            return false;
+        }
+
+        return true;
+    }
+}
+
+/// <summary>A NodeList: live over the children of a node (childNodes), or a static snapshot (querySelectorAll).</summary>
+internal sealed class NodeListWrapper : ListWrapper
+{
+    private readonly Node? _parent;
+    private readonly IReadOnlyList<Node>? _items;
+
+    public NodeListWrapper(DomBindings bindings, ObjectInstance prototype, Node parent) : base(bindings, prototype) => _parent = parent;
+
+    public NodeListWrapper(DomBindings bindings, ObjectInstance prototype, IReadOnlyList<Node> items) : base(bindings, prototype) =>
+        _items = items;
+
+    public override int Length => _items?.Count ?? _parent!.ChildNodes.Count;
+
+    public override JsValue? Item(int index)
+    {
+        if (index < 0)
+        {
+            return null;
+        }
+
+        if (_items is not null)
+        {
+            return index < _items.Count ? Bindings.Wrap(_items[index]) : null;
+        }
+
+        var child = _parent!.FirstChild;
+        for (var i = 0; child is not null && i < index; i++)
+        {
+            child = child.NextSibling;
+        }
+
+        return child is null ? null : Bindings.Wrap(child);
+    }
+}
+
+/// <summary>
+/// A live HTMLCollection: the elements under <c>root</c> (its children only, or all descendants in tree order) that pass
+/// the filter, recomputed on every access.
+/// </summary>
+internal sealed class HtmlCollectionWrapper : ListWrapper
+{
+    private readonly Node _root;
+    private readonly bool _childrenOnly;
+    private readonly Func<Element, bool> _filter;
+
+    public HtmlCollectionWrapper(DomBindings bindings, ObjectInstance prototype, Node root, bool childrenOnly, Func<Element, bool> filter)
+        : base(bindings, prototype)
+    {
+        _root = root;
+        _childrenOnly = childrenOnly;
+        _filter = filter;
+    }
+
+    public override int Length => Elements().Count();
+
+    public override JsValue? Item(int index)
+    {
+        if (index < 0)
+        {
+            return null;
+        }
+
+        var element = Elements().Skip(index).FirstOrDefault();
+        return element is null ? null : Bindings.Wrap(element);
+    }
+
+    /// <summary>namedItem: the first element whose id is the key, or an HTML element whose name attribute is.</summary>
+    public Element? NamedItem(string key)
+    {
+        if (key.Length == 0)
+        {
+            return null;
+        }
+
+        return Elements().FirstOrDefault(element =>
+            element.Id == key || (element.IsHtml && element.GetAttribute("name") == key));
+    }
+
+    public IEnumerable<Element> Elements()
+    {
+        if (_childrenOnly)
+        {
+            for (var child = _root.FirstChild; child is not null; child = child.NextSibling)
+            {
+                if (child is Element element && _filter(element))
+                {
+                    yield return element;
+                }
+            }
+
+            yield break;
+        }
+
+        var node = _root.FirstChild;
+        while (node is not null)
+        {
+            if (node is Element element && _filter(element))
+            {
+                yield return element;
+            }
+
+            if (node.FirstChild is { } first)
+            {
+                node = first;
+                continue;
+            }
+
+            while (node is not null && node != _root && node.NextSibling is null)
+            {
+                node = node.ParentNode;
+            }
+
+            node = node is null || node == _root ? null : node.NextSibling;
+        }
+    }
+}
+
+/// <summary>The NamedNodeMap of an element's attributes (element.attributes), live.</summary>
+internal sealed class NamedNodeMapWrapper(DomBindings bindings, ObjectInstance prototype, NodeWrapper element) : ListWrapper(bindings, prototype)
+{
+    public NodeWrapper Element { get; } = element;
+
+    private Element Owner => (Element)Element.Node;
+
+    public override int Length => Owner.Attributes.Count;
+
+    public override JsValue? Item(int index) =>
+        index >= 0 && index < Owner.Attributes.Count ? Bindings.Attr(Element, Owner.Attributes[index]) : null;
+}
+
+/// <summary>
+/// An Attr: one attribute of an element, by namespace and local name. The DOM keeps attributes as values, not nodes, so
+/// Attr is not a Node here; its value reads and writes the element's attribute.
+/// </summary>
+internal sealed class AttrWrapper : ObjectInstance
+{
+    public AttrWrapper(DomBindings bindings, ObjectInstance prototype, NodeWrapper element, Dom.Attribute attribute) : base(bindings.Engine)
+    {
+        Element = element;
+        Attribute = attribute;
+        Prototype = prototype;
+    }
+
+    public NodeWrapper Element { get; }
+
+    /// <summary>The attribute's names, and its value as last seen (kept when it is removed from the element).</summary>
+    public Dom.Attribute Attribute { get; set; }
+}
+
+/// <summary>The DOMTokenList of an element's class attribute (classList), live.</summary>
+internal sealed class DomTokenListWrapper(DomBindings bindings, ObjectInstance prototype, NodeWrapper element) : ListWrapper(bindings, prototype)
+{
+    public Element Owner => (Element)element.Node;
+
+    public override int Length => Owner.ClassList.Count;
+
+    public override JsValue? Item(int index) =>
+        index >= 0 && index < Owner.ClassList.Count ? new JsString(Owner.ClassList[index]) : null;
+}

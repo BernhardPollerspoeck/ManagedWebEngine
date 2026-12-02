@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Selection: ::selection colours</title>
+<style>
+  body { margin: 16px; font: 20px/30px sans-serif; color: #222; background: #fff; }
+  h1 { font-size: 24px; margin: 0 0 12px; }
+  p { margin: 0 0 8px; padding: 4px 8px; background: #f4f4f4; width: 560px; }
+  .note { color: #666; font-size: 14px; }
+  .warm::selection { background-color: #ffd54f; color: #3e2723; }
+  .cool::selection { background-color: #1b5e20; color: #e8f5e9; }
+  .bg-only::selection { background-color: #ffcdd2; }
+  .none { user-select: none; }
+</style>
+</head>
+<body>
+<h1>Selected text with ::selection</h1>
+<p class="note">The autotest selects the whole page (Ctrl+A) and takes the screenshot.</p>
+<p>Default highlight: the system colours, white text on blue.</p>
+<p class="warm">Warm selection: dark brown text on amber, <b>also inside bold</b> and <i>italic text</i>.</p>
+<p class="cool">Cool selection: pale green text on dark green.</p>
+<p class="bg-only">Background only: the text keeps its colour on pink.</p>
+<p class="none">Text with user-select: none stays unselected.</p>
+</body>
+</html>
