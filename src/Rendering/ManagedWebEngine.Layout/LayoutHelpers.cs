@@ -270,24 +270,46 @@ internal static class LayoutHelpers
     /// <summary>
     /// The scrollable overflow rectangle of <paramref name="box"/> relative to its border box (CSS Overflow 3 §2.2): the
     /// scrollport united with the border boxes of the descendants (not inside a nested clipping box), with the end padding
-    /// added after the content.
+    /// added after the in-flow content. A relatively positioned child gets the end padding at its place before the offset and
+    /// counts with its offset border box without it; an absolutely positioned descendant counts without end padding, and only
+    /// when its containing block is the box or inside it (a fixed one only inside a transformed box).
     /// </summary>
     public static Rect ScrollableOverflowOf(BoxFragment box)
     {
         var port = box.Scrollport;
         var right = port.X + port.Width;
         var bottom = port.Y + port.Height;
-        var contentRight = float.NegativeInfinity;
-        var contentBottom = float.NegativeInfinity;
+        var padded = new Extent();
+        var unpadded = new Extent();
+        var containsAbsolute = box.Style.Position != Position.Static || box.Style.HasTransform;
+        var containsFixed = box.Style.HasTransform;
+        var contentWidth = Math.Max(0, port.Width - box.Padding.Left - box.Padding.Right);
+        var contentHeight = Math.Max(0, port.Height - box.Padding.Top - box.Padding.Bottom);
         foreach (var child in box.Children)
         {
-            Extend(child, child.Offset, ref contentRight, ref contentBottom);
+            if (child is BoxFragment { Style.Position: Position.Relative } relative)
+            {
+                var shift = RelativeOffset(relative.Style, contentWidth, contentHeight);
+                var inFlow = new Point(child.Offset.X - shift.X, child.Offset.Y - shift.Y);
+                Extend(child, inFlow, containsAbsolute, containsFixed, ref padded, ref padded);
+                Extend(child, child.Offset, containsAbsolute, containsFixed, ref unpadded, ref unpadded);
+            }
+            else
+            {
+                Extend(child, child.Offset, containsAbsolute, containsFixed, ref padded, ref unpadded);
+            }
         }
 
-        if (!float.IsNegativeInfinity(contentRight))
+        if (padded.Any)
         {
-            right = Math.Max(right, contentRight + box.Padding.Right);
-            bottom = Math.Max(bottom, contentBottom + box.Padding.Bottom);
+            right = Math.Max(right, padded.Right + box.Padding.Right);
+            bottom = Math.Max(bottom, padded.Bottom + box.Padding.Bottom);
+        }
+
+        if (unpadded.Any)
+        {
+            right = Math.Max(right, unpadded.Right);
+            bottom = Math.Max(bottom, unpadded.Bottom);
         }
 
         if (box.ScrollableOverflow is { Width: > 0 } or { Height: > 0 })
@@ -298,10 +320,31 @@ internal static class LayoutHelpers
 
         return new Rect(port.X, port.Y, right - port.X, bottom - port.Y);
 
-        static void Extend(Fragment fragment, Point origin, ref float maxRight, ref float maxBottom)
+        // inFlow collects the in-flow content (the end padding goes after it), outOfFlow the absolutely positioned boxes.
+        static void Extend(Fragment fragment, Point origin, bool containsAbsolute, bool containsFixed, ref Extent inFlow,
+            ref Extent outOfFlow)
         {
-            maxRight = Math.Max(maxRight, origin.X + fragment.Size.Width);
-            maxBottom = Math.Max(maxBottom, origin.Y + fragment.Size.Height);
+            if (fragment is BoxFragment { Style.Position: Position.Absolute or Position.Fixed } positioned
+                && positioned.Box.ContentFormattingContext != FormattingContextKind.Internal)
+            {
+                var contained = positioned.Style.Position == Position.Absolute ? containsAbsolute : containsFixed;
+                if (!contained)
+                {
+                    return;
+                }
+
+                // Its own descendants are placed against it, so they are part of the area too.
+                ExtendBox(positioned, origin, true, containsFixed, ref outOfFlow, ref outOfFlow);
+                return;
+            }
+
+            ExtendBox(fragment, origin, containsAbsolute, containsFixed, ref inFlow, ref outOfFlow);
+        }
+
+        static void ExtendBox(Fragment fragment, Point origin, bool containsAbsolute, bool containsFixed, ref Extent inFlow,
+            ref Extent outOfFlow)
+        {
+            inFlow.Add(origin.X + fragment.Size.Width, origin.Y + fragment.Size.Height);
             IReadOnlyList<Fragment> children = fragment switch
             {
                 BoxFragment { ClipsOverflow: true } => [],
@@ -309,10 +352,32 @@ internal static class LayoutHelpers
                 LineFragment line => line.Children,
                 _ => [],
             };
+            if (fragment is BoxFragment { Style: var style })
+            {
+                containsAbsolute |= style.Position != Position.Static || style.HasTransform;
+                containsFixed |= style.HasTransform;
+            }
+
             foreach (var child in children)
             {
-                Extend(child, new Point(origin.X + child.Offset.X, origin.Y + child.Offset.Y), ref maxRight, ref maxBottom);
+                Extend(child, new Point(origin.X + child.Offset.X, origin.Y + child.Offset.Y), containsAbsolute, containsFixed,
+                    ref inFlow, ref outOfFlow);
             }
+        }
+    }
+
+    // The right and bottom edge of a set of rectangles (relative to the box's border box).
+    private struct Extent
+    {
+        public bool Any;
+        public float Right;
+        public float Bottom;
+
+        public void Add(float right, float bottom)
+        {
+            Right = Any ? Math.Max(Right, right) : right;
+            Bottom = Any ? Math.Max(Bottom, bottom) : bottom;
+            Any = true;
         }
     }
 
