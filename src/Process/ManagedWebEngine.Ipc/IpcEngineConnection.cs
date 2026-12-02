@@ -296,7 +296,8 @@ public sealed class IpcEngineConnection : IEngineConnection
                     lock (_lock)
                     {
                         IsUnresponsive = true;
-                        Lose($"The renderer process did not respond for {timeout.TotalSeconds:0.#} s and was ended.");
+                        Lose(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                            $"The renderer process did not respond for {timeout.TotalSeconds:0.#} s and was ended."));
                     }
 
                     try
