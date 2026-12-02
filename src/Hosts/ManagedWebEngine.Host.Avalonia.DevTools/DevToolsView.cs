@@ -319,14 +319,20 @@ public sealed class DevToolsView : UserControl
             block.Children.Add(header);
             foreach (var declaration in styles.Declarations.Where(d => d.RuleIndex == i))
             {
-                block.Children.Add(new TextBlock
+                var line = new TextBlock
                 {
                     Text = $"  {declaration.Property}: {declaration.Value}{(declaration.Important ? " !important" : "")};",
                     FontFamily = Monospace,
                     TextWrapping = TextWrapping.Wrap,
-                    TextDecorations = declaration.Overridden ? TextDecorations.Strikethrough : null,
-                    Foreground = declaration.Overridden ? MutedBrush : null,
-                });
+                };
+                if (declaration.Overridden)
+                {
+                    // Struck through and grey, as in browser DevTools; the others keep the theme's text colour.
+                    line.TextDecorations = TextDecorations.Strikethrough;
+                    line.Foreground = MutedBrush;
+                }
+
+                block.Children.Add(line);
             }
 
             block.Children.Add(new TextBlock { Text = "}", FontFamily = Monospace });
