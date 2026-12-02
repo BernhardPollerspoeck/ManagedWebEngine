@@ -64,7 +64,7 @@ internal sealed class Page : IDisposable
         Width = width;
         Height = height;
         DeviceScale = deviceScale;
-        _loader = new ResourceLoader(services.Http);
+        _loader = new ResourceLoader(services.Http, services.Cookies);
         _fonts = services.Fonts.CreatePageFonts();
         _shaper = services.Shaper(_fonts);
         _images = new ImageCache(_fonts);
@@ -400,7 +400,7 @@ internal sealed class Page : IDisposable
             LoadedResource resource;
             try
             {
-                resource = await _loader.LoadAsync(url!, RequestDestination.Document, cancellationToken);
+                resource = await _loader.LoadAsync(url!, RequestDestination.Document, CookieContext.Navigation, cancellationToken);
             }
             catch (NetException exception)
             {
@@ -503,12 +503,12 @@ internal sealed class Page : IDisposable
             if (element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
                 var sheet = ParseSheet(element.TextContent ?? string.Empty, baseUrl, document.Mode);
-                pending.Add(WithImportsAsync(sheet, document.Mode, 0, cancellationToken));
+                pending.Add(WithImportsAsync(sheet, document, 0, cancellationToken));
             }
             else if (element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)
                 && element.GetAttribute("href") is { Length: > 0 } href && Url.TryParse(href, baseUrl, out var url))
             {
-                pending.Add(LoadSheetAsync(url!, document.Mode, 0, cancellationToken));
+                pending.Add(LoadSheetAsync(url!, document, 0, cancellationToken));
             }
         }
 
@@ -522,12 +522,12 @@ internal sealed class Page : IDisposable
     }
 
     /// <summary>A linked or imported sheet with its imports before it; empty if it cannot be loaded.</summary>
-    private async Task<List<StyleSheet>> LoadSheetAsync(Url url, DocumentMode mode, int depth, CancellationToken cancellationToken)
+    private async Task<List<StyleSheet>> LoadSheetAsync(Url url, Document document, int depth, CancellationToken cancellationToken)
     {
         LoadedResource resource;
         try
         {
-            resource = await _loader.LoadAsync(url, RequestDestination.Style, cancellationToken);
+            resource = await _loader.LoadAsync(url, RequestDestination.Style, CookieContext.Subresource(document.Url), cancellationToken);
         }
         catch (NetException)
         {
@@ -539,17 +539,17 @@ internal sealed class Page : IDisposable
             return [];
         }
 
-        var sheet = ParseSheet(DecodeText(resource.Body, resource.Charset), resource.Url, mode);
-        return await WithImportsAsync(sheet, mode, depth, cancellationToken);
+        var sheet = ParseSheet(DecodeText(resource.Body, resource.Charset), resource.Url, document.Mode);
+        return await WithImportsAsync(sheet, document, depth, cancellationToken);
     }
 
-    private async Task<List<StyleSheet>> WithImportsAsync(StyleSheet sheet, DocumentMode mode, int depth, CancellationToken cancellationToken)
+    private async Task<List<StyleSheet>> WithImportsAsync(StyleSheet sheet, Document document, int depth, CancellationToken cancellationToken)
     {
         var result = new List<StyleSheet>();
         if (depth < MaxImportDepth)
         {
             var rules = sheet.Rules.OfType<ImportRule>().ToList();
-            var imports = rules.Select(rule => LoadSheetAsync(rule.Url, mode, depth + 1, cancellationToken)).ToList();
+            var imports = rules.Select(rule => LoadSheetAsync(rule.Url, document, depth + 1, cancellationToken)).ToList();
 
             // The @layer statements before the imports declare the layer order first (`@layer theme, base; @import ...
             // layer(base)`), so they go ahead of the imported sheets; the sheet keeps them too, declaring a layer twice is harmless.
@@ -587,7 +587,7 @@ internal sealed class Page : IDisposable
     {
         try
         {
-            var resource = await _loader.LoadAsync(url, RequestDestination.Image, cancellationToken);
+            var resource = await _loader.LoadAsync(url, RequestDestination.Image, CookieContext.Subresource(document.Url), cancellationToken);
             if (resource.Status is < 200 or >= 300)
             {
                 return;
@@ -655,7 +655,7 @@ internal sealed class Page : IDisposable
             {
                 try
                 {
-                    var resource = await _loader.LoadAsync(url, RequestDestination.Font, cancellationToken);
+                    var resource = await _loader.LoadAsync(url, RequestDestination.Font, CookieContext.Subresource(document.Url), cancellationToken);
                     if (resource.Status is >= 200 and < 300)
                     {
                         data = resource.Body;

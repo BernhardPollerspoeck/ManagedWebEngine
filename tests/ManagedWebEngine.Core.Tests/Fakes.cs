@@ -4,6 +4,7 @@ using ManagedWebEngine.Html;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Net;
+using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
@@ -18,6 +19,7 @@ internal static class Fakes
     public static EngineServices Services() => new()
     {
         Http = new Unused(),
+        Cookies = new InMemoryCookieStore(),
         Html = new Unused(),
         CssParser = new Unused(),
         StyleEngine = _ => new StyleEngine([]),

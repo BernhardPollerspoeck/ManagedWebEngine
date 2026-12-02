@@ -4,5 +4,6 @@
     <!-- The real layout and paint phase with the fixed-advance font, for the fixed-positioning scroll test. -->
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+    <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
   </ItemGroup>
 </Project>

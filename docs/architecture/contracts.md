@@ -422,6 +422,35 @@ public enum NetErrorKind : byte { NameResolution, ConnectionRefused, ConnectionR
 - **Proxy:** the plan wants a route per tab or per request. M1 needs none; a `ProxyRoute? Proxy` property on `HttpRequest` comes with the proxy ticket (additive).
 - **TLS contract:** not created in M1. The plan's second network contract ("secure connection") only matters once the own HTTP stack exists, because HttpClient does not accept an injected TLS implementation (plan, "Networking"). A placeholder interface would have no implementation and no caller, so it is left out until `Net.Native` starts.
 
+**Cookie store** (#1157, see section 9.7): `ICookieStore` in the same project keeps the cookies of an engine (RFC 6265bis). Core's resource loader asks it for the `Cookie` header of every http hop and hands it every response's `Set-Cookie` headers; the transport itself stays cookie-free.
+
+```csharp
+public interface ICookieStore                                 // shared by all pages of an engine: thread-safe
+{
+    IReadOnlyList<Cookie> GetCookies(Url url, CookieContext context);              // Cookie header order; only http/https
+    void SetCookies(Url url, HeaderList responseHeaders, CookieContext context);   // every Set-Cookie header; invalid ones ignored
+    void Clear();
+}
+
+public sealed record CookieContext(Url? SiteForCookies, bool IsTopLevelNavigation)
+{
+    public static CookieContext Navigation { get; }                 // started by the host or the user: same-site
+    public static CookieContext Subresource(Url documentUrl);
+}
+
+public sealed record Cookie(string Name, string Value, string Domain, string Path)
+{
+    public bool HostOnly { get; init; }
+    public DateTimeOffset? Expires { get; init; }                   // null: session cookie
+    public bool Secure { get; init; }
+    public bool HttpOnly { get; init; }
+    public CookieSameSite SameSite { get; init; }                   // Lax when absent or unknown
+    public DateTimeOffset Created { get; init; }
+}
+
+public enum CookieSameSite : byte { Lax, Strict, None }
+```
+
 **First implementation: `ManagedWebEngine.Net.HttpClient`** (`src/Net`). One `System.Net.Http.HttpClient` over a `SocketsHttpHandler` with `AllowAutoRedirect = false`, `UseCookies = false`, `AutomaticDecompression = DecompressionMethods.All`. `SendAsync` maps `HttpRequest` to an `HttpRequestMessage` (method, URL from `Url.Href`, headers, `ByteArrayContent` for the body), sends with `HttpCompletionOption.ResponseHeadersRead`, maps `HttpResponseMessage.StatusCode`, `ReasonPhrase`, response and content headers and `Version` (1.0/1.1/2.0/3.0) to `HttpResponse`, and passes the content stream through. `HttpRequestException.HttpRequestError` (NameResolutionError, ConnectionError, SecureConnectionError, ...) maps to `NetErrorKind`; a timeout `TaskCanceledException` without a cancelled token maps to `NetErrorKind.Timeout`. No `System.Net.Http` type leaves the project.
 
 ### 4.2 Html (`ManagedWebEngine.Html.Abstractions`)
@@ -1281,6 +1310,7 @@ namespace ManagedWebEngine.Core;
 public sealed record EngineServices                  // composition root input; no DI container (principle 2)
 {
     public required IHttpTransport Http { get; init; }
+    public required ICookieStore Cookies { get; init; }      // #1157: shared by all pages of the engine
     public required IHtmlParser Html { get; init; }
     public required ICssParser CssParser { get; init; }
     public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }
@@ -1417,6 +1447,7 @@ ManagedWebEngine.Layout.Abstractions     → Dom, Css.Abstractions, Text.Abstrac
 ManagedWebEngine.Host.Abstractions       (no references)
 
 ManagedWebEngine.Net.HttpClient          → Net.Abstractions, Dom
+ManagedWebEngine.Net.Cookies             → Net.Abstractions, Dom
 ManagedWebEngine.Html.AngleSharp         → Html.Abstractions, Dom                         + AngleSharp
 ManagedWebEngine.Css.AngleSharp          → Css.Abstractions, Dom                          + AngleSharp, AngleSharp.Css
 ManagedWebEngine.Text.HarfBuzz           → Text.Abstractions, Dom                         + HarfBuzzSharp, SkiaSharp (font discovery)
@@ -1807,3 +1838,13 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 4.6 | — | the paint phase draws outlines as `DrawBorder` items at the end of their stacking context (Appendix E step 10; only the root and opacity below 1 form one, so the outlines of inline-blocks and relatively positioned boxes go to the enclosing one): the border box grown by offset plus width, rounded corners grown by the same amount, inside the overflow clips of the box; `auto` is a 2 px solid focus ring | #1152; no new display item |
 | 5.2 | `CursorChanged` with Default, Pointer | `CursorKind` holds every CSS cursor keyword except auto (Default and Pointer keep 0 and 1); Core sends the computed cursor of the element under the pointer, and resolves auto to Pointer inside `<a href>`/`<area href>`, Text over text, otherwise Default | #1152 |
 | 4.3.2 | — | the user-agent sheet sets `a[href], area[href] { cursor: pointer }` (as Chromium's `a:-webkit-any-link`), so links show the hand also inside an element with a declared cursor | #1152 review |
+
+### 9.16 Cookie jar behind an own contract (#1157)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.1 | the transport does not store cookies; no cookie contract | new contract `ICookieStore` (`GetCookies(url, context)`, `SetCookies(url, responseHeaders, context)`, `Clear()`) with `Cookie`, `CookieContext` and `CookieSameSite` in `Net.Abstractions`; synchronous and thread-safe, because every request asks it and all pages share it | hosts supply their own store (Vandle persists cookies); #1157 |
+| 4.1, 6 | — | new implementation `ManagedWebEngine.Net.Cookies` (→ Net.Abstractions, Dom): `InMemoryCookieStore`, RFC 6265bis parsing (Expires, Max-Age wins, Domain, Path, Secure, HttpOnly, SameSite with Lax by default, `__Secure-`/`__Host-` prefixes), domain and path matching, Cookie header order (longer paths, then older), Expires/Max-Age capped at 400 days, at most 50 cookies per registrable domain and 3000 in total (least recently used go first) | #1157 |
+| 4.1 | — | SameSite is schemeful (same scheme and registrable domain). A top-level navigation sends Lax and None cookies, Strict only when it is same-site with its initiator; a navigation started by the host or the user counts as same-site. A cross-site subresource sends only None cookies (which must be Secure) and cannot set Lax or Strict ones | #1157 |
+| 4.1 | — | public suffixes: a short built-in list of common suffixes (country second levels such as `co.uk`, common hosting suffixes such as `github.io`) plus every top-level label, instead of the full Public Suffix List (MPL-2.0 data, out of scope). A domain cookie on a suffix missing from the list (e.g. `Domain=blogspot.de`) is accepted where a browser would reject it | #1157, open point |
+| 4.8 | resource loader without cookies | `EngineServices.Cookies`; the loader adds the `Cookie` header and stores `Set-Cookie` on every hop of a redirect chain; documents load as `CookieContext.Navigation`, style sheets, imports and images as `CookieContext.Subresource(document URL)`; `file:`, `data:` and `about:` never touch the store. Both composition roots use `InMemoryCookieStore` | #1157 |

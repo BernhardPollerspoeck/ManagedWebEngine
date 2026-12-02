@@ -10,18 +10,21 @@ internal sealed record LoadedResource(Url Url, int Status, string? MimeType, str
 /// <summary>
 /// The resource loader (design section 4.8): http and https through <see cref="IHttpTransport"/> with up to 20 redirects,
 /// file: from the file system, data: decoded here, about:blank. Failures throw <see cref="NetException"/>.
+/// Every http hop sends the cookies of <see cref="ICookieStore"/> and stores the response's Set-Cookie headers.
 /// </summary>
-internal sealed class ResourceLoader(IHttpTransport http)
+internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies)
 {
     private const int MaxRedirects = 20;
 
-    public async Task<LoadedResource> LoadAsync(Url url, RequestDestination destination, CancellationToken cancellationToken)
+    /// <param name="cookieContext">The SameSite context: a top-level navigation or a subresource of a document.</param>
+    public async Task<LoadedResource> LoadAsync(Url url, RequestDestination destination, CookieContext cookieContext,
+        CancellationToken cancellationToken)
     {
         switch (url.Scheme)
         {
             case "http":
             case "https":
-                return await LoadHttpAsync(url, destination, cancellationToken);
+                return await LoadHttpAsync(url, destination, cookieContext, cancellationToken);
             case "file":
                 return await LoadFileAsync(url, cancellationToken);
             case "data":
@@ -33,12 +36,21 @@ internal sealed class ResourceLoader(IHttpTransport http)
         }
     }
 
-    private async Task<LoadedResource> LoadHttpAsync(Url url, RequestDestination destination, CancellationToken cancellationToken)
+    private async Task<LoadedResource> LoadHttpAsync(Url url, RequestDestination destination, CookieContext cookieContext,
+        CancellationToken cancellationToken)
     {
         for (var redirects = 0; ; redirects++)
         {
-            var request = new HttpRequest(url, "GET", new HeaderList()) { Destination = destination };
+            var headers = new HeaderList();
+            var requestCookies = cookies.GetCookies(url, cookieContext);
+            if (requestCookies.Count > 0)
+            {
+                headers.Add("Cookie", string.Join("; ", requestCookies.Select(c => c.Name.Length == 0 ? c.Value : c.Name + "=" + c.Value)));
+            }
+
+            var request = new HttpRequest(url, "GET", headers) { Destination = destination };
             await using var response = await http.SendAsync(request, cancellationToken);
+            cookies.SetCookies(url, response.Headers, cookieContext);
             var location = response.Headers.Get("Location");
             if (response.Status is 301 or 302 or 303 or 307 or 308 && location is not null)
             {
