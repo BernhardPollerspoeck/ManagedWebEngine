@@ -58,10 +58,13 @@ public sealed class MessageSerializabilityTests
 
     private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
 
-    // int, long, float, bool, string, enums of Host.Abstractions, byte[], and other plain records of Host.Abstractions.
+    // int, long, float, bool, string, enums of Host.Abstractions, byte[], other plain records of Host.Abstractions and
+    // arrays of those records.
     private static bool IsAllowed(Type type) =>
         type == typeof(int) || type == typeof(long) || type == typeof(float) || type == typeof(bool) || type == typeof(string)
         || type == typeof(byte[])
+        || (type.IsArray && type.GetElementType() is { Assembly: var assembly, IsValueType: true } element && assembly == HostAssembly
+            && IsAllowed(element))
         || (type.IsEnum && type.Assembly == HostAssembly)
         || (type.Assembly == HostAssembly && type.IsValueType
             && type.GetProperties(BindingFlags.Public | BindingFlags.Instance).All(p => IsAllowed(p.PropertyType)));
@@ -81,6 +84,14 @@ public sealed class MessageSerializabilityTests
         if (type == typeof(bool)) return true;
         if (type == typeof(string)) return $"value {seed} äö \"quoted\"";
         if (type == typeof(byte[])) return new byte[] { 1, 2, (byte)seed };
+        if (type.IsArray)
+        {
+            var array = Array.CreateInstance(type.GetElementType()!, 2);
+            array.SetValue(SampleValue(type.GetElementType()!, seed), 0);
+            array.SetValue(SampleValue(type.GetElementType()!, seed + 1), 1);
+            return array;
+        }
+
         if (type.IsEnum)
         {
             var values = Enum.GetValues(type);

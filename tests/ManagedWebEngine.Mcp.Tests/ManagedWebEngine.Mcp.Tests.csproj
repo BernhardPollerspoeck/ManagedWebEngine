@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Tooling\ManagedWebEngine.Mcp\ManagedWebEngine.Mcp.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\ManagedWebEngine.Host.Headless.Tests\PngReader.cs" Link="PngReader.cs" />
+    <None Include="Pages\*" CopyToOutputDirectory="PreserveNewest" LinkBase="Pages" />
+  </ItemGroup>
+</Project>

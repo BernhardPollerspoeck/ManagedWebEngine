@@ -21,11 +21,14 @@ namespace ManagedWebEngine.Host.Headless;
 /// </summary>
 public static class HeadlessEngine
 {
-    /// <summary>Starts an in-process engine with the first implementations of every contract.</summary>
-    public static IEngineConnection Start()
+    /// <summary>
+    /// Starts an in-process engine with the first implementations of every contract. By default only the embedded fonts
+    /// are used, so a page renders the same on every machine (CLAUDE.md, test rules); <paramref name="useSystemFonts"/>
+    /// adds the system fonts, with the embedded ones as fallback (the MCP server's option).
+    /// </summary>
+    public static IEngineConnection Start(bool useSystemFonts = false)
     {
-        // Only the embedded fonts, so a page renders the same on every machine (CLAUDE.md, test rules).
-        var fonts = new HarfBuzzFontSystem(useSystemFonts: false);
+        var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var block = new BlockFormattingContext();
         var inline = new InlineFormattingContext();
         return InProcessEngine.Start(new EngineServices

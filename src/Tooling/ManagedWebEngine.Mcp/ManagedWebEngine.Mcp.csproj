@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Mcp</RootNamespace>
+    <Description>The MCP server of ManagedWebEngine: an AI agent uses the engine as its browser over stdio (navigate, screenshot, read page, click, scroll, history).</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Mcp.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <!-- The headless host's composition root (HeadlessEngine.cs) and PNG encoder. -->
+    <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Headless\ManagedWebEngine.Host.Headless.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The official MCP C# SDK (Apache-2.0, parts MIT; github.com/modelcontextprotocol/csharp-sdk) and the generic host (MIT). -->
+    <PackageReference Include="ModelContextProtocol" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+</Project>
