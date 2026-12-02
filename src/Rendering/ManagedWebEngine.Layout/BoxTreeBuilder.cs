@@ -188,7 +188,7 @@ public sealed class BoxTreeBuilder
 
     // An inline element; block-level descendants split it (CSS 2.2 §9.2.1.1): the parts before and after are
     // inline boxes of the same element, the block-level boxes go to the parent's level.
-    private void BuildInline(Element element, ComputedStyle style, BackgroundImage? background, List<Box> output)
+    private void BuildInline(Element element, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background, List<Box> output)
     {
         var children = WrapTableParts(style, BuildContentList(element, style), inlineParent: true);
         var current = new InlineBox(element, style, background);
@@ -232,7 +232,7 @@ public sealed class BoxTreeBuilder
     }
 
     private BlockContainerBox CreateBlockContainer(Node? node, ComputedStyle style, List<Box> children, bool establishesBfc,
-        BackgroundImage? background = null)
+        IReadOnlyList<BackgroundImage?>? background = null)
     {
         var marker = children.Count > 0 && children[0] is ListMarkerBox ? children[0] : null;
         var content = marker is null ? children : children.GetRange(1, children.Count - 1);
@@ -288,7 +288,7 @@ public sealed class BoxTreeBuilder
     // Table fix-up, CSS Tables 3 §3.9 / CSS 2.2 §17.2.1.
 
     // The box of a table-internal element, its children fixed up; null for any other display.
-    private Box? BuildTablePart(Element element, ComputedStyle style, BackgroundImage? background)
+    private Box? BuildTablePart(Element element, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background)
     {
         switch (style.Display.Outside)
         {
@@ -323,7 +323,7 @@ public sealed class BoxTreeBuilder
 
     // The table wrapper box (captions, then the table box) around the fixed-up children of a table. Both carry the
     // table's style; the table context takes the outer properties from the wrapper and the grid's from the table box.
-    private static TableWrapperBox CreateTable(Node? node, ComputedStyle style, List<Box> children, BackgroundImage? background)
+    private static TableWrapperBox CreateTable(Node? node, ComputedStyle style, List<Box> children, IReadOnlyList<BackgroundImage?>? background)
     {
         var wrapper = new TableWrapperBox(node, style);
         var table = new TableBox(node, style, background);
@@ -334,7 +334,7 @@ public sealed class BoxTreeBuilder
         return wrapper;
     }
 
-    private static TableRowBox CreateRow(Node? node, ComputedStyle style, List<Box> children, BackgroundImage? background)
+    private static TableRowBox CreateRow(Node? node, ComputedStyle style, List<Box> children, IReadOnlyList<BackgroundImage?>? background)
     {
         var row = new TableRowBox(node, style, background);
         AppendAll(row, WrapRuns(children, b => b is TableCellBox, run => CreateAnonymousCell(style, run)));
@@ -522,8 +522,21 @@ public sealed class BoxTreeBuilder
         return ordinal.ToString(CultureInfo.InvariantCulture) + ". ";
     }
 
-    private BackgroundImage? ResolveBackground(ComputedStyle style) =>
-        style.BackgroundImage is { } url && _images.TryGetImage(url, out var size, out var image) ? new BackgroundImage(image, size) : null;
+    private IReadOnlyList<BackgroundImage?>? ResolveBackground(ComputedStyle style)
+    {
+        var layers = style.BackgroundLayers;
+        BackgroundImage?[]? resolved = null;
+        for (var i = 0; i < layers.Count; i++)
+        {
+            if (layers[i].Image is UrlImage { Url: var url } && _images.TryGetImage(url, out var size, out var image))
+            {
+                resolved ??= new BackgroundImage?[layers.Count];
+                resolved[i] = new BackgroundImage(image, size);
+            }
+        }
+
+        return resolved;
+    }
 
     // A float is blockified but out of flow: it does not make its siblings block-level, and inside inline content it stays
     // in the inline formatting context, which places it (CSS 2.2 §9.2.1.1, §9.5).

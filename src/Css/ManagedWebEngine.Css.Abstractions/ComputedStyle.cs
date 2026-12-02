@@ -19,6 +19,7 @@ public sealed record ComputedStyle
     private ShadowList _boxShadow = new([]);
     private ShadowList _textShadow = new([]);
     private CustomPropertyMap _customProperties = new(NoCustomProperties);
+    private LayerList _backgroundLayers = new([BackgroundLayer.Initial]);
 
     private ComputedStyle()
     {
@@ -173,15 +174,20 @@ public sealed record ComputedStyle
     /// <summary>Not inherited; how an inline box takes part in the bidi algorithm (CSS Writing Modes 3 §2.2).</summary>
     public UnicodeBidi UnicodeBidi { get; init; }
 
-    // Backgrounds (M1: one layer)
+    // Backgrounds
     public Color BackgroundColor { get; init; }
 
-    /// <summary>url() only; gradients later.</summary>
-    public Url? BackgroundImage { get; init; }
-    public BackgroundRepeat BackgroundRepeat { get; init; }
-    public LengthPercentage BackgroundPositionX { get; init; } = new(0, true);
-    public LengthPercentage BackgroundPositionY { get; init; } = new(0, true);
-    public BackgroundSize BackgroundSize { get; init; }
+    /// <summary>
+    /// The background layers, top first (as written in CSS), at least one. There are as many layers as background-image
+    /// values; the other background longhands repeat their lists to that count. Compared by content.
+    /// </summary>
+    public IReadOnlyList<BackgroundLayer> BackgroundLayers
+    {
+        get => _backgroundLayers.Items;
+        init => _backgroundLayers = value is null ? throw new ArgumentNullException(nameof(value))
+            : value.Count == 0 ? throw new ArgumentException("A style has at least one background layer.", nameof(value))
+            : new LayerList(value);
+    }
 
     // Lists
     public ListStyleType ListStyleType { get; init; } = ListStyleType.Disc;
@@ -297,6 +303,17 @@ public sealed record ComputedStyle
     {
         get => _customProperties.Items;
         init => _customProperties = new CustomPropertyMap(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    private readonly struct LayerList(IReadOnlyList<BackgroundLayer> items) : IEquatable<LayerList>
+    {
+        public IReadOnlyList<BackgroundLayer> Items { get; } = items;
+
+        public bool Equals(LayerList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is LayerList other && Equals(other);
+
+        public override int GetHashCode() => HashCode.Combine(Items.Count, Items[0]);
     }
 
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>

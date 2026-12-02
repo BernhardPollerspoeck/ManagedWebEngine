@@ -249,7 +249,7 @@ public sealed class ComputedValueTests
         Assert.Equal(new LengthPercentageAuto(10, LengthKind.Percentage), style.Left);
         Assert.Equal(ListStyleType.UpperRoman, style.ListStyleType);
         Assert.Equal(ListStylePosition.Inside, style.ListStylePosition);
-        Assert.Equal("https://example.test/img/bg.png", style.BackgroundImage?.Href);
+        Assert.Equal("https://example.test/img/bg.png", Assert.IsType<UrlImage>(Assert.Single(style.BackgroundLayers).Image).Url.Href);
     }
 
     [Fact]

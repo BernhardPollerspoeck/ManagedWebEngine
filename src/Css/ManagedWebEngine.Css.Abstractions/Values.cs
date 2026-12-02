@@ -47,6 +47,38 @@ public sealed record CssMath(CalcNode Expression) : CssValue;
 /// </summary>
 public sealed record CssUnresolved(string Property, string Text, Url BaseUrl) : CssValue;
 
+/// <summary>
+/// A gradient as specified: linear-, radial-, conic-gradient() and their repeating forms. Lengths and percentages stay
+/// specified values (<see cref="CssLength"/>, <see cref="CssPercentage"/>); angles are in degrees, conic stop angles
+/// percentages of the full turn. Each kind reads only its own members, as in <see cref="Gradient"/>.
+/// </summary>
+public sealed record CssGradient(GradientKind Kind, bool Repeating, IReadOnlyList<CssGradientStop> Stops) : CssValue
+{
+    /// <summary>Linear: the direction (0 = to top, clockwise). Conic: the "from" angle.</summary>
+    public float Angle { get; init; } = 180;
+
+    /// <summary>Linear "to &lt;corner&gt;"; None uses <see cref="Angle"/>.</summary>
+    public GradientCorner Corner { get; init; }
+    public RadialShape Shape { get; init; }
+    public RadialExtent Extent { get; init; }
+
+    /// <summary>Radial with <see cref="RadialExtent.Explicit"/>: the radii; a circle has only SizeX.</summary>
+    public CssValue? SizeX { get; init; }
+    public CssValue? SizeY { get; init; }
+    public CssValue CenterX { get; init; } = new CssPercentage(50);
+    public CssValue CenterY { get; init; } = new CssPercentage(50);
+
+    public bool Equals(CssGradient? other) =>
+        other is not null && Kind == other.Kind && Repeating == other.Repeating && Angle.Equals(other.Angle) && Corner == other.Corner && Shape == other.Shape
+        && Extent == other.Extent && Equals(SizeX, other.SizeX) && Equals(SizeY, other.SizeY) && CenterX == other.CenterX
+        && CenterY == other.CenterY && Stops.SequenceEqual(other.Stops);
+
+    public override int GetHashCode() => HashCode.Combine(Kind, Repeating, Angle, Shape, Extent, Stops.Count);
+}
+
+/// <summary>A colour stop (<see cref="CssColorValue"/> or currentcolor) with an optional position, or a hint (Color null).</summary>
+public sealed record CssGradientStop(CssValue? Color, CssValue? Position);
+
 /// <summary>Family names, grid line and area names.</summary>
 public sealed record CssCustomIdent(string Value) : CssValue;
 
@@ -98,7 +130,7 @@ public enum Keyword : ushort
     Embed, Isolate, BidiOverride, IsolateOverride, Plaintext,
 
     // backgrounds
-    Repeat, RepeatX, RepeatY, NoRepeat, Space, Round, Cover, Contain,
+    Repeat, RepeatX, RepeatY, NoRepeat, Space, Round, Cover, Contain, PaddingBox, Text, Local,
 
     // lists
     Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerLatin, UpperLatin, LowerRoman, UpperRoman, Inside, Outside,

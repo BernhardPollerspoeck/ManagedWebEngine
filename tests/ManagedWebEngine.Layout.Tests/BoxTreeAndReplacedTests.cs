@@ -95,17 +95,40 @@ public sealed class BoxTreeTests
     }
 
     [Fact]
+    public void Every_url_layer_is_resolved_in_layer_order()
+    {
+        var page = new LayoutHarness();
+        Url.TryParse("https://example.test/top.png", null, out var top);
+        Url.TryParse("https://example.test/bottom.png", null, out var bottom);
+        var id = page.Images.Add(4, 2, new Color(255, 0, 0, 255));
+        page.Images.MapUrl(bottom!, id);
+        var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(new Color(0, 0, 0, 255), null)]);
+        var layers = new[]
+        {
+            BackgroundLayer.Initial with { Image = new UrlImage(top!) },
+            BackgroundLayer.Initial with { Image = gradient },
+            BackgroundLayer.Initial with { Image = new UrlImage(bottom!) },
+        };
+        var div = page.Add(page.Body, "div", BlockStyle with { BackgroundLayers = layers, Height = Px(10) });
+
+        var fragment = (BoxFragment)page.Layout().BoxOf(div).Fragment;
+
+        // The top image is not loaded and the gradient needs no image: only the bottom layer has one.
+        Assert.Equal([null, null, new BackgroundImage(id, new Size(4, 2))], fragment.Background);
+    }
+
+    [Fact]
     public void Background_images_are_resolved_through_the_image_lookup()
     {
         var page = new LayoutHarness();
         Url.TryParse("https://example.test/bg.png", null, out var url);
         var id = page.Images.Add(4, 2, new Color(255, 0, 0, 255));
         page.Images.MapUrl(url!, id);
-        var div = page.Add(page.Body, "div", BlockStyle with { BackgroundImage = url, Height = Px(10) });
+        var div = page.Add(page.Body, "div", BlockStyle with { BackgroundLayers = [BackgroundLayer.Initial with { Image = new UrlImage(url!) }], Height = Px(10) });
 
         var fragment = (BoxFragment)page.Layout().BoxOf(div).Fragment;
 
-        Assert.Equal(new BackgroundImage(id, new Size(4, 2)), fragment.Background);
+        Assert.Equal(new BackgroundImage(id, new Size(4, 2)), Assert.Single(fragment.Background));
     }
 
     [Fact]

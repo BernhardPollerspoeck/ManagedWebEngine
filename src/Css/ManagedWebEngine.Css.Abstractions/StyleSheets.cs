@@ -92,6 +92,7 @@ public enum PropertyId : ushort
 
     // Backgrounds
     BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPositionX, BackgroundPositionY, BackgroundSize,
+    BackgroundClip, BackgroundOrigin, BackgroundAttachment,
 
     // Lists
     ListStyleType, ListStylePosition,

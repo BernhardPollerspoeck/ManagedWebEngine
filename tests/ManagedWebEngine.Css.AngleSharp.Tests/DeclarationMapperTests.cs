@@ -70,9 +70,9 @@ public sealed class DeclarationMapperTests
     }
 
     [Fact]
-    public void Gradient_background_image_is_dropped()
+    public void Gradient_background_image_is_kept()
     {
-        Assert.DoesNotContain(Parse("background-image: linear-gradient(red, blue)"), d => d.Property == PropertyId.BackgroundImage);
+        Assert.IsType<CssGradient>(Assert.Single(Parse("background-image: linear-gradient(red, blue)"), d => d.Property == PropertyId.BackgroundImage).Value);
     }
 
     private static IReadOnlyList<Declaration> Parse(string text) =>

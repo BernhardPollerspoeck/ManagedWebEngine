@@ -279,6 +279,29 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Background_layers_and_gradients()
+    {
+        var declarations = Declarations(
+            "background: url(img/bg.png) no-repeat content-box, repeating-radial-gradient(circle 10px at 25% 75%, red, blue) fixed");
+
+        var images = Assert.IsType<CssList>(Value(declarations, PropertyId.BackgroundImage));
+        Assert.Equal(ListSeparator.Comma, images.Separator);
+        Assert.Equal(new CssUrl(Parse("https://example.test/css/img/bg.png")), images.Items[0]);
+        var gradient = Assert.IsType<CssGradient>(images.Items[1]);
+        Assert.Equal((GradientKind.Radial, true, RadialShape.Circle, RadialExtent.Explicit), (gradient.Kind, gradient.Repeating, gradient.Shape, gradient.Extent));
+        Assert.Equal(new CssLength(10, LengthUnit.Px), gradient.SizeX);
+        Assert.Equal((new CssPercentage(25), new CssPercentage(75)), (gradient.CenterX, gradient.CenterY));
+        Assert.Equal(2, gradient.Stops.Count);
+        Assert.Equal(new CssColorValue(new Color(255, 0, 0, 255)), gradient.Stops[0].Color);
+        Assert.Equal(
+            [new CssKeyword(Keyword.Scroll), new CssKeyword(Keyword.Fixed)],
+            Assert.IsType<CssList>(Value(declarations, PropertyId.BackgroundAttachment)).Items);
+        Assert.Equal(
+            [new CssKeyword(Keyword.ContentBox), new CssKeyword(Keyword.PaddingBox)],
+            Assert.IsType<CssList>(Value(declarations, PropertyId.BackgroundOrigin)).Items);
+    }
+
+    [Fact]
     public void List_overflow_visibility_opacity_and_position()
     {
         var declarations = Declarations(

@@ -45,7 +45,40 @@ public sealed record DrawTextShadow(FontFaceId Font, float SizePx, Point Origin,
 /// </summary>
 public sealed record DrawLineShadow(Point From, Point To, float Thickness, Color Color, LineStyle Style, float Blur) : DisplayItem;
 
+/// <summary>
+/// A gradient background layer: the gradient drawn into Tile (its geometry relative to Tile's top-left corner),
+/// repeated as Repeat says, clipped to Area. Colours interpolate in sRGB with premultiplied alpha.
+/// </summary>
+public sealed record DrawGradient(Rect Area, Rect Tile, TileRepeat Repeat, GradientPaint Gradient) : DisplayItem;
+
+/// <summary>
+/// A resolved gradient. Offsets of <see cref="Stops"/> run from 0 to 1 and never decrease (hard stops repeat an offset):
+/// <list type="bullet">
+/// <item>Linear: from <see cref="Start"/> (offset 0) to <see cref="End"/> (offset 1).</item>
+/// <item>Radial: centre <see cref="Start"/>; offset 1 on the ellipse with <see cref="Radii"/>, offset 0 at
+/// <see cref="From"/> times the radii (0 for a plain gradient).</item>
+/// <item>Conic: centre <see cref="Start"/>; offset 0 at the angle <see cref="From"/>, offset 1 at <see cref="To"/>
+/// (degrees, 0 = up, clockwise).</item>
+/// </list>
+/// Beyond offset 0 and 1 the end colours continue, or the stops repeat when <see cref="Repeating"/> is set.
+/// </summary>
+public sealed record GradientPaint(GradientPaintKind Kind, IReadOnlyList<GradientColorStop> Stops, bool Repeating)
+{
+    public Point Start { get; init; }
+    public Point End { get; init; }
+    public Size Radii { get; init; }
+    public float From { get; init; }
+    public float To { get; init; } = 360;
+}
+
+public readonly record struct GradientColorStop(float Offset, Color Color);
+
+public enum GradientPaintKind : byte { Linear, Radial, Conic }
+
 public sealed record PushClip(Rect Rect, CornerRadii Radii) : DisplayItem;
+
+/// <summary>background-clip: text. Clips to the outlines of the glyph runs until the matching <see cref="PopClip"/>.</summary>
+public sealed record PushGlyphClip(IReadOnlyList<DrawGlyphs> Runs) : DisplayItem;
 
 public sealed record PopClip : DisplayItem;
 

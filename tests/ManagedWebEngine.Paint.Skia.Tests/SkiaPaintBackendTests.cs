@@ -99,5 +99,29 @@ public sealed class SkiaPaintBackendTests
         AssertColor(png, 200, 100, White);
     }
 
+    [Fact]
+    public void Glyph_clip_paints_only_inside_the_letters()
+    {
+        var glyphs = GlyphIds("HH");
+        var run = new DrawGlyphs(TestFont.Id, 48, new Point(10, 50), glyphs, [new Point(0, 0), new Point(28.8f, 0)], Black);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 90, 70), White),
+            new PushGlyphClip([run]),
+            new FillRect(new Rect(0, 0, 90, 70), Red),
+            new PopClip(),
+        ], new Size(90, 70));
+
+        using var png = RenderToPng("glyph-clip", list, 1, new TestImages(Fonts));
+
+        // Red fills the stems of the H; around and between the letters the white stays.
+        var red = Enumerable.Range(10, 58).SelectMany(x => Enumerable.Range(18, 30).Select(y => png.GetPixel(x, y)))
+            .Count(pixel => pixel.Red > 200 && pixel.Green < 60);
+        Assert.True(red > 100, $"only {red} red pixels inside the letters");
+        AssertColor(png, 5, 60, White, tolerance: 0);
+        AssertColor(png, 24, 30, White, tolerance: 0);
+        AssertColor(png, 80, 10, White, tolerance: 0);
+    }
+
     private static BorderSide Side(Color color, BorderLineStyle style = BorderLineStyle.Solid) => new(color, style);
 }

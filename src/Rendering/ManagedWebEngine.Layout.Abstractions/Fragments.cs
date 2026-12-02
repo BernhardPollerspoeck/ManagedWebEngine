@@ -44,7 +44,7 @@ public abstract class Fragment
 public sealed class BoxFragment : Fragment
 {
     public BoxFragment(Point offset, Size size, Box box, ComputedStyle style, Edges border, Edges padding,
-        IReadOnlyList<Fragment> children, bool clipsOverflow, BackgroundImage? background)
+        IReadOnlyList<Fragment> children, bool clipsOverflow, IReadOnlyList<BackgroundImage?>? background)
         : base(offset, size, box?.Node)
     {
         ArgumentNullException.ThrowIfNull(box);
@@ -56,7 +56,7 @@ public sealed class BoxFragment : Fragment
         Padding = padding;
         Children = children;
         ClipsOverflow = clipsOverflow;
-        Background = background;
+        Background = background ?? [];
     }
 
     public Box Box { get; }
@@ -72,10 +72,10 @@ public sealed class BoxFragment : Fragment
     public bool ClipsOverflow { get; }
 
     /// <summary>Copied from Box.Background by the context that builds the fragment.</summary>
-    public BackgroundImage? Background { get; }
+    public IReadOnlyList<BackgroundImage?> Background { get; }
 }
 
-/// <summary>Position, size and repeat come from Style; the paint phase computes the tiles.</summary>
+/// <summary>The image of one background layer; position, size and repeat come from the layer in Style; the paint phase computes the tiles.</summary>
 public sealed record BackgroundImage(ImageId Image, Size NaturalSize);
 
 public sealed class LineFragment : Fragment
