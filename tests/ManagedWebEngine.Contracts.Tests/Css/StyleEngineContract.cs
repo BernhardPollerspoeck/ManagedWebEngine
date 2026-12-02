@@ -330,6 +330,46 @@ public abstract class StyleEngineContract
         Assert.Equal(LengthKind.Auto, Style(p).Width.Kind);
     }
 
+    [Fact]
+    public void Keyframes_resolve_against_the_element_merged_per_offset_in_offset_order()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+        var engine = Engine(document, """
+            @keyframes k { from { opacity: 0 } }
+            @keyframes k {
+              to { width: 10em; animation-timing-function: steps(2) }
+              from { opacity: 0.5; color: var(--c) }
+              from { opacity: 0.25 }
+            }
+            p { font-size: 20px; color: red; --c: blue }
+            """);
+        engine.UpdateStyles(document, Environment);
+
+        var keyframes = engine.ResolveKeyframes(p, "k");
+
+        // The last @keyframes of a name wins; keyframes of one offset merge, the later declaration winning.
+        Assert.Collection(keyframes,
+            from =>
+            {
+                Assert.Equal(0, from.Offset);
+                Assert.Equal(0.25f, from.Style.Opacity);
+                Assert.Equal(new Color(0, 0, 255, 255), from.Style.Color);
+                Assert.Equal(new HashSet<PropertyId> { PropertyId.Opacity, PropertyId.Color }, from.Properties);
+                Assert.Null(from.Easing);
+            },
+            to =>
+            {
+                Assert.Equal(1, to.Offset);
+                // em of the element's own font size; the rest of the style is the element's.
+                Assert.Equal(new LengthPercentageAuto(200, LengthKind.Length), to.Style.Width);
+                Assert.Equal(new Color(255, 0, 0, 255), to.Style.Color);
+                Assert.Equal(new StepsEasing(2, StepPosition.JumpEnd), to.Easing);
+                Assert.Equal(new HashSet<PropertyId> { PropertyId.Width }, to.Properties);
+            });
+        Assert.Empty(engine.ResolveKeyframes(p, "K"));
+    }
+
     private void Update(Document document, string css) => Engine(document, css).UpdateStyles(document, Environment);
 
     private IStyleEngine Engine(Document document, string css)
