@@ -79,9 +79,6 @@ internal sealed class PageSurface : Control
         }
     }
 
-    /// <summary>The focus proxy that stands for the focused node, if there is one.</summary>
-    internal Control? FocusProxyControl => _focusProxy;
-
     /// <summary>Device pixels per DIP of the window (its render scaling); zoom is not part of it.</summary>
     public float Scale => (float)(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
 
