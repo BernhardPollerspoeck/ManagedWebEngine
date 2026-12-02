@@ -26,6 +26,36 @@ public sealed class TextFieldEditingTests
         Assert.Equal("hello world", await CopyAllAsync(session));
     }
 
+    // Noto Sans Mono at 16 px advances 9.6 px per character; the text starts after the 1 px border and 2 px padding.
+    private const string MonoField = "<input style=\"font:16px monospace\" value=\"abcdefghij\">";
+
+    private static float Boundary(int index) => 3 + index * 9.6f;
+
+    [Fact]
+    public async Task The_first_click_into_a_filled_field_puts_the_caret_at_the_clicked_character()
+    {
+        await using var session = await Session.OpenAsync(Style + MonoField);
+
+        await session.ClickAsync(Boundary(4), 8, 1000);
+        await session.SendAsync(new TextInput(Id, "X"));
+
+        Assert.Equal("abcdXefghij", await CopyAllAsync(session));
+    }
+
+    [Fact]
+    public async Task A_later_click_moves_the_caret_and_shift_click_extends_the_selection()
+    {
+        await using var session = await Session.OpenAsync(Style + MonoField);
+
+        await session.ClickAsync(Boundary(1), 8, 1000);
+        await session.ClickAsync(Boundary(4), 8, 3000);
+        await session.SendAsync(new PointerInput(Id, PointerAction.Down, Boundary(7), 8, MouseButton.Left, MouseButtons.Left, Modifiers.Shift, 5000));
+        await session.SendAsync(new PointerInput(Id, PointerAction.Up, Boundary(7), 8, MouseButton.Left, MouseButtons.None, Modifiers.Shift, 5050));
+        await session.SendAsync(Key("c", Modifiers.Control));
+
+        Assert.Equal("efg", (await session.SyncAsync()).OfType<CopyToClipboard>().Single().Text);
+    }
+
     [Fact]
     public async Task Text_input_without_a_focused_field_is_ignored()
     {

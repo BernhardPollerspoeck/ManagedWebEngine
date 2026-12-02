@@ -230,10 +230,11 @@ internal sealed partial class Page
             return;
         }
 
+        // The state first: on the first press it does not exist yet, and the shown text is its initial value.
+        var state = TextFields.StateOf(field);
         var point = new Primitives.Point(pointer.X / DeviceScale + _scroll.X, pointer.Y / DeviceScale + _scroll.Y);
         if (FieldIndexAt(fragments.Root, field, point, 0, 0) is { } index)
         {
-            var state = TextFields.StateOf(field);
             state.Select(pointer.Modifiers.HasFlag(Modifiers.Shift) ? state.Anchor : index, index);
         }
 
@@ -248,7 +249,7 @@ internal sealed partial class Page
         y += fragment.Offset.Y;
         if (fragment is BoxFragment box && box.Node == field)
         {
-            if (field.FormState is not { Value.Length: > 0 } state)
+            if (TextFields.StateOf(field) is not { Value.Length: > 0 } state)
             {
                 return 0;
             }

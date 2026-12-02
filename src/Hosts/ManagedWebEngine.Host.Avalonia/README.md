@@ -2,7 +2,7 @@
 
 An Avalonia control that shows a web page rendered by [ManagedWebEngine](https://github.com/BernhardPollerspoeck/ManagedWebEngine), an embeddable browser engine in managed .NET.
 
-`WebView` contains no engine: the host creates one and passes its `IEngineConnection` (from `ManagedWebEngine.Host.Abstractions`). The control shows the page's frames at the window's scale factor, a vertical scrollbar, and forwards pointer, wheel and scroll keys to the engine.
+`WebView` contains no engine: the host creates one and passes its `IEngineConnection` (from `ManagedWebEngine.Host.Abstractions`). The control shows the page's frames at the window's scale factor, a vertical scrollbar, and forwards pointer, wheel and scroll keys to the engine, as well as typed text (`TextInput`), Backspace, Delete and the Ctrl+A/C/X/V shortcuts for the page's text fields; on Ctrl+V it reads the window's clipboard and sends the text as `PasteText`.
 
 ```csharp
 var view = new WebView { Connection = connection };   // set before the view is shown
