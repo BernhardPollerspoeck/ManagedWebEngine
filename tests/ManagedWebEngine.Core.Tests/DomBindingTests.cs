@@ -273,7 +273,7 @@ public sealed class DomBindingTests
             img.width = 64;
             input.checked = false;
             a.href = '/root';
-            log(img.getAttribute('width'), input.hasAttribute('checked'), a.href, a.getAttribute('href'));
+            log(img.getAttribute('width'), input.hasAttribute('checked'), input.checked, a.href, a.getAttribute('href'));
             document.body.title = 'tip';
             document.body.hidden = true;
             log(document.body.getAttribute('title'), document.body.hasAttribute('hidden'), document.body.lang === '');
@@ -287,7 +287,8 @@ public sealed class DomBindingTests
         [
             "true true true true true",
             "https://dom.test/next.html https://dom.test/img/x.png x 40 0 checkbox true false",
-            "64 false https://dom.test/root /root",
+            // checked writes the checkedness of the form control state (#1180); the checked attribute stays the default.
+            "64 true false https://dom.test/root /root",
             "tip true true",
             "true false http://www.w3.org/2000/svg svg",
             "[object HTMLAnchorElement] function",
