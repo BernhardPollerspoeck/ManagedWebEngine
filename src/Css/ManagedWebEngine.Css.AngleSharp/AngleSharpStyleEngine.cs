@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
 /// <see cref="IStyleEngine"/>: the own user-agent style sheet (embedded, after the Rendering section of the HTML standard),
-/// the given sheets and the style attributes, cascaded by origin, importance, specificity and order, inherited and computed
+/// the given sheets, the presentational hints of HTML attributes and the style attributes, cascaded by origin, importance, specificity and order, inherited and computed
 /// into <see cref="ComputedStyle"/> on <see cref="Element.StyleData"/>. The user-agent sheet always comes first; callers pass
 /// the page's sheets (and the targets of @import, fetched by the caller, before the sheet that imports them).
 /// </summary>
@@ -101,7 +101,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var styleAttribute = element.GetAttribute("style") is { } text && element.IsHtml
             ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
             : null;
-        var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, styleAttribute, context);
+        var hints = PresentationalHints.Of(element, _parser, context.Environment);
+        var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, hints, styleAttribute, context);
         return new ElementStyle(
             style,
             ComputePseudo(element, style, matched, PseudoElement.Before, context),
@@ -115,23 +116,24 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             return null;
         }
 
-        var computed = ComputeWithVariables(element, style, matched, pseudo, null, context);
+        var computed = ComputeWithVariables(element, style, matched, pseudo, null, null, context);
         return computed.Content is null || computed.Display == Display.None ? null : computed;
     }
 
     // Custom properties and var() (#1144): the custom properties first, then var() substituted into the cascaded values.
-    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? styleAttribute, StyleContext context)
+    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context)
     {
         var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
-        var values = Cascade(matched, pseudo, styleAttribute);
+        var values = Cascade(matched, pseudo, hints, styleAttribute);
         VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
         var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None);
         return ReferenceEquals(style.CustomProperties, customProperties) ? style : style with { CustomProperties = customProperties };
     }
 
     // CSS Cascade 5, 6.1: origin and importance, then the style attribute, cascade layers, specificity and order.
-    // The winning declaration per property is the last one in this order.
-    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? styleAttribute)
+    // The winning declaration per property is the last one in this order. Presentational hints are author declarations
+    // with specificity 0 before every author sheet and layer (HTML standard, 15.1), so any author rule overrides them.
+    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute)
     {
         var entries = new List<(int Rank, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, Declaration Declaration)>();
         foreach (var rule in matched)
@@ -148,6 +150,15 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
                 var important = declarations[i].Important;
                 var layer = important ? -rule.Layer.Rank : rule.Layer.Rank;
                 entries.Add((Rank(rule.Origin, important), false, layer, rule.Selector.Specificity, rule.Order, i, declarations[i]));
+            }
+        }
+
+        if (hints is not null)
+        {
+            var declarations = hints.Declarations;
+            for (var i = 0; i < declarations.Count; i++)
+            {
+                entries.Add((Rank(CssOrigin.Author, important: false), false, int.MinValue, default, -1, i, declarations[i]));
             }
         }
 
