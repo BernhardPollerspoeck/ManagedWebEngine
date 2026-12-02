@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sticky: sidebar</title>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+  .top { height: 120px; padding: 16px; background: #eee; }
+  .top h1 { margin: 0; font-size: 20px; }
+  .layout { display: flex; align-items: flex-start; gap: 16px; padding: 16px; }
+  aside { position: sticky; top: 16px; width: 180px; padding: 12px; background: #2a6; color: #fff; }
+  aside ul { margin: 0; padding-left: 18px; }
+  main { flex: 1; }
+  article { height: 400px; margin-bottom: 16px; padding: 12px; background: #dde; }
+  footer { height: 200px; padding: 16px; background: #333; color: #fff; }
+</style>
+</head>
+<body>
+<div class="top"><h1>Sticky sidebar (top: 16px, stops at the end of its layout)</h1></div>
+<div class="layout">
+  <aside>
+    <strong>Contents</strong>
+    <ul><li>Article 1</li><li>Article 2</li><li>Article 3</li></ul>
+  </aside>
+  <main>
+    <article>Article 1</article>
+    <article>Article 2</article>
+    <article>Article 3</article>
+  </main>
+</div>
+<footer>Footer</footer>
+</body>
+</html>
