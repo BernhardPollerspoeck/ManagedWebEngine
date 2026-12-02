@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The conformance history: a console program, not an xUnit project. tests/run-autotest.sh runs it at the end; it
+    reads the git history of every tests/*/baseline.txt and writes conformance-history.csv and one SVG chart per suite.
+    Its own logic is unit-tested in tests/ManagedWebEngine.Conformance.History.Tests.
+  -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Conformance.History</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3.mtp-v2" />
+    <Using Remove="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Conformance.History.Tests" />
+  </ItemGroup>
+</Project>

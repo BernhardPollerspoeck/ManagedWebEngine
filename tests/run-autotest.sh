@@ -90,6 +90,13 @@ if [ "$render_ran" -eq 1 ]; then
   if [ "$status" -eq 0 ] && [ "$compare_status" -ne 0 ]; then status=$compare_status; fi
 fi
 
+# Conformance history: the passed share of every suite over time, from the git history of tests/*/baseline.txt, to
+# <results>/conformance-history.csv and <results>/conformance-history/<suite>.svg. Without history (a shallow clone) it
+# says so in report.md; it never changes the exit code.
+dotnet run --project tests/ManagedWebEngine.Conformance.History -c Release -- . "$results" \
+  2>&1 | tee "$results/conformance-history.log"
+history_status=${PIPESTATUS[0]}
+
 report="$results/report.md"
 {
   echo "# Automated tests"
@@ -150,6 +157,14 @@ report="$results/report.md"
     echo "## Acid2"
     echo
     echo "Acid2 did not run (exit code $acid2_status). See \`acid2.log\`."
+  fi
+  echo
+  if [ "$history_status" -eq 0 ] && [ -f "$results/conformance-history/report-section.md" ]; then
+    cat "$results/conformance-history/report-section.md"
+  else
+    echo "## Conformance history"
+    echo
+    echo "The conformance history did not run (exit code $history_status). See \`conformance-history.log\`."
   fi
   echo
   echo "## Left out"
