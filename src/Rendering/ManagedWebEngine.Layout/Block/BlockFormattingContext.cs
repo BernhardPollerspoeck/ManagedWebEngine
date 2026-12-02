@@ -49,6 +49,17 @@ public sealed class BlockFormattingContext : IFormattingContext
         var topEscape = default(CollapsedMargins);
         float? firstBaseline = null;
         float? lastBaseline = null;
+        var legend = RenderedLegend(box);
+        var legendExtra = 0f;
+        if (legend is not null)
+        {
+            var legendFragment = LayoutLegend(legend, contentWidth, definiteHeight, contentLeft, edges.Border.Top, context);
+            children.Add(legendFragment);
+            // A legend taller than the top border pushes the contents down by the difference.
+            legendExtra = Math.Max(0, legendFragment.Size.Height - edges.Border.Top);
+            contentTop += legendExtra;
+        }
+
         // The floats around, in the frame of the content box; a box that establishes a block formatting context starts without.
         var exclusions = establishesBfc ? ExclusionSpace.Empty
             : (space.Exclusions ?? ExclusionSpace.Empty).Translate(-contentLeft, -contentTop);
@@ -57,6 +68,11 @@ public sealed class BlockFormattingContext : IFormattingContext
             if (child is ListMarkerBox listMarker)
             {
                 marker = listMarker;
+                continue;
+            }
+
+            if (child == legend)
+            {
                 continue;
             }
 
@@ -237,7 +253,7 @@ public sealed class BlockFormattingContext : IFormattingContext
             contentHeight = Math.Max(contentHeight, floatBottom);
         }
 
-        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, contentHeight, borderWidth);
+        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, contentHeight + legendExtra, borderWidth);
         if (marker is not null)
         {
             var markerResult = context.LayoutChild(marker, new ConstraintSpace(contentWidth, null, contentWidth, definiteHeight));
@@ -323,6 +339,29 @@ public sealed class BlockFormattingContext : IFormattingContext
         }
 
         return autoLeft ? Math.Max(0, free) + margin.Left : margin.Left;
+    }
+
+    // The rendered legend of a fieldset (HTML 15.3.13): its first legend child that is a block container.
+    private static BlockContainerBox? RenderedLegend(Box box)
+    {
+        if (box.Node is not Dom.Element { IsHtml: true, LocalName: Dom.HtmlNames.Fieldset })
+        {
+            return null;
+        }
+
+        return box.Children.OfType<BlockContainerBox>().FirstOrDefault(c => c.Node is Dom.Element { IsHtml: true, LocalName: Dom.HtmlNames.Legend });
+    }
+
+    // The rendered legend sits in the gap of the fieldset's top border, shrink-to-fit, at the start of the content box,
+    // vertically centred on the top border (its top at the border box top when it is taller than the border).
+    private static BoxFragment LayoutLegend(BlockContainerBox legend, float contentWidth, float? definiteHeight, float contentLeft,
+        float borderTop, ILayoutContext context)
+    {
+        var legendEdges = BoxModel.ResolveEdges(legend.Style, contentWidth);
+        var available = Math.Max(0, contentWidth - legendEdges.Margin.Left - legendEdges.Margin.Right);
+        var fragment = context.LayoutChild(legend, new ConstraintSpace(available, null, contentWidth, definiteHeight)).Fragment;
+        var y = Math.Max(0, (borderTop - fragment.Size.Height) / 2);
+        return LayoutHelpers.MoveTo(fragment, new Point(contentLeft + legendEdges.Margin.Left, y));
     }
 
     // An empty block: no height, no borders or padding above or below, no line boxes.

@@ -161,4 +161,7 @@ public enum PropertyId : ushort
 
     // Font variants and features (ticket #1154)
     FontStretch, FontVariantCaps, FontVariantNumeric, FontVariantLigatures, FontFeatureSettings, FontKerning,
+
+    // Form controls
+    Appearance,
 }

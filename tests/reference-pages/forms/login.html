@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forms: login</title>
+<style>
+  body { font-family: sans-serif; background: #f4f4f8; }
+  form { width: 320px; margin: 40px auto; padding: 20px; background: #fff; border: 1px solid #ccd; }
+  h1 { margin: 0 0 16px; font-size: 20px; }
+  .row { margin-bottom: 12px; }
+  label { display: block; margin-bottom: 4px; font-size: 14px; }
+</style>
+</head>
+<body>
+<form action="/login" method="post">
+  <h1>Sign in</h1>
+  <input type="hidden" name="token" value="not-rendered">
+  <div class="row">
+    <label for="user">User name</label>
+    <input id="user" name="user" value="bernhard" size="30">
+  </div>
+  <div class="row">
+    <label for="mail">E-mail</label>
+    <input id="mail" type="email" name="mail" placeholder="name@example.com" size="30">
+  </div>
+  <div class="row">
+    <label for="password">Password</label>
+    <input id="password" type="password" name="password" value="secret12" size="30">
+  </div>
+  <div class="row">
+    <input type="checkbox" id="remember" checked> <label for="remember" style="display: inline">Stay signed in</label>
+  </div>
+  <div class="row">
+    <input type="submit" value="Sign in"> <input type="reset"> <button type="button">Forgot <b>password</b>?</button>
+    <input type="submit" value="Disabled" disabled>
+  </div>
+  <p>Inline: before <input size="8" value="mid"> after, <input type="text" size="4" disabled value="off"> greyed.</p>
+</form>
+</body>
+</html>

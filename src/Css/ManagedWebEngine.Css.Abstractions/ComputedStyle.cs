@@ -426,6 +426,11 @@ public sealed record ComputedStyle
         }
     }
 
+    // Form controls
+
+    /// <summary>None drops the native widget look of a form control, so author styles take over.</summary>
+    public Appearance Appearance { get; init; }
+
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
         public IReadOnlyList<string> Items { get; } = items;
@@ -747,3 +752,5 @@ public enum EmptyCells : byte { Show, Hide }
 public enum ObjectFit : byte { Fill, Contain, Cover, None, ScaleDown }
 
 public enum TextOverflow : byte { Clip, Ellipsis }
+
+public enum Appearance : byte { Auto, None }

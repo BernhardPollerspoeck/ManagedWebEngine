@@ -529,6 +529,8 @@ internal static partial class StyleComputer
                 return lengths.Px(value) is { } outlineOffset ? s with { OutlineOffset = outlineOffset } : s;
             case PropertyId.Cursor:
                 return Enum<Cursor>(value) is { } cursor ? s with { Cursor = cursor } : s;
+            case PropertyId.Appearance:
+                return Enum<Appearance>(value) is { } appearance ? s with { Appearance = appearance } : s;
             default:
                 return s;
         }
@@ -651,6 +653,7 @@ internal static partial class StyleComputer
         PropertyId.FontVariantLigatures => s with { FontVariantLigatures = source.FontVariantLigatures },
         PropertyId.FontFeatureSettings => s with { FontFeatureSettings = source.FontFeatureSettings },
         PropertyId.FontKerning => s with { FontKerning = source.FontKerning },
+        PropertyId.Appearance => s with { Appearance = source.Appearance },
         _ => s,
     };
 

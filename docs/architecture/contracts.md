@@ -762,6 +762,7 @@ public sealed record ComputedStyle
 
     // Custom properties (#1144): name to token text, var() substituted; inherited, empty and shared by default, compared by content
     public IReadOnlyDictionary<string, string> CustomProperties { get; init; }
+    public Appearance Appearance { get; init; }  // form controls: None drops the widget look
 }
 
 public readonly record struct Shadow(float OffsetX, float OffsetY, float Blur, float Spread, Color Color, bool Inset, bool IsCurrentColor = false);   // currentcolor inherits as the keyword

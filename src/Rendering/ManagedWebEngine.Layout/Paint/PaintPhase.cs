@@ -302,11 +302,36 @@ public sealed class PaintPhase : IPaintPhase
 
             var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
             var radii = Radii(box.Style, box.Size);
+            if (FormControlPainter.RenderedLegend(box) is { } legend)
+            {
+                PaintFieldset(box, position, borderBox, radii, legend);
+                AddOutline(box.Style, borderBox, radii);
+                return;
+            }
+
             PaintShadows(box.Style, borderBox, box.Border, radii, inset: false);
             PaintBackground(box.Style, box.Background, borderBox, box.Border, box.Padding, radii, box, position);
             PaintShadows(box.Style, borderBox, box.Border, radii, inset: true);
             PaintBorder(box.Style, borderBox, box.Border, radii);
+            FormControlPainter.PaintMarks(box, borderBox, Items);
             AddOutline(box.Style, borderBox, radii);
+        }
+
+        // A fieldset with a rendered legend: shadows, background and border start at the middle of the legend, and the top
+        // border leaves a gap behind the legend.
+        private void PaintFieldset(BoxFragment box, Point position, Rect borderBox, CornerRadii radii, BoxFragment legend)
+        {
+            var shift = Math.Max(0, (legend.Size.Height - box.Border.Top) / 2);
+            var rect = new Rect(borderBox.X, borderBox.Y + shift, borderBox.Width, Math.Max(0, borderBox.Height - shift));
+            PaintShadows(box.Style, rect, box.Border, radii, inset: false);
+            PaintBackground(box.Style, box.Background, rect, box.Border, box.Padding, radii, box, position);
+            PaintShadows(box.Style, rect, box.Border, radii, inset: true);
+            PaintBorder(box.Style, rect, box.Border with { Top = 0 }, radii);
+            var gapStart = borderBox.X + legend.Offset.X;
+            var gapEnd = gapStart + legend.Size.Width;
+            var top = box.Border with { Right = 0, Bottom = 0, Left = 0 };
+            PaintBorder(box.Style, new Rect(rect.X, rect.Y, Math.Max(0, gapStart - rect.X), box.Border.Top), top, default);
+            PaintBorder(box.Style, new Rect(gapEnd, rect.Y, Math.Max(0, rect.X + rect.Width - gapEnd), box.Border.Top), top, default);
         }
 
         private void AddOutline(ComputedStyle style, Rect borderBox, CornerRadii radii)
@@ -485,7 +510,7 @@ public sealed class PaintPhase : IPaintPhase
                 HasLine(style.BorderRightStyle) ? widths.Right : 0,
                 HasLine(style.BorderBottomStyle) ? widths.Bottom : 0,
                 HasLine(style.BorderLeftStyle) ? widths.Left : 0);
-            if (used.Top <= 0 && used.Right <= 0 && used.Bottom <= 0 && used.Left <= 0)
+            if ((used.Top <= 0 && used.Right <= 0 && used.Bottom <= 0 && used.Left <= 0) || borderBox.Width <= 0)
             {
                 return;
             }

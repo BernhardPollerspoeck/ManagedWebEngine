@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forms: styled with appearance none</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; background: #fafafa; }
+  form { width: 420px; }
+  input, select, button, textarea { appearance: none; font-size: 16px; }
+  .field { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 14px; padding: 8px 10px;
+    border: 2px solid #5b8; border-radius: 6px; background: #fff; color: #234; }
+  input[type=checkbox] { width: 18px; height: 18px; border: 2px solid #5b8; border-radius: 4px; background: #fff;
+    vertical-align: middle; }
+  input[type=checkbox][checked] { background: #5b8; }
+  .primary { padding: 10px 24px; border: none; border-radius: 20px; background: #2a7; color: #fff; font-weight: bold; }
+  .plain { border: 0; padding: 4px; background: #ddd; }
+</style>
+</head>
+<body>
+<h1>Styled form</h1>
+<form>
+  <label>Name <input class="field" value="Ada Lovelace"></label>
+  <label>Country <select class="field"><option>Austria</option><option>Germany</option></select></label>
+  <label>Message <textarea class="field" rows="3">Author styles take over the widgets.</textarea></label>
+  <p><input type="checkbox" checked> Subscribe (no check mark, the author's colour)
+     <input type="checkbox"> Not subscribed</p>
+  <p><button class="primary">Send</button> <input class="plain" type="reset"></p>
+</form>
+</body>
+</html>
