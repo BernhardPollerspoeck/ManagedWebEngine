@@ -151,7 +151,7 @@ dotnet src/Tooling/ManagedWebEngine.Mcp/bin/Release/net11.0/ManagedWebEngine.Mcp
 
 - Without options only the embedded fonts are used (like the headless host); `--system-fonts` adds the system fonts with the embedded ones as fallback. Wrong arguments exit with 2.
 - stdout carries only the MCP protocol; the server logs nothing.
-- Tools: `navigate(url)` (a URL or a local file path), `screenshot(full_page?)` (PNG image content), `read_page()` (title, URL, scroll position, text with `#` headings and `[n]` link markers, list of links), `click(link?, x?, y?)` (link number from `read_page`, or a point of the viewport in CSS px), `scroll(dy)`, `back()`, `forward()`, `reload()`. Every tool waits for load state Complete (and the frame after it) or 30 s, and returns failures (timeouts, failed navigations, no such link, no page yet) as tool errors.
+- Tools: `navigate(url)` (a URL or a local file path), `screenshot(full_page?)` (PNG image content), `read_page()` (title, URL, scroll position, text with `#` headings and `[n]` link markers, list of links), `click(link?, x?, y?)` (link number from `read_page`, or a point of the viewport in CSS px; a click that submits a form loads its result with the form's method and body), `scroll(dy)`, `back()`, `forward()`, `reload()`. Every tool waits for load state Complete (and the frame after it) or 30 s, and returns failures (timeouts, failed navigations, no such link, no page yet) as tool errors.
 - The engine never navigates on its own: a click on a link is reported by the engine, and the server navigates and keeps the history.
 
 Register it with an MCP client, for example Claude Code (use the absolute path of the built dll):
