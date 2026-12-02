@@ -261,6 +261,17 @@ public sealed class InProcessEngineTests
     }
 
     [Fact]
+    public async Task SerializeDocument_is_answered_with_the_same_id_and_empty_html_before_the_first_document()
+    {
+        await using var connection = InProcessEngine.Start(Fakes.Services());
+        var page = new PageId(1);
+        await connection.SendAsync(new CreatePage(page, 800, 600, 1), TestContext.Current.CancellationToken);
+        await connection.SendAsync(new SerializeDocument(page, 7), TestContext.Current.CancellationToken);
+
+        Assert.Equal(new DocumentSerialized(page, 7, string.Empty), await ReadUntilAsync<DocumentSerialized>(connection, page));
+    }
+
+    [Fact]
     public async Task A_message_for_an_unknown_page_is_an_engine_fault()
     {
         await using var connection = InProcessEngine.Start(Fakes.Services());

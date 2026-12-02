@@ -1903,3 +1903,10 @@ public sealed record CachedResponse(Url Url, int Status, string StatusText, Head
 | 4.1 | one `HttpClient` over one `SocketsHttpHandler` | plus one pooled client and handler per distinct proxy setting (`IWebProxy` with `NetworkCredential`, bypass by host pattern and loopback); the direct handler uses no system or environment proxy (`UseProxy = false`); `HttpRequestError.ProxyTunnelError` maps to `ConnectionRefused` (so Core reports `ConnectionFailed`). The clients per proxy setting stay until the transport is disposed (their idle connections close after the handler's one-minute idle timeout); a disposed transport throws `ObjectDisposedException` | requests of a page without a proxy connect directly; a failing proxy is a failed connection |
 | 8.1 | — | `HttpTransportContract` checks the proxy for every transport: a request with a `ProxyRoute` reaches the target only through the proxy (absolute form), a request without one connects directly, loopback and bypass-list hosts connect directly, HTTP proxy authentication, an unreachable HTTP or SOCKS5 proxy is `ConnectionRefused`. `ProxyRoute`'s text masks the password | the contract change of `HttpRequest` |
 | 4.8 | — | the page keeps its proxy; the resource loader sends it with every http and https request of the navigation (document, redirects, style sheets, imports, images) | every request of a page, subresources included, goes through its proxy |
+
+### 9.19 Changes found while adding the CDP server (#1160)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 5.1, 5.2 | — | new host message `SerializeDocument(Page, long RequestId)` and engine message `DocumentSerialized(Page, long RequestId, string Html)`: the shown document (doctype and root element) serialized by Core's HTML serializer, empty before the first document | `DOM.getOuterHTML` of the CDP server |
+| 9.2 | CDP postponed | `src/Tooling/ManagedWebEngine.Cdp` (references only Host.Abstractions; Kestrel from the ASP.NET Core shared framework) and the headless console command `serve --cdp-port` | #1160, first step towards Playwright and agent control |

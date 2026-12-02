@@ -324,6 +324,9 @@ internal sealed class Page : IDisposable
         _loading = null;
     }
 
+    /// <summary>The shown document as HTML; empty before the first document.</summary>
+    public string SerializeDocument() => _document is { } document ? HtmlSerializer.Serialize(document) : string.Empty;
+
     public void Acknowledge(long frameId)
     {
         if (frameId == _frameId && _unackedFrame is { } buffer)
