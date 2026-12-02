@@ -8,7 +8,8 @@ namespace ManagedWebEngine.Host.Avalonia;
 /// are the page's accessibility tree as <see cref="PageNodeAutomationPeer"/>s (the document node first) and the scrollbar. It
 /// mirrors the engine's <see cref="AccessibilityTree"/> and applies every <see cref="AccessibilityTreeChanged"/>, the focused
 /// node included. Avalonia 12.1 raises the platform's focus event only for controls (its embedded-root interface is not
-/// implementable outside Avalonia), so a focus move inside the page is not announced as a focus event (see README).
+/// implementable outside Avalonia), so the page surface gives the keyboard focus to a focus proxy whose peer is the focused
+/// node's peer, and the window announces it.
 /// </summary>
 internal sealed class WebViewAutomationPeer : ControlAutomationPeer
 {
@@ -116,6 +117,7 @@ internal sealed class WebViewAutomationPeer : ControlAutomationPeer
         }
 
         _focusedId = _nodes.Values.FirstOrDefault(node => node.States.HasFlag(AccessibilityStates.Focused)).Id;
+        Owner.SetFocusedNode(FocusedPeer);
     }
 
     /// <summary>The peer of the page's focused node (null if none has the focus).</summary>
