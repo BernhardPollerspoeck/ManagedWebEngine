@@ -19,10 +19,10 @@ public static class HeadlessRenderer
     /// Renders <paramref name="url"/> at a viewport of <paramref name="width"/> × <paramref name="height"/> CSS px and
     /// <paramref name="scale"/> device pixels per CSS px. With <paramref name="fullPage"/> the viewport grows to the
     /// document's height first. When the document cannot be loaded, the engine's error page is written and the result
-    /// carries the error.
+    /// carries the error. Every console line of the page goes to <paramref name="console"/>, if given.
     /// </summary>
     public static async Task<HeadlessRenderResult> RenderToPngAsync(string url, int width, int height, float scale, bool fullPage,
-        string outputPath, CancellationToken cancellationToken = default)
+        string outputPath, CancellationToken cancellationToken = default, Action<ConsoleMessage>? console = null)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(outputPath);
@@ -52,6 +52,10 @@ public static class HeadlessRenderer
 
                 case EngineFault fault:
                     return new HeadlessRenderResult($"Engine fault: {fault.Message}", PngWritten: false);
+
+                case ConsoleMessage line:
+                    console?.Invoke(line);
+                    break;
 
                 case DocumentSizeChanged size:
                     documentHeight = size.Height;

@@ -175,6 +175,26 @@ public sealed class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task Console_lines_of_the_page_scripts_reach_the_host_and_the_page_renders()
+    {
+        var page = Path.Combine(_folder, "script.html");
+        await File.WriteAllTextAsync(page, "<p>text</p><script>console.warn('from', 'script'); missing();</script>",
+            TestContext.Current.CancellationToken);
+        var output = Path.Combine(_folder, "out", "script.png");
+        var lines = new List<string>();
+
+        var result = await HeadlessRenderer.RenderToPngAsync(new Uri(page).AbsoluteUri, 160, 120, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken, message => lines.Add(ConsoleLine.Format(message)));
+
+        Assert.True(result.Succeeded, result.Error);
+        var source = new Uri(page).AbsoluteUri;
+        Assert.Equal(2, lines.Count);
+        Assert.Equal($"[console.warn] from script ({source}:1)", lines[0]);
+        Assert.StartsWith("[console.error] Uncaught ReferenceError", lines[1], StringComparison.Ordinal);
+        Assert.True(File.Exists(output));
+    }
+
+    [Fact]
     public async Task Scale_multiplies_the_image_size_and_full_page_grows_to_the_document()
     {
         await using var server = LocalServer.Start(Files());

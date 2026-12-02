@@ -80,6 +80,7 @@ internal sealed class MainWindow : Window
             DemoLog.Error(e.Message, e.Exception);
             ShowError(e.Exception is null ? e.Message : $"Unexpected error: {e.Exception.Message} (details in {DemoLog.FilePath})");
         };
+        _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
         {
             _view.Navigate(start);

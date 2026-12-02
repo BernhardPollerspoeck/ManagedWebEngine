@@ -41,3 +41,15 @@ public sealed class WebViewErrorEventArgs(string message, Exception? exception) 
     /// <summary>The exception, or null for a fault the engine reported.</summary>
     public Exception? Exception { get; } = exception;
 }
+
+/// <summary>A console line of the page: its level, text, and the script URL and line it came from (empty and 0 if unknown).</summary>
+public sealed class WebViewConsoleMessageEventArgs(ConsoleLevel level, string text, string source, int line) : EventArgs
+{
+    public ConsoleLevel Level { get; } = level;
+
+    public string Text { get; } = text;
+
+    public string Source { get; } = source;
+
+    public int Line { get; } = line;
+}

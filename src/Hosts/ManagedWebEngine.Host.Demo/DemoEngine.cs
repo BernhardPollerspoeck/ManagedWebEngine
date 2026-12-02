@@ -14,6 +14,7 @@ using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
 
@@ -47,6 +48,7 @@ internal static class DemoEngine
             Paint = new SkiaPaintBackend(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
+            Script = new JintScriptEngine(),
         });
     }
 }

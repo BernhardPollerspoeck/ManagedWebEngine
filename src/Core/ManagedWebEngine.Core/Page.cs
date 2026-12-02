@@ -8,6 +8,7 @@ using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
+using ManagedWebEngine.Script;
 
 namespace ManagedWebEngine.Core;
 
@@ -43,6 +44,8 @@ internal sealed partial class Page : IDisposable
     private bool _loadsDone;
     private bool _interactiveSent;
     private bool _completeSent;
+    private bool _scriptsReady;
+    private ScriptRunner? _scripts;
 
     private IRenderSurface? _surface;
     private long _frameId;
@@ -396,7 +399,8 @@ internal sealed partial class Page : IDisposable
         _unackedFrame = handle;
         Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle));
 
-        if (!_interactiveSent)
+        // Interactive follows the script phases: the parser-blocking and the deferred scripts have run.
+        if (!_interactiveSent && _scriptsReady)
         {
             _interactiveSent = true;
             Publish(new LoadStateChanged(_id, _navigation, LoadState.Interactive));
@@ -408,6 +412,8 @@ internal sealed partial class Page : IDisposable
     public void Dispose()
     {
         Stop();
+        _scripts?.Dispose();
+        _scripts = null;
         _surface?.Dispose();
         _surface = null;
         if (_unackedFrame is { } buffer)
@@ -505,6 +511,9 @@ internal sealed partial class Page : IDisposable
         _input = new InputState();
         ResetSelection();
         _loadsDone = false;
+        _scriptsReady = false;
+        _scripts?.Dispose();
+        _scripts = null;
         _interactiveSent = false;
         _completeSent = false;
         _images.Clear();
@@ -515,9 +524,17 @@ internal sealed partial class Page : IDisposable
         // The computed styles name the background images; the first rendering update runs while the images load.
         _styleEngine.UpdateStyles(document, StyleEnvironment);
         var imageUrls = CollectImageUrls(document, baseUrl);
-        var fontFaces = sheets.SelectMany(sheet => FontFaces(sheet.Rules));
-        await Task.WhenAll(imageUrls.Select(url => LoadImageAsync(document, url, cancellationToken))
-            .Concat(fontFaces.Select(rule => LoadFontAsync(document, rule, cancellationToken))));
+        var images = Task.WhenAll(imageUrls.Select(url => LoadImageAsync(document, url, cancellationToken))
+            .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken))));
+
+        // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
+        // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
+        var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        _scriptsReady = true;
+        _needsFrame = true;
+
+        await Task.WhenAll(images, asyncScripts);
         cancellationToken.ThrowIfCancellationRequested();
 
         _loadsDone = true;
@@ -533,6 +550,150 @@ internal sealed partial class Page : IDisposable
         SupportsRule { Supported: true } supports => FontFaces(supports.Rules),
         _ => Enumerable.Empty<FontFaceRule>(),
     });
+
+    /// <summary>
+    /// Collects the document's scripts, starts fetching the external ones, runs the classic scripts in document order and
+    /// then the deferred ones. Returns the task of the async scripts, which run whenever they arrive.
+    /// </summary>
+    private async Task<Task> RunScriptsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
+    {
+        if (_services.Script is not { } engine)
+        {
+            return Task.CompletedTask;
+        }
+
+        var blocking = new List<Task<ScriptSource?>>();
+        var deferred = new List<Task<ScriptSource?>>();
+        var asynchronous = new List<Task>();
+        foreach (var element in Elements(document))
+        {
+            if (element.LocalName != HtmlNames.Script)
+            {
+                continue;
+            }
+
+            var scripts = _scripts ??= new ScriptRunner(engine, document.Url.Href, _services.ScriptLimits,
+                (level, text, source, line) => Publish(new ConsoleMessage(_id, level, text, source, line)));
+            var kind = ScriptKindOf(element);
+            if (kind == ScriptKind.Module)
+            {
+                scripts.Log(ConsoleLevel.Warn, "Module scripts are not supported yet; the script was skipped.",
+                    element.GetAttribute("src") ?? document.Url.Href);
+                continue;
+            }
+
+            if (kind != ScriptKind.Classic || element.HasAttribute("nomodule"))
+            {
+                continue;
+            }
+
+            if (element.GetAttribute("src") is not { } src)
+            {
+                var text = element.TextContent ?? string.Empty;
+                blocking.Add(Task.FromResult<ScriptSource?>(new ScriptSource(text, document.Url.Href)));
+                continue;
+            }
+
+            if (src.Trim().Length == 0 || !Url.TryParse(src.Trim(), baseUrl, out var url))
+            {
+                scripts.Log(ConsoleLevel.Error, $"The script source \"{src}\" is not a valid URL.", document.Url.Href);
+                continue;
+            }
+
+            var fetch = FetchScriptAsync(scripts, url!, element.GetAttribute("charset"), document, cancellationToken);
+            if (element.HasAttribute("async"))
+            {
+                asynchronous.Add(RunWhenFetchedAsync(scripts, fetch, document, cancellationToken));
+            }
+            else if (element.HasAttribute("defer"))
+            {
+                deferred.Add(fetch);
+            }
+            else
+            {
+                blocking.Add(fetch);
+            }
+        }
+
+        foreach (var fetch in blocking.Concat(deferred))
+        {
+            var source = await fetch;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (source is not null && _document == document)
+            {
+                _scripts?.Run(source);
+            }
+        }
+
+        return Task.WhenAll(asynchronous);
+    }
+
+    private async Task RunWhenFetchedAsync(ScriptRunner scripts, Task<ScriptSource?> fetch, Document document,
+        CancellationToken cancellationToken)
+    {
+        var source = await fetch;
+        if (source is not null && !cancellationToken.IsCancellationRequested && _document == document)
+        {
+            scripts.Run(source);
+        }
+    }
+
+    /// <summary>
+    /// An external classic script, decoded with a byte order mark, else the response's charset, else the element's
+    /// charset attribute, else the document's encoding. A failed load is reported to the console and gives null.
+    /// </summary>
+    private async Task<ScriptSource?> FetchScriptAsync(ScriptRunner scripts, Url url, string? charsetAttribute, Document document,
+        CancellationToken cancellationToken)
+    {
+        LoadedResource resource;
+        try
+        {
+            resource = await _loader.LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(document.Url), cancellationToken);
+        }
+        catch (NetException exception)
+        {
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the script {url.Href}: {exception.Message}", url.Href);
+            return null;
+        }
+
+        if (resource.Status is < 200 or >= 300)
+        {
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the script {url.Href}: HTTP status {resource.Status}.", url.Href);
+            return null;
+        }
+
+        var charset = resource.Charset ?? (string.IsNullOrWhiteSpace(charsetAttribute) ? document.CharacterSet : charsetAttribute.Trim());
+        return new ScriptSource(DecodeText(resource.Body, charset), resource.Url.Href);
+    }
+
+    private enum ScriptKind { Classic, Module, Data }
+
+    private static readonly HashSet<string> JavaScriptMimeTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript",
+        "text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
+        "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript",
+        "text/x-ecmascript", "text/x-javascript",
+    };
+
+    /// <summary>The script's type (HTML "prepare the script element"): classic, module, or a data block that never runs.</summary>
+    private static ScriptKind ScriptKindOf(Element script)
+    {
+        var type = script.GetAttribute("type");
+        var language = script.GetAttribute("language");
+        if (type is null ? string.IsNullOrEmpty(language) : type.Length == 0)
+        {
+            return ScriptKind.Classic;
+        }
+
+        var essence = (type ?? "text/" + language).Trim(' ', '\t', '\n', '\f', '\r');
+        if (JavaScriptMimeTypes.Contains(essence))
+        {
+            return ScriptKind.Classic;
+        }
+
+        return essence.Equals("module", StringComparison.OrdinalIgnoreCase) ? ScriptKind.Module : ScriptKind.Data;
+    }
 
     private async Task<IReadOnlyList<StyleSheet>> LoadStyleSheetsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
     {

@@ -162,6 +162,12 @@ public readonly record struct ProxySettings(ProxyScheme Scheme, string Host, int
 /// <summary>Http and Https: an HTTP proxy reached over plain TCP or over TLS; Socks5: a SOCKS5 proxy.</summary>
 public enum ProxyScheme : byte { Http, Https, Socks5 }
 
+/// <summary>
+/// A console line of the page: a script's console call, or an error the engine reports there (an uncaught script error,
+/// a script that failed to load or was skipped). Source is the script's URL, Line its 1-based line (0 if unknown).
+/// </summary>
+public sealed record ConsoleMessage(PageId Page, ConsoleLevel Level, string Text, string Source, int Line) : EngineMessage(Page);
+
 public enum PointerAction : byte { Move, Down, Up, Leave }
 
 public enum MouseButton : byte { None, Left, Middle, Right, Back, Forward }
@@ -187,3 +193,5 @@ public enum CursorKind : byte
     NotAllowed, Grab, Grabbing, AllScroll, ColResize, RowResize, NResize, EResize, SResize, WResize, NeResize, NwResize, SeResize,
     SwResize, EwResize, NsResize, NeswResize, NwseResize, ZoomIn, ZoomOut,
 }
+
+public enum ConsoleLevel : byte { Log, Info, Warn, Error, Debug }

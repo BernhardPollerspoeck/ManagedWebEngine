@@ -1911,3 +1911,12 @@ public sealed record CachedResponse(Url Url, int Status, string StatusText, Head
 |---|---|---|---|
 | 5.1, 5.2 | — | new host message `SerializeDocument(Page, long RequestId)` and engine message `DocumentSerialized(Page, long RequestId, string Html)`: the shown document (doctype and root element) serialized by Core's HTML serializer, empty before the first document | `DOM.getOuterHTML` of the CDP server |
 | 9.2 | CDP postponed | `src/Tooling/ManagedWebEngine.Cdp` (references only Host.Abstractions; Kestrel from the ASP.NET Core shared framework) and the headless console command `serve --cdp-port` | #1160, first step towards Playwright and agent control |
+
+### 9.20 Changes found while laying the JavaScript foundation (#1164)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 6 | no Script area | `ManagedWebEngine.Script.Abstractions` → Dom; `ManagedWebEngine.Script.Jint` → Script.Abstractions, Dom + Jint; Core → Script.Abstractions; hosts name `JintScriptEngine` in their composition roots | the page's classic scripts run behind an own contract (no Jint type in it) |
+| 4.8 | no scripts | `EngineServices.Script` (optional; without it scripts do not run) and `EngineServices.ScriptLimits`; Core collects the scripts after the whole-document parse (Q13), fetches external ones, runs classic scripts in document order, then `defer`, `async` on arrival; owns the timers and the microtask queue (a checkpoint after every script and timer callback); Interactive waits for the blocking and deferred scripts, Complete also for the async ones | ticket #1164 |
+| 4.8 | — | promise reactions run in Jint's own job queue at the end of each script or callback, `queueMicrotask` callbacks in Core's checkpoint right after it; the two queues are not interleaved | Jint keeps its promise jobs internal; exact interleaving comes with the own engine |
+| 5.2 | — | new engine message `ConsoleMessage(Page, ConsoleLevel Level, string Text, string Source, int Line)` (Log, Info, Warn, Error, Debug) | console output of the page and uncaught script errors reach the host |

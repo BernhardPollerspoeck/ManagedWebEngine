@@ -4,6 +4,7 @@ using ManagedWebEngine.Images;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint;
+using ManagedWebEngine.Script;
 using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Core;
@@ -35,4 +36,10 @@ public sealed record EngineServices
 
     /// <summary>SVG images; without it, an SVG image stays broken.</summary>
     public IVectorImageDecoder? VectorImages { get; init; }
+
+    /// <summary>The script engine; without one the page's scripts do not run.</summary>
+    public IScriptEngine? Script { get; init; }
+
+    /// <summary>The limits of every script and script callback.</summary>
+    public ScriptLimits ScriptLimits { get; init; } = ScriptLimits.Default;
 }

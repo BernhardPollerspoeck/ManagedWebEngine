@@ -91,6 +91,9 @@ public sealed class WebView : Control
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
 
+    /// <summary>A console line of the page's scripts (console.log and the others, uncaught script errors).</summary>
+    public event EventHandler<WebViewConsoleMessageEventArgs>? ConsoleMessageReceived;
+
     /// <summary>The engine's end of the channel; set it before the view is shown. The host owns and disposes it.</summary>
     public IEngineConnection? Connection { get; set; }
 
@@ -344,6 +347,10 @@ public sealed class WebView : Control
                     Navigate(link.Url);
                 }
 
+                break;
+
+            case ConsoleMessage line:
+                ConsoleMessageReceived?.Invoke(this, new WebViewConsoleMessageEventArgs(line.Level, line.Text, line.Source, line.Line));
                 break;
 
             case EngineFault fault:

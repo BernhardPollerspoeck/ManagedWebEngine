@@ -3,9 +3,9 @@ using System.Runtime.InteropServices;
 using ManagedWebEngine.Cdp;
 using ManagedWebEngine.Host.Headless;
 
-// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]
+// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console]
 // serve --cdp-port <port> [--width 1024] [--height 768]
-const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]\n"
+const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console]\n"
     + "       serve --cdp-port <port> [--width 1024] [--height 768]";
 
 if (args.Length >= 1 && args[0] == "serve")
@@ -25,6 +25,7 @@ var width = 1024;
 var height = 768;
 var scale = 1f;
 var fullPage = false;
+var printConsole = false;
 for (var i = 1; i < args.Length; i++)
 {
     var arg = args[i];
@@ -48,6 +49,9 @@ for (var i = 1; i < args.Length; i++)
             break;
         case "--full-page":
             fullPage = true;
+            break;
+        case "--console":
+            printConsole = true;
             break;
         default:
             if (target is null && !arg.StartsWith("--", StringComparison.Ordinal))
@@ -74,7 +78,8 @@ var url = File.Exists(target) ? new Uri(Path.GetFullPath(target)).AbsoluteUri : 
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 try
 {
-    var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage, output, timeout.Token);
+    var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage, output, timeout.Token,
+        printConsole ? message => Console.WriteLine(ConsoleLine.Format(message)) : null);
     if (!result.Succeeded)
     {
         Console.Error.WriteLine($"Failed to render {url}: {result.Error}");

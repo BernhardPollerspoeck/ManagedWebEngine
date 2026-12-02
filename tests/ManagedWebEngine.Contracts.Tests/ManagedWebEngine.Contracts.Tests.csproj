@@ -12,6 +12,7 @@
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Paint.Abstractions\ManagedWebEngine.Paint.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout.Abstractions\ManagedWebEngine.Layout.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
@@ -24,6 +25,7 @@
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Images.Svg\ManagedWebEngine.Images.Svg.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
+    <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Images\Fixtures\*" CopyToOutputDirectory="PreserveNewest" LinkBase="Images\Fixtures" />
