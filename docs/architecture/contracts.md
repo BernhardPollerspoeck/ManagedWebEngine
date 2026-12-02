@@ -420,6 +420,7 @@ public enum NetErrorKind : byte { NameResolution, ConnectionRefused, ConnectionR
 - **Redirects are not followed by the transport** (refinement): the Fetch standard handles redirects above the transport (later for CORS, mixed content and the redirect count), so Core's resource loader follows them (section 4.8).
 - **Schemes:** only `http` and `https`. `file:`, `data:` and `about:blank` are handled by Core's loader, not by a transport.
 - **Proxy:** the plan wants a route per tab or per request. M1 needs none; a `ProxyRoute? Proxy` property on `HttpRequest` comes with the proxy ticket (additive).
+- **HTTP cache:** `IHttpCache` with its in-memory implementation `ManagedWebEngine.Net.Cache` came with #1158; see section 9.7.
 - **TLS contract:** not created in M1. The plan's second network contract ("secure connection") only matters once the own HTTP stack exists, because HttpClient does not accept an injected TLS implementation (plan, "Networking"). A placeholder interface would have no implementation and no caller, so it is left out until `Net.Native` starts.
 
 **Cookie store** (#1157, see section 9.7): `ICookieStore` in the same project keeps the cookies of an engine (RFC 6265bis). Core's resource loader asks it for the `Cookie` header of every http hop and hands it every response's `Set-Cookie` headers; the transport itself stays cookie-free.
@@ -1448,6 +1449,8 @@ ManagedWebEngine.Host.Abstractions       (no references)
 
 ManagedWebEngine.Net.HttpClient          → Net.Abstractions, Dom
 ManagedWebEngine.Net.Cookies             → Net.Abstractions, Dom
+
+ManagedWebEngine.Net.Cache               → Net.Abstractions, Dom
 ManagedWebEngine.Html.AngleSharp         → Html.Abstractions, Dom                         + AngleSharp
 ManagedWebEngine.Css.AngleSharp          → Css.Abstractions, Dom                          + AngleSharp, AngleSharp.Css
 ManagedWebEngine.Text.HarfBuzz           → Text.Abstractions, Dom                         + HarfBuzzSharp, SkiaSharp (font discovery)
@@ -1848,3 +1851,31 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 4.1 | — | SameSite is schemeful (same scheme and registrable domain). A top-level navigation sends Lax and None cookies, Strict only when it is same-site with its initiator; a navigation started by the host or the user counts as same-site. A cross-site subresource sends only None cookies (which must be Secure) and cannot set Lax or Strict ones | #1157 |
 | 4.1 | — | public suffixes: a short built-in list of common suffixes (country second levels such as `co.uk`, common hosting suffixes such as `github.io`) plus every top-level label, instead of the full Public Suffix List (MPL-2.0 data, out of scope). A domain cookie on a suffix missing from the list (e.g. `Domain=blogspot.de`) is accepted where a browser would reject it | #1157, open point |
 | 4.8 | resource loader without cookies | `EngineServices.Cookies`; the loader adds the `Cookie` header and stores `Set-Cookie` on every hop of a redirect chain; documents load as `CookieContext.Navigation`, style sheets, imports and images as `CookieContext.Subresource(document URL)`; `file:`, `data:` and `about:` never touch the store. Both composition roots use `InMemoryCookieStore` | #1157 |
+
+### 9.17 In-memory HTTP cache (#1158)
+
+New contract `IHttpCache` in `Net.Abstractions`, implemented by the new project `ManagedWebEngine.Net.Cache` (`MemoryHttpCache`); contract tests in `tests/ManagedWebEngine.Contracts.Tests/Net/HttpCacheContract.cs`.
+
+```csharp
+namespace ManagedWebEngine.Net;
+
+public interface IHttpCache                                   // a private cache, RFC 9111 subset; thread-safe
+{
+    CachedResponse? Lookup(HttpRequest request);              // fresh or stale; null on a miss, a Vary mismatch or request no-store
+    bool Store(HttpRequest request, HttpResponse response, byte[] body);   // false (and the URL's old entry dropped) if not storable
+    void AddConditionalHeaders(CachedResponse stored, HeaderList requestHeaders);   // If-None-Match from ETag, If-Modified-Since from Last-Modified
+    CachedResponse Freshen(HttpRequest request, CachedResponse stored, HttpResponse notModified);   // a 304: its headers replace the stored ones
+}
+
+public sealed record CachedResponse(Url Url, int Status, string StatusText, HeaderList Headers, byte[] Body)
+{
+    public bool IsFresh { get; init; }                        // for the request it was looked up for
+}
+```
+
+- **Stored:** only GET, only the statuses 200, 203, 204, 300, 301, 404 and 410 (redirects are cached per hop, Core's loader follows them); not with `no-store` in the request or the response, not with `Vary: *`. A response with neither explicit freshness (`max-age`, `Expires`) nor a validator (`ETag`, `Last-Modified`) is not stored either, since it could never be used. One response per URL (without fragment); a newer response replaces it.
+- **Freshness:** `max-age`, else `Expires` minus `Date` (an invalid `Expires` is expired), else 10 % of `Date` minus `Last-Modified`; `s-maxage` is ignored and `private` is stored (private cache). Age = max(now − `Date`, `Age`) at arrival plus the time since; the response delay counts as zero. Response `no-cache` is always stale. Request directives: `no-cache` and `max-age=0` make it stale, `max-age=N` when older than N seconds, `no-store` bypasses the cache.
+- **Vary:** the stored request's values of the named headers must equal the new request's (headers the engine does not send count as absent).
+- **Size:** `MemoryHttpCache(long maxBytes = 50 MB, TimeProvider? clock = null)`; an entry counts its body plus its header text; least recently used entries (lookups count as use) go first, an entry larger than the limit is not stored.
+- **Core:** `EngineServices.HttpCache` (optional; without it every request goes to the network) is shared by all pages of an engine. The resource loader asks the cache for every hop: a fresh response is used as is; for a stale one it adds the validators, and a 304 becomes the cached body with the updated headers; any other response is stored. `Reload` sends `Cache-Control: max-age=0` on every load of that navigation (document, style sheets, images), so everything is revalidated. Both composition roots use `MemoryHttpCache` with the default limit.
+- Not included: disk cache, service workers, stale-while-revalidate, range requests, invalidation by unsafe methods.

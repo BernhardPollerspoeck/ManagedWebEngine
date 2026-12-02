@@ -25,6 +25,7 @@ src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Ne
 src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (Images.Skia, Paint.Skia, ...)
 src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
 src/Net/ManagedWebEngine.Net.Cookies      ICookieStore: in-memory cookie jar (RFC 6265bis) with a small built-in public suffix list
+src/Net/ManagedWebEngine.Net.Cache    IHttpCache in memory: size-limited LRU, shared by an engine's pages (RFC 9111 subset)
 src/Rendering/ManagedWebEngine.Images.Svg     IVectorImageDecoder: SVG images with Svg.Skia, rasterised at the drawn size (Core's image cache asks per frame)
 src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL; Noto Sans Hebrew and Arabic for fallback), page web fonts (CSS font matching, unicode-range, WOFF 1.0)
 src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities; IBidiResolver: own UAX #9 bidi levels (BidiData.Generated.cs from the Unicode data files)

@@ -5,5 +5,6 @@
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
+    <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
   </ItemGroup>
 </Project>

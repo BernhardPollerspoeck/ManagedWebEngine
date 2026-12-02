@@ -1,6 +1,7 @@
 using System.Text;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Net.Cookies;
+using ManagedWebEngine.Net.Cache;
 
 namespace ManagedWebEngine.Core.Tests;
 
@@ -54,6 +55,21 @@ public sealed class ResourceLoaderTests
 
         Assert.Equal("http://example.test/a/target", loaded.Url.Href);
         Assert.Equal(["http://example.test/a/start", "http://example.test/a/target"], transport.Requested);
+    }
+
+    [Fact]
+    public async Task A_cacheable_redirect_is_cached_per_hop()
+    {
+        var transport = new PermanentRedirect();
+        var loader = new ResourceLoader(transport, new InMemoryCookieStore(), new MemoryHttpCache());
+
+        await loader.LoadAsync(Fakes.Url("http://example.test/old"), RequestDestination.Document, CookieContext.Navigation,
+            TestContext.Current.CancellationToken);
+        var second = await loader.LoadAsync(Fakes.Url("http://example.test/old"), RequestDestination.Document, CookieContext.Navigation,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal("http://example.test/new", second.Url.Href);
+        Assert.Equal(["http://example.test/old", "http://example.test/new", "http://example.test/new"], transport.Requested);
     }
 
     [Theory]
@@ -143,6 +159,35 @@ public sealed class ResourceLoaderTests
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,
                 Body = new MemoryStream(Encoding.UTF8.GetBytes("<p>done")),
+            });
+        }
+    }
+
+    /// <summary>/old answers 301 to /new (cacheable for an hour); /new answers 200 without freshness or validators.</summary>
+    private sealed class PermanentRedirect : IHttpTransport
+    {
+        public List<string> Requested { get; } = [];
+
+        public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
+        {
+            Requested.Add(request.Url.Href);
+            var headers = new HeaderList();
+            var redirect = request.Url.Path == "/old";
+            if (redirect)
+            {
+                headers.Add("Location", "/new");
+                headers.Add("Cache-Control", "max-age=3600");
+            }
+
+            headers.Add("Content-Type", "text/html");
+            return Task.FromResult(new HttpResponse
+            {
+                Url = request.Url,
+                Status = redirect ? 301 : 200,
+                StatusText = redirect ? "Moved Permanently" : "OK",
+                Headers = headers,
+                Protocol = HttpProtocol.Http11,
+                Body = new MemoryStream(Encoding.UTF8.GetBytes("<p>new")),
             });
         }
     }

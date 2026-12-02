@@ -16,6 +16,9 @@ public sealed record EngineServices
     /// <summary>The cookie jar, shared by all pages of the engine; a host can supply its own (e.g. a persistent one).</summary>
     public required ICookieStore Cookies { get; init; }
 
+    /// <summary>The HTTP cache shared by the engine's pages; without one every request goes to the network.</summary>
+    public IHttpCache? HttpCache { get; init; }
+
     public required IHtmlParser Html { get; init; }
     public required ICssParser CssParser { get; init; }
     public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }

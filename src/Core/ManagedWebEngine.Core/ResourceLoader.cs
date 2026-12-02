@@ -9,12 +9,16 @@ internal sealed record LoadedResource(Url Url, int Status, string? MimeType, str
 
 /// <summary>
 /// The resource loader (design section 4.8): http and https through <see cref="IHttpTransport"/> with up to 20 redirects,
-/// file: from the file system, data: decoded here, about:blank. Failures throw <see cref="NetException"/>.
-/// Every http hop sends the cookies of <see cref="ICookieStore"/> and stores the response's Set-Cookie headers.
+/// asking the HTTP cache first if there is one (section 9.7), file: from the file system, data: decoded here,
+/// about:blank. Failures throw <see cref="NetException"/>. Every http hop sends the cookies of <see cref="ICookieStore"/>
+/// and stores the Set-Cookie headers of the responses that come from the network.
 /// </summary>
-internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies)
+internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, IHttpCache? cache = null)
 {
     private const int MaxRedirects = 20;
+
+    /// <summary>True during a reload: requests carry <c>Cache-Control: max-age=0</c>, so cached responses are revalidated.</summary>
+    public bool Revalidate { get; set; }
 
     /// <param name="cookieContext">The SameSite context: a top-level navigation or a subresource of a document.</param>
     public async Task<LoadedResource> LoadAsync(Url url, RequestDestination destination, CookieContext cookieContext,
@@ -48,11 +52,15 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies)
                 headers.Add("Cookie", string.Join("; ", requestCookies.Select(c => c.Name.Length == 0 ? c.Value : c.Name + "=" + c.Value)));
             }
 
+            if (Revalidate)
+            {
+                headers.Add("Cache-Control", "max-age=0");
+            }
+
             var request = new HttpRequest(url, "GET", headers) { Destination = destination };
-            await using var response = await http.SendAsync(request, cancellationToken);
-            cookies.SetCookies(url, response.Headers, cookieContext);
-            var location = response.Headers.Get("Location");
-            if (response.Status is 301 or 302 or 303 or 307 or 308 && location is not null)
+            var (status, responseHeaders, body) = await FetchAsync(request, cookieContext, cancellationToken);
+            var location = responseHeaders.Get("Location");
+            if (status is 301 or 302 or 303 or 307 or 308 && location is not null)
             {
                 if (redirects == MaxRedirects)
                 {
@@ -68,11 +76,39 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies)
                 continue;
             }
 
-            using var buffer = new MemoryStream();
-            await response.Body.CopyToAsync(buffer, cancellationToken);
-            var (mimeType, charset) = ParseContentType(response.Headers.Get("Content-Type"));
-            return new LoadedResource(url, response.Status, mimeType, charset, buffer.ToArray());
+            var (mimeType, charset) = ParseContentType(responseHeaders.Get("Content-Type"));
+            return new LoadedResource(url, status, mimeType, charset, body);
         }
+    }
+
+    /// <summary>One hop: a fresh cached response, or the network with a conditional request for a stale one (304 = the cached body).</summary>
+    private async Task<(int Status, HeaderList Headers, byte[] Body)> FetchAsync(HttpRequest request, CookieContext cookieContext,
+        CancellationToken cancellationToken)
+    {
+        var cached = cache?.Lookup(request);
+        if (cached is { IsFresh: true })
+        {
+            return (cached.Status, cached.Headers, cached.Body);
+        }
+
+        if (cached is not null)
+        {
+            cache!.AddConditionalHeaders(cached, request.Headers);
+        }
+
+        await using var response = await http.SendAsync(request, cancellationToken);
+        cookies.SetCookies(request.Url, response.Headers, cookieContext);
+        if (cached is not null && response.Status == 304)
+        {
+            var freshened = cache!.Freshen(request, cached, response);
+            return (freshened.Status, freshened.Headers, freshened.Body);
+        }
+
+        using var buffer = new MemoryStream();
+        await response.Body.CopyToAsync(buffer, cancellationToken);
+        var body = buffer.ToArray();
+        cache?.Store(request, response, body);
+        return (response.Status, response.Headers, body);
     }
 
     private static async Task<LoadedResource> LoadFileAsync(Url url, CancellationToken cancellationToken)
