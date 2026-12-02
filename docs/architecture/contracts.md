@@ -607,7 +607,7 @@ public sealed record SelectorList(IReadOnlyList<ComplexSelector> Selectors);
 public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, IReadOnlyList<Combinator> Combinators)
 {
     public Specificity Specificity { get; }
-    public PseudoElement PseudoElement { get; init; }          // None, Before, After (see Q7); set by the parser, no simple selector carries it
+    public PseudoElement PseudoElement { get; init; }          // None, Before, After (see Q7), Selection (#1183); set by the parser, no simple selector carries it
 }
 public sealed record CompoundSelector(IReadOnlyList<SimpleSelector> Simple);
 public enum Combinator : byte { Descendant, Child, NextSibling, SubsequentSibling }
@@ -624,7 +624,7 @@ public enum PseudoClass : byte { Root, Empty, FirstChild, LastChild, OnlyChild, 
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus, Unknown }
 public readonly record struct NthPattern(int A, int B);
 public readonly record struct Specificity(int Ids, int Classes, int Types) : IComparable<Specificity>;
-public enum PseudoElement : byte { None, Before, After, Unknown }
+public enum PseudoElement : byte { None, Before, After, Selection, Unknown }
 
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);       // empty = all
 public sealed record MediaQuery(bool Not, string MediaType, IReadOnlyList<MediaFeature> Features);
@@ -671,9 +671,15 @@ public sealed class ElementStyle                                // the content o
     public ComputedStyle Style { get; }
     public ComputedStyle? Before { get; }                       // ::before, null if content is none (see Q7)
     public ComputedStyle? After { get; }
-    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null);
+    public SelectionStyle? Selection { get; }                   // ::selection, null if no ::selection rule matches (#1183)
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null);
     public static ElementStyle? Of(Element element);            // typed read of the slot, no interface call
 }
+
+// The ::selection properties that apply to selected text, each null if no ::selection rule sets it. The paint phase takes
+// each from the nearest ancestor that sets it (highlight inheritance), else the system colours Highlight and HighlightText;
+// with only a background set the text keeps its own colour.
+public readonly record struct SelectionStyle(Color? Color, Color? BackgroundColor);
 ```
 
 Writing the slot is a plain assignment, `element.StyleData = new ElementStyle(...)`. In the engine only the style engine does it; tests of layout (section 7) do it by hand to set up styled DOMs without a cascade.

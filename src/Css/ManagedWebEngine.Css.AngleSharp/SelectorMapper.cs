@@ -133,6 +133,7 @@ internal static class SelectorMapper
             {
                 "before" => Css.PseudoElement.Before,
                 "after" => Css.PseudoElement.After,
+                "selection" => Css.PseudoElement.Selection,
                 _ => Css.PseudoElement.Unknown,
             };
             Result = kind == Css.PseudoElement.Unknown ? null : new CompoundNode([], kind);

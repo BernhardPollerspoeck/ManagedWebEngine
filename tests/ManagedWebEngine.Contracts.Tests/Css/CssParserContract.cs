@@ -156,6 +156,15 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Selection_sets_the_pseudo_element()
+    {
+        var selector = Single(CreateParser().ParseSelector("p::selection"));
+
+        Assert.Equal(PseudoElement.Selection, selector.PseudoElement);
+        Assert.Equal([new TypeSelector(null, "p")], selector.Compounds[0].Simple);
+    }
+
+    [Fact]
     public void Invalid_or_unknown_selector_is_null_and_its_rule_is_dropped()
     {
         var parser = CreateParser();

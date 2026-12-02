@@ -98,7 +98,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             RestyledElements++;
             var style = Compute(element, parent, rules, context);
-            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After);
+            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After) || old.Selection != style.Selection;
             element.StyleData = changed ? style : old;
         }
 
@@ -123,7 +123,22 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         return new ElementStyle(
             style,
             ComputePseudo(element, style, matched, PseudoElement.Before, context),
-            ComputePseudo(element, style, matched, PseudoElement.After, context));
+            ComputePseudo(element, style, matched, PseudoElement.After, context),
+            ComputeSelection(element, style, matched, context));
+    }
+
+    // ::selection (#1183): only the text colour and the background colour count, and only when a rule sets them.
+    private SelectionStyle? ComputeSelection(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context)
+    {
+        if (!matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Selection))
+        {
+            return null;
+        }
+
+        var computed = ComputeWithVariables(element, style, matched, PseudoElement.Selection, null, null, context, out var values);
+        return new SelectionStyle(
+            values.ContainsKey(PropertyId.Color) ? computed.Color : null,
+            values.ContainsKey(PropertyId.BackgroundColor) ? computed.BackgroundColor : null);
     }
 
     private ComputedStyle? ComputePseudo(Element element, ComputedStyle style, List<MatchedRule> matched, PseudoElement pseudo, StyleContext context)
@@ -138,10 +153,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     // Custom properties and var() (#1144): the custom properties first, then var() substituted into the cascaded values.
-    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context)
+    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context) =>
+        ComputeWithVariables(element, parent, matched, pseudo, hints, styleAttribute, context, out _);
+
+    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context, out Dictionary<PropertyId, CssValue> values)
     {
         var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
-        var values = Cascade(matched, pseudo, hints, styleAttribute);
+        values = Cascade(matched, pseudo, hints, styleAttribute);
         VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
         var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None);
         return ReferenceEquals(style.CustomProperties, customProperties) ? style : style with { CustomProperties = customProperties };

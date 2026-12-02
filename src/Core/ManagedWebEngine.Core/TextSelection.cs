@@ -74,6 +74,23 @@ internal sealed class TextSelection
         node.ParentNode is not Element parent || ElementStyle.Of(parent)?.Style.UserSelect != UserSelect.None;
 
     /// <summary>
+    /// The text of the nearest block around the position, for a triple click: from the first text node to the last one inside
+    /// the closest ancestor element that is not inline. Null if the node has no such ancestor with text.
+    /// </summary>
+    public static (TextPosition Start, TextPosition End)? ParagraphAt(TextPosition position)
+    {
+        for (var element = position.Node.ParentNode as Element; element is not null; element = element.ParentNode as Element)
+        {
+            if (ElementStyle.Of(element)?.Style.Display is { } display && display.Outside is not (DisplayOutside.Inline or DisplayOutside.Contents or DisplayOutside.None))
+            {
+                return Bounds(element);
+            }
+        }
+
+        return position.Node.NodeDocument is { } document ? Bounds(document) : null;
+    }
+
+    /// <summary>
     /// The word, the run of white space or the single other character at a position (UAX #29-like: letters, digits, marks and
     /// connectors form words, an apostrophe between letters stays inside). A position right after a word selects that word.
     /// </summary>
@@ -111,28 +128,80 @@ internal sealed class TextSelection
     }
 
     /// <summary>
-    /// The selected text as rendered, from the fragments in tree order: collapsed white space as laid out, a line feed at
-    /// every block boundary and forced break, a space where a line wrapped at a space. Text with user-select: none is left out.
+    /// The selected text as rendered, from the fragments: collapsed white space as laid out, a line feed at every block
+    /// boundary and forced break, a space where a line wrapped at a space. Text with user-select: none is left out. The
+    /// fragments of one line are read in logical order, so a line with right-to-left runs copies as typed, not as drawn.
     /// </summary>
     public static string TextOf(FragmentTree fragments, TextRange range)
     {
+        var selected = new List<Piece>();
+        foreach (var piece in Pieces(fragments))
+        {
+            if (piece.Text.Style.UserSelect != UserSelect.None && piece.Text.TryGetSelectedCharacters(range, out var from, out var to))
+            {
+                selected.Add(piece with { From = from, To = to });
+            }
+        }
+
+        // A bidi line holds its text fragments in visual order: put every run of fragments of one line into logical order.
+        for (var i = 0; i < selected.Count;)
+        {
+            var j = i + 1;
+            while (j < selected.Count && selected[j].Line is not null && selected[j].Line == selected[i].Line)
+            {
+                j++;
+            }
+
+            if (j - i > 1)
+            {
+                var ordered = selected.GetRange(i, j - i).OrderBy(piece => piece.Start, Comparer<TextPosition>.Create(TextRange.Compare)).ToList();
+                selected.RemoveRange(i, j - i);
+                selected.InsertRange(i, ordered);
+            }
+
+            i = j;
+        }
+
         var text = new StringBuilder();
-        var state = new CopyState();
-        Append(fragments.Root, fragments.Root, null, range, text, ref state);
+        Piece? previous = null;
+        foreach (var piece in selected)
+        {
+            if (previous is { } before)
+            {
+                if (piece.Block != before.Block || (piece.Line != before.Line && before.Line is { EndsWithForcedBreak: true }))
+                {
+                    text.Append('\n');
+                }
+                else if (piece.Line != before.Line && WrappedAtSpace(before.Text, piece.Text, piece.From))
+                {
+                    text.Append(' ');
+                }
+            }
+
+            text.Append(piece.Text.Text, piece.From, piece.To - piece.From);
+            previous = piece;
+        }
+
         return text.ToString();
     }
 
-    private enum CharKind : byte { Word, Space, Other }
-
-    private struct CopyState
+    /// <summary>A text fragment of a DOM text node with the block and the line it sits in and, if selected, its characters.</summary>
+    internal readonly record struct Piece(TextFragment Text, Fragment Block, LineFragment? Line, int From = 0, int To = 0)
     {
-        public TextFragment? Previous;
-        public Fragment? PreviousBlock;
-        public LineFragment? PreviousLine;
+        public TextPosition Start => new(Text.Node!, Text.SourceOffsets[From]);
     }
 
-    private static void Append(Fragment fragment, Fragment block, LineFragment? line, TextRange range, StringBuilder text,
-        ref CopyState state)
+    /// <summary>The text fragments of the tree in fragment order (visual order inside a line).</summary>
+    internal static List<Piece> Pieces(FragmentTree fragments)
+    {
+        var pieces = new List<Piece>();
+        Collect(fragments.Root, fragments.Root, null, pieces);
+        return pieces;
+    }
+
+    internal enum CharKind : byte { Word, Space, Other }
+
+    private static void Collect(Fragment fragment, Fragment block, LineFragment? line, List<Piece> pieces)
     {
         switch (fragment)
         {
@@ -140,35 +209,19 @@ internal sealed class TextSelection
                 var inner = box.Box is InlineBox ? block : box;
                 foreach (var child in box.Children)
                 {
-                    Append(child, inner, line, range, text, ref state);
+                    Collect(child, inner, line, pieces);
                 }
 
                 break;
             case LineFragment lineFragment:
                 foreach (var child in lineFragment.Children)
                 {
-                    Append(child, block, lineFragment, range, text, ref state);
+                    Collect(child, block, lineFragment, pieces);
                 }
 
                 break;
-            case TextFragment textFragment when textFragment.Style.UserSelect != UserSelect.None
-                && textFragment.TryGetSelectedCharacters(range, out var from, out var to):
-                if (state.Previous is { } previous)
-                {
-                    if (block != state.PreviousBlock || (line != state.PreviousLine && state.PreviousLine is { EndsWithForcedBreak: true }))
-                    {
-                        text.Append('\n');
-                    }
-                    else if (line != state.PreviousLine && WrappedAtSpace(previous, textFragment, from))
-                    {
-                        text.Append(' ');
-                    }
-                }
-
-                text.Append(textFragment.Text, from, to - from);
-                state.Previous = textFragment;
-                state.PreviousBlock = block;
-                state.PreviousLine = line;
+            case TextFragment { Node: CharacterData } text when text.Text.Length > 0 && text.SourceOffsets.Count == text.Text.Length + 1:
+                pieces.Add(new Piece(text, block, line));
                 break;
         }
     }
@@ -226,7 +279,7 @@ internal sealed class TextSelection
         }
     }
 
-    private static CharKind KindAt(string data, int index)
+    internal static CharKind KindAt(string data, int index)
     {
         var c = data[index];
         if (char.IsWhiteSpace(c))
