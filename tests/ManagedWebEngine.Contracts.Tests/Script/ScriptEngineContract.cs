@@ -263,6 +263,27 @@ public abstract class ScriptEngineContract
         Assert.Equal([$"Log caught TypeError @{Url}:1", $"Log next @{Url}:1"], host.Console);
     }
 
+    [Fact]
+    public void A_module_with_a_base_url_imports_relative_to_it_and_stays_keyed_by_its_url()
+    {
+        var (realm, host) = CreateRealm();
+        host.Modules["https://example.test/old/lib.js"] = "import './dep.js'; console.log('lib');";
+        host.BaseUrls["https://example.test/old/lib.js"] = "https://example.test/new/lib.js";
+        host.Modules["https://example.test/new/dep.js"] = "console.log('dep');";
+        host.Modules["https://example.test/new/entry.js"] = "console.log('entry dep');";
+
+        var entry = realm.EvaluateModule(new ScriptSource("import './entry.js'; console.log('entry');", "https://example.test/old/entry.js",
+            BaseUrl: "https://example.test/new/entry.js"));
+        var inline = realm.EvaluateModule(new ScriptSource(
+            "import './old/entry.js'; import './old/lib.js'; console.log('inline');", Url), inline: true);
+
+        Assert.True(entry.Succeeded, entry.Error?.Message);
+        Assert.True(inline.Succeeded, inline.Error?.Message);
+        Assert.Equal(["entry dep", "entry", "dep", "lib", "inline"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+        Assert.Equal(["https://example.test/new/entry.js", "https://example.test/old/lib.js", "https://example.test/new/dep.js"], host.Loaded);
+    }
+
     private (IScriptRealm Realm, RecordingHost Host) CreateRealm(ScriptLimits? limits = null)
     {
         var host = new RecordingHost();
@@ -284,6 +305,7 @@ public abstract class ScriptEngineContract
         public List<ScriptCallback> Microtasks { get; } = [];
         public Dictionary<string, string> Modules { get; } = [];
         public List<string> Loaded { get; } = [];
+        public Dictionary<string, string> BaseUrls { get; } = [];
 
         void IScriptHost.Console(ScriptConsoleLevel level, string text, string url, int line) => Console.Add($"{level} {text} @{url}:{line}");
 
@@ -307,7 +329,7 @@ public abstract class ScriptEngineContract
         public ScriptSource? LoadModule(string url)
         {
             Loaded.Add(url);
-            return Modules.TryGetValue(url, out var text) ? new ScriptSource(text, url) : null;
+            return Modules.TryGetValue(url, out var text) ? new ScriptSource(text, url, BaseUrl: BaseUrls.GetValueOrDefault(url)) : null;
         }
     }
 }

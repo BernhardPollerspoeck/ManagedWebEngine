@@ -197,6 +197,57 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_module_slower_than_the_time_limit_is_a_console_error_and_does_not_hold_the_engine()
+    {
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script type="module">import './slow.js'; console.log('not reached');</script>
+                <script type="module">console.log('next module');</script>
+                <script>console.log('classic')</script>
+                """),
+            ["slow.js"] = Js("console.log('slow arrived');", delayMs: 10_000),
+        };
+        var started = System.Diagnostics.Stopwatch.StartNew();
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Interactive },
+            new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(300) });
+
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), $"The page waited {started.Elapsed} for the slow module.");
+        var console = messages.OfType<ConsoleMessage>().ToList();
+        Assert.Equal(4, console.Count);
+        Assert.Equal("classic", console[0].Text);
+        Assert.Equal((ConsoleLevel.Error, Origin + "slow.js"), (console[1].Level, console[1].Source));
+        Assert.Contains("no response within the script time limit", console[1].Text, StringComparison.Ordinal);
+        Assert.StartsWith("Uncaught TypeError: Failed to fetch the module script " + Origin + "slow.js", console[2].Text, StringComparison.Ordinal);
+        Assert.Equal("next module", console[3].Text);
+    }
+
+    [Fact]
+    public async Task A_redirected_module_is_keyed_by_its_requested_url_and_imports_relative_to_the_response_url()
+    {
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script type="module" src="old/entry.js"></script>
+                <script type="module">import 'https://scripts.test/old/entry.js'; import './old/lib.js'; console.log('inline done');</script>
+                """),
+            ["old/entry.js"] = new Resource([], "text/plain", Status: 302, Location: Origin + "new/entry.js"),
+            ["new/entry.js"] = Js("import './dep.js'; console.log('entry');"),
+            ["old/lib.js"] = new Resource([], "text/plain", Status: 302, Location: Origin + "new/lib.js"),
+            ["new/lib.js"] = Js("import './dep.js'; console.log('lib');"),
+            ["new/dep.js"] = Js("console.log('dep');"),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        // entry.js runs once (first as an entry, then imported by its requested URL); both redirected modules import new/dep.js.
+        Assert.Equal(["dep", "entry", "lib", "inline done"], Texts(messages));
+        Assert.Equal(1, site.Requests.Count(path => path == "old/entry.js"));
+        Assert.DoesNotContain("old/dep.js", site.Requests);
+    }
+
+    [Fact]
     public async Task Module_scripts_load_from_local_files()
     {
         var folder = Directory.CreateTempSubdirectory("mwe-modules-");
@@ -326,7 +377,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
     private static readonly PageId Page = new(1);
 
-    private sealed record Resource(byte[] Body, string ContentType, int DelayMs = 0);
+    private sealed record Resource(byte[] Body, string ContentType, int DelayMs = 0, int Status = 200, string? Location = null);
 
     /// <summary>Serves the resources below <see cref="Origin"/>; anything else is a 404.</summary>
     private sealed class Site : Dictionary<string, Resource>, IHttpTransport
@@ -346,10 +397,15 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
             var headers = new HeaderList();
             headers.Add("Content-Type", resource?.ContentType ?? "text/plain");
+            if (resource?.Location is { } location)
+            {
+                headers.Add("Location", location);
+            }
+
             return new HttpResponse
             {
                 Url = request.Url,
-                Status = found ? 200 : 404,
+                Status = resource?.Status ?? 404,
                 StatusText = found ? "OK" : "Not Found",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,

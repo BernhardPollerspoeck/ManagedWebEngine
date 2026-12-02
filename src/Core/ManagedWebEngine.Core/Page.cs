@@ -608,7 +608,7 @@ internal sealed partial class Page : IDisposable
             var scripts = _scripts ??= created = new ScriptRunner(engine, document.Url.Href, _services.ScriptLimits,
                 (level, text, source, line) => Publish(new ConsoleMessage(_id, level, text, source, line)),
                 (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),
-                url => LoadModule(created!, url, document, cancellationToken));
+                (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken));
             var kind = ScriptKindOf(element);
             if (kind == ScriptKind.ImportMap)
             {
@@ -717,20 +717,48 @@ internal sealed partial class Page : IDisposable
 
     /// <summary>
     /// A module script the realm needs now, while it evaluates a module graph. The fetch runs off the engine thread (the
-    /// loader's continuations must not wait for the blocked engine thread) and the engine thread waits for it.
+    /// loader's continuations must not wait for the blocked engine thread), and the engine thread waits for it at most
+    /// <paramref name="timeLeft"/>, the time left of the running script's time limit: the engine thread is shared by every
+    /// page, so a server that does not answer must not hold it.
     /// </summary>
-    private ScriptSource? LoadModule(ScriptRunner scripts, string href, Document document, CancellationToken cancellationToken)
+    private ScriptSource? LoadModule(ScriptRunner scripts, string href, TimeSpan? timeLeft, Document document,
+        CancellationToken cancellationToken)
     {
         if (!Url.TryParse(href, null, out var url))
         {
             return null;
         }
 
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var fetch = Task.Run(() => _loader.LoadAsync(url!, RequestDestination.Other, CookieContext.Subresource(document.Url), limit.Token),
+            limit.Token);
+        bool arrived;
+        try
+        {
+            arrived = fetch.Wait(timeLeft ?? Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+        catch (AggregateException)
+        {
+            arrived = true;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+
+        if (!arrived)
+        {
+            // Also a transport that ignores the token cannot hold the engine thread: the late result is dropped.
+            limit.Cancel();
+            _ = fetch.ContinueWith(static task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the module script {href}: no response within the script time limit.", href);
+            return null;
+        }
+
         LoadedResource resource;
         try
         {
-            resource = Task.Run(() => _loader.LoadAsync(url!, RequestDestination.Other, CookieContext.Subresource(document.Url), cancellationToken),
-                cancellationToken).GetAwaiter().GetResult();
+            resource = fetch.GetAwaiter().GetResult();
         }
         catch (NetException exception)
         {
@@ -777,9 +805,14 @@ internal sealed partial class Page : IDisposable
             return null;
         }
 
-        var charset = module
-            ? "utf-8"
-            : resource.Charset ?? (string.IsNullOrWhiteSpace(charsetAttribute) ? document.CharacterSet : charsetAttribute.Trim());
+        if (module)
+        {
+            // A module is keyed by the requested URL (HTML module map); its imports resolve against the response URL.
+            return new ScriptSource(DecodeText(resource.Body, "utf-8"), url.Href,
+                BaseUrl: resource.Url.Equals(url) ? null : resource.Url.Href);
+        }
+
+        var charset = resource.Charset ?? (string.IsNullOrWhiteSpace(charsetAttribute) ? document.CharacterSet : charsetAttribute.Trim());
         return new ScriptSource(DecodeText(resource.Body, charset), resource.Url.Href);
     }
 

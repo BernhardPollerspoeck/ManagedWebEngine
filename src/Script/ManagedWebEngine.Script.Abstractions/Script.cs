@@ -55,8 +55,12 @@ public abstract class ScriptCallback
 {
 }
 
-/// <summary>A classic script: its text, the URL it came from, and the number of lines before it in that resource.</summary>
-public sealed record ScriptSource(string Text, string Url, int LineOffset = 0);
+/// <summary>
+/// A script: its text, the URL it came from, and the number of lines before it in that resource. For a module script,
+/// <see cref="Url"/> is the requested URL (its key in the module map, and the URL errors name) and
+/// <see cref="BaseUrl"/>, if set, the URL its relative imports resolve against: the response URL after a redirect.
+/// </summary>
+public sealed record ScriptSource(string Text, string Url, int LineOffset = 0, string? BaseUrl = null);
 
 /// <summary>The outcome of an evaluation: <see cref="Error"/> is null on success.</summary>
 public sealed record ScriptResult(ScriptError? Error)
@@ -131,9 +135,11 @@ public interface IScriptHost
     string? ResolveModule(string specifier, string referrerUrl);
 
     /// <summary>
-    /// The text of the module script at <paramref name="url"/> (a URL <see cref="ResolveModule"/> gave), fetched by the host
-    /// so the page's proxy, cookies and cache apply; null if it could not be loaded (the host reports why). Called on the
-    /// engine thread while a module graph is evaluated, and blocks it until the module is there.
+    /// The module script at <paramref name="url"/> (a URL <see cref="ResolveModule"/> gave), fetched by the host so the
+    /// page's proxy, cookies and cache apply: its <see cref="ScriptSource.Url"/> is <paramref name="url"/>, its
+    /// <see cref="ScriptSource.BaseUrl"/> the response URL after a redirect. Null if it could not be loaded (the host
+    /// reports why), also when it did not arrive within the time left of the running script's time limit. Called on the
+    /// engine thread while a module graph is evaluated, and blocks it until the module is there or the time is up.
     /// </summary>
     ScriptSource? LoadModule(string url);
 }

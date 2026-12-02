@@ -32,6 +32,9 @@ internal sealed partial class JintRealm : IScriptRealm
     private readonly Dictionary<string, string> _inlineUrls = new(StringComparer.Ordinal);
     private int _inlineModules;
 
+    // The base URL of a module whose response came from another URL (a redirect), by its key.
+    private readonly Dictionary<string, string> _baseUrls = new(StringComparer.Ordinal);
+
     public JintRealm(ScriptRealmOptions options)
     {
         _host = options.Host;
@@ -92,6 +95,11 @@ internal sealed partial class JintRealm : IScriptRealm
         }
 
         _entryTexts[key] = text;
+        if (source.BaseUrl is { } baseUrl && baseUrl != key)
+        {
+            _baseUrls[key] = baseUrl;
+        }
+
         try
         {
             _engine.Constraints.Reset();
@@ -378,7 +386,8 @@ internal sealed partial class JintRealm : IScriptRealm
 
     /// <summary>
     /// Resolves module specifiers and fetches module scripts through the host. The module script <see cref="EvaluateModule"/>
-    /// runs comes from its text instead; JSON and CSS modules (import attributes) are not supported.
+    /// runs comes from its text instead; JSON and CSS modules (import attributes) are not supported. A module is keyed by
+    /// its requested URL; its relative imports resolve against its base URL (the response URL after a redirect).
     /// </summary>
     private sealed class HostModuleLoader(JintRealm realm) : IModuleLoader
     {
@@ -396,7 +405,9 @@ internal sealed partial class JintRealm : IScriptRealm
                     $"Failed to load the module \"{specifier}\": JSON and CSS modules are not supported.");
             }
 
-            var referrer = string.IsNullOrEmpty(referencingModuleLocation) ? realm._documentUrl : realm.DisplayUrl(referencingModuleLocation);
+            var referrer = string.IsNullOrEmpty(referencingModuleLocation) ? realm._documentUrl
+                : realm._baseUrls.TryGetValue(referencingModuleLocation, out var baseUrl) ? baseUrl
+                : realm.DisplayUrl(referencingModuleLocation);
             var url = realm._host.ResolveModule(specifier, referrer)
                 ?? throw new JavaScriptException(realm._engine.Intrinsics.TypeError,
                     $"Failed to resolve module specifier \"{specifier}\" from {referrer}.");
@@ -405,11 +416,19 @@ internal sealed partial class JintRealm : IScriptRealm
 
         public Module LoadModule(Engine engine, ResolvedSpecifier resolved)
         {
-            var text = realm._entryTexts.TryGetValue(resolved.Key, out var entry)
-                ? entry
-                : realm._host.LoadModule(resolved.Key)?.Text
-                  ?? throw new JavaScriptException(engine.Intrinsics.TypeError, $"Failed to fetch the module script {resolved.Key}.");
-            return ModuleFactory.BuildSourceTextModule(engine, resolved, text);
+            if (realm._entryTexts.TryGetValue(resolved.Key, out var entry))
+            {
+                return ModuleFactory.BuildSourceTextModule(engine, resolved, entry);
+            }
+
+            var loaded = realm._host.LoadModule(resolved.Key)
+                ?? throw new JavaScriptException(engine.Intrinsics.TypeError, $"Failed to fetch the module script {resolved.Key}.");
+            if (loaded.BaseUrl is { } baseUrl && baseUrl != resolved.Key)
+            {
+                realm._baseUrls[resolved.Key] = baseUrl;
+            }
+
+            return ModuleFactory.BuildSourceTextModule(engine, resolved, loaded.Text);
         }
     }
 
