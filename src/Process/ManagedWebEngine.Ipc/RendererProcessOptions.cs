@@ -6,7 +6,10 @@ public sealed record RendererProcessOptions
     /// <summary>How often the host asks the renderer whether it still answers; null sends no heartbeat.</summary>
     public TimeSpan? HeartbeatInterval { get; init; }
 
-    /// <summary>A renderer that has not answered for this long counts as unresponsive and is ended (default 10 s).</summary>
+    /// <summary>
+    /// A renderer that has not answered for this long counts as unresponsive and is ended (default 10 s). Until its first
+    /// message (while it builds its engine) it has at least 30 s.
+    /// </summary>
     public TimeSpan HeartbeatTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
     /// <summary>

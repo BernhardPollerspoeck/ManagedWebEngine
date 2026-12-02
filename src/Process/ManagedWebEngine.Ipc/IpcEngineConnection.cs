@@ -30,6 +30,7 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly Task _heartbeat;
     private readonly IDisposable? _limits;
     private long _lastReply = Stopwatch.GetTimestamp();
+    private volatile bool _serving;
     private string? _lost;
     private bool _disposed;
 
@@ -219,6 +220,13 @@ public sealed class IpcEngineConnection : IEngineConnection
             while (await MessageFraming.ReadAsync(_stream, _stop.Token).ConfigureAwait(false) is { } json)
             {
                 var message = IpcSerializer.DeserializeEngineMessage(json);
+                if (!_serving)
+                {
+                    // Serving from now on: the heartbeat timeout counts from here, not from the start of the process.
+                    Interlocked.Exchange(ref _lastReply, Stopwatch.GetTimestamp());
+                    _serving = true;
+                }
+
                 if (message is HeartbeatReply)
                 {
                     Interlocked.Exchange(ref _lastReply, Stopwatch.GetTimestamp());
@@ -261,6 +269,8 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
     }
 
+    private static readonly TimeSpan StartupAllowance = TimeSpan.FromSeconds(30);
+
     /// <summary>The test hook of a hung renderer: a renderer started with --test-hooks stops reading and answering.</summary>
     internal ValueTask HangForTestAsync(CancellationToken cancellationToken = default) => WriteControlAsync(new HangForTest(), cancellationToken);
 
@@ -277,9 +287,11 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
     }
 
-    // Sends a heartbeat every interval; a renderer whose last reply is older than the timeout is ended as unresponsive.
+    // Sends a heartbeat every interval; a renderer whose last reply is older than the timeout is ended as unresponsive. Until
+    // the renderer sent its first message it is still building its engine, and gets the connect allowance (30 s) instead.
     private async Task HeartbeatLoopAsync(TimeSpan interval, TimeSpan timeout)
     {
+        var startup = timeout > StartupAllowance ? timeout : StartupAllowance;
         var sequence = 0L;
         using var timer = new PeriodicTimer(interval);
         try
@@ -291,7 +303,7 @@ public sealed class IpcEngineConnection : IEngineConnection
                     return;
                 }
 
-                if (Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastReply)) > timeout)
+                if (Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastReply)) is var silent && silent > timeout && (_serving || silent > startup))
                 {
                     lock (_lock)
                     {

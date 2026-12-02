@@ -28,7 +28,8 @@ public sealed class RendererProcessManagerTests : IDisposable
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(90));
-        await using var manager = StartManager();
+        // The manager's own heartbeat (every second, 10 s timeout): a page busy loading under load is not taken for hung.
+        await using var manager = StartManager(new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) });
         await using var reader = new Reader(manager, timeout.Token);
         var green = Page("green.html", "#00ff00");
         var blue = Page("blue.html", "#0000ff");
