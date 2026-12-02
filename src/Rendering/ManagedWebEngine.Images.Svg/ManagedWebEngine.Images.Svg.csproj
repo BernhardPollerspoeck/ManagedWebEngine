@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Images.Svg</RootNamespace>
+    <Description>SVG images of ManagedWebEngine with Svg.Skia (MIT; its parser Svg.Custom is MS-PL): parsed once, rasterised with SkiaSharp at the size they are drawn at.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Svg.Skia" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" />
+  </ItemGroup>
+</Project>

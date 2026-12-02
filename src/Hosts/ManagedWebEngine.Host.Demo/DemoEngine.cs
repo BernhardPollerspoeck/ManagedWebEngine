@@ -2,6 +2,7 @@ using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
+using ManagedWebEngine.Images.Svg;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
@@ -41,6 +42,7 @@ internal static class DemoEngine
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
             Images = new SkiaImageDecoder(),
+            VectorImages = new SvgImageDecoder(),
         });
     }
 }

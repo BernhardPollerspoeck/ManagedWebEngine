@@ -310,6 +310,37 @@ public abstract class PaintPhaseContract
     }
 
     [Fact]
+    public void Background_image_with_only_a_ratio_is_contained_in_the_padding_box()
+    {
+        // An SVG with only a viewBox: no natural size, ratio 2:1; background-size auto sizes it as contain (98x48 area).
+        var style = ComputedStyle.Initial with
+        {
+            BackgroundLayers = [BackgroundLayer.Initial with { Image = new UrlImage(TestUrl), Repeat = BackgroundRepeat.NoRepeat }],
+        };
+        var root = Box(default, new Size(100, 50), style, border: new Edges(1, 1, 1, 1),
+            background: [new BackgroundImage(new ImageId(3), default, 2)]);
+
+        var items = Build(root);
+
+        Assert.Equal<DisplayItem>([new DrawImageTiled(new ImageId(3), new Rect(0, 0, 100, 50), new Rect(1, 1, 96, 48), TileRepeat.None)], items);
+    }
+
+    [Fact]
+    public void Background_image_without_size_and_ratio_fills_the_padding_box()
+    {
+        var style = ComputedStyle.Initial with
+        {
+            BackgroundLayers = [BackgroundLayer.Initial with { Image = new UrlImage(TestUrl), Repeat = BackgroundRepeat.NoRepeat }],
+        };
+        var root = Box(default, new Size(100, 50), style, border: new Edges(1, 1, 1, 1),
+            background: [new BackgroundImage(new ImageId(3), default)]);
+
+        var items = Build(root);
+
+        Assert.Equal<DisplayItem>([new DrawImageTiled(new ImageId(3), new Rect(0, 0, 100, 50), new Rect(1, 1, 98, 48), TileRepeat.None)], items);
+    }
+
+    [Fact]
     public void Border_radius_rounds_the_background()
     {
         var radius = new CornerRadius(new LengthPercentage(10, false), new LengthPercentage(10, false));

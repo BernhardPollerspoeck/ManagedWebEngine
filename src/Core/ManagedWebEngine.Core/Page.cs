@@ -71,7 +71,7 @@ internal sealed class Page : IDisposable
         _styleEngine = services.StyleEngine(services.CssParser);
         var layout = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, _images,
             services.FormattingContexts) { BidiResolver = services.BidiResolver });
-        _pipeline = new RenderingPipeline(_styleEngine, layout, services.PaintPhase, services.Paint, _images);
+        _pipeline = new RenderingPipeline(_styleEngine, layout, services.PaintPhase, services.Paint, _images, _images);
     }
 
     public int Width { get; private set; }
@@ -590,6 +590,22 @@ internal sealed class Page : IDisposable
             var resource = await _loader.LoadAsync(url, RequestDestination.Image, cancellationToken);
             if (resource.Status is < 200 or >= 300)
             {
+                return;
+            }
+
+            if (ImageCache.IsSvg(resource.Body, resource.MimeType))
+            {
+                // Parsed now, rasterised at the size it is drawn at (RenderingPipeline); broken without an SVG decoder.
+                var vectors = _services.VectorImages;
+                var vector = vectors is null ? null
+                    : await Task.Run(() => vectors.Decode(resource.Body, resource.MimeType), cancellationToken);
+                if (vector is null || cancellationToken.IsCancellationRequested || _document != document)
+                {
+                    return;
+                }
+
+                _images.Add(url, vector);
+                document.MarkLayoutDirty();
                 return;
             }
 

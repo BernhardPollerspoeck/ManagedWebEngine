@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>SVG images</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; color: #1f2937; }
+  h2 { font-size: 18px; margin: 20px 0 8px; }
+  .check { background-image: url(icon.svg); background-repeat: no-repeat; background-position: 0 50%; padding-left: 32px; line-height: 32px; }
+  .big-check { width: 96px; height: 96px; background: url(icon.svg) no-repeat; background-size: contain; border: 1px solid #d1d5db; }
+  .banner { display: block; width: 50%; border: 1px solid #d1d5db; }
+  .wide { display: block; }
+  .small-logo { height: 24px; }
+</style>
+</head>
+<body>
+<h2>SVG logo (img, natural size 160×48)</h2>
+<p><img src="logo.svg" alt="Logo"> next to text, and scaled by CSS to 24px high: <img class="small-logo" src="logo.svg" alt="Logo"></p>
+
+<h2>SVG icon as CSS background</h2>
+<p class="check">A 24×24 SVG icon as background-image</p>
+<p class="check">The same icon on a second line</p>
+<div class="big-check"></div>
+
+<h2>SVG scaled by CSS (only a viewBox, 4:1)</h2>
+<img class="banner" src="banner.svg" alt="Banner at width 50%">
+<p>Without a width it fills the line:</p>
+<img class="wide" src="banner.svg" alt="Banner at full width">
+</body>
+</html>

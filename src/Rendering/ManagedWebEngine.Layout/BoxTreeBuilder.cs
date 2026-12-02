@@ -80,7 +80,9 @@ public sealed partial class BoxTreeBuilder
         if (element.IsHtml && element.LocalName == HtmlNames.Img)
         {
             var found = _images.TryGetImage(element, out var naturalSize, out var image);
-            output.Add(new ReplacedBox(element, style, found ? image : null, found ? naturalSize : null, background));
+            var complete = naturalSize is { Width: > 0, Height: > 0 };
+            output.Add(new ReplacedBox(element, style, found ? image : null, found && complete ? naturalSize : null, background,
+                found && !complete ? _images.GetNaturalRatio(image) : null));
             return;
         }
 
@@ -544,7 +546,7 @@ public sealed partial class BoxTreeBuilder
             if (layers[i].Image is UrlImage { Url: var url } && _images.TryGetImage(url, out var size, out var image))
             {
                 resolved ??= new BackgroundImage?[layers.Count];
-                resolved[i] = new BackgroundImage(image, size);
+                resolved[i] = new BackgroundImage(image, size, size is { Width: > 0, Height: > 0 } ? null : _images.GetNaturalRatio(image));
             }
         }
 

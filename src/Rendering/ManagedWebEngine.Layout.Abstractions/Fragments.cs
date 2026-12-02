@@ -75,8 +75,12 @@ public sealed class BoxFragment : Fragment
     public IReadOnlyList<BackgroundImage?> Background { get; }
 }
 
-/// <summary>The image of one background layer; position, size and repeat come from the layer in Style; the paint phase computes the tiles.</summary>
-public sealed record BackgroundImage(ImageId Image, Size NaturalSize);
+/// <summary>
+/// The image of one background layer; position, size and repeat come from the layer in Style; the paint phase computes the
+/// tiles. An image without a complete natural size (an SVG) has 0 for the missing dimensions and may have a NaturalRatio
+/// (width / height).
+/// </summary>
+public sealed record BackgroundImage(ImageId Image, Size NaturalSize, float? NaturalRatio = null);
 
 public sealed class LineFragment : Fragment
 {

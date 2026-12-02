@@ -256,6 +256,61 @@ public sealed class ReplacedSizingTests
     }
 
     [Fact]
+    public void Ratio_without_natural_size_fills_the_containing_block_width()
+    {
+        var page = new LayoutHarness();
+        var img = page.Add(page.Body, "img", BlockStyle with { MarginLeft = Px(10), MarginRight = Px(30) });
+        page.Images.MapElement(img, page.Images.AddWithoutNaturalSize(2, new Color(0, 0, 255, 255)));
+
+        var fragment = (BoxFragment)page.Layout(400, 300).BoxOf(img).Fragment;
+
+        Assert.Equal(new Size(360, 180), fragment.Size);
+        Assert.Equal(new Rect(0, 0, 360, 180), Assert.IsType<ImageFragment>(Assert.Single(fragment.Children)).ContentRect);
+    }
+
+    [Fact]
+    public void Ratio_without_natural_size_follows_a_given_width_or_height()
+    {
+        var page = new LayoutHarness();
+        var byWidth = page.Add(page.Body, "img", BlockStyle with { Width = Px(100) });
+        var byHeight = page.Add(page.Body, "img", BlockStyle with { Height = Px(40) });
+        var id = page.Images.AddWithoutNaturalSize(2, new Color(0, 0, 255, 255));
+        page.Images.MapElement(byWidth, id);
+        page.Images.MapElement(byHeight, id);
+
+        var tree = page.Layout(400, 300);
+
+        Assert.Equal(new Size(100, 50), tree.BoxOf(byWidth).Fragment.Size);
+        Assert.Equal(new Size(80, 40), tree.BoxOf(byHeight).Fragment.Size);
+    }
+
+    [Fact]
+    public void Image_without_natural_size_and_ratio_is_300_by_150()
+    {
+        var page = new LayoutHarness();
+        var img = page.Add(page.Body, "img", BlockStyle);
+        page.Images.MapElement(img, page.Images.AddWithoutNaturalSize(null, new Color(0, 0, 255, 255)));
+
+        var fragment = (BoxFragment)page.Layout(400, 300).BoxOf(img).Fragment;
+
+        Assert.Equal(new Size(300, 150), fragment.Size);
+        Assert.IsType<ImageFragment>(Assert.Single(fragment.Children));
+    }
+
+    [Fact]
+    public void Inline_block_shrinks_to_300_px_around_an_image_with_only_a_ratio()
+    {
+        var page = new LayoutHarness();
+        var wrapper = page.Add(page.Body, "span", InlineBlockStyle);
+        var img = page.Add(wrapper, "img", BlockStyle);
+        page.Images.MapElement(img, page.Images.AddWithoutNaturalSize(2, new Color(0, 0, 255, 255)));
+
+        var tree = page.Layout(800, 300);
+
+        Assert.Equal(new Size(300, 150), tree.BoxOf(img).Fragment.Size);
+    }
+
+    [Fact]
     public void Padding_and_borders_surround_the_content_box()
     {
         var (page, img) = Image(BlockStyle with { Width = Px(100), PaddingLeft = new(10, false), BorderTopWidth = 3 });
