@@ -98,4 +98,7 @@ public enum PropertyId : ushort
 
     // Replaced elements
     ObjectFit,
+
+    // Shadows
+    BoxShadow, TextShadow,
 }

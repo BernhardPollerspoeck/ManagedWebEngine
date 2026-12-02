@@ -15,6 +15,8 @@ public sealed record ComputedStyle
 
     // Compared by content (not by list reference), so identical styles compare equal and can be shared.
     private FamilyList _fontFamily = new(["serif"]);
+    private ShadowList _boxShadow = new([]);
+    private ShadowList _textShadow = new([]);
 
     private ComputedStyle()
     {
@@ -59,6 +61,7 @@ public sealed record ComputedStyle
             BorderSpacingVertical = parent.BorderSpacingVertical,
             CaptionSide = parent.CaptionSide,
             EmptyCells = parent.EmptyCells,
+            TextShadow = parent.TextShadow,
         };
     }
 
@@ -70,7 +73,8 @@ public sealed record ComputedStyle
             or PropertyId.TextIndent or PropertyId.WhiteSpaceCollapse or PropertyId.TextWrapMode or PropertyId.WordBreak
             or PropertyId.OverflowWrap or PropertyId.LetterSpacing or PropertyId.WordSpacing or PropertyId.Direction
             or PropertyId.ListStyleType or PropertyId.ListStylePosition or PropertyId.BorderCollapse
-            or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.EmptyCells => true,
+            or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.EmptyCells
+            or PropertyId.TextShadow => true,
         _ => false,
     };
 
@@ -218,6 +222,42 @@ public sealed record ComputedStyle
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }
 
+    // Shadows
+
+    /// <summary>box-shadow, first shadow on top; empty = none. Colours are resolved, currentcolor against this element's color.</summary>
+    public IReadOnlyList<Shadow> BoxShadow
+    {
+        get => _boxShadow.Items;
+        init => _boxShadow = new ShadowList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    /// <summary>text-shadow (inherited), first shadow on top; empty = none. Spread is 0 and Inset false.</summary>
+    public IReadOnlyList<Shadow> TextShadow
+    {
+        get => _textShadow.Items;
+        init => _textShadow = new ShadowList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    private readonly struct ShadowList(IReadOnlyList<Shadow> items) : IEquatable<ShadowList>
+    {
+        public IReadOnlyList<Shadow> Items { get; } = items;
+
+        public bool Equals(ShadowList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is ShadowList other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (var item in Items)
+            {
+                hash.Add(item);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
         public IReadOnlyList<string> Items { get; } = items;
@@ -273,6 +313,13 @@ public enum LengthKind : byte { Auto, Length, Percentage, None, Content }
 
 /// <summary>One corner of border-radius: horizontal and vertical radius.</summary>
 public readonly record struct CornerRadius(LengthPercentage Horizontal, LengthPercentage Vertical);
+
+/// <summary>
+/// One shadow of box-shadow or text-shadow, lengths in CSS px (CSS Backgrounds 3, §7.1). IsCurrentColor: the colour is
+/// currentcolor (given or missing), which computes to itself and inherits as the keyword (CSS Color 4, §6.4); Color is then
+/// the element's own color, resolved again on every element that inherits the shadow.
+/// </summary>
+public readonly record struct Shadow(float OffsetX, float OffsetY, float Blur, float Spread, Color Color, bool Inset, bool IsCurrentColor = false);
 
 /// <summary>line-height: Normal, a Number (times the font size) or a Length in px.</summary>
 public readonly record struct LineHeight(LineHeightKind Kind, float Value);

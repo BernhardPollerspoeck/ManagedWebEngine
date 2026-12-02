@@ -26,6 +26,25 @@ public sealed record DrawImage(ImageId Image, Rect Source, Rect Destination, Ima
 /// <summary>background-repeat: the image drawn into Tile, repeated as Repeat says, clipped to Area.</summary>
 public sealed record DrawImageTiled(ImageId Image, Rect Area, Rect Tile, TileRepeat Repeat) : DisplayItem;
 
+/// <summary>
+/// One box-shadow (CSS Backgrounds 3, §7.1). Rect and Radii are the border box for an outer shadow, the padding box for an
+/// inset one. The backend moves the shape by Offset, grows it by Spread (shrinks it for inset), blurs it with a Gaussian of
+/// sigma Blur / 2, and paints an outer shadow only outside the border box, an inset one only inside the padding box.
+/// </summary>
+public sealed record DrawBoxShadow(Rect Rect, CornerRadii Radii, Point Offset, float Blur, float Spread, Color Color, bool Inset) : DisplayItem;
+
+/// <summary>
+/// One text-shadow (CSS Text Decoration 3, §4): the glyph run, already moved by the shadow offset, painted in the shadow
+/// colour and blurred with a Gaussian of sigma Blur / 2.
+/// </summary>
+public sealed record DrawTextShadow(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color, float Blur) : DisplayItem;
+
+/// <summary>
+/// The text-shadow of a text decoration line (CSS Text Decoration 3, §4): the line, already moved by the shadow offset,
+/// painted in the shadow colour and blurred with a Gaussian of sigma Blur / 2.
+/// </summary>
+public sealed record DrawLineShadow(Point From, Point To, float Thickness, Color Color, LineStyle Style, float Blur) : DisplayItem;
+
 public sealed record PushClip(Rect Rect, CornerRadii Radii) : DisplayItem;
 
 public sealed record PopClip : DisplayItem;

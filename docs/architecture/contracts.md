@@ -728,7 +728,13 @@ public sealed record ComputedStyle
 
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }
+
+    // Shadows (#1150): first shadow on top, empty = none, colours resolved; TextShadow is inherited
+    public IReadOnlyList<Shadow> BoxShadow { get; init; }
+    public IReadOnlyList<Shadow> TextShadow { get; init; }
 }
+
+public readonly record struct Shadow(float OffsetX, float OffsetY, float Blur, float Spread, Color Color, bool Inset, bool IsCurrentColor = false);   // currentcolor inherits as the keyword
 
 public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem)
 {
@@ -1107,6 +1113,9 @@ public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ush
 public sealed record DrawLine(Point From, Point To, float Thickness, Color Color, LineStyle Style) : DisplayItem;   // text decoration
 public sealed record DrawImage(ImageId Image, Rect Source, Rect Destination, ImageSampling Sampling) : DisplayItem;
 public sealed record DrawImageTiled(ImageId Image, Rect Area, Rect Tile, TileRepeat Repeat) : DisplayItem;          // background-repeat
+public sealed record DrawBoxShadow(Rect Rect, CornerRadii Radii, Point Offset, float Blur, float Spread, Color Color, bool Inset) : DisplayItem;   // border box (outer) or padding box (inset); sigma = Blur / 2
+public sealed record DrawTextShadow(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color, float Blur) : DisplayItem;   // Origin includes the offset
+public sealed record DrawLineShadow(Point From, Point To, float Thickness, Color Color, LineStyle Style, float Blur) : DisplayItem;   // text-shadow of a decoration line, offset included
 public sealed record PushClip(Rect Rect, CornerRadii Radii) : DisplayItem;
 public sealed record PopClip : DisplayItem;
 public sealed record PushOpacity(float Opacity) : DisplayItem;
