@@ -209,6 +209,7 @@ internal sealed class PageSurface : Control
         Key.PageUp => "PageUp",
         Key.Home => "Home",
         Key.End => "End",
+        Key.Space => " ",
         Key.A => "a",
         Key.C => "c",
         _ => null,

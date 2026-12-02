@@ -36,4 +36,30 @@ public sealed class PageSurfaceKeyTests
         var keys = connection.Sent.OfType<KeyInput>().Where(k => k.Action == KeyAction.Down).Select(k => (k.Key, k.Modifiers)).ToList();
         Assert.Equal([("Tab", Modifiers.None), ("Tab", Modifiers.Shift), ("Enter", Modifiers.None)], keys);
     }
+
+    [Fact]
+    public async Task Space_and_shift_space_reach_the_engine()
+    {
+        var connection = new ScriptedEngineConnection();
+        await WindowScreenshotTests.Session.Dispatch(() =>
+        {
+            var window = new MainWindow(connection, null) { Width = 800, Height = 600 };
+            window.Show();
+            window.WebView.Surface.Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            foreach (var modifiers in new[] { RawInputModifiers.None, RawInputModifiers.Shift })
+            {
+                window.KeyPressQwerty(PhysicalKey.Space, modifiers);
+                window.KeyReleaseQwerty(PhysicalKey.Space, modifiers);
+            }
+
+            Dispatcher.UIThread.RunJobs();
+            window.Close();
+            return true;
+        }, TestContext.Current.CancellationToken);
+
+        var keys = connection.Sent.OfType<KeyInput>().Where(k => k.Action == KeyAction.Down).Select(k => (k.Key, k.Modifiers)).ToList();
+        Assert.Equal([(" ", Modifiers.None), (" ", Modifiers.Shift)], keys);
+    }
 }
