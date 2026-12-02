@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>MutationObserver</title>
+<style>
+  body { margin: 0; padding: 20px; font: 16px sans-serif; }
+  #watched { border: 2px solid rgb(0, 0, 160); padding: 10px; width: 400px; }
+  #status { margin: 16px 0; padding: 10px; width: 400px; background: rgb(255, 0, 0); color: white; }
+  #status.delivered { background: rgb(0, 128, 0); }
+  #records li { font-family: monospace; }
+</style>
+</head>
+<body>
+<!-- A script changes the watched box four times; the observer gets all four records in one callback, after the script,
+     lists them and turns the status green. -->
+<div id="watched" class="start"><p id="text">original text</p></div>
+<div id="status">no records delivered</div>
+<ol id="records"></ol>
+<script>
+  var watched = document.getElementById('watched');
+  var calls = 0;
+  var observer = new MutationObserver(function (records) {
+    calls++;
+    var list = document.getElementById('records');
+    records.forEach(function (record) {
+      var item = document.createElement('li');
+      item.textContent = record.type + ' on ' + record.target.nodeName
+        + (record.attributeName ? ' (' + record.attributeName + ')' : '')
+        + (record.addedNodes.length ? ', added ' + record.addedNodes.length : '')
+        + (record.removedNodes.length ? ', removed ' + record.removedNodes.length : '')
+        + (record.oldValue !== null ? ', old value "' + record.oldValue + '"' : '');
+      list.appendChild(item);
+    });
+    var status = document.getElementById('status');
+    status.className = 'delivered';
+    status.textContent = records.length + ' records in ' + calls + ' callback';
+  });
+  observer.observe(watched, { childList: true, attributes: true, attributeOldValue: true, characterData: true,
+    characterDataOldValue: true, subtree: true });
+
+  var added = document.createElement('p');
+  added.textContent = 'paragraph added by script';
+  watched.appendChild(added);
+  watched.className = 'changed';
+  document.getElementById('text').firstChild.data = 'changed text';
+  watched.removeChild(document.getElementById('text'));
+</script>
+</body>
+</html>
