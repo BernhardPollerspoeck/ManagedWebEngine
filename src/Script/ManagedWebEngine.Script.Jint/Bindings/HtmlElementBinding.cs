@@ -34,6 +34,7 @@ internal sealed partial class DomBindings
     {
         var html = Interface("HTMLElement", "Element");
         Reflected(html, ("title", Reflect.Text), ("lang", Reflect.Text), ("dir", Reflect.Text), ("hidden", Reflect.Bool));
+        DefineStyleAndDataset(html);
 
         // Interfaces without own members here (their members come with later tickets).
         foreach (var (name, localNames) in new (string, string[])[]

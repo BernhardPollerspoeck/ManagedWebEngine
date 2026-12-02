@@ -413,6 +413,24 @@ public abstract class ScriptEngineContract
             }
         }
 
+        /// <summary>Markup becomes one text node with the markup as its data; serialization names the node.</summary>
+        public DocumentFragment ParseFragment(string markup, Element context)
+        {
+            var fragment = context.NodeDocument.CreateDocumentFragment();
+            fragment.AppendChild(context.NodeDocument.CreateTextNode(markup));
+            return fragment;
+        }
+
+        public string SerializeNode(Node node, bool includeNode) => (includeNode ? "outer " : "inner ") + node.NodeName;
+
+        /// <summary>Only the property color is known; every value of it is valid.</summary>
+        public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text) =>
+            text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(part => part.Split(':', 2, StringSplitOptions.TrimEntries))
+                .Where(pair => pair is ["color", { Length: > 0 }])
+                .Select(pair => new StyleDeclaration(pair[0], pair[1], false))
+                .ToList();
+
         // Relative and absolute URLs only: a bare specifier does not resolve (there is no import map here).
         public string? ResolveModule(string specifier, string referrerUrl) =>
             specifier.StartsWith("./", StringComparison.Ordinal) || specifier.StartsWith("../", StringComparison.Ordinal)

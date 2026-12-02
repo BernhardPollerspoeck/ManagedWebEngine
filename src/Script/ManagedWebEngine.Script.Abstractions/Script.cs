@@ -12,7 +12,7 @@ public interface IScriptEngine
     /// microtasks go to <see cref="ScriptRealmOptions.Host"/>; the realm never runs anything on its own. With
     /// <see cref="ScriptRealmOptions.Document"/> set, the realm also defines <c>document</c> and the DOM interfaces
     /// (Node, Document, Element, HTMLElement and its subtypes, CharacterData, Text, Comment, DocumentFragment, NodeList,
-    /// HTMLCollection, NamedNodeMap, Attr, DOMTokenList, DOMException) over that document.
+    /// HTMLCollection, NamedNodeMap, Attr, DOMTokenList, DOMException, CSSStyleDeclaration, DOMStringMap) over that document.
     /// </summary>
     IScriptRealm CreateRealm(ScriptRealmOptions options);
 }
@@ -160,6 +160,26 @@ public interface IScriptHost
     IReadOnlyList<Element> QuerySelectorAll(Node root, string selectors);
 
     /// <summary>
+    /// <c>innerHTML</c>, <c>outerHTML</c> and <c>insertAdjacentHTML</c>: <paramref name="markup"/> parsed with the HTML
+    /// fragment parsing algorithm in <paramref name="context"/>, the nodes owned by the context's node document, in a new
+    /// <see cref="DocumentFragment"/> that is not in any tree. Never throws on markup. Script elements in it never run.
+    /// </summary>
+    DocumentFragment ParseFragment(string markup, Element context);
+
+    /// <summary>
+    /// The HTML serialization of <paramref name="node"/>: its children only (<c>innerHTML</c>, a template's content for a
+    /// template), or the node itself with them (<paramref name="includeNode"/>, <c>outerHTML</c>).
+    /// </summary>
+    string SerializeNode(Node node, bool includeNode);
+
+    /// <summary>
+    /// <c>element.style</c>: the declarations of a declaration block (the text of a <c>style</c> attribute) as the cascade
+    /// parses it, in source order. Declarations the CSS parser drops (an unknown property, an invalid value) are left out;
+    /// a property declared twice keeps its last declaration.
+    /// </summary>
+    IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text);
+
+    /// <summary>
     /// The absolute URL a module specifier names, resolved against <paramref name="referrerUrl"/> (the URL of the importing
     /// module, or the document's URL for inline module scripts and classic scripts) and the document's import map; null if
     /// the specifier cannot be resolved (for example a bare specifier the import map does not name).
@@ -175,6 +195,12 @@ public interface IScriptHost
     /// </summary>
     ScriptSource? LoadModule(string url);
 }
+
+/// <summary>
+/// One declaration of a declaration block: the property name (lower case; a custom property <c>--*</c> as written), the
+/// value as written without <c>!important</c> (trimmed), and whether it was <c>!important</c>.
+/// </summary>
+public sealed record StyleDeclaration(string Property, string Value, bool Important);
 
 public enum ScriptConsoleLevel
 {

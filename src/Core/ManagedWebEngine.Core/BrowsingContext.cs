@@ -505,7 +505,8 @@ internal sealed class BrowsingContext : IDisposable
             }
 
             ScriptRunner? created = null;
-            var scripts = _scripts ??= created = new ScriptRunner(engine, document, _page.Services.CssParser, _styleEngine,
+            var scripts = _scripts ??= created = new ScriptRunner(engine, document, _page.Services.Html, _page.Services.CssParser,
+                _styleEngine,
                 _page.Services.ScriptLimits,
                 (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
                 (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),

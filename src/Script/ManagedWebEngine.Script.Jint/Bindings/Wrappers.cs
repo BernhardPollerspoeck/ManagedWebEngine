@@ -33,6 +33,10 @@ internal sealed class NodeWrapper : ObjectInstance
 
     public NamedNodeMapWrapper? Attributes { get; set; }
 
+    public StyleDeclarationWrapper? Style { get; set; }
+
+    public DomStringMapWrapper? Dataset { get; set; }
+
     /// <summary>The Attr objects handed out for this element, by namespace and local name, so each stays the same object.</summary>
     public Dictionary<(string? Namespace, string LocalName), AttrWrapper>? Attrs { get; set; }
 }
