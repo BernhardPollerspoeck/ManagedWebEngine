@@ -161,7 +161,7 @@ public sealed class WindowScreenshotTests
             var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
             var view = window.WebView;
             window.Show();
-            RunUntil(() => IsDone(view, 1) && connection.GetProcessId(view.Page) is not null);
+            RunUntil(window, () => IsDone(view, 1) && connection.GetProcessId(view.Page) is not null);
             Assert.False(view.IsLoading);
             var renderer = connection.GetProcessId(view.Page);
             Assert.NotNull(renderer);
@@ -171,7 +171,7 @@ public sealed class WindowScreenshotTests
                 process.Kill();
             }
 
-            RunUntil(() => view.IsCrashed);
+            RunUntil(window, () => view.IsCrashed);
             Assert.True(view.IsCrashed);
             var frame = window.CaptureRenderedFrame();
             Assert.NotNull(frame);
@@ -182,7 +182,7 @@ public sealed class WindowScreenshotTests
             // Reload starts a new renderer for the page and loads the start page again.
             var before = view.LastFrame!.FrameId;
             view.Reload();
-            RunUntil(() => view.LastFrame!.FrameId != before && !view.IsLoading);
+            RunUntil(window, () => view.LastFrame!.FrameId != before && !view.IsLoading);
             Assert.False(view.IsCrashed);
             Assert.NotEqual(renderer, connection.GetProcessId(view.Page));
             Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
