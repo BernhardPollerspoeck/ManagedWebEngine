@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -44,6 +45,7 @@ public sealed class WebView : Control
     private NavigationId _currentNavigation;
     private string? _pendingUrl;
     private (int Width, int Height, float Scale) _reportedViewport;
+    private float _scrollX;
     private float _scrollY;
     private float _documentHeight;
     private double? _pendingScrollRatio;
@@ -55,6 +57,8 @@ public sealed class WebView : Control
     private bool _canGoBack;
     private bool _canGoForward;
     private double _zoomFactor = 1;
+    private WebViewAutomationPeer? _automationPeer;
+    private long _nextAccessibilityRequest;
 
     public WebView()
     {
@@ -187,6 +191,8 @@ public sealed class WebView : Control
     /// <summary>The page surface (the view without its scrollbar): the frames have its size in device pixels.</summary>
     internal Control Surface => _surface;
 
+    internal ScrollBar ScrollBar => _scrollBar;
+
     /// <summary>Navigates to an absolute URL, as it is; a new history entry. Before the page exists it waits for it.</summary>
     public void Navigate(string url)
     {
@@ -247,6 +253,42 @@ public sealed class WebView : Control
             _surface.Focus();
         }
     }
+
+    /// <summary>
+    /// The peer that exposes the page's accessibility tree to screen readers. Avalonia creates it when an automation client
+    /// (Narrator, NVDA, Orca) first reaches the view; only then does the view ask the engine for the tree and its updates.
+    /// </summary>
+    protected override AutomationPeer OnCreateAutomationPeer()
+    {
+        _automationPeer = new WebViewAutomationPeer(this);
+        if (IsPageCreated)
+        {
+            RequestAccessibilityTree();
+        }
+
+        return _automationPeer;
+    }
+
+    /// <summary>A node's bounds (document CSS px) in the coordinates of the view's window: scrolled and zoomed.</summary>
+    internal Rect PageToRoot(AccessibilityNode node)
+    {
+        var surface = SurfaceRect();
+        var zoom = _zoomFactor;
+        return new Rect(surface.X + (node.X - _scrollX) * zoom, surface.Y + (node.Y - _scrollY) * zoom, Math.Max(0, node.Width * zoom),
+            Math.Max(0, node.Height * zoom));
+    }
+
+    /// <summary>The page surface in the coordinates of the view's window (empty while the view is not in a window).</summary>
+    internal Rect SurfaceRect() =>
+        TopLevel.GetTopLevel(this) is { } root && _surface.TranslatePoint(default, root) is { } origin
+            ? new Rect(origin, _surface.Bounds.Size)
+            : default;
+
+    internal void PerformAccessibilityAction(int node, AccessibilityAction action) =>
+        Send(new Host.PerformAccessibilityAction(_page, node, action));
+
+    /// <summary>Puts the owner control of the node peers on the page surface (null removes it).</summary>
+    internal void SetAutomationAnchor(Control? anchor) => _surface.AutomationAnchor = anchor;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -338,6 +380,7 @@ public sealed class WebView : Control
             // Pasting goes the other way: PasteFromClipboardAsync sends the clipboard's text as PasteText.
 
             case ScrollPositionChanged scroll:
+                _scrollX = scroll.X;
                 _scrollY = scroll.Y;
                 _scrollBar.Value = scroll.Y;
                 break;
@@ -363,6 +406,14 @@ public sealed class WebView : Control
                 _history.Push(form.Url);
                 OnHistoryChanged();
                 SendNavigate(form.Url, form.Method, form.Body, form.ContentType);
+                break;
+
+            case AccessibilityTree tree when tree.RequestId == _nextAccessibilityRequest:
+                _automationPeer?.Apply(tree.Nodes, [], replace: true);
+                break;
+
+            case AccessibilityTreeChanged changed:
+                _automationPeer?.Apply(changed.Changed, changed.Removed, replace: false);
                 break;
 
             case ConsoleMessage line:
@@ -448,6 +499,11 @@ public sealed class WebView : Control
 
         IsPageCreated = true;
         Send(new CreatePage(_page, width, height, viewport.Item3));
+        if (_automationPeer is not null)
+        {
+            RequestAccessibilityTree();
+        }
+
         if (_pendingUrl is { } pending)
         {
             _pendingUrl = null;
@@ -468,6 +524,8 @@ public sealed class WebView : Control
         IsLoading = true;
         Send(new Navigate(_page, _currentNavigation, url, method, body, contentType));
     }
+
+    private void RequestAccessibilityTree() => Send(new GetAccessibilityTree(_page, ++_nextAccessibilityRequest));
 
     private void SetSource(string url) => SetAndRaise(SourceProperty, ref _source, url);
 

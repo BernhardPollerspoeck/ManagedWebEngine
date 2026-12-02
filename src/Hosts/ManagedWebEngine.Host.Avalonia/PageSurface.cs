@@ -1,9 +1,11 @@
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.VisualTree;
 
 namespace ManagedWebEngine.Host.Avalonia;
 
@@ -18,6 +20,7 @@ internal sealed class PageSurface : Control
     private readonly Action<HostMessage> _send;
     private readonly Action _paste;
     private WriteableBitmap? _bitmap;
+    private Control? _automationAnchor;
 
     /// <param name="send">Sends an input message to the engine.</param>
     /// <param name="paste">Ctrl+V: the web view reads its clipboard and sends the text as <see cref="PasteText"/>.</param>
@@ -30,6 +33,25 @@ internal sealed class PageSurface : Control
     }
 
     public PageId Page { get; set; }
+
+    /// <summary>The empty owner control of the web view's node automation peers, a visual child of the surface.</summary>
+    public Control? AutomationAnchor
+    {
+        get => _automationAnchor;
+        set
+        {
+            if (_automationAnchor is not null)
+            {
+                VisualChildren.Remove(_automationAnchor);
+            }
+
+            _automationAnchor = value;
+            if (value is not null)
+            {
+                VisualChildren.Add(value);
+            }
+        }
+    }
 
     /// <summary>Device pixels per DIP of the window (its render scaling); zoom is not part of it.</summary>
     public float Scale => (float)(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
@@ -59,6 +81,13 @@ internal sealed class PageSurface : Control
 
         InvalidateVisual();
     }
+
+    /// <summary>
+    /// The surface has the keyboard focus while the page does: it shares the web view's peer, so a screen reader that follows
+    /// the focus reaches the page and from there its focused node.
+    /// </summary>
+    protected override AutomationPeer OnCreateAutomationPeer() =>
+        this.FindAncestorOfType<WebView>() is { } view ? ControlAutomationPeer.CreatePeerForElement(view) : base.OnCreateAutomationPeer();
 
     public void SetCursor(CursorKind cursor) =>
         Cursor = cursor == CursorKind.Default ? Cursor.Default : new Cursor(StandardCursorOf(cursor));

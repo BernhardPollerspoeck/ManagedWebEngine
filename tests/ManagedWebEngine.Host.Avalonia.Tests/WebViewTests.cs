@@ -1,5 +1,9 @@
 using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
@@ -214,6 +218,113 @@ public sealed class WebViewTests
 
         Assert.Equal("First paragraph\nSecond", copied);
     });
+
+    [Fact]
+    public Task The_automation_peers_mirror_the_engine_tree_and_its_updates() => Run((view, engine) =>
+    {
+        var peer = Assert.IsType<WebViewAutomationPeer>(ControlAutomationPeer.CreatePeerForElement(view));
+        var request = Assert.IsType<GetAccessibilityTree>(engine.Sent[^1]);
+        engine.Deliver(new ScrollPositionChanged(Page, 0, 100));
+        engine.Deliver(new AccessibilityTree(Page, request.RequestId, [
+            Node(1, 0, 0, "document", "Start"),
+            Node(2, 1, 0, "heading", "Welcome", level: 2, y: 110),
+            Node(3, 1, 1, "link", "Next page", states: AccessibilityStates.Focusable, y: 150),
+            Node(4, 1, 2, "checkbox", "Remember me", states: AccessibilityStates.Focusable | AccessibilityStates.Checked, y: 900),
+            Node(5, 1, 3, "textbox", "Email", value: "a@b.test", y: 180),
+        ]));
+        Pump(() => peer.GetChildren().Count == 2);
+
+        var document = peer.GetChildren()[0];
+        Assert.Equal(AutomationControlType.Document, document.GetAutomationControlType());
+        Assert.Equal("Start", document.GetName());
+        Assert.IsType<ScrollBar>(((ControlAutomationPeer)peer.GetChildren()[1]).Owner);
+        var children = document.GetChildren();
+        Assert.Equal([AutomationControlType.Text, AutomationControlType.Hyperlink, AutomationControlType.CheckBox, AutomationControlType.Edit],
+            children.Select(child => child.GetAutomationControlType()));
+        Assert.Equal(["Welcome", "Next page", "Remember me", "Email"], children.Select(child => child.GetName()));
+        Assert.All(children, child => Assert.Same(document, child.GetParent()));
+        Assert.Equal(2, children[0].GetHeadingLevel());
+        Assert.True(children[1].IsKeyboardFocusable());
+        Assert.Equal(ToggleState.On, children[2].GetProvider<IToggleProvider>()!.ToggleState);
+        Assert.Equal("a@b.test", children[3].GetProvider<IValueProvider>()!.Value);
+        Assert.Null(children[0].GetProvider<IInvokeProvider>());
+
+        // Bounds: document CSS px, scrolled by the page and zoomed, in the window's coordinates.
+        Assert.Equal(new Rect(10, 50, 80, 20), children[1].GetBoundingRectangle());
+        Assert.False(children[1].IsOffscreen());
+        Assert.True(children[2].IsOffscreen());
+        view.ZoomFactor = 2;
+        Assert.Equal(new Rect(20, 100, 160, 40), children[1].GetBoundingRectangle());
+
+        var childrenChanged = 0;
+        var names = new List<object?>();
+        document.ChildrenChanged += (_, _) => childrenChanged++;
+        children[0].PropertyChanged += (_, e) =>
+        {
+            if (e.Property == AutomationElementIdentifiers.NameProperty)
+            {
+                names.Add(e.NewValue);
+            }
+        };
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(2, 1, 0, "heading", "Welcome back", level: 2, y: 110),
+            Node(6, 1, 2, "button", "Sign in", states: AccessibilityStates.Focusable, y: 200),
+            Node(4, 1, 3, "checkbox", "Remember me", states: AccessibilityStates.Focusable | AccessibilityStates.Mixed, y: 900),
+            Node(5, 1, 4, "textbox", "Email", value: "a@b.test", y: 180),
+        ], [3]));
+        Pump(() => childrenChanged > 0);
+
+        Assert.Equal(["Welcome back"], names);
+        Assert.Equal(["Welcome back", "Sign in", "Remember me", "Email"], document.GetChildren().Select(child => child.GetName()));
+        Assert.Same(children[2], document.GetChildren()[2]);
+        Assert.Equal(ToggleState.Indeterminate, children[2].GetProvider<IToggleProvider>()!.ToggleState);
+        Assert.Null(children[1].GetParent());
+
+        // A new document replaces the whole tree.
+        engine.Deliver(new AccessibilityTreeChanged(Page, [Node(7, 0, 0, "document", "Next")], [1, 2, 4, 5, 6]));
+        Pump(() => peer.GetChildren()[0].GetName() == "Next");
+        Assert.Empty(peer.GetChildren()[0].GetChildren());
+    });
+
+    [Fact]
+    public Task Focus_follows_the_engine_and_the_patterns_send_the_node_actions() => Run((view, engine) =>
+    {
+        var peer = Assert.IsType<WebViewAutomationPeer>(ControlAutomationPeer.CreatePeerForElement(view));
+        var request = Assert.IsType<GetAccessibilityTree>(engine.Sent[^1]);
+        engine.Deliver(new AccessibilityTree(Page, request.RequestId, [
+            Node(1, 0, 0, "document", "Start"),
+            Node(3, 1, 0, "link", "Next page", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable),
+            Node(8, 1, 2, "button", "Off", states: AccessibilityStates.Disabled),
+        ]));
+        Pump(() => peer.FocusedPeer is not null);
+        var nodes = peer.GetChildren()[0].GetChildren();
+        Assert.Same(nodes[0], peer.FocusedPeer);
+        Assert.True(nodes[0].HasKeyboardFocus());
+
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(3, 1, 0, "link", "Next page", states: AccessibilityStates.Focusable),
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+        ], []));
+        Pump(() => peer.FocusedPeer == nodes[1]);
+        Assert.False(nodes[0].HasKeyboardFocus());
+        Assert.True(nodes[1].HasKeyboardFocus());
+
+        nodes[0].GetProvider<IInvokeProvider>()!.Invoke();
+        Assert.Equal(new PerformAccessibilityAction(Page, 3, AccessibilityAction.Click), engine.Sent[^1]);
+        nodes[1].GetProvider<IToggleProvider>()!.Toggle();
+        Assert.Equal(new PerformAccessibilityAction(Page, 4, AccessibilityAction.Click), engine.Sent[^1]);
+        nodes[0].SetFocus();
+        Assert.Equal(new PerformAccessibilityAction(Page, 3, AccessibilityAction.Focus), engine.Sent[^1]);
+        nodes[1].BringIntoView();
+        Assert.Equal(new PerformAccessibilityAction(Page, 4, AccessibilityAction.ScrollIntoView), engine.Sent[^1]);
+        Assert.False(nodes[2].IsEnabled());
+        Assert.Throws<ElementNotEnabledException>(() => nodes[2].GetProvider<IInvokeProvider>()!.Invoke());
+    });
+
+    private static AccessibilityNode Node(int id, int parent, int index, string role, string name, AccessibilityStates states = default,
+        int level = 0, string value = "", float y = 0) =>
+        new(id, parent, index, role, name, string.Empty, value, states, level, 10, y, 80, 20);
 
     private static Navigate LastNavigate(ScriptedEngineConnection engine) => engine.Sent.OfType<Navigate>().Last();
 
