@@ -14,7 +14,7 @@ public sealed class AtRuleTests
     [Theory]
     [InlineData("(display: flex)", true)]
     [InlineData("(display: frob)", false)]
-    [InlineData("(display: grid)", false)]
+    [InlineData("(display: grid)", true)]
     [InlineData("(frob: 1px)", false)]
     [InlineData("(color: red !important)", false)]
     [InlineData("(margin: 1px 2px)", true)]
