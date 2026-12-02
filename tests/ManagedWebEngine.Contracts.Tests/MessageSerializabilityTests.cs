@@ -85,11 +85,24 @@ public sealed class MessageSerializabilityTests
         Assert.Equal(keywords.Order(), Enum.GetNames<CursorKind>().Order());
     }
 
+    [Fact]
+    public void Proxy_password_does_not_show_in_the_text_of_a_message()
+    {
+        var proxy = new ProxySettings(ProxyScheme.Http, "proxy.test", 3128, "user", "top-secret", "intranet.test");
+
+        var text = new SetProxy(new PageId(1), proxy).ToString();
+
+        Assert.DoesNotContain("top-secret", text, StringComparison.Ordinal);
+        Assert.Contains("Password = ***", text, StringComparison.Ordinal);
+        Assert.Contains("Host = proxy.test, Port = 3128, User = user", text, StringComparison.Ordinal);
+    }
+
     private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
 
     // int, long, float, bool, string, enums of Host.Abstractions, byte[], other plain records of Host.Abstractions and
-    // arrays of those records.
+    // arrays of those records, also as optional (nullable) values.
     private static bool IsAllowed(Type type) =>
+        Nullable.GetUnderlyingType(type) is { } underlying ? IsAllowed(underlying) :
         type == typeof(int) || type == typeof(long) || type == typeof(float) || type == typeof(bool) || type == typeof(string)
         || type == typeof(byte[])
         || (type.IsArray && type.GetElementType() is { Assembly: var assembly, IsValueType: true } element && assembly == HostAssembly

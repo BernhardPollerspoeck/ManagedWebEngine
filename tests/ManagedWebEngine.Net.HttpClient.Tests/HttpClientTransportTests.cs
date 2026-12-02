@@ -72,7 +72,7 @@ public sealed class HttpClientTransportTests
     [InlineData(HttpRequestError.ResponseEnded, NetErrorKind.ConnectionReset)]
     [InlineData(HttpRequestError.InvalidResponse, NetErrorKind.Protocol)]
     [InlineData(HttpRequestError.HttpProtocolError, NetErrorKind.Protocol)]
-    [InlineData(HttpRequestError.ProxyTunnelError, NetErrorKind.Other)]
+    [InlineData(HttpRequestError.ProxyTunnelError, NetErrorKind.ConnectionRefused)]
     public async Task Http_request_errors_map_to_their_kind(HttpRequestError error, NetErrorKind kind)
     {
         var handler = new TestHandler { Throw = () => new HttpRequestException(error, "failed") };

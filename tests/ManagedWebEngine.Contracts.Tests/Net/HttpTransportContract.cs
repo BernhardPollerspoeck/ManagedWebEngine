@@ -10,7 +10,8 @@ namespace ManagedWebEngine.Contracts.Tests.Net;
 /// <summary>
 /// The contract of <see cref="IHttpTransport"/> (design section 4.1), against a local server on the loopback interface:
 /// any status is a normal response, redirects are not followed, Content-Encoding is decoded, transport failures are
-/// <see cref="NetException"/>s with their kind, cancellation is <see cref="OperationCanceledException"/>.
+/// <see cref="NetException"/>s with their kind, cancellation is <see cref="OperationCanceledException"/>; a request with a
+/// <see cref="HttpRequest.Proxy"/> goes through it unless its host is loopback or on the bypass list.
 /// </summary>
 public abstract class HttpTransportContract
 {
@@ -220,6 +221,86 @@ public abstract class HttpTransportContract
 
         Assert.Equal(NetErrorKind.UnsupportedScheme, error.Kind);
     }
+
+    [Fact]
+    public async Task Request_with_a_proxy_reaches_the_target_only_through_the_proxy()
+    {
+        // The proxy answers itself; ".test" hosts are reachable only through it.
+        await using var proxy = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", "from proxy"));
+
+        await using var response = await Send("http://site.test/page?q=1", HttpProxyAt(proxy));
+
+        Assert.Equal("from proxy", await ReadBody(response));
+        Assert.Equal("http://site.test/page?q=1", Assert.Single(proxy.Received).Target);
+    }
+
+    [Fact]
+    public async Task Request_without_a_proxy_connects_directly()
+    {
+        await using var proxy = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", "from proxy"));
+        await using var origin = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", "from origin"));
+        await (await Send("http://site.test/", HttpProxyAt(proxy))).DisposeAsync();
+
+        await using var response = await Send($"http://direct.localhost:{origin.Port}/page", proxy: null);
+
+        Assert.Equal("from origin", await ReadBody(response));
+        Assert.Equal("/page", Assert.Single(origin.Received).Target);
+        Assert.Single(proxy.Received);
+    }
+
+    [Fact]
+    public async Task Loopback_hosts_and_hosts_of_the_bypass_list_connect_directly()
+    {
+        await using var proxy = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", "from proxy"));
+        await using var origin = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", "from origin"));
+        var route = HttpProxyAt(proxy) with { Bypass = ["intranet.localhost"] };
+
+        // "*.localhost" names resolve to loopback without DNS; only the bypass list sends them directly.
+        await using var loopback = await Send(origin.Url("/loopback"), route);
+        await using var bypassed = await Send($"http://wiki.intranet.localhost:{origin.Port}/bypassed", route);
+        await using var proxied = await Send($"http://other.localhost:{origin.Port}/proxied", route);
+
+        Assert.Equal(["from origin", "from origin", "from proxy"],
+            [await ReadBody(loopback), await ReadBody(bypassed), await ReadBody(proxied)]);
+        Assert.Equal(["/bypassed", "/loopback"], origin.Received.Select(r => r.Target).Order());
+        Assert.Equal($"http://other.localhost:{origin.Port}/proxied", Assert.Single(proxy.Received).Target);
+    }
+
+    [Fact]
+    public async Task Http_proxy_authentication_sends_user_and_password()
+    {
+        var expected = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("user:secret"));
+        await using var proxy = LocalHttpServer.Respond(request => request.Header("Proxy-Authorization") == expected
+            ? LocalHttpServer.Response("HTTP/1.1 200 OK", "authenticated")
+            : LocalHttpServer.Response("HTTP/1.1 407 Proxy Authentication Required", "", ("Proxy-Authenticate", "Basic realm=\"test\"")));
+
+        await using var response = await Send("http://site.test/", HttpProxyAt(proxy) with { User = "user", Password = "secret" });
+
+        Assert.Equal(200, response.Status);
+        Assert.Equal("authenticated", await ReadBody(response));
+    }
+
+    [Theory]
+    [InlineData(ProxyProtocol.Http)]
+    [InlineData(ProxyProtocol.Socks5)]
+    public async Task Unreachable_proxy_throws_net_exception_of_kind_connection_refused(ProxyProtocol protocol)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        var error = await Assert.ThrowsAsync<NetException>(() => Send("http://site.test/", new ProxyRoute(protocol, "127.0.0.1", port)));
+
+        Assert.Equal(NetErrorKind.ConnectionRefused, error.Kind);
+        AssertNoSystemNetException(error);
+    }
+
+    private static ProxyRoute HttpProxyAt(LocalHttpServer proxy) => new(ProxyProtocol.Http, "127.0.0.1", proxy.Port);
+
+    private async Task<HttpResponse> Send(string url, ProxyRoute? proxy) =>
+        await CreateTransport().SendAsync(
+            new HttpRequest(Parse(url), "GET", new HeaderList()) { Proxy = proxy, Timeout = TimeSpan.FromSeconds(10) }, Token);
 
     private async Task<HttpResponse> Get(string url) =>
         await CreateTransport().SendAsync(new HttpRequest(Parse(url), "GET", new HeaderList()), Token);

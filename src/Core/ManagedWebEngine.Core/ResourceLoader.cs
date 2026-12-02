@@ -9,13 +9,16 @@ internal sealed record LoadedResource(Url Url, int Status, string? MimeType, str
 
 /// <summary>
 /// The resource loader (design section 4.8): http and https through <see cref="IHttpTransport"/> with up to 20 redirects,
-/// asking the HTTP cache first if there is one (section 9.7), file: from the file system, data: decoded here,
+/// asking the HTTP cache first if there is one (section 9.17), file: from the file system, data: decoded here,
 /// about:blank. Failures throw <see cref="NetException"/>. Every http hop sends the cookies of <see cref="ICookieStore"/>
 /// and stores the Set-Cookie headers of the responses that come from the network.
 /// </summary>
 internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, IHttpCache? cache = null)
 {
     private const int MaxRedirects = 20;
+
+    /// <summary>The proxy every http and https request (redirects included) goes through; null connects directly.</summary>
+    public ProxyRoute? Proxy { get; set; }
 
     /// <summary>True during a reload: requests carry <c>Cache-Control: max-age=0</c>, so cached responses are revalidated.</summary>
     public bool Revalidate { get; set; }
@@ -57,7 +60,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 headers.Add("Cache-Control", "max-age=0");
             }
 
-            var request = new HttpRequest(url, "GET", headers) { Destination = destination };
+            var request = new HttpRequest(url, "GET", headers) { Destination = destination, Proxy = Proxy };
             var (status, responseHeaders, body) = await FetchAsync(request, cookieContext, cancellationToken);
             var location = responseHeaders.Get("Location");
             if (status is 301 or 302 or 303 or 307 or 308 && location is not null)

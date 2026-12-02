@@ -383,9 +383,19 @@ public sealed record HttpRequest(Url Url, string Method, HeaderList Headers)
     public ReadOnlyMemory<byte> Body { get; init; }          // empty for GET
     public TimeSpan? Timeout { get; init; }
     public RequestDestination Destination { get; init; }     // document, style, image, font (for Accept defaults, priorities later)
+    public ProxyRoute? Proxy { get; init; }                  // null connects directly (#1159)
 }
 
 public enum RequestDestination : byte { Document, Style, Image, Font, Other }
+
+public sealed record ProxyRoute(ProxyProtocol Scheme, string Host, int Port)   // #1159
+{
+    public string? User { get; init; }                       // with Password: proxy authentication (HTTP Basic/..., SOCKS5 user/password)
+    public string? Password { get; init; }
+    public IReadOnlyList<string> Bypass { get; init; } = []; // host patterns that connect directly; loopback always does
+}
+
+public enum ProxyProtocol : byte { Http, Https, Socks5 }
 
 public sealed class HttpResponse : IAsyncDisposable
 {
@@ -421,6 +431,8 @@ public enum NetErrorKind : byte { NameResolution, ConnectionRefused, ConnectionR
 - **Schemes:** only `http` and `https`. `file:`, `data:` and `about:blank` are handled by Core's loader, not by a transport.
 - **Proxy:** the plan wants a route per tab or per request. M1 needs none; a `ProxyRoute? Proxy` property on `HttpRequest` comes with the proxy ticket (additive).
 - **HTTP cache:** `IHttpCache` with its in-memory implementation `ManagedWebEngine.Net.Cache` came with #1158; see section 9.7.
+
+- **Proxy:** a route per request (#1159): `HttpRequest.Proxy`, set by Core from the page's proxy. Bypass patterns: "example.com" matches the host and its subdomains (a leading "." is ignored), a pattern with "*" is a wildcard match of the whole host ("*.internal", "10.*"); loopback hosts (localhost, 127.0.0.0/8, ::1) always connect directly. See section 9.7.
 - **TLS contract:** not created in M1. The plan's second network contract ("secure connection") only matters once the own HTTP stack exists, because HttpClient does not accept an injected TLS implementation (plan, "Networking"). A placeholder interface would have no implementation and no caller, so it is left out until `Net.Native` starts.
 
 **Cookie store** (#1157, see section 9.7): `ICookieStore` in the same project keeps the cookies of an engine (RFC 6265bis). Core's resource loader asks it for the `Cookie` header of every http hop and hands it every response's `Set-Cookie` headers; the transport itself stays cookie-free.
@@ -1388,7 +1400,8 @@ public abstract record EngineMessage(PageId Page);
 
 | Message | Fields | Meaning |
 |---|---|---|
-| `CreatePage` | `Page`, `int Width`, `int Height`, `float DeviceScale` | New page with a viewport in device pixels. |
+| `CreatePage` | `Page`, `int Width`, `int Height`, `float DeviceScale`, `ProxySettings? Proxy` (optional, null) | New page with a viewport in device pixels; every request of the page goes through `Proxy`, or directly when null. |
+| `SetProxy` | `Page`, `ProxySettings? Proxy` | The page's proxy from its next navigation (or reload) on; null connects directly. A running navigation keeps its proxy. |
 | `ClosePage` | `Page` | Releases the page and its frame buffers. |
 | `Navigate` | `Page`, `NavigationId Navigation`, `string Url` | Starts a navigation; the host picks the id so it can match replies. |
 | `Reload` | `Page`, `NavigationId Navigation` | Navigates to the current URL again. |
@@ -1879,3 +1892,14 @@ public sealed record CachedResponse(Url Url, int Status, string StatusText, Head
 - **Size:** `MemoryHttpCache(long maxBytes = 50 MB, TimeProvider? clock = null)`; an entry counts its body plus its header text; least recently used entries (lookups count as use) go first, an entry larger than the limit is not stored.
 - **Core:** `EngineServices.HttpCache` (optional; without it every request goes to the network) is shared by all pages of an engine. The resource loader asks the cache for every hop: a fresh response is used as is; for a stale one it adds the validators, and a 304 becomes the cached body with the updated headers; any other response is stored. `Reload` sends `Cache-Control: max-age=0` on every load of that navigation (document, style sheets, images), so everything is revalidated. Both composition roots use `MemoryHttpCache` with the default limit.
 - Not included: disk cache, service workers, stale-while-revalidate, range requests, invalidation by unsafe methods.
+
+### 9.18 Changes for the proxy per page (#1159)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 5.1 | `CreatePage(Page, Width, Height, DeviceScale)` | optional last field `ProxySettings? Proxy = null`; new host message `SetProxy(Page, ProxySettings? Proxy)`, applied from the page's next navigation (a running navigation keeps its proxy) | a proxy per page for Vandle's routing per connection; changing a running navigation's proxy is out of scope |
+| 5 | — | new plain record struct `ProxySettings(ProxyScheme Scheme, string Host, int Port, string? User = null, string? Password = null, string? Bypass = null)` (its text, and so that of `CreatePage` and `SetProxy`, masks the password as `***`) and enum `ProxyScheme { Http, Https, Socks5 }`; `Bypass` is one string, patterns separated by commas or semicolons | messages stay plain values with value equality (an array field would compare by reference); the serializability contract test now allows nullable values of allowed types |
+| 4.1 | `ProxyRoute? Proxy` on `HttpRequest` | `ProxyRoute(ProxyProtocol Scheme, string Host, int Port)` with `User`, `Password`, `Bypass` (list of patterns); Core splits the message's bypass string at commas and semicolons | the contract type of the request |
+| 4.1 | one `HttpClient` over one `SocketsHttpHandler` | plus one pooled client and handler per distinct proxy setting (`IWebProxy` with `NetworkCredential`, bypass by host pattern and loopback); the direct handler uses no system or environment proxy (`UseProxy = false`); `HttpRequestError.ProxyTunnelError` maps to `ConnectionRefused` (so Core reports `ConnectionFailed`). The clients per proxy setting stay until the transport is disposed (their idle connections close after the handler's one-minute idle timeout); a disposed transport throws `ObjectDisposedException` | requests of a page without a proxy connect directly; a failing proxy is a failed connection |
+| 8.1 | — | `HttpTransportContract` checks the proxy for every transport: a request with a `ProxyRoute` reaches the target only through the proxy (absolute form), a request without one connects directly, loopback and bypass-list hosts connect directly, HTTP proxy authentication, an unreachable HTTP or SOCKS5 proxy is `ConnectionRefused`. `ProxyRoute`'s text masks the password | the contract change of `HttpRequest` |
+| 4.8 | — | the page keeps its proxy; the resource loader sends it with every http and https request of the navigation (document, redirects, style sheets, imports, images) | every request of a page, subresources included, goes through its proxy |
