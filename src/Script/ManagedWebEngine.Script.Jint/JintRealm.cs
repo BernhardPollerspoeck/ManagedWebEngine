@@ -39,6 +39,10 @@ internal sealed partial class JintRealm : IScriptRealm
     // The base URL of a module whose response came from another URL (a redirect), by its key.
     private readonly Dictionary<string, string> _baseUrls = new(StringComparer.Ordinal);
 
+    // The DOM bindings (null without a document), and the number of the last microtask handed to the host.
+    private readonly DomBindings? _bindings;
+    private long _lastMicrotask;
+
     public JintRealm(ScriptRealmOptions options)
     {
         _host = options.Host;
@@ -70,13 +74,14 @@ internal sealed partial class JintRealm : IScriptRealm
         DefineStandardGlobals();
         if (options.Document is { } document)
         {
-            _ = new DomBindings(_engine, _host, document, CallListener);
+            _bindings = new DomBindings(_engine, _host, document, CallListener, ReportUncaught, QueueMicrotask);
         }
     }
 
     public ScriptResult Evaluate(ScriptSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        _bindings?.Entering(0);
         // Jint has no line offset option: leading line breaks move every reported position by the offset.
         var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
         _depth++;
@@ -99,6 +104,7 @@ internal sealed partial class JintRealm : IScriptRealm
     public ScriptResult EvaluateModule(ScriptSource source, bool inline = false)
     {
         ArgumentNullException.ThrowIfNull(source);
+        _bindings?.Entering(0);
         var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
         var key = source.Url;
         if (inline)
@@ -138,6 +144,7 @@ internal sealed partial class JintRealm : IScriptRealm
             throw new ArgumentException("The callback does not belong to this realm.", nameof(callback));
         }
 
+        _bindings?.Entering(jint.Microtask);
         _depth++;
         try
         {
@@ -238,7 +245,7 @@ internal sealed partial class JintRealm : IScriptRealm
                     "Failed to execute 'queueMicrotask': parameter 1 is not of type 'Function'.");
             }
 
-            _host.QueueMicrotask(new JintCallback(callback, [], null));
+            QueueMicrotask(callback);
             return JsValue.Undefined;
         }));
 
@@ -246,6 +253,26 @@ internal sealed partial class JintRealm : IScriptRealm
         location.DefineOwnProperty("href", new PropertyDescriptor(_documentUrl, writable: false, enumerable: true, configurable: false));
         location.FastSetProperty("toString", Method("toString", (_, _) => _documentUrl));
         _engine.SetValue("location", location);
+    }
+
+    /// <summary>
+    /// An exception of a callback the realm calls itself (a mutation observer's) that must not stop the others: reported
+    /// to the console as an uncaught error, the way the host reports one of a script or callback.
+    /// </summary>
+    private void ReportUncaught(JavaScriptException exception)
+    {
+        if (ToError(exception, _documentUrl) is { } error)
+        {
+            _host.Console(ScriptConsoleLevel.Error, $"Uncaught {error.Message}", error.Url, error.Line);
+        }
+    }
+
+    /// <summary>Hands a function to the host as a microtask; returns its number (counted up from 1 per realm, in queue order).</summary>
+    private long QueueMicrotask(JsValue function)
+    {
+        var callback = new JintCallback(function, [], null) { Microtask = ++_lastMicrotask };
+        _host.QueueMicrotask(callback);
+        return callback.Microtask;
     }
 
     private JsValue SetTimer(JsValue[] args, bool repeat)
@@ -506,12 +533,15 @@ internal sealed partial class JintRealm : IScriptRealm
     }
 
     /// <summary>A script function (with its extra timer arguments) or, for a string timer handler, the code to evaluate.</summary>
-    private sealed class JintCallback(JsValue function, JsValue[] arguments, string? code) : ScriptCallback
+    internal sealed class JintCallback(JsValue function, JsValue[] arguments, string? code) : ScriptCallback
     {
         public JsValue Function { get; } = function;
 
         public JsValue[] Arguments { get; } = arguments;
 
         public string? Code { get; } = code;
+
+        /// <summary>The number of a callback queued as a microtask; 0 for a timer or any other callback.</summary>
+        public long Microtask { get; init; }
     }
 }

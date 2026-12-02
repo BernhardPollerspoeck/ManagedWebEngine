@@ -27,12 +27,17 @@ internal sealed partial class DomBindings
     /// Calls an event listener's function with its this value and arguments under the realm's limits; reports what it throws
     /// and returns undefined then.
     /// </param>
-    public DomBindings(Engine engine, IScriptHost host, Document document, Func<JsValue, JsValue, JsValue[], JsValue> callListener)
+    /// <param name="reportUncaught">Reports an exception of a mutation observer's callback to the console.</param>
+    /// <param name="queueMicrotask">Hands a function to the host as a microtask and returns its number (see <see cref="Entering"/>).</param>
+    public DomBindings(Engine engine, IScriptHost host, Document document, Func<JsValue, JsValue, JsValue[], JsValue> callListener,
+        Action<JavaScriptException> reportUncaught, Func<JsValue, long> queueMicrotask)
     {
         Engine = engine;
         Host = host;
         Document = document;
         _callListener = callListener;
+        _reportUncaught = reportUncaught;
+        _queueMicrotask = queueMicrotask;
         _domExceptionConstructor = engine.Evaluate(Engine.PrepareScript(DomExceptionSource, SourceUrl));
         _constructorFactory = engine.Evaluate(Engine.PrepareScript(ConstructorFactorySource, SourceUrl));
         Window = document.DefaultView ??= new EventTarget();
@@ -44,6 +49,7 @@ internal sealed partial class DomBindings
         DefineElement();
         DefineHtmlElements();
         DefineCollections();
+        DefineMutationObserver();
 
         DefineEventHandlers();
         engine.SetValue("document", Wrap(document));

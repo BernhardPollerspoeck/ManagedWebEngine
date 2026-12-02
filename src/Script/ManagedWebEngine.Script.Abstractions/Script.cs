@@ -13,7 +13,8 @@ public interface IScriptEngine
     /// <see cref="ScriptRealmOptions.Document"/> set, the realm also defines <c>document</c> and the DOM interfaces
     /// (Node, Document, Element, HTMLElement and its subtypes, CharacterData, Text, Comment, DocumentFragment, NodeList,
     /// HTMLCollection, NamedNodeMap, Attr, DOMTokenList, DOMException, CSSStyleDeclaration, DOMStringMap, EventTarget and the
-    /// event interfaces, with the window as an event target and the <c>on*</c> event handlers) over that document.
+    /// event interfaces, MutationObserver, MutationRecord, with the window as an event target and the <c>on*</c> event
+    /// handlers) over that document.
     /// </summary>
     IScriptRealm CreateRealm(ScriptRealmOptions options);
 }
