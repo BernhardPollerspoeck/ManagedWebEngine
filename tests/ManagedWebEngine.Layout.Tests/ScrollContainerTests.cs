@@ -107,6 +107,29 @@ public sealed class ScrollContainerTests
     }
 
     [Fact]
+    public void Horizontal_scrollbar_takes_its_own_height_below_content_of_an_auto_height_box()
+    {
+        var page = new LayoutHarness();
+        // A code block: overflow auto, no height, wide content.
+        var both = page.Add(page.Body, "div", BlockStyle with { Width = Px(200), OverflowX = Overflow.Auto, OverflowY = Overflow.Auto });
+        page.Add(both, "div", BlockStyle with { Width = Px(500), Height = Px(60) });
+        // Only overflow-x: auto (overflow-y stays visible).
+        var onlyX = page.Add(page.Body, "div", BlockStyle with { Width = Px(200), OverflowX = Overflow.Auto });
+        page.Add(onlyX, "div", BlockStyle with { Width = Px(500), Height = Px(60) });
+
+        var tree = page.Layout();
+
+        foreach (var scroller in new[] { both, onlyX })
+        {
+            var fragment = (BoxFragment)tree.BoxOf(scroller).Fragment;
+            Assert.Equal(60 + Scrollbars.Thickness, fragment.Size.Height);
+            Assert.Equal(Scrollbars.Thickness, fragment.HorizontalScrollbarHeight);
+            Assert.Equal(0, fragment.VerticalScrollbarWidth);
+            Assert.Equal(new Point(300, 0), fragment.MaxScrollOffset);
+        }
+    }
+
+    [Fact]
     public void Overflow_hidden_is_a_scroll_container_without_scrollbars()
     {
         var page = new LayoutHarness();

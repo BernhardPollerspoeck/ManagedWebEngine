@@ -77,8 +77,9 @@ public sealed class LayoutDispatcher : ILayoutContext
     }
 
     // A scroll container: the vertical scrollbar takes its gutter from the content width, always for overflow-y: scroll and
-    // for auto in a second layout pass when the content overflows the box's height. The horizontal scrollbar lies over the
-    // bottom of the padding box; the scrollable overflow grows by its height, so the last content can still be scrolled to.
+    // for auto in a second layout pass when the content overflows the box's height. The horizontal scrollbar takes its height
+    // below the content: a box whose height follows its content grows by it, a box with a given height keeps it and the bar
+    // covers the bottom of its padding box (the content then scrolls by that much more).
     private LayoutResult LayoutScrollContainer(Box box, in ConstraintSpace space)
     {
         var style = box.Style;
@@ -88,11 +89,11 @@ public sealed class LayoutDispatcher : ILayoutContext
         var vertical = style.OverflowY == Overflow.Scroll ? Scrollbars.Thickness : 0;
         var horizontal = style.OverflowX == Overflow.Scroll ? Scrollbars.Thickness : 0;
         var result = LayoutWithGutter(context, box, space, reservesGutter ? vertical : 0);
-        var fragment = Finish(result.Fragment, reservesGutter ? vertical : 0, vertical, horizontal);
+        var fragment = Finish(result.Fragment, space, reservesGutter ? vertical : 0, vertical, horizontal);
         if (style.OverflowX == Overflow.Auto && fragment.MaxScrollOffset.X > 0)
         {
             horizontal = Scrollbars.Thickness;
-            fragment = Finish(result.Fragment, reservesGutter ? vertical : 0, vertical, horizontal);
+            fragment = Finish(result.Fragment, space, reservesGutter ? vertical : 0, vertical, horizontal);
         }
 
         if (style.OverflowY == Overflow.Auto && fragment.MaxScrollOffset.Y > 0)
@@ -103,11 +104,11 @@ public sealed class LayoutDispatcher : ILayoutContext
                 result = LayoutWithGutter(context, box, space, vertical);
             }
 
-            fragment = Finish(result.Fragment, reservesGutter ? vertical : 0, vertical, horizontal);
+            fragment = Finish(result.Fragment, space, reservesGutter ? vertical : 0, vertical, horizontal);
             if (style.OverflowX == Overflow.Auto && horizontal == 0 && fragment.MaxScrollOffset.X > 0)
             {
                 horizontal = Scrollbars.Thickness;
-                fragment = Finish(result.Fragment, reservesGutter ? vertical : 0, vertical, horizontal);
+                fragment = Finish(result.Fragment, space, reservesGutter ? vertical : 0, vertical, horizontal);
             }
         }
 
@@ -132,16 +133,29 @@ public sealed class LayoutDispatcher : ILayoutContext
         }
     }
 
-    // The fragment of a scroll container: the gutter taken back out of the padding, the scrollbars and the scrollable overflow.
-    private static BoxFragment Finish(BoxFragment laidOut, float reservedGutter, float vertical, float horizontal)
+    // The fragment of a scroll container: the gutter taken back out of the padding, the scrollbars, the height of the
+    // horizontal scrollbar added below the content where the box's height follows its content, and the scrollable overflow.
+    private static BoxFragment Finish(BoxFragment laidOut, in ConstraintSpace space, float reservedGutter, float vertical, float horizontal)
     {
+        var style = laidOut.Style;
+        var bar = style.OverflowX == Overflow.Hidden ? 0 : horizontal;
+        var height = laidOut.Size.Height;
+        if (bar > 0 && !space.IsFixedBlockSize)
+        {
+            var extras = laidOut.Border.Top + laidOut.Border.Bottom + laidOut.Padding.Top + laidOut.Padding.Bottom;
+            height = space.IsContentBlockSize
+                ? height + bar
+                : BoxModel.ResolveBlockSize(style, BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize),
+                    Math.Max(0, height - extras) + bar, space.PercentageResolutionBlockSize);
+        }
+
         var padding = laidOut.Padding with { Right = laidOut.Padding.Right - reservedGutter };
-        var fragment = new BoxFragment(laidOut.Offset, laidOut.Size, laidOut.Box, laidOut.Style, laidOut.Border, padding,
-            laidOut.Children, laidOut.ClipsOverflow, laidOut.Background)
+        var fragment = new BoxFragment(laidOut.Offset, new Size(laidOut.Size.Width, Math.Max(laidOut.Size.Height, height)),
+            laidOut.Box, style, laidOut.Border, padding, laidOut.Children, laidOut.ClipsOverflow, laidOut.Background)
         {
             IsScrollContainer = true,
-            VerticalScrollbarWidth = laidOut.Style.OverflowY == Overflow.Hidden ? 0 : vertical,
-            HorizontalScrollbarHeight = laidOut.Style.OverflowX == Overflow.Hidden ? 0 : horizontal,
+            VerticalScrollbarWidth = style.OverflowY == Overflow.Hidden ? 0 : vertical,
+            HorizontalScrollbarHeight = bar,
             ScrollableOverflow = laidOut.ScrollableOverflow,
         };
         return LayoutHelpers.WithScrollableOverflow(fragment);
