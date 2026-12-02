@@ -27,13 +27,22 @@ internal sealed class RuleSet
     }
 
     /// <summary>Some selector tests a dynamic state (:hover, :focus, ...) on the element it styles.</summary>
-    public bool StateInSubject { get; private set; }
+    public bool StateInSubject => SubjectStates != ElementState.None;
+
+    /// <summary>The state flags some selector tests on the element it styles (a change of another flag needs no restyle).</summary>
+    public ElementState SubjectStates { get; private set; }
+
+    /// <summary>The state flags some selector tests on an ancestor.</summary>
+    public ElementState AncestorStates { get; private set; }
+
+    /// <summary>The state flags some selector tests on a preceding sibling.</summary>
+    public ElementState SiblingStates { get; private set; }
 
     /// <summary>Some selector tests a dynamic state on an ancestor: a state change restyles the element's subtree.</summary>
-    public bool StateInAncestor { get; private set; }
+    public bool StateInAncestor => AncestorStates != ElementState.None;
 
     /// <summary>Some selector tests a dynamic state on a preceding sibling: a state change restyles the following siblings.</summary>
-    public bool StateInSibling { get; private set; }
+    public bool StateInSibling => SiblingStates != ElementState.None;
 
     public List<MatchedRule> Match(Element element)
     {
@@ -162,41 +171,43 @@ internal sealed class RuleSet
         for (var i = 0; i <= last; i++)
         {
             var (inCompound, nested) = StatesIn(selector.Compounds[i]);
-            if (nested)
+            if (nested != ElementState.None)
             {
-                StateInSubject = StateInAncestor = StateInSibling = true;
+                SubjectStates |= nested;
+                AncestorStates |= nested;
+                SiblingStates |= nested;
             }
 
-            if (!inCompound)
+            if (inCompound == ElementState.None)
             {
                 continue;
             }
 
             if (i == last)
             {
-                StateInSubject = true;
+                SubjectStates |= inCompound;
             }
 
             for (var c = i; c < last; c++)
             {
                 if (selector.Combinators[c] is Combinator.Child or Combinator.Descendant)
                 {
-                    StateInAncestor = true;
+                    AncestorStates |= inCompound;
                 }
                 else
                 {
-                    StateInSibling = true;
+                    SiblingStates |= inCompound;
                 }
             }
         }
     }
 
-    // InCompound: the compound tests a state itself or in the subject of a selector argument. Nested: an argument tests a
-    // state left of a combinator.
-    private static (bool InCompound, bool Nested) StatesIn(CompoundSelector compound)
+    // InCompound: the state flags the compound tests itself or in the subject of a selector argument. Nested: the state flags
+    // an argument tests left of a combinator.
+    private static (ElementState InCompound, ElementState Nested) StatesIn(CompoundSelector compound)
     {
-        var inCompound = false;
-        var nested = false;
+        var inCompound = ElementState.None;
+        var nested = ElementState.None;
         foreach (var simple in compound.Simple)
         {
             if (simple is not PseudoClassSelector pseudo)
@@ -204,8 +215,15 @@ internal sealed class RuleSet
                 continue;
             }
 
-            inCompound |= pseudo.Kind is PseudoClass.Hover or PseudoClass.Active or PseudoClass.Focus or PseudoClass.FocusVisible
-                or PseudoClass.FocusWithin;
+            inCompound |= pseudo.Kind switch
+            {
+                PseudoClass.Hover => ElementState.Hover,
+                PseudoClass.Active => ElementState.Active,
+                PseudoClass.Focus => ElementState.Focus,
+                PseudoClass.FocusVisible => ElementState.FocusVisible,
+                PseudoClass.FocusWithin => ElementState.FocusWithin,
+                _ => ElementState.None,
+            };
             if (pseudo.Argument is { } argument)
             {
                 foreach (var inner in argument.Selectors)
@@ -213,8 +231,15 @@ internal sealed class RuleSet
                     for (var i = 0; i < inner.Compounds.Count; i++)
                     {
                         var (innerState, innerNested) = StatesIn(inner.Compounds[i]);
-                        nested |= innerNested || (innerState && i < inner.Compounds.Count - 1);
-                        inCompound |= innerState && i == inner.Compounds.Count - 1;
+                        nested |= innerNested;
+                        if (i == inner.Compounds.Count - 1)
+                        {
+                            inCompound |= innerState;
+                        }
+                        else
+                        {
+                            nested |= innerState;
+                        }
                     }
                 }
             }
