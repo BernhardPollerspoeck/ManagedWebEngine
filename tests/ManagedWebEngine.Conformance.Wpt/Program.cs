@@ -6,15 +6,22 @@ using ManagedWebEngine.Conformance.Wpt;
 
 // Runs every vendored WPT reftest through the headless host and writes the results; never fails on a failing test.
 // Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file>
+//    or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder>
 const int Width = 800, Height = 600;
 if (args is ["--worker", var workerFolder])
 {
     return await RenderWorker.RunAsync(workerFolder, Width, Height);
 }
 
+if (args is ["--acid2", var acid2Folder, var acid2Results, var acid2Screenshots])
+{
+    return await Acid2.RunAsync(acid2Folder, acid2Results, acid2Screenshots, Width, Height, TimeSpan.FromSeconds(30));
+}
+
 if (args.Length != 3)
 {
     Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file>");
+    Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder>");
     return 2;
 }
 

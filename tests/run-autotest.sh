@@ -27,6 +27,14 @@ dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
   2>&1 | tee "$results/wpt.log"
 wpt_status=${PIPESTATUS[0]}
 
+# Acid2: test.html#top and reference.html of tests/data/acid/acid2 from the WPT runner's local server, compared pixel by
+# pixel; both PNGs go to <results>/screenshots/acid/, the line "Acid2: passed" or "failed (N differing pixels)" into
+# report.md, never the exit code.
+dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
+  --acid2 tests/data/acid/acid2 "$results/acid2" "$results/screenshots/acid" \
+  2>&1 | tee "$results/acid2.log"
+acid2_status=${PIPESTATUS[0]}
+
 # Render step: every tests/reference-pages/<feature>/<page>.html through the headless host to
 # <results>/screenshots/<feature>/<page>.png (1024x768, full page). A page that fails to render is listed in report.md
 # but does not change the exit code.
@@ -103,10 +111,19 @@ report="$results/report.md"
     echo "The WPT reftests did not run (exit code $wpt_status). See \`wpt.log\`."
   fi
   echo
+  if [ "$acid2_status" -eq 0 ] && [ -f "$results/acid2/report-section.md" ]; then
+    cat "$results/acid2/report-section.md"
+  else
+    echo "## Acid2"
+    echo
+    echo "Acid2 did not run (exit code $acid2_status). See \`acid2.log\`."
+  fi
+  echo
   echo "## Left out"
   echo
   echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
-  echo "Of the conformance suites html5lib tree-construction and the WPT reftests without JavaScript run here; test262 and Acid come in their own tickets."
+  echo "Of the conformance suites html5lib tree-construction, the WPT reftests without JavaScript and Acid2 run here; test262 and Acid3 (needs JavaScript) come in their own tickets."
+  echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."
   echo
   echo "## Rendered reference pages"
   echo
