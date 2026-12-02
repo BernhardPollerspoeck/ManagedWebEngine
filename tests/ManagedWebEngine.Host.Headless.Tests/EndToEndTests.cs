@@ -73,6 +73,51 @@ public sealed class EndToEndTests : IDisposable
         AssertRenderedPage(PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)));
     }
 
+    // In each case the box must end up rgb(0, 128, 255); red means the layers were ordered wrong.
+    [Theory]
+    [InlineData(
+        "The imported #box rule has the higher specificity but sits in a layer, so the unlayered .box rule wins",
+        "@import url(base.css) layer(base); .box { background-color: rgb(0, 128, 255) }",
+        "base.css", "#box { background-color: rgb(255, 0, 0) }",
+        null, null)]
+    [InlineData(
+        "The @layer statement before the imports fixes the order, as in Tailwind: utilities beat components",
+        "@layer components, utilities; @import url(utilities.css) layer(utilities); @import url(components.css) layer(components);",
+        "utilities.css", ".box { background-color: rgb(0, 128, 255) }",
+        "components.css", "#box { background-color: rgb(255, 0, 0) }")]
+    [InlineData(
+        "An anonymous layered import and its own import share one layer, so specificity decides between them",
+        "@import url(a.css) layer;",
+        "a.css", "@import url(b.css); .box { background-color: rgb(255, 0, 0) }",
+        "b.css", "#box { background-color: rgb(0, 128, 255) }")]
+    public async Task Layered_imports_order_the_cascade(string reason, string main, string firstName, string first, string? secondName, string? second)
+    {
+        var files = new Dictionary<string, string>
+        {
+            ["layers.html"] = "<html><head><link rel=\"stylesheet\" href=\"main.css\"><style>body { margin: 0 } .box { width: 100px; height: 50px }</style></head>"
+                + "<body><div id=\"box\" class=\"box\"></div></body></html>",
+            ["main.css"] = main,
+            [firstName] = first,
+        };
+        if (secondName is not null)
+        {
+            files[secondName] = second!;
+        }
+
+        foreach (var (name, text) in files)
+        {
+            await File.WriteAllTextAsync(Path.Combine(_folder, name), text, TestContext.Current.CancellationToken);
+        }
+
+        var output = Path.Combine(_folder, "layers.png");
+        var url = new Uri(Path.Combine(_folder, "layers.html")).AbsoluteUri;
+
+        var result = await HeadlessRenderer.RenderToPngAsync(url, 320, 240, 1, fullPage: false, output, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.True(PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)).Pixel(50, 25) is (0, 128, 255, _), reason);
+    }
+
     [Fact]
     public async Task Scale_multiplies_the_image_size_and_full_page_grows_to_the_document()
     {

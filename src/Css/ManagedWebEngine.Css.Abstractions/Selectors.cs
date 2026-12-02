@@ -120,8 +120,20 @@ public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);
 
 public sealed record MediaQuery(bool Not, string MediaType, IReadOnlyList<MediaFeature> Features);
 
-/// <summary>width, min-width, max-width, height, orientation, prefers-color-scheme.</summary>
+/// <summary>
+/// width, height, aspect-ratio, resolution (each also with min-/max-), orientation, prefers-color-scheme,
+/// prefers-reduced-motion, hover, pointer, any-hover, any-pointer. A range <c>(400px &lt;= width &lt;= 800px)</c> is two
+/// features of one query. Values: <see cref="CssLength"/>, <see cref="CssNumber"/>, <see cref="CssRatio"/>,
+/// <see cref="CssResolution"/>, <see cref="CssKeyword"/> (light, dark, landscape, portrait) or <see cref="CssCustomIdent"/>
+/// (other identifiers such as hover, fine, no-preference, lower case).
+/// </summary>
 public sealed record MediaFeature(string Name, MediaComparison Comparison, CssValue? Value);
+
+/// <summary>A media query ratio such as 16/9.</summary>
+public sealed record CssRatio(float Numerator, float Denominator) : CssValue;
+
+/// <summary>A media query resolution in dots per CSS px (2dppx, 2x and 192dpi are all 2).</summary>
+public sealed record CssResolution(float Dppx) : CssValue;
 
 /// <summary>
 /// How a media feature compares. <c>(min-width: 10px)</c> is Name "min-width" with Equal, as written;

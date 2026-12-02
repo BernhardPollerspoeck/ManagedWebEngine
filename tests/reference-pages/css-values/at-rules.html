@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CSS values: @supports, @layer and media queries</title>
+<style>
+  /* The layer order is fixed here: reset first, then theme. */
+  @layer reset, theme;
+
+  body { margin: 0; padding: 16px; font-family: sans-serif; background: #fff; color: #222; }
+  h1 { font-size: 22px; margin: 0 0 12px; }
+  h2 { font-size: 16px; margin: 20px 0 8px; }
+  p { margin: 6px 0; }
+  .box { height: 40px; padding: 8px; color: #fff; }
+
+  /* Unlayered: wins over every layer, whatever the specificity. */
+  .unlayered { background: #2a7; }
+
+  @layer theme {
+    .card { width: 300px; background: #2a7; }
+    #reversed { background: #c33 !important; }
+    body #unlayered-wins { background: #c33; }
+  }
+
+  /* Declared after theme in the text, but the statement put reset first: theme wins. */
+  @layer reset {
+    #layer-order.card { width: 900px; background: #c33; }
+    #reversed { background: #2a7 !important; }
+  }
+
+  /* Nested layer: theme.base comes before the rules directly in theme. */
+  @layer theme.base {
+    .nested { width: 300px; background: #c33; }
+  }
+  @layer theme {
+    .nested { background: #2a7; }
+  }
+
+  /* An anonymous layer still ranks below the unlayered rules. */
+  @layer {
+    .anonymous { background: #c33; }
+  }
+  .anonymous { background: #2a7; }
+
+  /* @supports: the row is a flex row only when the condition holds. */
+  @supports (display: flex) and (not (display: frobnicate)) {
+    .row { display: flex; column-gap: 12px; }
+    .row .box { width: 180px; background: #2a7; }
+  }
+  @supports (display: frobnicate) or (frob: 1px) {
+    .row .box { background: #c33; }
+  }
+  @supports selector(div > span) {
+    .selector { background: #2a7; }
+  }
+
+  /* Media Queries 4 at 1024px wide, landscape, scale 1. */
+  .columns .box { background: #c33; }
+  @media (600px <= width <= 1200px) and (orientation: landscape) {
+    .columns { display: flex; column-gap: 12px; }
+    .columns .box { width: 220px; background: #2a7; }
+  }
+  @media (width < 600px), print {
+    .columns .box { background: #c33; }
+  }
+  .features .box { width: 460px; background: #c33; }
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (prefers-color-scheme: light) and (aspect-ratio > 1/1) and (resolution >= 1dppx) {
+    .features .box { background: #2a7; }
+  }
+</style>
+</head>
+<body>
+<h1>@supports, @layer and media queries</h1>
+<p>Every box is green when the at-rules apply as specified; a red box, or a first box wider than 300px, means a rule was lost or ordered wrong.</p>
+
+<h2>Cascade layers</h2>
+<div id="layer-order" class="box card">Layer order: theme beats reset (300px wide)</div>
+<p></p>
+<div id="reversed" class="box card">!important: reset beats theme</div>
+<p></p>
+<div id="unlayered-wins" class="box card unlayered">Unlayered beats a layer of higher specificity</div>
+<p></p>
+<div class="box nested">Nested layer theme.base comes before theme</div>
+<p></p>
+<div class="box card anonymous">Anonymous layer below unlayered</div>
+
+<h2>@supports</h2>
+<div class="row">
+  <div class="box">One</div>
+  <div class="box">Two</div>
+  <div class="box">Three</div>
+</div>
+<p></p>
+<div class="box card selector">selector(div &gt; span) is supported</div>
+
+<h2>Media queries</h2>
+<div class="columns">
+  <div class="box">600px &lt;= width &lt;= 1200px</div>
+  <div class="box">orientation: landscape</div>
+</div>
+<p></p>
+<div class="features"><div class="box">hover, pointer, motion, colour scheme, aspect-ratio, resolution</div></div>
+</body>
+</html>
