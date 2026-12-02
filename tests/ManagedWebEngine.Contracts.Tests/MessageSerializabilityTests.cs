@@ -56,6 +56,35 @@ public sealed class MessageSerializabilityTests
         Assert.Equal(original, copy);
     }
 
+    public static TheoryData<CursorKind> CursorKinds() => [.. Enum.GetValues<CursorKind>()];
+
+    [Theory]
+    [MemberData(nameof(CursorKinds))]
+    public void Every_cursor_kind_round_trips_through_bytes(CursorKind cursor)
+    {
+        var original = new CursorChanged(new PageId(3), cursor);
+
+        var copy = JsonSerializer.Deserialize<CursorChanged>(JsonSerializer.SerializeToUtf8Bytes(original));
+
+        Assert.Equal(original, copy);
+    }
+
+    [Fact]
+    public void Cursor_kind_keeps_its_first_values_and_has_every_css_cursor_keyword()
+    {
+        Assert.Equal(0, (int)CursorKind.Default);
+        Assert.Equal(1, (int)CursorKind.Pointer);
+        Assert.Equal(typeof(byte), Enum.GetUnderlyingType(typeof(CursorKind)));
+        string[] keywords =
+        [
+            "Default", "None", "ContextMenu", "Help", "Pointer", "Progress", "Wait", "Cell", "Crosshair", "Text", "VerticalText",
+            "Alias", "Copy", "Move", "NoDrop", "NotAllowed", "Grab", "Grabbing", "AllScroll", "ColResize", "RowResize", "NResize",
+            "EResize", "SResize", "WResize", "NeResize", "NwResize", "SeResize", "SwResize", "EwResize", "NsResize", "NeswResize",
+            "NwseResize", "ZoomIn", "ZoomOut",
+        ];
+        Assert.Equal(keywords.Order(), Enum.GetNames<CursorKind>().Order());
+    }
+
     private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
 
     // int, long, float, bool, string, enums of Host.Abstractions, byte[], other plain records of Host.Abstractions and

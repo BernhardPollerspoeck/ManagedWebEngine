@@ -575,6 +575,44 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Outline_shorthand_expands_to_the_longhands()
+    {
+        var declarations = Declarations("outline: 2px dashed red; outline-offset: -3px");
+
+        Assert.Equal(new CssLength(2, LengthUnit.Px), Value(declarations, PropertyId.OutlineWidth));
+        Assert.Equal(new CssKeyword(Keyword.Dashed), Value(declarations, PropertyId.OutlineStyle));
+        Assert.Equal(new CssColorValue(new Color(255, 0, 0, 255)), Value(declarations, PropertyId.OutlineColor));
+        Assert.Equal(new CssLength(-3, LengthUnit.Px), Value(declarations, PropertyId.OutlineOffset));
+    }
+
+    [Fact]
+    public void Outline_auto_and_invert_are_keywords()
+    {
+        var declarations = Declarations("outline: auto; outline-color: invert");
+
+        Assert.Equal(new CssKeyword(Keyword.Auto), Value(declarations, PropertyId.OutlineStyle));
+        Assert.Equal(new CssKeyword(Keyword.CurrentColor), Value(declarations, PropertyId.OutlineColor));
+    }
+
+    [Theory]
+    [InlineData("pointer", Keyword.Pointer)]
+    [InlineData("text", Keyword.Text)]
+    [InlineData("move", Keyword.Move)]
+    [InlineData("not-allowed", Keyword.NotAllowed)]
+    [InlineData("nwse-resize", Keyword.NwseResize)]
+    [InlineData("auto", Keyword.Auto)]
+    public void Cursor_keywords(string text, Keyword expected)
+    {
+        Assert.Equal(new CssKeyword(expected), Value(Declarations("cursor: " + text), PropertyId.Cursor));
+    }
+
+    [Fact]
+    public void Image_cursor_keeps_only_its_fallback_keyword()
+    {
+        Assert.Equal(new CssKeyword(Keyword.Grab), Value(Declarations("cursor: url(hand.cur) 4 4, url(hand.png), grab"), PropertyId.Cursor));
+    }
+
+    [Fact]
     public void Garbage_never_throws()
     {
         var parser = CreateParser();

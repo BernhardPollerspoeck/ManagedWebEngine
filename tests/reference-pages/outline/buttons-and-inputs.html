@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Outline: buttons and inputs</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; background: #f6f7fb; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  h2 { font-size: 16px; margin: 24px 0 12px; }
+  .row { margin-bottom: 8px; }
+  /* No form control rendering yet: buttons and inputs are styled boxes. */
+  button { display: inline-block; margin: 0 20px 16px 0; padding: 8px 16px; font-size: 15px; color: #fff;
+           background: #3a6ea5; border: 1px solid #24507d; border-radius: 4px; }
+  input { display: inline-block; margin: 0 20px 16px 0; width: 160px; height: 30px; background: #fff; border: 1px solid #99a; }
+  .solid { outline: 2px solid #e0457b; }
+  .dashed { outline: 2px dashed #e0457b; }
+  .dotted { outline: 3px dotted #e0457b; }
+  .double { outline: 5px double #e0457b; }
+  .groove { outline: 6px groove #c9a227; }
+  .ridge { outline: 6px ridge #c9a227; }
+  .inset { outline: 4px inset #888; }
+  .outset { outline: 4px outset #888; }
+  .auto { outline: auto; }
+  .offset { outline: 2px solid #2a9d8f; outline-offset: 4px; }
+  .negative { outline: 2px solid #fff; outline-offset: -5px; }
+  .round { border-radius: 16px; outline: 2px solid #2a9d8f; outline-offset: 3px; }
+  .pill { border-radius: 20px; outline: 3px dashed #6a4c93; outline-offset: 2px; }
+  .current { color: #6a4c93; outline: 2px solid; }
+  .inner { outline: 2px solid #e0457b; outline-offset: -5px; }
+</style>
+</head>
+<body>
+<h1>Outlines</h1>
+<p>Outlines are drawn outside the border box, after the content, and do not take space in the layout.</p>
+
+<h2>Outline styles on buttons</h2>
+<div class="row">
+  <button class="solid">solid</button><button class="dashed">dashed</button><button class="dotted">dotted</button><button class="double">double</button>
+</div>
+<div class="row">
+  <button class="groove">groove</button><button class="ridge">ridge</button><button class="inset">inset</button><button class="outset">outset</button><button class="auto">auto (focus ring)</button>
+</div>
+
+<h2>Offset and radius</h2>
+<div class="row">
+  <button class="offset">offset 4px</button><button class="negative">offset -5px</button><button class="round">radius 16px</button><button class="pill">pill, dashed</button>
+</div>
+
+<h2>Inputs</h2>
+<div class="row">
+  <input class="solid"><input class="auto"><input class="offset"><input class="round">
+</div>
+<div class="row">
+  <input class="dotted"><input class="double"><input class="current"><input class="inner">
+</div>
+</body>
+</html>

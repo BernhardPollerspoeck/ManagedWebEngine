@@ -112,6 +112,45 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Cursor_inherits_and_outline_does_not()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+        var span = Add(document, div, "span");
+
+        Update(document, "div { cursor: move; outline: 2px solid red; outline-offset: 4px }");
+
+        Assert.Equal(Cursor.Move, Style(span).Cursor);
+        Assert.Equal((OutlineStyle.Solid, 2f, 4f), (Style(div).OutlineStyle, Style(div).OutlineWidth, Style(div).OutlineOffset));
+        Assert.Equal((OutlineStyle.None, 0f, 0f), (Style(span).OutlineStyle, Style(span).OutlineWidth, Style(span).OutlineOffset));
+    }
+
+    [Fact]
+    public void Outline_color_defaults_to_currentcolor_and_width_to_medium()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+
+        Update(document, "div { color: rgb(0, 128, 0); outline: dotted }");
+
+        Assert.Equal(new Color(0, 128, 0, 255), Style(div).OutlineColor);
+        Assert.Equal(3, Style(div).OutlineWidth);
+    }
+
+    [Fact]
+    public void Links_show_the_pointer_even_inside_a_declared_cursor()
+    {
+        var (document, body) = Page();
+        var a = Add(document, body, "a", ("href", "next.html"));
+        var anchor = Add(document, body, "a");
+
+        Update(document, "body { cursor: default }");
+
+        Assert.Equal(Cursor.Pointer, Style(a).Cursor);
+        Assert.Equal(Cursor.Default, Style(anchor).Cursor);
+    }
+
+    [Fact]
     public void Inherit_initial_and_unset()
     {
         var (document, body) = Page();

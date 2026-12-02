@@ -153,6 +153,11 @@ public enum Keyword : ushort
     // object-fit
     Fill, ScaleDown,
 
+    // cursor (auto, none, text and the others above are shared)
+    Default, ContextMenu, Help, Pointer, Progress, Wait, Cell, Crosshair, VerticalText, Alias, Copy, Move, NoDrop, NotAllowed,
+    Grab, Grabbing, AllScroll, ColResize, RowResize, NResize, EResize, SResize, WResize, NeResize, NwResize, SeResize, SwResize,
+    EwResize, NsResize, NeswResize, NwseResize, ZoomIn, ZoomOut,
+
     // media queries
     Landscape, Portrait, Light, Dark,
 

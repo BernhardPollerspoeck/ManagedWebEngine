@@ -90,7 +90,10 @@ public sealed record DocumentSizeChanged(PageId Page, float Width, float Height)
 /// <summary>The viewport's scroll position in CSS px changed; sent before the frame that shows it.</summary>
 public sealed record ScrollPositionChanged(PageId Page, float X, float Y) : EngineMessage(Page);
 
-/// <summary>The cursor the host shows over the page changed (for example a hand over a link).</summary>
+/// <summary>
+/// The cursor the host shows over the page changed: the CSS cursor of the element under the pointer, with <c>auto</c>
+/// resolved by the engine (a hand over links, the text cursor over text, otherwise the default arrow).
+/// </summary>
 public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessage(Page);
 
 /// <summary>
@@ -138,4 +141,10 @@ public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, 
 
 public enum LoadState : byte { Loading, Interactive, Complete }
 
-public enum CursorKind : byte { Default, Pointer }
+/// <summary>The CSS cursor keywords (CSS UI 4, §7.1.1) without auto, which the engine resolves; url() cursors are not sent.</summary>
+public enum CursorKind : byte
+{
+    Default, Pointer, None, ContextMenu, Help, Progress, Wait, Cell, Crosshair, Text, VerticalText, Alias, Copy, Move, NoDrop,
+    NotAllowed, Grab, Grabbing, AllScroll, ColResize, RowResize, NResize, EResize, SResize, WResize, NeResize, NwResize, SeResize,
+    SwResize, EwResize, NsResize, NeswResize, NwseResize, ZoomIn, ZoomOut,
+}

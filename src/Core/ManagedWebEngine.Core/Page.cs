@@ -153,7 +153,7 @@ internal sealed class Page : IDisposable
     }
 
     /// <summary>
-    /// Hover sets the cursor (a hand over links) and the hover chain; a left press makes the chain active and moves the
+    /// Hover sets the cursor (<see cref="CursorOf"/>) and the hover chain; a left press makes the chain active and moves the
     /// focus; a left click on a link (press and release on the same link) reports <see cref="LinkClicked"/> and leaves the
     /// navigation to the host.
     /// </summary>
@@ -162,7 +162,7 @@ internal sealed class Page : IDisposable
         var target = pointer.Action == PointerAction.Leave ? null : NodeAt(pointer.X, pointer.Y);
         var link = target is not null && _baseUrl is { } baseUrl ? ResolveLink(target, baseUrl) : null;
         _input.Hover(target);
-        var cursor = link is null ? CursorKind.Default : CursorKind.Pointer;
+        var cursor = CursorOf(target);
         if (cursor != _cursor)
         {
             _cursor = cursor;
@@ -202,6 +202,24 @@ internal sealed class Page : IDisposable
         LinkElement(node)?.GetAttribute(AttributeNames.Href) is { } href && Url.TryParse(href.Trim(), baseUrl, out var url)
             ? url!.Href
             : null;
+
+    /// <summary>
+    /// The cursor over <paramref name="node"/> (the hit-tested node): the computed CSS cursor of its element (of the parent
+    /// element for text). <c>auto</c> (CSS UI 4, §7.1.1) is the hand inside a link, the text cursor over text, otherwise the
+    /// default arrow; nothing under the pointer is the default arrow.
+    /// </summary>
+    internal static CursorKind CursorOf(Node? node)
+    {
+        var element = node as Element ?? node?.ParentElement;
+        var cursor = element is not null && ElementStyle.Of(element) is { } style ? style.Style.Cursor : Cursor.Auto;
+        if (cursor != Cursor.Auto)
+        {
+            // CursorKind holds every CSS cursor keyword but auto, under the same names.
+            return Enum.Parse<CursorKind>(cursor.ToString());
+        }
+
+        return LinkElement(node) is not null ? CursorKind.Pointer : node is Dom.Text ? CursorKind.Text : CursorKind.Default;
+    }
 
     /// <summary>The nearest <c>&lt;a href&gt;</c> or <c>&lt;area href&gt;</c> of <paramref name="node"/> or its ancestors.</summary>
     internal static Element? LinkElement(Node? node)

@@ -67,6 +67,7 @@ public sealed record ComputedStyle
             EmptyCells = parent.EmptyCells,
             TextShadow = parent.TextShadow,
             CustomProperties = parent.CustomProperties,
+            Cursor = parent.Cursor,
         };
     }
 
@@ -79,7 +80,7 @@ public sealed record ComputedStyle
             or PropertyId.OverflowWrap or PropertyId.LetterSpacing or PropertyId.WordSpacing or PropertyId.Direction
             or PropertyId.ListStyleType or PropertyId.ListStylePosition or PropertyId.BorderCollapse
             or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.EmptyCells
-            or PropertyId.TextShadow => true,
+            or PropertyId.TextShadow or PropertyId.Cursor => true,
         _ => false,
     };
 
@@ -136,6 +137,21 @@ public sealed record ComputedStyle
     public CornerRadius BorderTopRightRadius { get; init; } = NoRadius;
     public CornerRadius BorderBottomRightRadius { get; init; } = NoRadius;
     public CornerRadius BorderBottomLeftRadius { get; init; } = NoRadius;
+
+    // Outline (CSS UI 4, §5)
+
+    /// <summary>0 if the outline style is none.</summary>
+    public float OutlineWidth { get; init; }
+    public OutlineStyle OutlineStyle { get; init; }
+    public Color OutlineColor { get; init; } = Black;
+
+    /// <summary>The gap between the border box and the outline; may be negative.</summary>
+    public float OutlineOffset { get; init; }
+
+    // User interface
+
+    /// <summary>The cursor keyword; url() cursors compute to their fallback keyword.</summary>
+    public Cursor Cursor { get; init; }
 
     // Fonts and text
 
@@ -578,6 +594,17 @@ public enum Overflow : byte { Visible, Hidden, Clip, Scroll, Auto }
 public enum BoxSizing : byte { ContentBox, BorderBox }
 
 public enum BorderStyle : byte { None, Hidden, Solid, Dashed, Dotted, Double, Groove, Ridge, Inset, Outset }
+
+/// <summary>outline-style: the border styles without hidden, plus auto (the host's focus ring).</summary>
+public enum OutlineStyle : byte { None, Auto, Solid, Dashed, Dotted, Double, Groove, Ridge, Inset, Outset }
+
+/// <summary>The cursor keywords of CSS UI 4, §7.1.1.</summary>
+public enum Cursor : byte
+{
+    Auto, Default, None, ContextMenu, Help, Pointer, Progress, Wait, Cell, Crosshair, Text, VerticalText, Alias, Copy, Move,
+    NoDrop, NotAllowed, Grab, Grabbing, AllScroll, ColResize, RowResize, NResize, EResize, SResize, WResize, NeResize, NwResize,
+    SeResize, SwResize, EwResize, NsResize, NeswResize, NwseResize, ZoomIn, ZoomOut,
+}
 
 public enum FontStyle : byte { Normal, Italic, Oblique }
 

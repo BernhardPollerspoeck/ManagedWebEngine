@@ -39,6 +39,8 @@ internal static partial class StyleComputer
         var backgroundCurrentColor = false;
         CssValue? boxShadow = null, textShadow = null;
         Dictionary<PropertyId, CssValue>? layerValues = null;
+        var outlineWidth = MediumBorder;
+        var outlineCurrentColor = true;
 
         foreach (var (property, value) in values)
         {
@@ -74,6 +76,14 @@ internal static partial class StyleComputer
                 else if (property == PropertyId.BackgroundColor)
                 {
                     backgroundCurrentColor = false;
+                }
+                else if (property == PropertyId.OutlineWidth)
+                {
+                    outlineWidth = fromParent ? parentStyle.OutlineWidth : MediumBorder;
+                }
+                else if (property == PropertyId.OutlineColor)
+                {
+                    outlineCurrentColor = !fromParent;
                 }
 
                 continue;
@@ -132,6 +142,25 @@ internal static partial class StyleComputer
                 case PropertyId.TextShadow:
                     textShadow = value;
                     break;
+                case PropertyId.OutlineWidth:
+                    if (BorderWidth(value, lengths) is { } outline)
+                    {
+                        outlineWidth = outline;
+                    }
+
+                    break;
+                case PropertyId.OutlineColor:
+                    if (value is CssKeyword { Value: Keyword.CurrentColor })
+                    {
+                        outlineCurrentColor = true;
+                    }
+                    else if (value is CssColorValue outlineColor)
+                    {
+                        outlineCurrentColor = false;
+                        style = style with { OutlineColor = outlineColor.Value };
+                    }
+
+                    break;
                 default:
                     style = Apply(style, property, value, parentStyle, lengths, isPseudo);
                     break;
@@ -164,6 +193,8 @@ internal static partial class StyleComputer
             BorderLeftColor = borderCurrentColor[3] ? style.Color : style.BorderLeftColor,
             TextDecorationColor = decorationCurrentColor ? style.Color : style.TextDecorationColor,
             BackgroundColor = backgroundCurrentColor ? style.Color : style.BackgroundColor,
+            OutlineWidth = style.OutlineStyle != OutlineStyle.None ? outlineWidth : 0,
+            OutlineColor = outlineCurrentColor ? style.Color : style.OutlineColor,
         };
 
         if (layerValues is not null)
@@ -480,6 +511,12 @@ internal static partial class StyleComputer
                     _ when Factor(value) is { } factor => s with { Scale = new ScaleTransform(factor, factor) },
                     _ => s,
                 };
+            case PropertyId.OutlineStyle:
+                return Enum<OutlineStyle>(value) is { } outlineStyle ? s with { OutlineStyle = outlineStyle } : s;
+            case PropertyId.OutlineOffset:
+                return lengths.Px(value) is { } outlineOffset ? s with { OutlineOffset = outlineOffset } : s;
+            case PropertyId.Cursor:
+                return Enum<Cursor>(value) is { } cursor ? s with { Cursor = cursor } : s;
             default:
                 return s;
         }
@@ -592,6 +629,10 @@ internal static partial class StyleComputer
         PropertyId.Translate => s with { Translate = source.Translate },
         PropertyId.Rotate => s with { Rotate = source.Rotate },
         PropertyId.Scale => s with { Scale = source.Scale },
+        PropertyId.OutlineStyle => s with { OutlineStyle = source.OutlineStyle },
+        PropertyId.OutlineColor => s with { OutlineColor = source.OutlineColor },
+        PropertyId.OutlineOffset => s with { OutlineOffset = source.OutlineOffset },
+        PropertyId.Cursor => s with { Cursor = source.Cursor },
         _ => s,
     };
 

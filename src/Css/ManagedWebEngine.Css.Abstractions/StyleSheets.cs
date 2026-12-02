@@ -122,4 +122,10 @@ public enum PropertyId : ushort
 
     // Transforms
     Transform, TransformOrigin, Translate, Rotate, Scale,
+
+    // Outline
+    OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
+
+    // User interface
+    Cursor,
 }

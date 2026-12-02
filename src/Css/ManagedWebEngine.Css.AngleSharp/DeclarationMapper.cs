@@ -137,6 +137,11 @@ internal static partial class DeclarationMapper
         ["translate"] = PropertyId.Translate,
         ["rotate"] = PropertyId.Rotate,
         ["scale"] = PropertyId.Scale,
+        ["outline-width"] = PropertyId.OutlineWidth,
+        ["outline-style"] = PropertyId.OutlineStyle,
+        ["outline-color"] = PropertyId.OutlineColor,
+        ["outline-offset"] = PropertyId.OutlineOffset,
+        ["cursor"] = PropertyId.Cursor,
     };
 
     private static readonly HashSet<PropertyId> GridTrackProperties =
@@ -175,6 +180,7 @@ internal static partial class DeclarationMapper
         PropertyId.BorderTopLeftRadius, PropertyId.BorderTopRightRadius, PropertyId.BorderBottomRightRadius,
         PropertyId.BorderBottomLeftRadius, PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
         PropertyId.BorderSpacing,
+        PropertyId.OutlineWidth, PropertyId.OutlineOffset,
     ];
 
     public static DeclarationBlock Map(ICssStyleDeclaration style, Url baseUrl)
@@ -314,9 +320,15 @@ internal static partial class DeclarationMapper
 
         switch (id)
         {
-            case PropertyId.Color or PropertyId.BackgroundColor or PropertyId.TextDecorationColor
+            // CSS UI 4, §5.3: a UA that cannot invert uses currentcolor instead.
+            case PropertyId.OutlineColor when text.Equals("invert", StringComparison.OrdinalIgnoreCase):
+                return new CssKeyword(Keyword.CurrentColor);
+            case PropertyId.Color or PropertyId.BackgroundColor or PropertyId.TextDecorationColor or PropertyId.OutlineColor
                 or PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor:
                 return MapColor(text, raw);
+            case PropertyId.Cursor:
+                // Image cursors are not supported: url() entries are skipped and the mandatory fallback keyword is used.
+                return MapKeyword(text.Split(',')[^1].Trim());
             case PropertyId.FontFamily:
                 return MapFontFamily(text);
             case PropertyId.Content:

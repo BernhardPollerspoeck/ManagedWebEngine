@@ -33,6 +33,11 @@ mark { background-color: yellow; color: black; }
 nobr { white-space: nowrap; }
 a:link { color: #0000ee; text-decoration: underline; }
 a:visited { color: #551a8b; text-decoration: underline; }
+/* As browsers do (Chromium's a:-webkit-any-link): the hand over links, also inside an element with a declared cursor. */
+a[href], area[href] { cursor: pointer; }
+
+/* The focus ring after keyboard focus (#1148 with #1152). */
+:focus-visible { outline: auto; }
 
 /* 15.3.6 Sections and headings */
 article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section { display: block; }
