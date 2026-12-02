@@ -1924,3 +1924,11 @@ public sealed record CachedResponse(Url Url, int Status, string StatusText, Head
 | 4.8 | no scripts | `EngineServices.Script` (optional; without it scripts do not run) and `EngineServices.ScriptLimits`; Core collects the scripts after the whole-document parse (Q13), fetches external ones, runs classic scripts in document order, then `defer`, `async` on arrival; owns the timers and the microtask queue (a checkpoint after every script and timer callback); Interactive waits for the blocking and deferred scripts, Complete also for the async ones | ticket #1164 |
 | 4.8 | — | promise reactions run in Jint's own job queue at the end of each script or callback, `queueMicrotask` callbacks in Core's checkpoint right after it; the two queues are not interleaved | Jint keeps its promise jobs internal; exact interleaving comes with the own engine |
 | 5.2 | — | new engine message `ConsoleMessage(Page, ConsoleLevel Level, string Text, string Source, int Line)` (Log, Info, Warn, Error, Debug) | console output of the page and uncaught script errors reach the host |
+
+### 9.21 Changes found while adding ES modules (#1175)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 4.x Script | classic scripts only | `IScriptRealm.EvaluateModule(ScriptSource, bool inline = false)`: a module script whose text the host has (external: its URL is its key in the realm's module map; inline: never in the map, imports resolve against the document's URL); `IScriptHost.ResolveModule(specifier, referrerUrl)` (null if it names nothing) and `IScriptHost.LoadModule(url)` (the module's `ScriptSource`, null if it failed to load) | `type=module`, `import`, `export`, dynamic `import()`; Core fetches so the page's proxy, cookies and cache apply, and owns the import map |
+| 4.8 | `type=module` skipped with a warning | Core's `ImportMap` (imports and scopes of the document's inline import maps); module scripts deferred unless `async`, in one list with the classic `defer` scripts in document order; `LoadModule` fetches on the thread pool while the engine thread waits (Jint's loader is synchronous) | the HTML standard's order of module and classic deferred scripts; no JavaScript parsing in Core to prefetch a graph |
+

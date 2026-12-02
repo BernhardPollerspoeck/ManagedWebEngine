@@ -195,6 +195,34 @@ public sealed class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task Module_scripts_run_from_a_local_http_server_without_the_old_module_warning()
+    {
+        var js = "text/javascript";
+        await using var server = LocalServer.Start(new Dictionary<string, (string ContentType, byte[] Body)>
+        {
+            ["/modules.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes("""
+                <p>modules</p>
+                <script type="importmap">{"imports": {"greeting": "/lib/greeting.js"}}</script>
+                <script type="module" src="/main.js"></script>
+                <script nomodule>console.log('nomodule');</script>
+                """)),
+            ["/main.js"] = (js, Encoding.UTF8.GetBytes("import { text } from 'greeting'; console.log(text); import('./lib/later.js').then(m => console.log(m.later));")),
+            ["/lib/greeting.js"] = (js, Encoding.UTF8.GetBytes("export const text = 'hello from a module';")),
+            ["/lib/later.js"] = (js, Encoding.UTF8.GetBytes("export const later = 'dynamic import';")),
+        });
+        var output = Path.Combine(_folder, "out", "modules.png");
+        var lines = new List<string>();
+
+        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/modules.html"), 160, 120, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken, message => lines.Add(ConsoleLine.Format(message)));
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal(
+            [$"[console.log] hello from a module ({server.Url("/main.js")}:1)", $"[console.log] dynamic import ({server.Url("/main.js")}:1)"],
+            lines);
+    }
+
+    [Fact]
     public async Task Scale_multiplies_the_image_size_and_full_page_grows_to_the_document()
     {
         await using var server = LocalServer.Start(Files());
