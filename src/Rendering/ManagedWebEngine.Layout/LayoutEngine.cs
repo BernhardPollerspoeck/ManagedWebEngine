@@ -22,7 +22,7 @@ public sealed class LayoutEngine : ILayoutEngine
         ArgumentNullException.ThrowIfNull(document);
         var root = new BoxTreeBuilder(_services.Images).Build(document);
         var dispatcher = new LayoutDispatcher(_services.FormattingContexts, _services.Fonts, _services.Shaper, _services.LineBreaker,
-            environment);
+            environment) { BidiResolver = _services.BidiResolver };
         var viewport = environment.ViewportCssPx;
         var space = new ConstraintSpace(viewport.Width, viewport.Height, viewport.Width, viewport.Height)
         {

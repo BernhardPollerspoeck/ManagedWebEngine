@@ -47,7 +47,8 @@ public sealed class FixedAdvanceFontSystem : IFontSystem
 
 /// <summary>
 /// A shaper that maps every UTF-16 code unit to one glyph (glyph id = code unit) with an advance of
-/// <c>SizePx * AdvanceEm</c> plus letter spacing (and word spacing after a space), in one run of the matched face.
+/// <c>SizePx * AdvanceEm</c> plus letter spacing (and word spacing after a space), in one run of the matched face; right-to-left
+/// runs in visual order.
 /// </summary>
 public sealed class FixedAdvanceShaper(IFontSystem fonts, float advanceEm = 0.5f) : ITextShaper
 {
@@ -64,6 +65,14 @@ public sealed class FixedAdvanceShaper(IFontSystem fonts, float advanceEm = 0.5f
             advances[i] = options.SizePx * advanceEm + options.LetterSpacing + (text[i] == ' ' ? options.WordSpacing : 0);
             clusters[i] = i;
             width += advances[i];
+        }
+
+        if (options.Direction == TextDirection.Rtl)
+        {
+            // Like HarfBuzz: the glyphs of a right-to-left run come in visual order.
+            Array.Reverse(glyphs);
+            Array.Reverse(advances);
+            Array.Reverse(clusters);
         }
 
         var run = new GlyphRun(face.Id, options.SizePx, 0, text.Length, glyphs, advances, new Point[text.Length], clusters, width);

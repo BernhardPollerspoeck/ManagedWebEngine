@@ -37,6 +37,7 @@ public static class HeadlessEngine
             Fonts = fonts,
             Shaper = new HarfBuzzTextShaper(fonts),
             LineBreaker = new UnicodeLineBreaker(),
+            BidiResolver = new UnicodeBidiResolver(),
             Layout = services => new LayoutEngine(services),
             FormattingContexts = new FormattingContextSet(block, inline, new FlexFormattingContext(), new TableFormattingContext()),
             PaintPhase = new PaintPhase(),

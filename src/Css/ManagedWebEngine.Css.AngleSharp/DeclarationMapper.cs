@@ -79,6 +79,7 @@ internal static class DeclarationMapper
         ["word-spacing"] = PropertyId.WordSpacing,
         ["vertical-align"] = PropertyId.VerticalAlign,
         ["direction"] = PropertyId.Direction,
+        ["unicode-bidi"] = PropertyId.UnicodeBidi,
         ["background-color"] = PropertyId.BackgroundColor,
         ["background-image"] = PropertyId.BackgroundImage,
         ["background-repeat"] = PropertyId.BackgroundRepeat,

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Text.Unicode</RootNamespace>
-    <Description>Own Unicode text algorithms of ManagedWebEngine: UAX #14 line break opportunities.</Description>
+    <Description>Own Unicode text algorithms of ManagedWebEngine: UAX #14 line break opportunities and UAX #9 bidi levels.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />

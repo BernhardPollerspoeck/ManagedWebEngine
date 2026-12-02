@@ -36,7 +36,11 @@ public interface IImageLookup
 
 /// <summary>The services <see cref="ILayoutEngine"/>'s implementation receives in its constructor.</summary>
 public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IImageLookup Images,
-    FormattingContextSet FormattingContexts);
+    FormattingContextSet FormattingContexts)
+{
+    /// <summary>The UAX #9 resolver for inline layout; null lays text out without bidi reordering.</summary>
+    public IBidiResolver? BidiResolver { get; init; }
+}
 
 /// <summary>Walks the fragment tree in CSS painting order (CSS 2.2 Appendix E) and produces the display list for the viewport.</summary>
 public interface IPaintPhase

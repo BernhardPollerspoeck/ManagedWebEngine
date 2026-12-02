@@ -684,6 +684,7 @@ public sealed record ComputedStyle
     public float LetterSpacing { get; init; } /* WordSpacing */
     public VerticalAlign VerticalAlign { get; init; }             // keyword or length/percentage; also used by table cells
     public Direction Direction { get; init; }                     // Ltr, Rtl (see Q16)
+    public UnicodeBidi UnicodeBidi { get; init; }                 // not inherited; Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext (#1142)
 
     // Backgrounds (M1: one layer)
     public Color BackgroundColor { get; init; }
@@ -808,19 +809,31 @@ public interface ILineBreaker
 }
 
 public enum LineBreakKind : byte { None, Allowed, Mandatory }
+
+public interface IBidiResolver                                    // #1142
+{
+    // UAX #9 embedding levels of one paragraph (P2 to I2 and L1): levels[i] for text[i]; null direction = first strong
+    // character. Returns the paragraph level.
+    byte ResolveLevels(ReadOnlySpan<char> text, TextDirection? baseDirection, Span<byte> levels);
+}
+
+public static class BidiReordering                                // rule L2, implementation-independent
+{
+    public static int[] VisualOrder(ReadOnlySpan<byte> levels);
+}
 ```
 
 - **Sync:** yes, all three. **Thread safety:** `IFontSystem` is thread-safe (fonts are shared across pages); `ITextShaper` and `ILineBreaker` instances are used by one engine thread each.
 - **Errors:** missing fonts are not errors: `Match` always returns a face; a code point without any face shapes as `.notdef` (glyph 0) of the primary face. A broken font file passed to `Load` throws `FontLoadException` (own type).
 - **Fonts across Text and Paint:** glyph runs carry a `FontFaceId`, not a font object of a library. The paint backend resolves the id through `IFontSystem.Get` and builds its own typeface from `FontFace.Data` and `CollectionIndex`, so glyph ids from shaping match glyph ids at paint time because both sides read the same font file.
-- **Whitespace collapsing, `text-transform` and bidi reordering are not the text module's job:** collapsing and transform are done by inline layout before shaping; bidi reordering is not in M1 (see Q16), only the run direction is passed.
+- **Whitespace collapsing, `text-transform` and bidi reordering are not the text module's job:** collapsing and transform are done by inline layout before shaping. Bidi (#1142, after Q16): inline layout builds the paragraph text with the bidi controls of the inline boxes' `unicode-bidi`, gets the levels from `IBidiResolver`, shapes every run of one level in its direction and reorders each line with `BidiReordering` (L2).
 
 **First implementation: `ManagedWebEngine.Text.HarfBuzz`** (`src/Rendering`).
 
 - Shaping with HarfBuzzSharp: `Blob` over the pinned `FontFace.Data` (`new Blob(IntPtr, int, MemoryMode.ReadOnly)`), `new Face(blob, index)`, `new Font(face)` with `SetScale` to the size in 26.6 or units-per-em scale; per run a `Buffer` with `AddUtf16(ReadOnlySpan<char>, start, length)`, `Direction`, `Script`, `Language` (or `GuessSegmentProperties()`), `ClusterLevel = MonotoneCharacters`, then `Font.Shape(buffer, features)`. `GlyphInfos` give glyph id (`Codepoint`) and `Cluster`, `GlyphPositions` give `XAdvance`, `XOffset`, `YOffset`. Metrics from `Font.TryGetHorizontalFontExtents` and the OS/2 table.
 - Itemization: split the text where the primary face has no glyph (via `Font.TryGetGlyph`), find a fallback face with `IFontSystem.MatchForCodePoint`, and by Unicode script.
 - Font discovery: HarfBuzz has no font enumeration. The implementation uses SkiaSharp's `SKFontManager.Default` (`MatchFamily`, `MatchCharacter`) to find installed fonts and `SKTypeface.OpenStream` to read their bytes into `FontFace.Data`. This is an implementation detail of `Text.HarfBuzz` (allowed: the rule is about contract signatures), so `Text.HarfBuzz` references SkiaSharp too. A later own font discovery (fontconfig files on Linux, the Fonts folder or DirectWrite on Windows) replaces it without touching the contract.
-- Line breaking: neither HarfBuzzSharp nor SkiaSharp exposes UAX #14. `ILineBreaker`'s first implementation is therefore our own UAX #14 implementation (pair table plus the line break property data from the Unicode Character Database), in its own project `ManagedWebEngine.Text.Unicode` (`src/Rendering`), a separate implementation of `ILineBreaker` that any text implementation can use, tested against the Unicode `LineBreakTest.txt` (decided in Q17).
+- Line breaking: neither HarfBuzzSharp nor SkiaSharp exposes UAX #14. `ILineBreaker`'s first implementation is therefore our own UAX #14 implementation (pair table plus the line break property data from the Unicode Character Database), in its own project `ManagedWebEngine.Text.Unicode` (`src/Rendering`), a separate implementation of `ILineBreaker` that any text implementation can use, tested against the Unicode `LineBreakTest.txt` (decided in Q17). The same project holds `UnicodeBidiResolver`, the own UAX #9 implementation of `IBidiResolver` (bidi class and paired bracket data generated from the Unicode Character Database), tested against `BidiTest.txt` and `BidiCharacterTest.txt` (#1142).
 
 ### 4.5 Layout (`ManagedWebEngine.Layout.Abstractions`)
 
@@ -858,7 +871,10 @@ Images reach the display list only through layout. The box tree builder (WP 8) i
 
 ```csharp
 public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IImageLookup Images,
-    FormattingContextSet FormattingContexts);                     // section 4.5.2
+    FormattingContextSet FormattingContexts)                      // section 4.5.2
+{
+    public IBidiResolver? BidiResolver { get; init; }             // #1142
+}
 ```
 
 #### 4.5.2 Box tree and formatting contexts
@@ -978,6 +994,7 @@ public interface ILayoutContext
     IFontSystem Fonts { get; }
     ITextShaper Shaper { get; }
     ILineBreaker LineBreaker { get; }
+    IBidiResolver? BidiResolver => null;                  // null: no bidi reordering (#1142)
     LayoutEnvironment Environment { get; }
 }
 ```
@@ -1181,6 +1198,7 @@ public sealed record EngineServices                  // composition root input; 
     public required IFontSystem Fonts { get; init; }
     public required ITextShaper Shaper { get; init; }
     public required ILineBreaker LineBreaker { get; init; }
+    public IBidiResolver? BidiResolver { get; init; }             // #1142
     public required Func<LayoutServices, ILayoutEngine> Layout { get; init; }
     public required FormattingContextSet FormattingContexts { get; init; }
     public required IPaintPhase PaintPhase { get; init; }
