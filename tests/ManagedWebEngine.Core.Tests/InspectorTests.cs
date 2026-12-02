@@ -21,7 +21,9 @@ public sealed class InspectorTests : IAsyncDisposable
     private const int Height = 300;
 
     private const string StyledPage = """
-        <!DOCTYPE html><html><head><style>
+        <!DOCTYPE html>
+        <html><head><title>Lines count in the document</title>
+        <style>
         body { margin: 0 }
         p.note { color: red; font-size: 20px }
         #x { color: blue }
@@ -74,8 +76,9 @@ public sealed class InspectorTests : IAsyncDisposable
         Assert.True(styles.Found);
         Assert.Equal(new MatchedCssRule("element.style", "data:", 0, CssRuleOrigin.StyleAttribute) with { Source = styles.Rules[0].Source },
             styles.Rules[0]);
-        Assert.Equal(("#x", 4, CssRuleOrigin.Author), (styles.Rules[1].Selector, styles.Rules[1].Line, styles.Rules[1].Origin));
-        Assert.Equal(("p.note", 3, CssRuleOrigin.Author), (styles.Rules[2].Selector, styles.Rules[2].Line, styles.Rules[2].Origin));
+        // The lines count in the document, not in the style element's text.
+        Assert.Equal(("#x", 6, CssRuleOrigin.Author), (styles.Rules[1].Selector, styles.Rules[1].Line, styles.Rules[1].Origin));
+        Assert.Equal(("p.note", 5, CssRuleOrigin.Author), (styles.Rules[2].Selector, styles.Rules[2].Line, styles.Rules[2].Origin));
         Assert.Contains(styles.Rules.Skip(3), r => r.Origin == CssRuleOrigin.UserAgent && r.Source == "user agent");
 
         Assert.Contains(new CssDeclarationEntry(1, "color", "rgb(0, 0, 255)", false, false), styles.Declarations);
@@ -163,6 +166,26 @@ public sealed class InspectorTests : IAsyncDisposable
         await SendAsync(Pointer(PointerAction.Down, x, y, MouseButton.Left));
         await SendAsync(Pointer(PointerAction.Up, x, y, MouseButton.Left));
         Assert.Contains(await SyncAsync(), m => m is LinkClicked);
+    }
+
+    [Fact]
+    public async Task Switching_the_inspect_mode_off_without_a_click_removes_the_hover_highlight()
+    {
+        await OpenAsync(StyledPage);
+        var div = await FindAsync("body", "div");
+        var box = await RequestAsync<NodeBoxModel>(id => new GetBoxModel(Page, id, div.NodeId));
+        var x = (int)(box.Content.X + 50);
+        var y = (int)(box.Content.Y + 10);
+        var before = await FramePixelsAsync();
+
+        await SendAsync(new SetInspectMode(Page, true));
+        await SendAsync(Pointer(PointerAction.Move, x, y, MouseButton.None));
+        var hovered = await FramePixelsAsync();
+        await SendAsync(new SetInspectMode(Page, false));
+        var off = await FramePixelsAsync();
+
+        Assert.NotEqual(Pixel(before, x, y), Pixel(hovered, x, y));
+        Assert.Equal(Pixel(before, x, y), Pixel(off, x, y));
     }
 
     [Fact]

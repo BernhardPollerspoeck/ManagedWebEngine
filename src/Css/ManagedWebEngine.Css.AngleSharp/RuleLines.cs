@@ -14,8 +14,12 @@ internal sealed class RuleLines
     private readonly List<(string Prelude, int Line)> _preludes = [];
     private int _next;
 
-    public RuleLines(string text)
+    private readonly int _lineOffset;
+
+    /// <param name="lineOffset">Added to every line found: the lines of the source before the text.</param>
+    public RuleLines(string text, int lineOffset)
     {
+        _lineOffset = lineOffset;
         var line = 1;
         var startLine = 1;
         var prelude = new StringBuilder();
@@ -94,7 +98,7 @@ internal sealed class RuleLines
             if (_preludes[i].Prelude == key)
             {
                 _next = i + 1;
-                return _preludes[i].Line;
+                return _preludes[i].Line + _lineOffset;
             }
         }
 

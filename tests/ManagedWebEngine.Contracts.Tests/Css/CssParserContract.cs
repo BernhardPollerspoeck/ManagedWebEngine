@@ -44,6 +44,15 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Rule_lines_count_from_the_first_line_of_the_options()
+    {
+        var sheet = CreateParser().ParseStyleSheet("p { color: red }\n\nem { color: blue }",
+            new CssParseOptions(Base, CssOrigin.Author) { FirstLine = 10 });
+
+        Assert.Equal([10, 12], sheet.Rules.OfType<StyleRule>().Select(r => r.Line));
+    }
+
+    [Fact]
     public void Font_face_rule_with_family_sources_ranges_and_display()
     {
         var sheet = CreateParser().ParseStyleSheet(

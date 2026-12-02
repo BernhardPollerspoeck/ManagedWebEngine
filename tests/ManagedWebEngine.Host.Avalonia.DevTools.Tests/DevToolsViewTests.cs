@@ -148,6 +148,67 @@ public sealed class DevToolsViewTests
     });
 
     [Fact]
+    public Task Changed_children_keep_the_expanded_subtrees_and_the_selection_and_removed_nodes_are_forgotten() => Run((view, engine) =>
+    {
+        LoadToParagraph(view, engine);
+        var body = view.ItemOf(Body.NodeId)!;
+        var paragraph = view.ItemOf(Paragraph.NodeId)!;
+        paragraph.IsExpanded = true;
+        var text = new DomNode(15, DomNodeKind.Text, "#text", "Hello", 0);
+        view.HandleMessage(new DomChildren(Page, engine.Sent.OfType<GetDomChildren>().Last().RequestId, Paragraph.NodeId, [text], []));
+        view.Tree.SelectedItem = paragraph;
+        var header = new DomNode(16, DomNodeKind.Element, "header", "", 0);
+
+        // A script inserted a header before the paragraph.
+        view.HandleMessage(new DomChildrenChanged(Page, Body.NodeId, 2));
+        var reload = Assert.IsType<GetDomChildren>(engine.Sent[^1]);
+        view.HandleMessage(new DomChildren(Page, reload.RequestId, Body.NodeId, [header, Paragraph with { ChildCount = 1 }], []));
+
+        Assert.Equal([header.NodeId, Paragraph.NodeId], body.Items.Cast<TreeViewItem>().Select(i => (long)i.Tag!));
+        Assert.Same(paragraph, view.ItemOf(Paragraph.NodeId));
+        Assert.True(paragraph.IsExpanded);
+        Assert.Same(view.ItemOf(text.NodeId), Assert.Single(paragraph.Items));
+        Assert.Equal(Paragraph.NodeId, view.SelectedNodeId);
+
+        // ... and removed the paragraph again.
+        view.HandleMessage(new DomChildrenChanged(Page, Body.NodeId, 1));
+        view.HandleMessage(new DomChildren(Page, Assert.IsType<GetDomChildren>(engine.Sent[^1]).RequestId, Body.NodeId, [header], []));
+
+        Assert.Equal([header.NodeId], body.Items.Cast<TreeViewItem>().Select(i => (long)i.Tag!));
+        Assert.Null(view.ItemOf(Paragraph.NodeId));
+        Assert.Null(view.ItemOf(text.NodeId));
+        Assert.Null(view.SelectedNodeId);
+    });
+
+    [Fact]
+    public Task Switching_select_element_off_highlights_the_selection_again() => Run((view, engine) =>
+    {
+        LoadToParagraph(view, engine);
+        view.Tree.SelectedItem = view.ItemOf(Paragraph.NodeId);
+        view.InspectButton.IsChecked = true;
+
+        view.InspectButton.IsChecked = false;
+
+        Assert.Equal([new SetInspectMode(Page, false), new HighlightNode(Page, Paragraph.NodeId)], engine.Sent.TakeLast(2));
+    });
+
+    [Fact]
+    public Task A_new_document_ends_a_running_reveal() => Run((view, engine) =>
+    {
+        var open = Assert.IsType<GetDomChildren>(engine.Sent[1]);
+        view.HandleMessage(new DomChildren(Page, open.RequestId, 0, [Doctype, Html], []));
+        view.HandleMessage(new NodeInspected(Page, Paragraph.NodeId, [Html, Body, Paragraph]));
+
+        view.HandleMessage(new DomDocumentReplaced(Page));
+        var top = Assert.IsType<GetDomChildren>(engine.Sent[^1]);
+        // The new document has nodes with the old ids no more; its top level does not expand anything.
+        view.HandleMessage(new DomChildren(Page, top.RequestId, 0, [Doctype with { NodeId = 20 }, Html with { NodeId = 21 }], []));
+
+        Assert.Equal(top, engine.Sent[^1]);
+        Assert.Null(view.SelectedNodeId);
+    });
+
+    [Fact]
     public Task Closing_turns_the_inspector_off_and_nothing_is_sent_while_closed() => Run((view, engine) =>
     {
         view.IsInspectorOpen = false;

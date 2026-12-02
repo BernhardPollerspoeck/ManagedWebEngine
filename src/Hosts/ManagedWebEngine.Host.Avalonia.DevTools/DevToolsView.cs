@@ -36,7 +36,16 @@ public sealed class DevToolsView : UserControl
 
     public DevToolsView()
     {
-        _inspect.IsCheckedChanged += (_, _) => Send(new SetInspectMode(Page, _inspect.IsChecked == true));
+        _inspect.IsCheckedChanged += (_, _) =>
+        {
+            var on = _inspect.IsChecked == true;
+            Send(new SetInspectMode(Page, on));
+            // Switched off without a pick: the page highlights the selected node again (an inspected element selects itself).
+            if (!on && _reveal is null && SelectedNodeId is { } selected)
+            {
+                Send(new HighlightNode(Page, selected));
+            }
+        };
         ToolTip.SetTip(_inspect, "Select an element in the page to inspect it");
         _tree.SelectionChanged += (_, _) =>
         {
@@ -147,8 +156,8 @@ public sealed class DevToolsView : UserControl
                 break;
 
             case NodeInspected inspected:
-                _inspect.IsChecked = false;
                 _reveal = inspected.Path;
+                _inspect.IsChecked = false;
                 ContinueReveal();
                 break;
         }
@@ -160,6 +169,7 @@ public sealed class DevToolsView : UserControl
         _items.Clear();
         _requested.Clear();
         _childRequests.Clear();
+        _reveal = null;
         SelectedNodeId = null;
         _nodeStyles = null;
         _box = null;
@@ -183,11 +193,69 @@ public sealed class DevToolsView : UserControl
             return;
         }
 
-        list.Clear();
+        // Nodes still there keep their items, so subtrees stay expanded and the selection stays; new nodes get new items.
+        var desired = new List<TreeViewItem>();
         foreach (var node in children.Children)
         {
-            var item = CreateItem(node, [.. children.Attributes.Where(a => a.NodeId == node.NodeId)]);
-            list.Add(item);
+            DomAttribute[] attributes = [.. children.Attributes.Where(a => a.NodeId == node.NodeId)];
+            if (_items.TryGetValue(node.NodeId, out var existing) && list.Contains(existing))
+            {
+                SetHeader(existing, node, attributes);
+                if (!_requested.Contains(node.NodeId))
+                {
+                    existing.Items.Clear();
+                    if (node.ChildCount > 0)
+                    {
+                        existing.Items.Add(Placeholder());
+                    }
+                }
+
+                desired.Add(existing);
+            }
+            else
+            {
+                desired.Add(CreateItem(node, attributes));
+            }
+        }
+
+        foreach (var removed in list.OfType<TreeViewItem>().Where(i => i.Tag is long && !desired.Contains(i)).ToList())
+        {
+            Forget(removed);
+        }
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            if (i < list.Count && ReferenceEquals(list[i], desired[i]))
+            {
+                continue;
+            }
+
+            list.Remove(desired[i]);
+            list.Insert(i, desired[i]);
+        }
+
+        while (list.Count > desired.Count)
+        {
+            list.RemoveAt(list.Count - 1);
+        }
+    }
+
+    /// <summary>A node left the tree: its item and those below it are forgotten.</summary>
+    private void Forget(TreeViewItem item)
+    {
+        if (item.Tag is long nodeId)
+        {
+            _items.Remove(nodeId);
+            _requested.Remove(nodeId);
+            if (SelectedNodeId == nodeId)
+            {
+                SelectedNodeId = null;
+            }
+        }
+
+        foreach (var child in item.Items.OfType<TreeViewItem>())
+        {
+            Forget(child);
         }
     }
 

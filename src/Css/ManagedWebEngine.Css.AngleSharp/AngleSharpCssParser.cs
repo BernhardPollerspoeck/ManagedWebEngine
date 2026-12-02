@@ -40,7 +40,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
         var importLayers = ExtractImportLayers(text, out var rewritten);
         var sheet = _parser.ParseStyleSheet(rewritten);
         var importIndex = 0;
-        var lines = new RuleLines(rewritten);
+        var lines = new RuleLines(rewritten, Math.Max(0, options.FirstLine - 1));
         return new StyleSheet(MapRules(sheet.Rules, options.BaseUrl, importLayers, ref importIndex, lines), options.BaseUrl, options.Origin);
     }
 

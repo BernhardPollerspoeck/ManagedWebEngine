@@ -19,6 +19,12 @@ public readonly record struct CssParseOptions(Url BaseUrl, CssOrigin Origin)
 {
     /// <summary>Quirks: unitless lengths, case-insensitive class/id.</summary>
     public DocumentMode Mode { get; init; }
+
+    /// <summary>
+    /// The line of the source the text starts at (a style element's line in its document), so <see cref="StyleRule.Line"/>
+    /// counts in that source; 1 (or 0, the default) for a sheet of its own.
+    /// </summary>
+    public int FirstLine { get; init; }
 }
 
 public enum CssOrigin : byte { UserAgent, User, Author }

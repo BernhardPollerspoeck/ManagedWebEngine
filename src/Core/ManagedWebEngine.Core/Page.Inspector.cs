@@ -17,7 +17,12 @@ internal sealed partial class Page
     public void SetInspectorEnabled(bool enabled)
     {
         _inspectorEnabled = enabled;
-        if (!enabled)
+        if (enabled && _inspector is { } inspector)
+        {
+            // An inspector created before (by a styles or highlight request) starts reporting the DOM changes now.
+            inspector.Document.MutationListener = inspector;
+        }
+        else if (!enabled)
         {
             DetachInspector();
             SetHighlight(null);
@@ -38,7 +43,16 @@ internal sealed partial class Page
 
     public void Highlight(long nodeId) => SetHighlight(Inspector()?.Find(nodeId));
 
-    public void SetInspectMode(bool enabled) => _inspectMode = enabled;
+    public void SetInspectMode(bool enabled)
+    {
+        // Switched off without a click in the page: the element last hovered in the mode is no longer highlighted.
+        if (_inspectMode && !enabled)
+        {
+            SetHighlight(null);
+        }
+
+        _inspectMode = enabled;
+    }
 
     /// <summary>The inspector of the shown document (created on first use), null without document.</summary>
     private DomInspector? Inspector()
