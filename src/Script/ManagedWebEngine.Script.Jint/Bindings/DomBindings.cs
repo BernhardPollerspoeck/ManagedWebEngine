@@ -21,11 +21,12 @@ internal sealed partial class DomBindings
     private readonly Dictionary<string, ObjectInstance> _htmlPrototypeByLocalName = new(StringComparer.Ordinal);
     private readonly JsValue _domExceptionConstructor;
 
-    public DomBindings(Engine engine, IScriptHost host, Document document)
+    public DomBindings(Engine engine, IScriptHost host, Document document, Action<JavaScriptException> reportUncaught)
     {
         Engine = engine;
         Host = host;
         Document = document;
+        _reportUncaught = reportUncaught;
         _domExceptionConstructor = engine.Evaluate(Engine.PrepareScript(DomExceptionSource, SourceUrl));
 
         DefineNode();
@@ -34,6 +35,7 @@ internal sealed partial class DomBindings
         DefineElement();
         DefineHtmlElements();
         DefineCollections();
+        DefineMutationObserver();
 
         engine.SetValue("document", Wrap(document));
     }

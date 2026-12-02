@@ -67,7 +67,7 @@ internal sealed partial class JintRealm : IScriptRealm
         DefineStandardGlobals();
         if (options.Document is { } document)
         {
-            _ = new DomBindings(_engine, _host, document);
+            _ = new DomBindings(_engine, _host, document, ReportUncaught);
         }
     }
 
@@ -200,6 +200,18 @@ internal sealed partial class JintRealm : IScriptRealm
         location.DefineOwnProperty("href", new PropertyDescriptor(_documentUrl, writable: false, enumerable: true, configurable: false));
         location.FastSetProperty("toString", Method("toString", (_, _) => _documentUrl));
         _engine.SetValue("location", location);
+    }
+
+    /// <summary>
+    /// An exception of a callback the realm calls itself (a mutation observer's) that must not stop the others: reported
+    /// to the console as an uncaught error, the way the host reports one of a script or callback.
+    /// </summary>
+    private void ReportUncaught(JavaScriptException exception)
+    {
+        if (ToError(exception, _documentUrl) is { } error)
+        {
+            _host.Console(ScriptConsoleLevel.Error, $"Uncaught {error.Message}", error.Url, error.Line);
+        }
     }
 
     private JsValue SetTimer(JsValue[] args, bool repeat)
@@ -438,7 +450,7 @@ internal sealed partial class JintRealm : IScriptRealm
     }
 
     /// <summary>A script function (with its extra timer arguments) or, for a string timer handler, the code to evaluate.</summary>
-    private sealed class JintCallback(JsValue function, JsValue[] arguments, string? code) : ScriptCallback
+    internal sealed class JintCallback(JsValue function, JsValue[] arguments, string? code) : ScriptCallback
     {
         public JsValue Function { get; } = function;
 

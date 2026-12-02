@@ -283,6 +283,10 @@ public class Element : Node
 
         NodeDocument.MarkLayoutDirty();
         NodeDocument.MutationListener?.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName, oldValue);
+        if (NodeDocument.HasMutationObservers)
+        {
+            MutationRecords.QueueAttribute(this, attribute.NamespaceUri, attribute.LocalName, oldValue);
+        }
     }
 
     private void UpdateId(string? newValue)

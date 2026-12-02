@@ -17,6 +17,7 @@ public abstract partial class Node
     private Node? _nextSibling;
     private int _childCount;
     private NodeFlags _flags;
+    private List<MutationObserverRegistration>? _registeredObservers;
 
     // Only Document passes null: it is its own node document.
     private protected Node(Document? document, NodeType nodeType)
@@ -117,6 +118,32 @@ public abstract partial class Node
 
     internal void SetFlag(NodeFlags flag) => _flags |= flag;
 
+    /// <summary>The registered observers of this node (DOM standard), null without any.</summary>
+    internal List<MutationObserverRegistration>? RegisteredObservers => _registeredObservers;
+
+    internal void AddRegisteredObserver(MutationObserverRegistration registration)
+    {
+        if (_registeredObservers is null)
+        {
+            _registeredObservers = [];
+            _document.ObservedNodes++;
+        }
+
+        _registeredObservers.Add(registration);
+    }
+
+    internal void RemoveRegisteredObservers(Predicate<MutationObserverRegistration> match)
+    {
+        if (_registeredObservers is not null && _registeredObservers.RemoveAll(match) > 0 && _registeredObservers.Count == 0)
+        {
+            _registeredObservers = null;
+            _document.ObservedNodes--;
+        }
+    }
+
+    internal bool HasRegistrationOf(MutationObserver observer) =>
+        _registeredObservers is not null && _registeredObservers.Exists(registration => registration.Observer == observer);
+
     internal void ClearFlag(NodeFlags flag) => _flags &= ~flag;
 
     public Node AppendChild(Node node) => InsertBefore(node, null);
@@ -167,13 +194,35 @@ public abstract partial class Node
             reference = node._nextSibling;
         }
 
-        _document.Adopt(node);
-        if (child._parent is not null)
+        var previous = child._previousSibling;
+        if (previous == node)
         {
-            RemoveCore(child);
+            previous = node._previousSibling;
         }
 
-        InsertCore(node, reference);
+        _document.Adopt(node);
+        if (!_document.HasMutationObservers)
+        {
+            if (child._parent is not null)
+            {
+                RemoveCore(child);
+            }
+
+            InsertCore(node, reference);
+            return child;
+        }
+
+        // One record for the whole replacement (DOM standard, "replace").
+        IReadOnlyList<Node> removed = [];
+        if (child._parent is not null)
+        {
+            removed = [child];
+            RemoveCore(child, suppressObservers: true);
+        }
+
+        IReadOnlyList<Node> added = node is DocumentFragment ? ChildList(node) : [node];
+        InsertCore(node, reference, suppressObservers: true);
+        MutationRecords.QueueChildList(this, added, removed, previous, reference);
         return child;
     }
 
@@ -281,6 +330,12 @@ public abstract partial class Node
     /// <summary>Changes the node document of this node and its descendants (part of "adopt").</summary>
     internal void SetNodeDocumentRecursive(Document document)
     {
+        if (_registeredObservers is not null)
+        {
+            _document.ObservedNodes--;
+            document.ObservedNodes++;
+        }
+
         _document = document;
         if (this is TemplateElement template)
         {
@@ -304,15 +359,51 @@ public abstract partial class Node
     private protected void ReplaceAllChildrenWithText(string text)
     {
         _document.VerifyAccess();
-        while (_firstChild is not null)
+        if (!_document.HasMutationObservers)
         {
-            RemoveCore(_firstChild);
+            while (_firstChild is not null)
+            {
+                RemoveCore(_firstChild);
+            }
+
+            if (text.Length > 0)
+            {
+                InsertCore(_document.CreateTextNode(text), null);
+            }
+
+            return;
         }
 
+        // One record for the whole replacement (DOM standard, "replace all").
+        var removed = ChildList(this);
+        while (_firstChild is not null)
+        {
+            RemoveCore(_firstChild, suppressObservers: true);
+        }
+
+        IReadOnlyList<Node> added = [];
         if (text.Length > 0)
         {
-            InsertCore(_document.CreateTextNode(text), null);
+            var node = _document.CreateTextNode(text);
+            added = [node];
+            InsertCore(node, null, suppressObservers: true);
         }
+
+        if (removed.Count > 0 || added.Count > 0)
+        {
+            MutationRecords.QueueChildList(this, added, removed, null, null);
+        }
+    }
+
+    private static List<Node> ChildList(Node parent)
+    {
+        var children = new List<Node>(parent._childCount);
+        for (var child = parent._firstChild; child is not null; child = child._nextSibling)
+        {
+            children.Add(child);
+        }
+
+        return children;
     }
 
     private static void AppendDescendantText(Node node, StringBuilder builder)
@@ -343,24 +434,53 @@ public abstract partial class Node
         }
     }
 
-    // "insert": node is already adopted and has no parent; a fragment moves its children.
-    private void InsertCore(Node node, Node? reference)
+    // "insert": node is already adopted and has no parent; a fragment moves its children. With observers, a fragment's
+    // children make one record on the fragment and one on this node (unless the caller queues its own: suppressObservers).
+    private void InsertCore(Node node, Node? reference, bool suppressObservers = false)
     {
         if (node is DocumentFragment fragment)
         {
+            if (!_document.HasMutationObservers)
+            {
+                while (fragment._firstChild is { } moved)
+                {
+                    fragment.RemoveCore(moved);
+                    InsertSingle(moved, reference);
+                }
+
+                return;
+            }
+
+            var nodes = ChildList(fragment);
+            if (nodes.Count == 0)
+            {
+                return;
+            }
+
+            var previous = reference is null ? _lastChild : reference._previousSibling;
             while (fragment._firstChild is { } moved)
             {
-                fragment.RemoveCore(moved);
-                InsertSingle(moved, reference);
+                fragment.RemoveCore(moved, suppressObservers: true);
+            }
+
+            MutationRecords.QueueChildList(fragment, [], nodes, null, null);
+            foreach (var moved in nodes)
+            {
+                InsertSingle(moved, reference, suppressObservers: true);
+            }
+
+            if (!suppressObservers)
+            {
+                MutationRecords.QueueChildList(this, nodes, [], previous, reference);
             }
 
             return;
         }
 
-        InsertSingle(node, reference);
+        InsertSingle(node, reference, suppressObservers);
     }
 
-    private void InsertSingle(Node node, Node? reference)
+    private void InsertSingle(Node node, Node? reference, bool suppressObservers = false)
     {
         var previous = reference is null ? _lastChild : reference._previousSibling;
         node._parent = this;
@@ -394,9 +514,13 @@ public abstract partial class Node
         MarkSubtreeStyleDirty();
         _document.MarkLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, node, null, previous, reference);
+        if (!suppressObservers && _document.HasMutationObservers)
+        {
+            MutationRecords.QueueChildList(this, [node], [], previous, reference);
+        }
     }
 
-    private void RemoveCore(Node child)
+    private void RemoveCore(Node child, bool suppressObservers = false)
     {
         var wasConnected = IsConnected;
         var previous = child._previousSibling;
@@ -432,6 +556,14 @@ public abstract partial class Node
         MarkSubtreeStyleDirty();
         _document.MarkLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, null, child, previous, next);
+        if (_document.HasMutationObservers)
+        {
+            MutationRecords.AddTransientRegistrations(this, child);
+            if (!suppressObservers)
+            {
+                MutationRecords.QueueChildList(this, [], [child], previous, next);
+            }
+        }
     }
 
     private void EnsureParentCanHaveChildren()

@@ -51,6 +51,10 @@ public abstract class CharacterData : Node
         _data = string.Concat(_data.AsSpan(0, offset), data, _data.AsSpan(offset + count));
         NodeDocument.MarkLayoutDirty();
         NodeDocument.MutationListener?.CharacterDataChanged(this, oldValue);
+        if (NodeDocument.HasMutationObservers)
+        {
+            MutationRecords.QueueCharacterData(this, oldValue);
+        }
     }
 }
 
