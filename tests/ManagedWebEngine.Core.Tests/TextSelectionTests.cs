@@ -5,6 +5,7 @@ using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
@@ -303,11 +304,13 @@ public sealed class TextSelectionTests
             _messages = connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
         }
 
-        public static async Task<Session> OpenAsync(string html)
+        /// <param name="http">The transport of the page's http requests (default: none); <paramref name="url"/> opens a URL instead of the HTML.</param>
+        public static async Task<Session> OpenAsync(string html, IHttpTransport? http = null, string? url = null)
         {
             var fonts = new HarfBuzzFontSystem(useSystemFonts: false);
             var services = Fakes.Services() with
             {
+                Http = http ?? Fakes.Services().Http,
                 Html = new AngleSharpHtmlParser(),
                 CssParser = new AngleSharpCssParser(),
                 StyleEngine = parser => new AngleSharpStyleEngine(parser),
@@ -323,7 +326,7 @@ public sealed class TextSelectionTests
             };
             var session = new Session(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
-            await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(html)));
+            await session.SendAsync(new Navigate(Page, new NavigationId(1), url ?? "data:text/html," + Uri.EscapeDataString(html)));
             await session.ReadUntilAsync<LoadStateChanged>(m => m.State == LoadState.Complete);
             return session;
         }
