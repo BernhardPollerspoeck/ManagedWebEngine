@@ -58,7 +58,7 @@ public sealed class NetworkProcessTests : IAsyncDisposable
         string title;
         do
         {
-            title = (await Next<TitleChanged>(connection, timeout.Token)).Title;
+            title = (await Next<TitleChanged>(connection, timeout.Token, new NavigationId(2))).Title;
         }
         while (!title.StartsWith("cookie:", StringComparison.Ordinal));
 
@@ -81,8 +81,10 @@ public sealed class NetworkProcessTests : IAsyncDisposable
         return (await Next<TitleChanged>(connection, cancellationToken)).Title;
     }
 
-    // The next message of a type; frames are acknowledged on the way, faults and failed navigations of other types fail the test.
-    private static async Task<T> Next<T>(IpcEngineConnection connection, CancellationToken cancellationToken) where T : EngineMessage
+    // The next message of a type; frames are acknowledged on the way, faults fail the test, and so does a failed navigation
+    // (only <paramref name="navigation"/> if given: starting it cancels the error page of the one before).
+    private static async Task<T> Next<T>(IpcEngineConnection connection, CancellationToken cancellationToken,
+        NavigationId? navigation = null) where T : EngineMessage
     {
         await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
         {
@@ -93,7 +95,7 @@ public sealed class NetworkProcessTests : IAsyncDisposable
                 case EngineFault fault:
                     Assert.Fail(fault.Message);
                     break;
-                case NavigationFailed navigationFailed:
+                case NavigationFailed navigationFailed when navigation is null || navigationFailed.Navigation == navigation:
                     Assert.Fail($"{navigationFailed.Error}: {navigationFailed.Message}");
                     break;
                 case FrameReady frame:
