@@ -1,19 +1,23 @@
-using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ManagedWebEngine.Host.Avalonia;
 
 namespace ManagedWebEngine.Host.Demo;
 
-/// <summary>One window: back, forward, reload, the address bar and a loading indicator above the page and its scrollbar.</summary>
+/// <summary>
+/// One window: back, forward, reload, the address bar and a loading indicator above the web view (the page and its
+/// scrollbar). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page.
+/// </summary>
 internal sealed class MainWindow : Window
 {
-    private readonly BrowserViewModel _model;
-    private readonly string? _startUrl;
-    private readonly CancellationTokenSource _closing = new();
+    public const string ProductName = "ManagedWebEngine Demo";
+
+    /// <summary>The zoom steps of Ctrl+Plus and Ctrl+Minus (1 is 100 %).</summary>
+    internal static readonly double[] ZoomSteps = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+
     private readonly Button _back = new() { Content = "←", Width = 36 };
     private readonly Button _forward = new() { Content = "→", Width = 36 };
     private readonly Button _reload = new() { Content = "⟳", Width = 36 };
@@ -21,15 +25,11 @@ internal sealed class MainWindow : Window
     private readonly ProgressBar _loading = new() { IsIndeterminate = true, Height = 3, MinHeight = 3, IsVisible = false };
     private readonly TextBlock _error = new() { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
     private readonly Border _errorBar;
-    private readonly PageView _page = new();
-    private readonly ScrollBar _scrollBar = new() { Orientation = Orientation.Vertical, Minimum = 0, Maximum = 0, AllowAutoHide = false };
-    private float _documentHeight;
+    private readonly WebView _view = new();
 
-    public MainWindow(BrowserViewModel model, string? startUrl)
+    public MainWindow(IEngineConnection connection, string? startUrl)
     {
-        _model = model;
-        _startUrl = startUrl;
-        Title = model.WindowTitle;
+        Title = WindowTitleFor(string.Empty);
         Width = 1100;
         Height = 800;
 
@@ -42,21 +42,19 @@ internal sealed class MainWindow : Window
         ToolTip.SetTip(_back, "Back (Alt+Left)");
         ToolTip.SetTip(_forward, "Forward (Alt+Right)");
         ToolTip.SetTip(_reload, "Reload (F5)");
-        _back.Click += (_, _) => Run(_model.GoBackAsync);
-        _forward.Click += (_, _) => Run(_model.GoForwardAsync);
-        _reload.Click += (_, _) => Run(_model.ReloadAsync);
+        _back.Click += (_, _) => _view.GoBack();
+        _forward.Click += (_, _) => _view.GoForward();
+        _reload.Click += (_, _) => _view.Reload();
         _address.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
             {
                 e.Handled = true;
-                Run(async () =>
+                if (AddressNormalizer.Normalize(_address.Text) is { } url)
                 {
-                    if (await _model.NavigateAsync(_address.Text ?? string.Empty))
-                    {
-                        _page.Focus();
-                    }
-                });
+                    _view.Navigate(url);
+                    _view.Focus();
+                }
             }
         };
 
@@ -72,31 +70,35 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(toolbar, Dock.Top);
         DockPanel.SetDock(_loading, Dock.Top);
         DockPanel.SetDock(_errorBar, Dock.Top);
-        DockPanel.SetDock(_scrollBar, Dock.Right);
-        content.Children.AddRange([toolbar, _loading, _errorBar, _scrollBar, _page]);
+        content.Children.AddRange([toolbar, _loading, _errorBar, _view]);
         Content = content;
 
-        _page.Connection = model.Connection;
-        _page.Page = model.Page;
-        _page.ViewportChanged += (width, height, scale) => Run(() => _model.SetViewportAsync(width, height, scale, _startUrl));
-        _scrollBar.Scroll += (_, e) => _ = _model.Connection.SendAsync(new ScrollTo(_model.Page, 0, (float)e.NewValue)).AsTask();
-
-        model.PropertyChanged += OnModelChanged;
-        model.FrameArrived += _page.ShowFrame;
-        model.CursorChanged += _page.SetCursor;
-        model.ScrollChanged += (_, y) => _scrollBar.Value = y;
-        model.DocumentSizeChanged += (_, height) =>
+        _view.Connection = connection;
+        _view.PropertyChanged += OnViewChanged;
+        _view.Error += (_, e) =>
         {
-            _documentHeight = height;
-            UpdateScrollRange();
+            DemoLog.Error(e.Message, e.Exception);
+            ShowError(e.Exception is null ? e.Message : $"Unexpected error: {e.Exception.Message} (details in {DemoLog.FilePath})");
         };
-        _page.SizeChanged += (_, _) => UpdateScrollRange();
-        ScalingChanged += (_, _) => _page.ReportViewport();
-        Opened += (_, _) => Run(() => _model.RunAsync(_closing.Token));
+        if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
+        {
+            _view.Navigate(start);
+        }
+
         UpdateButtons();
     }
 
-    internal PageView PageView => _page;
+    internal WebView WebView => _view;
+
+    /// <summary>The window title for a page title.</summary>
+    internal static string WindowTitleFor(string pageTitle) =>
+        string.IsNullOrWhiteSpace(pageTitle) ? ProductName : $"{pageTitle.Trim()} - {ProductName}";
+
+    /// <summary>The next zoom step above <paramref name="zoom"/>, at most the last one.</summary>
+    internal static double ZoomIn(double zoom) => ZoomSteps.FirstOrDefault(step => step > zoom + 0.001, ZoomSteps[^1]);
+
+    /// <summary>The next zoom step below <paramref name="zoom"/>, at least the first one.</summary>
+    internal static double ZoomOut(double zoom) => ZoomSteps.LastOrDefault(step => step < zoom - 0.001, ZoomSteps[0]);
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
@@ -106,22 +108,35 @@ internal sealed class MainWindow : Window
             return;
         }
 
+        var control = e.KeyModifiers is KeyModifiers.Control or (KeyModifiers.Control | KeyModifiers.Shift);
         if (e.Key == Key.F5 || (e.Key == Key.R && e.KeyModifiers == KeyModifiers.Control))
         {
-            Run(_model.ReloadAsync);
+            _view.Reload();
         }
         else if (e.Key == Key.Left && e.KeyModifiers == KeyModifiers.Alt)
         {
-            Run(_model.GoBackAsync);
+            _view.GoBack();
         }
         else if (e.Key == Key.Right && e.KeyModifiers == KeyModifiers.Alt)
         {
-            Run(_model.GoForwardAsync);
+            _view.GoForward();
         }
         else if (e.Key == Key.L && e.KeyModifiers == KeyModifiers.Control)
         {
             _address.Focus();
             _address.SelectAll();
+        }
+        else if (control && e.Key is Key.OemPlus or Key.Add)
+        {
+            _view.ZoomFactor = ZoomIn(_view.ZoomFactor);
+        }
+        else if (control && e.Key is Key.OemMinus or Key.Subtract)
+        {
+            _view.ZoomFactor = ZoomOut(_view.ZoomFactor);
+        }
+        else if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.D0 or Key.NumPad0)
+        {
+            _view.ZoomFactor = 1;
         }
         else
         {
@@ -131,66 +146,36 @@ internal sealed class MainWindow : Window
         e.Handled = true;
     }
 
-    protected override void OnClosed(EventArgs e)
+    private void OnViewChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        _closing.Cancel();
-        base.OnClosed(e);
+        if (e.Property == WebView.SourceProperty)
+        {
+            _address.Text = _view.Source;
+            ShowError(null);
+        }
+        else if (e.Property == WebView.TitleProperty)
+        {
+            Title = WindowTitleFor(_view.Title);
+        }
+        else if (e.Property == WebView.IsLoadingProperty)
+        {
+            _loading.IsVisible = _view.IsLoading;
+        }
+        else if (e.Property == WebView.CanGoBackProperty || e.Property == WebView.CanGoForwardProperty)
+        {
+            UpdateButtons();
+        }
     }
 
-    private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
+    private void ShowError(string? message)
     {
-        switch (e.PropertyName)
-        {
-            case nameof(BrowserViewModel.Address):
-                _address.Text = _model.Address;
-                break;
-            case nameof(BrowserViewModel.WindowTitle):
-                Title = _model.WindowTitle;
-                break;
-            case nameof(BrowserViewModel.IsLoading):
-                _loading.IsVisible = _model.IsLoading;
-                break;
-            case nameof(BrowserViewModel.Error):
-                _error.Text = _model.Error;
-                _errorBar.IsVisible = _model.Error is not null;
-                break;
-            case nameof(BrowserViewModel.CanGoBack) or nameof(BrowserViewModel.CanGoForward):
-                UpdateButtons();
-                break;
-        }
+        _error.Text = message;
+        _errorBar.IsVisible = message is not null;
     }
 
     private void UpdateButtons()
     {
-        _back.IsEnabled = _model.CanGoBack;
-        _forward.IsEnabled = _model.CanGoForward;
-    }
-
-    private void UpdateScrollRange()
-    {
-        var viewport = _page.Bounds.Height;
-        _scrollBar.ViewportSize = viewport;
-        _scrollBar.Maximum = Math.Max(0, _documentHeight - viewport);
-        _scrollBar.LargeChange = viewport * 0.875;
-        _scrollBar.SmallChange = 40;
-    }
-
-    /// <summary>Runs an action of the window; an unexpected exception is logged and shown, never crashes the app.</summary>
-    private void Run(Func<Task> action) => _ = RunAsync(action);
-
-    private async Task RunAsync(Func<Task> action)
-    {
-        try
-        {
-            await action();
-        }
-        catch (OperationCanceledException) when (_closing.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception)
-        {
-            DemoLog.Error("Unexpected error in the window.", exception);
-            _model.Error = $"Unexpected error: {exception.Message} (details in {DemoLog.FilePath})";
-        }
+        _back.IsEnabled = _view.CanGoBack;
+        _forward.IsEnabled = _view.CanGoForward;
     }
 }

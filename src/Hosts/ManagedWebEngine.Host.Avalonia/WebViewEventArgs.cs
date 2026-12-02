@@ -1,0 +1,43 @@
+namespace ManagedWebEngine.Host.Avalonia;
+
+/// <summary>A navigation of a <see cref="WebView"/> started or committed.</summary>
+public class WebViewNavigationEventArgs(string url) : EventArgs
+{
+    /// <summary>The URL; for a committed navigation the URL after redirects.</summary>
+    public string Url { get; } = url;
+}
+
+/// <summary>A navigation of a <see cref="WebView"/> failed; the engine shows its error page.</summary>
+public sealed class WebViewNavigationFailedEventArgs(string url, NavigationError error, string message) : WebViewNavigationEventArgs(url)
+{
+    public NavigationError Error { get; } = error;
+
+    public string Message { get; } = message;
+}
+
+/// <summary>The page's title changed.</summary>
+public sealed class WebViewTitleChangedEventArgs(string title) : EventArgs
+{
+    public string Title { get; } = title;
+}
+
+/// <summary>
+/// A link was clicked; <see cref="Url"/> is already absolute. When a handler sets <see cref="Handled"/>, the view does not
+/// navigate, so the host can open the link elsewhere (a new tab, the system browser).
+/// </summary>
+public sealed class WebViewLinkClickedEventArgs(string url) : EventArgs
+{
+    public string Url { get; } = url;
+
+    public bool Handled { get; set; }
+}
+
+/// <summary>The engine reported a fault, or talking to the engine failed unexpectedly.</summary>
+public sealed class WebViewErrorEventArgs(string message, Exception? exception) : EventArgs
+{
+    /// <summary>A message for the person.</summary>
+    public string Message { get; } = message;
+
+    /// <summary>The exception, or null for a fault the engine reported.</summary>
+    public Exception? Exception { get; } = exception;
+}

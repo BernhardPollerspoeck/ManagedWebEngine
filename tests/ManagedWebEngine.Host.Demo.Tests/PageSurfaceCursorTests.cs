@@ -1,8 +1,9 @@
 using Avalonia.Input;
+using ManagedWebEngine.Host.Avalonia;
 
 namespace ManagedWebEngine.Host.Demo.Tests;
 
-public sealed class PageViewCursorTests
+public sealed class PageSurfaceCursorTests
 {
     [Theory]
     [InlineData(CursorKind.Default, StandardCursorType.Arrow)]
@@ -20,12 +21,12 @@ public sealed class PageViewCursorTests
     [InlineData(CursorKind.NsResize, StandardCursorType.SizeNorthSouth)]
     [InlineData(CursorKind.SeResize, StandardCursorType.BottomRightCorner)]
     public void Css_cursors_map_to_avalonia_standard_cursors(CursorKind cursor, StandardCursorType expected) =>
-        Assert.Equal(expected, PageView.StandardCursorOf(cursor));
+        Assert.Equal(expected, PageSurface.StandardCursorOf(cursor));
 
     [Fact]
     public void Only_default_and_the_cursors_without_an_avalonia_counterpart_fall_back_to_the_arrow()
     {
-        var arrows = Enum.GetValues<CursorKind>().Where(c => PageView.StandardCursorOf(c) == StandardCursorType.Arrow);
+        var arrows = Enum.GetValues<CursorKind>().Where(c => PageSurface.StandardCursorOf(c) == StandardCursorType.Arrow);
 
         Assert.Equal([CursorKind.Default, CursorKind.ContextMenu, CursorKind.ZoomIn, CursorKind.ZoomOut], arrows.Order());
     }

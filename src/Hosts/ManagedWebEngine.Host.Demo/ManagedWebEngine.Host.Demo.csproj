@@ -3,7 +3,7 @@
     <OutputType>WinExe</OutputType>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>ManagedWebEngine.Host.Demo</RootNamespace>
-    <Description>The demo window of ManagedWebEngine: an Avalonia desktop app with an address bar and the page rendered by the engine.</Description>
+    <Description>The demo window of ManagedWebEngine: an Avalonia desktop app with an address bar and the engine's page in the ManagedWebEngine.Host.Avalonia web view.</Description>
     <IsPackable>false</IsPackable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
@@ -12,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Host.Avalonia\ManagedWebEngine.Host.Avalonia.csproj" />
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
