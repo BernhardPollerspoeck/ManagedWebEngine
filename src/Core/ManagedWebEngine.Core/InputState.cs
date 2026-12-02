@@ -89,6 +89,15 @@ internal sealed class InputState
         };
     }
 
+    /// <summary>Moves the focus to <paramref name="element"/> if it is focusable (an accessibility action).</summary>
+    public void FocusElement(Element element, bool visible)
+    {
+        if (IsFocusable(element))
+        {
+            Focus(element, visible);
+        }
+    }
+
     private void Focus(Element? element, bool visible)
     {
         if (Focused is { } old && old != element)

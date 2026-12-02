@@ -65,6 +65,18 @@ public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
 /// <summary>Asks for the current document as HTML; the engine answers with <see cref="DocumentSerialized"/> and the same id.</summary>
 public sealed record SerializeDocument(PageId Page, long RequestId) : HostMessage(Page);
 
+/// <summary>
+/// Asks for the page's accessibility tree; the engine answers with <see cref="AccessibilityTree"/> carrying the same RequestId,
+/// and from then on sends <see cref="AccessibilityTreeChanged"/> after a rendering update that changed the tree.
+/// </summary>
+public sealed record GetAccessibilityTree(PageId Page, long RequestId) : HostMessage(Page);
+
+/// <summary>
+/// Performs an action on a node of the accessibility tree (an <see cref="AccessibilityNode.Id"/>); unknown ids are ignored.
+/// Its effects arrive as the usual messages (<see cref="LinkClicked"/>, <see cref="AccessibilityTreeChanged"/>, frames).
+/// </summary>
+public sealed record PerformAccessibilityAction(PageId Page, int Node, AccessibilityAction Action) : HostMessage(Page);
+
 // Engine to host
 
 /// <summary>The page exists and accepts messages.</summary>
@@ -138,6 +150,67 @@ public sealed record DocumentSerialized(PageId Page, long RequestId, string Html
 /// the selected text as rendered: white space collapsed, block boundaries and forced line breaks as line feeds.
 /// </summary>
 public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
+
+/// <summary>
+/// The answer to <see cref="GetAccessibilityTree"/>: every node of the tree in tree order (a parent before its children,
+/// siblings in order), the document node first. Empty while the page has no document.
+/// </summary>
+public sealed record AccessibilityTree(PageId Page, long RequestId, AccessibilityNode[] Nodes) : EngineMessage(Page)
+{
+    public bool Equals(AccessibilityTree? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Nodes.AsSpan().SequenceEqual(other.Nodes);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Nodes.Length);
+}
+
+/// <summary>
+/// The accessibility tree changed since the last <see cref="AccessibilityTree"/> or <see cref="AccessibilityTreeChanged"/>:
+/// Changed holds the new and the changed nodes (in tree order), Removed the ids of the nodes that are gone. Sent at most
+/// once per rendering update (frame), only after the host asked for the tree once.
+/// </summary>
+public sealed record AccessibilityTreeChanged(PageId Page, AccessibilityNode[] Changed, int[] Removed) : EngineMessage(Page)
+{
+    public bool Equals(AccessibilityTreeChanged? other) =>
+        other is not null && base.Equals(other) && Changed.AsSpan().SequenceEqual(other.Changed)
+        && Removed.AsSpan().SequenceEqual(other.Removed);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Changed.Length, Removed.Length);
+}
+
+/// <summary>
+/// A node of the accessibility tree. Id is stable for the node while its document is shown; Parent is the parent's Id (0 for
+/// the document node) and Index the node's position among the parent's children. Role is an ARIA role name ("document" for
+/// the root, "text" for a run of text); Name and Description follow accname 1.2, Value is the current value of a control
+/// (empty if none). Level is the heading level (0 otherwise). Bounds in document CSS px (the union of the node's fragments).
+/// </summary>
+public readonly record struct AccessibilityNode(int Id, int Parent, int Index, string Role, string Name, string Description,
+    string Value, AccessibilityStates States, int Level, float X, float Y, float Width, float Height);
+
+/// <summary>
+/// The states of an <see cref="AccessibilityNode"/>. Checked with Mixed is the mixed (indeterminate) state; Expanded and
+/// Collapsed are both missing on nodes that cannot expand.
+/// </summary>
+[Flags]
+public enum AccessibilityStates : ushort
+{
+    None = 0,
+    Focusable = 1 << 0,
+    Focused = 1 << 1,
+    Checked = 1 << 2,
+    Mixed = 1 << 3,
+    Selected = 1 << 4,
+    Expanded = 1 << 5,
+    Collapsed = 1 << 6,
+    Disabled = 1 << 7,
+    Required = 1 << 8,
+    Invalid = 1 << 9,
+}
+
+/// <summary>
+/// Focus: moves the focus to the node (as from the keyboard); Click: its default action (a link reports
+/// <see cref="LinkClicked"/>, a focusable node takes the focus); ScrollIntoView: scrolls the viewport so the node is visible.
+/// </summary>
+public enum AccessibilityAction : byte { Focus, Click, ScrollIntoView }
 
 /// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);

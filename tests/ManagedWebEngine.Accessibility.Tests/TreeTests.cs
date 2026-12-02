@@ -1,0 +1,81 @@
+using ManagedWebEngine.Host;
+
+namespace ManagedWebEngine.Accessibility.Tests;
+
+/// <summary>The tree of a document without layout: structure, pruning, states and stable ids.</summary>
+public sealed class TreeTests
+{
+    [Fact]
+    public void Generic_elements_are_left_out_and_their_children_move_up()
+    {
+        var document = Fixture.Parse("<title>Shop</title><div><div><h1>Offers</h1><p>Cheap <a href=x>here</a></p></div></div>");
+
+        var nodes = Fixture.Builder().Build(document, null).Nodes;
+
+        Assert.Equal(["document:Shop", "heading:Offers", "text:Offers", "paragraph:", "text:Cheap", "link:here", "text:here"],
+            nodes.Select(n => $"{n.Role}:{n.Name}"));
+        var root = nodes[0];
+        Assert.Equal((0, 0), (root.Parent, root.Index));
+        var heading = nodes[1];
+        var paragraph = nodes[3];
+        Assert.Equal((root.Id, 0, 1), (heading.Parent, heading.Index, heading.Level));
+        Assert.Equal((root.Id, 1), (paragraph.Parent, paragraph.Index));
+        Assert.Equal((paragraph.Id, 1), (nodes[5].Parent, nodes[5].Index));
+    }
+
+    [Fact]
+    public void Hidden_content_is_pruned()
+    {
+        var document = Fixture.Parse("""
+            <button>Shown</button>
+            <button aria-hidden="true">aria-hidden</button>
+            <div aria-hidden="true"><button>inside aria-hidden</button></div>
+            <button hidden>hidden attribute</button>
+            <input type="hidden" value="x">
+            <script>var a = 1;</script>
+            """);
+
+        var nodes = Fixture.Builder().Build(document, null).Nodes;
+
+        Assert.Equal(["document", "button:Shown", "text:Shown"], nodes.Select(n => n.Role == "document" ? n.Role : $"{n.Role}:{n.Name}"));
+    }
+
+    [Fact]
+    public void States_come_from_attributes()
+    {
+        var document = Fixture.Parse("""
+            <input id="c" type="checkbox" checked required>
+            <div id="m" role="checkbox" aria-checked="mixed" tabindex="0">Some</div>
+            <button id="e" aria-expanded="true">Menu</button>
+            <button id="f" aria-expanded="false">More</button>
+            <fieldset disabled><input id="d"></fieldset>
+            <input id="i" aria-invalid="true">
+            <select id="s"><option>A</option><option id="o" selected>B</option></select>
+            """);
+        var snapshot = Fixture.Builder().Build(document, null);
+
+        AccessibilityStates StateOf(string id) =>
+            snapshot.Nodes.Single(n => snapshot.Targets[n.Id] == document.GetElementById(id)).States;
+
+        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Checked | AccessibilityStates.Required, StateOf("c"));
+        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Checked | AccessibilityStates.Mixed, StateOf("m"));
+        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Expanded, StateOf("e"));
+        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Collapsed, StateOf("f"));
+        Assert.True(StateOf("d").HasFlag(AccessibilityStates.Disabled));
+        Assert.True(StateOf("i").HasFlag(AccessibilityStates.Invalid));
+        Assert.Equal(AccessibilityStates.Selected, StateOf("o"));
+    }
+
+    [Fact]
+    public void Node_ids_stay_the_same_across_builds()
+    {
+        var document = Fixture.Parse("<button>One</button><button>Two</button>");
+        var builder = Fixture.Builder();
+
+        var first = builder.Build(document, null).Nodes.Select(n => n.Id).ToArray();
+        var second = builder.Build(document, null).Nodes.Select(n => n.Id).ToArray();
+
+        Assert.Equal(first, second);
+        Assert.Equal(first.Length, first.Distinct().Count());
+    }
+}
