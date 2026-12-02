@@ -17,7 +17,8 @@ namespace ManagedWebEngine.Layout.Paint;
 /// <item>its child stacking contexts with a positive z-index, lowest first.</item>
 /// </list>
 /// Ties go by tree order. <see cref="StackingContexts"/> decides what creates a stacking context and collects the layers.
-/// An opacity below 1 groups the whole stacking context into one layer. Overflow clipping wraps a box's descendants in a clip
+/// An opacity below 1 groups the whole stacking context into one layer; a transform (which also creates one) wraps it in
+/// its matrix around transform-origin. Overflow clipping wraps a box's descendants in a clip
 /// of its padding box, also for descendants painted later in a layer; an absolutely positioned box is clipped only by the
 /// clips at and above its containing block, a fixed box by none (CSS 2.2 §11.1.1). Fixed boxes are laid out against the
 /// viewport at scroll position 0 and painted at that layout position in viewport space, so they stay put while the page scrolls.
@@ -50,8 +51,14 @@ public sealed class PaintPhase : IPaintPhase
         /// Paints a stacking context and its layers; <paramref name="position"/> is its border box origin in viewport space,
         /// <paramref name="scroll"/> the scroll position that moves the fixed boxes inside it.
         /// </summary>
-        public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations, Point scroll)
+        public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations, Point? scroll)
         {
+            var transform = Transforms.Of(box, new Rect(position.X, position.Y, box.Size.Width, box.Size.Height));
+            if (transform is { } matrix)
+            {
+                Items.Add(new PushTransform(matrix));
+            }
+
             var opacity = Math.Clamp(box.Style.Opacity, 0, 1);
             if (opacity < 1)
             {
@@ -69,6 +76,11 @@ public sealed class PaintPhase : IPaintPhase
             if (opacity < 1)
             {
                 Items.Add(new PopOpacity());
+            }
+
+            if (transform is not null)
+            {
+                Items.Add(new PopTransform());
             }
         }
 

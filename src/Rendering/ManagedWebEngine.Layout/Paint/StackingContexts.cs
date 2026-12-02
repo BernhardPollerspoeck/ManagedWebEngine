@@ -27,10 +27,11 @@ internal enum StackingKind
 /// A box painted outside the normal flow of its stacking context, with its border box origin (viewport space when painting,
 /// document space when hit testing), the overflow clips of its ancestors inside the context that apply to it, and the
 /// decorations it inherits. <see cref="Scroll"/> is the scroll position that still moves the fixed boxes inside it: none
-/// inside a fixed box, which has been moved already.
+/// inside a fixed box, which has been moved already; null inside a transformed box, which is the containing block of its
+/// fixed descendants, so they behave like absolute ones.
 /// </summary>
 internal sealed record StackingEntry(BoxFragment Box, Point Position, PushClip[] Clips, Decoration[] Decorations, bool IsStackingContext,
-    Point Scroll = default)
+    Point? Scroll = null)
 {
     public int ZIndex => IsStackingContext ? Box.Style.ZIndex ?? 0 : 0;
 }
@@ -46,10 +47,11 @@ internal static class StackingContexts
 {
     /// <summary>
     /// The triggers of a stacking context below the root (the root always is one): a positioned box, a flex item or a grid
-    /// item with a z-index other than auto, and an opacity below 1. Further triggers (transforms) are added here.
+    /// item with a z-index other than auto, an opacity below 1, and a transform (not on a non-atomic inline box).
     /// </summary>
     public static bool CreatesStackingContext(BoxFragment box, BoxFragment? parent) =>
         box.Style.Opacity < 1
+        || (box.Style.HasTransform && box.Box is not InlineBox)
         || (box.Style.ZIndex is not null
             && (box.Style.Position != Position.Static || parent?.Box is FlexContainerBox or GridContainerBox));
 
@@ -74,9 +76,10 @@ internal static class StackingContexts
     /// descendants and child stacking contexts, also those inside floats, atomic inlines and positioned boxes with z-index auto,
     /// but none inside a child stacking context. Ties go by tree order. An absolutely positioned box is clipped only by the
     /// clips at and above its containing block, a fixed box by none (CSS 2.2 §11.1.1); a fixed box is moved by
-    /// <paramref name="scroll"/>, because it is laid out against the viewport at scroll position 0.
+    /// <paramref name="scroll"/>, because it is laid out against the viewport at scroll position 0. Inside a transformed
+    /// context (<paramref name="scroll"/> null) fixed boxes are treated like absolute ones.
     /// </summary>
-    public static StackingLayers Collect(BoxFragment context, Point position, Decoration[] decorations, Point scroll = default)
+    public static StackingLayers Collect(BoxFragment context, Point position, Decoration[] decorations, Point? scroll)
     {
         var entries = new List<StackingEntry>();
         var clips = new List<PushClip>();
@@ -85,7 +88,14 @@ internal static class StackingContexts
             clips.Add(clip);
         }
 
-        var containingBlockClips = context.Style.Position != Position.Static ? clips.Count : 0;
+        // A transformed context is the containing block of its absolute and fixed descendants.
+        var transformed = Transforms.Of(context, default) is not null;
+        if (transformed)
+        {
+            scroll = null;
+        }
+
+        var containingBlockClips = context.Style.Position != Position.Static || transformed ? clips.Count : 0;
         Walk(context.Children, ParentOf(context), position, clips, containingBlockClips, scroll, decorations, entries);
         return new StackingLayers(
             [.. entries.Where(e => e.ZIndex < 0).OrderBy(e => e.ZIndex)],
@@ -95,14 +105,14 @@ internal static class StackingContexts
 
     /// <summary>The node painted on top at <paramref name="point"/> (document space): the painting order walked back to front.</summary>
     /// <summary><paramref name="scroll"/> moves the fixed boxes to where they are painted.</summary>
-    public static Node? HitTest(FragmentTree fragments, Point point, Point scroll = default)
+    public static Node? HitTest(FragmentTree fragments, Point point, Point scroll)
     {
         var root = fragments.Root;
         return HitStackingContext(root, root.Offset, point, scroll);
     }
 
     private static void Walk(IReadOnlyList<Fragment> children, BoxFragment? parent, Point origin, List<PushClip> clips,
-        int containingBlockClips, Point scroll, Decoration[] decorations, List<StackingEntry> entries)
+        int containingBlockClips, Point? scroll, Decoration[] decorations, List<StackingEntry> entries)
     {
         foreach (var child in children)
         {
@@ -121,13 +131,13 @@ internal static class StackingContexts
                         PushClip[] boxClips;
                         switch (box.Style.Position)
                         {
-                            case Position.Fixed:
-                                position = Add(position, scroll);
+                            case Position.Fixed when scroll is { } fixedScroll:
+                                position = Add(position, fixedScroll);
                                 boxScroll = default;
                                 boxClips = [];
                                 boxDecorations = [];
                                 break;
-                            case Position.Absolute:
+                            case Position.Absolute or Position.Fixed:
                                 boxClips = [.. clips.Take(containingBlockClips)];
                                 boxDecorations = [];
                                 break;
@@ -151,8 +161,8 @@ internal static class StackingContexts
                     // The descendants of an absolute or fixed box are clipped as it is, plus by its own clip.
                     var innerClips = box.Style.Position switch
                     {
-                        Position.Fixed => new List<PushClip>(),
-                        Position.Absolute => clips.Take(containingBlockClips).ToList(),
+                        Position.Fixed when scroll is not null => new List<PushClip>(),
+                        Position.Absolute or Position.Fixed => clips.Take(containingBlockClips).ToList(),
                         _ => clips,
                     };
                     var clipCount = innerClips.Count;
@@ -174,8 +184,19 @@ internal static class StackingContexts
         }
     }
 
-    private static Node? HitStackingContext(BoxFragment box, Point position, Point point, Point scroll)
+    private static Node? HitStackingContext(BoxFragment box, Point position, Point point, Point? scroll)
     {
+        // A transformed box is hit where it is painted: the point is mapped through the inverse of its transform.
+        if (Transforms.Of(box, new Rect(position.X, position.Y, box.Size.Width, box.Size.Height)) is { } matrix)
+        {
+            if (!matrix.TryInvert(out var inverse))
+            {
+                return null;
+            }
+
+            point = inverse.Map(point);
+        }
+
         var layers = Collect(box, position, [], scroll);
         if ((HitEntries(layers.Positive, point) ?? HitEntries(layers.Zero, point)) is { } top)
         {

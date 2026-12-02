@@ -73,6 +73,22 @@ public abstract class PaintBackendContract
     }
 
     [Fact]
+    public void Transform_maps_drawing_until_popped()
+    {
+        // Scale by 2 around the origin, then move right by 10: the 5x5 square covers 10..20 x 0..10.
+        var pixels = Render(new PixelSize(30, 20), 1,
+            new PushTransform(Matrix2D.Then(new Matrix2D(2, 0, 0, 2, 0, 0), Matrix2D.Translation(10, 0))),
+            new FillRect(new Rect(0, 0, 5, 5), Red),
+            new PopTransform(),
+            new FillRect(new Rect(0, 15, 5, 5), Blue));
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 30, 15, 5));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 30, 3, 3));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 30, 22, 5));
+        Assert.Equal((byte[])[255, 0, 0, 255], Pixel(pixels, 30, 2, 17));
+    }
+
+    [Fact]
     public void Image_is_resolved_through_the_resources()
     {
         var resources = new TestImages();

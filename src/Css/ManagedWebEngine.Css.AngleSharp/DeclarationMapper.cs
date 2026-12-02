@@ -132,6 +132,11 @@ internal static partial class DeclarationMapper
         ["aspect-ratio"] = PropertyId.AspectRatio,
         ["object-position"] = PropertyId.ObjectPosition,
         ["text-overflow"] = PropertyId.TextOverflow,
+        ["transform"] = PropertyId.Transform,
+        ["transform-origin"] = PropertyId.TransformOrigin,
+        ["translate"] = PropertyId.Translate,
+        ["rotate"] = PropertyId.Rotate,
+        ["scale"] = PropertyId.Scale,
     };
 
     private static readonly HashSet<PropertyId> GridTrackProperties =
@@ -148,6 +153,7 @@ internal static partial class DeclarationMapper
     private static readonly HashSet<PropertyId> NumberProperties =
     [
         PropertyId.Opacity, PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.LineHeight, PropertyId.FontWeight,
+        PropertyId.Scale,
     ];
 
     // Background longhands with one value per layer (CSS Backgrounds 3, §3); background-repeat is combined in Map.
@@ -322,6 +328,15 @@ internal static partial class DeclarationMapper
                 return MapToken(id, text[12..^1].Trim()) is CssLength limit ? new CssFitContent(limit) : null;
             case PropertyId.AspectRatio:
                 return MapAspectRatio(text);
+            case PropertyId.Transform:
+                return MapTransform(text);
+            case PropertyId.Rotate:
+                // 2D only: an angle or none; the 3D forms with an axis drop the declaration.
+                return MapKeyword(text) is { Value: Keyword.None } none ? none
+                    : MapTransformArgument(text) is { } angle && IsAngle(angle) ? angle : null;
+            case PropertyId.Translate or PropertyId.Scale when text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 2:
+                // A third value is the z component (3D, out of scope).
+                return null;
             case PropertyId.ZIndex or PropertyId.Order:
                 return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer)
                     ? new CssInteger(integer)
@@ -796,6 +811,96 @@ internal static partial class DeclarationMapper
 
     private static bool TryParseNumber(string text, out float number) =>
         float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+
+    /// <summary>
+    /// transform: none, or a list of the 2D transform functions (CSS Transforms 1, §12), each a <see cref="CssFunction"/> with
+    /// its arguments; one function stands alone, several form a space-separated <see cref="CssList"/>. Unknown functions
+    /// (the 3D ones) and wrong arguments drop the declaration.
+    /// </summary>
+    private static CssValue? MapTransform(string text)
+    {
+        if (MapKeyword(text) is { Value: Keyword.None } none)
+        {
+            return none;
+        }
+
+        var functions = new List<CssValue>();
+        var rest = text.Trim();
+        while (rest.Length > 0)
+        {
+            var open = rest.IndexOf('(', StringComparison.Ordinal);
+            var close = rest.IndexOf(')', StringComparison.Ordinal);
+            if (open <= 0 || close < open)
+            {
+                return null;
+            }
+
+            var name = rest[..open].Trim().ToLowerInvariant();
+            var arguments = new List<CssValue>();
+            foreach (var part in rest[(open + 1)..close].Split(',', StringSplitOptions.TrimEntries))
+            {
+                if (MapTransformArgument(part) is not { } argument)
+                {
+                    return null;
+                }
+
+                arguments.Add(argument);
+            }
+
+            if (!IsValidTransform(name, arguments))
+            {
+                return null;
+            }
+
+            functions.Add(new CssFunction(name, arguments));
+            rest = rest[(close + 1)..].TrimStart();
+        }
+
+        return functions.Count switch
+        {
+            0 => null,
+            1 => functions[0],
+            _ => new CssList(functions, ListSeparator.Space),
+        };
+    }
+
+    private static CssValue? MapTransformArgument(string token)
+    {
+        if (!TryParseDimension(token, out var number, out var unit))
+        {
+            return null;
+        }
+
+        return unit switch
+        {
+            "" => new CssNumber(number),
+            "%" => new CssPercentage(number),
+            "deg" => new CssAngle(number, AngleUnit.Deg),
+            "rad" => new CssAngle(number, AngleUnit.Rad),
+            "grad" => new CssAngle(number, AngleUnit.Grad),
+            "turn" => new CssAngle(number, AngleUnit.Turn),
+            _ => LengthUnitOf(unit) is { } lengthUnit ? new CssLength(number, lengthUnit) : null,
+        };
+    }
+
+    private static bool IsValidTransform(string name, List<CssValue> arguments) => name switch
+    {
+        "translate" => arguments.Count is 1 or 2 && arguments.TrueForAll(IsLengthPercentage),
+        "translatex" or "translatey" => arguments is [var length] && IsLengthPercentage(length),
+        "scale" => arguments.Count is 1 or 2 && arguments.TrueForAll(IsScale),
+        "scalex" or "scaley" => arguments is [var factor] && IsScale(factor),
+        "rotate" or "skewx" or "skewy" => arguments is [var angle] && IsAngle(angle),
+        "skew" => arguments.Count is 1 or 2 && arguments.TrueForAll(IsAngle),
+        "matrix" => arguments.Count == 6 && arguments.TrueForAll(a => a is CssNumber),
+        _ => false,
+    };
+
+    // A unitless zero is a valid length and a valid angle (CSS Values 4, §5.1.1 and §7.1).
+    private static bool IsLengthPercentage(CssValue value) => value is CssLength or CssPercentage or CssNumber { Value: 0 };
+
+    private static bool IsAngle(CssValue value) => value is CssAngle or CssNumber { Value: 0 };
+
+    private static bool IsScale(CssValue value) => value is CssNumber or CssPercentage;
 
     private static void AddWhiteSpace(List<Declaration> result, string text, bool important)
     {

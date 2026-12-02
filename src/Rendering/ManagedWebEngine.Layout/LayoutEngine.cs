@@ -2,6 +2,7 @@ using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Positioned;
+using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Layout;
@@ -36,7 +37,7 @@ public sealed class LayoutEngine : ILayoutEngine
         var extent = new Size(viewport.Width, viewport.Height);
         foreach (var child in fragment.Children)
         {
-            extent = Extend(extent, child, 0, 0);
+            extent = Extend(extent, child, 0, 0, Matrix2D.Identity);
         }
 
         return new FragmentTree(fragment, extent);
@@ -55,30 +56,52 @@ public sealed class LayoutEngine : ILayoutEngine
     // The scrollable size: the viewport grown to the right and bottom edges of every fragment, not into clipped content
     // and not by fixed boxes, which stay in the viewport. An absolute box escapes the clips between it and its containing
     // block (CSS 2.2 §11.1.1): clipped is whether the current content is clipped away, containingBlockClipped whether the
-    // content of the nearest positioned ancestor is.
-    private static Size Extend(Size extent, Fragment fragment, float originX, float originY, bool clipped = false,
+    // content of the nearest positioned (or transformed) ancestor is. Transformed fragments count with their transformed
+    // bounds; toDocument maps untransformed to document coordinates. Inside a transformed box a fixed box behaves like an
+    // absolute one (the transformed box is its containing block, CSS Transforms 1, §6).
+    private static Size Extend(Size extent, Fragment fragment, float originX, float originY, Matrix2D toDocument, bool clipped = false,
         bool containingBlockClipped = false)
     {
         var position = fragment is BoxFragment box ? box.Style.Position : Position.Static;
-        if (position == Position.Fixed)
+        if (position == Position.Fixed && !InsideTransform(fragment))
         {
             return extent;
         }
 
-        if (position == Position.Absolute)
+        if (position is Position.Absolute or Position.Fixed)
         {
             clipped = containingBlockClipped;
         }
 
         var x = originX + fragment.Offset.X;
         var y = originY + fragment.Offset.Y;
+        var borderBox = new Rect(x, y, fragment.Size.Width, fragment.Size.Height);
+        var transformed = false;
+        if (fragment is BoxFragment transformedBox && Transforms.Of(transformedBox, borderBox) is { } matrix)
+        {
+            toDocument = Matrix2D.Then(matrix, toDocument);
+            transformed = true;
+        }
+
         if (!clipped)
         {
-            extent = new Size(Math.Max(extent.Width, x + fragment.Size.Width), Math.Max(extent.Height, y + fragment.Size.Height));
+            if (toDocument.IsIdentity)
+            {
+                extent = new Size(Math.Max(extent.Width, x + fragment.Size.Width), Math.Max(extent.Height, y + fragment.Size.Height));
+            }
+            else
+            {
+                foreach (var corner in (Point[])[new(x, y), new(x + borderBox.Width, y), new(x, y + borderBox.Height),
+                    new(x + borderBox.Width, y + borderBox.Height)])
+                {
+                    var mapped = toDocument.Map(corner);
+                    extent = new Size(Math.Max(extent.Width, mapped.X), Math.Max(extent.Height, mapped.Y));
+                }
+            }
         }
 
         var childClipped = clipped || fragment is BoxFragment { ClipsOverflow: true };
-        var childContainingBlockClipped = position == Position.Static ? containingBlockClipped : childClipped;
+        var childContainingBlockClipped = position == Position.Static && !transformed ? containingBlockClipped : childClipped;
         var children = fragment switch
         {
             BoxFragment parent => parent.Children,
@@ -87,9 +110,23 @@ public sealed class LayoutEngine : ILayoutEngine
         };
         foreach (var child in children)
         {
-            extent = Extend(extent, child, x, y, childClipped, childContainingBlockClipped);
+            extent = Extend(extent, child, x, y, toDocument, childClipped, childContainingBlockClipped);
         }
 
         return extent;
+    }
+
+    // Whether a transformed box contains the fragment's box: it is then the containing block of a fixed box.
+    private static bool InsideTransform(Fragment fragment)
+    {
+        for (var parent = (fragment as BoxFragment)?.Box.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent.Style.HasTransform && parent is not InlineBox)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

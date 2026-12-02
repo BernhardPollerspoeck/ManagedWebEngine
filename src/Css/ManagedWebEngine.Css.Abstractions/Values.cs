@@ -79,13 +79,19 @@ public sealed record CssGradient(GradientKind Kind, bool Repeating, IReadOnlyLis
 /// <summary>A colour stop (<see cref="CssColorValue"/> or currentcolor) with an optional position, or a hint (Color null).</summary>
 public sealed record CssGradientStop(CssValue? Color, CssValue? Position);
 
+/// <summary>An angle (rotate, skew).</summary>
+public sealed record CssAngle(float Value, AngleUnit Unit) : CssValue;
+
 /// <summary>Family names, grid line and area names.</summary>
 public sealed record CssCustomIdent(string Value) : CssValue;
 
 /// <summary>A flexible length in fr (grid track sizes).</summary>
 public sealed record CssFlex(float Value) : CssValue;
 
-/// <summary>A function with its comma-separated arguments: minmax() and repeat() of grid track lists.</summary>
+/// <summary>
+/// A function with its comma-separated arguments: minmax() and repeat() of grid track lists, and the transform functions
+/// (name in lower case, e.g. "translatex").
+/// </summary>
 public sealed record CssFunction(string Name, IReadOnlyList<CssValue> Arguments) : CssValue;
 
 /// <summary>Bracketed grid line names, [a b].</summary>
@@ -96,6 +102,8 @@ public enum WideKeyword : byte { Initial, Inherit, Unset }
 public enum ListSeparator : byte { Space, Comma, Slash }
 
 public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q }
+
+public enum AngleUnit : byte { Deg, Rad, Grad, Turn }
 
 /// <summary>Every keyword used by the supported properties (names as in CSS, hyphens removed).</summary>
 public enum Keyword : ushort

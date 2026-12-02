@@ -20,6 +20,7 @@ public sealed record ComputedStyle
     private ShadowList _textShadow = new([]);
     private CustomPropertyMap _customProperties = new(NoCustomProperties);
     private LayerList _backgroundLayers = new([BackgroundLayer.Initial]);
+    private TransformList _transform = new([]);
 
     private ComputedStyle()
     {
@@ -316,6 +317,51 @@ public sealed record ComputedStyle
         public override int GetHashCode() => HashCode.Combine(Items.Count, Items[0]);
     }
 
+    // Transforms (2D)
+
+    /// <summary>transform: the functions in the order written; empty = none. Applied after translate, rotate and scale.</summary>
+    public IReadOnlyList<TransformFunction> Transform
+    {
+        get => _transform.Items;
+        init => _transform = new TransformList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    /// <summary>transform-origin, relative to the border box; initial 50% 50%.</summary>
+    public LengthPercentage TransformOriginX { get; init; } = new(50, true);
+    public LengthPercentage TransformOriginY { get; init; } = new(50, true);
+
+    /// <summary>The individual property translate; null = none.</summary>
+    public TranslateTransform? Translate { get; init; }
+
+    /// <summary>The individual property rotate (2D only); null = none.</summary>
+    public RotateTransform? Rotate { get; init; }
+
+    /// <summary>The individual property scale (2D only); null = none.</summary>
+    public ScaleTransform? Scale { get; init; }
+
+    /// <summary>True if any of transform, translate, rotate or scale is set.</summary>
+    public bool HasTransform => _transform.Items.Count > 0 || Translate is not null || Rotate is not null || Scale is not null;
+
+    private readonly struct TransformList(IReadOnlyList<TransformFunction> items) : IEquatable<TransformList>
+    {
+        public IReadOnlyList<TransformFunction> Items { get; } = items;
+
+        public bool Equals(TransformList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is TransformList other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (var item in Items)
+            {
+                hash.Add(item);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
         public IReadOnlyList<string> Items { get; } = items;
@@ -412,6 +458,22 @@ public readonly record struct LengthPercentage(float Value, bool IsPercentage)
     /// <summary>The used value in px, percentages taken of <paramref name="basis"/>.</summary>
     public float Resolve(float basis) => Calc?.Resolve(basis) ?? (IsPercentage ? Value / 100f * basis : Value);
 }
+
+/// <summary>One computed 2D transform function; lengths in CSS px, angles in degrees.</summary>
+public abstract record TransformFunction;
+
+/// <summary>translate(): percentages of the border box width (X) and height (Y).</summary>
+public sealed record TranslateTransform(LengthPercentage X, LengthPercentage Y) : TransformFunction;
+
+public sealed record ScaleTransform(float X, float Y) : TransformFunction;
+
+/// <summary>Clockwise on screen for positive angles.</summary>
+public sealed record RotateTransform(float Degrees) : TransformFunction;
+
+public sealed record SkewTransform(float XDegrees, float YDegrees) : TransformFunction;
+
+/// <summary>matrix(a, b, c, d, e, f); e and f in CSS px.</summary>
+public sealed record MatrixTransform(float A, float B, float C, float D, float E, float F) : TransformFunction;
 
 /// <summary>
 /// Kind Auto, Length or Percentage; FlexBasis may also be Content; width, height and min-width/min-height may also be

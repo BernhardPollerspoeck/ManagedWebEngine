@@ -455,6 +455,31 @@ internal static partial class StyleComputer
                 return ObjectPositionOf(value, lengths) is { } objectPosition ? s with { ObjectPositionX = objectPosition.X, ObjectPositionY = objectPosition.Y } : s;
             case PropertyId.TextOverflow:
                 return Enum<TextOverflow>(value) is { } textOverflow ? s with { TextOverflow = textOverflow } : s;
+            case PropertyId.Transform:
+                return value is CssKeyword { Value: Keyword.None } ? s with { Transform = [] }
+                    : TransformList(value, lengths) is { } functions ? s with { Transform = functions } : s;
+            case PropertyId.TransformOrigin:
+                return Origin(value, lengths) is var (originX, originY) ? s with { TransformOriginX = originX, TransformOriginY = originY } : s;
+            case PropertyId.Translate:
+                return value switch
+                {
+                    CssKeyword { Value: Keyword.None } => s with { Translate = null },
+                    CssList { Items: [{ } translateX, { } translateY] } when TransformLength(translateX, lengths) is { } tx && TransformLength(translateY, lengths) is { } ty =>
+                        s with { Translate = new TranslateTransform(tx, ty) },
+                    _ when TransformLength(value, lengths) is { } tx => s with { Translate = new TranslateTransform(tx, new LengthPercentage(0, false)) },
+                    _ => s,
+                };
+            case PropertyId.Rotate:
+                return value is CssKeyword { Value: Keyword.None } ? s with { Rotate = null }
+                    : Degrees(value) is { } degrees ? s with { Rotate = new RotateTransform(degrees) } : s;
+            case PropertyId.Scale:
+                return value switch
+                {
+                    CssKeyword { Value: Keyword.None } => s with { Scale = null },
+                    CssList { Items: [{ } scaleX, { } scaleY] } when Factor(scaleX) is { } sx && Factor(scaleY) is { } sy => s with { Scale = new ScaleTransform(sx, sy) },
+                    _ when Factor(value) is { } factor => s with { Scale = new ScaleTransform(factor, factor) },
+                    _ => s,
+                };
             default:
                 return s;
         }
@@ -562,6 +587,11 @@ internal static partial class StyleComputer
         PropertyId.AspectRatio => s with { AspectRatio = source.AspectRatio },
         PropertyId.ObjectPosition => s with { ObjectPositionX = source.ObjectPositionX, ObjectPositionY = source.ObjectPositionY },
         PropertyId.TextOverflow => s with { TextOverflow = source.TextOverflow },
+        PropertyId.Transform => s with { Transform = source.Transform },
+        PropertyId.TransformOrigin => s with { TransformOriginX = source.TransformOriginX, TransformOriginY = source.TransformOriginY },
+        PropertyId.Translate => s with { Translate = source.Translate },
+        PropertyId.Rotate => s with { Rotate = source.Rotate },
+        PropertyId.Scale => s with { Scale = source.Scale },
         _ => s,
     };
 
@@ -1084,6 +1114,119 @@ internal static partial class StyleComputer
 
         return [.. shadows.Select(shadow => shadow.IsCurrentColor ? shadow with { Color = color } : shadow)];
     }
+
+    /// <summary>The functions of transform with lengths in px and angles in degrees; null if one cannot be computed.</summary>
+    private static List<TransformFunction>? TransformList(CssValue value, Lengths lengths)
+    {
+        var items = value is CssList list ? list.Items : [value];
+        var result = new List<TransformFunction>(items.Count);
+        foreach (var item in items)
+        {
+            if (item is not CssFunction function || TransformFunctionOf(function, lengths) is not { } computed)
+            {
+                return null;
+            }
+
+            result.Add(computed);
+        }
+
+        return result;
+    }
+
+    private static TransformFunction? TransformFunctionOf(CssFunction function, Lengths lengths)
+    {
+        var zero = new LengthPercentage(0, false);
+        var args = function.Arguments;
+        return (function.Name, args.Count) switch
+        {
+            ("translate", 1) when TransformLength(args[0], lengths) is { } x => new TranslateTransform(x, zero),
+            ("translate", 2) when TransformLength(args[0], lengths) is { } x && TransformLength(args[1], lengths) is { } y => new TranslateTransform(x, y),
+            ("translatex", 1) when TransformLength(args[0], lengths) is { } x => new TranslateTransform(x, zero),
+            ("translatey", 1) when TransformLength(args[0], lengths) is { } y => new TranslateTransform(zero, y),
+            ("scale", 1) when Factor(args[0]) is { } f => new ScaleTransform(f, f),
+            ("scale", 2) when Factor(args[0]) is { } x && Factor(args[1]) is { } y => new ScaleTransform(x, y),
+            ("scalex", 1) when Factor(args[0]) is { } x => new ScaleTransform(x, 1),
+            ("scaley", 1) when Factor(args[0]) is { } y => new ScaleTransform(1, y),
+            ("rotate", 1) when Degrees(args[0]) is { } a => new RotateTransform(a),
+            ("skew", 1) when Degrees(args[0]) is { } x => new SkewTransform(x, 0),
+            ("skew", 2) when Degrees(args[0]) is { } x && Degrees(args[1]) is { } y => new SkewTransform(x, y),
+            ("skewx", 1) when Degrees(args[0]) is { } x => new SkewTransform(x, 0),
+            ("skewy", 1) when Degrees(args[0]) is { } y => new SkewTransform(0, y),
+            ("matrix", 6) when args.All(a => a is CssNumber) => new MatrixTransform(Number(args[0]), Number(args[1]), Number(args[2]),
+                Number(args[3]), Number(args[4]), Number(args[5])),
+            _ => null,
+        };
+
+        static float Number(CssValue value) => ((CssNumber)value).Value;
+    }
+
+    // A unitless zero is the length 0.
+    private static LengthPercentage? TransformLength(CssValue value, Lengths lengths) =>
+        value is CssNumber { Value: 0 } ? new LengthPercentage(0, false) : lengths.Lp(value);
+
+    private static float? Factor(CssValue value) => value switch
+    {
+        CssNumber number => number.Value,
+        CssPercentage percentage => percentage.Value / 100,
+        _ => null,
+    };
+
+    /// <summary>An angle in degrees (CSS Values 4, §7.1); a unitless zero is 0deg.</summary>
+    private static float? Degrees(CssValue value) => value switch
+    {
+        CssAngle { Unit: AngleUnit.Deg } angle => angle.Value,
+        CssAngle { Unit: AngleUnit.Rad } angle => angle.Value * 180 / MathF.PI,
+        CssAngle { Unit: AngleUnit.Grad } angle => angle.Value * 0.9f,
+        CssAngle { Unit: AngleUnit.Turn } angle => angle.Value * 360,
+        CssNumber { Value: 0 } => 0,
+        _ => null,
+    };
+
+    /// <summary>
+    /// transform-origin (CSS Transforms 1, §6): one or two keywords, lengths or percentages; a vertical keyword first is swapped.
+    /// A third value (the z offset) only matters in 3D and is ignored.
+    /// </summary>
+    private static (LengthPercentage X, LengthPercentage Y)? Origin(CssValue value, Lengths lengths)
+    {
+        var center = new LengthPercentage(50, true);
+        var items = value is CssList list ? list.Items : [value];
+        if (items.Count == 1)
+        {
+            return items[0] switch
+            {
+                CssKeyword { Value: Keyword.Top or Keyword.Bottom } => Vertical(items[0], lengths) is { } y ? (center, y) : null,
+                _ => Horizontal(items[0], lengths) is { } x ? (x, center) : null,
+            };
+        }
+
+        if (items.Count is not (2 or 3))
+        {
+            return null;
+        }
+
+        var (first, second) = items[0] is CssKeyword { Value: Keyword.Top or Keyword.Bottom } || items[1] is CssKeyword { Value: Keyword.Left or Keyword.Right }
+            ? (items[1], items[0])
+            : (items[0], items[1]);
+        return Horizontal(first, lengths) is { } h && Vertical(second, lengths) is { } v ? (h, v) : null;
+    }
+
+    private static LengthPercentage? Horizontal(CssValue value, Lengths lengths) => value switch
+    {
+        CssKeyword { Value: Keyword.Left } => new LengthPercentage(0, true),
+        CssKeyword { Value: Keyword.Center } => new LengthPercentage(50, true),
+        CssKeyword { Value: Keyword.Right } => new LengthPercentage(100, true),
+        CssKeyword => null,
+        _ => TransformLength(value, lengths),
+    };
+
+    private static LengthPercentage? Vertical(CssValue value, Lengths lengths) => value switch
+    {
+        CssKeyword { Value: Keyword.Top } => new LengthPercentage(0, true),
+        CssKeyword { Value: Keyword.Center } => new LengthPercentage(50, true),
+        CssKeyword { Value: Keyword.Bottom } => new LengthPercentage(100, true),
+        CssKeyword => null,
+        _ => TransformLength(value, lengths),
+    };
 
     private static int Span(string? attribute, int min, int max) =>
         int.TryParse(attribute?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var span) && span >= min

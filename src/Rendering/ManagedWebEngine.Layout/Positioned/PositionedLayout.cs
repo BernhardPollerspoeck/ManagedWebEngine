@@ -36,11 +36,18 @@ internal static class PositionedLayout
         {
             case BoxFragment box:
                 children = box.Children;
-                if (box.Style.Position != Position.Static)
+                // A transformed box is the containing block of its absolute and fixed descendants (CSS Transforms 1, §6).
+                var transformed = box.Style.HasTransform && box.Box is not InlineBox;
+                if (box.Style.Position != Position.Static || transformed)
                 {
                     containingBlock = new Rect(position.X + box.Border.Left, position.Y + box.Border.Top,
                         Math.Max(0, box.Size.Width - box.Border.Left - box.Border.Right),
                         Math.Max(0, box.Size.Height - box.Border.Top - box.Border.Bottom));
+                }
+
+                if (transformed)
+                {
+                    viewport = containingBlock;
                 }
 
                 break;

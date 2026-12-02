@@ -324,6 +324,45 @@ public abstract class PaintPhaseContract
         Assert.Equal<DisplayItem>([new FillRoundedRect(new Rect(0, 0, 100, 50), new CornerRadii(corner, corner, corner, corner), Red)], items);
     }
 
+    [Fact]
+    public void Transformed_box_is_wrapped_in_its_transform_around_the_origin()
+    {
+        var style = Block(Green) with { Transform = [new ScaleTransform(2, 2)] };
+        var child = Box(new Point(10, 20), new Size(40, 20), style);
+        var root = Box(default, new Size(100, 50), Block(Red), [child]);
+
+        var items = Build(root);
+
+        // transform-origin 50% 50% of the border box (10, 20, 40, 20): the point (30, 30) stays where it is.
+        Assert.Equal<DisplayItem>(
+        [
+            new FillRect(new Rect(0, 0, 100, 50), Red),
+            new PushTransform(new Matrix2D(2, 0, 0, 2, -30, -30)),
+            new FillRect(new Rect(10, 20, 40, 20), Green),
+            new PopTransform(),
+        ], items);
+    }
+
+    [Fact]
+    public void Transformed_box_paints_after_its_non_positioned_siblings()
+    {
+        var transformed = Box(new Point(0, 0), new Size(50, 50), Block(Green) with { Transform = [new TranslateTransform(new(10, false), new(50, true))] });
+        var later = Box(new Point(0, 50), new Size(50, 50), Block(Blue));
+        var root = Box(default, new Size(100, 100), Block(Red), [transformed, later]);
+
+        var items = Build(root);
+
+        // translate(10px, 50%): the percentage is of the box's own height.
+        Assert.Equal<DisplayItem>(
+        [
+            new FillRect(new Rect(0, 0, 100, 100), Red),
+            new FillRect(new Rect(0, 50, 50, 50), Blue),
+            new PushTransform(Matrix2D.Translation(10, 25)),
+            new FillRect(new Rect(0, 0, 50, 50), Green),
+            new PopTransform(),
+        ], items);
+    }
+
     private static Url TestUrl => Url.TryParse("https://example.test/bg.png", null, out var url) ? url! : throw new InvalidOperationException();
 
     private List<DisplayItem> Build(BoxFragment root) =>

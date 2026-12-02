@@ -119,4 +119,7 @@ public enum PropertyId : ushort
 
     // Sizing, replaced elements and text overflow (ticket #1143)
     AspectRatio, ObjectPosition, TextOverflow,
+
+    // Transforms
+    Transform, TransformOrigin, Translate, Rotate, Scale,
 }
