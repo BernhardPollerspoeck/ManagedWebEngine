@@ -102,16 +102,20 @@ public sealed class RenderTimingsTests
         }
 
         public Node? HitTest(FragmentTree fragments, Point pointCssPx) => null;
+
+        public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx) => null;
+
+        public IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range) => [];
     }
 
     private sealed class SlowPaintPhase(List<string> log) : IPaintPhase
     {
         private readonly Fakes.PaintPhase _inner = new(log);
 
-        public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx)
+        public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null)
         {
             Thread.Sleep(Delay);
-            return _inner.BuildDisplayList(fragments, viewportCssPx);
+            return _inner.BuildDisplayList(fragments, viewportCssPx, selection);
         }
     }
 

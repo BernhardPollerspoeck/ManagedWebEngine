@@ -164,11 +164,11 @@ public sealed class TextSelectionTests
                 CssParser = new AngleSharpCssParser(),
                 StyleEngine = parser => new AngleSharpStyleEngine(parser),
                 Fonts = fonts,
-                Shaper = new HarfBuzzTextShaper(fonts),
+                Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
                 LineBreaker = new UnicodeLineBreaker(),
                 Layout = layout => new LayoutEngine(layout),
                 FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
-                    new BlockFormattingContext(), new BlockFormattingContext()),
+                    new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
                 PaintPhase = new PaintPhase(),
                 Paint = new SkiaPaintBackend(),
             };

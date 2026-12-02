@@ -9,6 +9,7 @@ using ManagedWebEngine.Images;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
+using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Table;
@@ -71,7 +72,7 @@ public class PipelineBenchmarks
         var block = new BlockFormattingContext();
         var inline = new InlineFormattingContext();
         _layoutEngine = new LayoutEngine(new LayoutServices(_fonts, new HarfBuzzTextShaper(_fonts), new UnicodeLineBreaker(), _resources,
-            new FormattingContextSet(block, inline, new FlexFormattingContext(), new TableFormattingContext())));
+            new FormattingContextSet(block, inline, new FlexFormattingContext(), new TableFormattingContext(), new GridFormattingContext())));
         _fragments = _layoutEngine.Layout(_document, new LayoutEnvironment(Viewport, 1));
 
         var size = new PixelSize((int)Viewport.Width, (int)Viewport.Height);
@@ -165,6 +166,8 @@ public class PipelineBenchmarks
         public bool TryGetImage(Element element, out Size naturalSize, out ImageId image) => Missing(out naturalSize, out image);
 
         public bool TryGetImage(Url url, out Size naturalSize, out ImageId image) => Missing(out naturalSize, out image);
+
+        public float? GetNaturalRatio(ImageId image) => null;
 
         public FontFace GetFont(FontFaceId id) => fonts.Get(id);
 

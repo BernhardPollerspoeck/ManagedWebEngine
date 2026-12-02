@@ -61,6 +61,7 @@ tests/ManagedWebEngine.Conformance.Wpt.Tests   unit tests of the WPT runner (fuz
 tests/data/wpt                        vendored WPT reftests without JavaScript, with LICENSE.md and upstream commit and directories (README)
 tests/run-autotest.sh                 the automated test suite (see below)
 tests/run-benchmarks.sh               the benchmark run (see below)
+ci/github-actions                     GitHub Actions workflows ci.yml and nightly.yml, kept outside .github/workflows (see CI below)
 docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages
 ```
 
@@ -101,7 +102,6 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - `--timings`: prints the phase timings of the navigation as one line, in ms: `timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3`. Parse is HTML to DOM, style the cascade and computed values, layout the box tree and formatting contexts, paint the paint phase (fragments to display list), raster the Skia backend and reading the pixels; each is summed over every frame up to the written one. Total is the wall time from the start of the navigation to the written frame, so it includes loading and is at least the sum. Core measures them (`RenderTimings`, handed to `EngineServices.Timings`).
 - Exit code 0 on success. On failure (network error, unsupported content type, engine fault, no frame within 60 s) it prints the reason and exits with 1; if the document could not be loaded, the PNG holds the engine's error page. Wrong arguments exit with 2.
 - Only the embedded fonts (Noto Sans, Noto Sans Mono, and Noto Sans Hebrew and Noto Sans Arabic as fallback) and the page's own web fonts (`@font-face`, TTF, OTF and WOFF 1.0) are used, so a page renders the same on every machine.
-- Flex and table containers are laid out as block containers until their formatting contexts are merged; then `HeadlessEngine.cs` gets the real ones.
 
 ### CDP server in the headless host
 
@@ -193,6 +193,16 @@ tests/run-benchmarks.sh artifacts/benchmarks --filter '*Layout*'   # further arg
 - Short job, in process: 1 launch, 3 warm-up and 3 measured iterations of about 100 ms each. The whole suite (115 benchmarks) takes about 5 minutes in the agent container.
 - `artifacts/benchmarks/summary.md` holds the Markdown table (mean, error, allocations per benchmark and page); BenchmarkDotNet's own reports are under `bdn/results/`, the console output in `benchmarks.log`.
 - Not part of the autotest run; numbers depend on the machine, so compare runs on the same machine only.
+
+## CI
+
+GitHub Actions, without secrets; nothing is published (no NuGet push, no release), results are workflow artifacts.
+
+The workflow files live in `ci/github-actions/`, not in `.github/workflows/`: the token the agents push with may not create or change workflow files on GitHub. The repository owner copies them to `.github/workflows/` by hand (see `ci/github-actions/README.md`); change them in `ci/github-actions/` and let the owner copy them again.
+
+- `ci.yml`, on push to `main` and on pull requests: `linux` runs `tests/run-autotest.sh artifacts/autotest` (the same script as the review packages) and uploads `report.md`, the screenshots and the TRX files; `windows` runs `dotnet build` and `dotnet test` in Release (every test project, checked out with LF line endings); `demo-win-x64` publishes the demo window for win-x64 (the command above) and uploads it.
+- `nightly.yml`, daily at 03:00 UTC and by hand (Run workflow): the automated test suite with its conformance numbers (html5lib, WPT once its runner exists), all of `artifacts/autotest` uploaded.
+- The .NET SDK comes from `global.json`. A test that cannot run on Windows is left out by name in `ci.yml`, with the reason.
 
 ## Test rules
 

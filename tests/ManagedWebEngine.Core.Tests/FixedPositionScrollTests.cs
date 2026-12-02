@@ -3,6 +3,7 @@ using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
+using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Paint;
@@ -34,7 +35,7 @@ public sealed class FixedPositionScrollTests
         var fonts = new FixedAdvanceFontSystem();
         var images = new TestImages(fonts);
         var contexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), new FlexFormattingContext(),
-            new TableFormattingContext());
+            new TableFormattingContext(), new GridFormattingContext());
         var layout = new LayoutEngine(new LayoutServices(fonts, new FixedAdvanceShaper(fonts), new SpaceLineBreaker(), images, contexts));
         var pipeline = new RenderingPipeline(new Fakes.StyleEngine([]), layout, new Layout.Paint.PaintPhase(), backend, images);
         var surface = new Fakes.Surface(new PixelSize(400, 300), []);

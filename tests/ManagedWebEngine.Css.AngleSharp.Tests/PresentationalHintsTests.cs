@@ -85,7 +85,7 @@ public sealed class PresentationalHintsTests
         Assert.Equal(new LengthPercentageAuto(4, LengthKind.Length), body.MarginBottom);
         Assert.Equal(new LengthPercentageAuto(10, LengthKind.Length), body.MarginLeft);
         Assert.Equal(new LengthPercentageAuto(8, LengthKind.Length), body.MarginRight);
-        Assert.Equal("https://example.test/tile.png", body.BackgroundImage?.ToString());
+        Assert.Equal("https://example.test/tile.png", (body.BackgroundLayers[0].Image as UrlImage)?.Url.ToString());
     }
 
     [Theory]

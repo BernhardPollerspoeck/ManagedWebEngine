@@ -90,6 +90,10 @@ public sealed class WebFontTests
         }
 
         public Node? HitTest(FragmentTree fragments, Point pointCssPx) => null;
+
+        public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx) => null;
+
+        public IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range) => [];
     }
 
     /// <summary>One fallback face; page fonts accept data that starts with 0x00010000 and match it by family.</summary>
