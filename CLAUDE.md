@@ -67,6 +67,7 @@ tests/run-autotest.sh                 the automated test suite (see below)
 tests/update-references.sh            re-renders every reference page and overwrites its reference image (see below)
 tests/run-benchmarks.sh               the benchmark run (see below)
 ci/github-actions                     GitHub Actions workflows ci.yml and nightly.yml, kept outside .github/workflows (see CI below)
+THIRD-PARTY-NOTICES.md                the licences of all third-party packages, fonts and vendored test data
 docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages
 ```
 
@@ -246,7 +247,7 @@ The workflow files live in `ci/github-actions/`, not in `.github/workflows/`: th
 - Contracts between engine and host are asynchronous and serializable (message-capable), so a process boundary can be added later. This cannot be retrofitted.
 - Coarse seams are easy (networking, parser: bytes in and DOM out, paint backend: display list in and pixels out, hosts, media backend). Fine seams are the hard ones, mainly JS to DOM (bindings) and DOM to style/layout. They are called millions of times per page: watch performance there.
 - No Chromium as browser or fallback. Skia, ANGLE and Dawn are allowed as building blocks.
-- Building blocks only under a permissive licence that is compatible with closed source (MIT, BSD, Apache; MPL-2.0 for libdatachannel; MS-PL for Svg.Custom, the SVG parser under Svg.Skia, approved in #1156). Check the licence in the block's own repo before integrating it. Do not use SIPSorcery (non-standard additional clause since May 2025).
+- Building blocks only under a permissive licence that is compatible with closed source (MIT, BSD, Apache; MPL-2.0 for libdatachannel; MS-PL for Svg.Custom, the SVG parser under Svg.Skia, approved in #1156). Check the licence in the block's own repo before integrating it, and add a row for every new or updated package to `THIRD-PARTY-NOTICES.md` (name, version, licence, source, copyright); `ThirdPartyNoticesTests` in the contract tests fails without it, and `dotnet pack` puts the file into every package. Do not use SIPSorcery (non-standard additional clause since May 2025).
 - The renderer needs dynamic code generation (JS compiled to IL), so no Native AOT for the renderer, and a sandbox has to allow it.
 - The engine is a UI-free library with two narrow edges: pixels out (onto a Skia surface), and in: input events, window size, navigation. Everything above that is the host's job.
 - First hang ready-made building blocks behind the abstractions, then replace them module by module with our own.
