@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ManagedWebEngine.Core.Animations;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout;
@@ -14,6 +15,11 @@ namespace ManagedWebEngine.Core;
 internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine layoutEngine, IPaintPhase paintPhase,
     IPaintBackend paintBackend, IPaintResources resources, ImageCache? images = null)
 {
+    // The last layout, reused when only paint-only animated values changed (opacity, transforms, colours of boxes).
+    private FragmentTree? _lastFragments;
+    private Document? _lastDocument;
+    private Size _lastViewport;
+
     /// <summary>True if the document needs a rendering update.</summary>
     public static bool NeedsUpdate(Document document) =>
         (document.Flags & (NodeFlags.LayoutDirty | NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
@@ -24,16 +30,45 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     /// <paramref name="destination"/>. Returns the fragments, the scroll position used and how long each phase took.
     /// </summary>
     public RenderedFrame Update(Document document, IRenderSurface surface, float devicePixelRatio, Span<byte> destination, int stride,
-        Point scroll = default, TextRange? selection = null)
+        Point scroll = default, TextRange? selection = null, AnimationTimeline? animations = null)
     {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
 
         var start = Stopwatch.GetTimestamp();
-        styleEngine.UpdateStyles(document, new StyleEnvironment(viewport, devicePixelRatio));
+        var dirty = NeedsUpdate(document);
+        var environment = new StyleEnvironment(viewport, devicePixelRatio);
+        styleEngine.UpdateStyles(document, environment);
+        var animated = TimelineUpdate.None;
+        if (animations is not null)
+        {
+            animated = animations.Update(document);
+            if (animated.NeedsRestyle)
+            {
+                // An animated inherited value: the children inherit it in a second style pass.
+                styleEngine.UpdateStyles(document, environment);
+                var second = animations.Update(document, restylePass: true);
+                animated = animated with { NeedsLayout = true, Changed = animated.Changed || second.Changed };
+            }
+        }
+
         var styled = Stopwatch.GetTimestamp();
-        var fragments = layoutEngine.Layout(document, new LayoutEnvironment(viewport, devicePixelRatio));
+        FragmentTree fragments;
+        var laidOutAgain = dirty || !animated.Changed || animated.NeedsLayout || _lastFragments is null || _lastDocument != document || _lastViewport != viewport;
+        if (laidOutAgain)
+        {
+            fragments = layoutEngine.Layout(document, new LayoutEnvironment(viewport, devicePixelRatio));
+        }
+        else
+        {
+            // Opacity and transforms skip layout: the last fragments with the animated styles (until the compositor of #1201).
+            fragments = new FragmentTree((BoxFragment)Restyle(_lastFragments!.Root, animated.PaintChanged), _lastFragments.DocumentSize);
+        }
+
         document.ClearLayoutDirty();
+        _lastFragments = fragments;
+        _lastDocument = document;
+        _lastViewport = viewport;
         var laidOut = Stopwatch.GetTimestamp();
 
         scroll = ClampScroll(scroll, fragments.DocumentSize, viewport);
@@ -49,7 +84,44 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         surface.ReadPixels(destination, stride);
         var rasterized = Stopwatch.GetTimestamp();
         return new RenderedFrame(fragments, scroll, Stopwatch.GetElapsedTime(start, styled), Stopwatch.GetElapsedTime(styled, laidOut),
-            Stopwatch.GetElapsedTime(laidOut, painted), Stopwatch.GetElapsedTime(painted, rasterized));
+            Stopwatch.GetElapsedTime(laidOut, painted), Stopwatch.GetElapsedTime(painted, rasterized)) { LaidOut = laidOutAgain };
+    }
+
+    // The fragment with the box fragments of the changed elements carrying their new style; unchanged subtrees are shared.
+    private static Fragment Restyle(Fragment fragment, IReadOnlyDictionary<Element, (ComputedStyle Old, ComputedStyle New)> changed)
+    {
+        switch (fragment)
+        {
+            case BoxFragment box:
+                var children = RestyleChildren(box.Children, changed);
+                var style = box.Node is Element element && changed.TryGetValue(element, out var change) && Equals(box.Style, change.Old)
+                    ? change.New
+                    : box.Style;
+                return children is null && ReferenceEquals(style, box.Style)
+                    ? box
+                    : new BoxFragment(box.Offset, box.Size, box.Box, style, box.Border, box.Padding, children ?? box.Children, box.ClipsOverflow,
+                        box.Background);
+            case LineFragment line when RestyleChildren(line.Children, changed) is { } lineChildren:
+                return new LineFragment(line.Offset, line.Size, lineChildren, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak };
+            default:
+                return fragment;
+        }
+    }
+
+    private static Fragment[]? RestyleChildren(IReadOnlyList<Fragment> children, IReadOnlyDictionary<Element, (ComputedStyle Old, ComputedStyle New)> changed)
+    {
+        Fragment[]? result = null;
+        for (var i = 0; i < children.Count; i++)
+        {
+            var child = Restyle(children[i], changed);
+            if (!ReferenceEquals(child, children[i]))
+            {
+                result ??= [.. children];
+                result[i] = child;
+            }
+        }
+
+        return result;
     }
 
     /// <summary>The node under a point of the document in CSS px (the layout's hit test), at the scroll position the frame used.</summary>
@@ -69,4 +141,8 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 /// its phases (style, layout, paint phase, raster: paint backend plus reading the pixels).
 /// </summary>
 internal readonly record struct RenderedFrame(FragmentTree Fragments, Point Scroll, TimeSpan Style, TimeSpan Layout, TimeSpan Paint,
-    TimeSpan Raster);
+    TimeSpan Raster)
+{
+    /// <summary>False when layout was skipped because only paint-only animated values changed (#1184).</summary>
+    public bool LaidOut { get; init; } = true;
+}

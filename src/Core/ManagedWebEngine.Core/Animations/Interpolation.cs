@@ -121,6 +121,8 @@ internal static class Interpolation
     public static IReadOnlyList<PropertyId> Longhands(string name) =>
         name == "all" ? All : ByName.TryGetValue(name, out var ids) ? ids : [];
 
+    public static string NameOf(PropertyId property) => ById[property].Name;
+
     public static bool Equal(PropertyId property, ComputedStyle a, ComputedStyle b) => ById[property].Equal(a, b);
 
     /// <summary><paramref name="into"/> with the property set to the value between a's (progress 0) and b's (progress 1).</summary>
