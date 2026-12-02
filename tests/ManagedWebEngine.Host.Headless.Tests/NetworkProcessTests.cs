@@ -1,0 +1,190 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using ManagedWebEngine.Ipc;
+
+namespace ManagedWebEngine.Host.Headless.Tests;
+
+/// <summary>The engine's network process: shared by several renderers, started again when it dies.</summary>
+public sealed class NetworkProcessTests : IAsyncDisposable
+{
+    private static readonly string NetworkProgram = Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Network.dll");
+
+    private readonly CookieServer _server = new();
+
+    public ValueTask DisposeAsync() => _server.DisposeAsync();
+
+    [Fact]
+    public async Task Two_pages_in_two_renderers_share_a_cookie_set_by_one()
+    {
+        using var timeout = Timeout();
+        await using var network = NetworkProcess.Start(NetworkProgram);
+        await using var first = IpcEngineConnection.Start(HeadlessEngine.RendererPath, network: network);
+        await using var second = IpcEngineConnection.Start(HeadlessEngine.RendererPath, network: network);
+        Assert.NotEqual(first.ProcessId, second.ProcessId);
+
+        Assert.Equal("set", await TitleOf(first, _server.Url("/set"), timeout.Token));
+        Assert.Equal("cookie:shared=from-the-first-renderer", await TitleOf(second, _server.Url("/check"), timeout.Token));
+    }
+
+    [Fact]
+    public async Task A_killed_network_process_fails_the_pending_request_with_connection_failed_and_is_started_again()
+    {
+        using var timeout = Timeout();
+        await using var network = NetworkProcess.Start(NetworkProgram);
+        var restarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        network.Restarted += (_, _) => restarted.TrySetResult();
+        await using var connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, network: network);
+        var page = new PageId(1);
+        await connection.SendAsync(new CreatePage(page, 200, 100, 1), timeout.Token);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), _server.Url("/slow")), timeout.Token);
+        await _server.SlowRequestArrived.WaitAsync(timeout.Token);
+
+        var killed = network.ProcessId;
+        using (var process = Process.GetProcessById(killed))
+        {
+            process.Kill();
+        }
+
+        var failed = await Next<NavigationFailed>(connection, timeout.Token);
+        Assert.Equal(NavigationError.ConnectionFailed, failed.Error);
+
+        await restarted.Task.WaitAsync(timeout.Token);
+        Assert.NotEqual(killed, network.ProcessId);
+        Assert.Equal(1, network.Restarts);
+        await connection.SendAsync(new Navigate(page, new NavigationId(2), _server.Url("/check")), timeout.Token);
+        // The error page of the failed navigation may still name its title first.
+        string title;
+        do
+        {
+            title = (await Next<TitleChanged>(connection, timeout.Token)).Title;
+        }
+        while (!title.StartsWith("cookie:", StringComparison.Ordinal));
+
+        // The new network process starts with an empty cookie jar.
+        Assert.Equal("cookie:", title);
+    }
+
+    private static CancellationTokenSource Timeout()
+    {
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        return timeout;
+    }
+
+    private static async Task<string> TitleOf(IpcEngineConnection connection, string url, CancellationToken cancellationToken)
+    {
+        var page = new PageId(1);
+        await connection.SendAsync(new CreatePage(page, 200, 100, 1), cancellationToken);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), url), cancellationToken);
+        return (await Next<TitleChanged>(connection, cancellationToken)).Title;
+    }
+
+    // The next message of a type; frames are acknowledged on the way, faults and failed navigations of other types fail the test.
+    private static async Task<T> Next<T>(IpcEngineConnection connection, CancellationToken cancellationToken) where T : EngineMessage
+    {
+        await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
+        {
+            switch (message)
+            {
+                case T wanted:
+                    return wanted;
+                case EngineFault fault:
+                    Assert.Fail(fault.Message);
+                    break;
+                case NavigationFailed navigationFailed:
+                    Assert.Fail($"{navigationFailed.Error}: {navigationFailed.Message}");
+                    break;
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(frame.Page, frame.FrameId), cancellationToken);
+                    break;
+            }
+        }
+
+        throw new InvalidOperationException("The connection ended.");
+    }
+
+    /// <summary>/set sets a cookie, /check shows the Cookie header in the title, /slow never answers.</summary>
+    private sealed class CookieServer : IAsyncDisposable
+    {
+        private readonly HttpListener _listener = new();
+        private readonly TaskCompletionSource _slow = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Task _loop;
+        private readonly int _port;
+
+        public CookieServer()
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            _port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            _listener.Prefixes.Add($"http://127.0.0.1:{_port}/");
+            _listener.Start();
+            _loop = Task.Run(LoopAsync);
+        }
+
+        public Task SlowRequestArrived => _slow.Task;
+
+        public string Url(string path) => $"http://127.0.0.1:{_port}{path}";
+
+        public async ValueTask DisposeAsync()
+        {
+            _listener.Close();
+            await _loop;
+        }
+
+        private async Task LoopAsync()
+        {
+            while (true)
+            {
+                HttpListenerContext context;
+                try
+                {
+                    context = await _listener.GetContextAsync();
+                }
+                catch (Exception exception) when (exception is HttpListenerException or ObjectDisposedException or InvalidOperationException)
+                {
+                    return;
+                }
+
+                _ = Task.Run(() => Answer(context));
+            }
+        }
+
+        private void Answer(HttpListenerContext context)
+        {
+            try
+            {
+                string title;
+                switch (context.Request.Url!.AbsolutePath)
+                {
+                    case "/set":
+                        context.Response.AppendHeader("Set-Cookie", "shared=from-the-first-renderer; Path=/");
+                        title = "set";
+                        break;
+                    case "/check":
+                        title = "cookie:" + context.Request.Headers["Cookie"];
+                        break;
+                    case "/slow":
+                        _slow.TrySetResult();
+                        // Never answered; the listener's close ends it.
+                        return;
+                    default:
+                        context.Response.StatusCode = 404;
+                        title = "missing";
+                        break;
+                }
+
+                var body = Encoding.UTF8.GetBytes($"<!DOCTYPE html><html><head><title>{title}</title></head><body></body></html>");
+                context.Response.ContentType = "text/html; charset=utf-8";
+                context.Response.ContentLength64 = body.Length;
+                context.Response.OutputStream.Write(body);
+                context.Response.Close();
+            }
+            catch (Exception exception) when (exception is HttpListenerException or ObjectDisposedException or IOException)
+            {
+            }
+        }
+    }
+}
