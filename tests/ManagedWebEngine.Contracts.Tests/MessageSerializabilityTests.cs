@@ -76,6 +76,19 @@ public sealed class MessageSerializabilityTests
     }
 
     [Fact]
+    public void Page_crashed_travels_with_its_reason_over_the_wire()
+    {
+        Assert.Equal(typeof(byte), Enum.GetUnderlyingType(typeof(PageCrashReason)));
+        Assert.Equal(["Exited", "Unresponsive"], Enum.GetNames<PageCrashReason>());
+        var crash = new PageCrashed(new PageId(3), PageCrashReason.Unresponsive, "The renderer process did not respond for 10 s and was ended.");
+
+        var json = ManagedWebEngine.Ipc.IpcSerializer.Serialize(crash);
+
+        Assert.Contains("\"$type\":\"PageCrashed\"", System.Text.Encoding.UTF8.GetString(json), StringComparison.Ordinal);
+        Assert.Equal(crash, ManagedWebEngine.Ipc.IpcSerializer.DeserializeEngineMessage(json));
+    }
+
+    [Fact]
     public void Cursor_kind_keeps_its_first_values_and_has_every_css_cursor_keyword()
     {
         Assert.Equal(0, (int)CursorKind.Default);
