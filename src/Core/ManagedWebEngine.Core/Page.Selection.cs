@@ -5,7 +5,7 @@ using ManagedWebEngine.Primitives;
 namespace ManagedWebEngine.Core;
 
 /// <summary>
-/// Text selection on the page: drag with the left button (the viewport scrolls when the pointer leaves it at an edge), a
+/// Text selection in the top-level document of the page: drag with the left button (the viewport scrolls when the pointer leaves it at an edge), a
 /// double-click selects a word, a click clears, Ctrl+A selects everything and Ctrl+C sends the text to the host
 /// (<see cref="CopyToClipboard"/>).
 /// </summary>
@@ -63,7 +63,7 @@ internal sealed partial class Page
                 var overY = pointer.Y < 0 ? pointer.Y : pointer.Y > Height ? pointer.Y - Height : 0;
                 if (overX != 0 || overY != 0)
                 {
-                    ScrollTo(new Point(_scroll.X + overX / DeviceScale, _scroll.Y + overY / DeviceScale));
+                    ScrollTo(new Point(_top.Scroll.X + overX / DeviceScale, _top.Scroll.Y + overY / DeviceScale));
                 }
 
                 if (_selection.Anchor is { } anchor
@@ -91,7 +91,7 @@ internal sealed partial class Page
 
         if (key.Key is "a" or "A")
         {
-            if (_document is { } document)
+            if (_top.Document is { } document)
             {
                 _selection.SelectAll(document);
                 _needsFrame = true;
@@ -102,7 +102,7 @@ internal sealed partial class Page
 
         if (key.Key is "c" or "C")
         {
-            if (_selection.Range is { } range && _fragments is { } fragments && TextSelection.TextOf(fragments, range) is { Length: > 0 } text)
+            if (_selection.Range is { } range && _top.Fragments is { } fragments && TextSelection.TextOf(fragments, range) is { Length: > 0 } text)
             {
                 Publish(new CopyToClipboard(_id, text));
             }
@@ -132,7 +132,7 @@ internal sealed partial class Page
     }
 
     private TextPosition? TextPositionAt(float deviceX, float deviceY) =>
-        _fragments is { } fragments
-            ? _pipeline.HitTestText(fragments, new Point(deviceX / DeviceScale + _scroll.X, deviceY / DeviceScale + _scroll.Y))
+        _top.Fragments is { } fragments
+            ? _top.Pipeline.HitTestText(fragments, new Point(deviceX / DeviceScale + _top.Scroll.X, deviceY / DeviceScale + _top.Scroll.Y))
             : null;
 }

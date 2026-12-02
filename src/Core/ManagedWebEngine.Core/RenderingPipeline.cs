@@ -28,15 +28,36 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
+        var laidOut = LayOut(document, viewport, devicePixelRatio);
+        scroll = ClampScroll(scroll, laidOut.Fragments.DocumentSize, viewport);
+        var (paint, raster) = Paint(laidOut.Fragments, surface, devicePixelRatio, destination, stride, scroll, selection);
+        return new RenderedFrame(laidOut.Fragments, scroll, laidOut.Style, laidOut.Layout, paint, raster);
+    }
 
+    /// <summary>
+    /// Styles and lays out the document for a viewport of <paramref name="viewport"/> CSS px (a nested document's viewport
+    /// is its iframe's content box). Returns the fragments and how long style and layout took.
+    /// </summary>
+    public (FragmentTree Fragments, TimeSpan Style, TimeSpan Layout) LayOut(Document document, Size viewport, float devicePixelRatio)
+    {
         var start = Stopwatch.GetTimestamp();
         styleEngine.UpdateStyles(document, new StyleEnvironment(viewport, devicePixelRatio));
         var styled = Stopwatch.GetTimestamp();
         var fragments = layoutEngine.Layout(document, new LayoutEnvironment(viewport, devicePixelRatio));
         document.ClearLayoutDirty();
-        var laidOut = Stopwatch.GetTimestamp();
+        return (fragments, Stopwatch.GetElapsedTime(start, styled), Stopwatch.GetElapsedTime(styled));
+    }
 
-        scroll = ClampScroll(scroll, fragments.DocumentSize, viewport);
+    /// <summary>
+    /// Paints laid-out fragments into the surface with the viewport's top left corner at <paramref name="scroll"/> (already
+    /// clamped) and copies the pixels into <paramref name="destination"/>. Returns how long the paint phase and the raster took.
+    /// </summary>
+    public (TimeSpan Paint, TimeSpan Raster) Paint(FragmentTree fragments, IRenderSurface surface, float devicePixelRatio,
+        Span<byte> destination, int stride, Point scroll, TextRange? selection = null)
+    {
+        var size = surface.Size;
+        var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
+        var start = Stopwatch.GetTimestamp();
         var displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height),
             selection);
         var painted = Stopwatch.GetTimestamp();
@@ -47,9 +68,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
         paintBackend.Render(displayList, surface, devicePixelRatio, resources);
         surface.ReadPixels(destination, stride);
-        var rasterized = Stopwatch.GetTimestamp();
-        return new RenderedFrame(fragments, scroll, Stopwatch.GetElapsedTime(start, styled), Stopwatch.GetElapsedTime(styled, laidOut),
-            Stopwatch.GetElapsedTime(laidOut, painted), Stopwatch.GetElapsedTime(painted, rasterized));
+        return (Stopwatch.GetElapsedTime(start, painted), Stopwatch.GetElapsedTime(painted));
     }
 
     /// <summary>The node under a point of the document in CSS px (the layout's hit test), at the scroll position the frame used.</summary>
