@@ -19,7 +19,7 @@ public static class IpcEngineServer
 
         using var frames = new SharedFrameWriter(framesDirectory);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, stop.Token), CancellationToken.None);
+        var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, stop), CancellationToken.None);
         try
         {
             while (await MessageFraming.ReadAsync(stream, stop.Token).ConfigureAwait(false) is { } json)
@@ -48,9 +48,12 @@ public static class IpcEngineServer
         }
     }
 
+    // If this direction stops (the host is gone, a frame cannot be copied), the other one stops too, so the renderer ends and
+    // the host sees the end of the connection instead of waiting for messages that never come.
     private static async Task ForwardToHostAsync(IEngineConnection engine, Stream stream, SharedFrameWriter frames,
-        CancellationToken cancellationToken)
+        CancellationTokenSource stop)
     {
+        var cancellationToken = stop.Token;
         try
         {
             await foreach (var message in engine.ReadMessagesAsync(cancellationToken).ConfigureAwait(false))
@@ -64,6 +67,10 @@ public static class IpcEngineServer
         catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
         {
             // The host is gone or the server stops.
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
         }
     }
 }
