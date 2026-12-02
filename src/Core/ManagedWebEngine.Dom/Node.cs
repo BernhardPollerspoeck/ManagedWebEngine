@@ -8,6 +8,7 @@ namespace ManagedWebEngine.Dom;
 /// </summary>
 public abstract partial class Node
 {
+    private static long s_lastNodeId;
     private Document _document;
     private Node? _parent;
     private Node? _firstChild;
@@ -22,7 +23,14 @@ public abstract partial class Node
     {
         _document = document ?? (Document)this;
         NodeType = nodeType;
+        NodeId = Interlocked.Increment(ref s_lastNodeId);
     }
+
+    /// <summary>
+    /// The node's id: unique among all nodes of the process, never reused, from 1 up; it stays when the node moves. The one
+    /// node id of the engine for the inspector, the accessibility tree and the CDP server.
+    /// </summary>
+    public long NodeId { get; }
 
     public NodeType NodeType { get; }
 
