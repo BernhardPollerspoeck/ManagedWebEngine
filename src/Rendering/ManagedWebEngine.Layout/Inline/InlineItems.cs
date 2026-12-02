@@ -21,6 +21,9 @@ internal sealed class InlineItem(InlineItemKind kind, Box box)
     /// <summary>Text: the text after collapsing and text-transform.</summary>
     public string Text { get; init; } = string.Empty;
 
+    /// <summary>Text: the offset in the text box's text of every character of <see cref="Text"/>, and the end as last entry.</summary>
+    public int[] SourceOffsets { get; init; } = [];
+
     /// <summary>Text: the offset of <see cref="Text"/> in the paragraph string.</summary>
     public int ParagraphStart { get; set; }
 
@@ -94,8 +97,10 @@ internal static class InlineItemCollector
     {
         var mode = box.Style.WhiteSpaceCollapse;
         var builder = new StringBuilder(box.Text.Length);
-        foreach (var raw in box.Text)
+        var sources = new List<int>(box.Text.Length + 1);
+        for (var index = 0; index < box.Text.Length; index++)
         {
+            var raw = box.Text[index];
             var c = raw == '\r' || raw == '\f' ? '\n' : raw;
             if (c == '\n' && mode != WhiteSpaceCollapse.Collapse)
             {
@@ -105,10 +110,11 @@ internal static class InlineItemCollector
                     while (builder.Length > 0 && builder[^1] == ' ')
                     {
                         builder.Length--;
+                        sources.RemoveAt(sources.Count - 1);
                     }
                 }
 
-                Flush(box, builder, items);
+                Flush(box, builder, sources, index, items);
                 items.Add(new InlineItem(InlineItemKind.ForcedBreak, box));
                 afterSpace = true;
                 continue;
@@ -119,6 +125,7 @@ internal static class InlineItemCollector
                 if (!afterSpace)
                 {
                     builder.Append(' ');
+                    sources.Add(index);
                 }
 
                 afterSpace = true;
@@ -126,21 +133,30 @@ internal static class InlineItemCollector
             }
 
             builder.Append(c);
+            sources.Add(index);
             afterSpace = mode is WhiteSpaceCollapse.Collapse or WhiteSpaceCollapse.PreserveBreaks ? false : c == ' ';
         }
 
-        Flush(box, builder, items);
+        Flush(box, builder, sources, box.Text.Length, items);
     }
 
-    private static void Flush(TextBox box, StringBuilder builder, List<InlineItem> items)
+    private static void Flush(TextBox box, StringBuilder builder, List<int> sources, int end, List<InlineItem> items)
     {
         if (builder.Length == 0)
         {
             return;
         }
 
-        items.Add(new InlineItem(InlineItemKind.Text, box) { Text = Transform(builder.ToString(), box.Style.TextTransform) });
+        var text = Transform(builder.ToString(), box.Style.TextTransform);
+        sources.Add(end);
+        // A transform that changes the length (none of the invariant ones do) leaves the offsets unknown.
+        items.Add(new InlineItem(InlineItemKind.Text, box)
+        {
+            Text = text,
+            SourceOffsets = text.Length == builder.Length ? [.. sources] : [],
+        });
         builder.Clear();
+        sources.Clear();
     }
 
     private static string Transform(string text, TextTransform transform)

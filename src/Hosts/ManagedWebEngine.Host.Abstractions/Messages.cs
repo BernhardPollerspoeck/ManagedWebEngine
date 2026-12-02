@@ -133,6 +133,12 @@ public readonly record struct PageTextLink(int Index, string Text, string Href, 
 /// </summary>
 public sealed record DocumentSerialized(PageId Page, long RequestId, string Html) : EngineMessage(Page);
 
+/// <summary>
+/// The user copied the selection (Ctrl+C); the host puts Text on the system clipboard (the engine owns no clipboard). Text is
+/// the selected text as rendered: white space collapsed, block boundaries and forced line breaks as line feeds.
+/// </summary>
+public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
+
 /// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
 

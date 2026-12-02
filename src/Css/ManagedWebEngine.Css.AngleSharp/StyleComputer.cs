@@ -531,6 +531,8 @@ internal static partial class StyleComputer
                 return Enum<Cursor>(value) is { } cursor ? s with { Cursor = cursor } : s;
             case PropertyId.Appearance:
                 return Enum<Appearance>(value) is { } appearance ? s with { Appearance = appearance } : s;
+            case PropertyId.UserSelect:
+                return Enum<UserSelect>(value) is { } userSelect ? s with { UserSelect = userSelect } : s;
             default:
                 return s;
         }
@@ -654,6 +656,7 @@ internal static partial class StyleComputer
         PropertyId.FontFeatureSettings => s with { FontFeatureSettings = source.FontFeatureSettings },
         PropertyId.FontKerning => s with { FontKerning = source.FontKerning },
         PropertyId.Appearance => s with { Appearance = source.Appearance },
+        PropertyId.UserSelect => s with { UserSelect = source.UserSelect },
         _ => s,
     };
 

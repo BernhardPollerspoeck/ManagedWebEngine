@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using ManagedWebEngine.TestDoubles;
 
@@ -169,6 +170,23 @@ public sealed class WebViewTests
         Pump(() => error is not null);
         Assert.Contains("boom", error);
         Assert.False(view.IsLoading);
+    });
+
+    [Fact]
+    public Task Copied_text_from_the_engine_goes_to_the_window_clipboard() => Run((view, engine) =>
+    {
+        var clipboard = TopLevel.GetTopLevel(view)!.Clipboard!;
+        engine.Deliver(new CopyToClipboard(Page, "First paragraph\nSecond"));
+        string? copied = null;
+        Pump(() =>
+        {
+            var read = clipboard.TryGetTextAsync();
+            Dispatcher.UIThread.RunJobs();
+            copied = read.IsCompletedSuccessfully ? read.Result : null;
+            return copied is not null;
+        });
+
+        Assert.Equal("First paragraph\nSecond", copied);
     });
 
     private static Navigate LastNavigate(ScriptedEngineConnection engine) => engine.Sent.OfType<Navigate>().Last();

@@ -7,4 +7,13 @@
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The implementations for the selection tests, which render real text (TextSelectionTests.cs). -->
+    <ProjectReference Include="..\..\src\Html\ManagedWebEngine.Html.AngleSharp\ManagedWebEngine.Html.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\src\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
+  </ItemGroup>
 </Project>

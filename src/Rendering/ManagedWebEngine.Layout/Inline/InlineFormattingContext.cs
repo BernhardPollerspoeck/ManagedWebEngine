@@ -512,7 +512,7 @@ public sealed class InlineFormattingContext : IFormattingContext
             x += run.Width;
         }
 
-        return new LineFragment(line.Offset, line.Size, children, line.Baseline);
+        return new LineFragment(line.Offset, line.Size, children, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak };
     }
 
     private static float RightEdge(IReadOnlyList<Fragment> fragments, float originX)
@@ -549,7 +549,11 @@ public sealed class InlineFormattingContext : IFormattingContext
             switch (fragment)
             {
                 case TextFragment text when CutRun(text.Glyphs, limit - left) is { } run:
-                    kept.Add(new TextFragment(text.Offset, new Size(run.Width, text.Size.Height), text.Node, text.Style, run, text.Baseline));
+                    kept.Add(new TextFragment(text.Offset, new Size(run.Width, text.Size.Height), text.Node, text.Style, run, text.Baseline)
+                    {
+                        Text = text.Text,
+                        SourceOffsets = text.SourceOffsets,
+                    });
                     end = Math.Max(end, left + run.Width);
                     break;
                 case BoxFragment { Box: InlineBox } inline:

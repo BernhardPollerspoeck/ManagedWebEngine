@@ -170,6 +170,110 @@ public abstract class LayoutEngineContract
             new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), stub, stub, stub));
     }
 
+    [Fact]
+    public void Text_hit_test_finds_character_offsets_across_lines()
+    {
+        var (document, text) = WrappedText();
+        var engine = CreateEngine(Services(new TestImages()));
+        var tree = engine.Layout(document, new LayoutEnvironment(new Size(640, 480), 1));
+        var lines = PlacedTexts(tree);
+        Assert.Equal(3, lines.Count);
+        var second = lines[1].Position;
+
+        // 8 px per character: "aaaa bbbb cccc" wraps into aaaa | bbbb | cccc (the spaces hang at the line ends).
+        Assert.Equal(new TextPosition(text, 7), engine.HitTestText(tree, new Point(second.X + 17, second.Y + 2)));
+        Assert.Equal(new TextPosition(text, 5), engine.HitTestText(tree, new Point(second.X + 1, second.Y + 2)));
+        Assert.Equal(new TextPosition(text, 9), engine.HitTestText(tree, new Point(second.X + 300, second.Y + 2)));
+        Assert.Equal(new TextPosition(text, 12), engine.HitTestText(tree, new Point(lines[2].Position.X + 15, 470)));
+        Assert.Equal(new TextPosition(text, 0), engine.HitTestText(tree, new Point(0, -50)));
+    }
+
+    [Fact]
+    public void Text_hit_test_maps_collapsed_white_space_to_dom_offsets()
+    {
+        var (document, body) = CreateDocument();
+        var text = document.CreateTextNode("  ab   cd");
+        body.AppendChild(text);
+        var engine = CreateEngine(Services(new TestImages()));
+        var tree = engine.Layout(document, new LayoutEnvironment(new Size(640, 480), 1));
+        var line = Assert.Single(PlacedTexts(tree)).Position;
+
+        // Rendered "ab cd": c is the fourth rendered character but comes from offset 7.
+        Assert.Equal(new TextPosition(text, 7), engine.HitTestText(tree, new Point(line.X + 8 * 3 + 1, line.Y + 2)));
+        Assert.Equal(new TextPosition(text, 2), engine.HitTestText(tree, new Point(line.X, line.Y + 2)));
+    }
+
+    [Fact]
+    public void Selection_rects_cover_the_selected_characters_on_each_line()
+    {
+        var (document, text) = WrappedText();
+        var engine = CreateEngine(Services(new TestImages()));
+        var tree = engine.Layout(document, new LayoutEnvironment(new Size(640, 480), 1));
+        var lines = PlacedTexts(tree);
+
+        var rects = engine.GetSelectionRects(tree, TextRange.Between(new TextPosition(text, 7), new TextPosition(text, 2)));
+
+        Assert.Collection(rects,
+            r => Assert.Equal(new Rect(lines[0].Position.X + 16, lines[0].Position.Y, 16, lines[0].Text.Size.Height), r),
+            r => Assert.Equal(new Rect(lines[1].Position.X, lines[1].Position.Y, 16, lines[1].Text.Size.Height), r));
+    }
+
+    [Fact]
+    public void Selection_rects_leave_out_user_select_none()
+    {
+        var (document, body) = CreateDocument();
+        var first = document.CreateTextNode("one ");
+        body.AppendChild(first);
+        var span = Append(body, "span", ComputedStyle.Initial with { UserSelect = UserSelect.None });
+        span.AppendChild(document.CreateTextNode("two "));
+        var last = document.CreateTextNode("three");
+        body.AppendChild(last);
+        var engine = CreateEngine(Services(new TestImages()));
+        var tree = engine.Layout(document, new LayoutEnvironment(new Size(640, 480), 1));
+
+        var rects = engine.GetSelectionRects(tree, TextRange.Between(new TextPosition(first, 0), new TextPosition(last, 5)));
+
+        Assert.Equal(2, rects.Count);
+        Assert.Equal(32, rects[0].Width);
+        Assert.Equal(40, rects[1].Width);
+    }
+
+    private static (Document Document, Node Text) WrappedText()
+    {
+        var (document, body) = CreateDocument();
+        var block = Append(body, "div", BlockStyle with { Width = new LengthPercentageAuto(40, LengthKind.Length) });
+        var text = document.CreateTextNode("aaaa bbbb cccc");
+        block.AppendChild(text);
+        return (document, text);
+    }
+
+    private static List<(TextFragment Text, Point Position)> PlacedTexts(FragmentTree tree)
+    {
+        var result = new List<(TextFragment, Point)>();
+        Collect(tree.Root, default);
+        return result;
+
+        void Collect(Fragment fragment, Point origin)
+        {
+            var position = new Point(origin.X + fragment.Offset.X, origin.Y + fragment.Offset.Y);
+            if (fragment is TextFragment text)
+            {
+                result.Add((text, position));
+            }
+
+            var children = fragment switch
+            {
+                BoxFragment box => box.Children,
+                LineFragment line => line.Children,
+                _ => [],
+            };
+            foreach (var child in children)
+            {
+                Collect(child, position);
+            }
+        }
+    }
+
     private static (Document Document, Element Body) CreateDocument()
     {
         Url.TryParse("https://example.test/", null, out var url);

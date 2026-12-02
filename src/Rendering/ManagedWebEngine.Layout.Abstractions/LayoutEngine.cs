@@ -28,6 +28,19 @@ public interface ILayoutEngine
     /// Positioned boxes are found above in-flow content. The default ignores the scroll position.
     /// </summary>
     Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scrollCssPx) => HitTest(fragments, pointCssPx);
+
+    /// <summary>
+    /// The text position nearest to <paramref name="pointCssPx"/> (document coordinates in CSS px), for selection: the
+    /// character boundary closest to the point on the nearest text fragment, nearest first vertically, then horizontally.
+    /// Null if the fragments hold no text of a DOM text node.
+    /// </summary>
+    TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx);
+
+    /// <summary>
+    /// The rectangles (document coordinates in CSS px) covered by the selected text of <paramref name="range"/>: one per text
+    /// fragment with selected characters, in tree order, as high as the fragment. Text with user-select: none is left out.
+    /// </summary>
+    IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range);
 }
 
 public readonly record struct LayoutEnvironment(Size ViewportCssPx, float DevicePixelRatio);
@@ -60,6 +73,10 @@ public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILine
 /// <summary>Walks the fragment tree in CSS painting order (CSS 2.2 Appendix E) and produces the display list for the viewport.</summary>
 public interface IPaintPhase
 {
-    /// <summary>Needs nothing but the fragments: images are already resolved to ImageIds.</summary>
-    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx);
+    /// <summary>
+    /// Needs nothing but the fragments: images are already resolved to ImageIds. The selected text of
+    /// <paramref name="selection"/> (except user-select: none) gets the Highlight background under its glyphs, and its glyphs
+    /// the HighlightText colour.
+    /// </summary>
+    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null);
 }

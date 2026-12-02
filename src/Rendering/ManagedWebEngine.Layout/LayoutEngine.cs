@@ -53,6 +53,19 @@ public sealed class LayoutEngine : ILayoutEngine
         return StackingContexts.HitTest(fragments, pointCssPx, scrollCssPx);
     }
 
+    public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        return SelectionGeometry.HitTest(fragments, pointCssPx);
+    }
+
+    public IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        ArgumentNullException.ThrowIfNull(range);
+        return SelectionGeometry.Rects(fragments, range);
+    }
+
     // The scrollable size: the viewport grown to the right and bottom edges of every fragment, not into clipped content
     // and not by fixed boxes, which stay in the viewport. An absolute box escapes the clips between it and its containing
     // block (CSS 2.2 §11.1.1): clipped is whether the current content is clipped away, containingBlockClipped whether the

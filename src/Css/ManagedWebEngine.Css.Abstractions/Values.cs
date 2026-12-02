@@ -171,4 +171,7 @@ public enum Keyword : ushort
 
     // sizing keywords (min-content and max-content above), text-overflow
     FitContent, Ellipsis,
+
+    // user-select (text above)
+    All,
 }

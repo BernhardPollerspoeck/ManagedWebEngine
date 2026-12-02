@@ -164,4 +164,7 @@ public enum PropertyId : ushort
 
     // Form controls
     Appearance,
+
+    // User interface
+    UserSelect,
 }

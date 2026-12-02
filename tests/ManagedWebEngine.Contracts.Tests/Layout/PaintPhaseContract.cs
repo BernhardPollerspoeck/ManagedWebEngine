@@ -1,4 +1,5 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Paint;
@@ -395,6 +396,53 @@ public abstract class PaintPhaseContract
     }
 
     private static Url TestUrl => Url.TryParse("https://example.test/bg.png", null, out var url) ? url! : throw new InvalidOperationException();
+
+    [Fact]
+    public void Selected_text_gets_a_background_under_its_glyphs_and_another_colour()
+    {
+        var (root, node) = SelectableText(ComputedStyle.Initial with { Color = Green });
+        var selection = TextRange.Between(new TextPosition(node, 1), new TextPosition(node, 3));
+
+        var items = CreatePaintPhase().BuildDisplayList(new FragmentTree(root, root.Size), Viewport, selection).Items;
+
+        var background = Assert.IsType<FillRect>(items[0]);
+        Assert.Equal(new Rect(8, 0, 16, 20), background.Rect);
+        var glyphs = items.OfType<DrawGlyphs>().ToList();
+        Assert.Equal(2, glyphs.Count);
+        Assert.Equal([(ushort)'a', (ushort)'d'], glyphs[0].GlyphIds);
+        Assert.Equal([new Point(0, 0), new Point(24, 0)], glyphs[0].Positions);
+        Assert.Equal(Green, glyphs[0].Color);
+        Assert.Equal([(ushort)'b', (ushort)'c'], glyphs[1].GlyphIds);
+        Assert.NotEqual(Green, glyphs[1].Color);
+        Assert.NotEqual(background.Color, glyphs[1].Color);
+    }
+
+    [Fact]
+    public void Selected_text_with_user_select_none_is_painted_as_usual()
+    {
+        var (root, node) = SelectableText(ComputedStyle.Initial with { Color = Green, UserSelect = UserSelect.None });
+        var selection = TextRange.Between(new TextPosition(node, 0), new TextPosition(node, 4));
+
+        var items = CreatePaintPhase().BuildDisplayList(new FragmentTree(root, root.Size), Viewport, selection).Items;
+
+        var glyphs = Assert.IsType<DrawGlyphs>(Assert.Single(items));
+        Assert.Equal(Green, glyphs.Color);
+    }
+
+    // The text "abcd" of a DOM text node on one line.
+    private static (BoxFragment Root, Node Node) SelectableText(ComputedStyle style)
+    {
+        Url.TryParse("https://example.test/", null, out var url);
+        var node = new Document(url!).CreateTextNode("abcd");
+        var plain = Text(default, "abcd", style);
+        var text = new TextFragment(default, plain.Size, node, style, plain.Glyphs, plain.Baseline)
+        {
+            Text = "abcd",
+            SourceOffsets = [0, 1, 2, 3, 4],
+        };
+        var block = Box(default, new Size(100, 20), ComputedStyle.Initial, [new LineFragment(default, new Size(100, 20), [text], 16)]);
+        return (block, node);
+    }
 
     private List<DisplayItem> Build(BoxFragment root) =>
         [.. CreatePaintPhase().BuildDisplayList(new FragmentTree(root, root.Size), Viewport).Items];

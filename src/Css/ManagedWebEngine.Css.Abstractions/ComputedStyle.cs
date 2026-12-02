@@ -75,6 +75,7 @@ public sealed record ComputedStyle
             TextShadow = parent.TextShadow,
             CustomProperties = parent.CustomProperties,
             Cursor = parent.Cursor,
+            UserSelect = parent.UserSelect,
         };
     }
 
@@ -89,7 +90,8 @@ public sealed record ComputedStyle
             or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.EmptyCells
             or PropertyId.TextShadow or PropertyId.Cursor
             or PropertyId.FontStretch or PropertyId.FontVariantCaps or PropertyId.FontVariantNumeric
-            or PropertyId.FontVariantLigatures or PropertyId.FontFeatureSettings or PropertyId.FontKerning => true,
+            or PropertyId.FontVariantLigatures or PropertyId.FontFeatureSettings or PropertyId.FontKerning
+            or PropertyId.UserSelect => true,
         _ => false,
     };
 
@@ -431,6 +433,14 @@ public sealed record ComputedStyle
     /// <summary>None drops the native widget look of a form control, so author styles take over.</summary>
     public Appearance Appearance { get; init; }
 
+    // User interface
+
+    /// <summary>
+    /// Inherited, as in Blink and WebKit (CSS UI 4 makes it non-inherited with an "auto" that follows the parent): text
+    /// inside user-select: none stays none unless a descendant sets text or all.
+    /// </summary>
+    public UserSelect UserSelect { get; init; }
+
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
         public IReadOnlyList<string> Items { get; } = items;
@@ -754,3 +764,6 @@ public enum ObjectFit : byte { Fill, Contain, Cover, None, ScaleDown }
 public enum TextOverflow : byte { Clip, Ellipsis }
 
 public enum Appearance : byte { Auto, None }
+
+/// <summary>user-select: auto and text make text selectable, none excludes it, all selects the element as a whole.</summary>
+public enum UserSelect : byte { Auto, Text, None, All }

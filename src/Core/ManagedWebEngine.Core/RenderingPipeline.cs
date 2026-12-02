@@ -19,11 +19,11 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
     /// <summary>
     /// Renders the document into the surface, with the viewport's top left corner at <paramref name="scroll"/> (CSS px,
-    /// clamped to the document's scrollable size after layout), and copies its pixels (BGRA8 premultiplied) into
+    /// clamped to the document's scrollable size after layout) with <paramref name="selection"/> highlighted, and copies its pixels (BGRA8 premultiplied) into
     /// <paramref name="destination"/>. Returns the fragments and the scroll position used.
     /// </summary>
     public RenderedFrame Update(Document document, IRenderSurface surface, float devicePixelRatio, Span<byte> destination, int stride,
-        Point scroll = default)
+        Point scroll = default, TextRange? selection = null)
     {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
@@ -33,7 +33,8 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         document.ClearLayoutDirty();
 
         scroll = ClampScroll(scroll, fragments.DocumentSize, viewport);
-        var displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height));
+        var displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height),
+            selection);
         if (images is not null)
         {
             displayList = images.RasterizeVectorImages(displayList, devicePixelRatio);
@@ -46,6 +47,9 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
     /// <summary>The node under a point of the document in CSS px (the layout's hit test), at the scroll position the frame used.</summary>
     public Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scroll) => layoutEngine.HitTest(fragments, pointCssPx, scroll);
+
+    /// <summary>The text position nearest to a point of the document in CSS px (the layout's text hit test).</summary>
+    public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx) => layoutEngine.HitTestText(fragments, pointCssPx);
 
     /// <summary>A scroll position kept inside the document: from 0 to the document's size minus the viewport.</summary>
     public static Point ClampScroll(Point scroll, Size documentSize, Size viewport) => new(

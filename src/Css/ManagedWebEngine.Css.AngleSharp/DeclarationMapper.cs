@@ -149,6 +149,7 @@ internal static partial class DeclarationMapper
         ["font-feature-settings"] = PropertyId.FontFeatureSettings,
         ["font-kerning"] = PropertyId.FontKerning,
         ["appearance"] = PropertyId.Appearance,
+        ["user-select"] = PropertyId.UserSelect,
     };
 
     private static readonly HashSet<PropertyId> GridTrackProperties =

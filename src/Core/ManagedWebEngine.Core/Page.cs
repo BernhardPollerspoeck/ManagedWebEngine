@@ -15,7 +15,7 @@ namespace ManagedWebEngine.Core;
 /// One page on the engine thread: navigation (load, parse, style sheets, web fonts, images), the load state, and the rendering
 /// update with frame delivery (design sections 4.8 and 5). Every member runs on the engine thread.
 /// </summary>
-internal sealed class Page : IDisposable
+internal sealed partial class Page : IDisposable
 {
     private const int MaxImportDepth = 5;
 
@@ -123,6 +123,11 @@ internal sealed class Page : IDisposable
     /// </summary>
     public void Key(KeyInput key)
     {
+        if (SelectionKey(key))
+        {
+            return;
+        }
+
         if (key.Action != KeyAction.Down || key.Modifiers is not (Modifiers.None or Modifiers.Shift))
         {
             return;
@@ -199,6 +204,8 @@ internal sealed class Page : IDisposable
                 _input.Release();
                 break;
         }
+
+        SelectionPointer(pointer);
     }
 
     /// <summary>
@@ -368,7 +375,8 @@ internal sealed class Page : IDisposable
 
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
-        var rendered = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride, _scroll);
+        var rendered = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride, _scroll,
+            _selection.Range);
         _fragments = rendered.Fragments;
         _scroll = rendered.Scroll;
         var documentSize = rendered.Fragments.DocumentSize;
@@ -495,6 +503,7 @@ internal sealed class Page : IDisposable
         _scroll = default;
         _pressedLink = null;
         _input = new InputState();
+        ResetSelection();
         _loadsDone = false;
         _interactiveSent = false;
         _completeSent = false;

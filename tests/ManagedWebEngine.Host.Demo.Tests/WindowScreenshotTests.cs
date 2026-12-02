@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Headless;
+using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using ManagedWebEngine.Host.Avalonia;
@@ -8,7 +9,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
-/// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png).
+/// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
+/// selected (screenshots/demo/selection.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -64,6 +66,63 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    [Fact]
+    public async Task Ctrl_a_highlights_the_start_page_and_ctrl_c_copies_it_to_the_clipboard()
+    {
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            window.Show();
+            RunUntil(() => IsDone(view, 1));
+            Assert.False(view.IsLoading);
+
+            // The web view puts the engine's copied text on the window's clipboard.
+            var before = view.LastFrame!.FrameId;
+            _ = connection.SendAsync(new KeyInput(view.Page, KeyAction.Down, "a", "a", Modifiers.Control, false, 0));
+            RunUntil(() => view.LastFrame!.FrameId > before);
+            _ = connection.SendAsync(new KeyInput(view.Page, KeyAction.Down, "c", "c", Modifiers.Control, false, 0));
+            string? copied = null;
+            RunUntil(() =>
+            {
+                var read = window.Clipboard!.TryGetTextAsync();
+                Dispatcher.UIThread.RunJobs();
+                copied = read.IsCompletedSuccessfully ? read.Result : null;
+                return !string.IsNullOrEmpty(copied);
+            });
+
+            var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var file = Path.Combine(ScreenshotFolder(), "demo", "selection.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            frame.Save(file, new PngBitmapEncoderOptions());
+            window.Close();
+            return (File: file, Connection: connection, Copied: copied);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.False(string.IsNullOrWhiteSpace(result.Copied));
+        Assert.Contains('\n', result.Copied);
+    }
+
+    // Runs the UI thread's jobs and renders until the condition holds, at most 60 s.
+    private static void RunUntil(Func<bool> done)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        while (!done() && DateTime.UtcNow < deadline)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Thread.Sleep(20);
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
     }
 
     private static bool IsDone(WebView view, double zoom) =>

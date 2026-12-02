@@ -52,11 +52,15 @@ internal static class Fakes
         }
 
         public Node? HitTest(FragmentTree fragments, Point pointCssPx) => null;
+
+        public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx) => null;
+
+        public IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range) => [];
     }
 
     public sealed class PaintPhase(List<string> log) : IPaintPhase
     {
-        public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx)
+        public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null)
         {
             log.Add($"display list {viewportCssPx.Width}x{viewportCssPx.Height}");
             return new DisplayList([], new Size(viewportCssPx.Width, viewportCssPx.Height));

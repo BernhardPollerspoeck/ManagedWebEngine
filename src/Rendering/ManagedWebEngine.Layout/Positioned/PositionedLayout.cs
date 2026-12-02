@@ -93,7 +93,7 @@ internal static class PositionedLayout
         {
             BoxFragment box => new BoxFragment(box.Offset, box.Size, box.Box, box.Style, box.Border, box.Padding, placed,
                 box.ClipsOverflow, box.Background),
-            LineFragment line => new LineFragment(line.Offset, line.Size, placed, line.Baseline),
+            LineFragment line => new LineFragment(line.Offset, line.Size, placed, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak },
             _ => fragment,
         };
     }

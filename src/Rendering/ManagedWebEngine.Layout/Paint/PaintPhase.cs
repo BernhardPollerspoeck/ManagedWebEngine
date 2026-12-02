@@ -1,6 +1,7 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Layout.Paint;
 
@@ -28,10 +29,16 @@ namespace ManagedWebEngine.Layout.Paint;
 /// </summary>
 public sealed class PaintPhase : IPaintPhase
 {
-    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx)
+    /// <summary>The CSS system colour Highlight (the selection background), as on Windows.</summary>
+    public static readonly Color Highlight = new(0x00, 0x78, 0xD7, 0xFF);
+
+    /// <summary>The CSS system colour HighlightText (selected text).</summary>
+    public static readonly Color HighlightText = new(0xFF, 0xFF, 0xFF, 0xFF);
+
+    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null)
     {
         ArgumentNullException.ThrowIfNull(fragments);
-        var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height));
+        var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null);
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y));
@@ -56,7 +63,7 @@ public sealed class PaintPhase : IPaintPhase
     /// <summary>The colour of <c>outline-style: auto</c>.</summary>
     internal static readonly Color FocusRingColor = new(0, 95, 204, 255);
 
-    private sealed class Builder(Rect viewport)
+    private sealed class Builder(Rect viewport, TextRange? selection)
     {
         private List<PushClip> _clips = [];
 
@@ -551,6 +558,16 @@ public sealed class PaintPhase : IPaintPhase
             var overlineY = position.Y + thickness / 2;
             var lineThroughY = baseline.Y - run.SizePx * 0.3f;
 
+            // The selection background goes under the shadows, the decorations and the glyphs.
+            (int From, int To)? selected = selection is not null && style.UserSelect != UserSelect.None
+                && text.TryGetSelectedCharacters(selection, out var from, out var to) ? (from, to) : null;
+            if (selected is { } span)
+            {
+                var left = SelectionGeometry.BoundaryX(text, span.From);
+                var right = SelectionGeometry.BoundaryX(text, span.To);
+                Items.Add(new FillRect(new Rect(position.X + left, position.Y, right - left, text.Size.Height), Highlight));
+            }
+
             // Text shadows of the text and its decorations below all of them, the first shadow on top (CSS Text Decoration 3, §4).
             var shadows = style.TextShadow;
             for (var i = shadows.Count - 1; i >= 0; i--)
@@ -605,7 +622,15 @@ public sealed class PaintPhase : IPaintPhase
 
             if (count > 0)
             {
-                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color) { Synthesis = run.Synthesis });
+                if (selected is { From: var first, To: var last })
+                {
+                    AddGlyphs(run, baseline, positions, style.Color, cluster => cluster < first || cluster >= last);
+                    AddGlyphs(run, baseline, positions, HighlightText, cluster => cluster >= first && cluster < last);
+                }
+                else
+                {
+                    Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color) { Synthesis = run.Synthesis });
+                }
             }
 
             foreach (var decoration in all)
@@ -668,6 +693,26 @@ public sealed class PaintPhase : IPaintPhase
             {
                 Synthesis = run.Synthesis,
             };
+        }
+
+        /// <summary>The glyphs whose cluster passes <paramref name="include"/>, in one colour; nothing if none does.</summary>
+        private void AddGlyphs(GlyphRun run, Point baseline, Point[] positions, Color color, Func<int, bool> include)
+        {
+            var glyphs = new List<ushort>();
+            var placed = new List<Point>();
+            for (var i = 0; i < run.GlyphIds.Length; i++)
+            {
+                if (include(i < run.Clusters.Length ? run.Clusters[i] : run.TextStart))
+                {
+                    glyphs.Add(run.GlyphIds[i]);
+                    placed.Add(positions[i]);
+                }
+            }
+
+            if (glyphs.Count > 0)
+            {
+                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, [.. glyphs], [.. placed], color) { Synthesis = run.Synthesis });
+            }
         }
 
         private void AddLine(float x, float width, float y, float thickness, Decoration decoration)

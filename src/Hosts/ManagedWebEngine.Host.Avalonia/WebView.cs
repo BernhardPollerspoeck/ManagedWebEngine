@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 
 namespace ManagedWebEngine.Host.Avalonia;
@@ -313,6 +314,15 @@ public sealed class WebView : Control
 
             case CursorChanged cursor:
                 _surface.SetCursor(cursor.Cursor);
+                break;
+
+            case CopyToClipboard copy:
+                // The engine owns no clipboard: the copied selection goes on the clipboard of the view's window.
+                if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+                {
+                    await clipboard.SetTextAsync(copy.Text);
+                }
+
                 break;
 
             case ScrollPositionChanged scroll:

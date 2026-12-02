@@ -164,7 +164,10 @@ internal sealed class LineBuilder(
             BuildFragments(child, 0, above, 0, 0, children);
         }
 
-        return new LineFragment(offset, new Size(lineWidth, above + below), children, above);
+        return new LineFragment(offset, new Size(lineWidth, above + below), children, above)
+        {
+            EndsWithForcedBreak = line.EndsWithForcedBreak,
+        };
     }
 
     /// <summary>
@@ -420,7 +423,11 @@ internal sealed class LineBuilder(
             }
 
             pieces.Add(new TextFragment(new Point(x - originX, baselineY - ascent - originY), new Size(slice.Width, height),
-                item.Box.Node, style, slice, ascent));
+                item.Box.Node, style, slice, ascent)
+            {
+                Text = item.Text,
+                SourceOffsets = item.SourceOffsets,
+            });
             x += slice.Width;
         }
     }

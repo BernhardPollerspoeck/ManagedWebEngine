@@ -194,8 +194,9 @@ internal sealed class PageSurface : Control
         | (modifiers.HasFlag(KeyModifiers.Alt) ? Modifiers.Alt : 0)
         | (modifiers.HasFlag(KeyModifiers.Meta) ? Modifiers.Meta : 0);
 
-    // DOM key names of the keys the engine handles: scrolling, Tab and Shift+Tab (focus), Enter (a focused link); key and
-    // code are the same for these. Marking Tab handled keeps Avalonia from moving its own focus out of the page.
+    // DOM key names of the keys the engine handles: scrolling, Tab and Shift+Tab (focus), Enter (a focused link), and A and C
+    // for select all and copy (with Ctrl); key and code are the same for these. Marking Tab handled keeps Avalonia from
+    // moving its own focus out of the page.
     private static string? DomKeyOf(Key key) => key switch
     {
         Key.Tab => "Tab",
@@ -208,6 +209,8 @@ internal sealed class PageSurface : Control
         Key.PageUp => "PageUp",
         Key.Home => "Home",
         Key.End => "End",
+        Key.A => "a",
+        Key.C => "c",
         _ => null,
     };
 }
