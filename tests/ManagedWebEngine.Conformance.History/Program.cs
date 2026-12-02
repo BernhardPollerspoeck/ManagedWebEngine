@@ -43,5 +43,5 @@ if (suites.Count == 0)
 }
 
 File.WriteAllText(Path.Combine(chartFolder, "report-section.md"), section.ToString());
-Console.WriteLine($"Conformance history: {points.Count} points of {suites.Count} suites");
+Console.WriteLine($"Conformance history: {points.Count} points, suites: {string.Join(", ", suites.Select(suite => suite.Key))}");
 return 0;
