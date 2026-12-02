@@ -40,6 +40,11 @@ internal sealed class RuleLines
                 }
 
                 j = Math.Min(j, text.Length - 1);
+                if (prelude.Length == 0)
+                {
+                    startLine = line;
+                }
+
                 prelude.Append(text, i, j - i + 1);
                 line += Count(text, i, j + 1);
                 i = j;

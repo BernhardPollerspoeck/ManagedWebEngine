@@ -86,6 +86,20 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task Every_message_of_the_page_is_passed_on_and_other_pages_are_not() => Run((view, engine) =>
+    {
+        var received = new List<EngineMessage>();
+        view.EngineMessageReceived += (_, message) => received.Add(message);
+
+        engine.Deliver(new DomDocumentReplaced(new PageId(2)));
+        engine.Deliver(new DomChildren(Page, 7, 0, [], []));
+        engine.Deliver(new TitleChanged(Page, "Passed on"));
+        Pump(() => view.Title == "Passed on");
+
+        Assert.Equal([typeof(DomChildren), typeof(TitleChanged)], received.Select(m => m.GetType()));
+    });
+
+    [Fact]
     public Task A_clicked_link_navigates_unless_a_handler_takes_it() => Run((view, engine) =>
     {
         var clicked = new List<string>();
