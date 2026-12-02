@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scroll: chat pane with overflow-y scroll</title>
+<style>
+  body { margin: 0; padding: 20px; background: #eef; font-family: sans-serif; }
+  .window { width: 360px; border: 1px solid #889; border-radius: 6px; background: #fff; }
+  .header { padding: 8px 12px; background: #36a; color: #fff; font-weight: bold; border-radius: 6px 6px 0 0; }
+  .messages { height: 260px; overflow-y: scroll; padding: 8px; }
+  .msg { margin: 6px 0; padding: 8px 10px; border-radius: 10px; max-width: 240px; font-size: 14px; }
+  .them { background: #e4e6eb; }
+  .me { background: #0b84ff; color: #fff; margin-left: auto; }
+  .composer { padding: 8px 12px; border-top: 1px solid #ddd; color: #888; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="header">Chat with Anna</div>
+  <div class="messages" id="messages">
+  <div class="msg them">Hi! Did you get the report?</div>
+  <div class="msg me">Yes, reading it now.</div>
+  <div class="msg them">Page 3 has the new numbers.</div>
+  <div class="msg me">The second table looks off by one row.</div>
+  <div class="msg them">Good catch, I will fix it.</div>
+  <div class="msg me">Thanks. Anything else for today?</div>
+  <div class="msg them">Only the review at four.</div>
+  <div class="msg me">See you there.</div>
+  <div class="msg them">Bring the printed copy, please.</div>
+  <div class="msg me">Will do. Shall I book the small room?</div>
+  <div class="msg them">Yes, the big one is taken.</div>
+  <div class="msg me">Booked: room 2, 16:00.</div>
+  <div class="msg them">Perfect, thank you!</div>
+  <div class="msg me">This is the last message of the chat.</div>
+  </div>
+  <div class="composer">Write a message…</div>
+</div>
+</body>
+</html>
