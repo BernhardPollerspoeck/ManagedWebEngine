@@ -27,6 +27,50 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Font_face_rule_with_family_sources_ranges_and_display()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "@font-face { font-family: 'My Font'; src: local(\"My Font Regular\"), url(a.woff2) format('woff2'), url(\"../fonts/b.woff\") format(\"woff\"), url(c.ttf);"
+            + " font-weight: 300 700; font-style: italic; font-stretch: condensed; unicode-range: U+0000-00FF, U+0131, U+4??; font-display: swap }",
+            new CssParseOptions(Base, CssOrigin.Author));
+
+        var rule = Assert.IsType<FontFaceRule>(Assert.Single(sheet.Rules));
+        Assert.Equal("My Font", rule.Family);
+        Assert.Equal(
+            [
+                new FontFaceSource(null, "My Font Regular", null),
+                new FontFaceSource(Parse("https://example.test/css/a.woff2"), null, "woff2"),
+                new FontFaceSource(Parse("https://example.test/fonts/b.woff"), null, "woff"),
+                new FontFaceSource(Parse("https://example.test/css/c.ttf"), null, null),
+            ],
+            rule.Sources);
+        Assert.Equal((300, 700), (rule.MinWeight, rule.MaxWeight));
+        Assert.Equal(FontStyle.Italic, rule.Style);
+        Assert.Equal((75, 75), (rule.MinStretch, rule.MaxStretch));
+        Assert.Equal([new UnicodeRange(0, 0xFF), new UnicodeRange(0x131, 0x131), new UnicodeRange(0x400, 0x4FF)], rule.UnicodeRanges);
+        Assert.Equal(FontDisplay.Swap, rule.Display);
+    }
+
+    [Theory]
+    [InlineData("@font-face { font-family: X; src: url(x.ttf) }", 400, 400, FontStyle.Normal)]
+    [InlineData("@font-face { font-family: X; src: url(x.ttf); font-weight: bold; font-style: oblique 10deg }", 700, 700, FontStyle.Oblique)]
+    public void Font_face_descriptors_default_and_keywords(string css, int minWeight, int maxWeight, FontStyle style)
+    {
+        var rule = Assert.IsType<FontFaceRule>(Assert.Single(CreateParser().ParseStyleSheet(css, new CssParseOptions(Base, CssOrigin.Author)).Rules));
+
+        Assert.Equal((minWeight, maxWeight, style, FontDisplay.Auto), (rule.MinWeight, rule.MaxWeight, rule.Style, rule.Display));
+        Assert.Empty(rule.UnicodeRanges);
+    }
+
+    [Theory]
+    [InlineData("@font-face { src: url(x.ttf) }")]
+    [InlineData("@font-face { font-family: X }")]
+    public void Font_face_without_family_or_source_is_dropped(string css)
+    {
+        Assert.Empty(CreateParser().ParseStyleSheet(css, new CssParseOptions(Base, CssOrigin.Author)).Rules);
+    }
+
+    [Fact]
     public void Compound_selector_with_type_class_id_and_attribute()
     {
         var selector = Single(CreateParser().ParseSelector("a.big#main[href]"));
@@ -66,6 +110,17 @@ public abstract class CssParserContract
         Assert.NotNull(list);
         Assert.Equal(
             [PseudoClass.Root, PseudoClass.FirstChild, PseudoClass.LastChild, PseudoClass.Link, PseudoClass.Visited],
+            list.Selectors.Select(s => ((PseudoClassSelector)s.Compounds[0].Simple[0]).Kind));
+    }
+
+    [Fact]
+    public void Dynamic_state_pseudo_classes()
+    {
+        var list = CreateParser().ParseSelector(":hover, :active, :focus, :focus-visible, :focus-within");
+
+        Assert.NotNull(list);
+        Assert.Equal(
+            [PseudoClass.Hover, PseudoClass.Active, PseudoClass.Focus, PseudoClass.FocusVisible, PseudoClass.FocusWithin],
             list.Selectors.Select(s => ((PseudoClassSelector)s.Compounds[0].Simple[0]).Kind));
     }
 
@@ -259,12 +314,65 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Font_variant_shorthand_expands_into_caps_numeric_and_ligatures()
+    {
+        var declarations = Declarations("font-variant: small-caps tabular-nums");
+
+        Assert.Equal(new CssKeyword(Keyword.SmallCaps), Value(declarations, PropertyId.FontVariantCaps));
+        Assert.Equal(new CssKeyword(Keyword.TabularNums), Value(declarations, PropertyId.FontVariantNumeric));
+        Assert.Equal(new CssKeyword(Keyword.Normal), Value(declarations, PropertyId.FontVariantLigatures));
+    }
+
+    [Fact]
+    public void Font_feature_settings_are_a_comma_list_of_tag_and_value()
+    {
+        var value = Assert.IsType<CssList>(Value(Declarations("font-feature-settings: \"liga\" off, \"tnum\""), PropertyId.FontFeatureSettings));
+
+        Assert.Equal(ListSeparator.Comma, value.Separator);
+        Assert.Equal(2, value.Items.Count);
+        Assert.Equal([new CssString("liga"), new CssInteger(0)], Assert.IsType<CssList>(value.Items[0]).Items);
+        Assert.Equal([new CssString("tnum"), new CssInteger(1)], Assert.IsType<CssList>(value.Items[1]).Items);
+    }
+
+    [Fact]
+    public void Font_stretch_and_kerning_map_to_their_values()
+    {
+        var declarations = Declarations("font-stretch: 87.5%; font-kerning: none");
+
+        Assert.Equal(new CssPercentage(87.5f), Value(declarations, PropertyId.FontStretch));
+        Assert.Equal(new CssKeyword(Keyword.None), Value(declarations, PropertyId.FontKerning));
+    }
+
+    [Fact]
     public void Background_color_and_image_resolved_against_the_base_url()
     {
         var declarations = Declarations("background: url(img/bg.png) #fff");
 
         Assert.Equal(new CssUrl(Parse("https://example.test/css/img/bg.png")), Value(declarations, PropertyId.BackgroundImage));
         Assert.Equal(new CssColorValue(new Color(255, 255, 255, 255)), Value(declarations, PropertyId.BackgroundColor));
+    }
+
+    [Fact]
+    public void Background_layers_and_gradients()
+    {
+        var declarations = Declarations(
+            "background: url(img/bg.png) no-repeat content-box, repeating-radial-gradient(circle 10px at 25% 75%, red, blue) fixed");
+
+        var images = Assert.IsType<CssList>(Value(declarations, PropertyId.BackgroundImage));
+        Assert.Equal(ListSeparator.Comma, images.Separator);
+        Assert.Equal(new CssUrl(Parse("https://example.test/css/img/bg.png")), images.Items[0]);
+        var gradient = Assert.IsType<CssGradient>(images.Items[1]);
+        Assert.Equal((GradientKind.Radial, true, RadialShape.Circle, RadialExtent.Explicit), (gradient.Kind, gradient.Repeating, gradient.Shape, gradient.Extent));
+        Assert.Equal(new CssLength(10, LengthUnit.Px), gradient.SizeX);
+        Assert.Equal((new CssPercentage(25), new CssPercentage(75)), (gradient.CenterX, gradient.CenterY));
+        Assert.Equal(2, gradient.Stops.Count);
+        Assert.Equal(new CssColorValue(new Color(255, 0, 0, 255)), gradient.Stops[0].Color);
+        Assert.Equal(
+            [new CssKeyword(Keyword.Scroll), new CssKeyword(Keyword.Fixed)],
+            Assert.IsType<CssList>(Value(declarations, PropertyId.BackgroundAttachment)).Items);
+        Assert.Equal(
+            [new CssKeyword(Keyword.ContentBox), new CssKeyword(Keyword.PaddingBox)],
+            Assert.IsType<CssList>(Value(declarations, PropertyId.BackgroundOrigin)).Items);
     }
 
     [Fact]
@@ -360,9 +468,38 @@ public abstract class CssParserContract
     }
 
     [Fact]
-    public void Calc_with_percentages_is_dropped()
+    public void Calc_with_percentages_is_an_expression_tree()
     {
-        Assert.DoesNotContain(Declarations("width: calc(100% - 10px)"), d => d.Property == PropertyId.Width);
+        var math = Assert.IsType<CssMath>(Value(Declarations("width: calc(100% - 2rem)"), PropertyId.Width));
+
+        Assert.Equal(new CalcSum(new CalcPercentage(100), new CalcProduct(new CalcLength(2, LengthUnit.Rem), -1)), math.Expression);
+    }
+
+    [Fact]
+    public void Min_max_and_clamp_nest_into_the_expression()
+    {
+        var declarations = Declarations("max-width: min(600px, 100%); font-size: clamp(1rem, 2.5vw, 2rem); left: calc(max(10%, 20px) * 2)");
+
+        Assert.Equal(new CalcMin(new CalcLength(600, LengthUnit.Px), new CalcPercentage(100)),
+            Assert.IsType<CssMath>(Value(declarations, PropertyId.MaxWidth)).Expression);
+        Assert.Equal(
+            new CalcMax(new CalcLength(1, LengthUnit.Rem), new CalcMin(new CalcLength(2.5f, LengthUnit.Vw), new CalcLength(2, LengthUnit.Rem))),
+            Assert.IsType<CssMath>(Value(declarations, PropertyId.FontSize)).Expression);
+        Assert.Equal(new CalcProduct(new CalcMax(new CalcPercentage(10), new CalcLength(20, LengthUnit.Px)), 2),
+            Assert.IsType<CssMath>(Value(declarations, PropertyId.Left)).Expression);
+    }
+
+    [Theory]
+    [InlineData("width: calc(2px * 3px)")]
+    [InlineData("width: calc(10px + 2)")]
+    [InlineData("width: calc(4)")]
+    [InlineData("width: calc(10% / 0)")]
+    [InlineData("width: min(10px, 2)")]
+    [InlineData("width: clamp(1px, 2px)")]
+    [InlineData("color: calc(10% + 1px)")]
+    public void Invalid_math_expressions_are_dropped(string declaration)
+    {
+        Assert.Empty(Declarations(declaration));
     }
 
     [Fact]
@@ -391,12 +528,99 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Media_range_syntax_becomes_comparisons()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "@media (400px <= width < 800px) and (aspect-ratio > 16/9) and (resolution >= 2x) and (hover: hover) { p { color: red } }", Author());
+
+        var query = Assert.Single(Assert.IsType<MediaRule>(Assert.Single(sheet.Rules)).Media.Queries);
+        Assert.Equal(
+        [
+            new MediaFeature("width", MediaComparison.GreaterThanOrEqual, new CssLength(400, LengthUnit.Px)),
+            new MediaFeature("width", MediaComparison.LessThan, new CssLength(800, LengthUnit.Px)),
+            new MediaFeature("aspect-ratio", MediaComparison.GreaterThan, new CssRatio(16, 9)),
+            new MediaFeature("resolution", MediaComparison.GreaterThanOrEqual, new CssResolution(2)),
+            new MediaFeature("hover", MediaComparison.Equal, new CssCustomIdent("hover")),
+        ], query.Features);
+    }
+
+    [Fact]
+    public void Media_comma_list_and_not()
+    {
+        var sheet = CreateParser().ParseStyleSheet("@media not print, (pointer) { p { color: red } }", Author());
+
+        var queries = Assert.IsType<MediaRule>(Assert.Single(sheet.Rules)).Media.Queries;
+        Assert.Equal(2, queries.Count);
+        Assert.True(queries[0].Not);
+        Assert.Equal("print", queries[0].MediaType);
+        Assert.Equal(new MediaFeature("pointer", MediaComparison.Boolean, null), Assert.Single(queries[1].Features));
+    }
+
+    [Theory]
+    [InlineData("(display: flex)", true)]
+    [InlineData("(display: frob)", false)]
+    [InlineData("not (display: frob)", true)]
+    [InlineData("(display: flex) and (color: red)", true)]
+    [InlineData("(display: frob) or (color: red)", true)]
+    [InlineData("selector(a > b)", true)]
+    public void Supports_rule_keeps_its_rules_and_whether_it_applies(string condition, bool supported)
+    {
+        var sheet = CreateParser().ParseStyleSheet("@supports " + condition + " { p { color: red } }", Author());
+
+        var supports = Assert.IsType<SupportsRule>(Assert.Single(sheet.Rules));
+        Assert.Equal(supported, supports.Supported);
+        Assert.IsType<StyleRule>(Assert.Single(supports.Rules));
+    }
+
+    [Fact]
+    public void Layer_statements_and_blocks()
+    {
+        var sheet = CreateParser().ParseStyleSheet("@layer a, b.c; @layer b { @layer c { p { color: red } } } @layer { q { color: blue } }", Author());
+
+        Assert.Equal(["a", "b.c"], Assert.IsType<LayerStatementRule>(sheet.Rules[0]).Names);
+        var named = Assert.IsType<LayerBlockRule>(sheet.Rules[1]);
+        Assert.Equal("b", named.Name);
+        Assert.Equal("c", Assert.IsType<LayerBlockRule>(Assert.Single(named.Rules)).Name);
+        var anonymous = Assert.IsType<LayerBlockRule>(sheet.Rules[2]);
+        Assert.Null(anonymous.Name);
+        Assert.IsType<StyleRule>(Assert.Single(anonymous.Rules));
+    }
+
+    [Fact]
+    public void Import_rule_keeps_its_layer()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "@charset \"utf-8\"; @layer x; @import url(a.css) layer(base.reset) screen; @import \"b.css\" layer; @import 'c.css'; p { color: red }", Author());
+
+        var imports = sheet.Rules.OfType<ImportRule>().ToList();
+        Assert.Equal(3, imports.Count);
+        Assert.True(imports[0].Layered);
+        Assert.Equal("base.reset", imports[0].LayerName);
+        Assert.Equal("screen", Assert.Single(imports[0].Media.Queries).MediaType);
+        Assert.True(imports[1].Layered);
+        Assert.Null(imports[1].LayerName);
+        Assert.Empty(imports[1].Media.Queries);
+        Assert.False(imports[2].Layered);
+        Assert.Equal(Parse("https://example.test/css/c.css"), imports[2].Url);
+        Assert.IsType<StyleRule>(sheet.Rules[^1]);
+    }
+
+    [Fact]
+    public void Import_rule_with_unreadable_media_is_dropped()
+    {
+        var sheet = CreateParser().ParseStyleSheet("@import url(a.css) (width >= calc(1px + 2px)); p { color: red }", Author());
+
+        Assert.IsType<StyleRule>(Assert.Single(sheet.Rules));
+    }
+
+    [Fact]
     public void Unsupported_at_rules_are_dropped()
     {
         var sheet = CreateParser().ParseStyleSheet(
             "@font-face { font-family: x; src: url(x.woff) } @keyframes k { from { opacity: 0 } } p { color: red }", Author());
 
-        Assert.IsType<StyleRule>(Assert.Single(sheet.Rules));
+        // @font-face is supported since #1153; @keyframes is still dropped.
+        Assert.Collection(sheet.Rules, rule => Assert.IsType<FontFaceRule>(rule), rule => Assert.IsType<StyleRule>(rule));
     }
 
     [Fact]
@@ -409,6 +633,61 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Sizing_keywords_aspect_ratio_object_position_and_text_overflow()
+    {
+        var declarations = Declarations(
+            "width: min-content; max-width: fit-content(200px); aspect-ratio: auto 16 / 9; object-position: left top; text-overflow: ellipsis");
+
+        Assert.Equal(new CssKeyword(Keyword.MinContent), Value(declarations, PropertyId.Width));
+        Assert.Equal(new CssFitContent(new CssLength(200, LengthUnit.Px)), Value(declarations, PropertyId.MaxWidth));
+        var ratio = Assert.IsType<CssList>(Value(declarations, PropertyId.AspectRatio));
+        Assert.Equal(new CssKeyword(Keyword.Auto), ratio.Items[0]);
+        var pair = Assert.IsType<CssList>(ratio.Items[1]);
+        Assert.Equal(ListSeparator.Slash, pair.Separator);
+        Assert.Equal([new CssNumber(16), new CssNumber(9)], pair.Items);
+        Assert.Equal([new CssKeyword(Keyword.Left), new CssKeyword(Keyword.Top)], Assert.IsType<CssList>(Value(declarations, PropertyId.ObjectPosition)).Items);
+        Assert.Equal(new CssKeyword(Keyword.Ellipsis), Value(declarations, PropertyId.TextOverflow));
+    }
+
+    [Fact]
+    public void Outline_shorthand_expands_to_the_longhands()
+    {
+        var declarations = Declarations("outline: 2px dashed red; outline-offset: -3px");
+
+        Assert.Equal(new CssLength(2, LengthUnit.Px), Value(declarations, PropertyId.OutlineWidth));
+        Assert.Equal(new CssKeyword(Keyword.Dashed), Value(declarations, PropertyId.OutlineStyle));
+        Assert.Equal(new CssColorValue(new Color(255, 0, 0, 255)), Value(declarations, PropertyId.OutlineColor));
+        Assert.Equal(new CssLength(-3, LengthUnit.Px), Value(declarations, PropertyId.OutlineOffset));
+    }
+
+    [Fact]
+    public void Outline_auto_and_invert_are_keywords()
+    {
+        var declarations = Declarations("outline: auto; outline-color: invert");
+
+        Assert.Equal(new CssKeyword(Keyword.Auto), Value(declarations, PropertyId.OutlineStyle));
+        Assert.Equal(new CssKeyword(Keyword.CurrentColor), Value(declarations, PropertyId.OutlineColor));
+    }
+
+    [Theory]
+    [InlineData("pointer", Keyword.Pointer)]
+    [InlineData("text", Keyword.Text)]
+    [InlineData("move", Keyword.Move)]
+    [InlineData("not-allowed", Keyword.NotAllowed)]
+    [InlineData("nwse-resize", Keyword.NwseResize)]
+    [InlineData("auto", Keyword.Auto)]
+    public void Cursor_keywords(string text, Keyword expected)
+    {
+        Assert.Equal(new CssKeyword(expected), Value(Declarations("cursor: " + text), PropertyId.Cursor));
+    }
+
+    [Fact]
+    public void Image_cursor_keeps_only_its_fallback_keyword()
+    {
+        Assert.Equal(new CssKeyword(Keyword.Grab), Value(Declarations("cursor: url(hand.cur) 4 4, url(hand.png), grab"), PropertyId.Cursor));
+    }
+
+    [Fact]
     public void Garbage_never_throws()
     {
         var parser = CreateParser();
@@ -417,6 +696,38 @@ public abstract class CssParserContract
 
         Assert.DoesNotContain(sheet.Rules.OfType<StyleRule>(), r => r.Declarations.Declarations.Count > 0);
         Assert.Empty(parser.ParseDeclarations(";;; : ;", Author()).Declarations);
+    }
+
+    [Fact]
+    public void Custom_properties_are_kept_with_their_token_text()
+    {
+        var sheet = CreateParser().ParseStyleSheet("p { --brand: #0a66c2; --Pad: 4px 8px !important; color: red }", Author());
+        var block = Assert.IsType<StyleRule>(Assert.Single(sheet.Rules)).Declarations;
+
+        Assert.Equal([new CustomPropertyDeclaration("--brand", "#0a66c2", false), new CustomPropertyDeclaration("--Pad", "4px 8px", true)], block.CustomProperties);
+        Assert.Equal(PropertyId.Color, Assert.Single(block.Declarations).Property);
+        Assert.Empty(CreateParser().ParseDeclarations("color: red", Author()).CustomProperties);
+    }
+
+    [Fact]
+    public void Var_keeps_the_declaration_unresolved()
+    {
+        var declarations = Declarations("color: var(--brand, red) !important; width: calc(var(--w) * 2)");
+
+        Assert.Equal(new CssUnresolved("color", "var(--brand, red)", Base), Value(declarations, PropertyId.Color));
+        Assert.True(declarations.Single(d => d.Property == PropertyId.Color).Important);
+        Assert.Equal(new CssUnresolved("width", "calc(var(--w) * 2)", Base), Value(declarations, PropertyId.Width));
+    }
+
+    [Fact]
+    public void Var_in_a_shorthand_gives_every_longhand_the_shorthand_text()
+    {
+        var declarations = Declarations("margin: var(--pad) 3px");
+
+        foreach (var property in new[] { PropertyId.MarginTop, PropertyId.MarginRight, PropertyId.MarginBottom, PropertyId.MarginLeft })
+        {
+            Assert.Equal(new CssUnresolved("margin", "var(--pad) 3px", Base), Value(declarations, property));
+        }
     }
 
     private IReadOnlyList<Declaration> Declarations(string text)

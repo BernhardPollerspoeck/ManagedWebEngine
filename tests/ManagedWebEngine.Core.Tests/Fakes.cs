@@ -4,6 +4,7 @@ using ManagedWebEngine.Html;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Net;
+using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
@@ -18,14 +19,15 @@ internal static class Fakes
     public static EngineServices Services() => new()
     {
         Http = new Unused(),
+        Cookies = new InMemoryCookieStore(),
         Html = new Unused(),
         CssParser = new Unused(),
         StyleEngine = _ => new StyleEngine([]),
         Fonts = new Unused(),
-        Shaper = new Unused(),
+        Shaper = _ => new Unused(),
         LineBreaker = new Unused(),
         Layout = _ => new LayoutEngine([]),
-        FormattingContexts = new FormattingContextSet(new Unused(), new Unused(), new Unused(), new Unused()),
+        FormattingContexts = new FormattingContextSet(new Unused(), new Unused(), new Unused(), new Unused(), new Unused()),
         PaintPhase = new PaintPhase([]),
         Paint = new PaintBackend([]),
         Images = new Unused(),
@@ -50,11 +52,15 @@ internal static class Fakes
         }
 
         public Node? HitTest(FragmentTree fragments, Point pointCssPx) => null;
+
+        public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx) => null;
+
+        public IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range) => [];
     }
 
     public sealed class PaintPhase(List<string> log) : IPaintPhase
     {
-        public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx)
+        public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null)
         {
             log.Add($"display list {viewportCssPx.Width}x{viewportCssPx.Height}");
             return new DisplayList([], new Size(viewportCssPx.Width, viewportCssPx.Height));
@@ -87,8 +93,9 @@ internal static class Fakes
         public Bitmap GetImage(ImageId id) => throw new KeyNotFoundException();
     }
 
-    // Contracts the tests do not call; the HTML parser returns an empty document (for the error page).
-    private sealed class Unused : IHttpTransport, IHtmlParser, ICssParser, IFontSystem, ITextShaper, ILineBreaker, IFormattingContext, IImageDecoder
+    // Contracts the tests do not call; the HTML parser returns an empty document (for the error page), the font system an
+    // empty page font system.
+    private sealed class Unused : IHttpTransport, IHtmlParser, ICssParser, IPageFontSystem, ITextShaper, ILineBreaker, IFormattingContext, IImageDecoder
     {
         public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
         public HtmlParseResult ParseDocument(ReadOnlySpan<byte> bytes, in HtmlParseOptions options) =>
@@ -101,6 +108,16 @@ internal static class Fakes
         public FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language) => throw new NotSupportedException();
         public FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0) => throw new NotSupportedException();
         public FontFace Get(FontFaceId id) => throw new NotSupportedException();
+        public IPageFontSystem CreatePageFonts() => this;
+        public FontFace AddWebFont(ReadOnlyMemory<byte> fontData, WebFontDescriptor descriptor) => throw new NotSupportedException();
+        public void Clear()
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+
         public ShapedText Shape(ReadOnlySpan<char> text, in ShapeOptions options) => throw new NotSupportedException();
         public void FindBreakOpportunities(ReadOnlySpan<char> text, string? language, Span<LineBreakKind> result) => throw new NotSupportedException();
         public LayoutResult Layout(Box box, in ConstraintSpace space, ILayoutContext context) => throw new NotSupportedException();

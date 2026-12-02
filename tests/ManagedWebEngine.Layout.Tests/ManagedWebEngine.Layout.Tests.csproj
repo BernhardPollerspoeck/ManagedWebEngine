@@ -2,5 +2,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
   </ItemGroup>
 </Project>

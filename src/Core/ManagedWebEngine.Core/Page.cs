@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
@@ -7,14 +8,16 @@ using ManagedWebEngine.Layout;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Text;
+using ManagedWebEngine.Script;
 
 namespace ManagedWebEngine.Core;
 
 /// <summary>
-/// One page on the engine thread: navigation (load, parse, style sheets, images), the load state, and the rendering
+/// One page on the engine thread: navigation (load, parse, style sheets, web fonts, images), the load state, and the rendering
 /// update with frame delivery (design sections 4.8 and 5). Every member runs on the engine thread.
 /// </summary>
-internal sealed class Page : IDisposable
+internal sealed partial class Page : IDisposable
 {
     private const int MaxImportDepth = 5;
 
@@ -29,6 +32,8 @@ internal sealed class Page : IDisposable
     private readonly InProcessConnection _connection;
     private readonly ResourceLoader _loader;
     private readonly ImageCache _images;
+    private readonly IPageFontSystem _fonts;
+    private readonly ITextShaper _shaper;
     private readonly IStyleEngine _styleEngine;
     private readonly RenderingPipeline _pipeline;
 
@@ -40,6 +45,8 @@ internal sealed class Page : IDisposable
     private bool _loadsDone;
     private bool _interactiveSent;
     private bool _completeSent;
+    private bool _scriptsReady;
+    private ScriptRunner? _scripts;
 
     private IRenderSurface? _surface;
     private long _frameId;
@@ -51,21 +58,35 @@ internal sealed class Page : IDisposable
     private Point _publishedScroll;
     private CursorKind _cursor;
     private string? _pressedLink;
+    private InputState _input = new();
+    private ProxyRoute? _proxy;
 
-    public Page(PageId id, int width, int height, float deviceScale, EngineServices services, InProcessConnection connection)
+    // Phase timings of the current navigation (RenderTimings), reset by Navigate.
+    private long _navigationStarted;
+    private TimeSpan _parseTime;
+    private TimeSpan _styleTime;
+    private TimeSpan _layoutTime;
+    private TimeSpan _paintTime;
+    private TimeSpan _rasterTime;
+
+    public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
+        InProcessConnection connection)
     {
         _id = id;
+        _proxy = ToProxyRoute(proxy);
         _services = services;
         _connection = connection;
         Width = width;
         Height = height;
         DeviceScale = deviceScale;
-        _loader = new ResourceLoader(services.Http);
-        _images = new ImageCache(services.Fonts);
+        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache);
+        _fonts = services.Fonts.CreatePageFonts();
+        _shaper = services.Shaper(_fonts);
+        _images = new ImageCache(_fonts);
         _styleEngine = services.StyleEngine(services.CssParser);
-        var layout = services.Layout(new LayoutServices(services.Fonts, services.Shaper, services.LineBreaker, _images,
-            services.FormattingContexts));
-        _pipeline = new RenderingPipeline(_styleEngine, layout, services.PaintPhase, services.Paint, _images);
+        var layout = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, _images,
+            services.FormattingContexts) { BidiResolver = services.BidiResolver });
+        _pipeline = new RenderingPipeline(_styleEngine, layout, services.PaintPhase, services.Paint, _images, _images);
     }
 
     public int Width { get; private set; }
@@ -108,11 +129,32 @@ internal sealed class Page : IDisposable
         ScrollTo(new Point(_scroll.X + wheel.DeltaX * factor, _scroll.Y + wheel.DeltaY * factor));
     }
 
-    /// <summary>Scrolls the viewport with the arrow, page, Home and End keys (DOM key names).</summary>
+    /// <summary>
+    /// Scrolls the viewport with the arrow, page, Home and End keys (DOM key names); Tab and Shift+Tab move the focus, Enter
+    /// on a focused link reports <see cref="LinkClicked"/>.
+    /// </summary>
     public void Key(KeyInput key)
     {
+        if (SelectionKey(key))
+        {
+            return;
+        }
+
         if (key.Action != KeyAction.Down || key.Modifiers is not (Modifiers.None or Modifiers.Shift))
         {
+            return;
+        }
+
+        if (key.Key == "Tab" && _document is { } document)
+        {
+            _input.MoveFocus(document, backwards: key.Modifiers == Modifiers.Shift);
+            return;
+        }
+
+        if (key.Key == "Enter" && key.Modifiers == Modifiers.None && _input.Focused is { } focused && _baseUrl is { } baseUrl
+            && ResolveLink(focused, baseUrl) is { } focusedLink)
+        {
+            Publish(new LinkClicked(_id, focusedLink));
             return;
         }
 
@@ -136,13 +178,16 @@ internal sealed class Page : IDisposable
     }
 
     /// <summary>
-    /// Hover sets the cursor (a hand over links); a left click on a link (press and release on the same link) reports
-    /// <see cref="LinkClicked"/> and leaves the navigation to the host.
+    /// Hover sets the cursor (<see cref="CursorOf"/>) and the hover chain; a left press makes the chain active and moves the
+    /// focus; a left click on a link (press and release on the same link) reports <see cref="LinkClicked"/> and leaves the
+    /// navigation to the host.
     /// </summary>
     public void Pointer(PointerInput pointer)
     {
-        var link = pointer.Action == PointerAction.Leave ? null : LinkAt(pointer.X, pointer.Y);
-        var cursor = link is null ? CursorKind.Default : CursorKind.Pointer;
+        var target = pointer.Action == PointerAction.Leave ? null : NodeAt(pointer.X, pointer.Y);
+        var link = target is not null && _baseUrl is { } baseUrl ? ResolveLink(target, baseUrl) : null;
+        _input.Hover(target);
+        var cursor = CursorOf(target);
         if (cursor != _cursor)
         {
             _cursor = cursor;
@@ -153,6 +198,7 @@ internal sealed class Page : IDisposable
         {
             case PointerAction.Down when pointer.Button == MouseButton.Left:
                 _pressedLink = link;
+                _input.Press(target);
                 break;
 
             case PointerAction.Up when pointer.Button == MouseButton.Left:
@@ -162,12 +208,16 @@ internal sealed class Page : IDisposable
                 }
 
                 _pressedLink = null;
+                _input.Release();
                 break;
 
             case PointerAction.Leave:
                 _pressedLink = null;
+                _input.Release();
                 break;
         }
+
+        SelectionPointer(pointer);
     }
 
     /// <summary>
@@ -175,49 +225,116 @@ internal sealed class Page : IDisposable
     /// <c>&lt;area href&gt;</c>) ancestor, resolved against <paramref name="baseUrl"/>. Null if there is none or the href
     /// is not a valid URL.
     /// </summary>
-    internal static string? ResolveLink(Node? node, Url baseUrl)
+    internal static string? ResolveLink(Node? node, Url baseUrl) =>
+        LinkElement(node)?.GetAttribute(AttributeNames.Href) is { } href && Url.TryParse(href.Trim(), baseUrl, out var url)
+            ? url!.Href
+            : null;
+
+    /// <summary>
+    /// The cursor over <paramref name="node"/> (the hit-tested node): the computed CSS cursor of its element (of the parent
+    /// element for text). <c>auto</c> (CSS UI 4, §7.1.1) is the hand inside a link, the text cursor over text, otherwise the
+    /// default arrow; nothing under the pointer is the default arrow.
+    /// </summary>
+    internal static CursorKind CursorOf(Node? node)
+    {
+        var element = node as Element ?? node?.ParentElement;
+        var cursor = element is not null && ElementStyle.Of(element) is { } style ? style.Style.Cursor : Cursor.Auto;
+        if (cursor != Cursor.Auto)
+        {
+            // CursorKind holds every CSS cursor keyword but auto, under the same names.
+            return Enum.Parse<CursorKind>(cursor.ToString());
+        }
+
+        return LinkElement(node) is not null ? CursorKind.Pointer : node is Dom.Text ? CursorKind.Text : CursorKind.Default;
+    }
+
+    /// <summary>The nearest <c>&lt;a href&gt;</c> or <c>&lt;area href&gt;</c> of <paramref name="node"/> or its ancestors.</summary>
+    internal static Element? LinkElement(Node? node)
     {
         for (var current = node; current is not null; current = current.ParentNode)
         {
             if (current is Element { IsHtml: true } element && element.LocalName is HtmlNames.A or HtmlNames.Area
-                && element.GetAttribute(AttributeNames.Href) is { } href)
+                && element.HasAttribute(AttributeNames.Href))
             {
-                return Url.TryParse(href.Trim(), baseUrl, out var url) ? url!.Href : null;
+                return element;
             }
         }
 
         return null;
     }
 
+    /// <summary>
+    /// Publishes the page as text (<see cref="PageText"/>) from the fragments of the last frame: all empty while the page
+    /// has no document, and without text and links until the document's first frame is laid out.
+    /// </summary>
+    public void PublishText(long requestId)
+    {
+        if (_document is not { } document || _baseUrl is not { } baseUrl)
+        {
+            Publish(new PageText(_id, requestId, string.Empty, string.Empty, string.Empty, []));
+            return;
+        }
+
+        var (text, links) = _fragments is { } fragments ? PageTextBuilder.Build(fragments, baseUrl) : (string.Empty, []);
+        Publish(new PageText(_id, requestId, document.Title, document.Url.Href, text, links));
+    }
+
     private Size Viewport => new(Width / DeviceScale, Height / DeviceScale);
 
-    private string? LinkAt(float deviceX, float deviceY)
+    private Node? NodeAt(float deviceX, float deviceY)
     {
-        if (_fragments is not { } fragments || _baseUrl is not { } baseUrl)
+        if (_fragments is not { } fragments)
         {
             return null;
         }
 
         var point = new Point(deviceX / DeviceScale + _scroll.X, deviceY / DeviceScale + _scroll.Y);
-        return ResolveLink(_pipeline.HitTest(fragments, point), baseUrl);
+        return _pipeline.HitTest(fragments, point, _scroll);
     }
 
-    public void Navigate(NavigationId navigation, string url)
-    {
-        Stop();
-        var loading = new CancellationTokenSource();
-        _loading = loading;
-        _navigation = navigation;
-        _currentUrl = url;
-        _ = NavigateAsync(navigation, url, loading.Token);
-    }
+    /// <summary>The proxy of the page's next navigation; the running navigation keeps its proxy.</summary>
+    public void SetProxy(ProxySettings? proxy) => _proxy = ToProxyRoute(proxy);
 
+    /// <summary>The host's proxy settings as the request's proxy; the bypass list is split at commas and semicolons.</summary>
+    internal static ProxyRoute? ToProxyRoute(ProxySettings? proxy) => proxy is not { } settings
+        ? null
+        : new ProxyRoute(settings.Scheme switch
+        {
+            ProxyScheme.Https => ProxyProtocol.Https,
+            ProxyScheme.Socks5 => ProxyProtocol.Socks5,
+            _ => ProxyProtocol.Http,
+        }, settings.Host, settings.Port)
+        {
+            User = settings.User,
+            Password = settings.Password,
+            Bypass = (settings.Bypass ?? string.Empty).Split([',', ';'],
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        };
+
+    public void Navigate(NavigationId navigation, string url) => Navigate(navigation, url, revalidate: false);
+
+    /// <summary>Navigates to the current URL again; its loads revalidate what the HTTP cache holds.</summary>
     public void Reload(NavigationId navigation)
     {
         if (_currentUrl is { } url)
         {
-            Navigate(navigation, url);
+            Navigate(navigation, url, revalidate: true);
         }
+    }
+
+    private void Navigate(NavigationId navigation, string url, bool revalidate)
+    {
+        Stop();
+        _loader.Revalidate = revalidate;
+        // Every request of this navigation (document, style sheets, images) goes through the page's proxy of now.
+        _loader.Proxy = _proxy;
+        var loading = new CancellationTokenSource();
+        _loading = loading;
+        _navigation = navigation;
+        _currentUrl = url;
+        _navigationStarted = Stopwatch.GetTimestamp();
+        _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
+        _ = NavigateAsync(navigation, url, loading.Token);
     }
 
     /// <summary>Cancels the running navigation and its outstanding loads.</summary>
@@ -227,6 +344,9 @@ internal sealed class Page : IDisposable
         _loading?.Dispose();
         _loading = null;
     }
+
+    /// <summary>The shown document as HTML; empty before the first document.</summary>
+    public string SerializeDocument() => _document is { } document ? HtmlSerializer.Serialize(document) : string.Empty;
 
     public void Acknowledge(long frameId)
     {
@@ -269,9 +389,14 @@ internal sealed class Page : IDisposable
 
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
-        var rendered = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride, _scroll);
+        var rendered = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride, _scroll,
+            _selection.Range);
         _fragments = rendered.Fragments;
         _scroll = rendered.Scroll;
+        _styleTime += rendered.Style;
+        _layoutTime += rendered.Layout;
+        _paintTime += rendered.Paint;
+        _rasterTime += rendered.Raster;
         var documentSize = rendered.Fragments.DocumentSize;
         if (documentSize != _documentSize)
         {
@@ -285,11 +410,14 @@ internal sealed class Page : IDisposable
             Publish(new ScrollPositionChanged(_id, _scroll.X, _scroll.Y));
         }
 
+        _services.Timings?.Invoke(_id, new RenderTimings(_parseTime, _styleTime, _layoutTime, _paintTime, _rasterTime,
+            Stopwatch.GetElapsedTime(_navigationStarted)));
         _frameId++;
         _unackedFrame = handle;
         Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle));
 
-        if (!_interactiveSent)
+        // Interactive follows the script phases: the parser-blocking and the deferred scripts have run.
+        if (!_interactiveSent && _scriptsReady)
         {
             _interactiveSent = true;
             Publish(new LoadStateChanged(_id, _navigation, LoadState.Interactive));
@@ -301,6 +429,8 @@ internal sealed class Page : IDisposable
     public void Dispose()
     {
         Stop();
+        _scripts?.Dispose();
+        _scripts = null;
         _surface?.Dispose();
         _surface = null;
         if (_unackedFrame is { } buffer)
@@ -308,6 +438,9 @@ internal sealed class Page : IDisposable
             _connection.FrameBuffers.Release(buffer);
             _unackedFrame = null;
         }
+
+        (_shaper as IDisposable)?.Dispose();
+        _fonts.Dispose();
     }
 
     private void Publish(EngineMessage message) => _connection.Publish(message);
@@ -329,7 +462,7 @@ internal sealed class Page : IDisposable
             LoadedResource resource;
             try
             {
-                resource = await _loader.LoadAsync(url!, RequestDestination.Document, cancellationToken);
+                resource = await _loader.LoadAsync(url!, RequestDestination.Document, CookieContext.Navigation, cancellationToken);
             }
             catch (NetException exception)
             {
@@ -345,8 +478,9 @@ internal sealed class Page : IDisposable
             }
 
             var options = new HtmlParseOptions(resource.Url) { TransportEncoding = resource.Charset };
-            var parsed = await Task.Run(() => _services.Html.ParseDocument(resource.Body, options), cancellationToken);
+            var (parsed, parseTime) = await Task.Run(() => TimedParse(resource.Body, options), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            _parseTime += parseTime;
             Publish(new NavigationCommitted(_id, navigation, resource.Url.Href, resource.Status));
             await ShowDocumentAsync(parsed.Document, cancellationToken);
         }
@@ -360,6 +494,14 @@ internal sealed class Page : IDisposable
         }
     }
 
+    /// <summary>Parses the document and measures how long it took (runs on the thread pool).</summary>
+    private (HtmlParseResult Result, TimeSpan Time) TimedParse(byte[] bytes, HtmlParseOptions options)
+    {
+        var start = Stopwatch.GetTimestamp();
+        var result = _services.Html.ParseDocument(bytes, options);
+        return (result, Stopwatch.GetElapsedTime(start));
+    }
+
     /// <summary>Reports the failure and shows the engine's own error page in place of the document.</summary>
     private async Task ShowErrorAsync(NavigationId navigation, string urlText, Url? url, NavigationError error, string message,
         CancellationToken cancellationToken)
@@ -367,14 +509,16 @@ internal sealed class Page : IDisposable
         Publish(new NavigationFailed(_id, navigation, urlText, error, message));
         Url.TryParse("about:blank", null, out var blank);
         var bytes = ErrorPage.Build(urlText, "This page cannot be shown", message);
-        var parsed = await Task.Run(() => _services.Html.ParseDocument(bytes, new HtmlParseOptions(url ?? blank!)), cancellationToken);
+        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url ?? blank!)), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        _parseTime += parseTime;
         await ShowDocumentAsync(parsed.Document, cancellationToken);
     }
 
     /// <summary>
     /// Hands the document to the page: style sheets first, then the document becomes the page's (so the first rendering
-    /// update already has its sheets), then images; Complete when all are done. Until then the previous document stays.
+    /// update already has its sheets), then web fonts and images; Complete when all are done. Until then the previous
+    /// document stays. Text is laid out with the fallback fonts until its web font arrives, then laid out again.
     /// </summary>
     private async Task ShowDocumentAsync(Document document, CancellationToken cancellationToken)
     {
@@ -391,21 +535,193 @@ internal sealed class Page : IDisposable
         _fragments = null;
         _scroll = default;
         _pressedLink = null;
+        _input = new InputState();
+        ResetSelection();
         _loadsDone = false;
+        _scriptsReady = false;
+        _scripts?.Dispose();
+        _scripts = null;
         _interactiveSent = false;
         _completeSent = false;
         _images.Clear();
         _images.BaseUrl = baseUrl;
+        _fonts.Clear();
         _needsFrame = true;
 
         // The computed styles name the background images; the first rendering update runs while the images load.
+        var styleStart = Stopwatch.GetTimestamp();
         _styleEngine.UpdateStyles(document, StyleEnvironment);
+        _styleTime += Stopwatch.GetElapsedTime(styleStart);
         var imageUrls = CollectImageUrls(document, baseUrl);
-        await Task.WhenAll(imageUrls.Select(url => LoadImageAsync(document, url, cancellationToken)));
+        var images = Task.WhenAll(imageUrls.Select(url => LoadImageAsync(document, url, cancellationToken))
+            .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken))));
+
+        // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
+        // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
+        var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        _scriptsReady = true;
+        _needsFrame = true;
+
+        await Task.WhenAll(images, asyncScripts);
         cancellationToken.ThrowIfCancellationRequested();
 
         _loadsDone = true;
         _needsFrame = true;
+    }
+
+    // The @font-face rules of a sheet, also those inside cascade layers (an imported sheet with layer() is one) and
+    // inside @supports blocks whose condition holds (#1146).
+    private static IEnumerable<FontFaceRule> FontFaces(IEnumerable<CssRule> rules) => rules.SelectMany(rule => rule switch
+    {
+        FontFaceRule face => [face],
+        LayerBlockRule layer => FontFaces(layer.Rules),
+        SupportsRule { Supported: true } supports => FontFaces(supports.Rules),
+        _ => Enumerable.Empty<FontFaceRule>(),
+    });
+
+    /// <summary>
+    /// Collects the document's scripts, starts fetching the external ones, runs the classic scripts in document order and
+    /// then the deferred ones. Returns the task of the async scripts, which run whenever they arrive.
+    /// </summary>
+    private async Task<Task> RunScriptsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
+    {
+        if (_services.Script is not { } engine)
+        {
+            return Task.CompletedTask;
+        }
+
+        var blocking = new List<Task<ScriptSource?>>();
+        var deferred = new List<Task<ScriptSource?>>();
+        var asynchronous = new List<Task>();
+        foreach (var element in Elements(document))
+        {
+            if (element.LocalName != HtmlNames.Script)
+            {
+                continue;
+            }
+
+            var scripts = _scripts ??= new ScriptRunner(engine, document.Url.Href, _services.ScriptLimits,
+                (level, text, source, line) => Publish(new ConsoleMessage(_id, level, text, source, line)));
+            var kind = ScriptKindOf(element);
+            if (kind == ScriptKind.Module)
+            {
+                scripts.Log(ConsoleLevel.Warn, "Module scripts are not supported yet; the script was skipped.",
+                    element.GetAttribute("src") ?? document.Url.Href);
+                continue;
+            }
+
+            if (kind != ScriptKind.Classic || element.HasAttribute("nomodule"))
+            {
+                continue;
+            }
+
+            if (element.GetAttribute("src") is not { } src)
+            {
+                var text = element.TextContent ?? string.Empty;
+                blocking.Add(Task.FromResult<ScriptSource?>(new ScriptSource(text, document.Url.Href)));
+                continue;
+            }
+
+            if (src.Trim().Length == 0 || !Url.TryParse(src.Trim(), baseUrl, out var url))
+            {
+                scripts.Log(ConsoleLevel.Error, $"The script source \"{src}\" is not a valid URL.", document.Url.Href);
+                continue;
+            }
+
+            var fetch = FetchScriptAsync(scripts, url!, element.GetAttribute("charset"), document, cancellationToken);
+            if (element.HasAttribute("async"))
+            {
+                asynchronous.Add(RunWhenFetchedAsync(scripts, fetch, document, cancellationToken));
+            }
+            else if (element.HasAttribute("defer"))
+            {
+                deferred.Add(fetch);
+            }
+            else
+            {
+                blocking.Add(fetch);
+            }
+        }
+
+        foreach (var fetch in blocking.Concat(deferred))
+        {
+            var source = await fetch;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (source is not null && _document == document)
+            {
+                _scripts?.Run(source);
+            }
+        }
+
+        return Task.WhenAll(asynchronous);
+    }
+
+    private async Task RunWhenFetchedAsync(ScriptRunner scripts, Task<ScriptSource?> fetch, Document document,
+        CancellationToken cancellationToken)
+    {
+        var source = await fetch;
+        if (source is not null && !cancellationToken.IsCancellationRequested && _document == document)
+        {
+            scripts.Run(source);
+        }
+    }
+
+    /// <summary>
+    /// An external classic script, decoded with a byte order mark, else the response's charset, else the element's
+    /// charset attribute, else the document's encoding. A failed load is reported to the console and gives null.
+    /// </summary>
+    private async Task<ScriptSource?> FetchScriptAsync(ScriptRunner scripts, Url url, string? charsetAttribute, Document document,
+        CancellationToken cancellationToken)
+    {
+        LoadedResource resource;
+        try
+        {
+            resource = await _loader.LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(document.Url), cancellationToken);
+        }
+        catch (NetException exception)
+        {
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the script {url.Href}: {exception.Message}", url.Href);
+            return null;
+        }
+
+        if (resource.Status is < 200 or >= 300)
+        {
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the script {url.Href}: HTTP status {resource.Status}.", url.Href);
+            return null;
+        }
+
+        var charset = resource.Charset ?? (string.IsNullOrWhiteSpace(charsetAttribute) ? document.CharacterSet : charsetAttribute.Trim());
+        return new ScriptSource(DecodeText(resource.Body, charset), resource.Url.Href);
+    }
+
+    private enum ScriptKind { Classic, Module, Data }
+
+    private static readonly HashSet<string> JavaScriptMimeTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript",
+        "text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
+        "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript",
+        "text/x-ecmascript", "text/x-javascript",
+    };
+
+    /// <summary>The script's type (HTML "prepare the script element"): classic, module, or a data block that never runs.</summary>
+    private static ScriptKind ScriptKindOf(Element script)
+    {
+        var type = script.GetAttribute("type");
+        var language = script.GetAttribute("language");
+        if (type is null ? string.IsNullOrEmpty(language) : type.Length == 0)
+        {
+            return ScriptKind.Classic;
+        }
+
+        var essence = (type ?? "text/" + language).Trim(' ', '\t', '\n', '\f', '\r');
+        if (JavaScriptMimeTypes.Contains(essence))
+        {
+            return ScriptKind.Classic;
+        }
+
+        return essence.Equals("module", StringComparison.OrdinalIgnoreCase) ? ScriptKind.Module : ScriptKind.Data;
     }
 
     private async Task<IReadOnlyList<StyleSheet>> LoadStyleSheetsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
@@ -417,12 +733,12 @@ internal sealed class Page : IDisposable
             if (element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
                 var sheet = ParseSheet(element.TextContent ?? string.Empty, baseUrl, document.Mode);
-                pending.Add(WithImportsAsync(sheet, document.Mode, 0, cancellationToken));
+                pending.Add(WithImportsAsync(sheet, document, 0, cancellationToken));
             }
             else if (element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)
                 && element.GetAttribute("href") is { Length: > 0 } href && Url.TryParse(href, baseUrl, out var url))
             {
-                pending.Add(LoadSheetAsync(url!, document.Mode, 0, cancellationToken));
+                pending.Add(LoadSheetAsync(url!, document, 0, cancellationToken));
             }
         }
 
@@ -436,12 +752,12 @@ internal sealed class Page : IDisposable
     }
 
     /// <summary>A linked or imported sheet with its imports before it; empty if it cannot be loaded.</summary>
-    private async Task<List<StyleSheet>> LoadSheetAsync(Url url, DocumentMode mode, int depth, CancellationToken cancellationToken)
+    private async Task<List<StyleSheet>> LoadSheetAsync(Url url, Document document, int depth, CancellationToken cancellationToken)
     {
         LoadedResource resource;
         try
         {
-            resource = await _loader.LoadAsync(url, RequestDestination.Style, cancellationToken);
+            resource = await _loader.LoadAsync(url, RequestDestination.Style, CookieContext.Subresource(document.Url), cancellationToken);
         }
         catch (NetException)
         {
@@ -453,19 +769,40 @@ internal sealed class Page : IDisposable
             return [];
         }
 
-        var sheet = ParseSheet(DecodeText(resource.Body, resource.Charset), resource.Url, mode);
-        return await WithImportsAsync(sheet, mode, depth, cancellationToken);
+        var sheet = ParseSheet(DecodeText(resource.Body, resource.Charset), resource.Url, document.Mode);
+        return await WithImportsAsync(sheet, document, depth, cancellationToken);
     }
 
-    private async Task<List<StyleSheet>> WithImportsAsync(StyleSheet sheet, DocumentMode mode, int depth, CancellationToken cancellationToken)
+    private async Task<List<StyleSheet>> WithImportsAsync(StyleSheet sheet, Document document, int depth, CancellationToken cancellationToken)
     {
         var result = new List<StyleSheet>();
         if (depth < MaxImportDepth)
         {
-            var imports = sheet.Rules.OfType<ImportRule>().Select(rule => LoadSheetAsync(rule.Url, mode, depth + 1, cancellationToken)).ToList();
-            foreach (var import in imports)
+            var rules = sheet.Rules.OfType<ImportRule>().ToList();
+            var imports = rules.Select(rule => LoadSheetAsync(rule.Url, document, depth + 1, cancellationToken)).ToList();
+
+            // The @layer statements before the imports declare the layer order first (`@layer theme, base; @import ...
+            // layer(base)`), so they go ahead of the imported sheets; the sheet keeps them too, declaring a layer twice is harmless.
+            var leadingStatements = sheet.Rules.TakeWhile(rule => rule is LayerStatementRule or ImportRule).OfType<LayerStatementRule>().ToList<CssRule>();
+            if (rules.Exists(rule => rule.Layered) && leadingStatements.Count > 0)
             {
-                result.AddRange(await import);
+                result.Add(sheet with { Rules = leadingStatements });
+            }
+
+            for (var i = 0; i < imports.Count; i++)
+            {
+                var rule = rules[i];
+                var sheets = await imports[i];
+                if (!rule.Layered || sheets.Count == 0)
+                {
+                    result.AddRange(sheets);
+                    continue;
+                }
+
+                // @import ... layer(name): the target and its own imports all belong to one cascade layer (one shared layer
+                // for the anonymous `layer` too), so they become one sheet with one layer block. The style engine reads only
+                // the rules and the origin of a sheet; URLs in the rules are already resolved.
+                result.Add(sheets[0] with { Rules = [new LayerBlockRule(rule.LayerName, sheets.SelectMany(s => s.Rules).ToList())] });
             }
         }
 
@@ -480,9 +817,25 @@ internal sealed class Page : IDisposable
     {
         try
         {
-            var resource = await _loader.LoadAsync(url, RequestDestination.Image, cancellationToken);
+            var resource = await _loader.LoadAsync(url, RequestDestination.Image, CookieContext.Subresource(document.Url), cancellationToken);
             if (resource.Status is < 200 or >= 300)
             {
+                return;
+            }
+
+            if (ImageCache.IsSvg(resource.Body, resource.MimeType))
+            {
+                // Parsed now, rasterised at the size it is drawn at (RenderingPipeline); broken without an SVG decoder.
+                var vectors = _services.VectorImages;
+                var vector = vectors is null ? null
+                    : await Task.Run(() => vectors.Decode(resource.Body, resource.MimeType), cancellationToken);
+                if (vector is null || cancellationToken.IsCancellationRequested || _document != document)
+                {
+                    return;
+                }
+
+                _images.Add(url, vector);
+                document.MarkLayoutDirty();
                 return;
             }
 
@@ -501,6 +854,75 @@ internal sealed class Page : IDisposable
         }
     }
 
+    /// <summary>
+    /// Loads the first source of an @font-face rule that gives a usable font (url() in a supported format, fetched through
+    /// the Net contract, or local() of an installed font) and adds it to the page's fonts. A broken file falls through to
+    /// the next source; with none the text keeps its fallback font.
+    /// </summary>
+    private async Task LoadFontAsync(Document document, FontFaceRule rule, CancellationToken cancellationToken)
+    {
+        var descriptor = new WebFontDescriptor(rule.Family)
+        {
+            MinWeight = rule.MinWeight,
+            MaxWeight = rule.MaxWeight,
+            Slant = rule.Style switch { FontStyle.Italic => FontSlant.Italic, FontStyle.Oblique => FontSlant.Oblique, _ => FontSlant.Upright },
+            MinStretch = rule.MinStretch,
+            MaxStretch = rule.MaxStretch,
+            UnicodeRanges = rule.UnicodeRanges.Select(range => new CodePointRange(range.First, range.Last)).ToList(),
+        };
+        foreach (var source in rule.Sources)
+        {
+            ReadOnlyMemory<byte>? data = null;
+            if (source.LocalName is { } local)
+            {
+                var installed = _services.Fonts.Match(new FontQuery([local], descriptor.MinWeight, descriptor.Slant));
+                if (string.Equals(installed.FamilyName, local, StringComparison.OrdinalIgnoreCase))
+                {
+                    data = installed.Data;
+                }
+            }
+            else if (source.Url is { } url && IsSupportedFontFormat(source.Format))
+            {
+                try
+                {
+                    var resource = await _loader.LoadAsync(url, RequestDestination.Font, CookieContext.Subresource(document.Url), cancellationToken);
+                    if (resource.Status is >= 200 and < 300)
+                    {
+                        data = resource.Body;
+                    }
+                }
+                catch (NetException)
+                {
+                    // An unreachable source falls through to the next one.
+                }
+            }
+
+            if (cancellationToken.IsCancellationRequested || _document != document)
+            {
+                return;
+            }
+
+            if (data is not { } bytes)
+            {
+                continue;
+            }
+
+            try
+            {
+                _fonts.AddWebFont(bytes, descriptor);
+                document.MarkLayoutDirty();
+                return;
+            }
+            catch (FontLoadException)
+            {
+                // A broken font file: try the next source.
+            }
+        }
+    }
+
+    /// <summary>TrueType, OpenType and WOFF 1.0; a source without format() is tried. WOFF2 is not supported yet.</summary>
+    private static bool IsSupportedFontFormat(string? format) => format is null or "truetype" or "opentype" or "woff";
+
     private static List<Url> CollectImageUrls(Document document, Url baseUrl)
     {
         var urls = new List<Url>();
@@ -511,9 +933,15 @@ internal sealed class Page : IDisposable
                 urls.Add(source);
             }
 
-            if (ElementStyle.Of(element)?.Style.BackgroundImage is { } background)
+            if (ElementStyle.Of(element)?.Style is { } style)
             {
-                urls.Add(background);
+                foreach (var layer in style.BackgroundLayers)
+                {
+                    if (layer.Image is UrlImage { Url: var background })
+                    {
+                        urls.Add(background);
+                    }
+                }
             }
         }
 

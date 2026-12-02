@@ -1,0 +1,204 @@
+using System.IO.Pipelines;
+using ManagedWebEngine.Host.Headless;
+using ManagedWebEngine.Host.Headless.Tests;
+using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+namespace ManagedWebEngine.Mcp.Tests;
+
+/// <summary>
+/// The MCP tools called in-process through a real MCP client and server over in-memory pipes, against the local test
+/// pages in Pages/ (file: URLs, embedded fonts).
+/// </summary>
+public sealed class BrowserToolsTests : IAsyncLifetime
+{
+    private static readonly string FirstPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "first.html")).AbsoluteUri;
+    private static readonly string SecondPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "second.html")).AbsoluteUri;
+
+    private readonly CancellationTokenSource _stop = new();
+    private BrowserSession _session = null!;
+    private ServiceProvider _services = null!;
+    private Task _server = null!;
+    private McpClient _client = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        var toServer = new Pipe();
+        var toClient = new Pipe();
+        _session = new BrowserSession(HeadlessEngine.Start(), TimeSpan.FromSeconds(30));
+        var services = new ServiceCollection();
+        services.AddSingleton(_session);
+        services.AddMcpServer()
+            .WithStreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream())
+            .WithTools<BrowserTools>();
+        _services = services.BuildServiceProvider();
+        _server = _services.GetRequiredService<McpServer>().RunAsync(_stop.Token);
+        _client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()),
+            cancellationToken: TestContext.Current.CancellationToken);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _client.DisposeAsync();
+        await _stop.CancelAsync();
+        try
+        {
+            await _server;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        await _services.DisposeAsync();
+        await _session.DisposeAsync();
+        _stop.Dispose();
+    }
+
+    [Fact]
+    public async Task Server_lists_the_tools()
+    {
+        var tools = await _client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["back", "click", "forward", "navigate", "read_page", "reload", "screenshot", "scroll"],
+            tools.Select(t => t.Name).Order());
+    }
+
+    [Fact]
+    public async Task Navigate_loads_the_page()
+    {
+        var text = await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        Assert.Contains("title \"First page\"", text);
+        Assert.Contains(FirstPage, text);
+    }
+
+    [Fact]
+    public async Task Read_page_lists_the_links_with_markers_and_marks_headings()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        var text = await CallTextAsync("read_page");
+
+        Assert.Contains("Title: First page", text);
+        Assert.Contains("# Welcome", text);
+        Assert.Contains("Go to the [1] second page or [2] somewhere else.", text);
+        Assert.Contains($"[1] second page -> {SecondPage}", text);
+        Assert.Contains("[2] somewhere else -> https://example.test/elsewhere", text);
+    }
+
+    [Fact]
+    public async Task Click_by_link_index_navigates_and_back_returns_to_the_first_page()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        var clicked = await CallTextAsync("click", new() { ["link"] = 1 });
+        Assert.Contains("title \"Second page\"", clicked);
+        Assert.Contains("Title: Second page", await CallTextAsync("read_page"));
+
+        var back = await CallTextAsync("back");
+        Assert.Contains("title \"First page\"", back);
+
+        var forward = await CallTextAsync("forward");
+        Assert.Contains("title \"Second page\"", forward);
+    }
+
+    [Fact]
+    public async Task Click_on_a_point_without_link_does_nothing()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        var text = await CallTextAsync("click", new() { ["x"] = 50, ["y"] = 50 });
+
+        Assert.Contains("there is no link", text);
+        Assert.Contains("Title: First page", await CallTextAsync("read_page"));
+    }
+
+    [Fact]
+    public async Task Screenshot_returns_a_png_with_the_probe_pixels()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        var png = PngReader.Read(await CallImageAsync(new() { ["full_page"] = false }));
+
+        Assert.Equal(BrowserSession.ViewportWidth, png.Width);
+        Assert.Equal(BrowserSession.ViewportHeight, png.Height);
+        png.AssertColor(100, 50, 255, 0, 0);
+        png.AssertColor(500, 50, 255, 255, 255);
+    }
+
+    [Fact]
+    public async Task Full_page_screenshot_covers_the_whole_document()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        var png = PngReader.Read(await CallImageAsync(new() { ["full_page"] = true }));
+
+        Assert.True(png.Height > 3000, $"height {png.Height}");
+        png.AssertColor(100, 50, 255, 0, 0);
+        png.AssertColor(100, 2000, 0, 255, 0);
+    }
+
+    [Fact]
+    public async Task Scroll_changes_the_scroll_position()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        var text = await CallTextAsync("scroll", new() { ["dy"] = 500 });
+
+        Assert.Contains("scroll y 500 ", text);
+        // The red probe at the top has scrolled out of the viewport.
+        var png = PngReader.Read(await CallImageAsync(new() { ["full_page"] = false }));
+        png.AssertColor(100, 50, 0, 255, 0);
+    }
+
+    [Fact]
+    public async Task Reload_loads_the_page_again()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        Assert.Contains("title \"First page\"", await CallTextAsync("reload"));
+    }
+
+    [Fact]
+    public async Task Tools_report_errors_as_tool_errors()
+    {
+        var beforeNavigate = await CallAsync("read_page");
+        Assert.True(beforeNavigate.IsError);
+        Assert.Contains("call navigate first", TextOf(beforeNavigate));
+
+        var failed = await CallAsync("navigate", new() { ["url"] = "not a url" });
+        Assert.True(failed.IsError);
+        Assert.Contains("failed", TextOf(failed));
+
+        var noLink = await CallAsync("click", new() { ["link"] = 99 });
+        Assert.True(noLink.IsError);
+        Assert.Contains("no link [99]", TextOf(noLink));
+
+        var noForward = await CallAsync("forward");
+        Assert.True(noForward.IsError);
+    }
+
+    private async Task<CallToolResult> CallAsync(string tool, Dictionary<string, object?>? arguments = null) =>
+        await _client.CallToolAsync(tool, arguments, cancellationToken: TestContext.Current.CancellationToken);
+
+    private async Task<string> CallTextAsync(string tool, Dictionary<string, object?>? arguments = null)
+    {
+        var result = await CallAsync(tool, arguments);
+        Assert.False(result.IsError == true, TextOf(result));
+        return TextOf(result);
+    }
+
+    private async Task<byte[]> CallImageAsync(Dictionary<string, object?> arguments)
+    {
+        var result = await CallAsync("screenshot", arguments);
+        Assert.False(result.IsError == true, TextOf(result));
+        var image = Assert.IsType<ImageContentBlock>(Assert.Single(result.Content));
+        Assert.Equal("image/png", image.MimeType);
+        return image.DecodedData.ToArray();
+    }
+
+    private static string TextOf(CallToolResult result) =>
+        string.Join("\n", result.Content.OfType<TextContentBlock>().Select(t => t.Text));
+}

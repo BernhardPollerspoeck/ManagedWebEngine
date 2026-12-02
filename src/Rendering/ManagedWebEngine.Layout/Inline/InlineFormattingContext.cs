@@ -2,6 +2,8 @@ using ManagedWebEngine.Css;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
 
+using ManagedWebEngine.Layout.Positioned;
+
 namespace ManagedWebEngine.Layout.Inline;
 
 /// <summary>
@@ -21,14 +23,14 @@ public sealed class InlineFormattingContext : IFormattingContext
         var style = box.Style;
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var ctx = context;
-        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, () => ComputeIntrinsicSizes(box, ctx));
+        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, ctx, () => ComputeIntrinsicSizes(box, ctx));
         var contentLeft = edges.Border.Left + edges.Padding.Left;
         var contentTop = edges.Border.Top + edges.Padding.Top;
         var contentWidth = Math.Max(0, borderWidth - contentLeft - edges.Border.Right - edges.Padding.Right);
         var definiteHeight = LayoutHelpers.DefiniteContentBlockSize(box, edges, space);
 
         var items = InlineItemCollector.Collect(box);
-        var paragraph = Prepare(items, context);
+        var paragraph = Prepare(box, items, context);
         var atomics = new Dictionary<InlineItem, (LayoutResult Result, Edges Margin)>();
         foreach (var item in items)
         {
@@ -41,23 +43,34 @@ public sealed class InlineFormattingContext : IFormattingContext
             }
         }
 
+        // A box that establishes a block formatting context starts without floats and contains its own (CSS 2.2 §10.6.7).
+        var establishesBfc = box is not BlockContainerBox { EstablishesBfc: false };
+        var incoming = establishesBfc ? ExclusionSpace.Empty : space.Exclusions ?? ExclusionSpace.Empty;
+        var flow = new LineFlow(box, context, contentLeft, contentTop, contentWidth, definiteHeight, atomics,
+            incoming.Translate(-contentLeft, -contentTop));
         var lines = BreakLines(items, paragraph, contentWidth, contentWidth,
-            item => atomics[item].Result.Fragment.Size.Width + atomics[item].Margin.Left + atomics[item].Margin.Right);
+            item => atomics[item].Result.Fragment.Size.Width + atomics[item].Margin.Left + atomics[item].Margin.Right, flow);
+        flow.PlaceQueued();
 
-        var children = new List<Fragment>();
-        var y = 0f;
-        float? firstBaseline = null;
-        float? lastBaseline = null;
-        for (var i = 0; i < lines.Count; i++)
+        var children = flow.Fragments;
+        var y = flow.Y;
+        var firstBaseline = flow.FirstBaseline;
+        var lastBaseline = flow.LastBaseline;
+        if (style.TextOverflow == TextOverflow.Ellipsis && LayoutHelpers.ClipsOverflow(style))
         {
-            var line = lines[i];
-            var isLast = i == lines.Count - 1 || line.EndsWithForcedBreak;
-            var builder = new LineBuilder(box, context, contentWidth, definiteHeight, atomics);
-            var fragment = builder.Build(line, isLast, new Point(contentLeft, contentTop + y));
-            children.Add(fragment);
-            firstBaseline ??= contentTop + y + fragment.Baseline;
-            lastBaseline = contentTop + y + fragment.Baseline;
-            y += fragment.Size.Height;
+            for (var i = 0; i < children.Count; i++)
+            {
+                if (children[i] is LineFragment line)
+                {
+                    children[i] = Ellipsize(line, style, line.Size.Width, context);
+                }
+            }
+        }
+
+        AddDroppedOutOfFlow(items, lines, [.. flow.LineTops], y, new Point(contentLeft, contentTop), children);
+        if (establishesBfc && flow.Exclusions.Bottom is { } floatBottom)
+        {
+            y = Math.Max(y, floatBottom);
         }
 
         if (items.FirstOrDefault(item => item.Kind == InlineItemKind.Marker) is { } markerItem)
@@ -68,7 +81,7 @@ public sealed class InlineFormattingContext : IFormattingContext
             children.Insert(0, LayoutHelpers.MoveTo(marker.Fragment, new Point(contentLeft - marker.Fragment.Size.Width, markerY)));
         }
 
-        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, y);
+        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, y, borderWidth);
         var clips = LayoutHelpers.ClipsOverflow(style);
         var boxFragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
             children, clips, box.Background);
@@ -76,7 +89,36 @@ public sealed class InlineFormattingContext : IFormattingContext
         {
             FirstBaseline = clips ? null : firstBaseline,
             LastBaseline = clips ? null : lastBaseline,
+            Exclusions = establishesBfc || flow.Exclusions.IsEmpty ? null : flow.Exclusions.Translate(contentLeft, contentTop),
         };
+    }
+
+    // Absolutely positioned boxes on lines that were dropped as empty (CSS 2.2 §9.4.2) keep their static position at the
+    // start of the next line, or below the last line.
+    private static void AddDroppedOutOfFlow(List<InlineItem> items, List<LineData> lines, float[] lineTops, float bottom, Point content,
+        List<Fragment> children)
+    {
+        var placed = lines.SelectMany(l => l.Pieces).Where(p => p.Item.Kind == InlineItemKind.OutOfFlow).Select(p => p.Item).ToHashSet();
+        for (var index = 0; index < items.Count; index++)
+        {
+            var item = items[index];
+            if (item.Kind != InlineItemKind.OutOfFlow || placed.Contains(item))
+            {
+                continue;
+            }
+
+            var top = bottom;
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (lines[i].Pieces.Count > 0 && items.IndexOf(lines[i].Pieces[0].Item) > index)
+                {
+                    top = lineTops[i];
+                    break;
+                }
+            }
+
+            children.Add(PositionedLayout.Placeholder(item.Box, new Point(content.X, content.Y + top)));
+        }
     }
 
     public IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context)
@@ -98,7 +140,7 @@ public sealed class InlineFormattingContext : IFormattingContext
     {
         ArgumentNullException.ThrowIfNull(context);
         var items = InlineItemCollector.Collect(box);
-        var paragraph = Prepare(items, context);
+        var paragraph = Prepare(box, items, context);
         var sizes = new Dictionary<InlineItem, (IntrinsicSizes Sizes, float Margins)>();
         foreach (var item in items)
         {
@@ -113,12 +155,39 @@ public sealed class InlineFormattingContext : IFormattingContext
             .Select(line => line.Width).DefaultIfEmpty(0).Max();
         var max = BreakLines(items, paragraph, float.PositiveInfinity, 0, item => sizes[item].Sizes.MaxContent + sizes[item].Margins)
             .Select(line => line.Width).DefaultIfEmpty(0).Max();
-        return (min, max);
+
+        // Floats: the widest one sets a lower bound; at max-content the floats of a row sit beside the longest line
+        // (a float with clear starts a new row).
+        var row = 0f;
+        var widestRow = 0f;
+        foreach (var item in items.Where(item => item.Kind == InlineItemKind.Float))
+        {
+            var floatSizes = context.GetIntrinsicSizes(item.Box);
+            var margins = LayoutHelpers.FixedMargin(item.Box.Style.MarginLeft) + LayoutHelpers.FixedMargin(item.Box.Style.MarginRight);
+            min = Math.Max(min, floatSizes.MinContent + margins);
+            if (item.Box.Style.Clear != Clear.None)
+            {
+                row = 0;
+            }
+
+            row += floatSizes.MaxContent + margins;
+            widestRow = Math.Max(widestRow, row);
+        }
+
+        return (min, max + widestRow);
     }
 
-    /// <summary>Shapes the text items and finds the break opportunities of the whole paragraph.</summary>
-    private static Paragraph Prepare(List<InlineItem> items, ILayoutContext context)
+    /// <summary>
+    /// Resolves the bidi levels of the paragraph, shapes the text items per level run and finds the break opportunities of
+    /// the whole paragraph.
+    /// </summary>
+    private static Paragraph Prepare(Box container, List<InlineItem> items, ILayoutContext context)
     {
+        if (context.BidiResolver is { } resolver)
+        {
+            ResolveLevels(container, items, resolver);
+        }
+
         var text = new System.Text.StringBuilder();
         var wrap = new List<bool>();
         foreach (var item in items)
@@ -133,7 +202,7 @@ public sealed class InlineFormattingContext : IFormattingContext
                     wrap.Add(allowed);
                 }
 
-                var shaped = context.Shaper.Shape(item.Text, LayoutHelpers.ShapeOptionsOf(item.Box.Style));
+                var shaped = Shape(item, context);
                 var advances = new float[item.Text.Length];
                 foreach (var run in shaped.Runs)
                 {
@@ -163,6 +232,101 @@ public sealed class InlineFormattingContext : IFormattingContext
         return new Paragraph(breaks, wrap.ToArray());
     }
 
+    // CSS Writing Modes 3 §2.4: the paragraph's text with the bidi controls of the inline boxes' unicode-bidi around their
+    // content; the container's direction is the paragraph direction (plaintext: from the first strong character).
+    private static void ResolveLevels(Box container, List<InlineItem> items, IBidiResolver resolver)
+    {
+        var text = new System.Text.StringBuilder();
+        var positions = new List<int>();
+        foreach (var item in items)
+        {
+            var style = item.Box.Style;
+            var rtl = style.Direction == Direction.Rtl;
+            switch (item.Kind)
+            {
+                case InlineItemKind.Text:
+                    positions.Add(text.Length);
+                    text.Append(item.Text);
+                    break;
+                case InlineItemKind.Atomic:
+                    positions.Add(text.Length);
+                    text.Append('\uFFFC');
+                    break;
+                case InlineItemKind.Open:
+                    text.Append(style.UnicodeBidi switch
+                    {
+                        UnicodeBidi.Embed => rtl ? "\u202B" : "\u202A",
+                        UnicodeBidi.Isolate => rtl ? "\u2067" : "\u2066",
+                        UnicodeBidi.BidiOverride => rtl ? "\u202E" : "\u202D",
+                        UnicodeBidi.IsolateOverride => rtl ? "\u2067\u202E" : "\u2066\u202D",
+                        UnicodeBidi.Plaintext => "\u2068",
+                        _ => string.Empty,
+                    });
+                    break;
+                case InlineItemKind.Close:
+                    text.Append(style.UnicodeBidi switch
+                    {
+                        UnicodeBidi.Embed or UnicodeBidi.BidiOverride => "\u202C",
+                        UnicodeBidi.Isolate or UnicodeBidi.Plaintext => "\u2069",
+                        UnicodeBidi.IsolateOverride => "\u202C\u2069",
+                        _ => string.Empty,
+                    });
+                    break;
+            }
+        }
+
+        var levels = new byte[text.Length];
+        TextDirection? direction = container.Style.UnicodeBidi == UnicodeBidi.Plaintext ? null
+            : container.Style.Direction == Direction.Rtl ? TextDirection.Rtl : TextDirection.Ltr;
+        resolver.ResolveLevels(text.ToString(), direction, levels);
+        var next = 0;
+        foreach (var item in items)
+        {
+            if (item.Kind is InlineItemKind.Text or InlineItemKind.Atomic)
+            {
+                var start = positions[next++];
+                item.Levels = levels[start..(start + Math.Max(1, item.Text.Length))];
+            }
+        }
+    }
+
+    // One shaping call per run of one bidi level, in that level's direction; clusters are indices into the item's text.
+    private static ShapedText Shape(InlineItem item, ILayoutContext context)
+    {
+        var options = LayoutHelpers.ShapeOptionsOf(item.Box.Style);
+        if (item.Levels.Length == 0)
+        {
+            return context.Shaper.Shape(item.Text, options);
+        }
+
+        var runs = new List<GlyphRun>();
+        var width = 0f;
+        for (var start = 0; start < item.Text.Length;)
+        {
+            var end = start + 1;
+            while (end < item.Text.Length && item.Levels[end] == item.Levels[start])
+            {
+                end++;
+            }
+
+            var rtl = (item.Levels[start] & 1) == 1;
+            var shaped = context.Shaper.Shape(item.Text.AsSpan(start, end - start),
+                options with { Direction = rtl ? TextDirection.Rtl : TextDirection.Ltr });
+            var levelRuns = shaped.Runs.Select(run => new GlyphRun(run.Font, run.SizePx, run.TextStart + start, run.TextLength,
+                run.GlyphIds, run.Advances, run.Offsets, [.. run.Clusters.Select(c => c + start)], run.Width)).ToList();
+            if (rtl)
+            {
+                levelRuns.Reverse();
+            }
+
+            runs.AddRange(levelRuns);
+            width += shaped.Width;
+            start = end;
+        }
+
+        return new ShapedText(runs, width);
+    }
+
     private sealed record Paragraph(LineBreakKind[] Breaks, bool[] Wrap)
     {
         /// <summary>A break before paragraph index i is allowed, and the content before it may wrap.</summary>
@@ -171,8 +335,9 @@ public sealed class InlineFormattingContext : IFormattingContext
     }
 
     /// <summary>Greedy line breaking: content between two break opportunities moves to the next line as a whole.</summary>
+    /// <param name="flow">With layout: places the lines next to the floats as they are broken; null for intrinsic sizes.</param>
     private static List<LineData> BreakLines(List<InlineItem> items, Paragraph paragraph, float available, float percentageBase,
-        Func<InlineItem, float> atomicWidth)
+        Func<InlineItem, float> atomicWidth, LineFlow? flow = null)
     {
         var lines = new List<LineData>();
         var line = new LineData([]);
@@ -189,9 +354,14 @@ public sealed class InlineFormattingContext : IFormattingContext
             }
 
             var width = pending.Sum(p => p.Width);
-            if (line.HasContent && line.Width + width - TrailingSpace(pending) > available + Epsilon)
+            if (line.HasContent && line.Width + width - TrailingSpace(pending) > (flow?.Available ?? available) + Epsilon)
             {
                 Finish(forced: false);
+            }
+
+            if (!line.HasContent && flow is not null)
+            {
+                flow.FitDown(width - TrailingSpace(pending));
             }
 
             if (!line.HasContent)
@@ -218,11 +388,12 @@ public sealed class InlineFormattingContext : IFormattingContext
             pending.Clear();
         }
 
-        void Finish(bool forced)
+        void Finish(bool forced, bool last = false)
         {
             TrimTrailingSpace(line);
             line.EndsWithForcedBreak = forced;
             lines.Add(line);
+            flow?.LineFinished(line, last || forced);
             var stillOpen = new List<InlineBox>(line.OpenAtStart);
             foreach (var piece in line.Pieces)
             {
@@ -295,9 +466,16 @@ public sealed class InlineFormattingContext : IFormattingContext
                     pending.Add(new Piece(item, 0, 0, atomicWidth(item)));
                     paragraphIndex = item.ParagraphStart + 1;
                     break;
+                case InlineItemKind.OutOfFlow:
+                    pending.Add(new Piece(item, 0, 0, 0));
+                    break;
                 case InlineItemKind.ForcedBreak:
                     Commit(force: true);
                     Finish(forced: true);
+                    break;
+                case InlineItemKind.Float:
+                    flow?.Float(item, line.Width + pending.Sum(p => p.Width),
+                        line.HasContent || pending.Any(p => p.Item.Kind is InlineItemKind.Text or InlineItemKind.Atomic));
                     break;
             }
         }
@@ -305,11 +483,111 @@ public sealed class InlineFormattingContext : IFormattingContext
         Commit(force: true);
         if (line.Pieces.Count > 0)
         {
-            Finish(forced: false);
+            Finish(forced: false, last: true);
         }
 
         lines.RemoveAll(l => !l.IsVisible);
         return lines;
+    }
+
+    // CSS Overflow 4 §4.1 text-overflow: ellipsis: a line wider than the content box keeps the glyphs that fit before
+    // "…" (shaped with the block container's font) and ends with it; atomic inlines that cross the cut are hidden.
+    private static LineFragment Ellipsize(LineFragment line, ComputedStyle style, float contentWidth, ILayoutContext context)
+    {
+        if (RightEdge(line.Children, 0) <= contentWidth + Epsilon)
+        {
+            return line;
+        }
+
+        var ellipsis = context.Shaper.Shape("\u2026", LayoutHelpers.ShapeOptionsOf(style));
+        var limit = Math.Max(0, contentWidth - ellipsis.Width);
+        var end = 0f;
+        var children = Cut(line.Children, 0, limit, ref end);
+        var metrics = LayoutHelpers.MetricsOf(style, context.Fonts);
+        var x = end;
+        foreach (var run in ellipsis.Runs)
+        {
+            children.Add(new TextFragment(new Point(x, line.Baseline - metrics.Ascent), new Size(run.Width, metrics.Ascent + metrics.Descent),
+                null, style, run, metrics.Ascent));
+            x += run.Width;
+        }
+
+        return new LineFragment(line.Offset, line.Size, children, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak };
+    }
+
+    private static float RightEdge(IReadOnlyList<Fragment> fragments, float originX)
+    {
+        var right = 0f;
+        foreach (var fragment in fragments)
+        {
+            right = Math.Max(right, originX + fragment.Offset.X + fragment.Size.Width);
+        }
+
+        return right;
+    }
+
+    // The fragments left of limit (line coordinates); end grows to the right edge of what is kept.
+    private static List<Fragment> Cut(IReadOnlyList<Fragment> fragments, float originX, float limit, ref float end)
+    {
+        var kept = new List<Fragment>();
+        foreach (var fragment in fragments)
+        {
+            var left = originX + fragment.Offset.X;
+            var right = left + fragment.Size.Width;
+            if (right <= limit + Epsilon)
+            {
+                kept.Add(fragment);
+                end = Math.Max(end, right);
+                continue;
+            }
+
+            if (left >= limit)
+            {
+                continue;
+            }
+
+            switch (fragment)
+            {
+                case TextFragment text when CutRun(text.Glyphs, limit - left) is { } run:
+                    kept.Add(new TextFragment(text.Offset, new Size(run.Width, text.Size.Height), text.Node, text.Style, run, text.Baseline)
+                    {
+                        Text = text.Text,
+                        SourceOffsets = text.SourceOffsets,
+                    });
+                    end = Math.Max(end, left + run.Width);
+                    break;
+                case BoxFragment { Box: InlineBox } inline:
+                    var innerEnd = left;
+                    var children = Cut(inline.Children, left, limit, ref innerEnd);
+                    kept.Add(new BoxFragment(inline.Offset, new Size(innerEnd - left, inline.Size.Height), inline.Box, inline.Style,
+                        inline.Border, inline.Padding, children, inline.ClipsOverflow, inline.Background));
+                    end = Math.Max(end, innerEnd);
+                    break;
+            }
+        }
+
+        return kept;
+    }
+
+    // The leading glyphs of a run whose advances fit into width; null if not even the first one does.
+    private static GlyphRun? CutRun(GlyphRun run, float width)
+    {
+        var count = 0;
+        var used = 0f;
+        while (count < run.Advances.Length && used + run.Advances[count] <= width + Epsilon)
+        {
+            used += run.Advances[count];
+            count++;
+        }
+
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var textEnd = count < run.Clusters.Length ? run.Clusters[count] : run.TextStart + run.TextLength;
+        return new GlyphRun(run.Font, run.SizePx, run.TextStart, Math.Max(0, textEnd - run.TextStart), run.GlyphIds[..count],
+            run.Advances[..count], run.Offsets[..count], run.Clusters[..count], used);
     }
 
     private static float Sum(float[] advances, int start, int end)
@@ -332,7 +610,7 @@ public sealed class InlineFormattingContext : IFormattingContext
         for (var i = pieces.Count - 1; i >= 0; i--)
         {
             var piece = pieces[i];
-            if (piece.Item.Kind is InlineItemKind.Close or InlineItemKind.Open)
+            if (piece.Item.Kind is InlineItemKind.Close or InlineItemKind.Open or InlineItemKind.OutOfFlow)
             {
                 continue;
             }
@@ -351,7 +629,7 @@ public sealed class InlineFormattingContext : IFormattingContext
         for (var i = 0; i < pieces.Count; i++)
         {
             var piece = pieces[i];
-            if (piece.Item.Kind == InlineItemKind.Open)
+            if (piece.Item.Kind is InlineItemKind.Open or InlineItemKind.OutOfFlow)
             {
                 continue;
             }
@@ -386,7 +664,8 @@ public sealed class InlineFormattingContext : IFormattingContext
         }
     }
 
-    internal readonly record struct Piece(InlineItem Item, int Start, int End, float Width);
+    /// <param name="Edge">Open and Close in visual order: whether this fragment of the inline box draws that side's edge.</param>
+    internal readonly record struct Piece(InlineItem Item, int Start, int End, float Width, bool Edge = true);
 
     /// <param name="OpenAtStart">Inline boxes that started on an earlier line and continue on this one.</param>
     internal sealed class LineData(IReadOnlyList<InlineBox> openAtStart)

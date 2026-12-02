@@ -4,7 +4,8 @@ namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
 /// Matches the own selector model against the own DOM, right to left (design 4.3.2: selector matching runs on our DOM,
-/// AngleSharp's matcher only works on its own elements). Dynamic pseudo-classes never match in M1; :link matches every
+/// AngleSharp's matcher only works on its own elements). The dynamic pseudo-classes :hover, :active, :focus,
+/// :focus-visible and :focus-within match <see cref="Element.State"/>, which Core sets from input; :link matches every
 /// a/area/link with href, as nothing is ever visited.
 /// </summary>
 internal static class SelectorMatcher
@@ -174,6 +175,11 @@ internal static class SelectorMatcher
         PseudoClass.Not => pseudo.Argument is { } not && !MatchesAny(not, element),
         PseudoClass.Is or PseudoClass.Where => pseudo.Argument is { } list && MatchesAny(list, element),
         PseudoClass.Link or PseudoClass.AnyLink => IsLink(element),
+        PseudoClass.Hover => (element.State & ElementState.Hover) != 0,
+        PseudoClass.Active => (element.State & ElementState.Active) != 0,
+        PseudoClass.Focus => (element.State & ElementState.Focus) != 0,
+        PseudoClass.FocusVisible => (element.State & ElementState.FocusVisible) != 0,
+        PseudoClass.FocusWithin => (element.State & ElementState.FocusWithin) != 0,
         _ => false,
     };
 

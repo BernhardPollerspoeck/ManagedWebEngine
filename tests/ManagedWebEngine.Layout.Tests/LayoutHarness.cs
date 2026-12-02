@@ -2,16 +2,19 @@ using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
+using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.TestDoubles;
+using ManagedWebEngine.Text.Unicode;
 
 namespace ManagedWebEngine.Layout.Tests;
 
 /// <summary>
 /// Styled DOMs built by hand (no cascade) and laid out with the real block, inline, flex and table contexts, the fixed-advance font
-/// (16px text: 8px per character, ascent 12.8, descent 3.2, normal line-height 16) and the space line breaker.
+/// (16px text: 8px per character, ascent 12.8, descent 3.2, normal line-height 16), the space line breaker and the UAX #9
+/// bidi resolver.
 /// </summary>
 internal sealed class LayoutHarness
 {
@@ -66,19 +69,27 @@ internal sealed class LayoutHarness
 
     public static FormattingContextSet Contexts()
     {
-        return new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), new FlexFormattingContext(), new TableFormattingContext());
+        return new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), new FlexFormattingContext(), new TableFormattingContext(),
+            new GridFormattingContext());
     }
 
     public LayoutServices Services()
     {
         var fonts = new FixedAdvanceFontSystem();
-        return new LayoutServices(fonts, new FixedAdvanceShaper(fonts), new SpaceLineBreaker(), Images, Contexts());
+        return new LayoutServices(fonts, new FixedAdvanceShaper(fonts), new SpaceLineBreaker(), Images, Contexts())
+        {
+            BidiResolver = new UnicodeBidiResolver(),
+        };
     }
 
     public FragmentTree Layout(float width = 800, float height = 600) =>
         new LayoutEngine(Services()).Layout(Document, new LayoutEnvironment(new Size(width, height), 1));
 
-    public BlockContainerBox BuildBoxes() => new BoxTreeBuilder(Images).Build(Document);
+    public BlockContainerBox BuildBoxes()
+    {
+        var fonts = new FixedAdvanceFontSystem();
+        return new BoxTreeBuilder(Images, fonts, new FixedAdvanceShaper(fonts)).Build(Document);
+    }
 }
 
 /// <summary>A fragment with its position in the document (top left of the initial containing block).</summary>

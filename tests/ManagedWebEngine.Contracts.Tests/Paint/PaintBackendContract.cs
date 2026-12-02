@@ -1,6 +1,7 @@
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.TestDoubles;
+using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Contracts.Tests.Paint;
 
@@ -72,6 +73,22 @@ public abstract class PaintBackendContract
     }
 
     [Fact]
+    public void Transform_maps_drawing_until_popped()
+    {
+        // Scale by 2 around the origin, then move right by 10: the 5x5 square covers 10..20 x 0..10.
+        var pixels = Render(new PixelSize(30, 20), 1,
+            new PushTransform(Matrix2D.Then(new Matrix2D(2, 0, 0, 2, 0, 0), Matrix2D.Translation(10, 0))),
+            new FillRect(new Rect(0, 0, 5, 5), Red),
+            new PopTransform(),
+            new FillRect(new Rect(0, 15, 5, 5), Blue));
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 30, 15, 5));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 30, 3, 3));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 30, 22, 5));
+        Assert.Equal((byte[])[255, 0, 0, 255], Pixel(pixels, 30, 2, 17));
+    }
+
+    [Fact]
     public void Image_is_resolved_through_the_resources()
     {
         var resources = new TestImages();
@@ -88,6 +105,57 @@ public abstract class PaintBackendContract
     {
         Assert.Throws<KeyNotFoundException>(() => Render(new PixelSize(10, 10), 1,
             new DrawImage(new ManagedWebEngine.Images.ImageId(99), new Rect(0, 0, 1, 1), new Rect(0, 0, 10, 10), ImageSampling.Smooth)));
+    }
+
+    [Fact]
+    public void Gradient_runs_from_start_to_end_inside_its_tile_and_area()
+    {
+        var gradient = new GradientPaint(GradientPaintKind.Linear, [new GradientColorStop(0, Red), new GradientColorStop(1, Blue)], false)
+        {
+            Start = new Point(0, 0), End = new Point(20, 0),
+        };
+
+        var pixels = Render(new PixelSize(40, 10), 1, new DrawGradient(new Rect(0, 0, 40, 10), new Rect(0, 0, 20, 10), TileRepeat.None, gradient));
+
+        var left = Pixel(pixels, 40, 0, 5);
+        var right = Pixel(pixels, 40, 19, 5);
+        Assert.True(left[2] > 230 && left[0] < 25, $"left end {string.Join(',', left)}");
+        Assert.True(right[0] > 230 && right[2] < 25, $"right end {string.Join(',', right)}");
+        var middle = Pixel(pixels, 40, 10, 5);
+        Assert.InRange(middle[0], 100, 155);
+        Assert.InRange(middle[2], 100, 155);
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 40, 30, 5));
+    }
+
+    [Fact]
+    public void Repeated_gradient_tiles_fill_the_area()
+    {
+        var gradient = new GradientPaint(GradientPaintKind.Linear,
+            [new GradientColorStop(0, Red), new GradientColorStop(0.5f, Red), new GradientColorStop(0.5f, Blue), new GradientColorStop(1, Blue)], false)
+        {
+            Start = new Point(0, 0), End = new Point(10, 0),
+        };
+
+        var pixels = Render(new PixelSize(40, 10), 1, new DrawGradient(new Rect(0, 0, 40, 10), new Rect(0, 0, 10, 10), TileRepeat.X, gradient));
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 40, 22, 5));
+        Assert.Equal((byte[])[255, 0, 0, 255], Pixel(pixels, 40, 37, 5));
+    }
+
+    [Fact]
+    public void Glyph_clip_without_outlines_hides_everything_until_popped()
+    {
+        // The test font system's face has no outlines, so the clip is empty.
+        var run = new DrawGlyphs(new FontFaceId(1), 16, new Point(0, 8), [1, 2], [new Point(0, 0), new Point(8, 0)], Red);
+
+        var pixels = Render(new PixelSize(20, 10), 1,
+            new PushGlyphClip([run]),
+            new FillRect(new Rect(0, 0, 20, 10), Red),
+            new PopClip(),
+            new FillRect(new Rect(10, 0, 10, 10), Blue));
+
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 20, 5, 5));
+        Assert.Equal((byte[])[255, 0, 0, 255], Pixel(pixels, 20, 15, 5));
     }
 
     [Fact]

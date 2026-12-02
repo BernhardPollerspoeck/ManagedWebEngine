@@ -1,8 +1,17 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
+using ManagedWebEngine.Cdp;
 using ManagedWebEngine.Host.Headless;
 
-// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]
-const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]";
+// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings]
+// serve --cdp-port <port> [--width 1024] [--height 768]
+const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings]\n"
+    + "       serve --cdp-port <port> [--width 1024] [--height 768]";
+
+if (args.Length >= 1 && args[0] == "serve")
+{
+    return await ServeAsync(args);
+}
 
 if (args.Length < 2 || args[0] != "render")
 {
@@ -16,6 +25,8 @@ var width = 1024;
 var height = 768;
 var scale = 1f;
 var fullPage = false;
+var printConsole = false;
+var printTimings = false;
 for (var i = 1; i < args.Length; i++)
 {
     var arg = args[i];
@@ -39,6 +50,12 @@ for (var i = 1; i < args.Length; i++)
             break;
         case "--full-page":
             fullPage = true;
+            break;
+        case "--console":
+            printConsole = true;
+            break;
+        case "--timings":
+            printTimings = true;
             break;
         default:
             if (target is null && !arg.StartsWith("--", StringComparison.Ordinal))
@@ -65,7 +82,13 @@ var url = File.Exists(target) ? new Uri(Path.GetFullPath(target)).AbsoluteUri : 
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 try
 {
-    var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage, output, timeout.Token);
+    var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage, output, timeout.Token,
+        printConsole ? message => Console.WriteLine(ConsoleLine.Format(message)) : null);
+    if (printTimings && result.Timings is { } timings)
+    {
+        Console.WriteLine(HeadlessRenderer.FormatTimings(timings));
+    }
+
     if (!result.Succeeded)
     {
         Console.Error.WriteLine($"Failed to render {url}: {result.Error}");
@@ -89,4 +112,83 @@ catch (Exception exception) when (exception is IOException or UnauthorizedAccess
 {
     Console.Error.WriteLine($"Failed to write {output}: {exception.Message}");
     return 1;
+}
+
+// Runs the CDP server on 127.0.0.1 until Ctrl+C, SIGTERM or the client's Browser.close; exit code 0 in all three cases.
+static async Task<int> ServeAsync(string[] args)
+{
+    int? port = null;
+    var width = 1024;
+    var height = 768;
+    for (var i = 1; i < args.Length; i++)
+    {
+        var hasValue = i + 1 < args.Length;
+        var value = hasValue && int.TryParse(args[i + 1], CultureInfo.InvariantCulture, out var parsed) ? parsed : -1;
+        switch (args[i])
+        {
+            case "--cdp-port" when value is >= 0 and <= 65535:
+                port = value;
+                i++;
+                break;
+            case "--width" when value > 0:
+                width = value;
+                i++;
+                break;
+            case "--height" when value > 0:
+                height = value;
+                i++;
+                break;
+            default:
+                Console.Error.WriteLine($"Invalid argument \"{args[i]}\".");
+                Console.Error.WriteLine(Usage);
+                return 2;
+        }
+    }
+
+    if (port is null)
+    {
+        Console.Error.WriteLine(Usage);
+        return 2;
+    }
+
+    // Ctrl+C (SIGINT) and SIGTERM end the wait below; the server itself does not touch the process's signals.
+    using var stop = new CancellationTokenSource();
+    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
+    using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
+
+    void Stop(PosixSignalContext context)
+    {
+        context.Cancel = true;
+        stop.Cancel();
+    }
+
+    await using var engine = HeadlessEngine.Start();
+    CdpServer server;
+    try
+    {
+        server = await CdpServer.StartAsync(engine, new CdpServerOptions { Port = port.Value, Width = width, Height = height }, stop.Token);
+    }
+    catch (IOException exception)
+    {
+        Console.Error.WriteLine($"Failed to listen on 127.0.0.1:{port}: {exception.Message}");
+        return 1;
+    }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested)
+    {
+        return 0;
+    }
+
+    await using (server)
+    {
+        Console.WriteLine($"DevTools listening on {server.BrowserWebSocketUrl}");
+        try
+        {
+            await server.Closed.WaitAsync(stop.Token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    return 0;
 }

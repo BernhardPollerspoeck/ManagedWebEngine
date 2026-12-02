@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sizing: 16:9 video placeholders</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; }
+  .video { aspect-ratio: 16 / 9; background: #222; color: #fff; padding: 8px; box-sizing: border-box; margin-bottom: 12px; }
+  .small { width: 320px; }
+  .capped { max-height: 120px; }
+  .tall { height: 90px; }
+  .grid { display: flex; gap: 12px; align-items: flex-start; }
+  .grid .video { width: 200px; }
+</style>
+</head>
+<body>
+<p>A full-width 16:9 placeholder:</p>
+<div class="video">Video (full width)</div>
+<p>A 320px wide placeholder:</p>
+<div class="video small">Video 320 &times; 180</div>
+<p>max-height caps the height:</p>
+<div class="video small capped">Video capped at 120px</div>
+<p>A fixed height gives the width:</p>
+<div class="video tall">Height 90px</div>
+<p>Placeholders in a flex row:</p>
+<div class="grid">
+  <div class="video">Clip 1</div>
+  <div class="video">Clip 2</div>
+  <div class="video">Clip 3</div>
+</div>
+</body>
+</html>

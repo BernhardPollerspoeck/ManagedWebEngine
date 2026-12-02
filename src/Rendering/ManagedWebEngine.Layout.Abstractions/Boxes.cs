@@ -10,12 +10,12 @@ public abstract class Box
 {
     private readonly List<Box> _children = [];
 
-    protected Box(Node? node, ComputedStyle style, BackgroundImage? background = null)
+    protected Box(Node? node, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background = null)
     {
         ArgumentNullException.ThrowIfNull(style);
         Node = node;
         Style = style;
-        Background = background;
+        Background = background ?? [];
     }
 
     /// <summary>Null for anonymous boxes.</summary>
@@ -23,8 +23,11 @@ public abstract class Box
 
     public ComputedStyle Style { get; }
 
-    /// <summary>Style.BackgroundImage resolved through IImageLookup by the builder; null if none, loading or broken.</summary>
-    public BackgroundImage? Background { get; }
+    /// <summary>
+    /// One entry per layer of Style.BackgroundLayers: its url image resolved through IImageLookup by the builder; null for
+    /// none, a gradient, or an image still loading or broken. Empty when no layer has an image.
+    /// </summary>
+    public IReadOnlyList<BackgroundImage?> Background { get; }
 
     public Box? Parent { get; private set; }
 
@@ -61,6 +64,9 @@ public enum FormattingContextKind : byte
     /// <summary>Laid out by the table context.</summary>
     Table,
 
+    /// <summary>Laid out by the grid context.</summary>
+    Grid,
+
     /// <summary>ReplacedBox, ListMarkerBox: laid out by the dispatcher itself.</summary>
     Atom,
 
@@ -74,7 +80,7 @@ public enum FormattingContextKind : byte
 /// <summary>ContentFormattingContext = Inline if ChildrenAreInline, else Block.</summary>
 public sealed class BlockContainerBox : Box
 {
-    public BlockContainerBox(Node? node, ComputedStyle style, bool childrenAreInline, bool establishesBfc, BackgroundImage? background = null)
+    public BlockContainerBox(Node? node, ComputedStyle style, bool childrenAreInline, bool establishesBfc, IReadOnlyList<BackgroundImage?>? background = null)
         : base(node, style, background)
     {
         ChildrenAreInline = childrenAreInline;
@@ -90,7 +96,7 @@ public sealed class BlockContainerBox : Box
 }
 
 /// <summary>Internal: &lt;span&gt;, &lt;a&gt;, ...; laid out by the inline context of its block container.</summary>
-public sealed class InlineBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+public sealed class InlineBox(Node? node, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background = null) : Box(node, style, background)
 {
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
 }
@@ -115,27 +121,41 @@ public sealed class LineBreakBox(Node? node, ComputedStyle style) : Box(node, st
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
 }
 
-/// <summary>Atom: &lt;img&gt;, resolved through IImageLookup by the builder. Image and NaturalSize are null while loading or broken.</summary>
+/// <summary>
+/// Atom: &lt;img&gt;, resolved through IImageLookup by the builder. Image and NaturalSize are null while loading or broken;
+/// NaturalSize is also null for an image without a natural size, whose NaturalRatio may still be known (an SVG with a viewBox).
+/// </summary>
 public sealed class ReplacedBox : Box
 {
-    public ReplacedBox(Node? node, ComputedStyle style, ImageId? image, Size? naturalSize, BackgroundImage? background = null)
+    public ReplacedBox(Node? node, ComputedStyle style, ImageId? image, Size? naturalSize, IReadOnlyList<BackgroundImage?>? background = null,
+        float? naturalRatio = null)
         : base(node, style, background)
     {
         Image = image;
         NaturalSize = naturalSize;
+        NaturalRatio = naturalRatio;
     }
 
     public ImageId? Image { get; }
 
     public Size? NaturalSize { get; }
 
+    /// <summary>The natural aspect ratio (width / height) when NaturalSize is null; null if the image has none.</summary>
+    public float? NaturalRatio { get; }
+
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Atom;
 }
 
 /// <summary>Flex.</summary>
-public sealed class FlexContainerBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+public sealed class FlexContainerBox(Node? node, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background = null) : Box(node, style, background)
 {
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Flex;
+}
+
+/// <summary>Grid: its children are the grid items (CSS Grid 1 §6.1), text runs wrapped in anonymous block containers.</summary>
+public sealed class GridContainerBox(Node? node, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background = null) : Box(node, style, background)
+{
+    public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Grid;
 }
 
 /// <summary>Table: the whole table, i.e. the table box plus its captions.</summary>
@@ -145,31 +165,31 @@ public sealed class TableWrapperBox(Node? node, ComputedStyle style) : Box(node,
 }
 
 /// <summary>Internal: the grid, laid out by the table context as part of the wrapper.</summary>
-public sealed class TableBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+public sealed class TableBox(Node? node, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background = null) : Box(node, style, background)
 {
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
 }
 
 /// <summary>Internal.</summary>
-public sealed class TableRowGroupBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+public sealed class TableRowGroupBox(Node? node, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background = null) : Box(node, style, background)
 {
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
 }
 
 /// <summary>Internal.</summary>
-public sealed class TableRowBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+public sealed class TableRowBox(Node? node, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background = null) : Box(node, style, background)
 {
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
 }
 
 /// <summary>Internal.</summary>
-public sealed class TableColumnBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+public sealed class TableColumnBox(Node? node, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background = null) : Box(node, style, background)
 {
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
 }
 
 /// <summary>Internal.</summary>
-public sealed class TableColumnGroupBox(Node? node, ComputedStyle style, BackgroundImage? background = null) : Box(node, style, background)
+public sealed class TableColumnGroupBox(Node? node, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background = null) : Box(node, style, background)
 {
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
 }
@@ -177,7 +197,7 @@ public sealed class TableColumnGroupBox(Node? node, ComputedStyle style, Backgro
 /// <summary>Block or Inline by its children, like a block container; the table context lays out its contents through LayoutChild.</summary>
 public sealed class TableCellBox : Box
 {
-    public TableCellBox(Node? node, ComputedStyle style, bool childrenAreInline, BackgroundImage? background = null)
+    public TableCellBox(Node? node, ComputedStyle style, bool childrenAreInline, IReadOnlyList<BackgroundImage?>? background = null)
         : base(node, style, background) => ChildrenAreInline = childrenAreInline;
 
     public bool ChildrenAreInline { get; }
@@ -189,7 +209,7 @@ public sealed class TableCellBox : Box
 /// <summary>Block or Inline by its children; the table context lays it out through LayoutChild.</summary>
 public sealed class TableCaptionBox : Box
 {
-    public TableCaptionBox(Node? node, ComputedStyle style, bool childrenAreInline, BackgroundImage? background = null)
+    public TableCaptionBox(Node? node, ComputedStyle style, bool childrenAreInline, IReadOnlyList<BackgroundImage?>? background = null)
         : base(node, style, background) => ChildrenAreInline = childrenAreInline;
 
     public bool ChildrenAreInline { get; }

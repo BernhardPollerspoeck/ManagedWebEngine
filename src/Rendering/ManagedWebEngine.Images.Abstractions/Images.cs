@@ -40,3 +40,32 @@ public sealed class Bitmap
 
 /// <summary>Assigned by Core's image cache.</summary>
 public readonly record struct ImageId(int Value);
+
+/// <summary>
+/// Decodes vector images (SVG) into <see cref="IVectorImage"/>s, which are rasterised later at the size they are drawn at.
+/// Synchronous, CPU-bound; a broken image is not an exception. Raster formats stay with <see cref="IImageDecoder"/>.
+/// </summary>
+public interface IVectorImageDecoder
+{
+    /// <summary>Parses the document. Null if the data is broken or not a vector image this decoder reads.</summary>
+    IVectorImage? Decode(ReadOnlySpan<byte> data, string? mimeTypeHint);
+}
+
+/// <summary>A parsed vector image. Its methods may be called from one thread at a time.</summary>
+public interface IVectorImage
+{
+    /// <summary>The natural dimensions in CSS px (from width, height and viewBox); each may be missing.</summary>
+    NaturalDimensions Natural { get; }
+
+    /// <summary>
+    /// Draws the image into a bitmap of exactly <paramref name="width"/> by <paramref name="height"/> device pixels,
+    /// the whole image scaled into it as the image's own aspect-ratio rules say. Null if the size is not positive.
+    /// </summary>
+    Bitmap? Rasterize(int width, int height);
+}
+
+/// <summary>
+/// Natural width, height and aspect ratio (width / height) of an image (CSS Images 3, §4.1). A raster image has all three;
+/// an SVG with only a viewBox has just the ratio; an SVG without width, height and viewBox has none.
+/// </summary>
+public readonly record struct NaturalDimensions(float? Width, float? Height, float? AspectRatio);

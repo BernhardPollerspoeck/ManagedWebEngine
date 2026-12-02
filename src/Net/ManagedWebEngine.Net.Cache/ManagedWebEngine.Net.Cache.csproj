@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Net.Cache</RootNamespace>
+    <Description>The in-memory HTTP cache of ManagedWebEngine: size-limited, least recently used entries go first (RFC 9111 subset).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+  </ItemGroup>
+</Project>

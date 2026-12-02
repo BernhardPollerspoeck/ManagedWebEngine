@@ -9,12 +9,24 @@ namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// The image cache of one page (design section 4.8): assigns <see cref="ImageId"/>s to decoded images by URL and answers
-/// layout (<see cref="IImageLookup"/>) and paint (<see cref="IPaintResources"/>). Engine thread only.
+/// layout (<see cref="IImageLookup"/>) and paint (<see cref="IPaintResources"/>). Vector images (SVG) are kept parsed and
+/// rasterised per frame at the size they are drawn at times the device scale (<see cref="RasterizeVectorImages"/>).
+/// Engine thread only.
 /// </summary>
 internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResources
 {
+    // A raster larger than this per side is drawn scaled up by the paint backend instead.
+    private const int MaxRasterSide = 8192;
+
+    // How far into the data the root <svg> element is looked for (after an XML declaration, comments, a doctype).
+    private const int SvgSniffLength = 1024;
+
     private readonly Dictionary<Url, ImageId> _byUrl = [];
-    private readonly List<Bitmap> _bitmaps = [];
+
+    // Indexed by ImageId; null at the id of a vector image, which is drawn only through its rasters.
+    private readonly List<Bitmap?> _bitmaps = [];
+    private readonly Dictionary<ImageId, IVectorImage> _vectors = [];
+    private readonly Dictionary<(ImageId Image, int Width, int Height), ImageId?> _rasters = [];
 
     /// <summary>The base URL against which &lt;img src&gt; is resolved: the current document's.</summary>
     public Url? BaseUrl { get; set; }
@@ -25,10 +37,20 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
         _bitmaps.Add(bitmap);
     }
 
+    public void Add(Url url, IVectorImage image)
+    {
+        var id = new ImageId(_bitmaps.Count);
+        _byUrl[url] = id;
+        _bitmaps.Add(null);
+        _vectors[id] = image;
+    }
+
     public void Clear()
     {
         _byUrl.Clear();
         _bitmaps.Clear();
+        _vectors.Clear();
+        _rasters.Clear();
     }
 
     public bool TryGetImage(Element element, out Size naturalSize, out ImageId image)
@@ -43,23 +65,128 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
         return false;
     }
 
+    /// <summary>A vector image without a complete natural size reports 0 by 0 (layout then uses its ratio).</summary>
     public bool TryGetImage(Url url, out Size naturalSize, out ImageId image)
     {
-        if (_byUrl.TryGetValue(url, out image))
+        if (!_byUrl.TryGetValue(url, out image))
         {
-            var bitmap = _bitmaps[image.Value];
-            naturalSize = new Size(bitmap.Width, bitmap.Height);
+            naturalSize = default;
+            return false;
+        }
+
+        if (_vectors.TryGetValue(image, out var vector))
+        {
+            naturalSize = vector.Natural is { Width: { } width, Height: { } height } ? new Size(width, height) : default;
             return true;
         }
 
-        naturalSize = default;
-        return false;
+        var bitmap = _bitmaps[image.Value]!;
+        naturalSize = new Size(bitmap.Width, bitmap.Height);
+        return true;
     }
+
+    public float? GetNaturalRatio(ImageId image) =>
+        _vectors.TryGetValue(image, out var vector) && vector.Natural is not { Width: not null, Height: not null }
+            ? vector.Natural.AspectRatio
+            : null;
 
     public FontFace GetFont(FontFaceId id) => fonts.Get(id);
 
     public Bitmap GetImage(ImageId id) =>
-        id.Value >= 0 && id.Value < _bitmaps.Count ? _bitmaps[id.Value] : throw new KeyNotFoundException($"No image {id.Value}.");
+        id.Value >= 0 && id.Value < _bitmaps.Count && _bitmaps[id.Value] is { } bitmap
+            ? bitmap
+            : throw new KeyNotFoundException($"No image {id.Value}.");
+
+    /// <summary>
+    /// The display list with every vector image replaced by a raster of it at its destination (or tile) size times
+    /// <paramref name="devicePixelRatio"/>, so it stays sharp at every scale. Rasters are kept per size until the next
+    /// document; an image that cannot be rasterised is left out.
+    /// </summary>
+    public DisplayList RasterizeVectorImages(DisplayList list, float devicePixelRatio)
+    {
+        if (_vectors.Count == 0)
+        {
+            return list;
+        }
+
+        var items = new List<DisplayItem>(list.Items.Count);
+        foreach (var item in list.Items)
+        {
+            switch (item)
+            {
+                case DrawImage draw when _vectors.ContainsKey(draw.Image):
+                    if (Raster(draw.Image, draw.Destination, devicePixelRatio) is { } drawn)
+                    {
+                        items.Add(draw with { Image = drawn });
+                    }
+
+                    break;
+                case DrawImageTiled tiled when _vectors.ContainsKey(tiled.Image):
+                    if (Raster(tiled.Image, tiled.Tile, devicePixelRatio) is { } tile)
+                    {
+                        items.Add(tiled with { Image = tile });
+                    }
+
+                    break;
+                default:
+                    items.Add(item);
+                    break;
+            }
+        }
+
+        return list with { Items = items };
+    }
+
+    private ImageId? Raster(ImageId image, Rect cssRect, float devicePixelRatio)
+    {
+        var width = DevicePixels(cssRect.Width, devicePixelRatio);
+        var height = DevicePixels(cssRect.Height, devicePixelRatio);
+        if (width <= 0 || height <= 0)
+        {
+            return null;
+        }
+
+        if (!_rasters.TryGetValue((image, width, height), out var raster))
+        {
+            if (_vectors[image].Rasterize(width, height) is { } bitmap)
+            {
+                raster = new ImageId(_bitmaps.Count);
+                _bitmaps.Add(bitmap);
+            }
+
+            _rasters[(image, width, height)] = raster;
+        }
+
+        return raster;
+    }
+
+    private static int DevicePixels(float cssPx, float devicePixelRatio) =>
+        (int)Math.Min(MaxRasterSide, Math.Ceiling(cssPx * devicePixelRatio - 0.01f));
+
+    /// <summary>
+    /// True for an SVG: by content type (image/svg+xml) or, whatever the type says, by content: after a byte order mark and
+    /// white space the data is markup, and its first kilobyte holds an &lt;svg element. Raster formats never start with "&lt;".
+    /// </summary>
+    public static bool IsSvg(ReadOnlySpan<byte> data, string? mimeType)
+    {
+        if (string.Equals(mimeType, "image/svg+xml", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (data.StartsWith("﻿"u8))
+        {
+            data = data[3..];
+        }
+
+        data = data.TrimStart(" \t\r\n"u8);
+        if (data.IsEmpty || data[0] != (byte)'<')
+        {
+            return false;
+        }
+
+        return data[..Math.Min(data.Length, SvgSniffLength)].IndexOf("<svg"u8) >= 0;
+    }
 
     /// <summary>The absolute URL of an &lt;img src&gt;, null if the element has none or it does not parse.</summary>
     public static Url? ResolveSource(Element element, Url? baseUrl) =>

@@ -35,6 +35,25 @@ public abstract class TextShaperContract
     }
 
     [Fact]
+    public void No_features_and_an_empty_feature_list_shape_the_same()
+    {
+        var shaper = CreateShaper();
+        var none = shaper.Shape("office 2024", Options);
+        var empty = shaper.Shape("office 2024", Options with { Features = [] });
+
+        Assert.Equal(none.Width, empty.Width, 3);
+        Assert.Equal(none.Runs.Select(r => r.GlyphIds.Length), empty.Runs.Select(r => r.GlyphIds.Length));
+    }
+
+    [Fact]
+    public void Runs_of_a_face_that_has_the_requested_style_need_no_synthesis()
+    {
+        var shaped = CreateShaper().Shape("Hello", Options);
+
+        Assert.All(shaped.Runs, run => Assert.Equal(FontSynthesis.None, run.Synthesis));
+    }
+
+    [Fact]
     public void Empty_text_has_zero_width()
     {
         Assert.Equal(0, CreateShaper().Shape([], Options).Width);

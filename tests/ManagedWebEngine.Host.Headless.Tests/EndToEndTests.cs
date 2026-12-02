@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 
 /// <summary>
 /// The whole engine through the headless host: a page with an external style sheet, an &lt;img&gt; and a CSS background
-/// image, served over local HTTP or read from files, rendered to PNG and checked at chosen pixels.
+/// image (and a page with a web font), served over local HTTP or read from files, rendered to PNG and checked at chosen pixels.
 /// </summary>
 public sealed class EndToEndTests : IDisposable
 {
@@ -57,6 +57,62 @@ public sealed class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task A_web_font_is_fetched_over_http_relative_to_its_sheet_and_used_in_the_rendered_page()
+    {
+        // The first source answers 404, the second is Liberation Mono; both URLs are relative to the sheet in /css/.
+        var font = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fonts", "LiberationMono-Regular.ttf"),
+            TestContext.Current.CancellationToken);
+        var files = new Dictionary<string, (string ContentType, byte[] Body)>
+        {
+            ["/fonts.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes("""
+                <!DOCTYPE html>
+                <html><head><link rel="stylesheet" href="css/fonts.css"></head>
+                <body><p class="web">iiiiiiiiii</p><p class="fallback">iiiiiiiiii</p></body></html>
+                """)),
+            ["/css/fonts.css"] = ("text/css", Encoding.UTF8.GetBytes("""
+                @font-face { font-family: "E2E Mono"; src: url(../fonts/missing.ttf) format("truetype"), url(../fonts/mono.ttf) format("truetype"); }
+                html { background-color: #ffffff; }
+                body { margin: 0; }
+                p { margin: 0; height: 40px; font-size: 20px; color: #000000; }
+                .web { font-family: "E2E Mono", sans-serif; }
+                .fallback { font-family: sans-serif; }
+                """)),
+            ["/fonts/mono.ttf"] = ("font/ttf", font),
+        };
+        await using var server = LocalServer.Start(files);
+        var output = Path.Combine(_folder, "fonts.png");
+
+        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/fonts.html"), 320, 120, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Contains("/fonts/missing.ttf", server.Requested);
+        Assert.Contains("/fonts/mono.ttf", server.Requested);
+        var png = PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken));
+        // Ten "i" at 20 px: about 120 px wide in the monospaced web font (0.6 em each), about 50 px in Noto Sans.
+        Assert.InRange(RightmostInk(png, 0, 40), 100, 130);
+        Assert.InRange(RightmostInk(png, 40, 80), 30, 70);
+    }
+
+    /// <summary>The x of the rightmost dark pixel in the rows from <paramref name="top"/> to <paramref name="bottom"/>; -1 if none.</summary>
+    private static int RightmostInk(PngReader png, int top, int bottom)
+    {
+        var rightmost = -1;
+        for (var y = top; y < bottom; y++)
+        {
+            for (var x = 0; x < png.Width; x++)
+            {
+                if (png.Pixel(x, y).R < 128 && x > rightmost)
+                {
+                    rightmost = x;
+                }
+            }
+        }
+
+        return rightmost;
+    }
+
+    [Fact]
     public async Task Renders_a_local_file_with_its_style_sheet_and_images()
     {
         foreach (var (path, (_, body)) in Files())
@@ -71,6 +127,71 @@ public sealed class EndToEndTests : IDisposable
 
         Assert.True(result.Succeeded, result.Error);
         AssertRenderedPage(PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)));
+    }
+
+    // In each case the box must end up rgb(0, 128, 255); red means the layers were ordered wrong.
+    [Theory]
+    [InlineData(
+        "The imported #box rule has the higher specificity but sits in a layer, so the unlayered .box rule wins",
+        "@import url(base.css) layer(base); .box { background-color: rgb(0, 128, 255) }",
+        "base.css", "#box { background-color: rgb(255, 0, 0) }",
+        null, null)]
+    [InlineData(
+        "The @layer statement before the imports fixes the order, as in Tailwind: utilities beat components",
+        "@layer components, utilities; @import url(utilities.css) layer(utilities); @import url(components.css) layer(components);",
+        "utilities.css", ".box { background-color: rgb(0, 128, 255) }",
+        "components.css", "#box { background-color: rgb(255, 0, 0) }")]
+    [InlineData(
+        "An anonymous layered import and its own import share one layer, so specificity decides between them",
+        "@import url(a.css) layer;",
+        "a.css", "@import url(b.css); .box { background-color: rgb(255, 0, 0) }",
+        "b.css", "#box { background-color: rgb(0, 128, 255) }")]
+    public async Task Layered_imports_order_the_cascade(string reason, string main, string firstName, string first, string? secondName, string? second)
+    {
+        var files = new Dictionary<string, string>
+        {
+            ["layers.html"] = "<html><head><link rel=\"stylesheet\" href=\"main.css\"><style>body { margin: 0 } .box { width: 100px; height: 50px }</style></head>"
+                + "<body><div id=\"box\" class=\"box\"></div></body></html>",
+            ["main.css"] = main,
+            [firstName] = first,
+        };
+        if (secondName is not null)
+        {
+            files[secondName] = second!;
+        }
+
+        foreach (var (name, text) in files)
+        {
+            await File.WriteAllTextAsync(Path.Combine(_folder, name), text, TestContext.Current.CancellationToken);
+        }
+
+        var output = Path.Combine(_folder, "layers.png");
+        var url = new Uri(Path.Combine(_folder, "layers.html")).AbsoluteUri;
+
+        var result = await HeadlessRenderer.RenderToPngAsync(url, 320, 240, 1, fullPage: false, output, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.True(PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)).Pixel(50, 25) is (0, 128, 255, _), reason);
+    }
+
+    [Fact]
+    public async Task Console_lines_of_the_page_scripts_reach_the_host_and_the_page_renders()
+    {
+        var page = Path.Combine(_folder, "script.html");
+        await File.WriteAllTextAsync(page, "<p>text</p><script>console.warn('from', 'script'); missing();</script>",
+            TestContext.Current.CancellationToken);
+        var output = Path.Combine(_folder, "out", "script.png");
+        var lines = new List<string>();
+
+        var result = await HeadlessRenderer.RenderToPngAsync(new Uri(page).AbsoluteUri, 160, 120, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken, message => lines.Add(ConsoleLine.Format(message)));
+
+        Assert.True(result.Succeeded, result.Error);
+        var source = new Uri(page).AbsoluteUri;
+        Assert.Equal(2, lines.Count);
+        Assert.Equal($"[console.warn] from script ({source}:1)", lines[0]);
+        Assert.StartsWith("[console.error] Uncaught ReferenceError", lines[1], StringComparison.Ordinal);
+        Assert.True(File.Exists(output));
     }
 
     [Fact]

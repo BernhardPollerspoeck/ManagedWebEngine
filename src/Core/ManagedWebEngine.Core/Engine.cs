@@ -45,7 +45,8 @@ internal sealed class Engine : IAsyncDisposable
         switch (message)
         {
             case CreatePage create:
-                _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, Services, _connection);
+                _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy, Services,
+                    _connection);
                 _connection.Publish(new PageCreated(create.Page));
                 break;
 
@@ -55,6 +56,10 @@ internal sealed class Engine : IAsyncDisposable
 
             case Resize resize when _pages.TryGetValue(resize.Page, out var page):
                 page.Resize(resize.Width, resize.Height, resize.DeviceScale);
+                break;
+
+            case SetProxy proxy when _pages.TryGetValue(proxy.Page, out var page):
+                page.SetProxy(proxy.Proxy);
                 break;
 
             case Navigate navigate when _pages.TryGetValue(navigate.Page, out var page):
@@ -83,6 +88,14 @@ internal sealed class Engine : IAsyncDisposable
 
             case PointerInput pointer when _pages.TryGetValue(pointer.Page, out var page):
                 page.Pointer(pointer);
+                break;
+
+            case GetPageText request when _pages.TryGetValue(request.Page, out var page):
+                page.PublishText(request.RequestId);
+                break;
+
+            case SerializeDocument serialize when _pages.TryGetValue(serialize.Page, out var page):
+                _connection.Publish(new DocumentSerialized(serialize.Page, serialize.RequestId, page.SerializeDocument()));
                 break;
 
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):

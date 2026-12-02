@@ -1,9 +1,17 @@
+using System.Globalization;
+using ManagedWebEngine.Core;
+
 namespace ManagedWebEngine.Host.Headless;
 
-/// <summary>The outcome of a render: <see cref="Error"/> is null on success, else why the page failed to load or render.</summary>
+/// <summary>
+/// The outcome of a render: <see cref="Error"/> is null on success, else why the page failed to load or render.
+/// <see cref="Timings"/> are the phase timings of the navigation up to the frame that was written (null without a frame).
+/// </summary>
 public sealed record HeadlessRenderResult(string? Error, bool PngWritten)
 {
     public bool Succeeded => Error is null;
+
+    public RenderTimings? Timings { get; init; }
 }
 
 /// <summary>
@@ -19,10 +27,10 @@ public static class HeadlessRenderer
     /// Renders <paramref name="url"/> at a viewport of <paramref name="width"/> × <paramref name="height"/> CSS px and
     /// <paramref name="scale"/> device pixels per CSS px. With <paramref name="fullPage"/> the viewport grows to the
     /// document's height first. When the document cannot be loaded, the engine's error page is written and the result
-    /// carries the error.
+    /// carries the error. Every console line of the page goes to <paramref name="console"/>, if given.
     /// </summary>
     public static async Task<HeadlessRenderResult> RenderToPngAsync(string url, int width, int height, float scale, bool fullPage,
-        string outputPath, CancellationToken cancellationToken = default)
+        string outputPath, CancellationToken cancellationToken = default, Action<ConsoleMessage>? console = null)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(outputPath);
@@ -30,7 +38,8 @@ public static class HeadlessRenderer
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scale);
 
-        await using var connection = HeadlessEngine.Start();
+        RenderTimings? timings = null;
+        await using var connection = HeadlessEngine.Start(timings: (_, latest) => Volatile.Write(ref timings, latest));
         var page = new PageId(1);
         var navigation = new NavigationId(1);
         var deviceWidth = (int)MathF.Ceiling(width * scale);
@@ -52,6 +61,10 @@ public static class HeadlessRenderer
 
                 case EngineFault fault:
                     return new HeadlessRenderResult($"Engine fault: {fault.Message}", PngWritten: false);
+
+                case ConsoleMessage line:
+                    console?.Invoke(line);
+                    break;
 
                 case DocumentSizeChanged size:
                     documentHeight = size.Height;
@@ -85,7 +98,7 @@ public static class HeadlessRenderer
 
                         await File.WriteAllBytesAsync(outputPath, png, cancellationToken);
                         await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
-                        return new HeadlessRenderResult(error, PngWritten: true);
+                        return new HeadlessRenderResult(error, PngWritten: true) { Timings = Volatile.Read(ref timings) };
                     }
 
                     await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
@@ -95,4 +108,11 @@ public static class HeadlessRenderer
 
         return new HeadlessRenderResult("The engine closed the connection before the page was rendered.", PngWritten: false);
     }
+
+    /// <summary>
+    /// The timings as the one line the console command prints with --timings, in milliseconds:
+    /// "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3".
+    /// </summary>
+    public static string FormatTimings(RenderTimings timings) => string.Create(CultureInfo.InvariantCulture,
+        $"timings parse={timings.Parse.TotalMilliseconds:0.0} style={timings.Style.TotalMilliseconds:0.0} layout={timings.Layout.TotalMilliseconds:0.0} paint={timings.Paint.TotalMilliseconds:0.0} raster={timings.Raster.TotalMilliseconds:0.0} total={timings.Total.TotalMilliseconds:0.0}");
 }

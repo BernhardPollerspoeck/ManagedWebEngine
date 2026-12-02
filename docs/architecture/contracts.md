@@ -383,9 +383,19 @@ public sealed record HttpRequest(Url Url, string Method, HeaderList Headers)
     public ReadOnlyMemory<byte> Body { get; init; }          // empty for GET
     public TimeSpan? Timeout { get; init; }
     public RequestDestination Destination { get; init; }     // document, style, image, font (for Accept defaults, priorities later)
+    public ProxyRoute? Proxy { get; init; }                  // null connects directly (#1159)
 }
 
 public enum RequestDestination : byte { Document, Style, Image, Font, Other }
+
+public sealed record ProxyRoute(ProxyProtocol Scheme, string Host, int Port)   // #1159
+{
+    public string? User { get; init; }                       // with Password: proxy authentication (HTTP Basic/..., SOCKS5 user/password)
+    public string? Password { get; init; }
+    public IReadOnlyList<string> Bypass { get; init; } = []; // host patterns that connect directly; loopback always does
+}
+
+public enum ProxyProtocol : byte { Http, Https, Socks5 }
 
 public sealed class HttpResponse : IAsyncDisposable
 {
@@ -420,7 +430,39 @@ public enum NetErrorKind : byte { NameResolution, ConnectionRefused, ConnectionR
 - **Redirects are not followed by the transport** (refinement): the Fetch standard handles redirects above the transport (later for CORS, mixed content and the redirect count), so Core's resource loader follows them (section 4.8).
 - **Schemes:** only `http` and `https`. `file:`, `data:` and `about:blank` are handled by Core's loader, not by a transport.
 - **Proxy:** the plan wants a route per tab or per request. M1 needs none; a `ProxyRoute? Proxy` property on `HttpRequest` comes with the proxy ticket (additive).
+- **HTTP cache:** `IHttpCache` with its in-memory implementation `ManagedWebEngine.Net.Cache` came with #1158; see section 9.7.
+
+- **Proxy:** a route per request (#1159): `HttpRequest.Proxy`, set by Core from the page's proxy. Bypass patterns: "example.com" matches the host and its subdomains (a leading "." is ignored), a pattern with "*" is a wildcard match of the whole host ("*.internal", "10.*"); loopback hosts (localhost, 127.0.0.0/8, ::1) always connect directly. See section 9.7.
 - **TLS contract:** not created in M1. The plan's second network contract ("secure connection") only matters once the own HTTP stack exists, because HttpClient does not accept an injected TLS implementation (plan, "Networking"). A placeholder interface would have no implementation and no caller, so it is left out until `Net.Native` starts.
+
+**Cookie store** (#1157, see section 9.7): `ICookieStore` in the same project keeps the cookies of an engine (RFC 6265bis). Core's resource loader asks it for the `Cookie` header of every http hop and hands it every response's `Set-Cookie` headers; the transport itself stays cookie-free.
+
+```csharp
+public interface ICookieStore                                 // shared by all pages of an engine: thread-safe
+{
+    IReadOnlyList<Cookie> GetCookies(Url url, CookieContext context);              // Cookie header order; only http/https
+    void SetCookies(Url url, HeaderList responseHeaders, CookieContext context);   // every Set-Cookie header; invalid ones ignored
+    void Clear();
+}
+
+public sealed record CookieContext(Url? SiteForCookies, bool IsTopLevelNavigation)
+{
+    public static CookieContext Navigation { get; }                 // started by the host or the user: same-site
+    public static CookieContext Subresource(Url documentUrl);
+}
+
+public sealed record Cookie(string Name, string Value, string Domain, string Path)
+{
+    public bool HostOnly { get; init; }
+    public DateTimeOffset? Expires { get; init; }                   // null: session cookie
+    public bool Secure { get; init; }
+    public bool HttpOnly { get; init; }
+    public CookieSameSite SameSite { get; init; }                   // Lax when absent or unknown
+    public DateTimeOffset Created { get; init; }
+}
+
+public enum CookieSameSite : byte { Lax, Strict, None }
+```
 
 **First implementation: `ManagedWebEngine.Net.HttpClient`** (`src/Net`). One `System.Net.Http.HttpClient` over a `SocketsHttpHandler` with `AllowAutoRedirect = false`, `UseCookies = false`, `AutomaticDecompression = DecompressionMethods.All`. `SendAsync` maps `HttpRequest` to an `HttpRequestMessage` (method, URL from `Url.Href`, headers, `ByteArrayContent` for the body), sends with `HttpCompletionOption.ResponseHeadersRead`, maps `HttpResponseMessage.StatusCode`, `ReasonPhrase`, response and content headers and `Version` (1.0/1.1/2.0/3.0) to `HttpResponse`, and passes the content stream through. `HttpRequestException.HttpRequestError` (NameResolutionError, ConnectionError, SecureConnectionError, ...) maps to `NetErrorKind`; a timeout `TaskCanceledException` without a cancelled token maps to `NetErrorKind.Timeout`. No `System.Net.Http` type leaves the project.
 
@@ -504,11 +546,32 @@ public sealed record StyleSheet(IReadOnlyList<CssRule> Rules, Url BaseUrl, CssOr
 public abstract record CssRule;
 public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule;
 public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rules) : CssRule;
-public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule;       // Core fetches and parses the target
-// @font-face, @keyframes, @supports, @layer: not in M1 (see Q7); the parser drops them.
+public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule       // Core fetches and parses the target
+{ bool Layered; string? LayerName; }                                              // @import ... layer / layer(name) (#1146); Core puts the target and its own imports into one LayerBlockRule, after the leading @layer statements of the importing sheet
+public sealed record SupportsRule(string ConditionText, bool Supported, IReadOnlyList<CssRule> Rules) : CssRule;   // evaluated by the parser: supported = it maps the declaration (#1146)
+public sealed record LayerBlockRule(string? Name, IReadOnlyList<CssRule> Rules) : CssRule;  // null = anonymous; dotted = nested (#1146)
+public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;              // @layer a, b; (#1146)
+public sealed record FontFaceRule(string Family, IReadOnlyList<FontFaceSource> Sources) : CssRule   // @font-face (#1153)
+{
+    public int MinWeight { get; init; } = 400;         // font-weight range; a single value has Min == Max
+    public int MaxWeight { get; init; } = 400;
+    public FontStyle Style { get; init; }
+    public int MinStretch { get; init; } = 100;        // font-stretch in percent
+    public int MaxStretch { get; init; } = 100;
+    public IReadOnlyList<UnicodeRange> UnicodeRanges { get; init; } = [];   // empty: every code point
+    public FontDisplay Display { get; init; }
+}
+public sealed record FontFaceSource(Url? Url, string? LocalName, string? Format);   // url() resolved against the sheet's URL, format() lower case; or local()
+public readonly record struct UnicodeRange(int First, int Last);
+public enum FontDisplay : byte { Auto, Block, Swap, Fallback, Optional }
+// @keyframes: not in M1 (see Q7); the parser drops them.
 
-public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations);
+public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations)
+{
+    public IReadOnlyList<CustomPropertyDeclaration> CustomProperties { get; init; } = [];   // --* in source order (#1144)
+}
 public readonly record struct Declaration(PropertyId Property, CssValue Value, bool Important);
+public readonly record struct CustomPropertyDeclaration(string Name, string Value, bool Important);   // name with "--", value as token text (#1144)
 
 public enum PropertyId : ushort { /* every longhand listed in 4.3.3; shorthands are expanded by the parser */ }
 // The full list is in the code. ColumnSpan and RowSpan have none (they come from attributes); border-spacing is one
@@ -530,7 +593,9 @@ public sealed record CssString(string Value) : CssValue;
 public sealed record CssUrl(Url Value) : CssValue;
 public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separator) : CssValue;   // font-family, background layers
 public sealed record CssCustomIdent(string Value) : CssValue;             // family names
+public sealed record CssFitContent(CssValue Limit) : CssValue;             // fit-content(<length>) (#1143)
 public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;   // calc() on lengths: the sum of its terms, one per unit (#1125)
+public sealed record CssUnresolved(string Property, string Text, Url BaseUrl) : CssValue;   // a value with var(), substituted at computed-value time (#1144)
 
 public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q }
 ```
@@ -563,7 +628,9 @@ public enum PseudoElement : byte { None, Before, After, Unknown }
 
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);       // empty = all
 public sealed record MediaQuery(bool Not, string MediaType, IReadOnlyList<MediaFeature> Features);
-public sealed record MediaFeature(string Name, MediaComparison Comparison, CssValue? Value);   // width, min-width, max-width, height, orientation, prefers-color-scheme
+public sealed record MediaFeature(string Name, MediaComparison Comparison, CssValue? Value);   // width, height, aspect-ratio, resolution (also min-/max-), orientation, prefers-color-scheme, prefers-reduced-motion, hover, pointer, any-hover, any-pointer (#1146)
+public sealed record CssRatio(float Numerator, float Denominator) : CssValue;  // media query ratio 16/9
+public sealed record CssResolution(float Dppx) : CssValue;                      // media query resolution in dppx
 ```
 
 Dynamic pseudo-classes (`:hover`, `:active`, `:focus`, `:visited`) parse but never match in M1 (no interaction state); `:link` and `:any-link` match `<a href>`. A rule with an `Unknown` pseudo-class or pseudo-element is dropped, as the selector grammar says.
@@ -573,7 +640,7 @@ Dynamic pseudo-classes (`:hover`, `:active`, `:focus`, `:visited`) parse but nev
 **First implementation: `ManagedWebEngine.Css.AngleSharp`** (`src/Css`). `new CssParser(new CssParserOptions { ... })`, `ParseStyleSheet(string)` returns `ICssStyleSheet` whose `Rules` hold `ICssStyleRule` (`Selector`, `Style`), media rules and import rules. The adapter maps:
 
 - Selectors through `ISelector.Accept(ISelectorVisitor)`: the visitor's callbacks (`Type`, `Id`, `Class`, `Attribute(name, op, value)`, `PseudoClass`, `PseudoElement`, `Child(name, step, offset, selector)`, `Combinator(selectors, symbols)`, `Many`, `List`) build our `SelectorList`. Specificity is recomputed by our types, not taken from AngleSharp's `Priority`.
-- Declarations through `ICssStyleDeclaration` (enumerable of `ICssProperty`): AngleSharp expands shorthands to longhands; each `ICssProperty.Name` maps to `PropertyId`, `IsImportant` to `Important`, and `RawValue` to our `CssValue` by its public value classes (`CssLengthValue` with `Value` and `Type`, `CssPercentageValue`, `CssNumberValue`, `CssIntegerValue`, `CssColorValue`, `CssIdentifierValue`, `CssStringValue`, `CssUrlValue`, `CssListValue<T>`, `CssTupleValue`). Values the adapter cannot map (for example `var()` as `CssVarValue`, or `calc()` with percentages in M1) drop the declaration, see Q7; `calc()` on lengths becomes `CssCalc` (#1125).
+- Declarations through `ICssStyleDeclaration` (enumerable of `ICssProperty`): AngleSharp expands shorthands to longhands; each `ICssProperty.Name` maps to `PropertyId`, `IsImportant` to `Important`, and `RawValue` to our `CssValue` by its public value classes (`CssLengthValue` with `Value` and `Type`, `CssPercentageValue`, `CssNumberValue`, `CssIntegerValue`, `CssColorValue`, `CssIdentifierValue`, `CssStringValue`, `CssUrlValue`, `CssListValue<T>`, `CssTupleValue`). Values the adapter cannot map (for example `calc()` with percentages in M1) drop the declaration, see Q7; `calc()` on lengths becomes `CssCalc` (#1125). Custom properties become `CustomPropertyDeclaration`s, and a value with `var()` stays `CssUnresolved` (a longhand of a shorthand with `var()` gets the shorthand's name and text) until the style engine substitutes it (#1144).
 - Media queries from the media rule's media list (media type and features) to `MediaQueryList`.
 - The work package verifies each property mapping with a contract test (CSS text in, expected own declaration out), so gaps in AngleSharp's value model show up as failing tests, not as silent differences.
 
@@ -621,9 +688,11 @@ One sealed, immutable record with typed, init-only properties; no string lookups
 
 ```csharp
 public readonly record struct LengthPercentage(float Value, bool IsPercentage);
-public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);     // Auto, Length, Percentage
-public readonly record struct MaxSize(float Value, LengthKind Kind);                  // None, Length, Percentage
-public enum LengthKind : byte { Auto, Length, Percentage, None, Content }   // Content only in FlexBasis
+public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);     // Auto, Length, Percentage, sizing keywords
+public readonly record struct MaxSize(float Value, LengthKind Kind);                  // None, Length, Percentage, sizing keywords
+public enum LengthKind : byte { Auto, Length, Percentage, None, Content,    // Content only in FlexBasis
+    MinContent, MaxContent, FitContent, FitContentLength }                   // sizing keywords (#1143); FitContentLength: fit-content(<length>), Value in px
+public readonly record struct AspectRatio(float Ratio, bool PreferNatural);  // Ratio = width / height, 0 = auto; PreferNatural = "auto <ratio>"
 
 public sealed record ComputedStyle
 {
@@ -684,6 +753,7 @@ public sealed record ComputedStyle
     public float LetterSpacing { get; init; } /* WordSpacing */
     public VerticalAlign VerticalAlign { get; init; }             // keyword or length/percentage; also used by table cells
     public Direction Direction { get; init; }                     // Ltr, Rtl (see Q16)
+    public UnicodeBidi UnicodeBidi { get; init; }                 // not inherited; Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext (#1142)
 
     // Backgrounds (M1: one layer)
     public Color BackgroundColor { get; init; }
@@ -721,7 +791,23 @@ public sealed record ComputedStyle
 
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }
+    public LengthPercentage ObjectPositionX { get; init; }        // initial 50%
+    public LengthPercentage ObjectPositionY { get; init; }        // initial 50%
+
+    // Sizing and text overflow (#1143)
+    public AspectRatio AspectRatio { get; init; }
+    public TextOverflow TextOverflow { get; init; }               // Clip, Ellipsis
+
+    // Shadows (#1150): first shadow on top, empty = none, colours resolved; TextShadow is inherited
+    public IReadOnlyList<Shadow> BoxShadow { get; init; }
+    public IReadOnlyList<Shadow> TextShadow { get; init; }
+
+    // Custom properties (#1144): name to token text, var() substituted; inherited, empty and shared by default, compared by content
+    public IReadOnlyDictionary<string, string> CustomProperties { get; init; }
+    public Appearance Appearance { get; init; }  // form controls: None drops the widget look
 }
+
+public readonly record struct Shadow(float OffsetX, float OffsetY, float Blur, float Spread, Color Color, bool Inset, bool IsCurrentColor = false);   // currentcolor inherits as the keyword
 
 public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem)
 {
@@ -750,11 +836,38 @@ public interface IFontSystem
     // A face that has a glyph for the code point, for fallback. Null if no installed face has one.
     FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language);
 
-    // Faces from bytes (web fonts later; test fonts now).
+    // Faces from bytes (test fonts; web fonts go through CreatePageFonts). A broken font file throws FontLoadException.
     FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0);
 
     FontFace Get(FontFaceId id);
+
+    // A new, empty set of web fonts for one page, on top of this font system (#1153).
+    IPageFontSystem CreatePageFonts();
 }
+
+// The fonts of one page: its web fonts (@font-face) on top of the shared font system. The family list is walked in order;
+// for each family a web font of that name wins over an installed or embedded font of the same name. Face ids are unique
+// across both, so Get answers for either.
+public interface IPageFontSystem : IFontSystem, IDisposable
+{
+    // TrueType, OpenType or WOFF 1.0 bytes under the descriptor's family, weight, slant and unicode-range.
+    // A broken or unsupported font file throws FontLoadException.
+    FontFace AddWebFont(ReadOnlyMemory<byte> fontData, WebFontDescriptor descriptor);
+
+    void Clear();                                          // forgets every web font of the page (a new document)
+}
+
+public sealed record WebFontDescriptor(string Family)
+{
+    public int MinWeight { get; init; } = 400;
+    public int MaxWeight { get; init; } = 400;
+    public FontSlant Slant { get; init; }
+    public int MinStretch { get; init; } = 100;
+    public int MaxStretch { get; init; } = 100;
+    public IReadOnlyList<CodePointRange> UnicodeRanges { get; init; } = [];   // empty: every code point
+}
+
+public readonly record struct CodePointRange(int First, int Last);   // unicode-range, both ends included
 
 public readonly record struct FontQuery(IReadOnlyList<string> Families, int Weight, FontSlant Slant, int Stretch = 100);
 public enum FontSlant : byte { Upright, Italic, Oblique }
@@ -769,12 +882,18 @@ public sealed class FontFace
     public ReadOnlyMemory<byte> Data { get; }              // the font file bytes; shared, never copied per use
     public int CollectionIndex { get; }
     public int UnitsPerEm { get; }
+    public IReadOnlyList<CodePointRange> UnicodeRanges { get; init; }   // a web font's unicode-range; empty for every code point
+    public bool Covers(int codePoint);                     // UnicodeRanges empty or containing the code point
+    public int Stretch { get; init; } = 100;               // width in percent of normal (OS/2 usWidthClass), for font-stretch matching
     public FontMetrics GetMetrics(float sizePx);           // ascent, descent, line gap, x-height, cap height, underline position/thickness
+    public FontSynthesis SynthesisFor(in FontQuery query); // bold if query >= 600 and face < 600; oblique if query slanted and face upright
 
     // Built by the font system; designMetrics in font units, GetMetrics scales them to the size.
     public FontFace(FontFaceId id, string familyName, int weight, FontSlant slant, ReadOnlyMemory<byte> data,
         int collectionIndex, int unitsPerEm, FontMetrics designMetrics);
 }
+
+[Flags] public enum FontSynthesis : byte { None = 0, Bold = 1, Oblique = 2 }   // what a renderer fakes (font-synthesis: auto)
 
 public readonly record struct FontMetrics(float Ascent, float Descent, float LineGap, float XHeight, float CapHeight,
     float UnderlineOffset, float UnderlineThickness);
@@ -790,7 +909,10 @@ public readonly record struct ShapeOptions(FontQuery Font, float SizePx, TextDir
     public string? Language { get; init; }                 // BCP 47, from lang=""
     public float LetterSpacing { get; init; }
     public float WordSpacing { get; init; }
+    public IReadOnlyList<FontFeature>? Features { get; init; }   // OpenType features in order, later wins; small caps synthesized where the face lacks them
 }
+
+public readonly record struct FontFeature(string Tag, int Value);   // e.g. ("smcp", 1), ("liga", 0)
 
 public enum TextDirection : byte { Ltr, Rtl }
 
@@ -799,7 +921,10 @@ public sealed record ShapedText(IReadOnlyList<GlyphRun> Runs, float Width);
 public sealed record GlyphRun(
     FontFaceId Font, float SizePx, int TextStart, int TextLength,
     ushort[] GlyphIds, float[] Advances, Point[] Offsets, int[] Clusters,   // Clusters: text index of each glyph
-    float Width);
+    float Width)
+{
+    public FontSynthesis Synthesis { get; init; }          // what the face lacks for the requested style
+}
 
 public interface ILineBreaker
 {
@@ -808,19 +933,31 @@ public interface ILineBreaker
 }
 
 public enum LineBreakKind : byte { None, Allowed, Mandatory }
+
+public interface IBidiResolver                                    // #1142
+{
+    // UAX #9 embedding levels of one paragraph (P2 to I2 and L1): levels[i] for text[i]; null direction = first strong
+    // character. Returns the paragraph level.
+    byte ResolveLevels(ReadOnlySpan<char> text, TextDirection? baseDirection, Span<byte> levels);
+}
+
+public static class BidiReordering                                // rule L2, implementation-independent
+{
+    public static int[] VisualOrder(ReadOnlySpan<byte> levels);
+}
 ```
 
-- **Sync:** yes, all three. **Thread safety:** `IFontSystem` is thread-safe (fonts are shared across pages); `ITextShaper` and `ILineBreaker` instances are used by one engine thread each.
+- **Sync:** yes, all three. **Thread safety:** `IFontSystem` is thread-safe (fonts are shared across pages); an `IPageFontSystem` (the web fonts of one page), `ITextShaper` and `ILineBreaker` instances are used by one engine thread each. Each page has its own `IPageFontSystem` and its own shaper over it.
 - **Errors:** missing fonts are not errors: `Match` always returns a face; a code point without any face shapes as `.notdef` (glyph 0) of the primary face. A broken font file passed to `Load` throws `FontLoadException` (own type).
 - **Fonts across Text and Paint:** glyph runs carry a `FontFaceId`, not a font object of a library. The paint backend resolves the id through `IFontSystem.Get` and builds its own typeface from `FontFace.Data` and `CollectionIndex`, so glyph ids from shaping match glyph ids at paint time because both sides read the same font file.
-- **Whitespace collapsing, `text-transform` and bidi reordering are not the text module's job:** collapsing and transform are done by inline layout before shaping; bidi reordering is not in M1 (see Q16), only the run direction is passed.
+- **Whitespace collapsing, `text-transform` and bidi reordering are not the text module's job:** collapsing and transform are done by inline layout before shaping. Bidi (#1142, after Q16): inline layout builds the paragraph text with the bidi controls of the inline boxes' `unicode-bidi`, gets the levels from `IBidiResolver`, shapes every run of one level in its direction and reorders each line with `BidiReordering` (L2).
 
 **First implementation: `ManagedWebEngine.Text.HarfBuzz`** (`src/Rendering`).
 
 - Shaping with HarfBuzzSharp: `Blob` over the pinned `FontFace.Data` (`new Blob(IntPtr, int, MemoryMode.ReadOnly)`), `new Face(blob, index)`, `new Font(face)` with `SetScale` to the size in 26.6 or units-per-em scale; per run a `Buffer` with `AddUtf16(ReadOnlySpan<char>, start, length)`, `Direction`, `Script`, `Language` (or `GuessSegmentProperties()`), `ClusterLevel = MonotoneCharacters`, then `Font.Shape(buffer, features)`. `GlyphInfos` give glyph id (`Codepoint`) and `Cluster`, `GlyphPositions` give `XAdvance`, `XOffset`, `YOffset`. Metrics from `Font.TryGetHorizontalFontExtents` and the OS/2 table.
 - Itemization: split the text where the primary face has no glyph (via `Font.TryGetGlyph`), find a fallback face with `IFontSystem.MatchForCodePoint`, and by Unicode script.
 - Font discovery: HarfBuzz has no font enumeration. The implementation uses SkiaSharp's `SKFontManager.Default` (`MatchFamily`, `MatchCharacter`) to find installed fonts and `SKTypeface.OpenStream` to read their bytes into `FontFace.Data`. This is an implementation detail of `Text.HarfBuzz` (allowed: the rule is about contract signatures), so `Text.HarfBuzz` references SkiaSharp too. A later own font discovery (fontconfig files on Linux, the Fonts folder or DirectWrite on Windows) replaces it without touching the contract.
-- Line breaking: neither HarfBuzzSharp nor SkiaSharp exposes UAX #14. `ILineBreaker`'s first implementation is therefore our own UAX #14 implementation (pair table plus the line break property data from the Unicode Character Database), in its own project `ManagedWebEngine.Text.Unicode` (`src/Rendering`), a separate implementation of `ILineBreaker` that any text implementation can use, tested against the Unicode `LineBreakTest.txt` (decided in Q17).
+- Line breaking: neither HarfBuzzSharp nor SkiaSharp exposes UAX #14. `ILineBreaker`'s first implementation is therefore our own UAX #14 implementation (pair table plus the line break property data from the Unicode Character Database), in its own project `ManagedWebEngine.Text.Unicode` (`src/Rendering`), a separate implementation of `ILineBreaker` that any text implementation can use, tested against the Unicode `LineBreakTest.txt` (decided in Q17). The same project holds `UnicodeBidiResolver`, the own UAX #9 implementation of `IBidiResolver` (bidi class and paired bracket data generated from the Unicode Character Database), tested against `BidiTest.txt` and `BidiCharacterTest.txt` (#1142).
 
 ### 4.5 Layout (`ManagedWebEngine.Layout.Abstractions`)
 
@@ -858,7 +995,10 @@ Images reach the display list only through layout. The box tree builder (WP 8) i
 
 ```csharp
 public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IImageLookup Images,
-    FormattingContextSet FormattingContexts);                     // section 4.5.2
+    FormattingContextSet FormattingContexts)                      // section 4.5.2
+{
+    public IBidiResolver? BidiResolver { get; init; }             // #1142
+}
 ```
 
 #### 4.5.2 Box tree and formatting contexts
@@ -978,6 +1118,7 @@ public interface ILayoutContext
     IFontSystem Fonts { get; }
     ITextShaper Shaper { get; }
     ILineBreaker LineBreaker { get; }
+    IBidiResolver? BidiResolver => null;                  // null: no bidi reordering (#1142)
     LayoutEnvironment Environment { get; }
 }
 ```
@@ -1080,10 +1221,16 @@ public abstract record DisplayItem;                  // coordinates: CSS px in v
 public sealed record FillRect(Rect Rect, Color Color) : DisplayItem;
 public sealed record FillRoundedRect(Rect Rect, CornerRadii Radii, Color Color) : DisplayItem;
 public sealed record DrawBorder(Rect Rect, Edges Widths, BorderSide Top, BorderSide Right, BorderSide Bottom, BorderSide Left, CornerRadii Radii) : DisplayItem;
-public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color) : DisplayItem;
+public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color) : DisplayItem
+{
+    public FontSynthesis Synthesis { get; init; }          // from the glyph run: bold drawn emboldened, oblique skewed
+}
 public sealed record DrawLine(Point From, Point To, float Thickness, Color Color, LineStyle Style) : DisplayItem;   // text decoration
 public sealed record DrawImage(ImageId Image, Rect Source, Rect Destination, ImageSampling Sampling) : DisplayItem;
 public sealed record DrawImageTiled(ImageId Image, Rect Area, Rect Tile, TileRepeat Repeat) : DisplayItem;          // background-repeat
+public sealed record DrawBoxShadow(Rect Rect, CornerRadii Radii, Point Offset, float Blur, float Spread, Color Color, bool Inset) : DisplayItem;   // border box (outer) or padding box (inset); sigma = Blur / 2
+public sealed record DrawTextShadow(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color, float Blur) : DisplayItem;   // Origin includes the offset
+public sealed record DrawLineShadow(Point From, Point To, float Thickness, Color Color, LineStyle Style, float Blur) : DisplayItem;   // text-shadow of a decoration line, offset included
 public sealed record PushClip(Rect Rect, CornerRadii Radii) : DisplayItem;
 public sealed record PopClip : DisplayItem;
 public sealed record PushOpacity(float Opacity) : DisplayItem;
@@ -1159,7 +1306,8 @@ public readonly record struct ImageId(int Value);    // assigned by Core's image
 ```
 
 - **Sync:** yes, CPU-bound. Core runs decoding off the engine thread; the resulting `Bitmap` is immutable and handed over.
-- **Animated images:** first frame only in M1 (`IsAnimated` reports it). SVG images are not in M1.
+- **Animated images:** first frame only in M1 (`IsAnimated` reports it).
+- **As built (#1156): SVG images.** `IVectorImageDecoder.Decode(data, mimeTypeHint)` parses an SVG into an `IVectorImage` (null if broken) with `NaturalDimensions(Width?, Height?, AspectRatio?)` from width, height and viewBox, and `Rasterize(width, height)` into a `Bitmap` of exactly that device size. Core's image cache sniffs SVG (content type `image/svg+xml`, or markup whose first kilobyte holds `<svg`), keeps the parsed image and, after the paint phase, replaces its `DrawImage`/`DrawImageTiled` items with rasters at the destination or tile size times the device scale (`EngineServices.VectorImages`, optional). Layout learns a ratio without natural size through `IImageLookup.GetNaturalRatio` (the size is then reported as 0 by 0): `ReplacedBox.NaturalRatio` fills the containing block's width (300 px while it is unknown), `BackgroundImage.NaturalRatio` sizes an `auto` background as `contain`. Implementation: `ManagedWebEngine.Images.Svg` on Svg.Skia 5.1.1 (MIT; its parser Svg.Custom is MS-PL), the last line on SkiaSharp 3.119; DTDs, external entities, images and elements are not loaded. Inline `<svg>` in HTML is not rendered.
 
 **First implementation: `ManagedWebEngine.Images.Skia`** (`src/Rendering`). `Probe` and `Decode` use `SKCodec.Create(SKData)` over the bytes; `SKCodec.Info` gives width and height, `EncodedFormat` the format, `FrameCount > 1` animation. `Decode` allocates the pixel array and calls `SKCodec.GetPixels(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul), IntPtr)` into it (pinned); a result other than `Success`/`IncompleteInput` returns `null`. Skia's codecs cover PNG, JPEG, GIF, WebP, BMP, ICO.
 
@@ -1175,18 +1323,24 @@ namespace ManagedWebEngine.Core;
 public sealed record EngineServices                  // composition root input; no DI container (principle 2)
 {
     public required IHttpTransport Http { get; init; }
+    public required ICookieStore Cookies { get; init; }      // #1157: shared by all pages of the engine
     public required IHtmlParser Html { get; init; }
     public required ICssParser CssParser { get; init; }
     public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }
     public required IFontSystem Fonts { get; init; }
-    public required ITextShaper Shaper { get; init; }
+    public required Func<IFontSystem, ITextShaper> Shaper { get; init; }   // the shaper of one page, over its IPageFontSystem (#1153)
     public required ILineBreaker LineBreaker { get; init; }
+    public IBidiResolver? BidiResolver { get; init; }             // #1142
     public required Func<LayoutServices, ILayoutEngine> Layout { get; init; }
     public required FormattingContextSet FormattingContexts { get; init; }
     public required IPaintPhase PaintPhase { get; init; }
     public required IPaintBackend Paint { get; init; }
     public required IImageDecoder Images { get; init; }
+    public Action<PageId, RenderTimings>? Timings { get; init; }   // optional: phase timings before each frame, on the engine thread (#1166)
 }
+
+// Phase durations of a page's navigation, summed over its frames; Total is wall time from the navigation's start (#1166).
+public sealed record RenderTimings(TimeSpan Parse, TimeSpan Style, TimeSpan Layout, TimeSpan Paint, TimeSpan Raster, TimeSpan Total);
 
 public static class InProcessEngine
 {
@@ -1236,7 +1390,7 @@ The messages are in section 5. Hosts of M1:
 
 ## 5. Engine to host messages
 
-All messages are sealed records with only these member types: `int`, `long`, `float`, `bool`, `string`, enums defined in `Host.Abstractions`, `byte[]` (only where noted), and other message records. No `Stream`, no delegates, no interfaces, no references to engine objects (`Node`, `Document`, `Bitmap`), no `Uri` (URLs are strings). Every message carries the `PageId` it belongs to, so several pages (tabs) can share one connection later.
+All messages are sealed records with only these member types: `int`, `long`, `float`, `bool`, `string`, enums defined in `Host.Abstractions`, `byte[]` (only where noted), other message records, and arrays of plain value records of `Host.Abstractions` (`PageTextLink[]`; such a message compares its arrays by content). No `Stream`, no delegates, no interfaces, no references to engine objects (`Node`, `Document`, `Bitmap`), no `Uri` (URLs are strings). Every message carries the `PageId` it belongs to, so several pages (tabs) can share one connection later.
 
 ```csharp
 public readonly record struct PageId(int Value);
@@ -1250,7 +1404,8 @@ public abstract record EngineMessage(PageId Page);
 
 | Message | Fields | Meaning |
 |---|---|---|
-| `CreatePage` | `Page`, `int Width`, `int Height`, `float DeviceScale` | New page with a viewport in device pixels. |
+| `CreatePage` | `Page`, `int Width`, `int Height`, `float DeviceScale`, `ProxySettings? Proxy` (optional, null) | New page with a viewport in device pixels; every request of the page goes through `Proxy`, or directly when null. |
+| `SetProxy` | `Page`, `ProxySettings? Proxy` | The page's proxy from its next navigation (or reload) on; null connects directly. A running navigation keeps its proxy. |
 | `ClosePage` | `Page` | Releases the page and its frame buffers. |
 | `Navigate` | `Page`, `NavigationId Navigation`, `string Url` | Starts a navigation; the host picks the id so it can match replies. |
 | `Reload` | `Page`, `NavigationId Navigation` | Navigates to the current URL again. |
@@ -1260,6 +1415,7 @@ public abstract record EngineMessage(PageId Page);
 | `WheelInput` | `Page`, `float X`, `float Y`, `float DeltaX`, `float DeltaY`, `WheelDeltaMode Mode` (Pixel, Line, Page), `Modifiers Modifiers`, `long TimestampMs` | Scroll wheel and touchpad. |
 | `KeyInput` | `Page`, `KeyAction Action` (Down, Up), `string Key` (DOM `key`), `string Code` (DOM `code`), `Modifiers Modifiers`, `bool Repeat`, `long TimestampMs` | Keys, DOM `KeyboardEvent` names so no host key enum leaks in. |
 | `TextInput` | `Page`, `string Text` | Committed text (after IME). |
+| `GetPageText` | `Page`, `long RequestId` | Asks for the page as text; the engine answers with `PageText` and the same `RequestId` (#1161). |
 | `FrameAck` | `Page`, `long FrameId` | The host is done with the frame's buffer; the engine may reuse it and may send the next frame. |
 
 ### 5.2 Engine to host
@@ -1273,6 +1429,7 @@ public abstract record EngineMessage(PageId Page);
 | `LoadStateChanged` | `Page`, `NavigationId Navigation`, `LoadState State` (Loading, Interactive, Complete) | Interactive: document parsed and first frame painted; Complete: style sheets and images done. |
 | `TitleChanged` | `Page`, `string Title` | |
 | `FrameReady` | `Page`, `long FrameId`, `int Width`, `int Height`, `float DeviceScale`, `FrameBufferHandle Buffer` | A new frame; pixels via `IFrameBuffers.GetPixels(Buffer)`. |
+| `PageText` | `Page`, `long RequestId`, `string Title`, `string Url`, `string Text`, `PageTextLink[] Links` | The answer to `GetPageText`, read from the fragments of the last frame: the rendered, visible text in reading order, one paragraph per block container, headings marked `#` to `######` by level, each link marked `[n] ` before its text. `PageTextLink(int Index, string Text, string Href, float X, float Y, float Width, float Height)`: Index from 1, Href resolved against the base URL, bounds in document CSS px (union of the link's fragments). All empty without a document (#1161). |
 | `EngineFault` | `Page`, `string Message` | An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging. |
 
 ```csharp
@@ -1308,6 +1465,9 @@ ManagedWebEngine.Layout.Abstractions     → Dom, Css.Abstractions, Text.Abstrac
 ManagedWebEngine.Host.Abstractions       (no references)
 
 ManagedWebEngine.Net.HttpClient          → Net.Abstractions, Dom
+ManagedWebEngine.Net.Cookies             → Net.Abstractions, Dom
+
+ManagedWebEngine.Net.Cache               → Net.Abstractions, Dom
 ManagedWebEngine.Html.AngleSharp         → Html.Abstractions, Dom                         + AngleSharp
 ManagedWebEngine.Css.AngleSharp          → Css.Abstractions, Dom                          + AngleSharp, AngleSharp.Css
 ManagedWebEngine.Text.HarfBuzz           → Text.Abstractions, Dom                         + HarfBuzzSharp, SkiaSharp (font discovery)
@@ -1319,7 +1479,8 @@ ManagedWebEngine.Layout                  → Layout.Abstractions, Css.Abstractio
 ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions
 
 ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only)
-ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only) + Avalonia
+ManagedWebEngine.Host.Avalonia           → Host.Abstractions + Avalonia (the WebView control; no engine)
+ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only) + Host.Avalonia, Avalonia
 ```
 
 Rules (checked by a test in the foundation that reads the project references, or by review until then):
@@ -1569,7 +1730,8 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 4.3, 6, 7 | `IStyleEngine` in its own project `Css.Cascade` (Q4 a), WP 3 and WP 4 separate | the style engine `AngleSharpStyleEngine` lives in `Css.AngleSharp` next to the parser; it uses the parser only through `ICssParser` | the person decided on #1125: "do as the ticket says" |
 | 4.3.2, 4.8 | UA style sheet owned by Core and passed in as the first sheet | embedded in `Css.AngleSharp`; the style engine always applies it first, `SetStyleSheets` takes the page's sheets (sheets with origin `UserAgent` from callers still cascade as UA) | #1125, as the ticket says; Core (WP 14) passes no UA sheet |
 | 4.3.1, Q7 | `calc()` not in M1 | `CssCalc(Terms)` for `calc()` on lengths (sums, products and quotients with numbers); with percentages it is still dropped, the computed style has no type for "percentage plus length" | #1125 lists calc() on lengths; the person decided "do as the ticket says" |
-| 4.3.2 | presentational hints (`bgcolor`, `align`, table `border`/`cellpadding`/`cellspacing`, `<font>`, `width`/`height` attributes) | only `hidden` (through the UA sheet) and `colspan`/`rowspan` (into `ColumnSpan`/`RowSpan`) | #1125 does not list the hints; they come with their own ticket |
+| 4.3.1, 4.3.2, Q7 | `@supports` and `@layer` dropped | `SupportsRule` (condition evaluated by the parser), `LayerBlockRule`, `LayerStatementRule`, `ImportRule.Layered`/`LayerName`; the cascade orders layers between the style attribute and specificity (Cascade 5), reversed for `!important`; Media Queries 4 ranges and features with fixed values: light, no-preference, hover, fine | #1146 |
+| 4.3.2 | presentational hints (`bgcolor`, `align`, table `border`/`cellpadding`/`cellspacing`, `<font>`, `width`/`height` attributes) | `hidden` (through the UA sheet), `colspan`/`rowspan` (into `ColumnSpan`/`RowSpan`) and, since #1147, the hints of the Rendering section in `PresentationalHints.cs` (colours with the legacy colour parsing, `align`/`valign`/`nowrap`, table `border`/`cellspacing`/`cellpadding`/`width`/`height`, `<font>`, `hr`, `body`, `img`, list `type`), written as CSS and parsed by `ICssParser`; not mapped: `ol reversed`, `li value` (list numbering lacks them), `vlink`/`alink` (`:visited`/`:active` never match), the "align descendants" behaviour of `align=center` (only `text-align`) | #1125 did not list the hints; #1147 added them |
 | 4.5.4, 4.6.1 | `DrawImage.Source` in image pixels | for a replaced image the paint phase leaves `Source` empty, and `Paint.Skia` reads an empty `Source` as the whole image (#1127) | `ImageFragment` does not carry the image's natural size |
 | 4.5.4 | text decorations from font metrics | the paint phase places underline (0.1 em below the baseline), line-through (0.3 em above) and thickness (1/16 em, at least 1 px) from the font size (#1127) | the paint phase gets nothing but the fragments, so no `FontMetrics` |
 
@@ -1602,3 +1764,163 @@ Where implementing showed a sketch above to be wrong or incomplete, the code dec
 | 5.1 | — | new host message `ScrollTo(Page, float X, float Y)`: scroll position in CSS px | dragging the host's scrollbar |
 | 5.2 | — | new engine messages `ScrollPositionChanged(Page, float X, float Y)` (CSS px, before the frame that shows it), `CursorChanged(Page, CursorKind Cursor)` (Default, Pointer) and `LinkClicked(Page, string Url)` | the host's scrollbar, the hand cursor over links and link navigation by the host |
 | 4.9 | Demo: text box and Go button, pixels into a `WriteableBitmap` | address bar (Enter navigates), back, forward, reload, loading indicator, scrollbar; the page view draws the frame's `WriteableBitmap` through Avalonia's Skia renderer at the frame's device scale | #1132 |
+
+### 9.7 Changes found while implementing floats (#1138)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.5.2 | floats postponed (Q7); no float state between formatting contexts | new `ExclusionSpace` (immutable list of `Exclusion(Rect MarginBox, Float Side)` with `Band`, `PlaceFloat` after CSS 2.2 §9.5.1, `ClearanceEdge`, `NextBottomBelow`, `Bottom`, `Translate`) in Layout.Abstractions | the block context, the inline context and the float placement share one model of the floats of a block formatting context |
+| 4.5.2 | `ConstraintSpace` without floats | `ConstraintSpace.Exclusions` (init, nullable): the floats of the enclosing block formatting context in the frame of the child's border box; a box that establishes a new block formatting context gets none | a block that does not establish a BFC passes the floats on, so the lines of its descendants get shorter next to floats placed outside them |
+| 4.5.2 | `LayoutResult` without floats | `LayoutResult.Exclusions` (nullable): for a box that does not establish a BFC, the floats after it (incoming plus those placed inside it) in the frame of its border box | floats placed in one block shorten the lines of the following blocks; a BFC root contains its floats in its height and reports none |
+| 4.5.2 | box generation | a float stays inside inline content (it does not make its siblings block-level, so no anonymous blocks around it), floats between block-level boxes stay direct children of the block container, and a float establishes a BFC | CSS 2.2 §9.2.1.1 and §9.5; Css already blockifies floated elements |
+| 4.6 | paint order of M1 without floats | floats are painted in their own step after the block backgrounds and before the inline content, each atomically, without the text decorations of their ancestors (CSS 2.2 Appendix E step 5) | #1138 |
+
+### 9.8 Changes found while implementing absolute and fixed positioning (#1139)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.5.1 | `ILayoutEngine.HitTest(FragmentTree, Point)` (9.6) | plus `HitTest(FragmentTree, Point pointCssPx, Point scrollCssPx)`, a default interface method that falls back to the two-argument form; the own layout finds fixed boxes moved by the scroll position and positioned boxes (CSS 2.2 Appendix E step 8) above in-flow content; Core passes its scroll position | fixed boxes are laid out against the viewport at scroll position 0 and painted moved by the scroll position, so the hit test needs it too |
+| 4.5.2 | absolute positioning postponed (Q7) | the flow contexts leave an empty placeholder fragment at an out-of-flow box's static position; after the in-flow layout `Positioned/PositionedLayout` lays the box out against its containing block (§10.3.7, §10.3.8, §10.6.4, §10.6.5) and puts its fragment in the placeholder's place, so it stays a child of its parent's fragment; `FragmentTree.DocumentSize` grows by absolute boxes, not by fixed ones | #1139; no new contract type, the fragment tree keeps its shape |
+| 4.6 | paint order for M1 without positioned boxes | absolute and fixed boxes are painted in step 8 like relative ones (z-index: auto, tree order); an absolute box is clipped only by its containing block; a fixed box by none, it is painted in the root's step 8 (or in the nearest opacity group's) at its layout position, which is its place in the viewport at every scroll position; the hit test and the scrollable size follow the same clip rules (an absolute box outside a non-positioned overflow box is hit and counts) | #1139; z-index and stacking contexts come with their own ticket |
+
+### 9.9 Changes for the CSS grid formatting context (#1141)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.5.2 | `FormattingContextSet(Block, Inline, Flex, Table)` | a fifth entry `Grid`; new `FormattingContextKind.Grid` and the box `GridContainerBox` (its children are the grid items, text runs wrapped in anonymous block containers); both composition roots pass the `GridFormattingContext` (`Layout/Grid/`) | grid is not in M1; it plugs in like flex (#1141) |
+| 4.3.3 | no grid properties | `ComputedStyle`: `GridTemplateColumns`/`Rows` and `GridAutoColumns`/`Rows` (`GridTrackList` of `GridTrackGroup`s: tracks as `GridTrackSize(Min, Max)` of `GridBreadth`, repeat counts or auto-fill/auto-fit, line names), `GridTemplateAreas` (rows, columns and the named rectangles, null = none), `GridAutoFlow`, `GridRowStart`/`End`, `GridColumnStart`/`End` (`GridLine`: auto, line number and/or name, span), `JustifyItems`, `JustifySelf`; the matching `PropertyId`s; lists compare by content | grid layout needs them; the shorthands grid, grid-template, grid-area, grid-row, grid-column and place-* are expanded by the parser |
+| 4.3.1 | specified values without functions | new `CssFlex` (fr), `CssFunction(Name, Arguments)` (minmax(), repeat()) and `CssLineNames` ([a b]); grid line and area names are `CssCustomIdent`; keywords `Grid`, `InlineGrid`, `Dense`, `Span`, `MinContent`, `MaxContent`, `AutoFill`, `AutoFit` | track lists cannot be expressed with the M1 values |
+| 4.3.3 | `DisplayInside` Flow, FlowRoot, Flex, Table | plus `Grid` (display: grid, inline-grid); children of a grid container are blockified | CSS Display 3, CSS Grid 1 §6.1 |
+| 4.3.3 | justify-content: normal computes to FlexStart | `JustifyContent.Normal` (the initial value) and `JustifyContent.Stretch`; the flex context treats both as flex-start | in a grid, normal stretches the auto tracks, which flex-start must not do |
+| 4.5.2 | — | out of scope in #1141: subgrid, masonry, fit-content() track sizes (the declaration is dropped), line names in the grid-template shorthand beyond the simple form; baseline alignment of grid items behaves as start; absolutely positioned children of a grid are laid out at the start of its content box (their static position), not in a grid area | the ticket's scope |
+
+### 9.10 Changes found while implementing custom properties and var() (#1144)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.3.1, Q7 | custom properties and `var()` not in M1; declarations with `var()` are dropped | `DeclarationBlock.CustomProperties` (init, default empty) holds the `--*` declarations as `CustomPropertyDeclaration(Name, Value, Important)`: the name case-sensitive with its dashes, the value as trimmed token text, CSS-wide keywords as text. A longhand whose value has `var()` is kept as `CssUnresolved(Property, Text, BaseUrl)`; for a shorthand with `var()` (`margin: var(--pad) 3px`) every longhand carries the shorthand's name and text | #1144: the cascade must see these declarations; the value can only be parsed once the variables are known |
+| 4.3.3 | — | `ComputedStyle.CustomProperties`: an `IReadOnlyDictionary<string, string>` from name to token text with `var()` substituted; inherited (`InheritFrom` copies it), one shared empty map when none is set, compared by content | #1144; a style without custom properties costs nothing extra |
+| 4.3.2 | — | the style engine cascades custom properties by name in the same order as the longhands (also `!important`; `initial` removes the property, `inherit` and `unset` keep the inherited value), substitutes `var()` inside them (a cycle makes every property of the cycle invalid) and then into each `CssUnresolved` value, which it parses again through `ICssParser.ParseDeclarations` as the value of its property or shorthand. A value that cannot be substituted or does not parse is invalid at computed-value time and computes as `unset`. Not done: `@property`, `env()`, `attr()`, script access | #1144 |
+
+### 9.11 Changes found while implementing calc() with percentages, min(), max() and clamp() (#1145)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.3.1 | `CssCalc(Terms)` on lengths; calc() with percentages dropped (9.3) | new `CssMath(CalcNode Expression)` for calc(), min(), max(), clamp() with percentages or comparison functions; `CalcNode` = `CalcLength(Value, Unit)`, `CalcPercentage(Value)`, `CalcSum`, `CalcProduct(Value, Factor)`, `CalcMin`, `CalcMax` (clamp(a, b, c) is max(a, min(b, c))); a sum of lengths only stays a `CssCalc`; type errors (a length times a length, a length plus a number) drop the declaration | #1145: the computed style needs "percentage plus length" |
+| 4.3.3 | `LengthPercentage(Value, IsPercentage)`, `LengthPercentageAuto(Value, Kind)`, `MaxSize(Value, Kind)` | additive: an optional `Calc` (`CalcNode?`, lengths in px, percentages kept) and `float Resolve(float basis)` on all three; a calc() with percentages is `IsPercentage`/Kind `Percentage` with Value 0 and the expression in `Calc`; em, rem, vw, vh are px at computed-value time, a math value without percentages folds to a plain length, one of only percentages to a plain percentage; properties without negative values clamp at 0 (`max(expr, 0px)`) | #1145; layout resolves every length-percentage through `Resolve` |
+| 4.3.3 | font-size, line-height | calc(), min(), max(), clamp() resolve in Css: a percentage of font-size is of the parent's font size, of line-height of the element's font size | #1145 |
+| 4.3.1 | background-position | AngleSharp.Css 1.6 drops `background-position` with calc() before the mapper sees it, so it does not reach the computed style; the computed side would take it | a limit of AngleSharp.Css |
+| 4.5 | table auto layout | a column width that is a calc() with percentages counts as auto in automatic table layout (fixed layout and the table's own width resolve it) | there is no single percentage to reserve, as in browsers |
+
+### 9.12 Changes found while adding the dynamic pseudo-classes (#1148)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 2.4, 2.6 | no element state | new `ElementState` flags (Hover, Active, Focus, FocusVisible, FocusWithin), `Element.State` and `Element.SetState(ElementState, bool)`; a change sets the new `NodeFlags.StateStyleDirty` on the element and ChildStyleDirty on its ancestors; `ClearStyleFlags` clears it too | the DOM does not know which selectors test a state, so it only flags the element; the style engine decides how far to restyle |
+| 4.3.1 | `PseudoClass` with Hover, Active, Focus | new `PseudoClass.FocusVisible` and `PseudoClass.FocusWithin` (before Unknown); the parser maps `:focus-visible` and `:focus-within` | :focus-visible only after keyboard focus, :focus-within on the ancestors of the focused element |
+| 4.3.2 | dynamic pseudo-classes never match in M1 | :hover, :active, :focus, :focus-visible and :focus-within match `Element.State`. On StateStyleDirty the engine recomputes the element if a selector tests a state in its subject compound, its subtree if one tests a state left of a child or descendant combinator, its following siblings with their subtrees if one tests it left of a sibling combinator (a state inside :not/:is/:where counts as its compound, deeper inside their argument for all three) | a hover move restyles only the elements that enter or leave the hover chain, not the document |
+| 4.8 | — | Core keeps the input state per document: the hover chain (hit node and its ancestor elements) from `PointerInput` Move, cleared on Leave; the active chain while the left button is down; on press the focus moves to the nearest focusable ancestor of the hit node (a/area with href, input except hidden, button, select, textarea when not disabled, any element with a valid tabindex), or away; Tab and Shift+Tab move it in tree order through the focusable elements with no negative tabindex and no display: none, wrapping at the ends, and set FocusVisible; Enter on a focused link reports `LinkClicked` | #1148; the focus ring is the UA rule `:focus-visible { outline: auto }`, added when merging with the outline ticket #1152, no :hover on touch |
+| 4.9 | Demo: scroll keys only | the demo's page view also forwards Tab, Shift+Tab and Enter and marks them handled, so Tab moves the page's focus instead of Avalonia's (Tab no longer leaves the page view; the address bar is reached by mouse) | testing focus and Enter on a link in the demo window |
+| 2.6, 4.3.2, 4.8 | — | known limits: (1) every change of the hover chain marks the document ChildStyleDirty, so a mouse move across an element boundary runs style, layout and paint and delivers a new frame, even when no selector tests a state and nothing visible changes (the style pass itself recomputes nothing then); (2) the three invalidation flags hold for the whole rule set and all states, so one selector with a state on an ancestor (e.g. `li:hover > ul`) makes every hover change restyle the subtree of the changed element; when the pointer enters the page, html and body join the chain and the whole document is restyled once | first step; finer invalidation (per state, per selector) and skipping layout and paint when no style changed come with later performance work |
+
+### 9.13 Changes found while implementing backgrounds (#1149)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.3.3 | `ComputedStyle.BackgroundImage` (`Url?`, url() only), `BackgroundRepeat`, `BackgroundPositionX`/`Y`, `BackgroundSize` | `ComputedStyle.BackgroundLayers`: `IReadOnlyList<BackgroundLayer>`, top layer first, at least one, compared by content; `BackgroundLayer` holds `Image` (`StyleImage?`: `UrlImage(Url)` or `Gradient`), `Repeat`, `PositionX`/`Y`, `Size`, `Clip`, `Origin` (`BackgroundBox`: BorderBox, PaddingBox, ContentBox, Text) and `Attachment` (Scroll, Fixed); the old single-layer properties are gone | several layers, gradients, background-clip/-origin/-attachment (#1149) |
+| 4.3.3 | — | `Gradient(GradientKind Kind, bool Repeating, IReadOnlyList<GradientStop> Stops)`: one record for linear, radial and conic with `Angle` (linear direction, conic "from", 0 when not given), `Corner` (`GradientCorner`: linear "to <corner>", resolved against the box at paint time), `Shape`, `Extent`, `SizeX`/`SizeY`, `CenterX`/`CenterY`; `GradientStop(Color, LengthPercentage? Position, bool IsHint)`; conic positions are percentages of the full turn | the computed gradient, resolved against the box only at paint time |
+| 4.3.1 | gradients drop the declaration | specified value `CssGradient` (same shape, lengths as `CssLength`/`CssPercentage`) with `CssGradientStop(CssValue? Color, CssValue? Position)`; the background longhands take comma lists (`CssList` with `ListSeparator.Comma`, one layer is the value itself); new `PropertyId.BackgroundClip`, `BackgroundOrigin`, `BackgroundAttachment` and keywords `PaddingBox`, `Text`, `Local` | gradients and layer lists |
+| 4.5.2, 4.5.3 | `Box.Background`, `BoxFragment.Background`: `BackgroundImage?` | `IReadOnlyList<BackgroundImage?>`: one entry per layer of `Style.BackgroundLayers` (null for none, a gradient, or an image loading or broken), empty if no layer has an image; the constructors take `IReadOnlyList<BackgroundImage?>? background` | every url layer is resolved |
+| 4.6 | `DrawImageTiled` only | new `DrawGradient(Rect Area, Rect Tile, TileRepeat Repeat, GradientPaint Gradient)`; `GradientPaint(GradientPaintKind Kind, IReadOnlyList<GradientColorStop> Stops, bool Repeating)` with `Start`, `End`, `Radii`, `From`, `To` relative to the tile, offsets 0..1 after the colour stop fixup and hints; colours interpolate in sRGB with premultiplied alpha | a gradient display item with own types; the backend needs no CSS |
+| 4.6 | — | a plain conic `GradientPaint` spans the whole turn from the gradient's angle (`To` = `From` + 360), so the part before the first stop keeps the first colour; a repeating one spans its first to last stop | |
+| 4.6 | — | new `PushGlyphClip(IReadOnlyList<DrawGlyphs> Runs)`, ended by `PopClip`: clips to the glyph outlines | background-clip: text |
+| 4.7 | the paint phase paints one image or colour | the colour, clipped like the bottom layer, then one draw per layer from the bottom (last) to the top (first), each clipped to its `Clip` box (rounded with the border radii reduced by border and padding) and positioned in its `Origin` box; fixed layers are positioned in the viewport; gradients without a size fill the positioning area | CSS Backgrounds 3, §3 |
+| 4.8 | Core loads `background-image` | Core loads the url of every layer | several layers |
+
+`background` and `background-image` are not expanded by AngleSharp.Css: `AngleSharpCssParser` gives AngleSharp a declaration factory (`BackgroundDeclarationFactory`) that takes both as written, because AngleSharp's expansion loses what the model needs (corner directions become angles, one box keyword sets only the origin, one position is shared by all layers, currentcolor in gradients and `text` drop the declaration). The own code expands the shorthand (CSS Backgrounds 3, §3.10: every longhand of every layer set, omitted ones to their initial values, the colour only on the final layer) and parses gradients from the specified text; colour tokens are parsed by AngleSharp as for `color`. Remaining limits: a length offset from the right or bottom edge (`right 10px`) cannot be one `LengthPercentage` and falls back to the edge (percentage offsets work: `right 10%` is 90%); `background-attachment: local` is treated as scroll (no scroll containers in M1).
+
+### 9.14 Changes found while adding 2D transforms (#1151)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.3.1 | `CssValue` without angles and functions | new `CssAngle(Value, AngleUnit)` (`AngleUnit` = Deg, Rad, Grad, Turn) and `CssFunction(Name, Arguments)`; `transform` is `none`, one `CssFunction` or a space-separated `CssList` of them (names in lower case, e.g. `translatex`); unknown functions (the 3D ones) and wrong arguments drop the declaration | the transform function list needs a specified value |
+| 4.3.1 | `PropertyId` | plus `Transform`, `TransformOrigin`, `Translate`, `Rotate`, `Scale` (appended) | #1151 |
+| 4.3.3 | `ComputedStyle` without transforms | `Transform` (list of `TransformFunction`: `TranslateTransform(LengthPercentage X, Y)`, `ScaleTransform`, `RotateTransform(Degrees)`, `SkewTransform(XDegrees, YDegrees)`, `MatrixTransform(A..F)`; empty = none, compared by content like `FontFamily`), `TransformOriginX`/`Y` (initial 50% 50%), the individual properties `Translate`, `Rotate`, `Scale` (null = none, 2D only) and `HasTransform`; none of them inherited | translate percentages refer to the border box, so they stay unresolved until paint and hit testing |
+| 4.6.1 | display items without transforms | `PushTransform(Matrix2D)` / `PopTransform`; `Matrix2D(A, B, C, D, E, F)` in CSS `matrix()` order with `Identity`, `Translation`, `Then`, `Map` and `TryInvert`; the paint phase composes the matrix with transform-origin in viewport coordinates, the backend concatenates it onto the canvas | the backend must not know CSS; one matrix type for paint and hit testing |
+| 4.5.4 | painting order (Appendix E) for relative positioning and opacity | a transformed box (not a non-atomic inline box) is painted atomically in step 4 like a relatively positioned box, wrapped in its transform; translate, rotate, scale, then transform, around transform-origin | a transform creates a stacking context (a trigger in `StackingContexts`, merged with #1140) and is the containing block of its absolute and fixed descendants (merged with #1139) |
+| 4.5.1 | `HitTest` on untransformed boxes | the point is mapped through the inverse transform of each transformed box (a non-invertible transform is never hit); the scrollable size grows to the transformed bounds of boxes and their descendants; layout itself is unchanged | clicks land where the element is painted (#1151) |
+| 4.3.1 | — | AngleSharp.Css rejects percentages inside `scale()`/`scaleX()`/`scaleY()`, so they drop the declaration; the individual property `scale` accepts them. 3D transforms, perspective, transitions, animations and `will-change` are out of scope | #1151 |
+
+### 9.15 Outline and the cursor property (#1152)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.3 | — | `ComputedStyle` gains `OutlineWidth` (0 for none), `OutlineStyle` (border styles without hidden, plus `Auto`), `OutlineColor` (initial currentcolor; `invert` computes to currentcolor), `OutlineOffset` and the inherited `Cursor` (CSS UI 4 keywords; url() cursors keep only their fallback keyword) | #1152 |
+| 4.6 | — | the paint phase draws outlines as `DrawBorder` items at the end of their stacking context (Appendix E step 10; only the root and opacity below 1 form one, so the outlines of inline-blocks and relatively positioned boxes go to the enclosing one): the border box grown by offset plus width, rounded corners grown by the same amount, inside the overflow clips of the box; `auto` is a 2 px solid focus ring | #1152; no new display item |
+| 5.2 | `CursorChanged` with Default, Pointer | `CursorKind` holds every CSS cursor keyword except auto (Default and Pointer keep 0 and 1); Core sends the computed cursor of the element under the pointer, and resolves auto to Pointer inside `<a href>`/`<area href>`, Text over text, otherwise Default | #1152 |
+| 4.3.2 | — | the user-agent sheet sets `a[href], area[href] { cursor: pointer }` (as Chromium's `a:-webkit-any-link`), so links show the hand also inside an element with a declared cursor | #1152 review |
+
+### 9.16 Cookie jar behind an own contract (#1157)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.1 | the transport does not store cookies; no cookie contract | new contract `ICookieStore` (`GetCookies(url, context)`, `SetCookies(url, responseHeaders, context)`, `Clear()`) with `Cookie`, `CookieContext` and `CookieSameSite` in `Net.Abstractions`; synchronous and thread-safe, because every request asks it and all pages share it | hosts supply their own store (Vandle persists cookies); #1157 |
+| 4.1, 6 | — | new implementation `ManagedWebEngine.Net.Cookies` (→ Net.Abstractions, Dom): `InMemoryCookieStore`, RFC 6265bis parsing (Expires, Max-Age wins, Domain, Path, Secure, HttpOnly, SameSite with Lax by default, `__Secure-`/`__Host-` prefixes), domain and path matching, Cookie header order (longer paths, then older), Expires/Max-Age capped at 400 days, at most 50 cookies per registrable domain and 3000 in total (least recently used go first) | #1157 |
+| 4.1 | — | SameSite is schemeful (same scheme and registrable domain). A top-level navigation sends Lax and None cookies, Strict only when it is same-site with its initiator; a navigation started by the host or the user counts as same-site. A cross-site subresource sends only None cookies (which must be Secure) and cannot set Lax or Strict ones | #1157 |
+| 4.1 | — | public suffixes: a short built-in list of common suffixes (country second levels such as `co.uk`, common hosting suffixes such as `github.io`) plus every top-level label, instead of the full Public Suffix List (MPL-2.0 data, out of scope). A domain cookie on a suffix missing from the list (e.g. `Domain=blogspot.de`) is accepted where a browser would reject it | #1157, open point |
+| 4.8 | resource loader without cookies | `EngineServices.Cookies`; the loader adds the `Cookie` header and stores `Set-Cookie` on every hop of a redirect chain; documents load as `CookieContext.Navigation`, style sheets, imports and images as `CookieContext.Subresource(document URL)`; `file:`, `data:` and `about:` never touch the store. Both composition roots use `InMemoryCookieStore` | #1157 |
+
+### 9.17 In-memory HTTP cache (#1158)
+
+New contract `IHttpCache` in `Net.Abstractions`, implemented by the new project `ManagedWebEngine.Net.Cache` (`MemoryHttpCache`); contract tests in `tests/ManagedWebEngine.Contracts.Tests/Net/HttpCacheContract.cs`.
+
+```csharp
+namespace ManagedWebEngine.Net;
+
+public interface IHttpCache                                   // a private cache, RFC 9111 subset; thread-safe
+{
+    CachedResponse? Lookup(HttpRequest request);              // fresh or stale; null on a miss, a Vary mismatch or request no-store
+    bool Store(HttpRequest request, HttpResponse response, byte[] body);   // false (and the URL's old entry dropped) if not storable
+    void AddConditionalHeaders(CachedResponse stored, HeaderList requestHeaders);   // If-None-Match from ETag, If-Modified-Since from Last-Modified
+    CachedResponse Freshen(HttpRequest request, CachedResponse stored, HttpResponse notModified);   // a 304: its headers replace the stored ones
+}
+
+public sealed record CachedResponse(Url Url, int Status, string StatusText, HeaderList Headers, byte[] Body)
+{
+    public bool IsFresh { get; init; }                        // for the request it was looked up for
+}
+```
+
+- **Stored:** only GET, only the statuses 200, 203, 204, 300, 301, 404 and 410 (redirects are cached per hop, Core's loader follows them); not with `no-store` in the request or the response, not with `Vary: *`. A response with neither explicit freshness (`max-age`, `Expires`) nor a validator (`ETag`, `Last-Modified`) is not stored either, since it could never be used. One response per URL (without fragment); a newer response replaces it.
+- **Freshness:** `max-age`, else `Expires` minus `Date` (an invalid `Expires` is expired), else 10 % of `Date` minus `Last-Modified`; `s-maxage` is ignored and `private` is stored (private cache). Age = max(now − `Date`, `Age`) at arrival plus the time since; the response delay counts as zero. Response `no-cache` is always stale. Request directives: `no-cache` and `max-age=0` make it stale, `max-age=N` when older than N seconds, `no-store` bypasses the cache.
+- **Vary:** the stored request's values of the named headers must equal the new request's (headers the engine does not send count as absent).
+- **Size:** `MemoryHttpCache(long maxBytes = 50 MB, TimeProvider? clock = null)`; an entry counts its body plus its header text; least recently used entries (lookups count as use) go first, an entry larger than the limit is not stored.
+- **Core:** `EngineServices.HttpCache` (optional; without it every request goes to the network) is shared by all pages of an engine. The resource loader asks the cache for every hop: a fresh response is used as is; for a stale one it adds the validators, and a 304 becomes the cached body with the updated headers; any other response is stored. `Reload` sends `Cache-Control: max-age=0` on every load of that navigation (document, style sheets, images), so everything is revalidated. Both composition roots use `MemoryHttpCache` with the default limit.
+- Not included: disk cache, service workers, stale-while-revalidate, range requests, invalidation by unsafe methods.
+
+### 9.18 Changes for the proxy per page (#1159)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 5.1 | `CreatePage(Page, Width, Height, DeviceScale)` | optional last field `ProxySettings? Proxy = null`; new host message `SetProxy(Page, ProxySettings? Proxy)`, applied from the page's next navigation (a running navigation keeps its proxy) | a proxy per page for Vandle's routing per connection; changing a running navigation's proxy is out of scope |
+| 5 | — | new plain record struct `ProxySettings(ProxyScheme Scheme, string Host, int Port, string? User = null, string? Password = null, string? Bypass = null)` (its text, and so that of `CreatePage` and `SetProxy`, masks the password as `***`) and enum `ProxyScheme { Http, Https, Socks5 }`; `Bypass` is one string, patterns separated by commas or semicolons | messages stay plain values with value equality (an array field would compare by reference); the serializability contract test now allows nullable values of allowed types |
+| 4.1 | `ProxyRoute? Proxy` on `HttpRequest` | `ProxyRoute(ProxyProtocol Scheme, string Host, int Port)` with `User`, `Password`, `Bypass` (list of patterns); Core splits the message's bypass string at commas and semicolons | the contract type of the request |
+| 4.1 | one `HttpClient` over one `SocketsHttpHandler` | plus one pooled client and handler per distinct proxy setting (`IWebProxy` with `NetworkCredential`, bypass by host pattern and loopback); the direct handler uses no system or environment proxy (`UseProxy = false`); `HttpRequestError.ProxyTunnelError` maps to `ConnectionRefused` (so Core reports `ConnectionFailed`). The clients per proxy setting stay until the transport is disposed (their idle connections close after the handler's one-minute idle timeout); a disposed transport throws `ObjectDisposedException` | requests of a page without a proxy connect directly; a failing proxy is a failed connection |
+| 8.1 | — | `HttpTransportContract` checks the proxy for every transport: a request with a `ProxyRoute` reaches the target only through the proxy (absolute form), a request without one connects directly, loopback and bypass-list hosts connect directly, HTTP proxy authentication, an unreachable HTTP or SOCKS5 proxy is `ConnectionRefused`. `ProxyRoute`'s text masks the password | the contract change of `HttpRequest` |
+| 4.8 | — | the page keeps its proxy; the resource loader sends it with every http and https request of the navigation (document, redirects, style sheets, imports, images) | every request of a page, subresources included, goes through its proxy |
+
+### 9.19 Changes found while adding the CDP server (#1160)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 5.1, 5.2 | — | new host message `SerializeDocument(Page, long RequestId)` and engine message `DocumentSerialized(Page, long RequestId, string Html)`: the shown document (doctype and root element) serialized by Core's HTML serializer, empty before the first document | `DOM.getOuterHTML` of the CDP server |
+| 9.2 | CDP postponed | `src/Tooling/ManagedWebEngine.Cdp` (references only Host.Abstractions; Kestrel from the ASP.NET Core shared framework) and the headless console command `serve --cdp-port` | #1160, first step towards Playwright and agent control |
+
+### 9.20 Changes found while laying the JavaScript foundation (#1164)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 6 | no Script area | `ManagedWebEngine.Script.Abstractions` → Dom; `ManagedWebEngine.Script.Jint` → Script.Abstractions, Dom + Jint; Core → Script.Abstractions; hosts name `JintScriptEngine` in their composition roots | the page's classic scripts run behind an own contract (no Jint type in it) |
+| 4.8 | no scripts | `EngineServices.Script` (optional; without it scripts do not run) and `EngineServices.ScriptLimits`; Core collects the scripts after the whole-document parse (Q13), fetches external ones, runs classic scripts in document order, then `defer`, `async` on arrival; owns the timers and the microtask queue (a checkpoint after every script and timer callback); Interactive waits for the blocking and deferred scripts, Complete also for the async ones | ticket #1164 |
+| 4.8 | — | promise reactions run in Jint's own job queue at the end of each script or callback, `queueMicrotask` callbacks in Core's checkpoint right after it; the two queues are not interleaved | Jint keeps its promise jobs internal; exact interleaving comes with the own engine |
+| 5.2 | — | new engine message `ConsoleMessage(Page, ConsoleLevel Level, string Text, string Source, int Line)` (Log, Info, Warn, Error, Debug) | console output of the page and uncaught script errors reach the host |

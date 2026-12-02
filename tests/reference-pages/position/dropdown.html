@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Position: dropdown under a relative parent</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; }
+  nav { display: flex; gap: 8px; background: #345; padding: 8px; }
+  .menu { position: relative; padding: 6px 12px; background: #567; color: #fff; }
+  .panel { position: absolute; top: 100%; left: 0; width: 180px; margin-top: 4px; padding: 8px; background: #fff; color: #222;
+           border: 1px solid #889; }
+  .panel div { padding: 4px 0; }
+  .static-panel { position: absolute; width: 140px; padding: 8px; background: #ffe; border: 1px solid #cc8; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="menu">File
+    <div class="panel"><div>New</div><div>Open…</div><div>Save</div></div>
+  </div>
+  <div class="menu">Edit</div>
+</nav>
+<p>This paragraph is covered by the open dropdown panel, which is painted above the in-flow content.</p>
+<p>Below, a panel without offsets sits at its static position:</p>
+<div class="static-panel">static position</div>
+<p>This text follows as if the panel were not there.</p>
+</body>
+</html>

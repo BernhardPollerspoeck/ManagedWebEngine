@@ -7,7 +7,8 @@ namespace ManagedWebEngine.Net.HttpClient;
 
 /// <summary>
 /// <see cref="IHttpTransport"/> on the runtime's HttpClient (design section 4.1): one shared client over a
-/// <see cref="SocketsHttpHandler"/> that follows no redirects, stores no cookies and decodes gzip, deflate and br.
+/// <see cref="SocketsHttpHandler"/> that follows no redirects, stores no cookies and decodes gzip, deflate and br, plus one
+/// pooled client per distinct <see cref="HttpRequest.Proxy"/>; requests without a proxy connect directly.
 /// Only http and https; every transport failure is a <see cref="NetException"/>, no System.Net type leaves this class.
 /// </summary>
 public sealed class HttpClientTransport : IHttpTransport, IDisposable
@@ -23,27 +24,60 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(100);
 
     private readonly System.Net.Http.HttpClient _client;
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, System.Net.Http.HttpClient> _proxied = [];
+    private bool _disposed;
 
     public HttpClientTransport()
-        : this(new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            AutomaticDecompression = DecompressionMethods.All,
-        })
+        : this(CreateHandler(null))
     {
     }
 
-    // For unit tests that replace the network with a test handler.
-    internal HttpClientTransport(HttpMessageHandler handler)
+    // For unit tests that replace the network with a test handler (requests without a proxy).
+    internal HttpClientTransport(HttpMessageHandler handler) => _client = CreateClient(handler);
+
+    private static System.Net.Http.HttpClient CreateClient(HttpMessageHandler handler) => new(handler)
     {
-        _client = new System.Net.Http.HttpClient(handler)
+        // Timeouts are per request (HttpRequest.Timeout), see SendAsync.
+        Timeout = System.Threading.Timeout.InfiniteTimeSpan,
+        DefaultRequestVersion = HttpVersion.Version20,
+        DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+    };
+
+    // Without a proxy the handler connects directly: no system or environment proxy.
+    private static SocketsHttpHandler CreateHandler(ProxyRoute? proxy) => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        UseProxy = proxy is not null,
+        Proxy = proxy is null ? null : new ProxyRouteWebProxy(proxy),
+    };
+
+    /// <summary>
+    /// The shared client of the request's proxy: one pooled handler per distinct proxy setting, kept until the transport is
+    /// disposed. Its idle connections close after the handler's idle timeout (one minute), so an unused setting holds no socket.
+    /// </summary>
+    private System.Net.Http.HttpClient ClientFor(ProxyRoute? proxy)
+    {
+        if (proxy is null)
         {
-            // Timeouts are per request (HttpRequest.Timeout), see SendAsync.
-            Timeout = System.Threading.Timeout.InfiniteTimeSpan,
-            DefaultRequestVersion = HttpVersion.Version20,
-            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
-        };
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _client;
+        }
+
+        var key = string.Join('\n', proxy.Scheme, proxy.Host, proxy.Port, proxy.User, proxy.Password, string.Join('\n', proxy.Bypass));
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_proxied.TryGetValue(key, out var client))
+            {
+                client = CreateClient(CreateHandler(proxy));
+                _proxied.Add(key, client);
+            }
+
+            return client;
+        }
     }
 
     /// <inheritdoc/>
@@ -55,6 +89,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
             throw new NetException(NetErrorKind.UnsupportedScheme, $"The HTTP transport does not fetch '{request.Url.Scheme}:' URLs.");
         }
 
+        var client = ClientFor(request.Proxy);
         using var message = CreateMessage(request);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(request.Timeout ?? DefaultTimeout);
@@ -62,7 +97,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
         HttpResponseMessage? response = null;
         try
         {
-            response = await _client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             var body = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
             return new HttpResponse
             {
@@ -90,8 +125,21 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
         }
     }
 
-    /// <summary>Disposes the shared client and closes its connections.</summary>
-    public void Dispose() => _client.Dispose();
+    /// <summary>Disposes the shared clients and closes their connections.</summary>
+    public void Dispose()
+    {
+        _client.Dispose();
+        lock (_lock)
+        {
+            _disposed = true;
+            foreach (var client in _proxied.Values)
+            {
+                client.Dispose();
+            }
+
+            _proxied.Clear();
+        }
+    }
 
     private static HttpRequestMessage CreateMessage(HttpRequest request)
     {
@@ -181,6 +229,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
         HttpRequestError.NameResolutionError => NetErrorKind.NameResolution,
         HttpRequestError.ConnectionError => FromSocket(exception) ?? NetErrorKind.ConnectionRefused,
         HttpRequestError.SecureConnectionError => NetErrorKind.Tls,
+        HttpRequestError.ProxyTunnelError => FromSocket(exception) ?? NetErrorKind.ConnectionRefused,
         HttpRequestError.ResponseEnded => NetErrorKind.ConnectionReset,
         HttpRequestError.HttpProtocolError or HttpRequestError.InvalidResponse
             or HttpRequestError.ConfigurationLimitExceeded or HttpRequestError.VersionNegotiationError

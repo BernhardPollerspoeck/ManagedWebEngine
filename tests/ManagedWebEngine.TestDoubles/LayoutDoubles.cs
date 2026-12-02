@@ -23,7 +23,7 @@ public sealed class FixedSizeFormattingContext(Size size) : IFormattingContext
     public static FormattingContextSet AllOf(Size size)
     {
         var stub = new FixedSizeFormattingContext(size);
-        return new FormattingContextSet(stub, stub, stub, stub);
+        return new FormattingContextSet(stub, stub, stub, stub, stub);
     }
 }
 
@@ -80,6 +80,7 @@ public sealed class TestImages : IImageLookup, IPaintResources
     private readonly Dictionary<Element, (Size Size, ImageId Id)> _byElement = [];
     private readonly Dictionary<Url, (Size Size, ImageId Id)> _byUrl = [];
     private readonly Dictionary<ImageId, Bitmap> _bitmaps = [];
+    private readonly Dictionary<ImageId, float?> _withoutNaturalSize = [];
     private readonly IFontSystem _fonts;
 
     public TestImages(IFontSystem? fonts = null) => _fonts = fonts ?? new FixedAdvanceFontSystem();
@@ -102,6 +103,17 @@ public sealed class TestImages : IImageLookup, IPaintResources
         return id;
     }
 
+    /// <summary>
+    /// Adds an image without a natural size, as an SVG with only a viewBox (or none): TryGetImage reports it as 0 by 0 and
+    /// GetNaturalRatio returns <paramref name="ratio"/>. Its pixels are one solid pixel.
+    /// </summary>
+    public ImageId AddWithoutNaturalSize(float? ratio, Color color)
+    {
+        var id = Add(1, 1, color);
+        _withoutNaturalSize[id] = ratio;
+        return id;
+    }
+
     public void MapElement(Element element, ImageId id) => _byElement[element] = (SizeOf(id), id);
 
     public void MapUrl(Url url, ImageId id) => _byUrl[url] = (SizeOf(id), id);
@@ -110,11 +122,13 @@ public sealed class TestImages : IImageLookup, IPaintResources
 
     public bool TryGetImage(Url url, out Size naturalSize, out ImageId image) => TryGet(_byUrl, url, out naturalSize, out image);
 
+    public float? GetNaturalRatio(ImageId image) => _withoutNaturalSize.GetValueOrDefault(image);
+
     public FontFace GetFont(FontFaceId id) => _fonts.Get(id);
 
     public Bitmap GetImage(ImageId id) => _bitmaps[id];
 
-    private Size SizeOf(ImageId id) => new(_bitmaps[id].Width, _bitmaps[id].Height);
+    private Size SizeOf(ImageId id) => _withoutNaturalSize.ContainsKey(id) ? default : new(_bitmaps[id].Width, _bitmaps[id].Height);
 
     private static bool TryGet<TKey>(Dictionary<TKey, (Size Size, ImageId Id)> map, TKey key, out Size naturalSize, out ImageId image)
         where TKey : notnull

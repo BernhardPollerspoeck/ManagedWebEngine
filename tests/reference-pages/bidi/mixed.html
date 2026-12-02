@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bidi: mixed left-to-right and right-to-left text</title>
+<style>
+  body { margin: 16px; font-size: 18px; }
+  p { width: 560px; background: #f4f4f4; padding: 4px; margin: 8px 0; }
+  .iso { unicode-bidi: isolate; }
+  .label { color: #666; font-size: 14px; display: block; margin-top: 12px; }
+</style>
+</head>
+<body>
+<h1>Mixed direction text</h1>
+<span class="label">English paragraph with Hebrew and Arabic words and numbers</span>
+<p>The word שלום means peace, and the word سلام means peace too. Version 2 of עברית 123 ends here.</p>
+<span class="label">Hebrew paragraph with an English phrase (dir="rtl")</span>
+<p dir="rtl">הספר "Managed Web Engine" יצא בשנת 2026 ועולה 30 דולר.</p>
+<span class="label">bdo dir="rtl" reverses the letters</span>
+<p>Normal text, <bdo dir="rtl">reversed text</bdo>, normal again.</p>
+<span class="label">Without isolation the number joins the Hebrew run; with bdi and unicode-bidi: isolate it does not</span>
+<p>User <span>יוסי</span> 5 posts &middot; User <bdi>יוסי</bdi> 5 posts &middot; User <span dir="rtl" class="iso">יוסי</span> 5 posts</p>
+<span class="label">text-align: start and end in both directions</span>
+<p style="text-align: end">end in a left-to-right paragraph</p>
+<p dir="rtl" style="text-align: start">התחלה בפסקה מימין לשמאל</p>
+<p dir="rtl" style="text-align: end">סוף בפסקה מימין לשמאל</p>
+</body>
+</html>

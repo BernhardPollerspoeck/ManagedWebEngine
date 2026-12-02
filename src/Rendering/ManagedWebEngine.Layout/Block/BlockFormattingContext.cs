@@ -1,6 +1,8 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Primitives;
 
+using ManagedWebEngine.Layout.Positioned;
+
 namespace ManagedWebEngine.Layout.Block;
 
 /// <summary>
@@ -22,7 +24,7 @@ public sealed class BlockFormattingContext : IFormattingContext
         var style = box.Style;
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var ctx = context;
-        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, () => ComputeIntrinsicSizes(box, ctx));
+        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, ctx, () => ComputeIntrinsicSizes(box, ctx));
         var contentLeft = edges.Border.Left + edges.Padding.Left;
         var contentTop = edges.Border.Top + edges.Padding.Top;
         var contentWidth = Math.Max(0, borderWidth - contentLeft - edges.Border.Right - edges.Padding.Right);
@@ -34,7 +36,7 @@ public sealed class BlockFormattingContext : IFormattingContext
         // A percentage against an indefinite containing block height behaves as auto (and as zero for min-height).
         var indefiniteBase = space.PercentageResolutionBlockSize is null;
         var heightIsAuto = space.IsContentBlockSize || style.Height.Kind == LengthKind.Auto || (style.Height.Kind == LengthKind.Percentage && indefiniteBase);
-        var minHeightIsZero = space.IsContentBlockSize || style.MinHeight.Kind == LengthKind.Auto || style.MinHeight.Value == 0
+        var minHeightIsZero = space.IsContentBlockSize || style.MinHeight.Kind == LengthKind.Auto || (style.MinHeight.Calc is null && style.MinHeight.Value == 0)
             || (style.MinHeight.Kind == LengthKind.Percentage && indefiniteBase);
         var collapseBottom = !establishesBfc && edges.Border.Bottom == 0 && edges.Padding.Bottom == 0
             && heightIsAuto && minHeightIsZero && !space.IsFixedBlockSize;
@@ -47,6 +49,20 @@ public sealed class BlockFormattingContext : IFormattingContext
         var topEscape = default(CollapsedMargins);
         float? firstBaseline = null;
         float? lastBaseline = null;
+        var legend = RenderedLegend(box);
+        var legendExtra = 0f;
+        if (legend is not null)
+        {
+            var legendFragment = LayoutLegend(legend, contentWidth, definiteHeight, contentLeft, edges.Border.Top, context);
+            children.Add(legendFragment);
+            // A legend taller than the top border pushes the contents down by the difference.
+            legendExtra = Math.Max(0, legendFragment.Size.Height - edges.Border.Top);
+            contentTop += legendExtra;
+        }
+
+        // The floats around, in the frame of the content box; a box that establishes a block formatting context starts without.
+        var exclusions = establishesBfc ? ExclusionSpace.Empty
+            : (space.Exclusions ?? ExclusionSpace.Empty).Translate(-contentLeft, -contentTop);
         foreach (var child in box.Children)
         {
             if (child is ListMarkerBox listMarker)
@@ -55,30 +71,122 @@ public sealed class BlockFormattingContext : IFormattingContext
                 continue;
             }
 
-            var childEdges = BoxModel.ResolveEdges(child.Style, contentWidth);
-            var fixedWidth = child is BlockContainerBox or FlexContainerBox;
-            var margin = childEdges.Margin;
-            float childWidth = contentWidth - margin.Left - margin.Right;
-            if (fixedWidth)
+            if (child == legend)
             {
-                childWidth = BoxModel.ResolveInlineSize(child.Style, childEdges, contentWidth)
-                    ?? BoxModel.ClampInlineSize(child.Style, childEdges, childWidth, contentWidth);
+                continue;
             }
 
-            var childSpace = new ConstraintSpace(fixedWidth ? childWidth : Math.Max(0, childWidth), null, contentWidth, definiteHeight)
+            if (BoxTreeBuilder.IsOutOfFlow(child.Style))
             {
-                IsFixedInlineSize = fixedWidth,
-            };
-            var result = context.LayoutChild(child, childSpace);
-            var fragment = result.Fragment;
-            var marginLeft = ResolveAutoMarginLeft(childEdges, contentWidth, fragment.Size.Width);
+                // Out of flow: only its static position, where the next in-flow box would start (CSS 2.2 §10.6.4).
+                children.Add(PositionedLayout.Placeholder(child, new Point(contentLeft, contentTop + y + pending.Value)));
+                continue;
+            }
 
-            float childY;
-            if (IsSelfCollapsing(fragment))
+            var childEdges = BoxModel.ResolveEdges(child.Style, contentWidth);
+            var margin = childEdges.Margin;
+            var relative = LayoutHelpers.RelativeOffset(child.Style, contentWidth, definiteHeight);
+            if (BoxTreeBuilder.IsFloat(child))
             {
-                // Top and bottom margins of an empty block collapse together with its contents' margins.
-                pending = pending.With(margin.Top).With(result.CollapsedMarginBefore).With(margin.Bottom);
+                var floatTop = atTop && collapseTop ? y : y + pending.Value;
+                exclusions = FloatPlacement.Place(child, childEdges, floatTop, contentWidth, definiteHeight, exclusions, context,
+                    out var floatFragment, out var floatPosition);
+                children.Add(LayoutHelpers.MoveTo(floatFragment,
+                    new Point(contentLeft + floatPosition.X + relative.X, contentTop + floatPosition.Y + relative.Y)));
+                continue;
+            }
+
+            var fixedWidth = child is BlockContainerBox or FlexContainerBox or GridContainerBox;
+            var estimatedY = atTop && collapseTop ? y : y + pending.With(margin.Top).Value;
+            var top = estimatedY;
+            var cleared = false;
+            if (child.Style.Clear != Clear.None && exclusions.ClearanceEdge(child.Style.Clear) is { } edge && edge > estimatedY)
+            {
+                // Clearance (CSS 2.2 §9.5.2): the border box goes below the floats, the margins above it do not collapse through.
+                top = edge;
+                cleared = true;
+            }
+
+            // A box that establishes a block formatting context does not overlap the floats (§9.5): it is placed beside them,
+            // narrower when its width is auto, or moves down below them.
+            var avoidsFloats = !exclusions.IsEmpty && child is not BlockContainerBox { EstablishesBfc: false };
+            var bandLeft = 0f;
+            var bandWidth = contentWidth;
+            LayoutResult result;
+            float marginLeft;
+            while (true)
+            {
+                if (avoidsFloats)
+                {
+                    var band = exclusions.Band(top, 0, 0, contentWidth);
+                    bandLeft = band.Left;
+                    bandWidth = Math.Max(0, band.Right - band.Left);
+                }
+
+                float childWidth = bandWidth - margin.Left - margin.Right;
+                if (fixedWidth)
+                {
+                    var childStyle = LayoutHelpers.SizingStyle(child, childEdges, childWidth, context);
+                    childWidth = BoxModel.ResolveInlineSize(childStyle, childEdges, contentWidth)
+                        ?? BoxModel.ClampInlineSize(childStyle, childEdges, childWidth, contentWidth);
+                }
+
+                var preMarginLeft = fixedWidth ? ResolveAutoMarginLeft(childEdges, bandWidth, childWidth) : margin.Left;
+                var childSpace = new ConstraintSpace(fixedWidth ? childWidth : Math.Max(0, childWidth), null, contentWidth, definiteHeight)
+                {
+                    IsFixedInlineSize = fixedWidth,
+                    Exclusions = avoidsFloats || exclusions.IsEmpty ? null : exclusions.Translate(-preMarginLeft, -top),
+                };
+                result = context.LayoutChild(child, childSpace);
+                if (childSpace.Exclusions is not null && !cleared
+                    && pending.With(margin.Top).With(result.CollapsedMarginBefore).Value is var collapsed
+                    && !(atTop && collapseTop) && Math.Abs(y + collapsed - top) > 0.01f)
+                {
+                    // Margins of the contents collapsed through the child's top: lay it out again at its real position.
+                    top = y + collapsed;
+                    result = context.LayoutChild(child, childSpace with { Exclusions = exclusions.Translate(-preMarginLeft, -top) });
+                }
+
+                marginLeft = bandLeft + ResolveAutoMarginLeft(childEdges, bandWidth, result.Fragment.Size.Width);
+                if (!avoidsFloats)
+                {
+                    break;
+                }
+
+                var size = result.Fragment.Size;
+                var room = exclusions.Band(top, size.Height, 0, contentWidth);
+                if (size.Width + margin.Left + margin.Right <= room.Right - room.Left + 0.01f
+                    || exclusions.NextBottomBelow(top) is not { } next)
+                {
+                    break;
+                }
+
+                top = next;
+                cleared = true;
+            }
+
+            var fragment = result.Fragment;
+            float childY;
+            if (cleared)
+            {
+                if (atTop && collapseTop)
+                {
+                    topEscape = pending;
+                }
+
+                atTop = false;
+                childY = top;
+                y = childY + fragment.Size.Height;
+                pending = default(CollapsedMargins).With(margin.Bottom).With(result.CollapsedMarginAfter);
+            }
+            else if (IsSelfCollapsing(fragment))
+            {
+                // Top and bottom margins of an empty block collapse together with its contents' margins. Its top border
+                // edge (where the floats inside it hang) is placed as if it had a bottom border: its own bottom margin does
+                // not count (CSS 2.2 §8.3.1).
+                pending = pending.With(margin.Top).With(result.CollapsedMarginBefore);
                 childY = atTop && collapseTop ? 0 : y + pending.Value;
+                pending = pending.With(margin.Bottom);
             }
             else
             {
@@ -98,7 +206,15 @@ public sealed class BlockFormattingContext : IFormattingContext
                 pending = default(CollapsedMargins).With(margin.Bottom).With(result.CollapsedMarginAfter);
             }
 
-            var relative = LayoutHelpers.RelativeOffset(child.Style, contentWidth, definiteHeight);
+            if (result.Exclusions is { } after)
+            {
+                // The floats placed inside the child join this context; the incoming ones are already known.
+                foreach (var added in after.Translate(marginLeft, childY).Exclusions.Skip(exclusions.Exclusions.Count))
+                {
+                    exclusions = exclusions.Add(added);
+                }
+            }
+
             var offset = new Point(contentLeft + marginLeft + relative.X, contentTop + childY + relative.Y);
             children.Add(LayoutHelpers.MoveTo(fragment, offset));
             if (result.FirstBaseline is { } first)
@@ -131,7 +247,13 @@ public sealed class BlockFormattingContext : IFormattingContext
             contentHeight = Math.Max(0, y + pending.Value);
         }
 
-        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, contentHeight);
+        if (establishesBfc && exclusions.Bottom is { } floatBottom)
+        {
+            // A block formatting context root grows to contain its floats (CSS 2.2 §10.6.7).
+            contentHeight = Math.Max(contentHeight, floatBottom);
+        }
+
+        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, contentHeight + legendExtra, borderWidth);
         if (marker is not null)
         {
             var markerResult = context.LayoutChild(marker, new ConstraintSpace(contentWidth, null, contentWidth, definiteHeight));
@@ -150,6 +272,7 @@ public sealed class BlockFormattingContext : IFormattingContext
             LastBaseline = hasLineBaseline ? lastBaseline : null,
             CollapsedMarginBefore = topEscape,
             CollapsedMarginAfter = bottomEscape,
+            Exclusions = establishesBfc || exclusions.IsEmpty ? null : exclusions.Translate(contentLeft, contentTop),
         };
     }
 
@@ -173,17 +296,31 @@ public sealed class BlockFormattingContext : IFormattingContext
         ArgumentNullException.ThrowIfNull(context);
         var min = 0f;
         var max = 0f;
+        // At max-content the floats of a row sit beside each other and beside the blocks after them; clear starts a new row.
+        var floatRow = 0f;
         foreach (var child in box.Children)
         {
-            if (child is ListMarkerBox)
+            if (child is ListMarkerBox || BoxTreeBuilder.IsOutOfFlow(child.Style))
             {
                 continue;
             }
 
             var sizes = context.GetIntrinsicSizes(child);
             var margins = LayoutHelpers.FixedMargin(child.Style.MarginLeft) + LayoutHelpers.FixedMargin(child.Style.MarginRight);
+            if (child.Style.Clear != Clear.None)
+            {
+                floatRow = 0;
+            }
+
             min = Math.Max(min, sizes.MinContent + margins);
-            max = Math.Max(max, sizes.MaxContent + margins);
+            if (BoxTreeBuilder.IsFloat(child))
+            {
+                floatRow += sizes.MaxContent + margins;
+                max = Math.Max(max, floatRow);
+                continue;
+            }
+
+            max = Math.Max(max, floatRow + sizes.MaxContent + margins);
         }
 
         return (min, max);
@@ -202,6 +339,29 @@ public sealed class BlockFormattingContext : IFormattingContext
         }
 
         return autoLeft ? Math.Max(0, free) + margin.Left : margin.Left;
+    }
+
+    // The rendered legend of a fieldset (HTML 15.3.13): its first legend child that is a block container.
+    private static BlockContainerBox? RenderedLegend(Box box)
+    {
+        if (box.Node is not Dom.Element { IsHtml: true, LocalName: Dom.HtmlNames.Fieldset })
+        {
+            return null;
+        }
+
+        return box.Children.OfType<BlockContainerBox>().FirstOrDefault(c => c.Node is Dom.Element { IsHtml: true, LocalName: Dom.HtmlNames.Legend });
+    }
+
+    // The rendered legend sits in the gap of the fieldset's top border, shrink-to-fit, at the start of the content box,
+    // vertically centred on the top border (its top at the border box top when it is taller than the border).
+    private static BoxFragment LayoutLegend(BlockContainerBox legend, float contentWidth, float? definiteHeight, float contentLeft,
+        float borderTop, ILayoutContext context)
+    {
+        var legendEdges = BoxModel.ResolveEdges(legend.Style, contentWidth);
+        var available = Math.Max(0, contentWidth - legendEdges.Margin.Left - legendEdges.Margin.Right);
+        var fragment = context.LayoutChild(legend, new ConstraintSpace(available, null, contentWidth, definiteHeight)).Fragment;
+        var y = Math.Max(0, (borderTop - fragment.Size.Height) / 2);
+        return LayoutHelpers.MoveTo(fragment, new Point(contentLeft + legendEdges.Margin.Left, y));
     }
 
     // An empty block: no height, no borders or padding above or below, no line boxes.

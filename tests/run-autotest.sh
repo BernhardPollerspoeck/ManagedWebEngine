@@ -21,12 +21,20 @@ dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release -- \
   2>&1 | tee "$results/html5lib.log"
 html5lib_status=${PIPESTATUS[0]}
 
+# The WPT reftests (no JavaScript): rendered by the headless host, numbers into report.md, never the exit code.
+dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
+  tests/data/wpt "$results/wpt" tests/ManagedWebEngine.Conformance.Wpt/baseline.txt \
+  2>&1 | tee "$results/wpt.log"
+wpt_status=${PIPESTATUS[0]}
+
 # Render step: every tests/reference-pages/<feature>/<page>.html through the headless host to
 # <results>/screenshots/<feature>/<page>.png (1024x768, full page). A page that fails to render is listed in report.md
 # but does not change the exit code.
+# With --timings the host prints one line of phase timings per page; they go into the "Render timings" table.
 headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
 rendered=()
 render_failed=()
+render_timings=()
 render_ran=0
 if [ -f "$headless" ]; then
   render_ran=1
@@ -36,8 +44,11 @@ if [ -f "$headless" ]; then
     name=$(basename "$page" .html)
     out="$results/screenshots/$feature/$name.png"
     mkdir -p "$(dirname "$out")"
-    if message=$(timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page 2>&1); then
+    if message=$(timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page --timings 2>&1); then
       rendered+=("$feature/$name")
+      # "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3" -> "| page | 1.2 | 3.4 | 5.6 | 0.7 | 2.1 | 40.3 |"
+      timings=$(echo "$message" | grep -m1 '^timings ' | sed -E 's/^timings parse=([^ ]*) style=([^ ]*) layout=([^ ]*) paint=([^ ]*) raster=([^ ]*) total=([^ ]*)$/| \1 | \2 | \3 | \4 | \5 | \6 |/')
+      if [ -n "$timings" ]; then render_timings+=("| $feature/$name $timings"); fi
     else
       render_failed+=("$feature/$name: $(echo "$message" | head -1)")
     fi
@@ -84,10 +95,18 @@ report="$results/report.md"
     echo "The html5lib suite did not run (exit code $html5lib_status). See \`html5lib.log\`."
   fi
   echo
+  if [ "$wpt_status" -eq 0 ] && [ -f "$results/wpt/report-section.md" ]; then
+    cat "$results/wpt/report-section.md"
+  else
+    echo "## WPT reftests"
+    echo
+    echo "The WPT reftests did not run (exit code $wpt_status). See \`wpt.log\`."
+  fi
+  echo
   echo "## Left out"
   echo
   echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
-  echo "Of the conformance suites only html5lib tree-construction runs here; WPT, test262 and Acid come in their own tickets."
+  echo "Of the conformance suites html5lib tree-construction and the WPT reftests without JavaScript run here; test262 and Acid come in their own tickets."
   echo
   echo "## Rendered reference pages"
   echo
@@ -108,6 +127,19 @@ report="$results/report.md"
       for failure in "${render_failed[@]}"; do echo "- $failure"; done
     else
       echo "No page failed to render."
+    fi
+    echo
+    echo "## Render timings"
+    echo
+    echo "Phase durations of each rendered page in ms, from the host's \`--timings\` (one cold process per page, so the numbers include warm-up)."
+    echo "Parse: HTML to DOM; style: cascade and computed values; layout; paint: fragments to display list; raster: Skia; total: from the start of the navigation to the written frame (with loading, so more than the sum)."
+    echo
+    if [ ${#render_timings[@]} -gt 0 ]; then
+      echo "| Page | Parse | Style | Layout | Paint | Raster | Total |"
+      echo "|---|---:|---:|---:|---:|---:|---:|"
+      for row in "${render_timings[@]}"; do echo "$row"; done
+    else
+      echo "No timings were reported."
     fi
   fi
   echo

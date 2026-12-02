@@ -29,18 +29,81 @@ public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separa
 
 /// <summary>
 /// calc() on lengths: the sum of its terms, at most one per unit (calc(1em + 2px - 0.5em) is 0.5em plus 2px).
-/// Products and quotients with numbers are folded into the terms; calc() with percentages is not supported in M1.
+/// Products and quotients with numbers are folded into the terms. With percentages or min(), max(), clamp() it is a <see cref="CssMath"/>.
 /// </summary>
 public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;
 
-/// <summary>Family names.</summary>
+/// <summary>fit-content(&lt;length&gt;) of width, height and their min/max.</summary>
+public sealed record CssFitContent(CssValue Limit) : CssValue;
+
+/// <summary>calc(), min(), max() or clamp() with percentages or comparison functions: the expression tree, lengths in their units.</summary>
+public sealed record CssMath(CalcNode Expression) : CssValue;
+
+/// <summary>
+/// A value with var() that the parser cannot map yet: the style engine substitutes the custom properties into
+/// <paramref name="Text"/> at computed-value time and maps the result as the value of <paramref name="Property"/>.
+/// Property is the CSS name the text was written for: the longhand itself, or the shorthand it came from (e.g. "margin"),
+/// whose longhands each carry the same unresolved value. BaseUrl resolves url() in the result.
+/// </summary>
+public sealed record CssUnresolved(string Property, string Text, Url BaseUrl) : CssValue;
+
+/// <summary>
+/// A gradient as specified: linear-, radial-, conic-gradient() and their repeating forms. Lengths and percentages stay
+/// specified values (<see cref="CssLength"/>, <see cref="CssPercentage"/>); angles are in degrees, conic stop angles
+/// percentages of the full turn. Each kind reads only its own members, as in <see cref="Gradient"/>.
+/// </summary>
+public sealed record CssGradient(GradientKind Kind, bool Repeating, IReadOnlyList<CssGradientStop> Stops) : CssValue
+{
+    /// <summary>Linear: the direction (0 = to top, clockwise). Conic: the "from" angle.</summary>
+    public float Angle { get; init; } = 180;
+
+    /// <summary>Linear "to &lt;corner&gt;"; None uses <see cref="Angle"/>.</summary>
+    public GradientCorner Corner { get; init; }
+    public RadialShape Shape { get; init; }
+    public RadialExtent Extent { get; init; }
+
+    /// <summary>Radial with <see cref="RadialExtent.Explicit"/>: the radii; a circle has only SizeX.</summary>
+    public CssValue? SizeX { get; init; }
+    public CssValue? SizeY { get; init; }
+    public CssValue CenterX { get; init; } = new CssPercentage(50);
+    public CssValue CenterY { get; init; } = new CssPercentage(50);
+
+    public bool Equals(CssGradient? other) =>
+        other is not null && Kind == other.Kind && Repeating == other.Repeating && Angle.Equals(other.Angle) && Corner == other.Corner && Shape == other.Shape
+        && Extent == other.Extent && Equals(SizeX, other.SizeX) && Equals(SizeY, other.SizeY) && CenterX == other.CenterX
+        && CenterY == other.CenterY && Stops.SequenceEqual(other.Stops);
+
+    public override int GetHashCode() => HashCode.Combine(Kind, Repeating, Angle, Shape, Extent, Stops.Count);
+}
+
+/// <summary>A colour stop (<see cref="CssColorValue"/> or currentcolor) with an optional position, or a hint (Color null).</summary>
+public sealed record CssGradientStop(CssValue? Color, CssValue? Position);
+
+/// <summary>An angle (rotate, skew).</summary>
+public sealed record CssAngle(float Value, AngleUnit Unit) : CssValue;
+
+/// <summary>Family names, grid line and area names.</summary>
 public sealed record CssCustomIdent(string Value) : CssValue;
+
+/// <summary>A flexible length in fr (grid track sizes).</summary>
+public sealed record CssFlex(float Value) : CssValue;
+
+/// <summary>
+/// A function with its comma-separated arguments: minmax() and repeat() of grid track lists, and the transform functions
+/// (name in lower case, e.g. "translatex").
+/// </summary>
+public sealed record CssFunction(string Name, IReadOnlyList<CssValue> Arguments) : CssValue;
+
+/// <summary>Bracketed grid line names, [a b].</summary>
+public sealed record CssLineNames(IReadOnlyList<string> Names) : CssValue;
 
 public enum WideKeyword : byte { Initial, Inherit, Unset }
 
 public enum ListSeparator : byte { Space, Comma, Slash }
 
 public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q }
+
+public enum AngleUnit : byte { Deg, Rad, Grad, Turn }
 
 /// <summary>Every keyword used by the supported properties (names as in CSS, hyphens removed).</summary>
 public enum Keyword : ushort
@@ -67,14 +130,20 @@ public enum Keyword : ushort
     // fonts
     Serif, SansSerif, Monospace, Cursive, Fantasy, SystemUi, Bold, Bolder, Lighter, Italic, Oblique,
     XxSmall, XSmall, Small, Large, XLarge, XxLarge, Smaller, Larger,
+    UltraCondensed, ExtraCondensed, Condensed, SemiCondensed, SemiExpanded, Expanded, ExtraExpanded, UltraExpanded,
+    SmallCaps, AllSmallCaps, PetiteCaps, AllPetiteCaps, Unicase, TitlingCaps,
+    LiningNums, OldstyleNums, ProportionalNums, TabularNums, DiagonalFractions, StackedFractions, Ordinal, SlashedZero,
+    CommonLigatures, NoCommonLigatures, DiscretionaryLigatures, NoDiscretionaryLigatures, HistoricalLigatures,
+    NoHistoricalLigatures, Contextual, NoContextual,
 
     // text
     Start, End, Justify, Underline, Overline, LineThrough, Wavy, Uppercase, Lowercase, Capitalize, FullWidth,
     Preserve, PreserveBreaks, BreakSpaces, Wrap, Nowrap, BreakAll, KeepAll, BreakWord, Anywhere,
     Baseline, Sub, Super, TextTop, TextBottom, Middle, Ltr, Rtl,
+    Embed, Isolate, BidiOverride, IsolateOverride, Plaintext,
 
     // backgrounds
-    Repeat, RepeatX, RepeatY, NoRepeat, Space, Round, Cover, Contain,
+    Repeat, RepeatX, RepeatY, NoRepeat, Space, Round, Cover, Contain, PaddingBox, Text, Local,
 
     // lists
     Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerLatin, UpperLatin, LowerRoman, UpperRoman, Inside, Outside,
@@ -89,6 +158,20 @@ public enum Keyword : ushort
     // object-fit
     Fill, ScaleDown,
 
+    // cursor (auto, none, text and the others above are shared)
+    Default, ContextMenu, Help, Pointer, Progress, Wait, Cell, Crosshair, VerticalText, Alias, Copy, Move, NoDrop, NotAllowed,
+    Grab, Grabbing, AllScroll, ColResize, RowResize, NResize, EResize, SResize, WResize, NeResize, NwResize, SeResize, SwResize,
+    EwResize, NsResize, NeswResize, NwseResize, ZoomIn, ZoomOut,
+
     // media queries
     Landscape, Portrait, Light, Dark,
+
+    // grid
+    Grid, InlineGrid, Dense, Span, MinContent, MaxContent, AutoFill, AutoFit,
+
+    // sizing keywords (min-content and max-content above), text-overflow
+    FitContent, Ellipsis,
+
+    // user-select (text above)
+    All,
 }

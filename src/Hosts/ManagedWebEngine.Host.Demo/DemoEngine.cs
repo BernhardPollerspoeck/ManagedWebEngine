@@ -2,14 +2,19 @@ using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
+using ManagedWebEngine.Images.Svg;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
+using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Table;
+using ManagedWebEngine.Net.Cookies;
+using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
 
@@ -27,18 +32,23 @@ internal static class DemoEngine
         return InProcessEngine.Start(new EngineServices
         {
             Http = new HttpClientTransport(),
+            Cookies = new InMemoryCookieStore(),
+            HttpCache = new MemoryHttpCache(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),
             Fonts = fonts,
-            Shaper = new HarfBuzzTextShaper(fonts),
+            Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
             LineBreaker = new UnicodeLineBreaker(),
+            BidiResolver = new UnicodeBidiResolver(),
             Layout = services => new LayoutEngine(services),
             FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
-                new FlexFormattingContext(), new TableFormattingContext()),
+                new FlexFormattingContext(), new TableFormattingContext(), new GridFormattingContext()),
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
             Images = new SkiaImageDecoder(),
+            VectorImages = new SvgImageDecoder(),
+            Script = new JintScriptEngine(),
         });
     }
 }

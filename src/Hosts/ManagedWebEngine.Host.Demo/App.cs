@@ -14,7 +14,7 @@ internal sealed class App : Application
         {
             var connection = DemoEngine.Start();
             var startUrl = desktop.Args is [{ Length: > 0 } first, ..] ? first : Program.StartPageUrl;
-            desktop.MainWindow = new MainWindow(new BrowserViewModel(connection), startUrl);
+            desktop.MainWindow = new MainWindow(connection, startUrl);
             desktop.Exit += (_, _) => connection.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
         }
 

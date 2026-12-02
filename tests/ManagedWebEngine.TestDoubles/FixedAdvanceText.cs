@@ -37,17 +37,59 @@ public sealed class FixedAdvanceFontSystem : IFontSystem
 
     public FontFace Get(FontFaceId id) => _faces[id];
 
-    private FontFace Add(ReadOnlyMemory<byte> data)
+    /// <summary>Web fonts with the same synthetic metrics; a query whose family list names one of them gets it.</summary>
+    public IPageFontSystem CreatePageFonts() => new PageFonts(this);
+
+    private FontFace Add(ReadOnlyMemory<byte> data, string family = "Test")
     {
-        var face = new FontFace(new FontFaceId(_faces.Count + 1), "Test", 400, FontSlant.Upright, data, 0, 1000, DesignMetrics);
+        var face = new FontFace(new FontFaceId(_faces.Count + 1), family, 400, FontSlant.Upright, data, 0, 1000, DesignMetrics);
         _faces.Add(face.Id, face);
         return face;
+    }
+
+    private sealed class PageFonts(FixedAdvanceFontSystem fonts) : IPageFontSystem
+    {
+        private readonly List<FontFace> _web = [];
+
+        public FontFace Match(in FontQuery query)
+        {
+            foreach (var family in query.Families)
+            {
+                if (_web.FirstOrDefault(face => string.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase)) is { } web)
+                {
+                    return web;
+                }
+            }
+
+            return fonts.Face;
+        }
+
+        public FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language) => Match(query);
+
+        public FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0) => fonts.Load(fontData, collectionIndex);
+
+        public FontFace Get(FontFaceId id) => fonts.Get(id);
+
+        public IPageFontSystem CreatePageFonts() => fonts.CreatePageFonts();
+
+        public FontFace AddWebFont(ReadOnlyMemory<byte> fontData, WebFontDescriptor descriptor)
+        {
+            fonts.Load(fontData);
+            var face = fonts.Add(fontData, descriptor.Family);
+            _web.Add(face);
+            return face;
+        }
+
+        public void Clear() => _web.Clear();
+
+        public void Dispose() => Clear();
     }
 }
 
 /// <summary>
 /// A shaper that maps every UTF-16 code unit to one glyph (glyph id = code unit) with an advance of
-/// <c>SizePx * AdvanceEm</c> plus letter spacing (and word spacing after a space), in one run of the matched face.
+/// <c>SizePx * AdvanceEm</c> plus letter spacing (and word spacing after a space), in one run of the matched face; right-to-left
+/// runs in visual order.
 /// </summary>
 public sealed class FixedAdvanceShaper(IFontSystem fonts, float advanceEm = 0.5f) : ITextShaper
 {
@@ -64,6 +106,14 @@ public sealed class FixedAdvanceShaper(IFontSystem fonts, float advanceEm = 0.5f
             advances[i] = options.SizePx * advanceEm + options.LetterSpacing + (text[i] == ' ' ? options.WordSpacing : 0);
             clusters[i] = i;
             width += advances[i];
+        }
+
+        if (options.Direction == TextDirection.Rtl)
+        {
+            // Like HarfBuzz: the glyphs of a right-to-left run come in visual order.
+            Array.Reverse(glyphs);
+            Array.Reverse(advances);
+            Array.Reverse(clusters);
         }
 
         var run = new GlyphRun(face.Id, options.SizePx, 0, text.Length, glyphs, advances, new Point[text.Length], clusters, width);

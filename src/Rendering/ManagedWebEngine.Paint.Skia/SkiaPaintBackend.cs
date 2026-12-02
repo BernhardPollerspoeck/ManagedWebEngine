@@ -58,6 +58,15 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 
                         open++;
                         break;
+                    case PushGlyphClip glyphClip:
+                        canvas.Save();
+                        using (var path = GlyphPath(glyphClip, resources))
+                        {
+                            canvas.ClipPath(path, SKClipOperation.Intersect, true);
+                        }
+
+                        open++;
+                        break;
                     case PushOpacity opacity:
                         using (var layerPaint = new SKPaint { Color = new SKColor(0, 0, 0, ToByte(opacity.Opacity)) })
                         {
@@ -66,7 +75,14 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 
                         open++;
                         break;
-                    case PopClip or PopOpacity:
+                    case PushTransform transform:
+                        canvas.Save();
+                        var m = transform.Matrix;
+                        var matrix = new SKMatrix(m.A, m.C, m.E, m.B, m.D, m.F, 0, 0, 1);
+                        canvas.Concat(in matrix);
+                        open++;
+                        break;
+                    case PopClip or PopOpacity or PopTransform:
                         // A display list is always renderable: a pop without a push is ignored.
                         if (open > 0)
                         {
@@ -133,10 +149,54 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
             case DrawImageTiled tiled:
                 DrawTiled(canvas, tiled, resources);
                 break;
+            case DrawBoxShadow shadow:
+                ShadowPainter.Draw(canvas, shadow);
+                break;
+            case DrawTextShadow shadow:
+                DrawTextShadow(canvas, shadow, resources);
+                break;
+            case DrawLineShadow shadow:
+                using (var blur = ShadowPainter.Blur(shadow.Blur))
+                {
+                    DecorationPainter.Draw(canvas, new DrawLine(shadow.From, shadow.To, shadow.Thickness, shadow.Color, shadow.Style), blur);
+                }
+
+                break;
+            case DrawGradient gradient:
+                GradientPainter.Draw(canvas, gradient);
+                break;
         }
     }
 
-    private void DrawText(SKCanvas canvas, DrawGlyphs glyphs, IPaintResources resources)
+    /// <summary>The outlines of the glyph runs; a face Skia cannot read adds nothing (the clip is then empty there).</summary>
+    private SKPath GlyphPath(PushGlyphClip clip, IPaintResources resources)
+    {
+        var path = new SKPath();
+        foreach (var run in clip.Runs)
+        {
+            if (GetTypeface(run.Font, resources) is not { } typeface)
+            {
+                continue;
+            }
+
+            using var font = new SKFont(typeface, run.SizePx);
+            var count = Math.Min(run.GlyphIds.Length, run.Positions.Length);
+            for (var i = 0; i < count; i++)
+            {
+                using var glyph = font.GetGlyphPath(run.GlyphIds[i]);
+                if (glyph is null)
+                {
+                    continue;
+                }
+
+                path.AddPath(glyph, run.Origin.X + run.Positions[i].X, run.Origin.Y + run.Positions[i].Y);
+            }
+        }
+
+        return path;
+    }
+
+    private void DrawText(SKCanvas canvas, DrawGlyphs glyphs, IPaintResources resources, SKMaskFilter? maskFilter = null)
     {
         var count = Math.Min(glyphs.GlyphIds.Length, glyphs.Positions.Length);
         if (count == 0 || GetTypeface(glyphs.Font, resources) is not { } typeface)
@@ -144,7 +204,14 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
             return;
         }
 
-        using var font = new SKFont(typeface, glyphs.SizePx) { Subpixel = true, Edging = SKFontEdging.Antialias };
+        // Synthetic styles as browsers draw them: emboldened outlines, and a skew of -1/4 (about 14 degrees, CSS Fonts 4 oblique).
+        using var font = new SKFont(typeface, glyphs.SizePx)
+        {
+            Subpixel = true,
+            Edging = SKFontEdging.Antialias,
+            Embolden = glyphs.Synthesis.HasFlag(FontSynthesis.Bold),
+            SkewX = glyphs.Synthesis.HasFlag(FontSynthesis.Oblique) ? -0.25f : 0,
+        };
         using var builder = new SKTextBlobBuilder();
         var run = builder.AllocatePositionedRun(font, count);
         var ids = run.Glyphs;
@@ -162,7 +229,17 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
         }
 
         using var paint = Fill(glyphs.Color);
+        paint.MaskFilter = maskFilter;
         canvas.DrawText(blob, glyphs.Origin.X, glyphs.Origin.Y, paint);
+    }
+
+    private void DrawTextShadow(SKCanvas canvas, DrawTextShadow shadow, IPaintResources resources)
+    {
+        using var blur = ShadowPainter.Blur(shadow.Blur);
+        DrawText(canvas, new DrawGlyphs(shadow.Font, shadow.SizePx, shadow.Origin, shadow.GlyphIds, shadow.Positions, shadow.Color)
+        {
+            Synthesis = shadow.Synthesis,
+        }, resources, blur);
     }
 
     private void DrawTiled(SKCanvas canvas, DrawImageTiled tiled, IPaintResources resources)

@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
 /// <see cref="IStyleEngine"/>: the own user-agent style sheet (embedded, after the Rendering section of the HTML standard),
-/// the given sheets and the style attributes, cascaded by origin, importance, specificity and order, inherited and computed
+/// the given sheets, the presentational hints of HTML attributes and the style attributes, cascaded by origin, importance, specificity and order, inherited and computed
 /// into <see cref="ComputedStyle"/> on <see cref="Element.StyleData"/>. The user-agent sheet always comes first; callers pass
 /// the page's sheets (and the targets of @import, fetched by the caller, before the sheet that imports them).
 /// </summary>
@@ -33,9 +33,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         document.MarkSubtreeStyleDirty();
     }
 
+    /// <summary>How many elements the last <see cref="UpdateStyles"/> recomputed (for tests of the invalidation).</summary>
+    internal int RestyledElements { get; private set; }
+
     public void UpdateStyles(Document document, in StyleEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(document);
+        RestyledElements = 0;
         var state = _documents.GetOrCreateValue(document);
         state.Sheets ??= [_userAgentSheet];
         var full = !state.Updated || state.Environment != environment;
@@ -58,7 +62,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     // The DOM's dirty flags are coarse (design 2.6), so the engine is conservative itself: a dirty element is recomputed
     // with its whole subtree (attribute selectors with descendant or child combinators), and every following sibling with
-    // its subtree is recomputed too (sibling combinators look at preceding siblings).
+    // its subtree is recomputed too (sibling combinators look at preceding siblings). A changed element state (hover, focus)
+    // recomputes only as far as the sheets' selectors test the changed state flags: the element, its subtree, its following siblings.
     private void UpdateChildren(Node parentNode, ComputedStyle? parentStyle, bool forced, RuleSet rules, StyleContext context)
     {
         var siblingDirty = false;
@@ -66,7 +71,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             if (child is Element element)
             {
-                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+                var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
+                    || (element.ChangedState & rules.SiblingStates) != ElementState.None;
                 Update(element, parentStyle, forced || siblingDirty, rules, context);
                 siblingDirty |= dirty;
             }
@@ -76,11 +82,14 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     private void Update(Element element, ComputedStyle? parent, bool forced, RuleSet rules, StyleContext context)
     {
         var flags = element.Flags;
-        var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+        var changedState = element.ChangedState;
+        var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
+            || (changedState & rules.AncestorStates) != ElementState.None;
         var old = ElementStyle.Of(element);
         var changed = false;
-        if (subtree || old is null)
+        if (subtree || old is null || (changedState & rules.SubjectStates) != ElementState.None)
         {
+            RestyledElements++;
             var style = Compute(element, parent, rules, context);
             changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After);
             element.StyleData = changed ? style : old;
@@ -93,6 +102,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         }
 
         element.ClearStyleFlags();
+        element.ClearChangedState();
     }
 
     private ElementStyle Compute(Element element, ComputedStyle? parent, RuleSet rules, StyleContext context)
@@ -101,29 +111,41 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var styleAttribute = element.GetAttribute("style") is { } text && element.IsHtml
             ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
             : null;
-        var style = StyleComputer.Compute(element, parent, Cascade(matched, PseudoElement.None, styleAttribute), context, isPseudo: false);
+        var hints = PresentationalHints.Of(element, _parser, context.Environment);
+        var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, hints, styleAttribute, context);
         return new ElementStyle(
             style,
             ComputePseudo(element, style, matched, PseudoElement.Before, context),
             ComputePseudo(element, style, matched, PseudoElement.After, context));
     }
 
-    private static ComputedStyle? ComputePseudo(Element element, ComputedStyle style, List<MatchedRule> matched, PseudoElement pseudo, StyleContext context)
+    private ComputedStyle? ComputePseudo(Element element, ComputedStyle style, List<MatchedRule> matched, PseudoElement pseudo, StyleContext context)
     {
         if (!matched.Exists(m => m.Selector.PseudoElement == pseudo) || style.Display == Display.None)
         {
             return null;
         }
 
-        var computed = StyleComputer.Compute(element, style, Cascade(matched, pseudo, null), context, isPseudo: true);
+        var computed = ComputeWithVariables(element, style, matched, pseudo, null, null, context);
         return computed.Content is null || computed.Display == Display.None ? null : computed;
     }
 
-    // CSS Cascade 4, 6.1: origin and importance, then the style attribute, specificity and order.
-    // The winning declaration per property is the last one in this order.
-    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? styleAttribute)
+    // Custom properties and var() (#1144): the custom properties first, then var() substituted into the cascaded values.
+    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context)
     {
-        var entries = new List<(int Rank, bool StyleAttribute, Specificity Specificity, int Order, int Index, Declaration Declaration)>();
+        var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
+        var values = Cascade(matched, pseudo, hints, styleAttribute);
+        VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
+        var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None);
+        return ReferenceEquals(style.CustomProperties, customProperties) ? style : style with { CustomProperties = customProperties };
+    }
+
+    // CSS Cascade 5, 6.1: origin and importance, then the style attribute, cascade layers, specificity and order.
+    // The winning declaration per property is the last one in this order. Presentational hints are author declarations
+    // with specificity 0 before every author sheet and layer (HTML standard, 15.1), so any author rule overrides them.
+    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute)
+    {
+        var entries = new List<(int Rank, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, Declaration Declaration)>();
         foreach (var rule in matched)
         {
             if (rule.Selector.PseudoElement != pseudo)
@@ -134,7 +156,19 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var declarations = rule.Declarations.Declarations;
             for (var i = 0; i < declarations.Count; i++)
             {
-                entries.Add((Rank(rule.Origin, declarations[i].Important), false, rule.Selector.Specificity, rule.Order, i, declarations[i]));
+                // Important declarations reverse the layer order: the first layer wins, unlayered rules lose (Cascade 5, 6.4).
+                var important = declarations[i].Important;
+                var layer = important ? -rule.Layer.Rank : rule.Layer.Rank;
+                entries.Add((Rank(rule.Origin, important), false, layer, rule.Selector.Specificity, rule.Order, i, declarations[i]));
+            }
+        }
+
+        if (hints is not null)
+        {
+            var declarations = hints.Declarations;
+            for (var i = 0; i < declarations.Count; i++)
+            {
+                entries.Add((Rank(CssOrigin.Author, important: false), false, int.MinValue, default, -1, i, declarations[i]));
             }
         }
 
@@ -143,7 +177,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var declarations = styleAttribute.Declarations;
             for (var i = 0; i < declarations.Count; i++)
             {
-                entries.Add((Rank(CssOrigin.Author, declarations[i].Important), true, default, int.MaxValue, i, declarations[i]));
+                entries.Add((Rank(CssOrigin.Author, declarations[i].Important), true, 0, default, int.MaxValue, i, declarations[i]));
             }
         }
 
@@ -153,6 +187,11 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             if (result == 0)
             {
                 result = a.StyleAttribute.CompareTo(b.StyleAttribute);
+            }
+
+            if (result == 0)
+            {
+                result = a.Layer.CompareTo(b.Layer);
             }
 
             if (result == 0)
@@ -177,7 +216,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         return winners;
     }
 
-    private static int Rank(CssOrigin origin, bool important) => (origin, important) switch
+    internal static int Rank(CssOrigin origin, bool important) => (origin, important) switch
     {
         (CssOrigin.UserAgent, false) => 0,
         (CssOrigin.User, false) => 1,
@@ -199,7 +238,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 }
 
-internal readonly record struct MatchedRule(ComplexSelector Selector, DeclarationBlock Declarations, CssOrigin Origin, int Order);
+internal readonly record struct MatchedRule(ComplexSelector Selector, DeclarationBlock Declarations, CssOrigin Origin, int Order, CascadeLayer Layer);
 
 internal sealed record StyleContext(StyleEnvironment Environment, Element? Root);
 

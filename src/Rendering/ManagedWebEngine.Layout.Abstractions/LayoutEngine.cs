@@ -17,9 +17,30 @@ public interface ILayoutEngine
     /// <summary>
     /// The node under <paramref name="pointCssPx"/> (document coordinates in CSS px): the node of the topmost, deepest
     /// fragment that contains the point, or of its nearest ancestor fragment with a node. Null outside every fragment.
-    /// Content clipped away by an overflow-clipping box is not hit.
+    /// Content clipped away by an overflow-clipping box is not hit. A transformed box is hit where it is painted: the point is
+    /// mapped through the inverse of its transform.
     /// </summary>
     Node? HitTest(FragmentTree fragments, Point pointCssPx);
+
+    /// <summary>
+    /// <see cref="HitTest(FragmentTree, Point)"/> with the viewport scrolled to <paramref name="scrollCssPx"/>: fixed boxes
+    /// (laid out against the viewport at scroll position 0) are found where they are painted, moved by the scroll position.
+    /// Positioned boxes are found above in-flow content. The default ignores the scroll position.
+    /// </summary>
+    Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scrollCssPx) => HitTest(fragments, pointCssPx);
+
+    /// <summary>
+    /// The text position nearest to <paramref name="pointCssPx"/> (document coordinates in CSS px), for selection: the
+    /// character boundary closest to the point on the nearest text fragment, nearest first vertically, then horizontally.
+    /// Null if the fragments hold no text of a DOM text node.
+    /// </summary>
+    TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx);
+
+    /// <summary>
+    /// The rectangles (document coordinates in CSS px) covered by the selected text of <paramref name="range"/>: one per text
+    /// fragment with selected characters, in tree order, as high as the fragment. Text with user-select: none is left out.
+    /// </summary>
+    IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range);
 }
 
 public readonly record struct LayoutEnvironment(Size ViewportCssPx, float DevicePixelRatio);
@@ -32,15 +53,30 @@ public interface IImageLookup
 
     /// <summary>Image of a CSS url() (background-image); the Url in ComputedStyle is already absolute.</summary>
     bool TryGetImage(Url url, out Size naturalSize, out ImageId image);
+
+    /// <summary>
+    /// The natural aspect ratio (width / height) of an image found by TryGetImage whose natural size has no width or no
+    /// height (an SVG with only a viewBox; TryGetImage reports such a size as 0 by 0). Null if it has none, or if the
+    /// natural size is complete (its own ratio applies).
+    /// </summary>
+    float? GetNaturalRatio(ImageId image);
 }
 
 /// <summary>The services <see cref="ILayoutEngine"/>'s implementation receives in its constructor.</summary>
 public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IImageLookup Images,
-    FormattingContextSet FormattingContexts);
+    FormattingContextSet FormattingContexts)
+{
+    /// <summary>The UAX #9 resolver for inline layout; null lays text out without bidi reordering.</summary>
+    public IBidiResolver? BidiResolver { get; init; }
+}
 
 /// <summary>Walks the fragment tree in CSS painting order (CSS 2.2 Appendix E) and produces the display list for the viewport.</summary>
 public interface IPaintPhase
 {
-    /// <summary>Needs nothing but the fragments: images are already resolved to ImageIds.</summary>
-    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx);
+    /// <summary>
+    /// Needs nothing but the fragments: images are already resolved to ImageIds. The selected text of
+    /// <paramref name="selection"/> (except user-select: none) gets the Highlight background under its glyphs, and its glyphs
+    /// the HighlightText colour.
+    /// </summary>
+    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null);
 }

@@ -56,12 +56,57 @@ public sealed class MessageSerializabilityTests
         Assert.Equal(original, copy);
     }
 
+    public static TheoryData<CursorKind> CursorKinds() => [.. Enum.GetValues<CursorKind>()];
+
+    [Theory]
+    [MemberData(nameof(CursorKinds))]
+    public void Every_cursor_kind_round_trips_through_bytes(CursorKind cursor)
+    {
+        var original = new CursorChanged(new PageId(3), cursor);
+
+        var copy = JsonSerializer.Deserialize<CursorChanged>(JsonSerializer.SerializeToUtf8Bytes(original));
+
+        Assert.Equal(original, copy);
+    }
+
+    [Fact]
+    public void Cursor_kind_keeps_its_first_values_and_has_every_css_cursor_keyword()
+    {
+        Assert.Equal(0, (int)CursorKind.Default);
+        Assert.Equal(1, (int)CursorKind.Pointer);
+        Assert.Equal(typeof(byte), Enum.GetUnderlyingType(typeof(CursorKind)));
+        string[] keywords =
+        [
+            "Default", "None", "ContextMenu", "Help", "Pointer", "Progress", "Wait", "Cell", "Crosshair", "Text", "VerticalText",
+            "Alias", "Copy", "Move", "NoDrop", "NotAllowed", "Grab", "Grabbing", "AllScroll", "ColResize", "RowResize", "NResize",
+            "EResize", "SResize", "WResize", "NeResize", "NwResize", "SeResize", "SwResize", "EwResize", "NsResize", "NeswResize",
+            "NwseResize", "ZoomIn", "ZoomOut",
+        ];
+        Assert.Equal(keywords.Order(), Enum.GetNames<CursorKind>().Order());
+    }
+
+    [Fact]
+    public void Proxy_password_does_not_show_in_the_text_of_a_message()
+    {
+        var proxy = new ProxySettings(ProxyScheme.Http, "proxy.test", 3128, "user", "top-secret", "intranet.test");
+
+        var text = new SetProxy(new PageId(1), proxy).ToString();
+
+        Assert.DoesNotContain("top-secret", text, StringComparison.Ordinal);
+        Assert.Contains("Password = ***", text, StringComparison.Ordinal);
+        Assert.Contains("Host = proxy.test, Port = 3128, User = user", text, StringComparison.Ordinal);
+    }
+
     private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
 
-    // int, long, float, bool, string, enums of Host.Abstractions, byte[], and other plain records of Host.Abstractions.
+    // int, long, float, bool, string, enums of Host.Abstractions, byte[], other plain records of Host.Abstractions and
+    // arrays of those records, also as optional (nullable) values.
     private static bool IsAllowed(Type type) =>
+        Nullable.GetUnderlyingType(type) is { } underlying ? IsAllowed(underlying) :
         type == typeof(int) || type == typeof(long) || type == typeof(float) || type == typeof(bool) || type == typeof(string)
         || type == typeof(byte[])
+        || (type.IsArray && type.GetElementType() is { Assembly: var assembly, IsValueType: true } element && assembly == HostAssembly
+            && IsAllowed(element))
         || (type.IsEnum && type.Assembly == HostAssembly)
         || (type.Assembly == HostAssembly && type.IsValueType
             && type.GetProperties(BindingFlags.Public | BindingFlags.Instance).All(p => IsAllowed(p.PropertyType)));
@@ -81,6 +126,14 @@ public sealed class MessageSerializabilityTests
         if (type == typeof(bool)) return true;
         if (type == typeof(string)) return $"value {seed} äö \"quoted\"";
         if (type == typeof(byte[])) return new byte[] { 1, 2, (byte)seed };
+        if (type.IsArray)
+        {
+            var array = Array.CreateInstance(type.GetElementType()!, 2);
+            array.SetValue(SampleValue(type.GetElementType()!, seed), 0);
+            array.SetValue(SampleValue(type.GetElementType()!, seed + 1), 1);
+            return array;
+        }
+
         if (type.IsEnum)
         {
             var values = Enum.GetValues(type);

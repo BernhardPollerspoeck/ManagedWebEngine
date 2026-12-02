@@ -30,7 +30,8 @@ public sealed class TableFormattingContext : IFormattingContext
 
         // The table box's border-box width (CSS 2.2 §17.5.2): fixed by the parent, specified, or shrink-to-fit.
         var captionMin = captions.Select(c => context.GetIntrinsicSizes(c).MinContent + HorizontalMargins(c.Style)).DefaultIfEmpty(0).Max();
-        var specified = SpecifiedWidth(table.Style, model.Edges, space.PercentageResolutionInlineSize);
+        var specified = SpecifiedWidth(table.Style, model.Edges, space.PercentageResolutionInlineSize)
+            ?? KeywordWidth(table.Style, model, space.AvailableInlineSize);
         float tableWidth;
         if (space.IsFixedInlineSize)
         {
@@ -97,6 +98,14 @@ public sealed class TableFormattingContext : IFormattingContext
         {
             min = model.MinWidth;
             max = Math.Max(model.MinWidth, model.MaxWidth);
+            if (table.Style.Width.Kind == LengthKind.MinContent)
+            {
+                max = min;
+            }
+            else if (table.Style.Width.Kind == LengthKind.MaxContent)
+            {
+                min = max;
+            }
         }
 
         return new IntrinsicSizes(Math.Max(min, captionMin), Math.Max(max, captionMin));
@@ -114,13 +123,30 @@ public sealed class TableFormattingContext : IFormattingContext
             ? BoxModel.ResolveInlineSize(style with { MinWidth = default, MaxWidth = new MaxSize(0, LengthKind.None) }, edges, containingWidth)
             : null;
 
+    // The table's border-box width for a sizing keyword (CSS Sizing 3 §3.2): its min-content or max-content width, or that
+    // range fitted into the available space or the fit-content() length; null for the other kinds.
+    private static float? KeywordWidth(ComputedStyle style, TableModel model, float available)
+    {
+        var max = Math.Max(model.MinWidth, model.MaxWidth);
+        return style.Width.Kind switch
+        {
+            LengthKind.MinContent => model.MinWidth,
+            LengthKind.MaxContent => max,
+            LengthKind.FitContent => Math.Max(model.MinWidth, Math.Min(available, max)),
+            LengthKind.FitContentLength => Math.Max(model.MinWidth, Math.Min(style.BoxSizing == BoxSizing.BorderBox
+                ? style.Width.Value
+                : style.Width.Value + model.Edges.Border.Left + model.Edges.Border.Right + model.Edges.Padding.Left + model.Edges.Padding.Right, max)),
+            _ => null,
+        };
+    }
+
     /// <summary>A style that paints neither borders nor a background (the wrapper; rows, columns and groups).</summary>
     internal static ComputedStyle Undecorated(ComputedStyle style) => style with
     {
         BorderTopWidth = 0, BorderRightWidth = 0, BorderBottomWidth = 0, BorderLeftWidth = 0,
         BorderTopStyle = BorderStyle.None, BorderRightStyle = BorderStyle.None,
         BorderBottomStyle = BorderStyle.None, BorderLeftStyle = BorderStyle.None,
-        BackgroundColor = default, BackgroundImage = null,
+        BackgroundColor = default, BackgroundLayers = [BackgroundLayer.Initial],
     };
 }
 
@@ -261,7 +287,8 @@ internal sealed class TableModel
 
     private void ApplyWidth(int column, LengthPercentageAuto width)
     {
-        if (width.Kind == LengthKind.Percentage)
+        // A calc() with percentages has no single percentage to reserve: auto layout treats it as auto, as browsers do.
+        if (width.Kind == LengthKind.Percentage && width.Calc is null)
         {
             _percent[column] = Math.Max(_percent[column] ?? 0, width.Value);
         }
@@ -386,7 +413,7 @@ internal sealed class TableModel
         {
             if (_grid.Columns[c].Box?.Style.Width is { Kind: LengthKind.Length or LengthKind.Percentage } width)
             {
-                widths[c] = width.Kind == LengthKind.Length ? width.Value : width.Value / 100 * grid;
+                widths[c] = width.Resolve(grid);
                 known[c] = true;
             }
         }
@@ -397,7 +424,7 @@ internal sealed class TableModel
             float? cellWidth = style.Width.Kind switch
             {
                 LengthKind.Length => LayoutHelpers.FixedBorderBoxWidth(style) - OwnBorders(style) + CollapsedBorders(cell),
-                LengthKind.Percentage => style.Width.Value / 100 * grid,
+                LengthKind.Percentage => style.Width.Resolve(grid),
                 _ => null,
             };
             var columns = Enumerable.Range(cell.Column, cell.ColumnSpan).Where(c => !isKnown[c]).ToList();
@@ -575,7 +602,7 @@ internal sealed class TableModel
         var style = _table.Style;
         var fragmentStyle = (_collapse ? TableFormattingContext.Undecorated(style) with
         {
-            BackgroundColor = style.BackgroundColor, BackgroundImage = style.BackgroundImage,
+            BackgroundColor = style.BackgroundColor, BackgroundLayers = style.BackgroundLayers,
         } : style) with { Position = Position.Static, Opacity = 1 };
         return new BoxFragment(default, new Size(tableWidth, tableHeight), _table, fragmentStyle, Edges.Border, Edges.Padding,
             children, LayoutHelpers.ClipsOverflow(style), _table.Background);
@@ -587,7 +614,7 @@ internal sealed class TableModel
         return height.Kind switch
         {
             LengthKind.Length => height.Value,
-            LengthKind.Percentage when percentageBase is { } basis => height.Value / 100 * basis,
+            LengthKind.Percentage when percentageBase is { } basis => height.Resolve(basis),
             _ => 0,
         };
     }
@@ -652,7 +679,7 @@ internal sealed class TableModel
         {
             // CSS 2.2 §17.6.1.1: no borders and no background around an empty cell.
             style = TableFormattingContext.Undecorated(style);
-            background = null;
+            background = [];
         }
 
         var children = fragment.Children.Select(child => Shift(child, dx, dy + shift)).ToList();
@@ -665,7 +692,7 @@ internal sealed class TableModel
 
     private static BoxFragment Plain(Box box, Rect rect) =>
         new(new Point(rect.X, rect.Y), new Size(Math.Max(0, rect.Width), Math.Max(0, rect.Height)), box,
-            TableFormattingContext.Undecorated(box.Style) with { BackgroundColor = box.Style.BackgroundColor, BackgroundImage = box.Style.BackgroundImage },
+            TableFormattingContext.Undecorated(box.Style) with { BackgroundColor = box.Style.BackgroundColor, BackgroundLayers = box.Style.BackgroundLayers },
             default, default, [], false, box.Background);
 
     private static Fragment Shift(Fragment fragment, float dx, float dy)
@@ -679,8 +706,15 @@ internal sealed class TableModel
         return fragment switch
         {
             BoxFragment box => LayoutHelpers.MoveTo(box, offset),
-            LineFragment line => new LineFragment(offset, line.Size, line.Children, line.Baseline),
-            TextFragment text => new TextFragment(offset, text.Size, text.Node, text.Style, text.Glyphs, text.Baseline),
+            LineFragment line => new LineFragment(offset, line.Size, line.Children, line.Baseline)
+            {
+                EndsWithForcedBreak = line.EndsWithForcedBreak,
+            },
+            TextFragment text => new TextFragment(offset, text.Size, text.Node, text.Style, text.Glyphs, text.Baseline)
+            {
+                Text = text.Text,
+                SourceOffsets = text.SourceOffsets,
+            },
             ImageFragment image => new ImageFragment(offset, image.Size, image.Node, image.Style, image.Image, image.ContentRect),
             _ => throw new InvalidOperationException($"Unknown fragment type {fragment.GetType().Name}."),
         };

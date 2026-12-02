@@ -1,35 +1,44 @@
 using Avalonia;
 using Avalonia.Headless;
+using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using ManagedWebEngine.Host.Avalonia;
 
 namespace ManagedWebEngine.Host.Demo.Tests;
 
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
-/// saved as a screenshot (screenshots/demo/start-page.png).
+/// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
+/// selected (screenshots/demo/selection.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
     // One headless Avalonia session for the test run, as Avalonia's own test integrations keep it; it is not disposed,
     // because disposing waits for its dispatcher thread and never returns.
-    private static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+    internal static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
 
     [Fact]
-    public async Task Start_page_renders_in_the_demo_window()
+    public Task Start_page_renders_in_the_demo_window() => RenderStartPage(1, "start-page.png");
+
+    [Fact]
+    public Task Start_page_renders_at_150_percent_zoom() => RenderStartPage(1.5, "start-page-zoom-150.png");
+
+    /// <summary>Opens the start page in the demo window at a zoom (as Ctrl+Plus sets it) and saves screenshots/demo/name.</summary>
+    private static async Task RenderStartPage(double zoom, string name)
     {
         var result = await Session.Dispatch(() =>
         {
             var connection = DemoEngine.Start();
-            var model = new BrowserViewModel(connection);
-            FrameReady? last = null;
-            model.FrameArrived += (frame, _) => last = frame;
-            var window = new MainWindow(model, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            view.ZoomFactor = zoom;
             window.Show();
 
             var deadline = DateTime.UtcNow.AddSeconds(60);
-            // Done when the page is loaded and the last frame fills the page view (the window may still resize at first).
-            while ((last is null || model.IsLoading || !FillsView(window, last)) && DateTime.UtcNow < deadline)
+            // Done when the page is loaded and the last frame, laid out at the zoom, fills the page surface (the window may
+            // still resize at first).
+            while (!IsDone(view, zoom) && DateTime.UtcNow < deadline)
             {
                 Dispatcher.UIThread.RunJobs();
                 AvaloniaHeadlessPlatform.ForceRenderTimerTick();
@@ -38,14 +47,16 @@ public sealed class WindowScreenshotTests
 
             Dispatcher.UIThread.RunJobs();
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            var last = view.LastFrame;
             Assert.NotNull(last);
-            Assert.True(FillsView(window, last), $"The last frame ({last.Width}x{last.Height}) does not fill the page view.");
-            Assert.False(model.IsLoading);
+            Assert.True(FillsView(view, last), $"The last frame ({last.Width}x{last.Height}) does not fill the page surface.");
+            Assert.Equal((float)zoom, last.DeviceScale);
+            Assert.False(view.IsLoading);
             Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
 
             var frame = window.CaptureRenderedFrame();
             Assert.NotNull(frame);
-            var file = Path.Combine(ScreenshotFolder(), "demo", "start-page.png");
+            var file = Path.Combine(ScreenshotFolder(), "demo", name);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             frame.Save(file, new PngBitmapEncoderOptions());
             window.Close();
@@ -57,10 +68,71 @@ public sealed class WindowScreenshotTests
         Assert.True(new FileInfo(result.File).Length > 0);
     }
 
-    private static bool FillsView(MainWindow window, FrameReady frame) =>
-        window.PageView.Bounds is { Width: > 0 } bounds
-        && frame.Width == (int)Math.Ceiling(bounds.Width * frame.DeviceScale)
-        && frame.Height == (int)Math.Ceiling(bounds.Height * frame.DeviceScale);
+    [Fact]
+    public async Task Ctrl_a_highlights_the_start_page_and_ctrl_c_copies_it_to_the_clipboard()
+    {
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            window.Show();
+            RunUntil(() => IsDone(view, 1));
+            Assert.False(view.IsLoading);
+
+            // The web view puts the engine's copied text on the window's clipboard.
+            var before = view.LastFrame!.FrameId;
+            _ = connection.SendAsync(new KeyInput(view.Page, KeyAction.Down, "a", "a", Modifiers.Control, false, 0));
+            RunUntil(() => view.LastFrame!.FrameId > before);
+            _ = connection.SendAsync(new KeyInput(view.Page, KeyAction.Down, "c", "c", Modifiers.Control, false, 0));
+            string? copied = null;
+            RunUntil(() =>
+            {
+                var read = window.Clipboard!.TryGetTextAsync();
+                Dispatcher.UIThread.RunJobs();
+                copied = read.IsCompletedSuccessfully ? read.Result : null;
+                return !string.IsNullOrEmpty(copied);
+            });
+
+            var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var file = Path.Combine(ScreenshotFolder(), "demo", "selection.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            frame.Save(file, new PngBitmapEncoderOptions());
+            window.Close();
+            return (File: file, Connection: connection, Copied: copied);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.False(string.IsNullOrWhiteSpace(result.Copied));
+        Assert.Contains('\n', result.Copied);
+    }
+
+    // Runs the UI thread's jobs and renders until the condition holds, at most 60 s.
+    private static void RunUntil(Func<bool> done)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(60);
+        while (!done() && DateTime.UtcNow < deadline)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Thread.Sleep(20);
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+    }
+
+    private static bool IsDone(WebView view, double zoom) =>
+        view.LastFrame is { } last && !view.IsLoading && last.DeviceScale == (float)zoom && FillsView(view, last);
+
+    // The headless window's render scaling is 1: the frame has the surface's size in device pixels whatever the zoom.
+    private static bool FillsView(WebView view, FrameReady frame) =>
+        view.Surface.Bounds is { Width: > 0 } bounds
+        && frame.Width == (int)Math.Ceiling(bounds.Width)
+        && frame.Height == (int)Math.Ceiling(bounds.Height);
 
     private static string ScreenshotFolder() =>
         Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
@@ -71,7 +143,7 @@ public sealed class WindowScreenshotTests
 /// <summary>The demo's app on Avalonia's headless platform with real Skia drawing.</summary>
 public sealed class HeadlessApp : Application
 {
-    public override void Initialize() => Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+    public override void Initialize() => Styles.Add(new global::Avalonia.Themes.Fluent.FluentTheme());
 
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<HeadlessApp>()
         .UseSkia()

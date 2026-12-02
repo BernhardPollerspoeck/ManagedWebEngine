@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Floats: an image with text around it</title>
+<style>
+  body { margin: 0; padding: 16px; background: #fff; font-size: 16px; line-height: 1.5; }
+  .article { width: 520px; }
+  .left { float: left; margin: 0 12px 6px 0; border: 2px solid #345; }
+  .right { float: right; width: 140px; margin: 0 0 8px 12px; padding: 8px; background: #fde9b7; }
+  h2 { margin: 0 0 8px; font-size: 20px; }
+  p { margin: 0 0 12px; }
+</style>
+</head>
+<body>
+<div class="article">
+  <h2>An image floated to the left</h2>
+  <p><img class="left" src="photo-120x90.png" alt="">The image floats to the left, and the lines of this paragraph get
+  shorter next to it. Once the text reaches the bottom edge of the image, the lines use the full width of the article
+  again. A float is taken out of the normal flow, so the paragraph box itself starts at the left edge.</p>
+  <p><span class="right">A pull quote floated to the right, with its own padding and a background.</span>This second
+  paragraph has a box floated to the right. Its lines end before the float and continue below it at the full width.
+  The text wraps word by word, and a word that does not fit beside the float moves to the next line.</p>
+</div>
+</body>
+</html>

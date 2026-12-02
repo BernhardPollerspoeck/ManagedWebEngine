@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Web fonts</title>
+<style>
+  /* Liberation Mono (SIL OFL 1.1, see LiberationMono-LICENSE.txt), as TrueType and as WOFF 1.0. */
+  @font-face {
+    font-family: "Reference Mono";
+    src: url(missing.woff2) format("woff2"), url(LiberationMono-Regular.ttf) format("truetype");
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Reference Digits";
+    src: url(LiberationMono-Regular.woff) format("woff");
+    unicode-range: U+0030-0039;
+  }
+  @font-face {
+    font-family: "Broken Font";
+    src: url(web-fonts.html) format("truetype");
+  }
+  body { font-family: sans-serif; font-size: 18px; margin: 24px; }
+  .mono { font-family: "Reference Mono", sans-serif; }
+  .digits { font-family: "Reference Digits", sans-serif; }
+  .broken { font-family: "Broken Font", sans-serif; }
+  p { margin: 0 0 16px; }
+</style>
+</head>
+<body>
+<h1>Web fonts</h1>
+<p>This line uses the fallback font (Noto Sans): iiii WWWW 0123456789</p>
+<p class="mono">This line uses the web font from a TTF file: iiii WWWW 0123456789</p>
+<p class="digits">Only the digits use the WOFF web font (unicode-range): iiii WWWW 0123456789</p>
+<p class="broken">A broken font file is ignored, the fallback stays: iiii WWWW 0123456789</p>
+</body>
+</html>

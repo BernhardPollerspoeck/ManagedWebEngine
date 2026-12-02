@@ -95,17 +95,40 @@ public sealed class BoxTreeTests
     }
 
     [Fact]
+    public void Every_url_layer_is_resolved_in_layer_order()
+    {
+        var page = new LayoutHarness();
+        Url.TryParse("https://example.test/top.png", null, out var top);
+        Url.TryParse("https://example.test/bottom.png", null, out var bottom);
+        var id = page.Images.Add(4, 2, new Color(255, 0, 0, 255));
+        page.Images.MapUrl(bottom!, id);
+        var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(new Color(0, 0, 0, 255), null)]);
+        var layers = new[]
+        {
+            BackgroundLayer.Initial with { Image = new UrlImage(top!) },
+            BackgroundLayer.Initial with { Image = gradient },
+            BackgroundLayer.Initial with { Image = new UrlImage(bottom!) },
+        };
+        var div = page.Add(page.Body, "div", BlockStyle with { BackgroundLayers = layers, Height = Px(10) });
+
+        var fragment = (BoxFragment)page.Layout().BoxOf(div).Fragment;
+
+        // The top image is not loaded and the gradient needs no image: only the bottom layer has one.
+        Assert.Equal([null, null, new BackgroundImage(id, new Size(4, 2))], fragment.Background);
+    }
+
+    [Fact]
     public void Background_images_are_resolved_through_the_image_lookup()
     {
         var page = new LayoutHarness();
         Url.TryParse("https://example.test/bg.png", null, out var url);
         var id = page.Images.Add(4, 2, new Color(255, 0, 0, 255));
         page.Images.MapUrl(url!, id);
-        var div = page.Add(page.Body, "div", BlockStyle with { BackgroundImage = url, Height = Px(10) });
+        var div = page.Add(page.Body, "div", BlockStyle with { BackgroundLayers = [BackgroundLayer.Initial with { Image = new UrlImage(url!) }], Height = Px(10) });
 
         var fragment = (BoxFragment)page.Layout().BoxOf(div).Fragment;
 
-        Assert.Equal(new BackgroundImage(id, new Size(4, 2)), fragment.Background);
+        Assert.Equal(new BackgroundImage(id, new Size(4, 2)), Assert.Single(fragment.Background));
     }
 
     [Fact]
@@ -230,6 +253,61 @@ public sealed class ReplacedSizingTests
         Assert.Equal(new Size(300, 150), tree.BoxOf(img).Fragment.Size);
         Assert.Empty(((BoxFragment)tree.BoxOf(img).Fragment).Children);
         Assert.Equal(new Size(40, 30), tree.BoxOf(sized).Fragment.Size);
+    }
+
+    [Fact]
+    public void Ratio_without_natural_size_fills_the_containing_block_width()
+    {
+        var page = new LayoutHarness();
+        var img = page.Add(page.Body, "img", BlockStyle with { MarginLeft = Px(10), MarginRight = Px(30) });
+        page.Images.MapElement(img, page.Images.AddWithoutNaturalSize(2, new Color(0, 0, 255, 255)));
+
+        var fragment = (BoxFragment)page.Layout(400, 300).BoxOf(img).Fragment;
+
+        Assert.Equal(new Size(360, 180), fragment.Size);
+        Assert.Equal(new Rect(0, 0, 360, 180), Assert.IsType<ImageFragment>(Assert.Single(fragment.Children)).ContentRect);
+    }
+
+    [Fact]
+    public void Ratio_without_natural_size_follows_a_given_width_or_height()
+    {
+        var page = new LayoutHarness();
+        var byWidth = page.Add(page.Body, "img", BlockStyle with { Width = Px(100) });
+        var byHeight = page.Add(page.Body, "img", BlockStyle with { Height = Px(40) });
+        var id = page.Images.AddWithoutNaturalSize(2, new Color(0, 0, 255, 255));
+        page.Images.MapElement(byWidth, id);
+        page.Images.MapElement(byHeight, id);
+
+        var tree = page.Layout(400, 300);
+
+        Assert.Equal(new Size(100, 50), tree.BoxOf(byWidth).Fragment.Size);
+        Assert.Equal(new Size(80, 40), tree.BoxOf(byHeight).Fragment.Size);
+    }
+
+    [Fact]
+    public void Image_without_natural_size_and_ratio_is_300_by_150()
+    {
+        var page = new LayoutHarness();
+        var img = page.Add(page.Body, "img", BlockStyle);
+        page.Images.MapElement(img, page.Images.AddWithoutNaturalSize(null, new Color(0, 0, 255, 255)));
+
+        var fragment = (BoxFragment)page.Layout(400, 300).BoxOf(img).Fragment;
+
+        Assert.Equal(new Size(300, 150), fragment.Size);
+        Assert.IsType<ImageFragment>(Assert.Single(fragment.Children));
+    }
+
+    [Fact]
+    public void Inline_block_shrinks_to_300_px_around_an_image_with_only_a_ratio()
+    {
+        var page = new LayoutHarness();
+        var wrapper = page.Add(page.Body, "span", InlineBlockStyle);
+        var img = page.Add(wrapper, "img", BlockStyle);
+        page.Images.MapElement(img, page.Images.AddWithoutNaturalSize(2, new Color(0, 0, 255, 255)));
+
+        var tree = page.Layout(800, 300);
+
+        Assert.Equal(new Size(300, 150), tree.BoxOf(img).Fragment.Size);
     }
 
     [Fact]

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Transforms: badge, modal, icon, banner</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; background: #f4f4f8; }
+  h2 { font-size: 18px; margin: 24px 0 12px; }
+  .product { width: 260px; padding: 16px; background: #fff; border: 1px solid #99a; }
+  .badge { display: inline-block; padding: 4px 10px; background: #d33; color: #fff; font-weight: bold; transform: rotate(-12deg); }
+  .backdrop { height: 220px; box-sizing: border-box; padding-top: 110px; background: #556; }
+  .modal { margin-left: 50%; width: 280px; padding: 16px; background: #fff; border-radius: 6px; transform: translate(-50%, -50%); }
+  .modal p { margin: 0; }
+  .icons span { display: inline-block; width: 16px; height: 16px; margin-right: 48px; background: #396; border-radius: 4px; }
+  .icons .scaled { transform: scale(2.5); transform-origin: left top; background: #c63; }
+  .icons .turned { rotate: 0.125turn; background: #36c; }
+  .banner { width: 360px; margin-left: 30px; padding: 10px 20px; background: #fc3; font-weight: bold; transform: skewX(-15deg); }
+</style>
+</head>
+<body>
+<h2>Rotated badge</h2>
+<div class="product">Wireless headphones <span class="badge">NEW</span></div>
+
+<h2>Centred modal (translate(-50%, -50%))</h2>
+<div class="backdrop">
+  <div class="modal"><p>This dialog is moved back by half its own width and height, so it sits in the middle of the dark backdrop.</p></div>
+</div>
+
+<h2>Scaled and rotated icons</h2>
+<div class="icons"><span></span><span class="scaled"></span><span class="turned"></span></div>
+
+<h2>Skewed banner</h2>
+<div class="banner">Summer sale: everything must go</div>
+<p style="margin-top: 40px">Layout is unchanged: the boxes keep their place in the flow; only painting, hit testing and overflow follow the transform.</p>
+</body>
+</html>

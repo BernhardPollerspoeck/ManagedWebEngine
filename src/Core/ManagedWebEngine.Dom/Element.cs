@@ -95,6 +95,33 @@ public class Element : Node
         }
     }
 
+    /// <summary>The dynamic state (hover, active, focus) the dynamic pseudo-classes match; changed with <see cref="SetState"/>.</summary>
+    public ElementState State { get; private set; }
+
+    /// <summary>
+    /// Turns the given state flags on or off. A change sets <see cref="NodeFlags.StateStyleDirty"/> on the element and
+    /// ChildStyleDirty on its ancestors (design 2.6); no change, no flag.
+    /// </summary>
+    public void SetState(ElementState state, bool on)
+    {
+        NodeDocument.VerifyAccess();
+        var next = on ? State | state : State & ~state;
+        if (next == State)
+        {
+            return;
+        }
+
+        ChangedState ^= State ^ next;
+        State = next;
+        MarkStateStyleDirty();
+    }
+
+    /// <summary>The state flags that differ from the last time the style engine looked (a flag turned on and off again cancels out).</summary>
+    public ElementState ChangedState { get; private set; }
+
+    /// <summary>Called by the style engine after it handled the state changes.</summary>
+    public void ClearChangedState() => ChangedState = ElementState.None;
+
     /// <summary>Style slot (design section 2.5): written only by the style engine.</summary>
     public object? StyleData { get; set; }
 

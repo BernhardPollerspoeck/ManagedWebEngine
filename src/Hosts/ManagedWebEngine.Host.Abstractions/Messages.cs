@@ -1,7 +1,7 @@
 namespace ManagedWebEngine.Host;
 
 // All messages are sealed records of plain data (design section 5): int, long, float, bool, string,
-// enums of this assembly and other message records. No streams, delegates, interfaces or engine objects.
+// enums of this assembly, other message records and arrays of them. No streams, delegates, interfaces or engine objects.
 
 public readonly record struct PageId(int Value);
 
@@ -16,8 +16,12 @@ public abstract record EngineMessage(PageId Page);
 
 // Host to engine
 
-/// <summary>New page with a viewport in device pixels.</summary>
-public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale) : HostMessage(Page);
+/// <summary>New page with a viewport in device pixels; every request of the page goes through Proxy, or directly when null.</summary>
+public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale, ProxySettings? Proxy = null)
+    : HostMessage(Page);
+
+/// <summary>The page's proxy from its next navigation (or reload) on; null connects directly. A running navigation keeps its proxy.</summary>
+public sealed record SetProxy(PageId Page, ProxySettings? Proxy) : HostMessage(Page);
 
 /// <summary>Releases the page and its frame buffers.</summary>
 public sealed record ClosePage(PageId Page) : HostMessage(Page);
@@ -52,8 +56,14 @@ public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
 /// <summary>Scrolls the viewport so its top left corner is at X, Y of the document in CSS px (clamped by the engine).</summary>
 public sealed record ScrollTo(PageId Page, float X, float Y) : HostMessage(Page);
 
+/// <summary>Asks for the page as text; the engine answers with <see cref="PageText"/> carrying the same RequestId.</summary>
+public sealed record GetPageText(PageId Page, long RequestId) : HostMessage(Page);
+
 /// <summary>The host is done with the frame's buffer; the engine may reuse it and may send the next frame.</summary>
 public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
+
+/// <summary>Asks for the current document as HTML; the engine answers with <see cref="DocumentSerialized"/> and the same id.</summary>
+public sealed record SerializeDocument(PageId Page, long RequestId) : HostMessage(Page);
 
 // Engine to host
 
@@ -87,7 +97,10 @@ public sealed record DocumentSizeChanged(PageId Page, float Width, float Height)
 /// <summary>The viewport's scroll position in CSS px changed; sent before the frame that shows it.</summary>
 public sealed record ScrollPositionChanged(PageId Page, float X, float Y) : EngineMessage(Page);
 
-/// <summary>The cursor the host shows over the page changed (for example a hand over a link).</summary>
+/// <summary>
+/// The cursor the host shows over the page changed: the CSS cursor of the element under the pointer, with <c>auto</c>
+/// resolved by the engine (a hand over links, the text cursor over text, otherwise the default arrow).
+/// </summary>
 public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessage(Page);
 
 /// <summary>
@@ -96,8 +109,64 @@ public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessa
 /// </summary>
 public sealed record LinkClicked(PageId Page, string Url) : EngineMessage(Page);
 
+/// <summary>
+/// The answer to <see cref="GetPageText"/>: the rendered text of the document in reading order, one paragraph per block,
+/// headings marked with "#" by level (Markdown style), and every link marked with "[n] " before its text, where n is
+/// the link's <see cref="PageTextLink.Index"/>. Empty Title, Url and Text while the page has no document.
+/// </summary>
+public sealed record PageText(PageId Page, long RequestId, string Title, string Url, string Text, PageTextLink[] Links)
+    : EngineMessage(Page)
+{
+    public bool Equals(PageText? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Title == other.Title && Url == other.Url
+        && Text == other.Text && Links.AsSpan().SequenceEqual(other.Links);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Title, Url, Text, Links.Length);
+}
+
+/// <summary>A link of <see cref="PageText"/>: Index from 1 in reading order, Href resolved, bounds in document CSS px.</summary>
+public readonly record struct PageTextLink(int Index, string Text, string Href, float X, float Y, float Width, float Height);
+
+/// <summary>
+/// The answer to <see cref="SerializeDocument"/>: the doctype and the root element of the shown document as HTML (the error
+/// page if the engine shows one), empty if the page has no document yet.
+/// </summary>
+public sealed record DocumentSerialized(PageId Page, long RequestId, string Html) : EngineMessage(Page);
+
+/// <summary>
+/// The user copied the selection (Ctrl+C); the host puts Text on the system clipboard (the engine owns no clipboard). Text is
+/// the selected text as rendered: white space collapsed, block boundaries and forced line breaks as line feeds.
+/// </summary>
+public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
+
 /// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
+
+/// <summary>
+/// A proxy for the requests of a page. User and Password (both or neither) authenticate at the proxy. Bypass lists the hosts
+/// that connect directly, separated by commas or semicolons: "example.com" matches the host and its subdomains, "*" is a
+/// wildcard ("*.internal", "10.*"). Loopback hosts (localhost, 127.0.0.0/8, ::1) always connect directly.
+/// </summary>
+public readonly record struct ProxySettings(ProxyScheme Scheme, string Host, int Port, string? User = null, string? Password = null,
+    string? Bypass = null)
+{
+    // ToString (and so that of CreatePage and SetProxy in a host's log) masks the password.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append($"Scheme = {Scheme}, Host = {Host}, Port = {Port}, User = {User}, Password = {(Password is null ? "" : "***")}, ")
+            .Append($"Bypass = {Bypass}");
+        return true;
+    }
+}
+
+/// <summary>Http and Https: an HTTP proxy reached over plain TCP or over TLS; Socks5: a SOCKS5 proxy.</summary>
+public enum ProxyScheme : byte { Http, Https, Socks5 }
+
+/// <summary>
+/// A console line of the page: a script's console call, or an error the engine reports there (an uncaught script error,
+/// a script that failed to load or was skipped). Source is the script's URL, Line its 1-based line (0 if unknown).
+/// </summary>
+public sealed record ConsoleMessage(PageId Page, ConsoleLevel Level, string Text, string Source, int Line) : EngineMessage(Page);
 
 public enum PointerAction : byte { Move, Down, Up, Leave }
 
@@ -117,4 +186,12 @@ public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, 
 
 public enum LoadState : byte { Loading, Interactive, Complete }
 
-public enum CursorKind : byte { Default, Pointer }
+/// <summary>The CSS cursor keywords (CSS UI 4, §7.1.1) without auto, which the engine resolves; url() cursors are not sent.</summary>
+public enum CursorKind : byte
+{
+    Default, Pointer, None, ContextMenu, Help, Progress, Wait, Cell, Crosshair, Text, VerticalText, Alias, Copy, Move, NoDrop,
+    NotAllowed, Grab, Grabbing, AllScroll, ColResize, RowResize, NResize, EResize, SResize, WResize, NeResize, NwResize, SeResize,
+    SwResize, EwResize, NsResize, NeswResize, NwseResize, ZoomIn, ZoomOut,
+}
+
+public enum ConsoleLevel : byte { Log, Info, Warn, Error, Debug }

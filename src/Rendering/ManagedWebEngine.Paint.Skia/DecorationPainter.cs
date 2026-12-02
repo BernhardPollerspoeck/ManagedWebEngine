@@ -5,7 +5,7 @@ namespace ManagedWebEngine.Paint.Skia;
 /// <summary>Draws <see cref="DrawLine"/> (text decorations) in its five line styles.</summary>
 internal static class DecorationPainter
 {
-    public static void Draw(SKCanvas canvas, DrawLine line)
+    public static void Draw(SKCanvas canvas, DrawLine line, SKMaskFilter? maskFilter = null)
     {
         var thickness = Math.Max(line.Thickness, 0.5f);
         var from = new SKPoint(line.From.X, line.From.Y);
@@ -22,6 +22,7 @@ internal static class DecorationPainter
             IsAntialias = true,
             Style = SKPaintStyle.Stroke,
             StrokeWidth = thickness,
+            MaskFilter = maskFilter,
         };
 
         var along = new SKPoint((to.X - from.X) / length, (to.Y - from.Y) / length);

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sizing: fit-content buttons</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; }
+  .button { display: block; margin: 8px 0; padding: 6px 12px; border: 2px solid #1f5fbf; background: #dce8fa; }
+  .fit { width: fit-content; }
+  .fit-limit { width: fit-content(120px); }
+  .min { width: min-content; }
+  .max { width: max-content; }
+  .narrow { width: 160px; border: 1px dashed #999; padding: 4px; }
+  .row { display: flex; gap: 8px; }
+  .row .button { margin: 0; width: min-content; }
+</style>
+</head>
+<body>
+<p>A block button stretches without a keyword:</p>
+<div class="button">Stretched button</div>
+<p>width: fit-content shrinks to the label:</p>
+<div class="button fit">Save changes</div>
+<p>width: fit-content(120px) wraps a long label at 120px:</p>
+<div class="button fit-limit">Send the report to every team member</div>
+<p>width: min-content and max-content in a 160px column:</p>
+<div class="narrow">
+  <div class="button min">Download the file</div>
+  <div class="button max">Download the whole archive now</div>
+</div>
+<p>Flex items with width: min-content:</p>
+<div class="row">
+  <div class="button">Open in new tab</div>
+  <div class="button">Copy link</div>
+</div>
+</body>
+</html>

@@ -1,9 +1,11 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Host;
 using ManagedWebEngine.Html;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint;
+using ManagedWebEngine.Script;
 using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Core;
@@ -12,15 +14,39 @@ namespace ManagedWebEngine.Core;
 public sealed record EngineServices
 {
     public required IHttpTransport Http { get; init; }
+
+    /// <summary>The cookie jar, shared by all pages of the engine; a host can supply its own (e.g. a persistent one).</summary>
+    public required ICookieStore Cookies { get; init; }
+
+    /// <summary>The HTTP cache shared by the engine's pages; without one every request goes to the network.</summary>
+    public IHttpCache? HttpCache { get; init; }
+
     public required IHtmlParser Html { get; init; }
     public required ICssParser CssParser { get; init; }
     public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }
     public required IFontSystem Fonts { get; init; }
-    public required ITextShaper Shaper { get; init; }
+    /// <summary>The shaper of one page, over the page's fonts (its web fonts on top of <see cref="Fonts"/>).</summary>
+    public required Func<IFontSystem, ITextShaper> Shaper { get; init; }
     public required ILineBreaker LineBreaker { get; init; }
+    public IBidiResolver? BidiResolver { get; init; }
     public required Func<LayoutServices, ILayoutEngine> Layout { get; init; }
     public required FormattingContextSet FormattingContexts { get; init; }
     public required IPaintPhase PaintPhase { get; init; }
     public required IPaintBackend Paint { get; init; }
     public required IImageDecoder Images { get; init; }
+
+    /// <summary>SVG images; without it, an SVG image stays broken.</summary>
+    public IVectorImageDecoder? VectorImages { get; init; }
+
+    /// <summary>The script engine; without one the page's scripts do not run.</summary>
+    public IScriptEngine? Script { get; init; }
+
+    /// <summary>The limits of every script and script callback.</summary>
+    public ScriptLimits ScriptLimits { get; init; } = ScriptLimits.Default;
+
+    /// <summary>
+    /// Optional: receives the phase timings of a page's navigation, on the engine thread, right before each frame of the page
+    /// goes out (so a host has them when it reads the frame). Measuring hosts (the headless host's --timings) set it.
+    /// </summary>
+    public Action<PageId, RenderTimings>? Timings { get; init; }
 }

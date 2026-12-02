@@ -90,9 +90,16 @@ public abstract partial class Node
         MarkAncestorsChildStyleDirty();
     }
 
-    /// <summary>Clears StyleDirty, ChildStyleDirty and SubtreeStyleDirty; called by the style engine after recomputing.</summary>
+    /// <summary>Clears StyleDirty, ChildStyleDirty, SubtreeStyleDirty and StateStyleDirty; called by the style engine after recomputing.</summary>
     public void ClearStyleFlags() =>
-        _flags &= ~(NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty);
+        _flags &= ~(NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.StateStyleDirty);
+
+    /// <summary>Sets StateStyleDirty on this node and ChildStyleDirty on its ancestors.</summary>
+    internal void MarkStateStyleDirty()
+    {
+        _flags |= NodeFlags.StateStyleDirty;
+        MarkAncestorsChildStyleDirty();
+    }
 
     internal void SetFlag(NodeFlags flag) => _flags |= flag;
 

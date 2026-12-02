@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sizing: cropped avatar</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; }
+  img { width: 96px; height: 96px; border: 2px solid #333; background: #eee; margin-right: 8px; }
+  .cover { object-fit: cover; }
+  .left { object-position: left; }
+  .right { object-position: right; }
+  .contain-top { object-fit: contain; object-position: center top; }
+  .none-corner { object-fit: none; object-position: 100% 100%; }
+  .square { aspect-ratio: 1; width: 64px; height: auto; object-fit: cover; }
+</style>
+</head>
+<body>
+<p>Avatars cut from a 200 &times; 120 image with object-fit: cover (centre, left, right):</p>
+<p>
+  <img class="cover" src="landscape-200x120.png" alt="centre">
+  <img class="cover left" src="landscape-200x120.png" alt="left">
+  <img class="cover right" src="landscape-200x120.png" alt="right">
+</p>
+<p>object-fit: contain at the top, object-fit: none at the bottom right corner:</p>
+<p>
+  <img class="contain-top" src="landscape-200x120.png" alt="contain top">
+  <img class="none-corner" src="landscape-200x120.png" alt="none bottom right">
+</p>
+<p>aspect-ratio: 1 makes a square thumbnail from the width alone:</p>
+<p><img class="square" src="landscape-200x120.png" alt="square"></p>
+</body>
+</html>

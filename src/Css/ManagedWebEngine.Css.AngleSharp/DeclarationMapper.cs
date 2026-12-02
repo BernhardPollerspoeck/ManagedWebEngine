@@ -2,15 +2,18 @@ using System.Globalization;
 using AngleSharp.Css.Dom;
 using ManagedWebEngine.Primitives;
 using AsColor = AngleSharp.Css.Values.CssColorValue;
+using AsShadow = AngleSharp.Css.Values.CssShadowValue;
 
 namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
 /// Maps AngleSharp's longhand declarations to the own <see cref="Declaration"/>s. AngleSharp has expanded the shorthands;
 /// colors come from its typed color value, everything else from its normalized serialization. Values the own model
-/// cannot express (calc(), var(), gradients, unknown keywords) drop the declaration (design 4.3.1 and Q7).
+/// cannot express (math functions outside lengths, unknown keywords) drop the declaration (design 4.3.1 and Q7); values
+/// with var() stay unresolved and custom properties are kept (#1144, <see cref="UnresolvedDeclarations"/>). The background
+/// longhands take comma-separated layer lists: one layer is the value itself, several a <see cref="CssList"/> with comma separator.
 /// </summary>
-internal static class DeclarationMapper
+internal static partial class DeclarationMapper
 {
     private static readonly Dictionary<string, PropertyId> Properties = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -79,12 +82,16 @@ internal static class DeclarationMapper
         ["word-spacing"] = PropertyId.WordSpacing,
         ["vertical-align"] = PropertyId.VerticalAlign,
         ["direction"] = PropertyId.Direction,
+        ["unicode-bidi"] = PropertyId.UnicodeBidi,
         ["background-color"] = PropertyId.BackgroundColor,
         ["background-image"] = PropertyId.BackgroundImage,
         ["background-repeat"] = PropertyId.BackgroundRepeat,
         ["background-position-x"] = PropertyId.BackgroundPositionX,
         ["background-position-y"] = PropertyId.BackgroundPositionY,
         ["background-size"] = PropertyId.BackgroundSize,
+        ["background-clip"] = PropertyId.BackgroundClip,
+        ["background-origin"] = PropertyId.BackgroundOrigin,
+        ["background-attachment"] = PropertyId.BackgroundAttachment,
         ["list-style-type"] = PropertyId.ListStyleType,
         ["list-style-position"] = PropertyId.ListStylePosition,
         ["flex-direction"] = PropertyId.FlexDirection,
@@ -106,12 +113,71 @@ internal static class DeclarationMapper
         ["empty-cells"] = PropertyId.EmptyCells,
         ["content"] = PropertyId.Content,
         ["object-fit"] = PropertyId.ObjectFit,
+        ["box-shadow"] = PropertyId.BoxShadow,
+        ["text-shadow"] = PropertyId.TextShadow,
+
+        // Grid; AngleSharp expands grid, grid-template, grid-area, grid-row, grid-column and place-* into these.
+        ["grid-template-columns"] = PropertyId.GridTemplateColumns,
+        ["grid-template-rows"] = PropertyId.GridTemplateRows,
+        ["grid-template-areas"] = PropertyId.GridTemplateAreas,
+        ["grid-auto-columns"] = PropertyId.GridAutoColumns,
+        ["grid-auto-rows"] = PropertyId.GridAutoRows,
+        ["grid-auto-flow"] = PropertyId.GridAutoFlow,
+        ["grid-row-start"] = PropertyId.GridRowStart,
+        ["grid-row-end"] = PropertyId.GridRowEnd,
+        ["grid-column-start"] = PropertyId.GridColumnStart,
+        ["grid-column-end"] = PropertyId.GridColumnEnd,
+        ["justify-items"] = PropertyId.JustifyItems,
+        ["justify-self"] = PropertyId.JustifySelf,
+        ["aspect-ratio"] = PropertyId.AspectRatio,
+        ["object-position"] = PropertyId.ObjectPosition,
+        ["text-overflow"] = PropertyId.TextOverflow,
+        ["transform"] = PropertyId.Transform,
+        ["transform-origin"] = PropertyId.TransformOrigin,
+        ["translate"] = PropertyId.Translate,
+        ["rotate"] = PropertyId.Rotate,
+        ["scale"] = PropertyId.Scale,
+        ["outline-width"] = PropertyId.OutlineWidth,
+        ["outline-style"] = PropertyId.OutlineStyle,
+        ["outline-color"] = PropertyId.OutlineColor,
+        ["outline-offset"] = PropertyId.OutlineOffset,
+        ["cursor"] = PropertyId.Cursor,
+        ["font-stretch"] = PropertyId.FontStretch,
+        ["font-variant-caps"] = PropertyId.FontVariantCaps,
+        ["font-variant-numeric"] = PropertyId.FontVariantNumeric,
+        ["font-variant-ligatures"] = PropertyId.FontVariantLigatures,
+        ["font-feature-settings"] = PropertyId.FontFeatureSettings,
+        ["font-kerning"] = PropertyId.FontKerning,
+        ["appearance"] = PropertyId.Appearance,
+        ["user-select"] = PropertyId.UserSelect,
     };
+
+    private static readonly HashSet<PropertyId> GridTrackProperties =
+    [
+        PropertyId.GridTemplateColumns, PropertyId.GridTemplateRows, PropertyId.GridAutoColumns, PropertyId.GridAutoRows,
+    ];
+
+    private static readonly HashSet<PropertyId> GridLineProperties =
+    [
+        PropertyId.GridRowStart, PropertyId.GridRowEnd, PropertyId.GridColumnStart, PropertyId.GridColumnEnd,
+    ];
+
+    // The longhands of the font-variant shorthand (CSS Fonts 4, 6.11), in the order it resets them.
+    private static readonly PropertyId[] FontVariantLonghands =
+        [PropertyId.FontVariantCaps, PropertyId.FontVariantNumeric, PropertyId.FontVariantLigatures];
 
     // Properties whose unitless numbers stay numbers; elsewhere a unitless 0 is the length 0px.
     private static readonly HashSet<PropertyId> NumberProperties =
     [
         PropertyId.Opacity, PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.LineHeight, PropertyId.FontWeight,
+        PropertyId.Scale,
+    ];
+
+    // Background longhands with one value per layer (CSS Backgrounds 3, §3); background-repeat is combined in Map.
+    private static readonly HashSet<PropertyId> LayerProperties =
+    [
+        PropertyId.BackgroundImage, PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY, PropertyId.BackgroundSize,
+        PropertyId.BackgroundClip, PropertyId.BackgroundOrigin, PropertyId.BackgroundAttachment,
     ];
 
     private static readonly HashSet<PropertyId> LengthProperties =
@@ -123,32 +189,71 @@ internal static class DeclarationMapper
         PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth,
         PropertyId.FontSize, PropertyId.LineHeight, PropertyId.TextIndent, PropertyId.LetterSpacing, PropertyId.WordSpacing,
         PropertyId.VerticalAlign, PropertyId.FlexBasis, PropertyId.RowGap, PropertyId.ColumnGap,
+        PropertyId.BorderTopLeftRadius, PropertyId.BorderTopRightRadius, PropertyId.BorderBottomRightRadius,
+        PropertyId.BorderBottomLeftRadius, PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
+        PropertyId.BorderSpacing,
+        PropertyId.OutlineWidth, PropertyId.OutlineOffset,
     ];
 
     public static DeclarationBlock Map(ICssStyleDeclaration style, Url baseUrl)
     {
         var result = new List<Declaration>();
+        List<CustomPropertyDeclaration>? customProperties = null;
         string? repeatX = null, repeatY = null;
         var repeatImportant = false;
         foreach (var property in style)
         {
+            if (UnresolvedDeclarations.IsCustomProperty(property.Name))
+            {
+                (customProperties ??= []).Add(UnresolvedDeclarations.Custom(property));
+                continue;
+            }
+
             var name = property.Name.ToLowerInvariant();
             var text = property.Value?.Trim() ?? string.Empty;
+            if (UnresolvedDeclarations.Of(name, text, style, baseUrl) is { } unresolved)
+            {
+                AddUnresolved(result, name, unresolved, property.IsImportant);
+                continue;
+            }
+
             switch (name)
             {
-                case "background-repeat-x":
-                    repeatX = text;
+                case "background-repeat-x" or "background-repeat-y":
+                    if (name.EndsWith('x'))
+                    {
+                        repeatX = text;
+                    }
+                    else
+                    {
+                        repeatY = text;
+                    }
+
                     repeatImportant = property.IsImportant;
-                    continue;
-                case "background-repeat-y":
-                    repeatY = text;
-                    repeatImportant = property.IsImportant;
+
+                    // Added where it stands, so that a later background shorthand still overrides it.
+                    if (repeatX is not null && repeatY is not null)
+                    {
+                        if (CombineRepeat(repeatX, repeatY) is { } repeat)
+                        {
+                            result.Add(new Declaration(PropertyId.BackgroundRepeat, repeat, repeatImportant));
+                        }
+
+                        repeatX = repeatY = null;
+                    }
+
                     continue;
                 case "white-space":
                     AddWhiteSpace(result, text, property.IsImportant);
                     continue;
                 case "overflow":
                     AddOverflow(result, text, property.IsImportant);
+                    continue;
+                case "background":
+                    AddBackground(result, text, property.IsImportant, baseUrl);
+                    continue;
+                case "font-variant":
+                    AddFontVariant(result, text, property.IsImportant);
                     continue;
             }
 
@@ -158,12 +263,53 @@ internal static class DeclarationMapper
             }
         }
 
-        if (repeatX is not null && repeatY is not null && CombineRepeat(repeatX, repeatY) is { } repeat)
-        {
-            result.Add(new Declaration(PropertyId.BackgroundRepeat, repeat, repeatImportant));
-        }
+        return customProperties is null ? new DeclarationBlock(result) : new DeclarationBlock(result) { CustomProperties = customProperties };
+    }
 
-        return new DeclarationBlock(result);
+    // A value with var() (#1144): every longhand the name stands for gets the unresolved value.
+    private static void AddUnresolved(List<Declaration> result, string name, CssUnresolved value, bool important)
+    {
+        switch (name)
+        {
+            case "background-repeat-x" or "background-repeat-y":
+                if (!result.Exists(d => d.Property == PropertyId.BackgroundRepeat && d.Value == value))
+                {
+                    result.Add(new Declaration(PropertyId.BackgroundRepeat, value, important));
+                }
+
+                break;
+            case "font-variant":
+                // Not expanded by AngleSharp (taken out of its declaration factory): every longhand of the shorthand.
+                foreach (var longhand in FontVariantLonghands)
+                {
+                    result.Add(new Declaration(longhand, value, important));
+                }
+
+                break;
+            case "background":
+                // Not expanded by AngleSharp (BackgroundDeclarationFactory): every longhand of the shorthand.
+                foreach (var longhand in (PropertyId[])[PropertyId.BackgroundColor, .. LayerProperties, PropertyId.BackgroundRepeat])
+                {
+                    result.Add(new Declaration(longhand, value, important));
+                }
+
+                break;
+            case "white-space":
+                result.Add(new Declaration(PropertyId.WhiteSpaceCollapse, value, important));
+                result.Add(new Declaration(PropertyId.TextWrapMode, value, important));
+                break;
+            case "overflow":
+                result.Add(new Declaration(PropertyId.OverflowX, value, important));
+                result.Add(new Declaration(PropertyId.OverflowY, value, important));
+                break;
+            default:
+                if (Properties.TryGetValue(name, out var id))
+                {
+                    result.Add(new Declaration(id, value, important));
+                }
+
+                break;
+        }
     }
 
     private static CssValue? MapValue(PropertyId id, string text, ICssValue? raw, Url baseUrl)
@@ -173,41 +319,80 @@ internal static class DeclarationMapper
             return wide;
         }
 
-        if (text.Contains("var(", StringComparison.OrdinalIgnoreCase))
+        // var() never reaches here from Map (it keeps such values unresolved); a substituted value has none left.
+        if (UnresolvedDeclarations.Contains(text))
         {
             return null;
         }
 
-        if (text.Contains("calc(", StringComparison.OrdinalIgnoreCase))
+        // A font shorthand without a stretch part leaves the longhand empty: it resets it to its initial value.
+        if (text.Length == 0 && id == PropertyId.FontStretch)
         {
-            // calc() on lengths only, and only where a length can stand (ticket #1125); percentages drop it.
-            return LengthProperties.Contains(id) ? CalcParser.Parse(text, MapLength) : null;
+            return new CssWideKeyword(Css.WideKeyword.Initial);
+        }
+
+        if (LayerProperties.Contains(id))
+        {
+            return MapLayers(id, text, baseUrl);
+        }
+
+        if (GridTrackProperties.Contains(id) || GridLineProperties.Contains(id) || id == PropertyId.GridTemplateAreas)
+        {
+            return MapGrid(id, text);
+        }
+
+        // calc(), min(), max(), clamp() only where a length or percentage can stand (tickets #1125, #1145).
+        if (CalcParser.IsMath(text) && !LengthProperties.Contains(id))
+        {
+            return null;
         }
 
         switch (id)
         {
-            case PropertyId.Color or PropertyId.BackgroundColor or PropertyId.TextDecorationColor
+            // CSS UI 4, §5.3: a UA that cannot invert uses currentcolor instead.
+            case PropertyId.OutlineColor when text.Equals("invert", StringComparison.OrdinalIgnoreCase):
+                return new CssKeyword(Keyword.CurrentColor);
+            case PropertyId.Color or PropertyId.BackgroundColor or PropertyId.TextDecorationColor or PropertyId.OutlineColor
                 or PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor:
                 return MapColor(text, raw);
+            case PropertyId.Cursor:
+                // Image cursors are not supported: url() entries are skipped and the mandatory fallback keyword is used.
+                return MapKeyword(text.Split(',')[^1].Trim());
             case PropertyId.FontFamily:
                 return MapFontFamily(text);
-            case PropertyId.BackgroundImage:
-                return MapBackgroundImage(text, baseUrl);
             case PropertyId.Content:
                 return MapContent(text);
+            case PropertyId.BoxShadow or PropertyId.TextShadow:
+                return MapShadows(id, text, raw);
+            case PropertyId.Width or PropertyId.Height or PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MaxWidth or PropertyId.MaxHeight
+                when text.StartsWith("fit-content(", StringComparison.OrdinalIgnoreCase) && text.EndsWith(')'):
+                return MapToken(id, text[12..^1].Trim()) is CssLength limit ? new CssFitContent(limit) : null;
+            case PropertyId.AspectRatio:
+                return MapAspectRatio(text);
+            case PropertyId.Transform:
+                return MapTransform(text);
+            case PropertyId.Rotate:
+                // 2D only: an angle or none; the 3D forms with an axis drop the declaration.
+                return MapKeyword(text) is { Value: Keyword.None } none ? none
+                    : MapTransformArgument(text) is { } angle && IsAngle(angle) ? angle : null;
+            case PropertyId.Translate or PropertyId.Scale when text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 2:
+                // A third value is the z component (3D, out of scope).
+                return null;
+            case PropertyId.FontFeatureSettings:
+                return MapFeatureSettings(text);
             case PropertyId.ZIndex or PropertyId.Order:
                 return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer)
                     ? new CssInteger(integer)
                     : MapKeyword(text);
         }
 
-        var tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (tokens.Length == 1)
+        var tokens = SplitTopLevel(text);
+        if (tokens.Count == 1)
         {
             return MapToken(id, tokens[0]);
         }
 
-        var items = new List<CssValue>(tokens.Length);
+        var items = new List<CssValue>(tokens.Count);
         foreach (var token in tokens)
         {
             if (MapToken(id, token) is not { } item)
@@ -226,6 +411,11 @@ internal static class DeclarationMapper
 
     private static CssValue? MapToken(PropertyId id, string token)
     {
+        if (token.Contains('(', StringComparison.Ordinal))
+        {
+            return CalcParser.Parse(token, MapLength);
+        }
+
         if (TryParseDimension(token, out var number, out var unit))
         {
             if (unit.Length == 0)
@@ -242,6 +432,222 @@ internal static class DeclarationMapper
         }
 
         return MapKeyword(token);
+    }
+
+    // The grid properties. The grid shorthand leaves the longhands it resets empty: they take their initial value.
+    private static CssValue? MapGrid(PropertyId id, string text)
+    {
+        if (text.Length == 0)
+        {
+            return new CssWideKeyword(Css.WideKeyword.Initial);
+        }
+
+        if (id == PropertyId.GridTemplateAreas)
+        {
+            return MapKeyword(text) is CssKeyword { Value: Keyword.None } none ? none : MapAreaStrings(text);
+        }
+
+        if (GridLineProperties.Contains(id))
+        {
+            return MapGridLine(text);
+        }
+
+        return text.Contains("calc(", StringComparison.OrdinalIgnoreCase) ? null : MapTrackList(text);
+    }
+
+    // "a a" "b c": the strings as CssString items.
+    private static CssValue? MapAreaStrings(string text)
+    {
+        var items = new List<CssValue>();
+        var rest = text.AsSpan().Trim();
+        while (rest.Length > 0)
+        {
+            var quote = rest[0];
+            if (quote is not ('"' or '\''))
+            {
+                return null;
+            }
+
+            var end = rest[1..].IndexOf(quote);
+            if (end < 0)
+            {
+                return null;
+            }
+
+            items.Add(new CssString(rest.Slice(1, end).ToString()));
+            rest = rest[(end + 2)..].TrimStart();
+        }
+
+        return items.Count == 1 ? items[0] : new CssList(items, ListSeparator.Space);
+    }
+
+    // auto | <integer> | <custom-ident> | span, each as one item: span 2 name is [span, 2, name].
+    private static CssValue? MapGridLine(string text)
+    {
+        var items = new List<CssValue>();
+        foreach (var token in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (int.TryParse(token, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
+            {
+                items.Add(new CssInteger(number));
+            }
+            else if (token.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            {
+                items.Add(new CssKeyword(Keyword.Auto));
+            }
+            else if (token.Equals("span", StringComparison.OrdinalIgnoreCase))
+            {
+                items.Add(new CssKeyword(Keyword.Span));
+            }
+            else if (IsIdent(token))
+            {
+                items.Add(new CssCustomIdent(token));
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return items.Count switch
+        {
+            0 => null,
+            1 => items[0],
+            _ => new CssList(items, ListSeparator.Space),
+        };
+    }
+
+    // A track list: sizes, [names], minmax(...) and repeat(...) separated by spaces; none and auto as keywords.
+    private static CssValue? MapTrackList(string text)
+    {
+        var items = new List<CssValue>();
+        foreach (var part in SplitTopLevel(text, ' '))
+        {
+            if (MapTrackItem(part) is not { } item)
+            {
+                return null;
+            }
+
+            items.Add(item);
+        }
+
+        return items.Count switch
+        {
+            0 => null,
+            1 => items[0],
+            _ => new CssList(items, ListSeparator.Space),
+        };
+    }
+
+    private static CssValue? MapTrackItem(string token)
+    {
+        if (token.StartsWith('[') && token.EndsWith(']'))
+        {
+            var names = token[1..^1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return names.All(IsIdent) ? new CssLineNames(names) : null;
+        }
+
+        var open = token.IndexOf('(', StringComparison.Ordinal);
+        if (open > 0 && token.EndsWith(')'))
+        {
+            var name = token[..open].ToLowerInvariant();
+            if (name is not ("minmax" or "repeat"))
+            {
+                return null;
+            }
+
+            var arguments = new List<CssValue>();
+            foreach (var argument in SplitTopLevel(token[(open + 1)..^1], ','))
+            {
+                if (MapTrackList(argument) is not { } value)
+                {
+                    return null;
+                }
+
+                arguments.Add(value);
+            }
+
+            return new CssFunction(name, arguments);
+        }
+
+        if (TryParseDimension(token, out var number, out var unit) && unit == "fr")
+        {
+            return number >= 0 ? new CssFlex(number) : null;
+        }
+
+        if (int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var integer))
+        {
+            // The repetition count of repeat(); a plain 0 elsewhere is the length 0px, which the computer accepts too.
+            return new CssInteger(integer);
+        }
+
+        return MapToken(PropertyId.Width, token);
+    }
+
+    // Splits at the separator outside parentheses and brackets; the parts are trimmed and never empty.
+    private static List<string> SplitTopLevel(string text, char separator)
+    {
+        var parts = new List<string>();
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i <= text.Length; i++)
+        {
+            var c = i < text.Length ? text[i] : separator;
+            if (c is '(' or '[')
+            {
+                depth++;
+            }
+            else if (c is ')' or ']')
+            {
+                depth--;
+            }
+            else if (c == separator && depth == 0)
+            {
+                var part = text[start..i].Trim();
+                if (part.Length > 0)
+                {
+                    parts.Add(part);
+                }
+
+                start = i + 1;
+            }
+        }
+
+        return parts;
+    }
+
+    private static bool IsIdent(string token) =>
+        token.Length > 0 && (char.IsAsciiLetter(token[0]) || token[0] is '_' or '-' && token.Length > 1 && !char.IsAsciiDigit(token[1]))
+        && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    // Splits at spaces outside parentheses, so "calc(10% + 2px) 4px" is two tokens.
+    private static List<string> SplitTopLevel(string text)
+    {
+        var tokens = new List<string>();
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i <= text.Length; i++)
+        {
+            if (i < text.Length && text[i] != ' ')
+            {
+                depth += text[i] == '(' ? 1 : text[i] == ')' ? -1 : 0;
+                continue;
+            }
+
+            if (i < text.Length && depth > 0)
+            {
+                continue;
+            }
+
+            if (i > start)
+            {
+                tokens.Add(text[start..i]);
+            }
+
+            start = i + 1;
+        }
+
+        return tokens;
     }
 
     private static CssValue? MapColor(string text, ICssValue? raw)
@@ -276,21 +682,63 @@ internal static class DeclarationMapper
         return items.Count == 0 ? null : new CssList(items, ListSeparator.Comma);
     }
 
-    private static CssValue? MapBackgroundImage(string text, Url baseUrl)
+    /// <summary>A comma-separated layer list; one invalid layer drops the declaration.</summary>
+    private static CssValue? MapLayers(PropertyId id, string text, Url baseUrl)
     {
-        // M1 paints one layer (design 4.3.3): the first one.
-        var first = text.Split(',', 2)[0].Trim();
-        if (first.Equals("none", StringComparison.OrdinalIgnoreCase))
+        var layers = GradientParser.Split(text, ',');
+        var items = new List<CssValue>(layers.Count);
+        foreach (var layer in layers)
+        {
+            CssValue? item;
+            if (id == PropertyId.BackgroundImage)
+            {
+                item = MapImage(layer, baseUrl);
+            }
+            else if (layer.Contains("calc(", StringComparison.OrdinalIgnoreCase))
+            {
+                item = null;
+            }
+            else
+            {
+                var tokens = layer.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var mapped = tokens.Select(token => MapToken(id, token)).ToList();
+                item = mapped.Contains(null) ? null : mapped.Count == 1 ? mapped[0] : new CssList(mapped!, ListSeparator.Space);
+            }
+
+            if (item is null)
+            {
+                return null;
+            }
+
+            items.Add(item);
+        }
+
+        return items.Count switch
+        {
+            0 => null,
+            1 => items[0],
+            _ => new CssList(items, ListSeparator.Comma),
+        };
+    }
+
+    private static CssValue? MapImage(string text, Url baseUrl)
+    {
+        if (text.Equals("none", StringComparison.OrdinalIgnoreCase))
         {
             return new CssKeyword(Keyword.None);
         }
 
-        if (!first.StartsWith("url(", StringComparison.OrdinalIgnoreCase) || !first.EndsWith(')'))
+        if (text.Contains("gradient(", StringComparison.OrdinalIgnoreCase))
+        {
+            return GradientParser.Parse(text);
+        }
+
+        if (!text.StartsWith("url(", StringComparison.OrdinalIgnoreCase) || !text.EndsWith(')'))
         {
             return null;
         }
 
-        var inner = first[4..^1].Trim();
+        var inner = text[4..^1].Trim();
         var href = Unquote(inner) ?? inner;
         return Url.TryParse(href, baseUrl, out var url) && url is not null ? new CssUrl(url) : null;
     }
@@ -304,6 +752,307 @@ internal static class DeclarationMapper
 
         // M1: string content only (design Q7); none and normal are keywords.
         return MapKeyword(text) is CssKeyword { Value: Keyword.None or Keyword.Normal } keyword ? keyword : null;
+    }
+
+    /// <summary>
+    /// box-shadow and text-shadow: none, or a comma list of shadows, each a space list of an optional inset keyword,
+    /// two to four lengths (x, y, blur, spread) and the colour (currentcolor where the colour is missing).
+    /// </summary>
+    private static CssValue? MapShadows(PropertyId id, string text, ICssValue? raw)
+    {
+        if (text.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CssKeyword(Keyword.None);
+        }
+
+        if (raw is not IEnumerable<ICssValue> list)
+        {
+            return null;
+        }
+
+        var shadows = new List<CssValue>();
+        foreach (var item in list)
+        {
+            if (item is not AsShadow shadow || MapShadow(id, shadow) is not { } mapped)
+            {
+                return null;
+            }
+
+            shadows.Add(mapped);
+        }
+
+        return shadows.Count == 0 ? null : new CssList(shadows, ListSeparator.Comma);
+    }
+
+    private static CssList? MapShadow(PropertyId id, AsShadow shadow)
+    {
+        // text-shadow has neither spread nor inset (CSS Text Decoration 3, §4).
+        if (id == PropertyId.TextShadow && (shadow.IsInset || shadow.SpreadRadius is not null))
+        {
+            return null;
+        }
+
+        var items = new List<CssValue>(6);
+        if (shadow.IsInset)
+        {
+            items.Add(new CssKeyword(Keyword.Inset));
+        }
+
+        foreach (var length in new[] { shadow.OffsetX, shadow.OffsetY, shadow.BlurRadius, shadow.SpreadRadius })
+        {
+            if (length is null)
+            {
+                continue;
+            }
+
+            if (MapToken(PropertyId.Width, length.CssText) is not CssLength mapped)
+            {
+                return null;
+            }
+
+            items.Add(mapped);
+        }
+
+        // AngleSharp serializes a given colour as rgba(); currentcolor and a missing colour both mean currentcolor.
+        items.Add(shadow.CssText.Contains("rgba(", StringComparison.OrdinalIgnoreCase) && shadow.Color is AsColor color
+            ? new CssColorValue(new Color(color.R, color.G, color.B, color.A))
+            : new CssKeyword(Keyword.CurrentColor));
+        return new CssList(items, ListSeparator.Space);
+    }
+
+    // aspect-ratio: auto | <ratio> | auto <ratio>; a ratio is CssList [width, height] with the slash separator.
+    private static CssValue? MapAspectRatio(string text)
+    {
+        var tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var auto = tokens.Length > 0 && tokens[0].Equals("auto", StringComparison.OrdinalIgnoreCase);
+        var ratioText = auto ? string.Join(string.Empty, tokens[1..]) : string.Join(string.Empty, tokens);
+        if (ratioText.Length == 0)
+        {
+            return auto ? new CssKeyword(Keyword.Auto) : null;
+        }
+
+        var parts = ratioText.Split('/');
+        if (parts.Length > 2 || !TryParseNumber(parts[0], out var width))
+        {
+            return null;
+        }
+
+        var height = 1f;
+        if (parts.Length == 2 && !TryParseNumber(parts[1], out height))
+        {
+            return null;
+        }
+
+        if (width < 0 || height < 0)
+        {
+            return null;
+        }
+
+        var ratio = new CssList([new CssNumber(width), new CssNumber(height)], ListSeparator.Slash);
+        return auto ? new CssList([new CssKeyword(Keyword.Auto), ratio], ListSeparator.Space) : ratio;
+    }
+
+    private static bool TryParseNumber(string text, out float number) =>
+        float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+
+    /// <summary>
+    /// transform: none, or a list of the 2D transform functions (CSS Transforms 1, §12), each a <see cref="CssFunction"/> with
+    /// its arguments; one function stands alone, several form a space-separated <see cref="CssList"/>. Unknown functions
+    /// (the 3D ones) and wrong arguments drop the declaration.
+    /// </summary>
+    private static CssValue? MapTransform(string text)
+    {
+        if (MapKeyword(text) is { Value: Keyword.None } none)
+        {
+            return none;
+        }
+
+        var functions = new List<CssValue>();
+        var rest = text.Trim();
+        while (rest.Length > 0)
+        {
+            var open = rest.IndexOf('(', StringComparison.Ordinal);
+            var close = rest.IndexOf(')', StringComparison.Ordinal);
+            if (open <= 0 || close < open)
+            {
+                return null;
+            }
+
+            var name = rest[..open].Trim().ToLowerInvariant();
+            var arguments = new List<CssValue>();
+            foreach (var part in rest[(open + 1)..close].Split(',', StringSplitOptions.TrimEntries))
+            {
+                if (MapTransformArgument(part) is not { } argument)
+                {
+                    return null;
+                }
+
+                arguments.Add(argument);
+            }
+
+            if (!IsValidTransform(name, arguments))
+            {
+                return null;
+            }
+
+            functions.Add(new CssFunction(name, arguments));
+            rest = rest[(close + 1)..].TrimStart();
+        }
+
+        return functions.Count switch
+        {
+            0 => null,
+            1 => functions[0],
+            _ => new CssList(functions, ListSeparator.Space),
+        };
+    }
+
+    private static CssValue? MapTransformArgument(string token)
+    {
+        if (!TryParseDimension(token, out var number, out var unit))
+        {
+            return null;
+        }
+
+        return unit switch
+        {
+            "" => new CssNumber(number),
+            "%" => new CssPercentage(number),
+            "deg" => new CssAngle(number, AngleUnit.Deg),
+            "rad" => new CssAngle(number, AngleUnit.Rad),
+            "grad" => new CssAngle(number, AngleUnit.Grad),
+            "turn" => new CssAngle(number, AngleUnit.Turn),
+            _ => LengthUnitOf(unit) is { } lengthUnit ? new CssLength(number, lengthUnit) : null,
+        };
+    }
+
+    private static bool IsValidTransform(string name, List<CssValue> arguments) => name switch
+    {
+        "translate" => arguments.Count is 1 or 2 && arguments.TrueForAll(IsLengthPercentage),
+        "translatex" or "translatey" => arguments is [var length] && IsLengthPercentage(length),
+        "scale" => arguments.Count is 1 or 2 && arguments.TrueForAll(IsScale),
+        "scalex" or "scaley" => arguments is [var factor] && IsScale(factor),
+        "rotate" or "skewx" or "skewy" => arguments is [var angle] && IsAngle(angle),
+        "skew" => arguments.Count is 1 or 2 && arguments.TrueForAll(IsAngle),
+        "matrix" => arguments.Count == 6 && arguments.TrueForAll(a => a is CssNumber),
+        _ => false,
+    };
+
+    // A unitless zero is a valid length and a valid angle (CSS Values 4, §5.1.1 and §7.1).
+    private static bool IsLengthPercentage(CssValue value) => value is CssLength or CssPercentage or CssNumber { Value: 0 };
+
+    private static bool IsAngle(CssValue value) => value is CssAngle or CssNumber { Value: 0 };
+
+    private static bool IsScale(CssValue value) => value is CssNumber or CssPercentage;
+
+    /// <summary>
+    /// font-feature-settings: normal, or a comma list of a quoted four-letter tag with an optional value (on, off or an
+    /// integer; 1 without one). Each item is a space list of the tag string and its integer value.
+    /// </summary>
+    private static CssValue? MapFeatureSettings(string text)
+    {
+        if (text.Equals("normal", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CssKeyword(Keyword.Normal);
+        }
+
+        var items = new List<CssValue>();
+        foreach (var part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var tokens = part.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length is < 1 or > 2 || Unquote(tokens[0]) is not { Length: 4 } tag || !tag.All(c => c is >= ' ' and <= '~'))
+            {
+                return null;
+            }
+
+            int? value = tokens.Length == 1 ? 1 : tokens[1].ToLowerInvariant() switch
+            {
+                "on" => 1,
+                "off" => 0,
+                var number => int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var integer) ? integer : null,
+            };
+            if (value is null)
+            {
+                return null;
+            }
+
+            items.Add(new CssList([new CssString(tag), new CssInteger(value.Value)], ListSeparator.Space));
+        }
+
+        return items.Count == 0 ? null : new CssList(items, ListSeparator.Comma);
+    }
+
+    /// <summary>
+    /// The font-variant shorthand (CSS Fonts 4): normal or none, or keywords of font-variant-caps, -numeric and
+    /// -ligatures. Every longhand it does not name is reset to normal; an empty value (from the font shorthand) resets all.
+    /// </summary>
+    private static void AddFontVariant(List<Declaration> result, string text, bool important)
+    {
+        if (WideKeyword(text) is { } wide)
+        {
+            foreach (var longhand in FontVariantLonghands)
+            {
+                result.Add(new Declaration(longhand, wide, important));
+            }
+
+            return;
+        }
+
+        var normal = new CssKeyword(Keyword.Normal);
+        if (text.Length == 0 || text.Equals("normal", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var longhand in FontVariantLonghands)
+            {
+                result.Add(new Declaration(longhand, normal, important));
+            }
+
+            return;
+        }
+
+        if (text.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            result.Add(new Declaration(PropertyId.FontVariantCaps, normal, important));
+            result.Add(new Declaration(PropertyId.FontVariantNumeric, normal, important));
+            result.Add(new Declaration(PropertyId.FontVariantLigatures, new CssKeyword(Keyword.None), important));
+            return;
+        }
+
+        CssKeyword? caps = null;
+        var numeric = new List<CssValue>();
+        var ligatures = new List<CssValue>();
+        foreach (var token in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            switch (MapKeyword(token))
+            {
+                case { Value: Keyword.SmallCaps or Keyword.AllSmallCaps or Keyword.PetiteCaps or Keyword.AllPetiteCaps
+                    or Keyword.Unicase or Keyword.TitlingCaps } keyword when caps is null:
+                    caps = keyword;
+                    break;
+                case { Value: Keyword.LiningNums or Keyword.OldstyleNums or Keyword.ProportionalNums or Keyword.TabularNums
+                    or Keyword.DiagonalFractions or Keyword.StackedFractions or Keyword.Ordinal or Keyword.SlashedZero } keyword:
+                    numeric.Add(keyword);
+                    break;
+                case { Value: Keyword.CommonLigatures or Keyword.NoCommonLigatures or Keyword.DiscretionaryLigatures
+                    or Keyword.NoDiscretionaryLigatures or Keyword.HistoricalLigatures or Keyword.NoHistoricalLigatures
+                    or Keyword.Contextual or Keyword.NoContextual } keyword:
+                    ligatures.Add(keyword);
+                    break;
+                default:
+                    // Other font-variant longhands (east-asian, position, alternates) are not supported: drop the declaration.
+                    return;
+            }
+        }
+
+        result.Add(new Declaration(PropertyId.FontVariantCaps, caps ?? normal, important));
+        result.Add(new Declaration(PropertyId.FontVariantNumeric, Group(numeric), important));
+        result.Add(new Declaration(PropertyId.FontVariantLigatures, Group(ligatures), important));
+
+        CssValue Group(List<CssValue> items) => items.Count switch
+        {
+            0 => normal,
+            1 => items[0],
+            _ => new CssList(items, ListSeparator.Space),
+        };
     }
 
     private static void AddWhiteSpace(List<Declaration> result, string text, bool important)
@@ -350,6 +1099,29 @@ internal static class DeclarationMapper
         if (WideKeyword(x) is { } wide)
         {
             return wide;
+        }
+
+        var xs = GradientParser.Split(x, ',');
+        var ys = GradientParser.Split(y, ',');
+        if (xs.Count != ys.Count || xs.Count == 0)
+        {
+            return null;
+        }
+
+        if (xs.Count > 1)
+        {
+            var layers = new List<CssValue>(xs.Count);
+            for (var i = 0; i < xs.Count; i++)
+            {
+                if (CombineRepeat(xs[i], ys[i]) is not { } layer || layer is CssWideKeyword)
+                {
+                    return null;
+                }
+
+                layers.Add(layer);
+            }
+
+            return new CssList(layers, ListSeparator.Comma);
         }
 
         var repeatX = x.Equals("repeat", StringComparison.OrdinalIgnoreCase);

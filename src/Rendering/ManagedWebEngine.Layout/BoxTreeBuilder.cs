@@ -1,6 +1,7 @@
 using System.Globalization;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Layout;
 
@@ -8,14 +9,21 @@ namespace ManagedWebEngine.Layout;
 /// Builds the box tree from a styled DOM (design section 4.5.2, "Who generates boxes"). The only owner of box generation:
 /// formatting contexts receive the finished tree and never change it.
 /// </summary>
-public sealed class BoxTreeBuilder
+public sealed partial class BoxTreeBuilder
 {
     private readonly IImageLookup _images;
+    private readonly IFontSystem _fonts;
+    private readonly ITextShaper _shaper;
 
-    public BoxTreeBuilder(IImageLookup images)
+    /// <param name="fonts">With <paramref name="shaper"/>: measures the intrinsic sizes of form controls.</param>
+    public BoxTreeBuilder(IImageLookup images, IFontSystem fonts, ITextShaper shaper)
     {
         ArgumentNullException.ThrowIfNull(images);
+        ArgumentNullException.ThrowIfNull(fonts);
+        ArgumentNullException.ThrowIfNull(shaper);
         _images = images;
+        _fonts = fonts;
+        _shaper = shaper;
     }
 
     /// <summary>
@@ -72,7 +80,14 @@ public sealed class BoxTreeBuilder
         if (element.IsHtml && element.LocalName == HtmlNames.Img)
         {
             var found = _images.TryGetImage(element, out var naturalSize, out var image);
-            output.Add(new ReplacedBox(element, style, found ? image : null, found ? naturalSize : null, background));
+            var complete = naturalSize is { Width: > 0, Height: > 0 };
+            output.Add(new ReplacedBox(element, style, found ? image : null, found && complete ? naturalSize : null, background,
+                found && !complete ? _images.GetNaturalRatio(image) : null));
+            return;
+        }
+
+        if (BuildFormControl(element, style, background, output))
+        {
             return;
         }
 
@@ -92,6 +107,18 @@ public sealed class BoxTreeBuilder
             }
 
             output.Add(flex);
+            return;
+        }
+
+        if (display.Inside == DisplayInside.Grid)
+        {
+            var grid = new GridContainerBox(element, style, background);
+            foreach (var item in BuildFlexItems(element, style))
+            {
+                grid.AppendChild(item);
+            }
+
+            output.Add(grid);
             return;
         }
 
@@ -121,9 +148,11 @@ public sealed class BoxTreeBuilder
         }
 
         BuildContent(element, style, children);
-        // A flex item establishes an independent formatting context (CSS Flexbox 1 §4).
-        var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow
-            || parentStyle.Display.Inside == DisplayInside.Flex || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible;
+        // A flex or grid item establishes an independent formatting context (CSS Flexbox 1 §4, CSS Grid 1 §6.2), and so does
+        // a float (CSS 2.2 §9.4.1).
+        var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow || style.Float != Float.None
+            || parentStyle.Display.Inside is DisplayInside.Flex or DisplayInside.Grid || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible
+            || IsOutOfFlow(style);
         output.Add(CreateBlockContainer(element, style, children, establishesBfc, background));
     }
 
@@ -174,7 +203,7 @@ public sealed class BoxTreeBuilder
 
     // An inline element; block-level descendants split it (CSS 2.2 §9.2.1.1): the parts before and after are
     // inline boxes of the same element, the block-level boxes go to the parent's level.
-    private void BuildInline(Element element, ComputedStyle style, BackgroundImage? background, List<Box> output)
+    private void BuildInline(Element element, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background, List<Box> output)
     {
         var children = WrapTableParts(style, BuildContentList(element, style), inlineParent: true);
         var current = new InlineBox(element, style, background);
@@ -195,6 +224,7 @@ public sealed class BoxTreeBuilder
         output.Add(current);
     }
 
+    // The items of a flex or grid container: runs of inline-level children go into anonymous block containers.
     private List<Box> BuildFlexItems(Element element, ComputedStyle style)
     {
         var children = WrapTableParts(style, BuildContentList(element, style), inlineParent: false);
@@ -217,7 +247,7 @@ public sealed class BoxTreeBuilder
     }
 
     private BlockContainerBox CreateBlockContainer(Node? node, ComputedStyle style, List<Box> children, bool establishesBfc,
-        BackgroundImage? background = null)
+        IReadOnlyList<BackgroundImage?>? background = null)
     {
         var marker = children.Count > 0 && children[0] is ListMarkerBox ? children[0] : null;
         var content = marker is null ? children : children.GetRange(1, children.Count - 1);
@@ -273,7 +303,7 @@ public sealed class BoxTreeBuilder
     // Table fix-up, CSS Tables 3 §3.9 / CSS 2.2 §17.2.1.
 
     // The box of a table-internal element, its children fixed up; null for any other display.
-    private Box? BuildTablePart(Element element, ComputedStyle style, BackgroundImage? background)
+    private Box? BuildTablePart(Element element, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background)
     {
         switch (style.Display.Outside)
         {
@@ -308,7 +338,7 @@ public sealed class BoxTreeBuilder
 
     // The table wrapper box (captions, then the table box) around the fixed-up children of a table. Both carry the
     // table's style; the table context takes the outer properties from the wrapper and the grid's from the table box.
-    private static TableWrapperBox CreateTable(Node? node, ComputedStyle style, List<Box> children, BackgroundImage? background)
+    private static TableWrapperBox CreateTable(Node? node, ComputedStyle style, List<Box> children, IReadOnlyList<BackgroundImage?>? background)
     {
         var wrapper = new TableWrapperBox(node, style);
         var table = new TableBox(node, style, background);
@@ -319,7 +349,7 @@ public sealed class BoxTreeBuilder
         return wrapper;
     }
 
-    private static TableRowBox CreateRow(Node? node, ComputedStyle style, List<Box> children, BackgroundImage? background)
+    private static TableRowBox CreateRow(Node? node, ComputedStyle style, List<Box> children, IReadOnlyList<BackgroundImage?>? background)
     {
         var row = new TableRowBox(node, style, background);
         AppendAll(row, WrapRuns(children, b => b is TableCellBox, run => CreateAnonymousCell(style, run)));
@@ -434,6 +464,14 @@ public sealed class BoxTreeBuilder
             return;
         }
 
+        // Floats between block-level boxes stay children of the block container (they are out of flow, CSS 2.2 §9.5).
+        if (!inline && run.Any(IsFloat) && run.All(box => IsFloat(box) || IsCollapsibleWhiteSpace(box)))
+        {
+            output.AddRange(run.Where(IsFloat));
+            run.Clear();
+            return;
+        }
+
         if (!run.All(IsCollapsibleWhiteSpace))
         {
             var anonymous = new BlockContainerBox(null,
@@ -499,14 +537,42 @@ public sealed class BoxTreeBuilder
         return ordinal.ToString(CultureInfo.InvariantCulture) + ". ";
     }
 
-    private BackgroundImage? ResolveBackground(ComputedStyle style) =>
-        style.BackgroundImage is { } url && _images.TryGetImage(url, out var size, out var image) ? new BackgroundImage(image, size) : null;
+    private IReadOnlyList<BackgroundImage?>? ResolveBackground(ComputedStyle style)
+    {
+        var layers = style.BackgroundLayers;
+        BackgroundImage?[]? resolved = null;
+        for (var i = 0; i < layers.Count; i++)
+        {
+            if (layers[i].Image is UrlImage { Url: var url } && _images.TryGetImage(url, out var size, out var image))
+            {
+                resolved ??= new BackgroundImage?[layers.Count];
+                resolved[i] = new BackgroundImage(image, size, size is { Width: > 0, Height: > 0 } ? null : _images.GetNaturalRatio(image));
+            }
+        }
 
+        return resolved;
+    }
+
+    // A float is blockified but out of flow: it does not make its siblings block-level, and inside inline content it stays
+    // in the inline formatting context, which places it (CSS 2.2 §9.2.1.1, §9.5).
+    // An absolutely positioned or fixed box is out of flow: it neither splits inline boxes nor makes its siblings
+    // block-level; its parent's formatting context only records its static position (see Positioned/PositionedLayout).
     internal static bool IsBlockLevel(Box box) => box switch
     {
         InlineBox or TextBox or LineBreakBox or ListMarkerBox => false,
-        _ => box.Style.Display.Outside != DisplayOutside.Inline,
+        _ when IsOutOfFlow(box.Style) => false,
+        _ => box.Style.Display.Outside != DisplayOutside.Inline && !IsFloat(box),
     };
+
+    // Float does not apply to flex and grid items (CSS Flexbox 1 §3, CSS Grid 1 §6.1) nor to table-internal boxes, and not to absolutely positioned
+    // or fixed boxes (CSS 2.2 §9.7).
+    internal static bool IsFloat(Box box) =>
+        box.Style.Float != Float.None && box.Parent is not (FlexContainerBox or GridContainerBox) && !IsOutOfFlow(box.Style)
+        && box is not (InlineBox or TextBox or LineBreakBox or ListMarkerBox or TableCellBox or TableCaptionBox or TableRowBox
+            or TableRowGroupBox or TableColumnBox or TableColumnGroupBox or TableBox);
+
+    /// <summary>position: absolute or fixed (CSS 2.2 §9.6).</summary>
+    internal static bool IsOutOfFlow(ComputedStyle style) => style.Position is Position.Absolute or Position.Fixed;
 
     private static bool IsCollapsibleWhiteSpace(Box box) =>
         box is TextBox text && text.Style.WhiteSpaceCollapse == WhiteSpaceCollapse.Collapse

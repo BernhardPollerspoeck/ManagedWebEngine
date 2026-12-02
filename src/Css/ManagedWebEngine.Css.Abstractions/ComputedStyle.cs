@@ -12,9 +12,16 @@ public sealed record ComputedStyle
     private static readonly LengthPercentageAuto ZeroLength = new(0, LengthKind.Length);
     private static readonly LengthPercentage Zero = new(0, false);
     private static readonly CornerRadius NoRadius = new(Zero, Zero);
+    private static readonly IReadOnlyDictionary<string, string> NoCustomProperties = new Dictionary<string, string>();
 
     // Compared by content (not by list reference), so identical styles compare equal and can be shared.
     private FamilyList _fontFamily = new(["serif"]);
+    private ShadowList _boxShadow = new([]);
+    private ShadowList _textShadow = new([]);
+    private CustomPropertyMap _customProperties = new(NoCustomProperties);
+    private LayerList _backgroundLayers = new([BackgroundLayer.Initial]);
+    private TransformList _transform = new([]);
+    private FeatureList _fontFeatureSettings = new([]);
 
     private ComputedStyle()
     {
@@ -40,6 +47,12 @@ public sealed record ComputedStyle
             FontSize = parent.FontSize,
             FontWeight = parent.FontWeight,
             FontStyle = parent.FontStyle,
+            FontStretch = parent.FontStretch,
+            FontVariantCaps = parent.FontVariantCaps,
+            FontVariantNumeric = parent.FontVariantNumeric,
+            FontVariantLigatures = parent.FontVariantLigatures,
+            FontFeatureSettings = parent.FontFeatureSettings,
+            FontKerning = parent.FontKerning,
             LineHeight = parent.LineHeight,
             Color = parent.Color,
             TextAlign = parent.TextAlign,
@@ -59,6 +72,10 @@ public sealed record ComputedStyle
             BorderSpacingVertical = parent.BorderSpacingVertical,
             CaptionSide = parent.CaptionSide,
             EmptyCells = parent.EmptyCells,
+            TextShadow = parent.TextShadow,
+            CustomProperties = parent.CustomProperties,
+            Cursor = parent.Cursor,
+            UserSelect = parent.UserSelect,
         };
     }
 
@@ -70,7 +87,11 @@ public sealed record ComputedStyle
             or PropertyId.TextIndent or PropertyId.WhiteSpaceCollapse or PropertyId.TextWrapMode or PropertyId.WordBreak
             or PropertyId.OverflowWrap or PropertyId.LetterSpacing or PropertyId.WordSpacing or PropertyId.Direction
             or PropertyId.ListStyleType or PropertyId.ListStylePosition or PropertyId.BorderCollapse
-            or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.EmptyCells => true,
+            or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.EmptyCells
+            or PropertyId.TextShadow or PropertyId.Cursor
+            or PropertyId.FontStretch or PropertyId.FontVariantCaps or PropertyId.FontVariantNumeric
+            or PropertyId.FontVariantLigatures or PropertyId.FontFeatureSettings or PropertyId.FontKerning
+            or PropertyId.UserSelect => true,
         _ => false,
     };
 
@@ -128,6 +149,21 @@ public sealed record ComputedStyle
     public CornerRadius BorderBottomRightRadius { get; init; } = NoRadius;
     public CornerRadius BorderBottomLeftRadius { get; init; } = NoRadius;
 
+    // Outline (CSS UI 4, §5)
+
+    /// <summary>0 if the outline style is none.</summary>
+    public float OutlineWidth { get; init; }
+    public OutlineStyle OutlineStyle { get; init; }
+    public Color OutlineColor { get; init; } = Black;
+
+    /// <summary>The gap between the border box and the outline; may be negative.</summary>
+    public float OutlineOffset { get; init; }
+
+    // User interface
+
+    /// <summary>The cursor keyword; url() cursors compute to their fallback keyword.</summary>
+    public Cursor Cursor { get; init; }
+
     // Fonts and text
 
     /// <summary>Generic families as "serif", "sans-serif", "monospace", ...</summary>
@@ -142,6 +178,25 @@ public sealed record ComputedStyle
     /// <summary>1..1000.</summary>
     public int FontWeight { get; init; } = 400;
     public FontStyle FontStyle { get; init; }
+
+    /// <summary>font-stretch as a percentage of the normal width (condensed = 75, expanded = 125).</summary>
+    public float FontStretch { get; init; } = 100;
+    public FontVariantCaps FontVariantCaps { get; init; }
+
+    /// <summary>None = normal.</summary>
+    public FontVariantNumeric FontVariantNumeric { get; init; }
+
+    /// <summary>None = normal; <see cref="Css.FontVariantLigatures.NoLigatures"/> alone = none.</summary>
+    public FontVariantLigatures FontVariantLigatures { get; init; }
+
+    /// <summary>font-feature-settings in declaration order; empty = normal.</summary>
+    public IReadOnlyList<FontFeatureSetting> FontFeatureSettings
+    {
+        get => _fontFeatureSettings.Items;
+        init => _fontFeatureSettings = new FeatureList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    public FontKerning FontKerning { get; init; }
     public LineHeight LineHeight { get; init; }
     public Color Color { get; init; } = Black;
     public TextAlign TextAlign { get; init; }
@@ -163,15 +218,23 @@ public sealed record ComputedStyle
     /// <summary>Ltr, Rtl (design Q16).</summary>
     public Direction Direction { get; init; }
 
-    // Backgrounds (M1: one layer)
+    /// <summary>Not inherited; how an inline box takes part in the bidi algorithm (CSS Writing Modes 3 §2.2).</summary>
+    public UnicodeBidi UnicodeBidi { get; init; }
+
+    // Backgrounds
     public Color BackgroundColor { get; init; }
 
-    /// <summary>url() only; gradients later.</summary>
-    public Url? BackgroundImage { get; init; }
-    public BackgroundRepeat BackgroundRepeat { get; init; }
-    public LengthPercentage BackgroundPositionX { get; init; } = new(0, true);
-    public LengthPercentage BackgroundPositionY { get; init; } = new(0, true);
-    public BackgroundSize BackgroundSize { get; init; }
+    /// <summary>
+    /// The background layers, top first (as written in CSS), at least one. There are as many layers as background-image
+    /// values; the other background longhands repeat their lists to that count. Compared by content.
+    /// </summary>
+    public IReadOnlyList<BackgroundLayer> BackgroundLayers
+    {
+        get => _backgroundLayers.Items;
+        init => _backgroundLayers = value is null ? throw new ArgumentNullException(nameof(value))
+            : value.Count == 0 ? throw new ArgumentException("A style has at least one background layer.", nameof(value))
+            : new LayerList(value);
+    }
 
     // Lists
     public ListStyleType ListStyleType { get; init; } = ListStyleType.Disc;
@@ -180,7 +243,7 @@ public sealed record ComputedStyle
     // Flexbox
     public FlexDirection FlexDirection { get; init; }
     public FlexWrap FlexWrap { get; init; }
-    public JustifyContent JustifyContent { get; init; }
+    public JustifyContent JustifyContent { get; init; } = JustifyContent.Normal;
     public AlignItems AlignItems { get; init; }
     public AlignSelf AlignSelf { get; init; }
     public AlignContent AlignContent { get; init; }
@@ -192,6 +255,24 @@ public sealed record ComputedStyle
     public int Order { get; init; }
     public LengthPercentage RowGap { get; init; }
     public LengthPercentage ColumnGap { get; init; }
+
+    // Grid (CSS Grid Layout 1); RowGap and ColumnGap above are the grid's gutters too
+    public GridTrackList GridTemplateColumns { get; init; } = GridTrackList.None;
+    public GridTrackList GridTemplateRows { get; init; } = GridTrackList.None;
+
+    /// <summary>Null = none.</summary>
+    public GridTemplateAreas? GridTemplateAreas { get; init; }
+
+    /// <summary>The sizes of implicit tracks: one plain group, never empty.</summary>
+    public GridTrackList GridAutoColumns { get; init; } = GridTrackList.Auto;
+    public GridTrackList GridAutoRows { get; init; } = GridTrackList.Auto;
+    public GridAutoFlow GridAutoFlow { get; init; }
+    public GridLine GridRowStart { get; init; }
+    public GridLine GridRowEnd { get; init; }
+    public GridLine GridColumnStart { get; init; }
+    public GridLine GridColumnEnd { get; init; }
+    public JustifyItems JustifyItems { get; init; }
+    public JustifySelf JustifySelf { get; init; }
 
     // Tables
     public BorderCollapse BorderCollapse { get; init; }
@@ -214,6 +295,151 @@ public sealed record ComputedStyle
 
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }
+
+    /// <summary>object-position, against the free space of the content box; initial 50% 50%.</summary>
+    public LengthPercentage ObjectPositionX { get; init; } = new(50, true);
+    public LengthPercentage ObjectPositionY { get; init; } = new(50, true);
+
+    // Sizing and text overflow
+    public AspectRatio AspectRatio { get; init; }
+    public TextOverflow TextOverflow { get; init; }
+
+    // Shadows
+
+    /// <summary>box-shadow, first shadow on top; empty = none. Colours are resolved, currentcolor against this element's color.</summary>
+    public IReadOnlyList<Shadow> BoxShadow
+    {
+        get => _boxShadow.Items;
+        init => _boxShadow = new ShadowList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    /// <summary>text-shadow (inherited), first shadow on top; empty = none. Spread is 0 and Inset false.</summary>
+    public IReadOnlyList<Shadow> TextShadow
+    {
+        get => _textShadow.Items;
+        init => _textShadow = new ShadowList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    private readonly struct ShadowList(IReadOnlyList<Shadow> items) : IEquatable<ShadowList>
+    {
+        public IReadOnlyList<Shadow> Items { get; } = items;
+
+        public bool Equals(ShadowList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is ShadowList other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (var item in Items)
+            {
+                hash.Add(item);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+
+    // Custom properties
+
+    /// <summary>
+    /// The custom properties (<c>--*</c>) by name, with var() substituted, as token text; inherited. Empty (and shared)
+    /// when no custom property is set. Compared by content.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> CustomProperties
+    {
+        get => _customProperties.Items;
+        init => _customProperties = new CustomPropertyMap(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    private readonly struct LayerList(IReadOnlyList<BackgroundLayer> items) : IEquatable<LayerList>
+    {
+        public IReadOnlyList<BackgroundLayer> Items { get; } = items;
+
+        public bool Equals(LayerList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is LayerList other && Equals(other);
+
+        public override int GetHashCode() => HashCode.Combine(Items.Count, Items[0]);
+    }
+
+    // Transforms (2D)
+
+    /// <summary>transform: the functions in the order written; empty = none. Applied after translate, rotate and scale.</summary>
+    public IReadOnlyList<TransformFunction> Transform
+    {
+        get => _transform.Items;
+        init => _transform = new TransformList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    /// <summary>transform-origin, relative to the border box; initial 50% 50%.</summary>
+    public LengthPercentage TransformOriginX { get; init; } = new(50, true);
+    public LengthPercentage TransformOriginY { get; init; } = new(50, true);
+
+    /// <summary>The individual property translate; null = none.</summary>
+    public TranslateTransform? Translate { get; init; }
+
+    /// <summary>The individual property rotate (2D only); null = none.</summary>
+    public RotateTransform? Rotate { get; init; }
+
+    /// <summary>The individual property scale (2D only); null = none.</summary>
+    public ScaleTransform? Scale { get; init; }
+
+    /// <summary>True if any of transform, translate, rotate or scale is set.</summary>
+    public bool HasTransform => _transform.Items.Count > 0 || Translate is not null || Rotate is not null || Scale is not null;
+
+    private readonly struct TransformList(IReadOnlyList<TransformFunction> items) : IEquatable<TransformList>
+    {
+        public IReadOnlyList<TransformFunction> Items { get; } = items;
+
+        public bool Equals(TransformList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is TransformList other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (var item in Items)
+            {
+                hash.Add(item);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+
+    private readonly struct FeatureList(IReadOnlyList<FontFeatureSetting> items) : IEquatable<FeatureList>
+    {
+        public IReadOnlyList<FontFeatureSetting> Items { get; } = items;
+
+        public bool Equals(FeatureList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is FeatureList other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (var item in Items)
+            {
+                hash.Add(item);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+
+    // Form controls
+
+    /// <summary>None drops the native widget look of a form control, so author styles take over.</summary>
+    public Appearance Appearance { get; init; }
+
+    // User interface
+
+    /// <summary>
+    /// Inherited, as in Blink and WebKit (CSS UI 4 makes it non-inherited with an "auto" that follows the parent): text
+    /// inside user-select: none stays none unless a descendant sets text or all.
+    /// </summary>
+    public UserSelect UserSelect { get; init; }
 
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
@@ -255,21 +481,137 @@ public sealed record ComputedStyle
             return hash.ToHashCode();
         }
     }
+
+    private readonly struct CustomPropertyMap(IReadOnlyDictionary<string, string> items) : IEquatable<CustomPropertyMap>
+    {
+        public IReadOnlyDictionary<string, string> Items { get; } = items;
+
+        public bool Equals(CustomPropertyMap other)
+        {
+            if (ReferenceEquals(Items, other.Items))
+            {
+                return true;
+            }
+
+            if (Items.Count != other.Items.Count)
+            {
+                return false;
+            }
+
+            foreach (var (name, value) in Items)
+            {
+                if (!other.Items.TryGetValue(name, out var otherValue) || !string.Equals(value, otherValue, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        public override bool Equals(object? obj) => obj is CustomPropertyMap other && Equals(other);
+
+        // Order-independent: the count and the names, so equal maps hash equally whatever their order.
+        public override int GetHashCode()
+        {
+            var hash = Items.Count;
+            foreach (var name in Items.Keys)
+            {
+                hash ^= StringComparer.Ordinal.GetHashCode(name);
+            }
+
+            return hash;
+        }
+    }
 }
 
-public readonly record struct LengthPercentage(float Value, bool IsPercentage);
+/// <summary>
+/// A length in px or a percentage. A calc() with percentages has <see cref="IsPercentage"/> set and the expression
+/// in <see cref="Calc"/> (Value is 0); layout always goes through <see cref="Resolve"/>.
+/// </summary>
+public readonly record struct LengthPercentage(float Value, bool IsPercentage)
+{
+    /// <summary>calc(), min(), max(), clamp() with percentages, lengths in px; null for a plain length or percentage.</summary>
+    public CalcNode? Calc { get; init; }
 
-/// <summary>Kind Auto, Length or Percentage; FlexBasis may also be Content.</summary>
-public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);
+    /// <summary>The used value in px, percentages taken of <paramref name="basis"/>.</summary>
+    public float Resolve(float basis) => Calc?.Resolve(basis) ?? (IsPercentage ? Value / 100f * basis : Value);
+}
 
-/// <summary>Kind None, Length or Percentage.</summary>
-public readonly record struct MaxSize(float Value, LengthKind Kind);
+/// <summary>One computed 2D transform function; lengths in CSS px, angles in degrees.</summary>
+public abstract record TransformFunction;
 
-/// <summary>Content occurs only in <see cref="ComputedStyle.FlexBasis"/> (flex-basis: content).</summary>
-public enum LengthKind : byte { Auto, Length, Percentage, None, Content }
+/// <summary>translate(): percentages of the border box width (X) and height (Y).</summary>
+public sealed record TranslateTransform(LengthPercentage X, LengthPercentage Y) : TransformFunction;
+
+public sealed record ScaleTransform(float X, float Y) : TransformFunction;
+
+/// <summary>Clockwise on screen for positive angles.</summary>
+public sealed record RotateTransform(float Degrees) : TransformFunction;
+
+public sealed record SkewTransform(float XDegrees, float YDegrees) : TransformFunction;
+
+/// <summary>matrix(a, b, c, d, e, f); e and f in CSS px.</summary>
+public sealed record MatrixTransform(float A, float B, float C, float D, float E, float F) : TransformFunction;
+
+/// <summary>
+/// Kind Auto, Length or Percentage; FlexBasis may also be Content; width, height and min-width/min-height may also be
+/// MinContent, MaxContent, FitContent or FitContentLength. A calc() with percentages is Kind Percentage with the expression
+/// in <see cref="Calc"/> (Value is 0).
+/// </summary>
+public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind)
+{
+    /// <summary>calc(), min(), max(), clamp() with percentages, lengths in px; null otherwise.</summary>
+    public CalcNode? Calc { get; init; }
+
+    /// <summary>The used value in px of a Length or Percentage, percentages taken of <paramref name="basis"/>; 0 for the other kinds.</summary>
+    public float Resolve(float basis) => Kind switch
+    {
+        LengthKind.Length => Value,
+        LengthKind.Percentage => Calc?.Resolve(basis) ?? Value / 100f * basis,
+        _ => 0,
+    };
+}
+
+/// <summary>
+/// Kind None, Length or Percentage, or one of the intrinsic sizing kinds (MinContent, MaxContent, FitContent,
+/// FitContentLength); a calc() with percentages is Kind Percentage with <see cref="Calc"/>.
+/// </summary>
+public readonly record struct MaxSize(float Value, LengthKind Kind)
+{
+    /// <summary>calc(), min(), max(), clamp() with percentages, lengths in px; null otherwise.</summary>
+    public CalcNode? Calc { get; init; }
+
+    /// <summary>The used value in px of a Length or Percentage, percentages taken of <paramref name="basis"/>; 0 for None.</summary>
+    public float Resolve(float basis) => Kind switch
+    {
+        LengthKind.Length => Value,
+        LengthKind.Percentage => Calc?.Resolve(basis) ?? Value / 100f * basis,
+        _ => 0,
+    };
+}
+
+/// <summary>
+/// Content occurs only in <see cref="ComputedStyle.FlexBasis"/> (flex-basis: content). MinContent, MaxContent and
+/// FitContent are the sizing keywords; FitContentLength is fit-content(&lt;length&gt;) with the length in px as the value.
+/// </summary>
+public enum LengthKind : byte { Auto, Length, Percentage, None, Content, MinContent, MaxContent, FitContent, FitContentLength }
+
+/// <summary>
+/// aspect-ratio: Ratio is width / height, 0 for auto (no preferred ratio). PreferNatural is "auto &lt;ratio&gt;": a replaced
+/// element with a natural ratio uses that one instead.
+/// </summary>
+public readonly record struct AspectRatio(float Ratio, bool PreferNatural);
 
 /// <summary>One corner of border-radius: horizontal and vertical radius.</summary>
 public readonly record struct CornerRadius(LengthPercentage Horizontal, LengthPercentage Vertical);
+
+/// <summary>
+/// One shadow of box-shadow or text-shadow, lengths in CSS px (CSS Backgrounds 3, §7.1). IsCurrentColor: the colour is
+/// currentcolor (given or missing), which computes to itself and inherits as the keyword (CSS Color 4, §6.4); Color is then
+/// the element's own color, resolved again on every element that inherits the shadow.
+/// </summary>
+public readonly record struct Shadow(float OffsetX, float OffsetY, float Blur, float Spread, Color Color, bool Inset, bool IsCurrentColor = false);
 
 /// <summary>line-height: Normal, a Number (times the font size) or a Length in px.</summary>
 public readonly record struct LineHeight(LineHeightKind Kind, float Value);
@@ -300,7 +642,7 @@ public enum DisplayOutside : byte
     TableRow, TableCell, TableColumnGroup, TableColumn, TableCaption,
 }
 
-public enum DisplayInside : byte { Flow, FlowRoot, Flex, Table }
+public enum DisplayInside : byte { Flow, FlowRoot, Flex, Table, Grid }
 
 public enum Position : byte { Static, Relative, Absolute, Fixed, Sticky }
 
@@ -316,7 +658,56 @@ public enum BoxSizing : byte { ContentBox, BorderBox }
 
 public enum BorderStyle : byte { None, Hidden, Solid, Dashed, Dotted, Double, Groove, Ridge, Inset, Outset }
 
+/// <summary>outline-style: the border styles without hidden, plus auto (the host's focus ring).</summary>
+public enum OutlineStyle : byte { None, Auto, Solid, Dashed, Dotted, Double, Groove, Ridge, Inset, Outset }
+
+/// <summary>The cursor keywords of CSS UI 4, §7.1.1.</summary>
+public enum Cursor : byte
+{
+    Auto, Default, None, ContextMenu, Help, Pointer, Progress, Wait, Cell, Crosshair, Text, VerticalText, Alias, Copy, Move,
+    NoDrop, NotAllowed, Grab, Grabbing, AllScroll, ColResize, RowResize, NResize, EResize, SResize, WResize, NeResize, NwResize,
+    SeResize, SwResize, EwResize, NsResize, NeswResize, NwseResize, ZoomIn, ZoomOut,
+}
+
 public enum FontStyle : byte { Normal, Italic, Oblique }
+
+public enum FontVariantCaps : byte { Normal, SmallCaps, AllSmallCaps, PetiteCaps, AllPetiteCaps, Unicase, TitlingCaps }
+
+[Flags]
+public enum FontVariantNumeric : ushort
+{
+    Normal = 0,
+    LiningNums = 1,
+    OldstyleNums = 2,
+    ProportionalNums = 4,
+    TabularNums = 8,
+    DiagonalFractions = 16,
+    StackedFractions = 32,
+    Ordinal = 64,
+    SlashedZero = 128,
+}
+
+[Flags]
+public enum FontVariantLigatures : ushort
+{
+    Normal = 0,
+
+    /// <summary>font-variant-ligatures: none.</summary>
+    NoLigatures = 1,
+    CommonLigatures = 2,
+    NoCommonLigatures = 4,
+    DiscretionaryLigatures = 8,
+    NoDiscretionaryLigatures = 16,
+    HistoricalLigatures = 32,
+    NoHistoricalLigatures = 64,
+    Contextual = 128,
+    NoContextual = 256,
+}
+
+public enum FontKerning : byte { Auto, Normal, None }
+
+/// <summary>One entry of font-feature-settings: a four-letter OpenType tag and its value (on = 1, off = 0).</summary>
+public readonly record struct FontFeatureSetting(string Tag, int Value);
 
 public enum TextAlign : byte { Start, End, Left, Right, Center, Justify }
 
@@ -337,6 +728,8 @@ public enum OverflowWrap : byte { Normal, BreakWord, Anywhere }
 
 public enum Direction : byte { Ltr, Rtl }
 
+public enum UnicodeBidi : byte { Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext }
+
 public enum BackgroundRepeat : byte { Repeat, RepeatX, RepeatY, NoRepeat, Space, Round }
 
 public enum ListStyleType : byte { None, Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman }
@@ -347,8 +740,8 @@ public enum FlexDirection : byte { Row, RowReverse, Column, ColumnReverse }
 
 public enum FlexWrap : byte { NoWrap, Wrap, WrapReverse }
 
-/// <summary>"normal" computes to its flex behaviour (FlexStart).</summary>
-public enum JustifyContent : byte { FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly, Start, End, Left, Right }
+/// <summary>Normal and Stretch behave as FlexStart in a flex container; in a grid container they stretch the auto tracks.</summary>
+public enum JustifyContent : byte { FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly, Start, End, Left, Right, Normal, Stretch }
 
 /// <summary>"normal" computes to its flex behaviour (Stretch).</summary>
 public enum AlignItems : byte { Stretch, FlexStart, FlexEnd, Center, Baseline, Start, End, SelfStart, SelfEnd }
@@ -367,3 +760,10 @@ public enum CaptionSide : byte { Top, Bottom }
 public enum EmptyCells : byte { Show, Hide }
 
 public enum ObjectFit : byte { Fill, Contain, Cover, None, ScaleDown }
+
+public enum TextOverflow : byte { Clip, Ellipsis }
+
+public enum Appearance : byte { Auto, None }
+
+/// <summary>user-select: auto and text make text selectable, none excludes it, all selects the element as a whole.</summary>
+public enum UserSelect : byte { Auto, Text, None, All }

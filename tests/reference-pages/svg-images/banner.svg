@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- No width and height: only the viewBox gives the 4:1 ratio, so CSS decides the size. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f97316"/>
+      <stop offset="1" stop-color="#db2777"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="100" fill="url(#sky)"/>
+  <circle cx="320" cy="50" r="30" fill="#fde68a"/>
+  <path d="M0 100 L90 40 L170 100 Z" fill="#7c2d12"/>
+  <path d="M120 100 L210 55 L300 100 Z" fill="#9a3412"/>
+</svg>

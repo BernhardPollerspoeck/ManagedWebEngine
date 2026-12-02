@@ -112,6 +112,45 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Cursor_inherits_and_outline_does_not()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+        var span = Add(document, div, "span");
+
+        Update(document, "div { cursor: move; outline: 2px solid red; outline-offset: 4px }");
+
+        Assert.Equal(Cursor.Move, Style(span).Cursor);
+        Assert.Equal((OutlineStyle.Solid, 2f, 4f), (Style(div).OutlineStyle, Style(div).OutlineWidth, Style(div).OutlineOffset));
+        Assert.Equal((OutlineStyle.None, 0f, 0f), (Style(span).OutlineStyle, Style(span).OutlineWidth, Style(span).OutlineOffset));
+    }
+
+    [Fact]
+    public void Outline_color_defaults_to_currentcolor_and_width_to_medium()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+
+        Update(document, "div { color: rgb(0, 128, 0); outline: dotted }");
+
+        Assert.Equal(new Color(0, 128, 0, 255), Style(div).OutlineColor);
+        Assert.Equal(3, Style(div).OutlineWidth);
+    }
+
+    [Fact]
+    public void Links_show_the_pointer_even_inside_a_declared_cursor()
+    {
+        var (document, body) = Page();
+        var a = Add(document, body, "a", ("href", "next.html"));
+        var anchor = Add(document, body, "a");
+
+        Update(document, "body { cursor: default }");
+
+        Assert.Equal(Cursor.Pointer, Style(a).Cursor);
+        Assert.Equal(Cursor.Default, Style(anchor).Cursor);
+    }
+
+    [Fact]
     public void Inherit_initial_and_unset()
     {
         var (document, body) = Page();
@@ -156,6 +195,34 @@ public abstract class StyleEngineContract
         engine.UpdateStyles(document, Environment);
 
         Assert.Equal(new Color(255, 0, 0, 255), Style(span).Color);
+    }
+
+    [Fact]
+    public void Element_state_change_restyles_the_state_pseudo_classes()
+    {
+        var (document, body) = Page();
+        var nav = Add(document, body, "nav");
+        var a = Add(document, nav, "a", ("href", "/x"));
+        var engine = Engine(document, "a:hover { color: red } nav:focus-within a { background-color: blue } a:focus-visible { color: green }");
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 0, 238, 255), Style(a).Color);
+
+        a.SetState(ElementState.Hover, on: true);
+        nav.SetState(ElementState.FocusWithin, on: true);
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(255, 0, 0, 255), Style(a).Color);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(a).BackgroundColor);
+        Assert.Equal(NodeFlags.None, a.Flags & NodeFlags.StateStyleDirty);
+
+        a.SetState(ElementState.FocusVisible, on: true);
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 128, 0, 255), Style(a).Color);
+
+        a.SetState(ElementState.Hover | ElementState.FocusVisible, on: false);
+        nav.SetState(ElementState.FocusWithin, on: false);
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 0, 238, 255), Style(a).Color);
+        Assert.Equal(new Color(0, 0, 0, 0), Style(a).BackgroundColor);
     }
 
     [Fact]
@@ -246,6 +313,21 @@ public abstract class StyleEngineContract
         Assert.Equal(new Color(255, 0, 0, 255), ElementStyle.Of(p)!.Before!.Color);
         Assert.Null(ElementStyle.Of(p)!.After);
         Assert.Null(ElementStyle.Of(div)!.After);
+    }
+
+    [Fact]
+    public void Custom_properties_inherit_and_var_is_substituted()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+        var p = Add(document, div, "p");
+
+        Update(document, ":root { --brand: #0a66c2; --space: 6px } div { --space: 9px } p { color: var(--brand); padding: var(--space); width: var(--nope) }");
+
+        Assert.Equal("#0a66c2", Style(p).CustomProperties["--brand"]);
+        Assert.Equal(new Color(0x0a, 0x66, 0xc2, 255), Style(p).Color);
+        Assert.Equal(new LengthPercentage(9, false), Style(p).PaddingLeft);
+        Assert.Equal(LengthKind.Auto, Style(p).Width.Kind);
     }
 
     private void Update(Document document, string css) => Engine(document, css).UpdateStyles(document, Environment);

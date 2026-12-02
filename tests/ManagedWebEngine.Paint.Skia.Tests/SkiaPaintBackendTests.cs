@@ -1,5 +1,7 @@
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.TestDoubles;
+using ManagedWebEngine.Text;
+using SkiaSharp;
 using static ManagedWebEngine.Paint.Skia.Tests.PaintFixture;
 
 namespace ManagedWebEngine.Paint.Skia.Tests;
@@ -97,6 +99,101 @@ public sealed class SkiaPaintBackendTests
         AssertColor(png, 40, 90, Green);
         AssertColor(png, 200, 70, Orange);
         AssertColor(png, 200, 100, White);
+    }
+
+    [Fact]
+    public void Glyph_clip_paints_only_inside_the_letters()
+    {
+        var glyphs = GlyphIds("HH");
+        var run = new DrawGlyphs(TestFont.Id, 48, new Point(10, 50), glyphs, [new Point(0, 0), new Point(28.8f, 0)], Black);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 90, 70), White),
+            new PushGlyphClip([run]),
+            new FillRect(new Rect(0, 0, 90, 70), Red),
+            new PopClip(),
+        ], new Size(90, 70));
+
+        using var png = RenderToPng("glyph-clip", list, 1, new TestImages(Fonts));
+
+        // Red fills the stems of the H; around and between the letters the white stays.
+        var red = Enumerable.Range(10, 58).SelectMany(x => Enumerable.Range(18, 30).Select(y => png.GetPixel(x, y)))
+            .Count(pixel => pixel.Red > 200 && pixel.Green < 60);
+        Assert.True(red > 100, $"only {red} red pixels inside the letters");
+        AssertColor(png, 5, 60, White, tolerance: 0);
+        AssertColor(png, 24, 30, White, tolerance: 0);
+        AssertColor(png, 80, 10, White, tolerance: 0);
+    }
+
+    [Fact]
+    public void Rotated_and_scaled_boxes()
+    {
+        var (sin, cos) = MathF.SinCos(MathF.PI / 4);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 220, 100), White),
+
+            // A 40x40 square rotated by 45deg around its centre (80, 50): a diamond reaching 28 px from the centre.
+            new PushTransform(Around(80, 50, new Matrix2D(cos, sin, -sin, cos, 0, 0))),
+            new FillRect(new Rect(60, 30, 40, 40), Red),
+            new PopTransform(),
+
+            // A 20x20 square scaled by 2 around its centre (160, 50): 140..180 by 30..70.
+            new PushTransform(Around(160, 50, new Matrix2D(2, 0, 0, 2, 0, 0))),
+            new FillRect(new Rect(150, 40, 20, 20), Blue),
+            new PopTransform(),
+        ], new Size(220, 100));
+
+        using var png = RenderToPng("rotated-and-scaled", list, 1, new TestImages(Fonts));
+
+        AssertColor(png, 80, 50, Red);
+        AssertColor(png, 80, 25, Red);
+        AssertColor(png, 105, 50, Red);
+        AssertColor(png, 62, 32, White);
+        AssertColor(png, 98, 68, White);
+        AssertColor(png, 143, 33, Blue);
+        AssertColor(png, 177, 67, Blue);
+        AssertColor(png, 185, 50, White);
+        AssertColor(png, 160, 25, White);
+    }
+
+    private static Matrix2D Around(float x, float y, Matrix2D matrix) =>
+        Matrix2D.Then(Matrix2D.Then(Matrix2D.Translation(-x, -y), matrix), Matrix2D.Translation(x, y));
+
+    [Fact]
+    public void Synthetic_bold_is_wider_and_synthetic_oblique_is_skewed()
+    {
+        var bar = GlyphIds("|");
+        Point[] origin = [new(0, 0)];
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 180, 80), White),
+            new DrawGlyphs(TestFont.Id, 48, new Point(10, 60), bar, origin, Black),
+            new DrawGlyphs(TestFont.Id, 48, new Point(70, 60), bar, origin, Black) { Synthesis = FontSynthesis.Bold },
+            new DrawGlyphs(TestFont.Id, 48, new Point(130, 60), bar, origin, Black) { Synthesis = FontSynthesis.Oblique },
+        ], new Size(180, 80));
+
+        using var png = RenderToPng("synthetic-bold-oblique", list, 1, new TestImages(Fonts));
+
+        // The vertical bar's ink at mid height: wider when emboldened.
+        var regular = InkSpan(png, 0, 60, 45);
+        var bold = InkSpan(png, 60, 120, 45);
+        Assert.True(bold.Width > regular.Width + 1, $"regular {regular.Width} px, synthetic bold {bold.Width} px");
+
+        // Skewed: the bar's ink leans to the right, higher up it starts further right.
+        var top = InkSpan(png, 120, 180, 30);
+        var bottom = InkSpan(png, 120, 180, 55);
+        var upright = InkSpan(png, 0, 60, 30).Start - InkSpan(png, 0, 60, 55).Start;
+        Assert.Equal(0, upright);
+        Assert.True(top.Start - bottom.Start >= 4, $"oblique bar starts at {top.Start} px at the top and {bottom.Start} px at the bottom");
+    }
+
+    /// <summary>First dark pixel and the number of dark pixels in the row between the two columns.</summary>
+    private static (int Start, int Width) InkSpan(SKBitmap png, int from, int to, int y)
+    {
+        var dark = Enumerable.Range(from, to - from).Where(x => png.GetPixel(x, y).Red < 128).ToList();
+        Assert.NotEmpty(dark);
+        return (dark[0], dark.Count);
     }
 
     private static BorderSide Side(Color color, BorderLineStyle style = BorderLineStyle.Solid) => new(color, style);

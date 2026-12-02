@@ -8,7 +8,7 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// lengths to px (percentages kept where layout resolves them), keywords to enums, currentcolor, border widths of
 /// none/hidden borders, colspan/rowspan and blockification (CSS Display 2.7).
 /// </summary>
-internal static class StyleComputer
+internal static partial class StyleComputer
 {
     private const float MediumBorder = 3;
 
@@ -37,11 +37,21 @@ internal static class StyleComputer
         bool[] borderCurrentColor = [true, true, true, true];
         var decorationCurrentColor = true;
         var backgroundCurrentColor = false;
+        CssValue? boxShadow = null, textShadow = null;
+        Dictionary<PropertyId, CssValue>? layerValues = null;
+        var outlineWidth = MediumBorder;
+        var outlineCurrentColor = true;
 
         foreach (var (property, value) in values)
         {
             if (property == PropertyId.FontSize)
             {
+                continue;
+            }
+
+            if (IsLayerProperty(property))
+            {
+                (layerValues ??= [])[property] = value;
                 continue;
             }
 
@@ -66,6 +76,14 @@ internal static class StyleComputer
                 else if (property == PropertyId.BackgroundColor)
                 {
                     backgroundCurrentColor = false;
+                }
+                else if (property == PropertyId.OutlineWidth)
+                {
+                    outlineWidth = fromParent ? parentStyle.OutlineWidth : MediumBorder;
+                }
+                else if (property == PropertyId.OutlineColor)
+                {
+                    outlineCurrentColor = !fromParent;
                 }
 
                 continue;
@@ -118,11 +136,50 @@ internal static class StyleComputer
                     }
 
                     break;
+                case PropertyId.BoxShadow:
+                    boxShadow = value;
+                    break;
+                case PropertyId.TextShadow:
+                    textShadow = value;
+                    break;
+                case PropertyId.OutlineWidth:
+                    if (BorderWidth(value, lengths) is { } outline)
+                    {
+                        outlineWidth = outline;
+                    }
+
+                    break;
+                case PropertyId.OutlineColor:
+                    if (value is CssKeyword { Value: Keyword.CurrentColor })
+                    {
+                        outlineCurrentColor = true;
+                    }
+                    else if (value is CssColorValue outlineColor)
+                    {
+                        outlineCurrentColor = false;
+                        style = style with { OutlineColor = outlineColor.Value };
+                    }
+
+                    break;
                 default:
                     style = Apply(style, property, value, parentStyle, lengths, isPseudo);
                     break;
             }
         }
+
+        // Shadows last: currentcolor in a shadow is the element's computed color.
+        if (boxShadow is not null && Shadows(boxShadow, lengths, style.Color) is { } boxShadows)
+        {
+            style = style with { BoxShadow = boxShadows };
+        }
+
+        if (textShadow is not null && Shadows(textShadow, lengths, style.Color) is { } textShadows)
+        {
+            style = style with { TextShadow = textShadows };
+        }
+
+        // currentcolor inherits as the keyword (CSS Color 4, §6.4): inherited shadows take this element's own color.
+        style = style with { BoxShadow = WithCurrentColor(style.BoxShadow, style.Color), TextShadow = WithCurrentColor(style.TextShadow, style.Color) };
 
         style = style with
         {
@@ -136,14 +193,21 @@ internal static class StyleComputer
             BorderLeftColor = borderCurrentColor[3] ? style.Color : style.BorderLeftColor,
             TextDecorationColor = decorationCurrentColor ? style.Color : style.TextDecorationColor,
             BackgroundColor = backgroundCurrentColor ? style.Color : style.BackgroundColor,
+            OutlineWidth = style.OutlineStyle != OutlineStyle.None ? outlineWidth : 0,
+            OutlineColor = outlineCurrentColor ? style.Color : style.OutlineColor,
         };
+
+        if (layerValues is not null)
+        {
+            style = style with { BackgroundLayers = BackgroundLayers(layerValues, parentStyle, lengths, style.Color) };
+        }
 
         if (!isPseudo && element.IsHtml && element.LocalName is "td" or "th")
         {
             style = style with { ColumnSpan = Span(element.GetAttribute("colspan"), 1, 1000), RowSpan = Span(element.GetAttribute("rowspan"), 0, 65534) };
         }
 
-        var blockify = isRoot || parent?.Display.Inside == DisplayInside.Flex || style.Float != Float.None
+        var blockify = isRoot || parent?.Display.Inside is DisplayInside.Flex or DisplayInside.Grid || style.Float != Float.None
             || style.Position is Position.Absolute or Position.Fixed;
         return blockify ? style with { Display = Blockify(style.Display) } : style;
     }
@@ -183,6 +247,7 @@ internal static class StyleComputer
                 _ => null,
             },
             CssPercentage percentage => parent.FontSize * percentage.Value / 100,
+            CssMath math => Math.Max(0, new Lengths(parent.FontSize, rootFontSize, environment).Compute(math.Expression).Resolve(parent.FontSize)),
 
             // Font size is handled before the main loop, so its CSS-wide keywords are resolved here: initial is medium.
             CssWideKeyword { Value: WideKeyword.Initial } => medium,
@@ -234,17 +299,17 @@ internal static class StyleComputer
             case PropertyId.BoxSizing:
                 return Enum<BoxSizing>(value) is { } boxSizing ? s with { BoxSizing = boxSizing } : s;
             case PropertyId.Width:
-                return lengths.Lpa(value, nonNegative: true) is { } width ? s with { Width = width } : s;
+                return lengths.Size(value) is { } width ? s with { Width = width } : s;
             case PropertyId.Height:
-                return lengths.Lpa(value, nonNegative: true) is { } height ? s with { Height = height } : s;
+                return lengths.Size(value) is { } height ? s with { Height = height } : s;
             case PropertyId.MinWidth:
-                return lengths.Lpa(value, nonNegative: true) is { } minWidth ? s with { MinWidth = minWidth } : s;
+                return lengths.Size(value) is { } minWidth ? s with { MinWidth = minWidth } : s;
             case PropertyId.MinHeight:
-                return lengths.Lpa(value, nonNegative: true) is { } minHeight ? s with { MinHeight = minHeight } : s;
+                return lengths.Size(value) is { } minHeight ? s with { MinHeight = minHeight } : s;
             case PropertyId.MaxWidth:
-                return lengths.Max(value) is { } maxWidth ? s with { MaxWidth = maxWidth } : s;
+                return lengths.MaxSizeOf(value) is { } maxWidth ? s with { MaxWidth = maxWidth } : s;
             case PropertyId.MaxHeight:
-                return lengths.Max(value) is { } maxHeight ? s with { MaxHeight = maxHeight } : s;
+                return lengths.MaxSizeOf(value) is { } maxHeight ? s with { MaxHeight = maxHeight } : s;
             case PropertyId.MarginTop:
                 return lengths.Lpa(value) is { } marginTop ? s with { MarginTop = marginTop } : s;
             case PropertyId.MarginRight:
@@ -283,12 +348,25 @@ internal static class StyleComputer
                 return FontWeight(value, parent.FontWeight) is { } weight ? s with { FontWeight = weight } : s;
             case PropertyId.FontStyle:
                 return Enum<FontStyle>(value) is { } fontStyle ? s with { FontStyle = fontStyle } : s;
+            case PropertyId.FontStretch:
+                return FontStretch(value) is { } stretch ? s with { FontStretch = stretch } : s;
+            case PropertyId.FontVariantCaps:
+                return Enum<FontVariantCaps>(value) is { } caps ? s with { FontVariantCaps = caps } : s;
+            case PropertyId.FontVariantNumeric:
+                return VariantNumeric(value) is { } numeric ? s with { FontVariantNumeric = numeric } : s;
+            case PropertyId.FontVariantLigatures:
+                return VariantLigatures(value) is { } ligatures ? s with { FontVariantLigatures = ligatures } : s;
+            case PropertyId.FontFeatureSettings:
+                return FeatureSettings(value) is { } features ? s with { FontFeatureSettings = features } : s;
+            case PropertyId.FontKerning:
+                return Enum<FontKerning>(value) is { } kerning ? s with { FontKerning = kerning } : s;
             case PropertyId.LineHeight:
                 return value switch
                 {
                     CssKeyword { Value: Keyword.Normal } => s with { LineHeight = new LineHeight(LineHeightKind.Normal, 0) },
                     CssNumber number when number.Value >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Number, number.Value) },
                     CssPercentage percentage when percentage.Value >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Length, s.FontSize * percentage.Value / 100) },
+                    CssMath math => s with { LineHeight = new LineHeight(LineHeightKind.Length, Math.Max(0, lengths.Compute(math.Expression).Resolve(s.FontSize))) },
                     _ when lengths.Px(value) is { } px && px >= 0 => s with { LineHeight = new LineHeight(LineHeightKind.Length, px) },
                     _ => s,
                 };
@@ -325,27 +403,14 @@ internal static class StyleComputer
                 return VerticalAlignOf(value, lengths) is { } verticalAlign ? s with { VerticalAlign = verticalAlign } : s;
             case PropertyId.Direction:
                 return Enum<Direction>(value) is { } direction ? s with { Direction = direction } : s;
+            case PropertyId.UnicodeBidi:
+                return Enum<UnicodeBidi>(value) is { } unicodeBidi ? s with { UnicodeBidi = unicodeBidi } : s;
             case PropertyId.BackgroundColor:
                 return value switch
                 {
                     CssColorValue color => s with { BackgroundColor = color.Value },
                     _ => s,
                 };
-            case PropertyId.BackgroundImage:
-                return value switch
-                {
-                    CssUrl url => s with { BackgroundImage = url.Value },
-                    CssKeyword { Value: Keyword.None } => s with { BackgroundImage = null },
-                    _ => s,
-                };
-            case PropertyId.BackgroundRepeat:
-                return Repeat(value) is { } repeat ? s with { BackgroundRepeat = repeat } : s;
-            case PropertyId.BackgroundPositionX:
-                return BackgroundPosition(value, lengths, Keyword.Left, Keyword.Right) is { } x ? s with { BackgroundPositionX = x } : s;
-            case PropertyId.BackgroundPositionY:
-                return BackgroundPosition(value, lengths, Keyword.Top, Keyword.Bottom) is { } y ? s with { BackgroundPositionY = y } : s;
-            case PropertyId.BackgroundSize:
-                return BackgroundSizeOf(value, lengths) is { } size ? s with { BackgroundSize = size } : s;
             case PropertyId.ListStyleType:
                 return ListStyle(value) is { } listStyle ? s with { ListStyleType = listStyle } : s;
             case PropertyId.ListStylePosition:
@@ -355,7 +420,7 @@ internal static class StyleComputer
             case PropertyId.FlexWrap:
                 return Enum<FlexWrap>(value) is { } flexWrap ? s with { FlexWrap = flexWrap } : s;
             case PropertyId.JustifyContent:
-                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifyContent = JustifyContent.FlexStart }
+                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifyContent = JustifyContent.Normal }
                     : Enum<JustifyContent>(value) is { } justify ? s with { JustifyContent = justify } : s;
             case PropertyId.AlignItems:
                 return value is CssKeyword { Value: Keyword.Normal } ? s with { AlignItems = AlignItems.Stretch }
@@ -379,6 +444,34 @@ internal static class StyleComputer
                 return Gap(value, lengths) is { } rowGap ? s with { RowGap = rowGap } : s;
             case PropertyId.ColumnGap:
                 return Gap(value, lengths) is { } columnGap ? s with { ColumnGap = columnGap } : s;
+            // Grid
+            case PropertyId.GridTemplateColumns:
+                return GridTemplate(value, lengths) is { } templateColumns ? s with { GridTemplateColumns = templateColumns } : s;
+            case PropertyId.GridTemplateRows:
+                return GridTemplate(value, lengths) is { } templateRows ? s with { GridTemplateRows = templateRows } : s;
+            case PropertyId.GridTemplateAreas:
+                return value is CssKeyword { Value: Keyword.None } ? s with { GridTemplateAreas = null }
+                    : GridAreas(value) is { } areas ? s with { GridTemplateAreas = areas } : s;
+            case PropertyId.GridAutoColumns:
+                return GridAutoTracks(value, lengths) is { } autoColumns ? s with { GridAutoColumns = autoColumns } : s;
+            case PropertyId.GridAutoRows:
+                return GridAutoTracks(value, lengths) is { } autoRows ? s with { GridAutoRows = autoRows } : s;
+            case PropertyId.GridAutoFlow:
+                return GridFlow(value) is { } flow ? s with { GridAutoFlow = flow } : s;
+            case PropertyId.GridRowStart:
+                return GridLineOf(value) is { } rowStart ? s with { GridRowStart = rowStart } : s;
+            case PropertyId.GridRowEnd:
+                return GridLineOf(value) is { } rowEnd ? s with { GridRowEnd = rowEnd } : s;
+            case PropertyId.GridColumnStart:
+                return GridLineOf(value) is { } columnStart ? s with { GridColumnStart = columnStart } : s;
+            case PropertyId.GridColumnEnd:
+                return GridLineOf(value) is { } columnEnd ? s with { GridColumnEnd = columnEnd } : s;
+            case PropertyId.JustifyItems:
+                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifyItems = JustifyItems.Stretch }
+                    : Enum<JustifyItems>(value) is { } justifyItems ? s with { JustifyItems = justifyItems } : s;
+            case PropertyId.JustifySelf:
+                return value is CssKeyword { Value: Keyword.Normal } ? s with { JustifySelf = JustifySelf.Stretch }
+                    : Enum<JustifySelf>(value) is { } justifySelf ? s with { JustifySelf = justifySelf } : s;
             case PropertyId.BorderCollapse:
                 return Enum<BorderCollapse>(value) is { } borderCollapse ? s with { BorderCollapse = borderCollapse } : s;
             case PropertyId.BorderSpacing:
@@ -399,6 +492,47 @@ internal static class StyleComputer
                 return isPseudo ? s with { Content = value is CssString text ? text.Value : null } : s;
             case PropertyId.ObjectFit:
                 return Enum<ObjectFit>(value) is { } objectFit ? s with { ObjectFit = objectFit } : s;
+            case PropertyId.AspectRatio:
+                return AspectRatioOf(value) is { } aspectRatio ? s with { AspectRatio = aspectRatio } : s;
+            case PropertyId.ObjectPosition:
+                return ObjectPositionOf(value, lengths) is { } objectPosition ? s with { ObjectPositionX = objectPosition.X, ObjectPositionY = objectPosition.Y } : s;
+            case PropertyId.TextOverflow:
+                return Enum<TextOverflow>(value) is { } textOverflow ? s with { TextOverflow = textOverflow } : s;
+            case PropertyId.Transform:
+                return value is CssKeyword { Value: Keyword.None } ? s with { Transform = [] }
+                    : TransformList(value, lengths) is { } functions ? s with { Transform = functions } : s;
+            case PropertyId.TransformOrigin:
+                return Origin(value, lengths) is var (originX, originY) ? s with { TransformOriginX = originX, TransformOriginY = originY } : s;
+            case PropertyId.Translate:
+                return value switch
+                {
+                    CssKeyword { Value: Keyword.None } => s with { Translate = null },
+                    CssList { Items: [{ } translateX, { } translateY] } when TransformLength(translateX, lengths) is { } tx && TransformLength(translateY, lengths) is { } ty =>
+                        s with { Translate = new TranslateTransform(tx, ty) },
+                    _ when TransformLength(value, lengths) is { } tx => s with { Translate = new TranslateTransform(tx, new LengthPercentage(0, false)) },
+                    _ => s,
+                };
+            case PropertyId.Rotate:
+                return value is CssKeyword { Value: Keyword.None } ? s with { Rotate = null }
+                    : Degrees(value) is { } degrees ? s with { Rotate = new RotateTransform(degrees) } : s;
+            case PropertyId.Scale:
+                return value switch
+                {
+                    CssKeyword { Value: Keyword.None } => s with { Scale = null },
+                    CssList { Items: [{ } scaleX, { } scaleY] } when Factor(scaleX) is { } sx && Factor(scaleY) is { } sy => s with { Scale = new ScaleTransform(sx, sy) },
+                    _ when Factor(value) is { } factor => s with { Scale = new ScaleTransform(factor, factor) },
+                    _ => s,
+                };
+            case PropertyId.OutlineStyle:
+                return Enum<OutlineStyle>(value) is { } outlineStyle ? s with { OutlineStyle = outlineStyle } : s;
+            case PropertyId.OutlineOffset:
+                return lengths.Px(value) is { } outlineOffset ? s with { OutlineOffset = outlineOffset } : s;
+            case PropertyId.Cursor:
+                return Enum<Cursor>(value) is { } cursor ? s with { Cursor = cursor } : s;
+            case PropertyId.Appearance:
+                return Enum<Appearance>(value) is { } appearance ? s with { Appearance = appearance } : s;
+            case PropertyId.UserSelect:
+                return Enum<UserSelect>(value) is { } userSelect ? s with { UserSelect = userSelect } : s;
             default:
                 return s;
         }
@@ -466,12 +600,8 @@ internal static class StyleComputer
         PropertyId.WordSpacing => s with { WordSpacing = source.WordSpacing },
         PropertyId.VerticalAlign => s with { VerticalAlign = source.VerticalAlign },
         PropertyId.Direction => s with { Direction = source.Direction },
+        PropertyId.UnicodeBidi => s with { UnicodeBidi = source.UnicodeBidi },
         PropertyId.BackgroundColor => s with { BackgroundColor = source.BackgroundColor },
-        PropertyId.BackgroundImage => s with { BackgroundImage = source.BackgroundImage },
-        PropertyId.BackgroundRepeat => s with { BackgroundRepeat = source.BackgroundRepeat },
-        PropertyId.BackgroundPositionX => s with { BackgroundPositionX = source.BackgroundPositionX },
-        PropertyId.BackgroundPositionY => s with { BackgroundPositionY = source.BackgroundPositionY },
-        PropertyId.BackgroundSize => s with { BackgroundSize = source.BackgroundSize },
         PropertyId.ListStyleType => s with { ListStyleType = source.ListStyleType },
         PropertyId.ListStylePosition => s with { ListStylePosition = source.ListStylePosition },
         PropertyId.FlexDirection => s with { FlexDirection = source.FlexDirection },
@@ -486,6 +616,18 @@ internal static class StyleComputer
         PropertyId.Order => s with { Order = source.Order },
         PropertyId.RowGap => s with { RowGap = source.RowGap },
         PropertyId.ColumnGap => s with { ColumnGap = source.ColumnGap },
+        PropertyId.GridTemplateColumns => s with { GridTemplateColumns = source.GridTemplateColumns },
+        PropertyId.GridTemplateRows => s with { GridTemplateRows = source.GridTemplateRows },
+        PropertyId.GridTemplateAreas => s with { GridTemplateAreas = source.GridTemplateAreas },
+        PropertyId.GridAutoColumns => s with { GridAutoColumns = source.GridAutoColumns },
+        PropertyId.GridAutoRows => s with { GridAutoRows = source.GridAutoRows },
+        PropertyId.GridAutoFlow => s with { GridAutoFlow = source.GridAutoFlow },
+        PropertyId.GridRowStart => s with { GridRowStart = source.GridRowStart },
+        PropertyId.GridRowEnd => s with { GridRowEnd = source.GridRowEnd },
+        PropertyId.GridColumnStart => s with { GridColumnStart = source.GridColumnStart },
+        PropertyId.GridColumnEnd => s with { GridColumnEnd = source.GridColumnEnd },
+        PropertyId.JustifyItems => s with { JustifyItems = source.JustifyItems },
+        PropertyId.JustifySelf => s with { JustifySelf = source.JustifySelf },
         PropertyId.BorderCollapse => s with { BorderCollapse = source.BorderCollapse },
         PropertyId.BorderSpacing => s with { BorderSpacingHorizontal = source.BorderSpacingHorizontal, BorderSpacingVertical = source.BorderSpacingVertical },
         PropertyId.TableLayout => s with { TableLayout = source.TableLayout },
@@ -493,6 +635,28 @@ internal static class StyleComputer
         PropertyId.EmptyCells => s with { EmptyCells = source.EmptyCells },
         PropertyId.Content => s with { Content = source.Content },
         PropertyId.ObjectFit => s with { ObjectFit = source.ObjectFit },
+        PropertyId.BoxShadow => s with { BoxShadow = source.BoxShadow },
+        PropertyId.TextShadow => s with { TextShadow = source.TextShadow },
+        PropertyId.AspectRatio => s with { AspectRatio = source.AspectRatio },
+        PropertyId.ObjectPosition => s with { ObjectPositionX = source.ObjectPositionX, ObjectPositionY = source.ObjectPositionY },
+        PropertyId.TextOverflow => s with { TextOverflow = source.TextOverflow },
+        PropertyId.Transform => s with { Transform = source.Transform },
+        PropertyId.TransformOrigin => s with { TransformOriginX = source.TransformOriginX, TransformOriginY = source.TransformOriginY },
+        PropertyId.Translate => s with { Translate = source.Translate },
+        PropertyId.Rotate => s with { Rotate = source.Rotate },
+        PropertyId.Scale => s with { Scale = source.Scale },
+        PropertyId.OutlineStyle => s with { OutlineStyle = source.OutlineStyle },
+        PropertyId.OutlineColor => s with { OutlineColor = source.OutlineColor },
+        PropertyId.OutlineOffset => s with { OutlineOffset = source.OutlineOffset },
+        PropertyId.Cursor => s with { Cursor = source.Cursor },
+        PropertyId.FontStretch => s with { FontStretch = source.FontStretch },
+        PropertyId.FontVariantCaps => s with { FontVariantCaps = source.FontVariantCaps },
+        PropertyId.FontVariantNumeric => s with { FontVariantNumeric = source.FontVariantNumeric },
+        PropertyId.FontVariantLigatures => s with { FontVariantLigatures = source.FontVariantLigatures },
+        PropertyId.FontFeatureSettings => s with { FontFeatureSettings = source.FontFeatureSettings },
+        PropertyId.FontKerning => s with { FontKerning = source.FontKerning },
+        PropertyId.Appearance => s with { Appearance = source.Appearance },
+        PropertyId.UserSelect => s with { UserSelect = source.UserSelect },
         _ => s,
     };
 
@@ -534,6 +698,8 @@ internal static class StyleComputer
         Keyword.ListItem => new Display(DisplayOutside.Block, DisplayInside.Flow, true),
         Keyword.Flex => new Display(DisplayOutside.Block, DisplayInside.Flex, false),
         Keyword.InlineFlex => new Display(DisplayOutside.Inline, DisplayInside.Flex, false),
+        Keyword.Grid => new Display(DisplayOutside.Block, DisplayInside.Grid, false),
+        Keyword.InlineGrid => new Display(DisplayOutside.Inline, DisplayInside.Grid, false),
         Keyword.Table => new Display(DisplayOutside.Block, DisplayInside.Table, false),
         Keyword.InlineTable => new Display(DisplayOutside.Inline, DisplayInside.Table, false),
         Keyword.TableRowGroup => new Display(DisplayOutside.TableRowGroup, DisplayInside.Flow, false),
@@ -554,6 +720,271 @@ internal static class StyleComputer
         DisplayOutside.Inline => display with { Outside = DisplayOutside.Block },
         _ => new Display(DisplayOutside.Block, DisplayInside.Flow, display.ListItem),
     };
+
+    // Grid track lists (CSS Grid 1 §7.2): sizes, line names and repeat() into groups.
+    private static GridTrackList? GridTemplate(CssValue value, Lengths lengths)
+    {
+        if (value is CssKeyword { Value: Keyword.None })
+        {
+            return GridTrackList.None;
+        }
+
+        var items = value is CssList list ? list.Items : [value];
+        var groups = new List<GridTrackGroup>();
+        var tracks = new List<GridTrackSize>();
+        var names = new List<IReadOnlyList<string>> { new List<string>() };
+        var autoRepeat = false;
+        foreach (var item in items)
+        {
+            switch (item)
+            {
+                case CssLineNames lineNames:
+                    ((List<string>)names[^1]).AddRange(lineNames.Names);
+                    break;
+                case CssFunction { Name: "repeat", Arguments: [var countValue, var body] }:
+                    if (GridRepeat(countValue, body, lengths) is not { } repeat || (autoRepeat && repeat.Kind != GridRepeatKind.Count))
+                    {
+                        return null;
+                    }
+
+                    autoRepeat |= repeat.Kind != GridRepeatKind.Count;
+                    groups.Add(new GridTrackGroup(GridRepeatKind.Count, 1, tracks, names));
+                    groups.Add(repeat);
+                    tracks = [];
+                    names = [new List<string>()];
+                    break;
+                default:
+                    if (GridTrack(item, lengths) is not { } track)
+                    {
+                        return null;
+                    }
+
+                    tracks.Add(track);
+                    names.Add(new List<string>());
+                    break;
+            }
+        }
+
+        groups.Add(new GridTrackGroup(GridRepeatKind.Count, 1, tracks, names));
+        groups.RemoveAll(g => g.Tracks.Count == 0 && g.LineNames[0].Count == 0);
+        if (!groups.Any(g => g.Tracks.Count > 0))
+        {
+            return null;
+        }
+
+        // auto-fill and auto-fit repeat fixed sizes only, and then every other track must be fixed too (§7.2.3.2).
+        if (autoRepeat && groups.SelectMany(g => g.Tracks).Any(t => !IsFixed(t)))
+        {
+            return null;
+        }
+
+        return new GridTrackList(groups);
+    }
+
+    private static bool IsFixed(GridTrackSize track) =>
+        track.Min.Kind is GridBreadthKind.Length or GridBreadthKind.Percentage || track.Max.Kind is GridBreadthKind.Length or GridBreadthKind.Percentage;
+
+    private static GridTrackGroup? GridRepeat(CssValue countValue, CssValue body, Lengths lengths)
+    {
+        var (kind, count) = countValue switch
+        {
+            CssInteger { Value: >= 1 } integer => (GridRepeatKind.Count, Math.Min(integer.Value, 10000)),
+            CssKeyword { Value: Keyword.AutoFill } => (GridRepeatKind.AutoFill, 0),
+            CssKeyword { Value: Keyword.AutoFit } => (GridRepeatKind.AutoFit, 0),
+            _ => (GridRepeatKind.Count, 0),
+        };
+        if (kind == GridRepeatKind.Count && count == 0)
+        {
+            return null;
+        }
+
+        var tracks = new List<GridTrackSize>();
+        var names = new List<IReadOnlyList<string>> { new List<string>() };
+        foreach (var item in body is CssList list ? list.Items : [body])
+        {
+            if (item is CssLineNames lineNames)
+            {
+                ((List<string>)names[^1]).AddRange(lineNames.Names);
+            }
+            else if (item is not CssFunction { Name: "repeat" } && GridTrack(item, lengths) is { } track)
+            {
+                tracks.Add(track);
+                names.Add(new List<string>());
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return tracks.Count == 0 ? null : new GridTrackGroup(kind, count, tracks, names);
+    }
+
+    private static GridTrackList? GridAutoTracks(CssValue value, Lengths lengths)
+    {
+        var tracks = new List<GridTrackSize>();
+        foreach (var item in value is CssList list ? list.Items : [value])
+        {
+            if (GridTrack(item, lengths) is not { } track)
+            {
+                return null;
+            }
+
+            tracks.Add(track);
+        }
+
+        return GridTrackList.Of([.. tracks]);
+    }
+
+    private static GridTrackSize? GridTrack(CssValue value, Lengths lengths)
+    {
+        if (value is CssFunction { Name: "minmax", Arguments: [var minValue, var maxValue] })
+        {
+            return GridBreadthOf(minValue, lengths) is { Kind: not GridBreadthKind.Flex } min && GridBreadthOf(maxValue, lengths) is { } max
+                ? new GridTrackSize(min, max)
+                : null;
+        }
+
+        return GridBreadthOf(value, lengths) switch
+        {
+            { Kind: GridBreadthKind.Flex } flex => new GridTrackSize(GridBreadth.Auto, flex),
+            { } breadth => new GridTrackSize(breadth, breadth),
+            null => null,
+        };
+    }
+
+    private static GridBreadth? GridBreadthOf(CssValue value, Lengths lengths) => value switch
+    {
+        CssFlex flex => new GridBreadth(GridBreadthKind.Flex, flex.Value),
+        CssPercentage { Value: >= 0 } percentage => new GridBreadth(GridBreadthKind.Percentage, percentage.Value),
+        CssInteger { Value: 0 } => new GridBreadth(GridBreadthKind.Length, 0),
+        CssKeyword { Value: Keyword.Auto } => GridBreadth.Auto,
+        CssKeyword { Value: Keyword.MinContent } => new GridBreadth(GridBreadthKind.MinContent, 0),
+        CssKeyword { Value: Keyword.MaxContent } => new GridBreadth(GridBreadthKind.MaxContent, 0),
+        _ when lengths.Px(value) is { } px && px >= 0 => new GridBreadth(GridBreadthKind.Length, px),
+        _ => null,
+    };
+
+    // grid-template-areas (§7.3): every string a row of the same number of cells, every name a rectangle.
+    private static GridTemplateAreas? GridAreas(CssValue value)
+    {
+        var rows = new List<string[]>();
+        foreach (var item in value is CssList list ? list.Items : [value])
+        {
+            if (item is not CssString row)
+            {
+                return null;
+            }
+
+            var cells = row.Value.Split([' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .SelectMany(cell => cell.All(c => c == '.') ? ["."] : new[] { cell }).ToArray();
+            if (cells.Length == 0 || (rows.Count > 0 && cells.Length != rows[0].Length))
+            {
+                return null;
+            }
+
+            rows.Add(cells);
+        }
+
+        var areas = new List<GridNamedArea>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var r = 0; r < rows.Count; r++)
+        {
+            for (var c = 0; c < rows[r].Length; c++)
+            {
+                var name = rows[r][c];
+                if (name == "." || !seen.Add(name))
+                {
+                    continue;
+                }
+
+                var columnEnd = c;
+                while (columnEnd < rows[r].Length && rows[r][columnEnd] == name)
+                {
+                    columnEnd++;
+                }
+
+                var rowEnd = r;
+                while (rowEnd < rows.Count && rows[rowEnd][c] == name)
+                {
+                    rowEnd++;
+                }
+
+                areas.Add(new GridNamedArea(name, r + 1, rowEnd + 1, c + 1, columnEnd + 1));
+            }
+        }
+
+        // Every cell must belong to the rectangle of its name.
+        for (var r = 0; r < rows.Count; r++)
+        {
+            for (var c = 0; c < rows[r].Length; c++)
+            {
+                var name = rows[r][c];
+                if (name != "." && !areas.Any(a => a.Name == name && r + 1 >= a.RowStart && r + 1 < a.RowEnd && c + 1 >= a.ColumnStart && c + 1 < a.ColumnEnd))
+                {
+                    return null;
+                }
+            }
+        }
+
+        var cellCount = areas.Sum(a => (a.RowEnd - a.RowStart) * (a.ColumnEnd - a.ColumnStart));
+        return cellCount == rows.Sum(r => r.Count(cell => cell != ".")) ? new GridTemplateAreas(rows.Count, rows[0].Length, areas) : null;
+    }
+
+    private static GridAutoFlow? GridFlow(CssValue value) => value switch
+    {
+        CssKeyword { Value: Keyword.Row } => GridAutoFlow.Row,
+        CssKeyword { Value: Keyword.Column } => GridAutoFlow.Column,
+        CssKeyword { Value: Keyword.Dense } => GridAutoFlow.RowDense,
+        CssList { Items: [CssKeyword { Value: var a }, CssKeyword { Value: var b }] } => (a, b) switch
+        {
+            (Keyword.Row, Keyword.Dense) or (Keyword.Dense, Keyword.Row) => GridAutoFlow.RowDense,
+            (Keyword.Column, Keyword.Dense) or (Keyword.Dense, Keyword.Column) => GridAutoFlow.ColumnDense,
+            _ => null,
+        },
+        _ => null,
+    };
+
+    // <grid-line> (§8.3): auto | <custom-ident> | [<integer> && <custom-ident>?] | [span && [<integer> || <custom-ident>]].
+    private static GridLine? GridLineOf(CssValue value)
+    {
+        var items = value is CssList list ? list.Items : [value];
+        if (items is [CssKeyword { Value: Keyword.Auto }])
+        {
+            return default(GridLine);
+        }
+
+        var span = false;
+        int? number = null;
+        string? name = null;
+        foreach (var item in items)
+        {
+            switch (item)
+            {
+                case CssKeyword { Value: Keyword.Span } when !span:
+                    span = true;
+                    break;
+                case CssInteger integer when number is null && integer.Value != 0:
+                    number = Math.Clamp(integer.Value, -10000, 10000);
+                    break;
+                case CssCustomIdent ident when name is null && !ident.Value.Equals("span", StringComparison.OrdinalIgnoreCase)
+                    && !ident.Value.Equals("auto", StringComparison.OrdinalIgnoreCase):
+                    name = ident.Value;
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        if (span)
+        {
+            return number is null or > 0 && (number is not null || name is not null)
+                ? new GridLine(GridLineKind.Span, number ?? 1, name)
+                : null;
+        }
+
+        return number is not null || name is not null ? new GridLine(GridLineKind.Line, number ?? 0, name) : null;
+    }
 
     private static T? Enum<T>(CssValue value)
         where T : struct, System.Enum =>
@@ -600,6 +1031,136 @@ internal static class StyleComputer
         _ => null,
     };
 
+    // CSS Fonts 4, 2.3: the keywords as percentages of the normal width; negative percentages are invalid.
+    private static float? FontStretch(CssValue value) => value switch
+    {
+        CssPercentage percentage when percentage.Value >= 0 => percentage.Value,
+        CssKeyword { Value: var keyword } => keyword switch
+        {
+            Keyword.UltraCondensed => 50,
+            Keyword.ExtraCondensed => 62.5f,
+            Keyword.Condensed => 75,
+            Keyword.SemiCondensed => 87.5f,
+            Keyword.Normal => 100,
+            Keyword.SemiExpanded => 112.5f,
+            Keyword.Expanded => 125,
+            Keyword.ExtraExpanded => 150,
+            Keyword.UltraExpanded => 200,
+            _ => null,
+        },
+        _ => null,
+    };
+
+    // normal, or at most one value of each group: figures, spacing, fractions, plus ordinal and slashed-zero.
+    private static FontVariantNumeric? VariantNumeric(CssValue value)
+    {
+        if (value is CssKeyword { Value: Keyword.Normal })
+        {
+            return FontVariantNumeric.Normal;
+        }
+
+        var result = FontVariantNumeric.Normal;
+        foreach (var item in value is CssList list ? list.Items : [value])
+        {
+            FontVariantNumeric? flag = item is CssKeyword { Value: var keyword } ? keyword switch
+            {
+                Keyword.LiningNums => FontVariantNumeric.LiningNums,
+                Keyword.OldstyleNums => FontVariantNumeric.OldstyleNums,
+                Keyword.ProportionalNums => FontVariantNumeric.ProportionalNums,
+                Keyword.TabularNums => FontVariantNumeric.TabularNums,
+                Keyword.DiagonalFractions => FontVariantNumeric.DiagonalFractions,
+                Keyword.StackedFractions => FontVariantNumeric.StackedFractions,
+                Keyword.Ordinal => FontVariantNumeric.Ordinal,
+                Keyword.SlashedZero => FontVariantNumeric.SlashedZero,
+                _ => null,
+            } : null;
+            if (flag is not { } f || (result & Group(f)) != 0)
+            {
+                return null;
+            }
+
+            result |= f;
+        }
+
+        return result;
+
+        static FontVariantNumeric Group(FontVariantNumeric flag) => flag switch
+        {
+            FontVariantNumeric.LiningNums or FontVariantNumeric.OldstyleNums => FontVariantNumeric.LiningNums | FontVariantNumeric.OldstyleNums,
+            FontVariantNumeric.ProportionalNums or FontVariantNumeric.TabularNums => FontVariantNumeric.ProportionalNums | FontVariantNumeric.TabularNums,
+            FontVariantNumeric.DiagonalFractions or FontVariantNumeric.StackedFractions => FontVariantNumeric.DiagonalFractions | FontVariantNumeric.StackedFractions,
+            _ => flag,
+        };
+    }
+
+    // normal, none, or at most one value (on or off) of each group: common, discretionary, historical, contextual.
+    private static FontVariantLigatures? VariantLigatures(CssValue value)
+    {
+        switch (value)
+        {
+            case CssKeyword { Value: Keyword.Normal }:
+                return FontVariantLigatures.Normal;
+            case CssKeyword { Value: Keyword.None }:
+                return FontVariantLigatures.NoLigatures;
+        }
+
+        var result = FontVariantLigatures.Normal;
+        foreach (var item in value is CssList list ? list.Items : [value])
+        {
+            (FontVariantLigatures Flag, FontVariantLigatures Group)? entry = item is CssKeyword { Value: var keyword } ? keyword switch
+            {
+                Keyword.CommonLigatures or Keyword.NoCommonLigatures =>
+                    (keyword == Keyword.CommonLigatures ? FontVariantLigatures.CommonLigatures : FontVariantLigatures.NoCommonLigatures,
+                        FontVariantLigatures.CommonLigatures | FontVariantLigatures.NoCommonLigatures),
+                Keyword.DiscretionaryLigatures or Keyword.NoDiscretionaryLigatures =>
+                    (keyword == Keyword.DiscretionaryLigatures ? FontVariantLigatures.DiscretionaryLigatures : FontVariantLigatures.NoDiscretionaryLigatures,
+                        FontVariantLigatures.DiscretionaryLigatures | FontVariantLigatures.NoDiscretionaryLigatures),
+                Keyword.HistoricalLigatures or Keyword.NoHistoricalLigatures =>
+                    (keyword == Keyword.HistoricalLigatures ? FontVariantLigatures.HistoricalLigatures : FontVariantLigatures.NoHistoricalLigatures,
+                        FontVariantLigatures.HistoricalLigatures | FontVariantLigatures.NoHistoricalLigatures),
+                Keyword.Contextual or Keyword.NoContextual =>
+                    (keyword == Keyword.Contextual ? FontVariantLigatures.Contextual : FontVariantLigatures.NoContextual,
+                        FontVariantLigatures.Contextual | FontVariantLigatures.NoContextual),
+                _ => null,
+            } : null;
+            if (entry is not { } e || (result & e.Group) != 0)
+            {
+                return null;
+            }
+
+            result |= e.Flag;
+        }
+
+        return result;
+    }
+
+    // normal (empty) or the list the parser built: per item the tag string and its integer value.
+    private static IReadOnlyList<FontFeatureSetting>? FeatureSettings(CssValue value)
+    {
+        if (value is CssKeyword { Value: Keyword.Normal })
+        {
+            return [];
+        }
+
+        if (value is not CssList { Separator: ListSeparator.Comma } list)
+        {
+            return null;
+        }
+
+        var result = new List<FontFeatureSetting>(list.Items.Count);
+        foreach (var item in list.Items)
+        {
+            if (item is not CssList { Items: [CssString tag, CssInteger setting] })
+            {
+                return null;
+            }
+
+            result.Add(new FontFeatureSetting(tag.Value, setting.Value));
+        }
+
+        return result;
+    }
+
     private static TextDecorationLine? DecorationLine(CssValue value)
     {
         var items = value is CssList list ? list.Items : [value];
@@ -634,35 +1195,38 @@ internal static class StyleComputer
         _ => lengths.Px(value) is { } px ? new VerticalAlign(VerticalAlignKind.Length, px) : null,
     };
 
-    private static BackgroundRepeat? Repeat(CssValue value) => value switch
+    private static AspectRatio? AspectRatioOf(CssValue value) => value switch
     {
-        CssList { Items: [CssKeyword { Value: Keyword.Repeat }, CssKeyword { Value: Keyword.NoRepeat }] } => BackgroundRepeat.RepeatX,
-        CssList { Items: [CssKeyword { Value: Keyword.NoRepeat }, CssKeyword { Value: Keyword.Repeat }] } => BackgroundRepeat.RepeatY,
-        CssList { Items: [var x, var y] } when x == y => Enum<BackgroundRepeat>(x),
-        _ => Enum<BackgroundRepeat>(value),
+        CssKeyword { Value: Keyword.Auto } => default(AspectRatio),
+        CssList { Separator: ListSeparator.Slash, Items: [CssNumber width, CssNumber height] } => Ratio(width.Value, height.Value, false),
+        CssList { Items: [CssKeyword { Value: Keyword.Auto }, CssList { Items: [CssNumber width, CssNumber height] }] } => Ratio(width.Value, height.Value, true),
+        _ => null,
     };
 
-    private static LengthPercentage? BackgroundPosition(CssValue value, Lengths lengths, Keyword start, Keyword end) => value switch
-    {
-        CssKeyword { Value: var keyword } when keyword == start => new LengthPercentage(0, true),
-        CssKeyword { Value: Keyword.Center } => new LengthPercentage(50, true),
-        CssKeyword { Value: var keyword } when keyword == end => new LengthPercentage(100, true),
-        _ => lengths.Lp(value),
-    };
+    // A degenerate ratio (a zero on either side) behaves as auto.
+    private static AspectRatio Ratio(float width, float height, bool preferNatural) =>
+        width > 0 && height > 0 ? new AspectRatio(width / height, preferNatural) : new AspectRatio(0, preferNatural);
 
-    private static BackgroundSize? BackgroundSizeOf(CssValue value, Lengths lengths)
+    // object-position with one or two values (keywords, lengths, percentages); the three- and four-value forms drop it.
+    private static (LengthPercentage X, LengthPercentage Y)? ObjectPositionOf(CssValue value, Lengths lengths)
     {
-        var auto = new LengthPercentageAuto(0, LengthKind.Auto);
-        return value switch
+        var center = new LengthPercentage(50, true);
+        if (value is not CssList { Items: [var first, var second] })
         {
-            CssKeyword { Value: Keyword.Cover } => new BackgroundSize(BackgroundSizeKind.Cover, auto, auto),
-            CssKeyword { Value: Keyword.Contain } => new BackgroundSize(BackgroundSizeKind.Contain, auto, auto),
-            CssKeyword { Value: Keyword.Auto } => new BackgroundSize(BackgroundSizeKind.Auto, auto, auto),
-            CssList { Items: [var w, var h] } when lengths.Lpa(w, true) is { } width && lengths.Lpa(h, true) is { } height =>
-                new BackgroundSize(BackgroundSizeKind.Explicit, width, height),
-            _ when lengths.Lpa(value, true) is { } width => new BackgroundSize(BackgroundSizeKind.Explicit, width, auto),
-            _ => null,
-        };
+            return value is CssKeyword { Value: Keyword.Top or Keyword.Bottom }
+                ? (center, BackgroundPosition(value, lengths, Keyword.Top, Keyword.Bottom)!.Value)
+                : BackgroundPosition(value, lengths, Keyword.Left, Keyword.Right) is { } x ? (x, center) : null;
+        }
+
+        if (first is CssKeyword { Value: Keyword.Top or Keyword.Bottom } || second is CssKeyword { Value: Keyword.Left or Keyword.Right })
+        {
+            (first, second) = (second, first);
+        }
+
+        return BackgroundPosition(first, lengths, Keyword.Left, Keyword.Right) is { } px
+            && BackgroundPosition(second, lengths, Keyword.Top, Keyword.Bottom) is { } py
+            ? (px, py)
+            : null;
     }
 
     private static ListStyleType? ListStyle(CssValue value) => value switch
@@ -670,6 +1234,193 @@ internal static class StyleComputer
         CssKeyword { Value: Keyword.LowerLatin } => ListStyleType.LowerAlpha,
         CssKeyword { Value: Keyword.UpperLatin } => ListStyleType.UpperAlpha,
         _ => Enum<ListStyleType>(value),
+    };
+
+    /// <summary>none, or a comma list of shadows as the mapper builds them; null drops the declaration.</summary>
+    private static Shadow[]? Shadows(CssValue value, Lengths lengths, Color currentColor)
+    {
+        if (value is CssKeyword { Value: Keyword.None })
+        {
+            return [];
+        }
+
+        if (value is not CssList { Separator: ListSeparator.Comma, Items: var items })
+        {
+            return null;
+        }
+
+        var shadows = new Shadow[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] is not CssList { Items: var parts })
+            {
+                return null;
+            }
+
+            var inset = false;
+            var color = currentColor;
+            var isCurrentColor = true;
+            var px = new List<float>(4);
+            foreach (var part in parts)
+            {
+                switch (part)
+                {
+                    case CssKeyword { Value: Keyword.Inset }:
+                        inset = true;
+                        break;
+                    case CssKeyword { Value: Keyword.CurrentColor }:
+                        color = currentColor;
+                        isCurrentColor = true;
+                        break;
+                    case CssColorValue given:
+                        color = given.Value;
+                        isCurrentColor = false;
+                        break;
+                    default:
+                        if (lengths.Px(part) is not { } length)
+                        {
+                            return null;
+                        }
+
+                        px.Add(length);
+                        break;
+                }
+            }
+
+            // Two to four lengths; a negative blur is invalid (CSS Backgrounds 3, §7.1).
+            if (px.Count is < 2 or > 4 || (px.Count > 2 && px[2] < 0))
+            {
+                return null;
+            }
+
+            shadows[i] = new Shadow(px[0], px[1], px.Count > 2 ? px[2] : 0, px.Count > 3 ? px[3] : 0, color, inset, isCurrentColor);
+        }
+
+        return shadows;
+    }
+
+    /// <summary>The shadows with every currentcolor resolved against the color; the same list when none has currentcolor.</summary>
+    private static IReadOnlyList<Shadow> WithCurrentColor(IReadOnlyList<Shadow> shadows, Color color)
+    {
+        if (!shadows.Any(shadow => shadow.IsCurrentColor && shadow.Color != color))
+        {
+            return shadows;
+        }
+
+        return [.. shadows.Select(shadow => shadow.IsCurrentColor ? shadow with { Color = color } : shadow)];
+    }
+
+    /// <summary>The functions of transform with lengths in px and angles in degrees; null if one cannot be computed.</summary>
+    private static List<TransformFunction>? TransformList(CssValue value, Lengths lengths)
+    {
+        var items = value is CssList list ? list.Items : [value];
+        var result = new List<TransformFunction>(items.Count);
+        foreach (var item in items)
+        {
+            if (item is not CssFunction function || TransformFunctionOf(function, lengths) is not { } computed)
+            {
+                return null;
+            }
+
+            result.Add(computed);
+        }
+
+        return result;
+    }
+
+    private static TransformFunction? TransformFunctionOf(CssFunction function, Lengths lengths)
+    {
+        var zero = new LengthPercentage(0, false);
+        var args = function.Arguments;
+        return (function.Name, args.Count) switch
+        {
+            ("translate", 1) when TransformLength(args[0], lengths) is { } x => new TranslateTransform(x, zero),
+            ("translate", 2) when TransformLength(args[0], lengths) is { } x && TransformLength(args[1], lengths) is { } y => new TranslateTransform(x, y),
+            ("translatex", 1) when TransformLength(args[0], lengths) is { } x => new TranslateTransform(x, zero),
+            ("translatey", 1) when TransformLength(args[0], lengths) is { } y => new TranslateTransform(zero, y),
+            ("scale", 1) when Factor(args[0]) is { } f => new ScaleTransform(f, f),
+            ("scale", 2) when Factor(args[0]) is { } x && Factor(args[1]) is { } y => new ScaleTransform(x, y),
+            ("scalex", 1) when Factor(args[0]) is { } x => new ScaleTransform(x, 1),
+            ("scaley", 1) when Factor(args[0]) is { } y => new ScaleTransform(1, y),
+            ("rotate", 1) when Degrees(args[0]) is { } a => new RotateTransform(a),
+            ("skew", 1) when Degrees(args[0]) is { } x => new SkewTransform(x, 0),
+            ("skew", 2) when Degrees(args[0]) is { } x && Degrees(args[1]) is { } y => new SkewTransform(x, y),
+            ("skewx", 1) when Degrees(args[0]) is { } x => new SkewTransform(x, 0),
+            ("skewy", 1) when Degrees(args[0]) is { } y => new SkewTransform(0, y),
+            ("matrix", 6) when args.All(a => a is CssNumber) => new MatrixTransform(Number(args[0]), Number(args[1]), Number(args[2]),
+                Number(args[3]), Number(args[4]), Number(args[5])),
+            _ => null,
+        };
+
+        static float Number(CssValue value) => ((CssNumber)value).Value;
+    }
+
+    // A unitless zero is the length 0.
+    private static LengthPercentage? TransformLength(CssValue value, Lengths lengths) =>
+        value is CssNumber { Value: 0 } ? new LengthPercentage(0, false) : lengths.Lp(value);
+
+    private static float? Factor(CssValue value) => value switch
+    {
+        CssNumber number => number.Value,
+        CssPercentage percentage => percentage.Value / 100,
+        _ => null,
+    };
+
+    /// <summary>An angle in degrees (CSS Values 4, §7.1); a unitless zero is 0deg.</summary>
+    private static float? Degrees(CssValue value) => value switch
+    {
+        CssAngle { Unit: AngleUnit.Deg } angle => angle.Value,
+        CssAngle { Unit: AngleUnit.Rad } angle => angle.Value * 180 / MathF.PI,
+        CssAngle { Unit: AngleUnit.Grad } angle => angle.Value * 0.9f,
+        CssAngle { Unit: AngleUnit.Turn } angle => angle.Value * 360,
+        CssNumber { Value: 0 } => 0,
+        _ => null,
+    };
+
+    /// <summary>
+    /// transform-origin (CSS Transforms 1, §6): one or two keywords, lengths or percentages; a vertical keyword first is swapped.
+    /// A third value (the z offset) only matters in 3D and is ignored.
+    /// </summary>
+    private static (LengthPercentage X, LengthPercentage Y)? Origin(CssValue value, Lengths lengths)
+    {
+        var center = new LengthPercentage(50, true);
+        var items = value is CssList list ? list.Items : [value];
+        if (items.Count == 1)
+        {
+            return items[0] switch
+            {
+                CssKeyword { Value: Keyword.Top or Keyword.Bottom } => Vertical(items[0], lengths) is { } y ? (center, y) : null,
+                _ => Horizontal(items[0], lengths) is { } x ? (x, center) : null,
+            };
+        }
+
+        if (items.Count is not (2 or 3))
+        {
+            return null;
+        }
+
+        var (first, second) = items[0] is CssKeyword { Value: Keyword.Top or Keyword.Bottom } || items[1] is CssKeyword { Value: Keyword.Left or Keyword.Right }
+            ? (items[1], items[0])
+            : (items[0], items[1]);
+        return Horizontal(first, lengths) is { } h && Vertical(second, lengths) is { } v ? (h, v) : null;
+    }
+
+    private static LengthPercentage? Horizontal(CssValue value, Lengths lengths) => value switch
+    {
+        CssKeyword { Value: Keyword.Left } => new LengthPercentage(0, true),
+        CssKeyword { Value: Keyword.Center } => new LengthPercentage(50, true),
+        CssKeyword { Value: Keyword.Right } => new LengthPercentage(100, true),
+        CssKeyword => null,
+        _ => TransformLength(value, lengths),
+    };
+
+    private static LengthPercentage? Vertical(CssValue value, Lengths lengths) => value switch
+    {
+        CssKeyword { Value: Keyword.Top } => new LengthPercentage(0, true),
+        CssKeyword { Value: Keyword.Center } => new LengthPercentage(50, true),
+        CssKeyword { Value: Keyword.Bottom } => new LengthPercentage(100, true),
+        CssKeyword => null,
+        _ => TransformLength(value, lengths),
     };
 
     private static int Span(string? attribute, int min, int max) =>
@@ -684,6 +1435,7 @@ internal static class StyleComputer
         {
             CssLength length => Px(length),
             CssCalc calc => calc.Terms.Sum(Px),
+            CssMath math => Compute(math.Expression) is CalcLength { Unit: LengthUnit.Px } px ? px.Value : null,
             _ => null,
         };
 
@@ -691,13 +1443,41 @@ internal static class StyleComputer
         {
             CssKeyword { Value: Keyword.Auto } => new LengthPercentageAuto(0, LengthKind.Auto),
             CssPercentage percentage when !nonNegative || percentage.Value >= 0 => new LengthPercentageAuto(percentage.Value, LengthKind.Percentage),
+            CssCalc or CssMath => MathValue(value, nonNegative) switch
+            {
+                CalcLength length => new LengthPercentageAuto(length.Value, LengthKind.Length),
+                CalcPercentage percentage => new LengthPercentageAuto(percentage.Value, LengthKind.Percentage),
+                var calc => new LengthPercentageAuto(0, LengthKind.Percentage) { Calc = calc },
+            },
             _ when Px(value) is { } px && (!nonNegative || px >= 0) => new LengthPercentageAuto(px, LengthKind.Length),
             _ => null,
         };
 
+        /// <summary>width, height, min-width, min-height: auto, a length, a percentage or a sizing keyword.</summary>
+        public LengthPercentageAuto? Size(CssValue value) => value switch
+        {
+            CssKeyword { Value: Keyword.MinContent } => new LengthPercentageAuto(0, LengthKind.MinContent),
+            CssKeyword { Value: Keyword.MaxContent } => new LengthPercentageAuto(0, LengthKind.MaxContent),
+            CssKeyword { Value: Keyword.FitContent } => new LengthPercentageAuto(0, LengthKind.FitContent),
+            CssFitContent { Limit: var limit } when Px(limit) is { } px && px >= 0 => new LengthPercentageAuto(px, LengthKind.FitContentLength),
+            _ => Lpa(value, nonNegative: true),
+        };
+
+        /// <summary>max-width, max-height: none, a length, a percentage or a sizing keyword.</summary>
+        public MaxSize? MaxSizeOf(CssValue value) => value is CssKeyword { Value: Keyword.Auto } ? null
+            : value is CssCalc or CssMath ? Max(value)
+            : Size(value) is { Kind: not LengthKind.Auto } size ? new MaxSize(size.Value, size.Kind)
+            : Max(value);
+
         public LengthPercentage? Lp(CssValue value, bool nonNegative = false) => value switch
         {
             CssPercentage percentage when !nonNegative || percentage.Value >= 0 => new LengthPercentage(percentage.Value, true),
+            CssCalc or CssMath => MathValue(value, nonNegative) switch
+            {
+                CalcLength length => new LengthPercentage(length.Value, false),
+                CalcPercentage percentage => new LengthPercentage(percentage.Value, true),
+                var calc => new LengthPercentage(0, true) { Calc = calc },
+            },
             _ when Px(value) is { } px && (!nonNegative || px >= 0) => new LengthPercentage(px, false),
             _ => null,
         };
@@ -706,9 +1486,55 @@ internal static class StyleComputer
         {
             CssKeyword { Value: Keyword.None } => new MaxSize(0, LengthKind.None),
             CssPercentage { Value: >= 0 } percentage => new MaxSize(percentage.Value, LengthKind.Percentage),
+            CssCalc or CssMath => MathValue(value, nonNegative: true) switch
+            {
+                CalcLength length => new MaxSize(length.Value, LengthKind.Length),
+                CalcPercentage percentage => new MaxSize(percentage.Value, LengthKind.Percentage),
+                var calc => new MaxSize(0, LengthKind.Percentage) { Calc = calc },
+            },
             _ when Px(value) is { } px && px >= 0 => new MaxSize(px, LengthKind.Length),
             _ => null,
         };
+
+        /// <summary>
+        /// A math value at computed-value time: lengths in px, percentages kept, folded where no percentage is left.
+        /// A property that takes no negative values clamps the result at 0 (CSS Values 4, 10.12).
+        /// </summary>
+        private CalcNode MathValue(CssValue value, bool nonNegative)
+        {
+            var node = value is CssMath math ? Compute(math.Expression) : new CalcLength(Px(value) ?? 0, LengthUnit.Px);
+            return !nonNegative ? node
+                : node switch
+                {
+                    CalcLength length => length with { Value = Math.Max(0, length.Value) },
+                    CalcPercentage percentage => percentage with { Value = Math.Max(0, percentage.Value) },
+                    _ => new CalcMax(node, new CalcLength(0, LengthUnit.Px)),
+                };
+        }
+
+        /// <summary>Lengths of the expression in px; subtrees without percentages and sums of percentages folded to one node.</summary>
+        public CalcNode Compute(CalcNode node)
+        {
+            CalcNode result = node switch
+            {
+                CalcLength length => new CalcLength(Px(new CssLength(length.Value, length.Unit)), LengthUnit.Px),
+                CalcSum sum => new CalcSum(Compute(sum.Left), Compute(sum.Right)),
+                CalcProduct product => new CalcProduct(Compute(product.Value), product.Factor),
+                CalcMin min => new CalcMin(Compute(min.Left), Compute(min.Right)),
+                CalcMax max => new CalcMax(Compute(max.Left), Compute(max.Right)),
+                _ => node,
+            };
+
+            return result switch
+            {
+                CalcSum { Left: CalcLength, Right: CalcLength } or CalcProduct { Value: CalcLength }
+                    or CalcMin { Left: CalcLength, Right: CalcLength } or CalcMax { Left: CalcLength, Right: CalcLength } =>
+                    new CalcLength(result.Resolve(0), LengthUnit.Px),
+                CalcSum { Left: CalcPercentage a, Right: CalcPercentage b } => new CalcPercentage(a.Value + b.Value),
+                CalcProduct { Value: CalcPercentage p } => new CalcPercentage(p.Value * ((CalcProduct)result).Factor),
+                _ => result,
+            };
+        }
 
         public CornerRadius? Radius(CssValue value) => value switch
         {

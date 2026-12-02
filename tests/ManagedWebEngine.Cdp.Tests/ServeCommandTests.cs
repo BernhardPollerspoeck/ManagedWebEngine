@@ -1,0 +1,92 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace ManagedWebEngine.Cdp.Tests;
+
+/// <summary>The headless host's "serve" command as a process: each way of stopping it ends with exit code 0.</summary>
+public sealed class ServeCommandTests
+{
+    private const int SigInt = 2;
+    private const int SigTerm = 15;
+
+    [Fact]
+    public async Task Browser_close_ends_the_process_with_exit_code_0()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (process, browserUrl) = await StartServeAsync();
+        using var _ = process;
+        await using (var client = await CdpTestClient.ConnectAsync(browserUrl, ct))
+        {
+            await client.SendAsync("Browser.close");
+        }
+
+        await AssertExitsWithZeroAsync(process);
+    }
+
+    [Theory]
+    [InlineData(SigInt)]
+    [InlineData(SigTerm)]
+    public async Task Sigint_and_sigterm_end_the_process_with_exit_code_0(int signal)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX signals are sent with kill(2), which Windows does not have.");
+        var (process, _) = await StartServeAsync();
+        using var started = process;
+
+        Assert.Equal(0, Kill(process.Id, signal));
+
+        await AssertExitsWithZeroAsync(process);
+    }
+
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static extern int Kill(int pid, int signal);
+
+    private static async Task<(Process Process, string BrowserUrl)> StartServeAsync()
+    {
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var argument in new[]
+                 {
+                     Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Host.Headless.dll"), "serve", "--cdp-port", "0",
+                     "--width", "320", "--height", "240",
+                 })
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        var process = Process.Start(start)!;
+        string? line;
+        try
+        {
+            line = await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        catch (TimeoutException)
+        {
+            process.Kill();
+            throw;
+        }
+
+        const string Prefix = "DevTools listening on ";
+        Assert.True(line?.StartsWith(Prefix, StringComparison.Ordinal) == true, $"Unexpected output: {line}");
+        return (process, line![Prefix.Length..]);
+    }
+
+    private static async Task AssertExitsWithZeroAsync(Process process)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill();
+            Assert.Fail("The serve process did not end within 20 s.");
+        }
+
+        Assert.True(process.ExitCode == 0, $"Exit code {process.ExitCode}: {await process.StandardError.ReadToEndAsync()}");
+    }
+}

@@ -1,4 +1,5 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Paint;
@@ -89,7 +90,7 @@ public abstract class PaintPhaseContract
     }
 
     [Fact]
-    public void Relative_offset_moves_the_box_and_its_descendants()
+    public void Relative_offset_is_already_in_the_fragment_offset_and_not_applied_again()
     {
         var inner = Box(new Point(5, 5), new Size(10, 10), Block(Blue));
         var style = Block(Red) with
@@ -98,7 +99,8 @@ public abstract class PaintPhaseContract
             Left = new LengthPercentageAuto(10, LengthKind.Percentage),
             Bottom = new LengthPercentageAuto(4, LengthKind.Length),
         };
-        var moved = Box(new Point(0, 0), new Size(20, 20), style, [inner]);
+        // Layout has placed the box at its offset position (left 10% of 100, bottom 4).
+        var moved = Box(new Point(10, -4), new Size(20, 20), style, [inner]);
         var root = Box(default, new Size(100, 100), ComputedStyle.Initial, [moved]);
 
         var items = Build(root);
@@ -185,16 +187,158 @@ public abstract class PaintPhaseContract
     {
         var style = ComputedStyle.Initial with
         {
-            BackgroundRepeat = BackgroundRepeat.NoRepeat,
-            BackgroundPositionX = new LengthPercentage(50, true),
-            BackgroundPositionY = new LengthPercentage(10, false),
+            BackgroundLayers =
+            [
+                BackgroundLayer.Initial with
+                {
+                    Image = new UrlImage(TestUrl),
+                    Repeat = BackgroundRepeat.NoRepeat,
+                    PositionX = new LengthPercentage(50, true),
+                    PositionY = new LengthPercentage(10, false),
+                },
+            ],
         };
         var root = Box(default, new Size(100, 50), style, border: new Edges(1, 1, 1, 1),
-            background: new BackgroundImage(new ImageId(3), new Size(20, 10)));
+            background: [new BackgroundImage(new ImageId(3), new Size(20, 10))]);
 
         var items = Build(root);
 
         Assert.Equal<DisplayItem>([new DrawImageTiled(new ImageId(3), new Rect(0, 0, 100, 50), new Rect(40, 11, 20, 10), TileRepeat.None)], items);
+    }
+
+    [Fact]
+    public void Layers_paint_bottom_to_top_each_in_its_clip_box()
+    {
+        var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(Red, null), new GradientStop(Blue, null)]) { Angle = 90 };
+        var style = ComputedStyle.Initial with
+        {
+            BackgroundColor = Green,
+            BackgroundLayers =
+            [
+                BackgroundLayer.Initial with { Image = gradient, Clip = BackgroundBox.ContentBox, Origin = BackgroundBox.ContentBox },
+                BackgroundLayer.Initial with { Image = new UrlImage(TestUrl), Clip = BackgroundBox.PaddingBox, Repeat = BackgroundRepeat.NoRepeat },
+            ],
+        };
+        var border = new Edges(2, 2, 2, 2);
+        var padding = new Edges(3, 3, 3, 3);
+        var box = new BlockContainerBox(null, style, false, false);
+        var root = new BoxFragment(default, new Size(100, 50), box, style, border, padding, [], false,
+            [null, new BackgroundImage(new ImageId(3), new Size(20, 10))]);
+
+        var items = Build(root);
+
+        // The colour is clipped like the bottom layer (the image, padding box); the top layer (the gradient) comes last.
+        Assert.Equal(3, items.Count);
+        Assert.Equal(new FillRect(new Rect(2, 2, 96, 46), Green), items[0]);
+        Assert.Equal(new DrawImageTiled(new ImageId(3), new Rect(2, 2, 96, 46), new Rect(2, 2, 20, 10), TileRepeat.None), items[1]);
+        var draw = Assert.IsType<DrawGradient>(items[2]);
+        Assert.Equal((new Rect(5, 5, 90, 40), new Rect(5, 5, 90, 40), TileRepeat.Both), (draw.Area, draw.Tile, draw.Repeat));
+        Assert.Equal(GradientPaintKind.Linear, draw.Gradient.Kind);
+        Assert.Equal(0, draw.Gradient.Start.X, 3);
+        Assert.Equal(20, draw.Gradient.Start.Y, 3);
+        Assert.Equal(90, draw.Gradient.End.X, 3);
+        Assert.Equal(20, draw.Gradient.End.Y, 3);
+        Assert.Equal([new GradientColorStop(0, Red), new GradientColorStop(1, Blue)], draw.Gradient.Stops);
+    }
+
+    [Fact]
+    public void Corner_direction_is_resolved_against_the_box()
+    {
+        var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(Red, null), new GradientStop(Blue, null)]) { Corner = GradientCorner.TopRight };
+        var style = ComputedStyle.Initial with { BackgroundLayers = [BackgroundLayer.Initial with { Image = gradient }] };
+
+        var draw = Assert.IsType<DrawGradient>(Assert.Single(Build(Box(default, new Size(200, 100), style))));
+
+        // The 50% line runs from the top-left to the bottom-right corner: the line is perpendicular to that diagonal.
+        var (start, end) = (draw.Gradient.Start, draw.Gradient.End);
+        var direction = new Point(end.X - start.X, end.Y - start.Y);
+        Assert.Equal(0, direction.X * 200 + direction.Y * 100, 2);
+        Assert.True(direction.X > 0 && direction.Y < 0);
+        Assert.Equal(100, (start.X + end.X) / 2, 3);
+        Assert.Equal(50, (start.Y + end.Y) / 2, 3);
+    }
+
+    [Fact]
+    public void Plain_conic_gradient_spans_the_whole_turn_from_its_angle()
+    {
+        var gradient = new Gradient(GradientKind.Conic, false,
+        [
+            new GradientStop(Red, new LengthPercentage(30, true)), new GradientStop(Green, new LengthPercentage(30, true)),
+            new GradientStop(Green, new LengthPercentage(60, true)), new GradientStop(Blue, new LengthPercentage(60, true)),
+        ]) { Angle = 45 };
+        var style = ComputedStyle.Initial with { BackgroundLayers = [BackgroundLayer.Initial with { Image = gradient }] };
+
+        var paint = Assert.IsType<DrawGradient>(Assert.Single(Build(Box(default, new Size(100, 100), style)))).Gradient;
+
+        // Before the first stop the first colour holds: the stops keep their place in the turn instead of starting it.
+        Assert.Equal((45f, 405f), (paint.From, paint.To));
+        Assert.Equal(
+            [new GradientColorStop(0.3f, Red), new GradientColorStop(0.3f, Green), new GradientColorStop(0.6f, Green), new GradientColorStop(0.6f, Blue)],
+            paint.Stops.Select(stop => stop with { Offset = MathF.Round(stop.Offset, 4) }));
+    }
+
+    [Fact]
+    public void Fixed_layers_are_positioned_in_the_viewport()
+    {
+        var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(Red, null), new GradientStop(Blue, null)]);
+        var style = ComputedStyle.Initial with
+        {
+            BackgroundLayers = [BackgroundLayer.Initial with { Image = gradient, Attachment = BackgroundAttachment.Fixed }],
+        };
+
+        var draw = Assert.IsType<DrawGradient>(Assert.Single(Build(Box(new Point(10, 300), new Size(100, 50), style))));
+
+        Assert.Equal(new Rect(10, 300, 100, 50), draw.Area);
+        Assert.Equal(new Rect(0, 0, Viewport.Width, Viewport.Height), draw.Tile);
+    }
+
+    [Fact]
+    public void Background_clip_text_clips_to_the_glyphs_of_the_box()
+    {
+        var gradient = new Gradient(GradientKind.Linear, false, [new GradientStop(Red, null), new GradientStop(Blue, null)]);
+        var style = ComputedStyle.Initial with
+        {
+            BackgroundLayers = [BackgroundLayer.Initial with { Image = gradient, Clip = BackgroundBox.Text }],
+        };
+        var root = Box(default, new Size(100, 20), style, [Text(new Point(4, 0), "ab", ComputedStyle.Initial)]);
+
+        var items = Build(root);
+
+        var clip = Assert.IsType<PushGlyphClip>(items[0]);
+        Assert.Equal(new Point(4, 16), Assert.Single(clip.Runs).Origin);
+        Assert.IsType<DrawGradient>(items[1]);
+        Assert.IsType<PopClip>(items[2]);
+    }
+
+    [Fact]
+    public void Background_image_with_only_a_ratio_is_contained_in_the_padding_box()
+    {
+        // An SVG with only a viewBox: no natural size, ratio 2:1; background-size auto sizes it as contain (98x48 area).
+        var style = ComputedStyle.Initial with
+        {
+            BackgroundLayers = [BackgroundLayer.Initial with { Image = new UrlImage(TestUrl), Repeat = BackgroundRepeat.NoRepeat }],
+        };
+        var root = Box(default, new Size(100, 50), style, border: new Edges(1, 1, 1, 1),
+            background: [new BackgroundImage(new ImageId(3), default, 2)]);
+
+        var items = Build(root);
+
+        Assert.Equal<DisplayItem>([new DrawImageTiled(new ImageId(3), new Rect(0, 0, 100, 50), new Rect(1, 1, 96, 48), TileRepeat.None)], items);
+    }
+
+    [Fact]
+    public void Background_image_without_size_and_ratio_fills_the_padding_box()
+    {
+        var style = ComputedStyle.Initial with
+        {
+            BackgroundLayers = [BackgroundLayer.Initial with { Image = new UrlImage(TestUrl), Repeat = BackgroundRepeat.NoRepeat }],
+        };
+        var root = Box(default, new Size(100, 50), style, border: new Edges(1, 1, 1, 1),
+            background: [new BackgroundImage(new ImageId(3), default)]);
+
+        var items = Build(root);
+
+        Assert.Equal<DisplayItem>([new DrawImageTiled(new ImageId(3), new Rect(0, 0, 100, 50), new Rect(1, 1, 98, 48), TileRepeat.None)], items);
     }
 
     [Fact]
@@ -212,13 +356,101 @@ public abstract class PaintPhaseContract
         Assert.Equal<DisplayItem>([new FillRoundedRect(new Rect(0, 0, 100, 50), new CornerRadii(corner, corner, corner, corner), Red)], items);
     }
 
+    [Fact]
+    public void Transformed_box_is_wrapped_in_its_transform_around_the_origin()
+    {
+        var style = Block(Green) with { Transform = [new ScaleTransform(2, 2)] };
+        var child = Box(new Point(10, 20), new Size(40, 20), style);
+        var root = Box(default, new Size(100, 50), Block(Red), [child]);
+
+        var items = Build(root);
+
+        // transform-origin 50% 50% of the border box (10, 20, 40, 20): the point (30, 30) stays where it is.
+        Assert.Equal<DisplayItem>(
+        [
+            new FillRect(new Rect(0, 0, 100, 50), Red),
+            new PushTransform(new Matrix2D(2, 0, 0, 2, -30, -30)),
+            new FillRect(new Rect(10, 20, 40, 20), Green),
+            new PopTransform(),
+        ], items);
+    }
+
+    [Fact]
+    public void Transformed_box_paints_after_its_non_positioned_siblings()
+    {
+        var transformed = Box(new Point(0, 0), new Size(50, 50), Block(Green) with { Transform = [new TranslateTransform(new(10, false), new(50, true))] });
+        var later = Box(new Point(0, 50), new Size(50, 50), Block(Blue));
+        var root = Box(default, new Size(100, 100), Block(Red), [transformed, later]);
+
+        var items = Build(root);
+
+        // translate(10px, 50%): the percentage is of the box's own height.
+        Assert.Equal<DisplayItem>(
+        [
+            new FillRect(new Rect(0, 0, 100, 100), Red),
+            new FillRect(new Rect(0, 50, 50, 50), Blue),
+            new PushTransform(Matrix2D.Translation(10, 25)),
+            new FillRect(new Rect(0, 0, 50, 50), Green),
+            new PopTransform(),
+        ], items);
+    }
+
+    private static Url TestUrl => Url.TryParse("https://example.test/bg.png", null, out var url) ? url! : throw new InvalidOperationException();
+
+    [Fact]
+    public void Selected_text_gets_a_background_under_its_glyphs_and_another_colour()
+    {
+        var (root, node) = SelectableText(ComputedStyle.Initial with { Color = Green });
+        var selection = TextRange.Between(new TextPosition(node, 1), new TextPosition(node, 3));
+
+        var items = CreatePaintPhase().BuildDisplayList(new FragmentTree(root, root.Size), Viewport, selection).Items;
+
+        var background = Assert.IsType<FillRect>(items[0]);
+        Assert.Equal(new Rect(8, 0, 16, 20), background.Rect);
+        var glyphs = items.OfType<DrawGlyphs>().ToList();
+        Assert.Equal(2, glyphs.Count);
+        Assert.Equal([(ushort)'a', (ushort)'d'], glyphs[0].GlyphIds);
+        Assert.Equal([new Point(0, 0), new Point(24, 0)], glyphs[0].Positions);
+        Assert.Equal(Green, glyphs[0].Color);
+        Assert.Equal([(ushort)'b', (ushort)'c'], glyphs[1].GlyphIds);
+        Assert.NotEqual(Green, glyphs[1].Color);
+        Assert.NotEqual(background.Color, glyphs[1].Color);
+    }
+
+    [Fact]
+    public void Selected_text_with_user_select_none_is_painted_as_usual()
+    {
+        var (root, node) = SelectableText(ComputedStyle.Initial with { Color = Green, UserSelect = UserSelect.None });
+        var selection = TextRange.Between(new TextPosition(node, 0), new TextPosition(node, 4));
+
+        var items = CreatePaintPhase().BuildDisplayList(new FragmentTree(root, root.Size), Viewport, selection).Items;
+
+        var glyphs = Assert.IsType<DrawGlyphs>(Assert.Single(items));
+        Assert.Equal(Green, glyphs.Color);
+    }
+
+    // The text "abcd" of a DOM text node on one line.
+    private static (BoxFragment Root, Node Node) SelectableText(ComputedStyle style)
+    {
+        Url.TryParse("https://example.test/", null, out var url);
+        var node = new Document(url!).CreateTextNode("abcd");
+        var plain = Text(default, "abcd", style);
+        var text = new TextFragment(default, plain.Size, node, style, plain.Glyphs, plain.Baseline)
+        {
+            Text = "abcd",
+            SourceOffsets = [0, 1, 2, 3, 4],
+        };
+        var block = Box(default, new Size(100, 20), ComputedStyle.Initial, [new LineFragment(default, new Size(100, 20), [text], 16)]);
+        return (block, node);
+    }
+
     private List<DisplayItem> Build(BoxFragment root) =>
         [.. CreatePaintPhase().BuildDisplayList(new FragmentTree(root, root.Size), Viewport).Items];
 
     private static ComputedStyle Block(Color background) => ComputedStyle.Initial with { BackgroundColor = background };
 
     private static BoxFragment Box(Point offset, Size size, ComputedStyle style, IReadOnlyList<Fragment>? children = null,
-        Edges border = default, bool clips = false, BackgroundImage? background = null) =>
+        Edges border = default, bool clips = false, IReadOnlyList<BackgroundImage?>? background = null) =>
         new(offset, size, new BlockContainerBox(null, style, false, false, background), style, border, default, children ?? [], clips, background);
 
     /// <summary>One glyph per character, glyph id = code unit, 8 px advance, size 16.</summary>

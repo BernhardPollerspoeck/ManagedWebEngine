@@ -1,49 +1,92 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Layout.Paint;
 
 /// <summary>
-/// Builds the display list from the fragment tree in the painting order of CSS 2.2 Appendix E, for the features of M1:
+/// Builds the display list from the fragment tree in the painting order of CSS 2.2 Appendix E. Each stacking context paints:
 /// <list type="number">
-/// <item>the stacking context root's background and border;</item>
+/// <item>its own background and border;</item>
+/// <item>its child stacking contexts with a negative z-index, lowest first;</item>
 /// <item>the backgrounds and borders of its block-level descendants, in tree order;</item>
+/// <item>its floats in tree order, each painted atomically (CSS 2.2 Appendix E step 5);</item>
 /// <item>its inline content in tree order: inline box backgrounds and borders, text with its decorations, replaced images,
 /// list markers, and atomic inlines (inline-blocks) painted atomically;</item>
-/// <item>descendants that are relatively positioned or have an opacity below 1, in tree order, each painted atomically
-/// (opacity as a group).</item>
+/// <item>its positioned descendants with z-index auto and its child stacking contexts with z-index 0, in tree order;</item>
+/// <item>its child stacking contexts with a positive z-index, lowest first;</item>
+/// <item>the outlines of its own box and of the boxes painted in it (step 10 of Appendix E), also of the atomically painted
+/// ones that do not form a stacking context of their own: outside the border box plus outline-offset, following
+/// border-radius, inside the overflow clips in effect where the box sits; <c>auto</c> is a 2 px focus ring.</item>
 /// </list>
-/// Overflow clipping wraps a box's descendants in a clip of its padding box, also for descendants painted later in step 4.
-/// z-index ordering, floats and absolute positioning are not part of M1.
+/// Ties go by tree order. <see cref="StackingContexts"/> decides what creates a stacking context and collects the layers.
+/// An opacity below 1 groups the whole stacking context into one layer; a transform (which also creates one) wraps it in
+/// its matrix around transform-origin. Overflow clipping wraps a box's descendants in a clip
+/// of its padding box, also for descendants painted later in a layer; an absolutely positioned box is clipped only by the
+/// clips at and above its containing block, a fixed box by none (CSS 2.2 §11.1.1). Fixed boxes are laid out against the
+/// viewport at scroll position 0 and painted at that layout position in viewport space, so they stay put while the page scrolls.
 /// </summary>
 public sealed class PaintPhase : IPaintPhase
 {
-    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx)
+    /// <summary>The CSS system colour Highlight (the selection background), as on Windows.</summary>
+    public static readonly Color Highlight = new(0x00, 0x78, 0xD7, 0xFF);
+
+    /// <summary>The CSS system colour HighlightText (selected text).</summary>
+    public static readonly Color HighlightText = new(0xFF, 0xFF, 0xFF, 0xFF);
+
+    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null)
     {
         ArgumentNullException.ThrowIfNull(fragments);
-        var builder = new Builder();
+        var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null);
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
-        builder.PaintStackingContext(root, origin, []);
+        builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y));
         return new DisplayList(builder.Items, new Size(viewportCssPx.Width, viewportCssPx.Height));
     }
 
     /// <summary>A text decoration propagated from a decorating box to the text inside it.</summary>
-    private readonly record struct Decoration(TextDecorationLine Line, Color Color, LineStyle Style);
+    internal readonly record struct Decoration(TextDecorationLine Line, Color Color, LineStyle Style);
 
-    /// <summary>A box painted in step 4, with the clips and decorations in effect where it sits in the tree.</summary>
+    /// <summary>A float painted in step 4, with the clips and decorations in effect where it sits in the tree.</summary>
     private sealed record Deferred(BoxFragment Box, Point Position, PushClip[] Clips, Decoration[] Decorations);
 
-    private sealed class Builder
+    /// <summary>
+    /// An outline painted at the end of its stacking context, with the clips in effect where its box sits (relative to that
+    /// stacking context).
+    /// </summary>
+    private sealed record Outline(ComputedStyle Style, Rect BorderBox, CornerRadii Radii, PushClip[] Clips);
+
+    /// <summary>The width of <c>outline-style: auto</c>.</summary>
+    internal const float FocusRingWidth = 2;
+
+    /// <summary>The colour of <c>outline-style: auto</c>.</summary>
+    internal static readonly Color FocusRingColor = new(0, 95, 204, 255);
+
+    private sealed class Builder(Rect viewport, TextRange? selection)
     {
         private List<PushClip> _clips = [];
 
+        // The outlines of the stacking context being painted; null until the root stacking context starts.
+        private List<Outline>? _outlines;
+
+        // The clips around the atomically painted box being painted, relative to the stacking context that owns _outlines.
+        private PushClip[] _outerClips = [];
+
         public List<DisplayItem> Items { get; } = [];
 
-        /// <summary>Paints a box and its descendants atomically; <paramref name="position"/> is its border box origin in viewport space.</summary>
-        public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations)
+        /// <summary>
+        /// Paints a stacking context and its layers; <paramref name="position"/> is its border box origin in viewport space,
+        /// <paramref name="scroll"/> the scroll position that moves the fixed boxes inside it.
+        /// </summary>
+        public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations, Point? scroll)
         {
+            var transform = Transforms.Of(box, new Rect(position.X, position.Y, box.Size.Width, box.Size.Height));
+            if (transform is { } matrix)
+            {
+                Items.Add(new PushTransform(matrix));
+            }
+
             var opacity = Math.Clamp(box.Style.Opacity, 0, 1);
             if (opacity < 1)
             {
@@ -51,37 +94,110 @@ public sealed class PaintPhase : IPaintPhase
             }
 
             var savedClips = _clips;
+            var savedOutlines = _outlines;
+            var savedOuterClips = _outerClips;
             _clips = [];
-            var deferred = new List<Deferred>();
+            _outlines = [];
+            _outerClips = [];
+
             var inner = WithOwnDecoration(decorations, box.Style);
-
+            var layers = StackingContexts.Collect(box, position, inner, scroll);
             PaintBoxDecorations(box, position);
-            PushOverflowClip(box, position);
-            PaintBlockBackgrounds(box, position, deferred, inner);
-            PopOverflowClip(box);
-            PushOverflowClip(box, position);
-            PaintForeground(box, position, deferred, inner);
-            PopOverflowClip(box);
+            PaintEntries(layers.Negative);
+            PaintFlow(box, position, inner);
+            PaintEntries(layers.Zero);
+            PaintEntries(layers.Positive);
 
-            foreach (var entry in deferred)
+            foreach (var outline in _outlines)
             {
-                Items.AddRange(entry.Clips);
-                PaintStackingContext(entry.Box, entry.Position, entry.Decorations);
-                for (var i = 0; i < entry.Clips.Length; i++)
+                Items.AddRange(outline.Clips);
+                PaintOutline(outline.Style, outline.BorderBox, outline.Radii);
+                for (var i = 0; i < outline.Clips.Length; i++)
                 {
                     Items.Add(new PopClip());
                 }
             }
 
             _clips = savedClips;
+            _outlines = savedOutlines;
+            _outerClips = savedOuterClips;
             if (opacity < 1)
             {
                 Items.Add(new PopOpacity());
             }
+
+            if (transform is not null)
+            {
+                Items.Add(new PopTransform());
+            }
         }
 
-        /// <summary>Step 2: backgrounds and borders of block-level descendants. Line content waits for step 3.</summary>
-        private void PaintBlockBackgrounds(BoxFragment parent, Point parentPosition, List<Deferred> deferred, Decoration[] decorations)
+        /// <summary>
+        /// Paints a box atomically as if it created a stacking context (a positioned box with z-index auto, a float, an atomic
+        /// inline); its positioned descendants and stacking contexts are painted by the enclosing stacking context.
+        /// <paramref name="outerClips"/> are the clips around it within that stacking context (for its outlines).
+        /// </summary>
+        private void PaintPseudoStackingContext(BoxFragment box, Point position, Decoration[] decorations, PushClip[] outerClips)
+        {
+            var savedClips = _clips;
+            var savedOuterClips = _outerClips;
+            _clips = [];
+            _outerClips = outerClips;
+            PaintBoxDecorations(box, position);
+            PaintFlow(box, position, WithOwnDecoration(decorations, box.Style));
+            _clips = savedClips;
+            _outerClips = savedOuterClips;
+        }
+
+        private void PaintEntries(IReadOnlyList<StackingEntry> entries)
+        {
+            foreach (var entry in entries)
+            {
+                Items.AddRange(entry.Clips);
+                if (entry.IsStackingContext)
+                {
+                    PaintStackingContext(entry.Box, entry.Position, entry.Decorations, entry.Scroll);
+                }
+                else
+                {
+                    PaintPseudoStackingContext(entry.Box, entry.Position, entry.Decorations, entry.Clips);
+                }
+
+                for (var i = 0; i < entry.Clips.Length; i++)
+                {
+                    Items.Add(new PopClip());
+                }
+            }
+        }
+
+        /// <summary>Steps 3 to 5: block backgrounds, floats and inline content of the normal flow inside <paramref name="box"/>.</summary>
+        private void PaintFlow(BoxFragment box, Point position, Decoration[] decorations)
+        {
+            var savedClips = _clips;
+            _clips = [];
+            var floats = new List<Deferred>();
+
+            PushOverflowClip(box, position);
+            PaintBlockBackgrounds(box, position, floats, decorations);
+            PopOverflowClip(box);
+            foreach (var entry in floats)
+            {
+                Items.AddRange(entry.Clips);
+                PaintPseudoStackingContext(entry.Box, entry.Position, entry.Decorations, [.. _outerClips, .. entry.Clips]);
+                for (var i = 0; i < entry.Clips.Length; i++)
+                {
+                    Items.Add(new PopClip());
+                }
+            }
+
+            PushOverflowClip(box, position);
+            PaintForeground(box, position, decorations);
+            PopOverflowClip(box);
+            _clips = savedClips;
+        }
+
+        /// <summary>Step 3: backgrounds and borders of block-level descendants. Line content waits for step 5, floats for step 4.</summary>
+        private void PaintBlockBackgrounds(BoxFragment parent, Point parentPosition, List<Deferred> floats, Decoration[] decorations)
         {
             foreach (var child in parent.Children)
             {
@@ -90,54 +206,58 @@ public sealed class PaintPhase : IPaintPhase
                     continue;
                 }
 
-                var position = PositionOf(box, parent, parentPosition);
-                if (IsPaintedAtomically(box))
+                var position = PositionOf(box, parentPosition);
+                switch (StackingContexts.Classify(box, parent))
                 {
-                    deferred.Add(new Deferred(box, position, [.. _clips], decorations));
-                    continue;
+                    case StackingKind.Float:
+                        // Text decorations do not propagate into floats (CSS Text Decoration 3 §2.1).
+                        floats.Add(new Deferred(box, position, [.. _clips], []));
+                        continue;
+                    case StackingKind.Positioned or StackingKind.StackingContext:
+                        continue;
                 }
 
                 PaintBoxDecorations(box, position);
                 PushOverflowClip(box, position);
-                PaintBlockBackgrounds(box, position, deferred, WithOwnDecoration(decorations, box.Style));
+                PaintBlockBackgrounds(box, position, floats, WithOwnDecoration(decorations, box.Style));
                 PopOverflowClip(box);
             }
         }
 
-        /// <summary>Step 3: inline content of the block-level descendants, in tree order.</summary>
-        private void PaintForeground(BoxFragment parent, Point parentPosition, List<Deferred> deferred, Decoration[] decorations)
+        /// <summary>Step 5: inline content of the block-level descendants, in tree order.</summary>
+        private void PaintForeground(BoxFragment parent, Point parentPosition, Decoration[] decorations)
         {
             foreach (var child in parent.Children)
             {
                 switch (child)
                 {
                     case BoxFragment box:
-                        if (IsPaintedAtomically(box))
+                        if (StackingContexts.Classify(box, parent) != StackingKind.InFlow)
                         {
                             break;
                         }
 
-                        var position = PositionOf(box, parent, parentPosition);
+                        var position = PositionOf(box, parentPosition);
                         PushOverflowClip(box, position);
-                        PaintForeground(box, position, deferred, WithOwnDecoration(decorations, box.Style));
+                        PaintForeground(box, position, WithOwnDecoration(decorations, box.Style));
                         PopOverflowClip(box);
                         break;
                     case LineFragment line:
                         var linePosition = Add(parentPosition, line.Offset);
                         foreach (var item in line.Children)
                         {
-                            PaintInline(item, line.Size, linePosition, deferred, decorations);
+                            PaintInline(item, linePosition, decorations);
                         }
 
                         break;
                     default:
-                        PaintInline(child, parent.Size, parentPosition, deferred, decorations);
+                        PaintInline(child, parentPosition, decorations);
                         break;
                 }
             }
         }
 
-        private void PaintInline(Fragment fragment, Size parentSize, Point parentPosition, List<Deferred> deferred, Decoration[] decorations)
+        private void PaintInline(Fragment fragment, Point parentPosition, Decoration[] decorations)
         {
             switch (fragment)
             {
@@ -150,24 +270,21 @@ public sealed class PaintPhase : IPaintPhase
                 case LineFragment line:
                     foreach (var item in line.Children)
                     {
-                        PaintInline(item, line.Size, Add(parentPosition, line.Offset), deferred, decorations);
+                        PaintInline(item, Add(parentPosition, line.Offset), decorations);
                     }
 
                     break;
-                case BoxFragment box:
-                    var position = Add(Add(parentPosition, box.Offset), RelativeOffset(box.Style, parentSize));
-                    if (IsPaintedAtomically(box))
-                    {
-                        deferred.Add(new Deferred(box, position, [.. _clips], decorations));
-                    }
-                    else if (box.Box is InlineBox)
+                // Positioned boxes and stacking contexts are painted in a layer of their stacking context.
+                case BoxFragment box when StackingContexts.Classify(box, null) is not (StackingKind.Positioned or StackingKind.StackingContext):
+                    var position = PositionOf(box, parentPosition);
+                    if (box.Box is InlineBox)
                     {
                         PaintBoxDecorations(box, position);
                         var inner = WithOwnDecoration(decorations, box.Style);
                         PushOverflowClip(box, position);
                         foreach (var item in box.Children)
                         {
-                            PaintInline(item, box.Size, position, deferred, inner);
+                            PaintInline(item, position, inner);
                         }
 
                         PopOverflowClip(box);
@@ -176,7 +293,7 @@ public sealed class PaintPhase : IPaintPhase
                     {
                         // Atomic inline (inline-block, inline table, list marker box): painted as if it were a stacking context;
                         // decorations do not propagate into it.
-                        PaintStackingContext(box, position, []);
+                        PaintPseudoStackingContext(box, position, [], [.. _outerClips, .. _clips]);
                     }
 
                     break;
@@ -192,53 +309,206 @@ public sealed class PaintPhase : IPaintPhase
 
             var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
             var radii = Radii(box.Style, box.Size);
-            PaintBackground(box.Style, box.Background, borderBox, box.Border, radii);
+            if (FormControlPainter.RenderedLegend(box) is { } legend)
+            {
+                PaintFieldset(box, position, borderBox, radii, legend);
+                AddOutline(box.Style, borderBox, radii);
+                return;
+            }
+
+            PaintShadows(box.Style, borderBox, box.Border, radii, inset: false);
+            PaintBackground(box.Style, box.Background, borderBox, box.Border, box.Padding, radii, box, position);
+            PaintShadows(box.Style, borderBox, box.Border, radii, inset: true);
             PaintBorder(box.Style, borderBox, box.Border, radii);
+            FormControlPainter.PaintMarks(box, borderBox, Items);
+            AddOutline(box.Style, borderBox, radii);
         }
 
-        private void PaintBackground(ComputedStyle style, BackgroundImage? image, Rect borderBox, Edges border, CornerRadii radii)
+        // A fieldset with a rendered legend: shadows, background and border start at the middle of the legend, and the top
+        // border leaves a gap behind the legend.
+        private void PaintFieldset(BoxFragment box, Point position, Rect borderBox, CornerRadii radii, BoxFragment legend)
         {
-            var rounded = !IsZero(radii);
+            var shift = Math.Max(0, (legend.Size.Height - box.Border.Top) / 2);
+            var rect = new Rect(borderBox.X, borderBox.Y + shift, borderBox.Width, Math.Max(0, borderBox.Height - shift));
+            PaintShadows(box.Style, rect, box.Border, radii, inset: false);
+            PaintBackground(box.Style, box.Background, rect, box.Border, box.Padding, radii, box, position);
+            PaintShadows(box.Style, rect, box.Border, radii, inset: true);
+            PaintBorder(box.Style, rect, box.Border with { Top = 0 }, radii);
+            var gapStart = borderBox.X + legend.Offset.X;
+            var gapEnd = gapStart + legend.Size.Width;
+            var top = box.Border with { Right = 0, Bottom = 0, Left = 0 };
+            PaintBorder(box.Style, new Rect(rect.X, rect.Y, Math.Max(0, gapStart - rect.X), box.Border.Top), top, default);
+            PaintBorder(box.Style, new Rect(gapEnd, rect.Y, Math.Max(0, rect.X + rect.Width - gapEnd), box.Border.Top), top, default);
+        }
+
+        private void AddOutline(ComputedStyle style, Rect borderBox, CornerRadii radii)
+        {
+            if (style.OutlineStyle != OutlineStyle.None)
+            {
+                _outlines!.Add(new Outline(style, borderBox, radii, [.. _outerClips, .. _clips]));
+            }
+        }
+
+        /// <summary>CSS UI 4, §5: the outline's inner edge is the border box grown by outline-offset; corners follow border-radius.</summary>
+        private void PaintOutline(ComputedStyle style, Rect borderBox, CornerRadii radii)
+        {
+            var auto = style.OutlineStyle == OutlineStyle.Auto;
+            var width = auto ? FocusRingWidth : style.OutlineWidth;
+            if (width <= 0)
+            {
+                return;
+            }
+
+            var grow = style.OutlineOffset + width;
+            var rect = new Rect(borderBox.X - grow, borderBox.Y - grow, borderBox.Width + 2 * grow, borderBox.Height + 2 * grow);
+            if (rect.Width <= 0 || rect.Height <= 0)
+            {
+                return;
+            }
+
+            var side = auto ? new BorderSide(FocusRingColor, BorderLineStyle.Solid) : new BorderSide(style.OutlineColor, style.OutlineStyle switch
+            {
+                OutlineStyle.Dashed => BorderLineStyle.Dashed,
+                OutlineStyle.Dotted => BorderLineStyle.Dotted,
+                OutlineStyle.Double => BorderLineStyle.Double,
+                OutlineStyle.Groove => BorderLineStyle.Groove,
+                OutlineStyle.Ridge => BorderLineStyle.Ridge,
+                OutlineStyle.Inset => BorderLineStyle.Inset,
+                OutlineStyle.Outset => BorderLineStyle.Outset,
+                _ => BorderLineStyle.Solid,
+            });
+            Items.Add(new DrawBorder(rect, new Edges(width, width, width, width), side, side, side, side, new CornerRadii(
+                Grow(radii.TopLeft, grow), Grow(radii.TopRight, grow), Grow(radii.BottomRight, grow), Grow(radii.BottomLeft, grow))));
+        }
+
+        /// <summary>
+        /// box-shadow (CSS Backgrounds 3, §7.1): outer shadows below the background, inset shadows above it and below the
+        /// border; the first shadow is on top, so the list is painted from the last one.
+        /// </summary>
+        private void PaintShadows(ComputedStyle style, Rect borderBox, Edges border, CornerRadii radii, bool inset)
+        {
+            var shadows = style.BoxShadow;
+            for (var i = shadows.Count - 1; i >= 0; i--)
+            {
+                var shadow = shadows[i];
+                if (shadow.Inset != inset || shadow.Color.A == 0)
+                {
+                    continue;
+                }
+
+                var offset = new Point(shadow.OffsetX, shadow.OffsetY);
+                Items.Add(inset
+                    ? new DrawBoxShadow(Deflate(borderBox, border), InnerRadii(radii, border), offset, shadow.Blur, shadow.Spread, shadow.Color, true)
+                    : new DrawBoxShadow(borderBox, radii, offset, shadow.Blur, shadow.Spread, shadow.Color, false));
+            }
+        }
+
+        /// <summary>
+        /// The background colour, then one draw per layer from the bottom (last) layer to the top (first). The colour is
+        /// clipped like the bottom layer (CSS Backgrounds 3, §3.2). <paramref name="textBox"/> provides the glyphs of
+        /// background-clip: text.
+        /// </summary>
+        private void PaintBackground(ComputedStyle style, IReadOnlyList<BackgroundImage?> images, Rect borderBox, Edges border, Edges padding,
+            CornerRadii radii, BoxFragment? textBox, Point position)
+        {
+            var layers = style.BackgroundLayers;
+            List<DrawGlyphs>? glyphs = null;
             if (style.BackgroundColor.A > 0)
             {
-                Items.Add(rounded
-                    ? new FillRoundedRect(borderBox, radii, style.BackgroundColor)
-                    : new FillRect(borderBox, style.BackgroundColor));
+                var clip = layers[^1].Clip;
+                if (PushLayerClip(clip, borderBox, border, padding, textBox, position, ref glyphs) is { } area)
+                {
+                    var areaRadii = LayerRadii(clip, radii, border, padding);
+                    Items.Add(IsZero(areaRadii) || clip == BackgroundBox.Text
+                        ? new FillRect(area, style.BackgroundColor)
+                        : new FillRoundedRect(area, areaRadii, style.BackgroundColor));
+                    if (clip == BackgroundBox.Text)
+                    {
+                        Items.Add(new PopClip());
+                    }
+                }
             }
 
-            if (image is null || image.NaturalSize.Width <= 0 || image.NaturalSize.Height <= 0)
+            for (var i = layers.Count - 1; i >= 0; i--)
             {
-                return;
+                var layer = layers[i];
+                var image = i < images.Count ? images[i] : null;
+                // An image without a complete natural size (an SVG) is sized from its ratio or the positioning area.
+                if (layer.Image is null || (layer.Image is UrlImage && image is null))
+                {
+                    continue;
+                }
+
+                // background-origin gives the positioning area; fixed layers are positioned in the viewport.
+                var origin = layer.Attachment == BackgroundAttachment.Fixed ? viewport : BoxOf(layer.Origin, borderBox, border, padding);
+                var areaSize = new Size(origin.Width, origin.Height);
+                var tileSize = image is not null ? TileSize(layer.Size, image, areaSize) : GradientTileSize(layer.Size, areaSize);
+                if (tileSize.Width <= 0 || tileSize.Height <= 0)
+                {
+                    continue;
+                }
+
+                var tile = new Rect(
+                    origin.X + layer.PositionX.Resolve(origin.Width - tileSize.Width),
+                    origin.Y + layer.PositionY.Resolve(origin.Height - tileSize.Height),
+                    tileSize.Width, tileSize.Height);
+                var repeat = layer.Repeat switch
+                {
+                    BackgroundRepeat.NoRepeat => TileRepeat.None,
+                    BackgroundRepeat.RepeatX => TileRepeat.X,
+                    BackgroundRepeat.RepeatY => TileRepeat.Y,
+                    _ => TileRepeat.Both,
+                };
+
+                var clipRadii = LayerRadii(layer.Clip, radii, border, padding);
+                var rounded = layer.Clip != BackgroundBox.Text && !IsZero(clipRadii);
+                if (PushLayerClip(layer.Clip, borderBox, border, padding, textBox, position, ref glyphs) is not { } paintArea)
+                {
+                    continue;
+                }
+
+                if (rounded)
+                {
+                    Items.Add(new PushClip(paintArea, clipRadii));
+                }
+
+                Items.Add(layer.Image is Gradient gradient
+                    ? new DrawGradient(paintArea, tile, repeat, GradientResolver.Resolve(gradient, tileSize))
+                    : new DrawImageTiled(image!.Image, paintArea, tile, repeat));
+                if (rounded || layer.Clip == BackgroundBox.Text)
+                {
+                    Items.Add(new PopClip());
+                }
+            }
+        }
+
+        /// <summary>The painting area of a layer; for background-clip: text also pushes the glyph clip. Null if there is nothing to paint.</summary>
+        private Rect? PushLayerClip(BackgroundBox clip, Rect borderBox, Edges border, Edges padding, BoxFragment? textBox,
+            Point position, ref List<DrawGlyphs>? glyphs)
+        {
+            if (clip != BackgroundBox.Text)
+            {
+                return BoxOf(clip, borderBox, border, padding);
             }
 
-            // The positioning area is the padding box; the painting area the border box (background-origin/-clip initial values).
-            var area = Deflate(borderBox, border);
-            var tileSize = TileSize(style.BackgroundSize, image.NaturalSize, new Size(area.Width, area.Height));
-            if (tileSize.Width <= 0 || tileSize.Height <= 0)
+            if (textBox is null)
             {
-                return;
+                return null;
             }
 
-            var x = area.X + Resolve(style.BackgroundPositionX, area.Width - tileSize.Width);
-            var y = area.Y + Resolve(style.BackgroundPositionY, area.Height - tileSize.Height);
-            var repeat = style.BackgroundRepeat switch
+            if (glyphs is null)
             {
-                BackgroundRepeat.NoRepeat => TileRepeat.None,
-                BackgroundRepeat.RepeatX => TileRepeat.X,
-                BackgroundRepeat.RepeatY => TileRepeat.Y,
-                _ => TileRepeat.Both,
-            };
-
-            if (rounded)
-            {
-                Items.Add(new PushClip(borderBox, radii));
+                glyphs = [];
+                CollectGlyphs(textBox, position, glyphs);
             }
 
-            Items.Add(new DrawImageTiled(image.Image, borderBox, new Rect(x, y, tileSize.Width, tileSize.Height), repeat));
-            if (rounded)
+            if (glyphs.Count == 0)
             {
-                Items.Add(new PopClip());
+                return null;
             }
+
+            Items.Add(new PushGlyphClip(glyphs));
+            return borderBox;
         }
 
         private void PaintBorder(ComputedStyle style, Rect borderBox, Edges widths, CornerRadii radii)
@@ -248,7 +518,7 @@ public sealed class PaintPhase : IPaintPhase
                 HasLine(style.BorderRightStyle) ? widths.Right : 0,
                 HasLine(style.BorderBottomStyle) ? widths.Bottom : 0,
                 HasLine(style.BorderLeftStyle) ? widths.Left : 0);
-            if (used.Top <= 0 && used.Right <= 0 && used.Bottom <= 0 && used.Left <= 0)
+            if ((used.Top <= 0 && used.Right <= 0 && used.Bottom <= 0 && used.Left <= 0) || borderBox.Width <= 0)
             {
                 return;
             }
@@ -274,41 +544,174 @@ public sealed class PaintPhase : IPaintPhase
             var all = WithOwnDecoration(decorations, style);
             var thickness = Math.Max(1, run.SizePx / 16);
 
+            var count = run.GlyphIds.Length;
+            var positions = new Point[count];
+            var pen = 0f;
+            for (var i = 0; i < count; i++)
+            {
+                var offset = i < run.Offsets.Length ? run.Offsets[i] : default;
+                positions[i] = new Point(pen + offset.X, offset.Y);
+                pen += i < run.Advances.Length ? run.Advances[i] : 0;
+            }
+
+            var underlineY = baseline.Y + Math.Max(1, run.SizePx / 10);
+            var overlineY = position.Y + thickness / 2;
+            var lineThroughY = baseline.Y - run.SizePx * 0.3f;
+
+            // The selection background goes under the shadows, the decorations and the glyphs.
+            (int From, int To)? selected = selection is not null && style.UserSelect != UserSelect.None
+                && text.TryGetSelectedCharacters(selection, out var from, out var to) ? (from, to) : null;
+            if (selected is { } span)
+            {
+                var left = SelectionGeometry.BoundaryX(text, span.From);
+                var right = SelectionGeometry.BoundaryX(text, span.To);
+                Items.Add(new FillRect(new Rect(position.X + left, position.Y, right - left, text.Size.Height), Highlight));
+            }
+
+            // Text shadows of the text and its decorations below all of them, the first shadow on top (CSS Text Decoration 3, §4).
+            var shadows = style.TextShadow;
+            for (var i = shadows.Count - 1; i >= 0; i--)
+            {
+                var shadow = shadows[i];
+                if (shadow.Color.A == 0)
+                {
+                    continue;
+                }
+
+                foreach (var decoration in all)
+                {
+                    if (decoration.Line.HasFlag(TextDecorationLine.Underline))
+                    {
+                        AddLineShadow(position.X, text.Size.Width, underlineY, thickness, decoration, shadow);
+                    }
+
+                    if (decoration.Line.HasFlag(TextDecorationLine.Overline))
+                    {
+                        AddLineShadow(position.X, text.Size.Width, overlineY, thickness, decoration, shadow);
+                    }
+                }
+
+                if (count > 0)
+                {
+                    Items.Add(new DrawTextShadow(run.Font, run.SizePx, new Point(baseline.X + shadow.OffsetX, baseline.Y + shadow.OffsetY),
+                        run.GlyphIds, positions, shadow.Color, shadow.Blur) { Synthesis = run.Synthesis });
+                }
+
+                foreach (var decoration in all)
+                {
+                    if (decoration.Line.HasFlag(TextDecorationLine.LineThrough))
+                    {
+                        AddLineShadow(position.X, text.Size.Width, lineThroughY, thickness, decoration, shadow);
+                    }
+                }
+            }
+
             // Underline and overline are painted below the text, line-through above it (CSS Text Decoration 3, §2.4).
             foreach (var decoration in all)
             {
                 if (decoration.Line.HasFlag(TextDecorationLine.Underline))
                 {
-                    AddLine(position.X, text.Size.Width, baseline.Y + Math.Max(1, run.SizePx / 10), thickness, decoration);
+                    AddLine(position.X, text.Size.Width, underlineY, thickness, decoration);
                 }
 
                 if (decoration.Line.HasFlag(TextDecorationLine.Overline))
                 {
-                    AddLine(position.X, text.Size.Width, position.Y + thickness / 2, thickness, decoration);
+                    AddLine(position.X, text.Size.Width, overlineY, thickness, decoration);
                 }
             }
 
-            var count = run.GlyphIds.Length;
             if (count > 0)
             {
-                var positions = new Point[count];
-                var pen = 0f;
-                for (var i = 0; i < count; i++)
+                if (selected is { From: var first, To: var last })
                 {
-                    var offset = i < run.Offsets.Length ? run.Offsets[i] : default;
-                    positions[i] = new Point(pen + offset.X, offset.Y);
-                    pen += i < run.Advances.Length ? run.Advances[i] : 0;
+                    AddGlyphs(run, baseline, positions, style.Color, cluster => cluster < first || cluster >= last);
+                    AddGlyphs(run, baseline, positions, HighlightText, cluster => cluster >= first && cluster < last);
                 }
-
-                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color));
+                else
+                {
+                    Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color) { Synthesis = run.Synthesis });
+                }
             }
 
             foreach (var decoration in all)
             {
                 if (decoration.Line.HasFlag(TextDecorationLine.LineThrough))
                 {
-                    AddLine(position.X, text.Size.Width, baseline.Y - run.SizePx * 0.3f, thickness, decoration);
+                    AddLine(position.X, text.Size.Width, lineThroughY, thickness, decoration);
                 }
+            }
+        }
+
+        /// <summary>The glyph runs of the text inside a box (for background-clip: text), positioned as PaintForeground paints them.</summary>
+        private static void CollectGlyphs(BoxFragment box, Point position, List<DrawGlyphs> output)
+        {
+            foreach (var child in box.Children)
+            {
+                CollectGlyphs(child, position, output);
+            }
+        }
+
+        private static void CollectGlyphs(Fragment fragment, Point parentPosition, List<DrawGlyphs> output)
+        {
+            switch (fragment)
+            {
+                case TextFragment text when text.Style.Visibility == Visibility.Visible && Glyphs(text, Add(parentPosition, text.Offset)) is { } glyphs:
+                    output.Add(glyphs);
+                    break;
+                case LineFragment line:
+                    foreach (var item in line.Children)
+                    {
+                        CollectGlyphs(item, Add(parentPosition, line.Offset), output);
+                    }
+
+                    break;
+                case BoxFragment child:
+                    CollectGlyphs(child, PositionOf(child, parentPosition), output);
+                    break;
+            }
+        }
+
+        private static DrawGlyphs? Glyphs(TextFragment text, Point position)
+        {
+            var run = text.Glyphs;
+            var count = run.GlyphIds.Length;
+            if (count == 0)
+            {
+                return null;
+            }
+
+            var positions = new Point[count];
+            var pen = 0f;
+            for (var i = 0; i < count; i++)
+            {
+                var offset = i < run.Offsets.Length ? run.Offsets[i] : default;
+                positions[i] = new Point(pen + offset.X, offset.Y);
+                pen += i < run.Advances.Length ? run.Advances[i] : 0;
+            }
+
+            return new DrawGlyphs(run.Font, run.SizePx, new Point(position.X, position.Y + text.Baseline), run.GlyphIds, positions, text.Style.Color)
+            {
+                Synthesis = run.Synthesis,
+            };
+        }
+
+        /// <summary>The glyphs whose cluster passes <paramref name="include"/>, in one colour; nothing if none does.</summary>
+        private void AddGlyphs(GlyphRun run, Point baseline, Point[] positions, Color color, Func<int, bool> include)
+        {
+            var glyphs = new List<ushort>();
+            var placed = new List<Point>();
+            for (var i = 0; i < run.GlyphIds.Length; i++)
+            {
+                if (include(i < run.Clusters.Length ? run.Clusters[i] : run.TextStart))
+                {
+                    glyphs.Add(run.GlyphIds[i]);
+                    placed.Add(positions[i]);
+                }
+            }
+
+            if (glyphs.Count > 0)
+            {
+                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, [.. glyphs], [.. placed], color) { Synthesis = run.Synthesis });
             }
         }
 
@@ -317,6 +720,15 @@ public sealed class PaintPhase : IPaintPhase
             if (width > 0)
             {
                 Items.Add(new DrawLine(new Point(x, y), new Point(x + width, y), thickness, decoration.Color, decoration.Style));
+            }
+        }
+
+        private void AddLineShadow(float x, float width, float y, float thickness, Decoration decoration, Shadow shadow)
+        {
+            if (width > 0)
+            {
+                Items.Add(new DrawLineShadow(new Point(x + shadow.OffsetX, y + shadow.OffsetY), new Point(x + width + shadow.OffsetX, y + shadow.OffsetY),
+                    thickness, shadow.Color, decoration.Style, shadow.Blur));
             }
         }
 
@@ -335,8 +747,15 @@ public sealed class PaintPhase : IPaintPhase
                 HasLine(style.BorderBottomStyle) ? style.BorderBottomWidth : 0,
                 HasLine(style.BorderLeftStyle) ? style.BorderLeftWidth : 0);
             var radii = Radii(style, image.Size);
-            PaintBackground(style, null, borderBox, border, radii);
+            // The fragment carries no used padding: lengths come from the style, percentages are taken of the box's own width.
+            var padding = new Edges(
+                style.PaddingTop.Resolve(image.Size.Width), style.PaddingRight.Resolve(image.Size.Width),
+                style.PaddingBottom.Resolve(image.Size.Width), style.PaddingLeft.Resolve(image.Size.Width));
+            PaintShadows(style, borderBox, border, radii, inset: false);
+            PaintBackground(style, [], borderBox, border, padding, radii, null, position);
+            PaintShadows(style, borderBox, border, radii, inset: true);
             PaintBorder(style, borderBox, border, radii);
+            AddOutline(style, borderBox, radii);
 
             var content = image.ContentRect;
             if (content.Width <= 0 || content.Height <= 0)
@@ -347,26 +766,29 @@ public sealed class PaintPhase : IPaintPhase
             // The fragment does not carry the image's natural size, so Source stays empty: the backend reads an empty
             // Source as "the whole image" (object-fit is already resolved into ContentRect by layout).
             var destination = new Rect(position.X + content.X, position.Y + content.Y, content.Width, content.Height);
+
+            // object-fit cover/none and object-position can move the image past its box: replaced content is clipped there.
+            var overflows = content.X < 0 || content.Y < 0 || content.X + content.Width > image.Size.Width
+                || content.Y + content.Height > image.Size.Height;
+            if (overflows)
+            {
+                Items.Add(new PushClip(new Rect(position.X, position.Y, image.Size.Width, image.Size.Height), default));
+            }
+
             Items.Add(new DrawImage(image.Image, new Rect(0, 0, 0, 0), destination, ImageSampling.Smooth));
+            if (overflows)
+            {
+                Items.Add(new PopClip());
+            }
         }
 
         private void PushOverflowClip(BoxFragment box, Point position)
         {
-            if (!box.ClipsOverflow)
+            if (OverflowClip(box, position) is { } clip)
             {
-                return;
+                Items.Add(clip);
+                _clips.Add(clip);
             }
-
-            var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
-            var outer = Radii(box.Style, box.Size);
-            var b = box.Border;
-            var clip = new PushClip(Deflate(borderBox, b), new CornerRadii(
-                Shrink(outer.TopLeft, b.Left, b.Top),
-                Shrink(outer.TopRight, b.Right, b.Top),
-                Shrink(outer.BottomRight, b.Right, b.Bottom),
-                Shrink(outer.BottomLeft, b.Left, b.Bottom)));
-            Items.Add(clip);
-            _clips.Add(clip);
         }
 
         private void PopOverflowClip(BoxFragment box)
@@ -379,27 +801,28 @@ public sealed class PaintPhase : IPaintPhase
         }
     }
 
-    private static bool IsPaintedAtomically(BoxFragment box) => box.Style.Position == Position.Relative || box.Style.Opacity < 1;
-
-    private static Point PositionOf(BoxFragment box, BoxFragment parent, Point parentPosition) =>
-        Add(Add(parentPosition, box.Offset), RelativeOffset(box.Style, parent.Size));
-
-    /// <summary>CSS 2.2 §9.4.3: left wins over right, top over bottom; percentages of the containing block (the parent's size).</summary>
-    private static Point RelativeOffset(ComputedStyle style, Size containingBlock)
+    /// <summary>The clip of a box's descendants: its padding box with the inner border radii; null if it does not clip.</summary>
+    internal static PushClip? OverflowClip(BoxFragment box, Point position)
     {
-        if (style.Position != Position.Relative)
+        if (!box.ClipsOverflow)
         {
-            return default;
+            return null;
         }
 
-        var x = style.Left.Kind != LengthKind.Auto ? Resolve(style.Left, containingBlock.Width)
-            : style.Right.Kind != LengthKind.Auto ? -Resolve(style.Right, containingBlock.Width) : 0;
-        var y = style.Top.Kind != LengthKind.Auto ? Resolve(style.Top, containingBlock.Height)
-            : style.Bottom.Kind != LengthKind.Auto ? -Resolve(style.Bottom, containingBlock.Height) : 0;
-        return new Point(x, y);
+        var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
+        var outer = Radii(box.Style, box.Size);
+        var b = box.Border;
+        return new PushClip(Deflate(borderBox, b), new CornerRadii(
+            Shrink(outer.TopLeft, b.Left, b.Top),
+            Shrink(outer.TopRight, b.Right, b.Top),
+            Shrink(outer.BottomRight, b.Right, b.Bottom),
+            Shrink(outer.BottomLeft, b.Left, b.Bottom)));
     }
 
-    private static Decoration[] WithOwnDecoration(Decoration[] inherited, ComputedStyle style)
+    /// <summary>Fragment offsets are final: layout already applied relative positioning to them.</summary>
+    private static Point PositionOf(BoxFragment box, Point parentPosition) => Add(parentPosition, box.Offset);
+
+    internal static Decoration[] WithOwnDecoration(Decoration[] inherited, ComputedStyle style)
     {
         if (style.TextDecorationLine == TextDecorationLine.None)
         {
@@ -426,7 +849,7 @@ public sealed class PaintPhase : IPaintPhase
 
     private static Size Corner(CornerRadius radius, Size size)
     {
-        var corner = new Size(Resolve(radius.Horizontal, size.Width), Resolve(radius.Vertical, size.Height));
+        var corner = new Size(radius.Horizontal.Resolve(size.Width), radius.Vertical.Resolve(size.Height));
         return corner.Width > 0 && corner.Height > 0 ? corner : default;
     }
 
@@ -440,45 +863,112 @@ public sealed class PaintPhase : IPaintPhase
         return shrunk.Width > 0 && shrunk.Height > 0 ? shrunk : default;
     }
 
+    /// <summary>The radii of the padding box edge: the border box radii shrunk by the border widths.</summary>
+    private static CornerRadii InnerRadii(CornerRadii outer, Edges b) => new(
+        Shrink(outer.TopLeft, b.Left, b.Top),
+        Shrink(outer.TopRight, b.Right, b.Top),
+        Shrink(outer.BottomRight, b.Right, b.Bottom),
+        Shrink(outer.BottomLeft, b.Left, b.Bottom));
+
+    /// <summary>A rounded corner grown (or, for a negative amount, shrunk) by the outline; square corners stay square.</summary>
+    private static Size Grow(Size radius, float amount)
+    {
+        if (radius == default)
+        {
+            return default;
+        }
+
+        var grown = new Size(Math.Max(0, radius.Width + amount), Math.Max(0, radius.Height + amount));
+        return grown.Width > 0 && grown.Height > 0 ? grown : default;
+    }
+
     private static bool IsZero(CornerRadii radii) => radii == default;
 
-    /// <summary>background-size; auto keeps the natural size and aspect ratio (CSS Backgrounds 3, §3.9).</summary>
-    private static Size TileSize(BackgroundSize size, Size natural, Size area)
+    /// <summary>The border, padding or content box (background-clip and background-origin).</summary>
+    private static Rect BoxOf(BackgroundBox box, Rect borderBox, Edges border, Edges padding) => box switch
     {
-        var ratio = natural.Width / natural.Height;
+        BackgroundBox.PaddingBox => Deflate(borderBox, border),
+        BackgroundBox.ContentBox => Deflate(Deflate(borderBox, border), padding),
+        _ => borderBox,
+    };
+
+    /// <summary>The corner radii of the clip box: the border radii reduced by the border (and padding) widths (CSS Backgrounds 3, §5.3).</summary>
+    private static CornerRadii LayerRadii(BackgroundBox box, CornerRadii outer, Edges border, Edges padding)
+    {
+        if (box is BackgroundBox.BorderBox or BackgroundBox.Text || IsZero(outer))
+        {
+            return outer;
+        }
+
+        var inset = box == BackgroundBox.ContentBox
+            ? new Edges(border.Top + padding.Top, border.Right + padding.Right, border.Bottom + padding.Bottom, border.Left + padding.Left)
+            : border;
+        return new CornerRadii(
+            Shrink(outer.TopLeft, inset.Left, inset.Top),
+            Shrink(outer.TopRight, inset.Right, inset.Top),
+            Shrink(outer.BottomRight, inset.Right, inset.Bottom),
+            Shrink(outer.BottomLeft, inset.Left, inset.Bottom));
+    }
+
+    /// <summary>background-size for an image without natural size (a gradient): auto, cover and contain fill the positioning area.</summary>
+    private static Size GradientTileSize(BackgroundSize size, Size area) => size.Kind == BackgroundSizeKind.Explicit
+        ? new Size(size.Width.Kind == LengthKind.Auto ? area.Width : size.Width.Resolve(area.Width),
+            size.Height.Kind == LengthKind.Auto ? area.Height : size.Height.Resolve(area.Height))
+        : area;
+
+    /// <summary>
+    /// background-size (CSS Backgrounds 3, §3.9): auto keeps the natural size and aspect ratio; a missing natural dimension
+    /// (an SVG) follows from the ratio, or from the positioning area without one; a ratio alone sizes as contain.
+    /// </summary>
+    private static Size TileSize(BackgroundSize size, BackgroundImage image, Size area)
+    {
+        float? naturalWidth = image.NaturalSize.Width > 0 ? image.NaturalSize.Width : null;
+        float? naturalHeight = image.NaturalSize.Height > 0 ? image.NaturalSize.Height : null;
+        var ratio = naturalWidth is { } w0 && naturalHeight is { } h0 ? w0 / h0 : image.NaturalRatio;
         switch (size.Kind)
         {
             case BackgroundSizeKind.Cover:
             case BackgroundSizeKind.Contain:
-                var scale = size.Kind == BackgroundSizeKind.Cover
-                    ? Math.Max(area.Width / natural.Width, area.Height / natural.Height)
-                    : Math.Min(area.Width / natural.Width, area.Height / natural.Height);
-                return new Size(natural.Width * scale, natural.Height * scale);
+                return Fit(size.Kind == BackgroundSizeKind.Cover, ratio, area);
             case BackgroundSizeKind.Explicit:
                 var autoWidth = size.Width.Kind == LengthKind.Auto;
                 var autoHeight = size.Height.Kind == LengthKind.Auto;
-                var width = Resolve(size.Width, area.Width);
-                var height = Resolve(size.Height, area.Height);
+                var width = size.Width.Resolve(area.Width);
+                var height = size.Height.Resolve(area.Height);
                 return (autoWidth, autoHeight) switch
                 {
-                    (true, true) => natural,
-                    (true, false) => new Size(height * ratio, height),
-                    (false, true) => new Size(width, width / ratio),
+                    (true, true) => AutoSize(naturalWidth, naturalHeight, ratio, area),
+                    (true, false) => new Size(ratio is { } r1 ? height * r1 : naturalWidth ?? area.Width, height),
+                    (false, true) => new Size(width, ratio is { } r2 ? width / r2 : naturalHeight ?? area.Height),
                     _ => new Size(width, height),
                 };
             default:
-                return natural;
+                return AutoSize(naturalWidth, naturalHeight, ratio, area);
         }
     }
 
-    private static float Resolve(LengthPercentage value, float basis) => value.IsPercentage ? value.Value / 100 * basis : value.Value;
+    private static Size AutoSize(float? naturalWidth, float? naturalHeight, float? ratio, Size area) =>
+        (naturalWidth, naturalHeight, ratio) switch
+        {
+            ({ } w, { } h, _) => new Size(w, h),
+            ({ } w, null, { } r) => new Size(w, w / r),
+            (null, { } h, { } r) => new Size(h * r, h),
+            (null, null, { } _) => Fit(cover: false, ratio, area),
+            _ => new Size(naturalWidth ?? area.Width, naturalHeight ?? area.Height),
+        };
 
-    private static float Resolve(LengthPercentageAuto value, float basis) => value.Kind switch
+    // The largest (contain) or smallest (cover) size of the ratio that fits into or covers the area; the area without a ratio.
+    private static Size Fit(bool cover, float? ratio, Size area)
     {
-        LengthKind.Percentage => value.Value / 100 * basis,
-        LengthKind.Length => value.Value,
-        _ => 0,
-    };
+        if (ratio is not { } r || r <= 0)
+        {
+            return area;
+        }
+
+        var width = cover ? Math.Max(area.Width, area.Height * r) : Math.Min(area.Width, area.Height * r);
+        return new Size(width, width / r);
+    }
+
 
     private static bool HasLine(BorderStyle style) => style is not (BorderStyle.None or BorderStyle.Hidden);
 

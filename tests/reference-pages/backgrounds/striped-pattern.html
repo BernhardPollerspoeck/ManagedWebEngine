@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Striped pattern</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; }
+  .box { height: 120px; margin-bottom: 16px; border: 2px solid #333; }
+  .stripes { background: repeating-linear-gradient(45deg, #fbbf24 0 12px, #1f2937 12px 24px); }
+  .hard { background: linear-gradient(to right, #ef4444 33%, #ffffff 33% 66%, #3b82f6 66%); }
+  .rings { background: repeating-radial-gradient(circle, #0f766e 0 8px, #ccfbf1 8px 16px); }
+  .checks { background: repeating-conic-gradient(#e5e7eb 0 25%, #6b7280 0 50%) 0 0 / 40px 40px; }
+  .grid { background-color: white; background-image: linear-gradient(#93c5fd 1px, transparent 1px), linear-gradient(to right, #93c5fd 1px, transparent 1px); background-size: 20px 20px; }
+</style>
+</head>
+<body>
+  <div class="box stripes"></div>
+  <div class="box hard"></div>
+  <div class="box rings"></div>
+  <div class="box checks"></div>
+  <div class="box grid"></div>
+</body>
+</html>

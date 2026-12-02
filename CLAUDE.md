@@ -24,26 +24,44 @@ src/Core/ManagedWebEngine.Core        pipeline, event loop and wiring; reference
 src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Net, Html, Css, Text, Images, Paint, Layout, Host)
 src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (Images.Skia, Paint.Skia, ...)
 src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
-src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL)
-src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
-src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console command "render"; HeadlessEngine.cs is its composition root, the only place that names implementations
-src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app): address bar, back/forward/reload, page surface, scrollbar; DemoEngine.cs is its composition root
-src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/ and Table/ formatting contexts; its Paint folder holds the paint phase (fragments to display list)
+src/Net/ManagedWebEngine.Net.Cookies      ICookieStore: in-memory cookie jar (RFC 6265bis) with a small built-in public suffix list
+src/Net/ManagedWebEngine.Net.Cache    IHttpCache in memory: size-limited LRU, shared by an engine's pages (RFC 9111 subset)
+src/Rendering/ManagedWebEngine.Images.Svg     IVectorImageDecoder: SVG images with Svg.Skia, rasterised at the drawn size (Core's image cache asks per frame)
+src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL; Noto Sans Hebrew and Arabic for fallback), page web fonts (CSS font matching, unicode-range, WOFF 1.0)
+src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities; IBidiResolver: own UAX #9 bidi levels (BidiData.Generated.cs from the Unicode data files)
+src/Script/ManagedWebEngine.Script.Abstractions   the script contract: IScriptEngine (a realm per document), IScriptRealm (evaluate a classic script with URL and line offset, invoke callbacks, DefineGlobal for the later bindings), ScriptError, ScriptLimits, IScriptHost (console, timers, microtasks; implemented by Core)
+src/Script/ManagedWebEngine.Script.Jint   IScriptEngine on Jint (BSD-2-Clause): console, globalThis/window/self, timers, queueMicrotask, read-only location.href; Jint's time, statement, memory and recursion limits
+src/Tooling/ManagedWebEngine.Cdp      minimal Chrome DevTools Protocol server (Kestrel from the ASP.NET Core shared framework): HTTP endpoints, WebSocket sessions and domains on top of IEngineConnection, references only Host.Abstractions
+src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console commands "render" and "serve" (CDP); HeadlessEngine.cs is its composition root, the only place that names implementations
+src/Hosts/ManagedWebEngine.Host.Avalonia   the NuGet Avalonia control WebView (for Vandle): page surface, scrollbar, navigation, back/forward history, events, zoom; references only Host.Abstractions and Avalonia, the host passes an IEngineConnection; README.md is the package's readme
+src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app) on WebView: address bar, back/forward/reload, Ctrl+Plus/Minus/0 zoom; DemoEngine.cs is its composition root
+src/Tooling/ManagedWebEngine.Mcp   the MCP server for agents (stdio): one page driven through the host messages, history kept by the server; it uses the headless host's composition root
+src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/, Table/ and Grid/ formatting contexts, Positioned/ (absolute and fixed boxes); its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
 tests/ManagedWebEngine.Net.HttpClient.Tests   unit tests of the HttpClient transport (test handler, no network)
+tests/ManagedWebEngine.Net.Cookies.Tests   unit tests of the cookie jar (Set-Cookie parsing, cookie dates, eviction, suffix list)
 tests/ManagedWebEngine.Contracts.Tests   contract tests, public-surface, message and dependency-rule tests
 tests/ManagedWebEngine.<Module>.<Implementation>.Tests   unit tests of an implementation (Text.HarfBuzz, Text.Unicode)
 tests/ManagedWebEngine.Paint.Skia.Tests  unit tests of the Skia paint backend: display lists rendered to PNG, pixels compared
 tests/ManagedWebEngine.Host.Headless.Tests   PNG encoder tests and the end-to-end tests (local HTTP server and files rendered to PNG, pixels checked)
-tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, history, view-model against a scripted engine) and the window screenshot `screenshots/demo/start-page.png` on Avalonia's headless platform; no real window opens
+tests/ManagedWebEngine.Cdp.Tests     the CDP server with the real engine against a ClientWebSocket client on a free port, and the serve command as a process (stopped by Browser.close, SIGINT and SIGTERM)
+tests/ManagedWebEngine.Host.Avalonia.Tests   unit tests of WebView (history, events, link handling, zoom) in a headless window against the scripted engine connection
+tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, window title, zoom steps) and the window screenshots `screenshots/demo/start-page.png` and `start-page-zoom-150.png` on Avalonia's headless platform; no real window opens
+tests/ManagedWebEngine.Mcp.Tests      the MCP tools called through an in-process MCP client and server over pipes, against the local pages in Pages/
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
 tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
 tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML parser (encoding sniffing, conversion)
 tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt
+tests/ManagedWebEngine.Benchmarks     BenchmarkDotNet suite of the pipeline phases (a console program, not part of the autotest run)
 tests/data/html5lib-tests             vendored html5lib tree-construction .dat files with LICENSE and upstream commit (README)
+tests/ManagedWebEngine.Conformance.Wpt   WPT reftest runner (a console program) and its baseline.txt
+tests/ManagedWebEngine.Conformance.Wpt.Tests   unit tests of the WPT runner (fuzzy parsing, match/mismatch, reference chains)
+tests/data/wpt                        vendored WPT reftests without JavaScript, with LICENSE.md and upstream commit and directories (README)
 tests/run-autotest.sh                 the automated test suite (see below)
+tests/run-benchmarks.sh               the benchmark run (see below)
+ci/github-actions                     GitHub Actions workflows ci.yml and nightly.yml, kept outside .github/workflows (see CI below)
 docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages
 ```
 
@@ -64,7 +82,7 @@ dotnet pack -c Release -o artifacts/packages
 
 - Build output: libraries under each project's `bin/`, NuGet packages under `artifacts/packages/`.
 - `dotnet test` runs on Microsoft.Testing.Platform (set in `global.json`). One project: `dotnet test --project tests/ManagedWebEngine.Dom.Tests -c Release`. A filter: add `--filter-method "*Attribute*"`.
-- Whoever adds a host adds to this file how it builds and which program starts (and, for a desktop app, its short name of lower-case letters, digits and hyphens). The Avalonia control for Vandle comes later.
+- Whoever adds a host adds to this file how it builds and which program starts (and, for a desktop app, its short name of lower-case letters, digits and hyphens). The Avalonia control for Vandle is `ManagedWebEngine.Host.Avalonia` (a library, packed by `dotnet pack`; nothing to start).
 
 ### Render a page with the headless host
 
@@ -73,15 +91,67 @@ The headless host is a one-off console command (no server, no window). It builds
 ```
 dotnet build src/Hosts/ManagedWebEngine.Host.Headless -c Release
 dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll \
-  render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page]
+  render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings]
 # or: dotnet run --project src/Hosts/ManagedWebEngine.Host.Headless -c Release -- render tests/reference-pages/basics/article.html --out article.png
 ```
 
 - `<url-or-file>`: an `http:`, `https:`, `file:`, `data:` or `about:blank` URL, or the path of a local file.
 - `--width`/`--height`: the viewport in CSS px; `--scale`: device pixels per CSS px (the PNG is width × scale by height × scale); `--full-page`: the viewport grows to the document's height (at most 16384 device px) before the PNG is taken.
+- `--console`: prints the page's console lines (console calls of its scripts, uncaught script errors, scripts that failed to load or were skipped) to stdout as `[console.<level>] <text> (<source>:<line>)`.
+- The page's classic scripts run (Jint): inline and external, blocking in document order after the parse, then `defer`, `async` on arrival; `type=module` is skipped with a console warning, `nomodule` scripts do not run. No DOM bindings yet.
+- `--timings`: prints the phase timings of the navigation as one line, in ms: `timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3`. Parse is HTML to DOM, style the cascade and computed values, layout the box tree and formatting contexts, paint the paint phase (fragments to display list), raster the Skia backend and reading the pixels; each is summed over every frame up to the written one. Total is the wall time from the start of the navigation to the written frame, so it includes loading and is at least the sum. Core measures them (`RenderTimings`, handed to `EngineServices.Timings`).
 - Exit code 0 on success. On failure (network error, unsupported content type, engine fault, no frame within 60 s) it prints the reason and exits with 1; if the document could not be loaded, the PNG holds the engine's error page. Wrong arguments exit with 2.
-- Only the embedded fonts are used (Noto Sans, Noto Sans Mono), so a page renders the same on every machine.
-- Flex and table containers are laid out as block containers until their formatting contexts are merged; then `HeadlessEngine.cs` gets the real ones.
+- Only the embedded fonts (Noto Sans, Noto Sans Mono, and Noto Sans Hebrew and Noto Sans Arabic as fallback) and the page's own web fonts (`@font-face`, TTF, OTF and WOFF 1.0) are used, so a page renders the same on every machine.
+
+### CDP server in the headless host
+
+`serve` runs the headless host as a Chrome DevTools Protocol server until Ctrl+C (SIGINT), SIGTERM or a client's `Browser.close`; each ends it with exit code 0:
+
+```
+dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll \
+  serve --cdp-port <port> [--width 1024] [--height 768]
+# or: dotnet run --project src/Hosts/ManagedWebEngine.Host.Headless -c Release -- serve --cdp-port 9222
+```
+
+- Like Chrome's debugging server it answers 403 to a Host header that is not an IP address or `localhost` (DNS rebinding) and refuses WebSocket connections that carry an `Origin` header (web pages); CDP clients such as Playwright send none.
+- It binds to `127.0.0.1` only and prints `DevTools listening on ws://127.0.0.1:<port>/devtools/browser/<id>`. `--cdp-port 0` picks a free port; `--width`/`--height` are the viewport of new targets in CSS px.
+- HTTP: `/json/version`, `/json/list` (also `/json`), `/json/new?<url>` (PUT only, as Chrome since version 111); WebSockets: the browser URL from `/json/version` and `ws://127.0.0.1:<port>/devtools/page/<targetId>` per page.
+- Domains: `Browser.getVersion`/`close`; `Target.getTargets`/`createTarget`/`closeTarget`/`attachToTarget` (flatten sessions only)/`setDiscoverTargets`; `Page.enable`/`navigate`/`reload`/`stopLoading`/`getFrameTree`/`captureScreenshot` (png, clip, captureBeyondViewport) with the events `frameNavigated`, `domContentEventFired`, `loadEventFired` and `lifecycleEvent` (init, DOMContentLoaded, load); `Emulation.setDeviceMetricsOverride`; `Input.dispatchMouseEvent`/`dispatchKeyEvent`/`insertText`; `DOM.getDocument` (root only) and `DOM.getOuterHTML` (root); `Runtime.enable`, while `Runtime.evaluate` answers with the error "JavaScript not available yet". Other methods answer with the standard error -32601 "method not found".
+- A clicked link is followed by the server (the engine leaves link navigation to the host). Playwright's `connectOverCDP` does not work yet (it needs JavaScript and more domains).
+- It needs the ASP.NET Core runtime (`Microsoft.AspNetCore.App`, part of the .NET SDK and of the ASP.NET Core runtime installers).
+
+### MCP server for agents
+
+`src/Tooling/ManagedWebEngine.Mcp` is a console program that speaks MCP over stdio (official MCP C# SDK `ModelContextProtocol`, Apache-2.0 with MIT parts). An agent uses it as its browser: one page per server process, viewport 1024×768 CSS px.
+
+```
+dotnet build src/Tooling/ManagedWebEngine.Mcp -c Release
+dotnet src/Tooling/ManagedWebEngine.Mcp/bin/Release/net11.0/ManagedWebEngine.Mcp.dll [--system-fonts]
+```
+
+- Without options only the embedded fonts are used (like the headless host); `--system-fonts` adds the system fonts with the embedded ones as fallback. Wrong arguments exit with 2.
+- stdout carries only the MCP protocol; the server logs nothing.
+- Tools: `navigate(url)` (a URL or a local file path), `screenshot(full_page?)` (PNG image content), `read_page()` (title, URL, scroll position, text with `#` headings and `[n]` link markers, list of links), `click(link?, x?, y?)` (link number from `read_page`, or a point of the viewport in CSS px), `scroll(dy)`, `back()`, `forward()`, `reload()`. Every tool waits for load state Complete (and the frame after it) or 30 s, and returns failures (timeouts, failed navigations, no such link, no page yet) as tool errors.
+- The engine never navigates on its own: a click on a link is reported by the engine, and the server navigates and keeps the history.
+
+Register it with an MCP client, for example Claude Code (use the absolute path of the built dll):
+
+```
+claude mcp add managedwebengine -- dotnet /path/to/repo/src/Tooling/ManagedWebEngine.Mcp/bin/Release/net11.0/ManagedWebEngine.Mcp.dll
+```
+
+or in a client's JSON configuration (`.mcp.json`, `claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "managedwebengine": {
+      "command": "dotnet",
+      "args": ["/path/to/repo/src/Tooling/ManagedWebEngine.Mcp/bin/Release/net11.0/ManagedWebEngine.Mcp.dll"]
+    }
+  }
+}
+```
 
 ### Demo window (desktop app)
 
@@ -92,7 +162,7 @@ The demo window is an Avalonia desktop app (`src/Hosts/ManagedWebEngine.Host.Dem
 - Output folder: `artifacts/demo-win-x64` (only built files: the exe, the .NET runtime, the managed assemblies, the native `libSkiaSharp.dll` and `libHarfBuzzSharp.dll`, and `StartPage.html`)
 - Program that starts: `ManagedWebEngine.Host.Demo.exe [url-or-file]`
 - On a Linux desktop, for developers: `dotnet run --project src/Hosts/ManagedWebEngine.Host.Demo -c Release -- [url-or-file]` (not tested in CI).
-- Without an argument it opens the built-in start page (`StartPage.html` next to the program). In the address bar, Enter navigates; an address without a scheme gets `https://`, a local path becomes a `file:` URL. Unexpected errors show in a red bar and are logged to `mwe-demo.log` in the user's local application data folder (`ManagedWebEngine/`).
+- Without an argument it opens the built-in start page (`StartPage.html` next to the program). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page (25 to 500 %). In the address bar, Enter navigates; an address without a scheme gets `https://`, a local path becomes a `file:` URL. Unexpected errors show in a red bar and are logged to `mwe-demo.log` in the user's local application data folder (`ManagedWebEngine/`); the pages' console lines are logged there too.
 - The demo uses the system fonts (with the embedded Noto fonts as fallback), unlike the headless host.
 
 ## Automated test suite
@@ -105,17 +175,41 @@ tests/run-autotest.sh            # results in artifacts/autotest
 
 - It builds the solution in Release, runs every test project with a TRX report per project into `artifacts/autotest/trx/`, keeps the console output in `artifacts/autotest/dotnet-test.log` and writes `artifacts/autotest/report.md`: per test project the passed, failed and skipped counts and the names of the failed tests.
 - Then it runs the html5lib tree-construction suite (`tests/ManagedWebEngine.Conformance.Html5Lib`) against `IHtmlParser`: per-test results in `artifacts/autotest/html5lib/` (`results.tsv`, `failures.txt`, `per-file.md`) and in `report.md` the line "html5lib tree-construction: N of M passed (x %)" with the change against `tests/ManagedWebEngine.Conformance.Html5Lib/baseline.txt`. Tests marked `#script-on` count as skipped. When a change moves the pass count, update `baseline.txt` to the new count in the same ticket.
-- Exit code 0 means every test passed. A failing test or a failed build makes it non-zero. Failing html5lib conformance tests do not change the exit code.
+- Then it runs the WPT reftests (`tests/ManagedWebEngine.Conformance.Wpt`, data in `tests/data/wpt`): every test and its reference chain rendered by `HeadlessRenderer` (800×600, scale 1, embedded fonts) from a local HTTP server on the vendored folder, compared pixel by pixel with `<meta name=fuzzy>`, `rel=match` and `rel=mismatch`. Per-test results in `artifacts/autotest/wpt/` (`results.tsv`, `per-dir.md`) and in `report.md` the line "WPT reftests: N of M passed (x %)" with the change against `tests/ManagedWebEngine.Conformance.Wpt/baseline.txt` and the per-directory table. A page that renders no frame within 5 s counts as failed (timeout). Tests that need JavaScript are not vendored; `tests/data/wpt/needs-javascript.txt` lists them and the report counts them. When a change moves the pass count, update `baseline.txt` to the new count in the same ticket. On its own: `dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- tests/data/wpt artifacts/wpt tests/ManagedWebEngine.Conformance.Wpt/baseline.txt`.
+- Exit code 0 means every test passed. A failing test or a failed build makes it non-zero. Failing html5lib and WPT conformance tests do not change the exit code.
 - Every test runs in the agent container (no Docker, no services, no secrets). A test that cannot must be left out by name in the script, and `report.md` must say which one and why.
 - Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. The script passes the folder to the tests in the environment variable `MANAGEDWEBENGINE_SCREENSHOTS` (without it, tests write below their output folder), and `report.md` lists the screenshots written. `tests/ManagedWebEngine.Paint.Skia.Tests` writes hand-built display lists (`screenshots/paint/`).
 - Render step: after the tests, the script renders every `tests/reference-pages/<feature>/<page>.html` with the headless host to `artifacts/autotest/screenshots/<feature>/<page>.png` (1024×768, full page; output in `render.log`). `report.md` lists the rendered pages and the pages that failed to render. A page that fails to render does not change the exit code. A new feature folder with HTML pages is picked up without changing the script.
+- Render timings: the render step passes `--timings`, and `report.md` gets a "Render timings" table: per rendered page the parse, style, layout, paint, raster and total ms of its navigation. Each page renders in a fresh process, so the numbers include warm-up (JIT): watch them for jumps between runs, not as absolute speed. The benchmarks (above) measure warm.
+
+### Benchmarks
+
+```
+tests/run-benchmarks.sh                              # results in artifacts/benchmarks
+tests/run-benchmarks.sh artifacts/benchmarks --filter '*Layout*'   # further arguments go to BenchmarkDotNet
+```
+
+- `tests/ManagedWebEngine.Benchmarks` (BenchmarkDotNet, MIT) measures Parse, Style (full cascade of the page), Layout, PaintAndRaster (display list and Skia raster of the 1024x768 viewport) and FullRender (the headless host, navigation to PNG, full page) on every reference page and on large pages generated in code (10,000 paragraphs, a 2,000-row table, 200 nested blocks, 5,000 rules); no large fixtures in the repo.
+- Short job, in process: 1 launch, 3 warm-up and 3 measured iterations of about 100 ms each. The whole suite (115 benchmarks) takes about 5 minutes in the agent container.
+- `artifacts/benchmarks/summary.md` holds the Markdown table (mean, error, allocations per benchmark and page); BenchmarkDotNet's own reports are under `bdn/results/`, the console output in `benchmarks.log`.
+- Not part of the autotest run; numbers depend on the machine, so compare runs on the same machine only.
+
+## CI
+
+GitHub Actions, without secrets; nothing is published (no NuGet push, no release), results are workflow artifacts.
+
+The workflow files live in `ci/github-actions/`, not in `.github/workflows/`: the token the agents push with may not create or change workflow files on GitHub. The repository owner copies them to `.github/workflows/` by hand (see `ci/github-actions/README.md`); change them in `ci/github-actions/` and let the owner copy them again.
+
+- `ci.yml`, on push to `main` and on pull requests: `linux` runs `tests/run-autotest.sh artifacts/autotest` (the same script as the review packages) and uploads `report.md`, the screenshots and the TRX files; `windows` runs `dotnet build` and `dotnet test` in Release (every test project, checked out with LF line endings); `demo-win-x64` publishes the demo window for win-x64 (the command above) and uploads it.
+- `nightly.yml`, daily at 03:00 UTC and by hand (Run workflow): the automated test suite with its conformance numbers (html5lib, WPT once its runner exists), all of `artifacts/autotest` uploaded.
+- The .NET SDK comes from `global.json`. A test that cannot run on Windows is left out by name in `ci.yml`, with the reason.
 
 ## Test rules
 
 - Every ticket that changes behaviour adds or updates unit tests (xUnit v3).
 - Every ticket that adds or changes a contract (a `*.Abstractions` project) adds contract tests in `tests/ManagedWebEngine.Contracts.Tests`. They run against every implementation of that contract: one abstract test class per contract, one small derived class per implementation (see `Text/LineBreakerContract.cs`).
 - Every ticket that changes what a person sees (rendering, layout, paint, a host's window) adds or updates automated tests with screenshots: rendered PNGs of reference pages, written to `<results>/screenshots/<feature>/`. The HTML test pages live as fixtures next to the tests. A reference page under `tests/reference-pages/<feature>/` is enough: the autotest render step renders it.
-- The conformance suites (WPT, test262, Acid) do not belong in every ticket. They come in their own tickets and are not part of every test run. Exception (#1124): html5lib tree-construction runs in every autotest run, as a percentage that never fails the run.
+- The conformance suites (WPT, test262, Acid) do not belong in every ticket. They come in their own tickets and are not part of every test run. Exceptions: html5lib tree-construction (#1124) and the WPT reftests without JavaScript (#1165) run in every autotest run, as percentages that never fail the run.
 - Every ticket that changes behaviour runs the automated test suite (above) before it is done.
 - Never delete, skip or weaken a test to make a build pass.
 - Text tests use only the embedded fonts: `new HarfBuzzFontSystem(useSystemFonts: false)`, so results do not depend on the fonts installed on the machine. Render tests that need other fonts map the generic families to font files with its `genericFamilyFiles` option.
@@ -127,7 +221,7 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - Contracts between engine and host are asynchronous and serializable (message-capable), so a process boundary can be added later. This cannot be retrofitted.
 - Coarse seams are easy (networking, parser: bytes in and DOM out, paint backend: display list in and pixels out, hosts, media backend). Fine seams are the hard ones, mainly JS to DOM (bindings) and DOM to style/layout. They are called millions of times per page: watch performance there.
 - No Chromium as browser or fallback. Skia, ANGLE and Dawn are allowed as building blocks.
-- Building blocks only under a permissive licence that is compatible with closed source (MIT, BSD, Apache; MPL-2.0 for libdatachannel). Check the licence in the block's own repo before integrating it. Do not use SIPSorcery (non-standard additional clause since May 2025).
+- Building blocks only under a permissive licence that is compatible with closed source (MIT, BSD, Apache; MPL-2.0 for libdatachannel; MS-PL for Svg.Custom, the SVG parser under Svg.Skia, approved in #1156). Check the licence in the block's own repo before integrating it. Do not use SIPSorcery (non-standard additional clause since May 2025).
 - The renderer needs dynamic code generation (JS compiled to IL), so no Native AOT for the renderer, and a sandbox has to allow it.
 - The engine is a UI-free library with two narrow edges: pixels out (onto a Skia surface), and in: input events, window size, navigation. Everything above that is the host's job.
 - First hang ready-made building blocks behind the abstractions, then replace them module by module with our own.

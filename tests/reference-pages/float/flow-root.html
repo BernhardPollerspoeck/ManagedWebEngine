@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Floats: display flow-root</title>
+<style>
+  body { margin: 0; padding: 16px; background: #fff; font-size: 16px; }
+  .box { margin-bottom: 16px; padding: 6px; border: 2px solid #345; background: #f4f4f4; }
+  .flow-root { display: flow-root; }
+  .float { float: left; width: 90px; height: 80px; margin: 0 10px 0 0; background: #69c; }
+  .beside { display: flow-root; background: #fde9b7; padding: 6px; }
+</style>
+</head>
+<body>
+<div class="box">A normal block: its float hangs out below it.<div class="float"></div></div>
+<div class="box flow-root">display: flow-root contains its float.<div class="float"></div></div>
+<div class="float"></div>
+<div class="beside">A flow-root block next to a float is placed beside it and gets narrower.</div>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Grid: auto-fill and auto-fit card grids</title>
+<style>
+  body { margin: 0; padding: 16px; font-family: sans-serif; background: #fff; }
+  h2 { font-size: 16px; margin: 16px 0 8px; }
+  .fill { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+  .fit { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+  .card { padding: 12px; border: 1px solid #aab; background: #f6f6fa; }
+  .card h3 { margin: 0 0 8px; font-size: 18px; }
+  .card p { margin: 0; }
+</style>
+</head>
+<body>
+<h2>auto-fill: as many 200px+ columns as fit, empty ones stay</h2>
+<div class="fill">
+  <div class="card"><h3>One</h3><p>Short text.</p></div>
+  <div class="card"><h3>Two</h3><p>A longer text that wraps over a few lines, so this row is taller and its cards stretch to it.</p></div>
+  <div class="card"><h3>Three</h3><p>Medium length text in a card.</p></div>
+  <div class="card"><h3>Four</h3><p>Cards flow into the next row.</p></div>
+  <div class="card"><h3>Five</h3><p>Every card in a row has the same height.</p></div>
+  <div class="card"><h3>Six</h3><p>Six cards in total.</p></div>
+</div>
+<h2>auto-fill with two cards: the empty columns keep their place</h2>
+<div class="fill">
+  <div class="card"><h3>A</h3><p>First card.</p></div>
+  <div class="card"><h3>B</h3><p>Second card.</p></div>
+</div>
+<h2>auto-fit with two cards: the empty columns collapse, the cards grow</h2>
+<div class="fit">
+  <div class="card"><h3>A</h3><p>First card.</p></div>
+  <div class="card"><h3>B</h3><p>Second card.</p></div>
+</div>
+</body>
+</html>

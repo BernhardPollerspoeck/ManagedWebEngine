@@ -5,11 +5,12 @@ using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Layout.Inline;
 
-internal enum InlineItemKind : byte { Text, Open, Close, Atomic, ForcedBreak, Marker }
+internal enum InlineItemKind : byte { Text, Open, Close, Atomic, ForcedBreak, Marker, Float, OutOfFlow }
 
 /// <summary>
 /// One item of a block container's inline content in order: a text run (white space collapsed, transformed and shaped),
-/// the start or end of an inline box, an atomic inline, a forced break or an outside list marker.
+/// the start or end of an inline box, an atomic inline, a forced break, an outside list marker, a float or an absolutely
+/// positioned box (which only keeps its static position).
 /// </summary>
 internal sealed class InlineItem(InlineItemKind kind, Box box)
 {
@@ -20,14 +21,20 @@ internal sealed class InlineItem(InlineItemKind kind, Box box)
     /// <summary>Text: the text after collapsing and text-transform.</summary>
     public string Text { get; init; } = string.Empty;
 
+    /// <summary>Text: the offset in the text box's text of every character of <see cref="Text"/>, and the end as last entry.</summary>
+    public int[] SourceOffsets { get; init; } = [];
+
     /// <summary>Text: the offset of <see cref="Text"/> in the paragraph string.</summary>
     public int ParagraphStart { get; set; }
 
     /// <summary>Text: the advance of every UTF-16 unit (a cluster's advance on its first unit).</summary>
     public float[] Advances { get; set; } = [];
 
-    /// <summary>Text: the shaped runs.</summary>
+    /// <summary>Text: the shaped runs, per bidi level run in logical order; the runs of a right-to-left level run in visual order.</summary>
     public ShapedText? Shaped { get; set; }
+
+    /// <summary>Text: the bidi embedding level of every UTF-16 unit; atomic: one entry. Empty without a bidi resolver.</summary>
+    public byte[] Levels { get; set; } = [];
 }
 
 /// <summary>Collects the inline items of a block container: white space processing per white-space, text-transform.</summary>
@@ -47,6 +54,12 @@ internal static class InlineItemCollector
 
     private static void Add(Box box, List<InlineItem> items, ref bool afterSpace)
     {
+        if (BoxTreeBuilder.IsOutOfFlow(box.Style) && box is not (TextBox or InlineBox or LineBreakBox))
+        {
+            items.Add(new InlineItem(InlineItemKind.OutOfFlow, box));
+            return;
+        }
+
         switch (box)
         {
             case TextBox text:
@@ -68,6 +81,9 @@ internal static class InlineItemCollector
             case ListMarkerBox:
                 items.Add(new InlineItem(InlineItemKind.Marker, box));
                 break;
+            case var _ when BoxTreeBuilder.IsFloat(box):
+                items.Add(new InlineItem(InlineItemKind.Float, box));
+                break;
             default:
                 items.Add(new InlineItem(InlineItemKind.Atomic, box));
                 afterSpace = false;
@@ -81,8 +97,10 @@ internal static class InlineItemCollector
     {
         var mode = box.Style.WhiteSpaceCollapse;
         var builder = new StringBuilder(box.Text.Length);
-        foreach (var raw in box.Text)
+        var sources = new List<int>(box.Text.Length + 1);
+        for (var index = 0; index < box.Text.Length; index++)
         {
+            var raw = box.Text[index];
             var c = raw == '\r' || raw == '\f' ? '\n' : raw;
             if (c == '\n' && mode != WhiteSpaceCollapse.Collapse)
             {
@@ -92,10 +110,11 @@ internal static class InlineItemCollector
                     while (builder.Length > 0 && builder[^1] == ' ')
                     {
                         builder.Length--;
+                        sources.RemoveAt(sources.Count - 1);
                     }
                 }
 
-                Flush(box, builder, items);
+                Flush(box, builder, sources, index, items);
                 items.Add(new InlineItem(InlineItemKind.ForcedBreak, box));
                 afterSpace = true;
                 continue;
@@ -106,6 +125,7 @@ internal static class InlineItemCollector
                 if (!afterSpace)
                 {
                     builder.Append(' ');
+                    sources.Add(index);
                 }
 
                 afterSpace = true;
@@ -113,21 +133,30 @@ internal static class InlineItemCollector
             }
 
             builder.Append(c);
+            sources.Add(index);
             afterSpace = mode is WhiteSpaceCollapse.Collapse or WhiteSpaceCollapse.PreserveBreaks ? false : c == ' ';
         }
 
-        Flush(box, builder, items);
+        Flush(box, builder, sources, box.Text.Length, items);
     }
 
-    private static void Flush(TextBox box, StringBuilder builder, List<InlineItem> items)
+    private static void Flush(TextBox box, StringBuilder builder, List<int> sources, int end, List<InlineItem> items)
     {
         if (builder.Length == 0)
         {
             return;
         }
 
-        items.Add(new InlineItem(InlineItemKind.Text, box) { Text = Transform(builder.ToString(), box.Style.TextTransform) });
+        var text = Transform(builder.ToString(), box.Style.TextTransform);
+        sources.Add(end);
+        // A transform that changes the length (none of the invariant ones do) leaves the offsets unknown.
+        items.Add(new InlineItem(InlineItemKind.Text, box)
+        {
+            Text = text,
+            SourceOffsets = text.Length == builder.Length ? [.. sources] : [],
+        });
         builder.Clear();
+        sources.Clear();
     }
 
     private static string Transform(string text, TextTransform transform)

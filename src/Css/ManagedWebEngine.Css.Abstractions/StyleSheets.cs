@@ -32,13 +32,72 @@ public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarat
 public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rules) : CssRule;
 
 /// <summary>Core fetches and parses the target.</summary>
-public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule;
+public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule
+{
+    /// <summary><c>@import ... layer</c> or <c>layer(name)</c>: the target's rules go into a cascade layer.</summary>
+    public bool Layered { get; init; }
 
-// @font-face, @keyframes, @supports, @layer: not in M1 (design Q7); the parser drops them.
+    /// <summary>The layer of <c>layer(name)</c> as written (dotted for nested layers); null for the anonymous <c>layer</c>.</summary>
+    public string? LayerName { get; init; }
+}
 
-public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations);
+/// <summary>
+/// An @font-face rule (CSS Fonts 4, section 4). Weight and stretch are ranges (a single value has Min == Max); the URLs
+/// of the sources are resolved against the sheet's URL. An empty <see cref="UnicodeRanges"/> covers every code point.
+/// </summary>
+public sealed record FontFaceRule(string Family, IReadOnlyList<FontFaceSource> Sources) : CssRule
+{
+    public int MinWeight { get; init; } = 400;
+
+    public int MaxWeight { get; init; } = 400;
+
+    public FontStyle Style { get; init; }
+
+    /// <summary>Percent of the normal width.</summary>
+    public int MinStretch { get; init; } = 100;
+
+    public int MaxStretch { get; init; } = 100;
+
+    public IReadOnlyList<UnicodeRange> UnicodeRanges { get; init; } = [];
+
+    public FontDisplay Display { get; init; }
+}
+
+/// <summary>One entry of src: a url() with its optional format() hint (lower case), or a local() font name.</summary>
+public sealed record FontFaceSource(Url? Url, string? LocalName, string? Format);
+
+/// <summary>A range of code points, both ends included.</summary>
+public readonly record struct UnicodeRange(int First, int Last);
+
+public enum FontDisplay : byte { Auto, Block, Swap, Fallback, Optional }
+
+/// <summary>
+/// <c>@supports</c>: the condition is evaluated by the parser, because only the parser knows which properties and values
+/// it maps ("supported" means the parser turns the declaration into at least one <see cref="Declaration"/>).
+/// </summary>
+public sealed record SupportsRule(string ConditionText, bool Supported, IReadOnlyList<CssRule> Rules) : CssRule;
+
+/// <summary><c>@layer name { ... }</c>; Name null for an anonymous layer. A dotted name (a.b) names a nested layer.</summary>
+public sealed record LayerBlockRule(string? Name, IReadOnlyList<CssRule> Rules) : CssRule;
+
+/// <summary><c>@layer a, b.c;</c>: declares the order of the layers without rules.</summary>
+public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;
+
+// @keyframes: not in M1 (design Q7); the parser drops them.
+
+public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations)
+{
+    /// <summary>The custom properties (<c>--*</c>) of the block in source order; they cascade by name, apart from the longhands.</summary>
+    public IReadOnlyList<CustomPropertyDeclaration> CustomProperties { get; init; } = [];
+}
 
 public readonly record struct Declaration(PropertyId Property, CssValue Value, bool Important);
+
+/// <summary>
+/// A custom property (<c>--brand: #0a66c2</c>): the name as written (case-sensitive, with the two dashes) and the value as
+/// token text, trimmed; var() inside it is substituted by the style engine at computed-value time. The CSS-wide keywords stay text.
+/// </summary>
+public readonly record struct CustomPropertyDeclaration(string Name, string Value, bool Important);
 
 /// <summary>Every longhand of the computed style (design 4.3.3); shorthands are expanded by the parser.</summary>
 public enum PropertyId : ushort
@@ -59,9 +118,11 @@ public enum PropertyId : ushort
     FontFamily, FontSize, FontWeight, FontStyle, LineHeight, Color, TextAlign,
     TextDecorationLine, TextDecorationColor, TextDecorationStyle, TextTransform, TextIndent,
     WhiteSpaceCollapse, TextWrapMode, WordBreak, OverflowWrap, LetterSpacing, WordSpacing, VerticalAlign, Direction,
+    UnicodeBidi,
 
     // Backgrounds
     BackgroundColor, BackgroundImage, BackgroundRepeat, BackgroundPositionX, BackgroundPositionY, BackgroundSize,
+    BackgroundClip, BackgroundOrigin, BackgroundAttachment,
 
     // Lists
     ListStyleType, ListStylePosition,
@@ -69,6 +130,10 @@ public enum PropertyId : ushort
     // Flexbox
     FlexDirection, FlexWrap, JustifyContent, AlignItems, AlignSelf, AlignContent, FlexGrow, FlexShrink, FlexBasis, Order,
     RowGap, ColumnGap,
+
+    // Grid
+    GridTemplateColumns, GridTemplateRows, GridTemplateAreas, GridAutoColumns, GridAutoRows, GridAutoFlow,
+    GridRowStart, GridRowEnd, GridColumnStart, GridColumnEnd, JustifyItems, JustifySelf,
 
     // Tables
     BorderCollapse, BorderSpacing, TableLayout, CaptionSide, EmptyCells,
@@ -78,4 +143,28 @@ public enum PropertyId : ushort
 
     // Replaced elements
     ObjectFit,
+
+    // Shadows
+    BoxShadow, TextShadow,
+
+    // Sizing, replaced elements and text overflow (ticket #1143)
+    AspectRatio, ObjectPosition, TextOverflow,
+
+    // Transforms
+    Transform, TransformOrigin, Translate, Rotate, Scale,
+
+    // Outline
+    OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
+
+    // User interface
+    Cursor,
+
+    // Font variants and features (ticket #1154)
+    FontStretch, FontVariantCaps, FontVariantNumeric, FontVariantLigatures, FontFeatureSettings, FontKerning,
+
+    // Form controls
+    Appearance,
+
+    // User interface
+    UserSelect,
 }

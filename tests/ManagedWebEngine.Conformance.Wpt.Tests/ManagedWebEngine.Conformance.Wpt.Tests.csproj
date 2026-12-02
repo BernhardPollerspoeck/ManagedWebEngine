@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Conformance.Wpt\ManagedWebEngine.Conformance.Wpt.csproj" />
+  </ItemGroup>
+</Project>
