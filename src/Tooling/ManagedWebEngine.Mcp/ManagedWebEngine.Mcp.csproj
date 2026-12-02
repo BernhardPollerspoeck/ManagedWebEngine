@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <RootNamespace>ManagedWebEngine.Mcp</RootNamespace>
-    <Description>The MCP server of ManagedWebEngine: an AI agent uses the engine as its browser over stdio (navigate, screenshot, read page, click, scroll, history).</Description>
+    <Description>The MCP server of ManagedWebEngine: an AI agent uses the engine as its browser over stdio (navigate, screenshot, read page, accessibility tree, click, focus, type, scroll, history).</Description>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>

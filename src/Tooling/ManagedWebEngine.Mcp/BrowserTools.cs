@@ -22,13 +22,32 @@ internal sealed class BrowserTools(BrowserSession session)
     [McpServerTool(Name = "read_page"), Description("The page as text in reading order: title, URL, scroll position, headings marked with #, every link marked [n] before its text, and the list of links with their targets.")]
     public Task<string> ReadPage(CancellationToken cancellationToken) => session.ReadPageAsync(cancellationToken);
 
-    [McpServerTool(Name = "click"), Description("Clicks link n from read_page (scrolled into view first), or the point x, y of the viewport in CSS px. A click on a link opens it.")]
+    [McpServerTool(Name = "read_tree"), Description("The page's accessibility tree as text, one node per line, indented by depth: [ref] role \"name\", then level, value, description and states (focusable, focused, checked, selected, expanded, collapsed, disabled, required, invalid). The refs work with click, focus and type until the next navigation.")]
+    public Task<string> ReadTree(
+        // The name follows the tool's documented parameter name.
+        [Description("Leave out nodes deeper than this; the document is depth 0. Without it the whole tree.")] int? max_depth = null,
+        CancellationToken cancellationToken = default) =>
+        session.ReadTreeAsync(max_depth, cancellationToken);
+
+    [McpServerTool(Name = "click"), Description("Clicks link n from read_page (scrolled into view first), the node ref from read_tree (its default action: a link opens, a control takes the focus), or the point x, y of the viewport in CSS px. A click on a link opens it.")]
     public Task<string> Click(
         [Description("The number n of a link marked [n] by read_page.")] int? link = null,
+        [Description("The ref of a node from read_tree.")] int? @ref = null,
         [Description("The x coordinate in the viewport, in CSS px.")] float? x = null,
         [Description("The y coordinate in the viewport, in CSS px.")] float? y = null,
         CancellationToken cancellationToken = default) =>
-        session.ClickAsync(link, x, y, cancellationToken);
+        session.ClickAsync(link, @ref, x, y, cancellationToken);
+
+    [McpServerTool(Name = "focus"), Description("Moves the focus to the node ref from read_tree, as the keyboard would.")]
+    public Task<string> Focus([Description("The ref of a focusable node from read_tree.")] int @ref, CancellationToken cancellationToken) =>
+        session.FocusAsync(@ref, cancellationToken);
+
+    [McpServerTool(Name = "type"), Description("Types text into the text field ref from read_tree (focused first), or into the focused text field without ref. The text replaces the field's selection; the answer shows the field's new value.")]
+    public Task<string> Type(
+        [Description("The text to type.")] string text,
+        [Description("The ref of a text field from read_tree; without it the focused field.")] int? @ref = null,
+        CancellationToken cancellationToken = default) =>
+        session.TypeAsync(@ref, text, cancellationToken);
 
     [McpServerTool(Name = "scroll"), Description("Scrolls the page vertically by dy CSS px (positive scrolls down), kept inside the document.")]
     public Task<string> Scroll([Description("The distance in CSS px; positive scrolls down.")] float dy, CancellationToken cancellationToken) =>

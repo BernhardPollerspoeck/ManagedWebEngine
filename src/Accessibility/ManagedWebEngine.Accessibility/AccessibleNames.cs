@@ -68,9 +68,12 @@ public static class AccessibleNames
         ArgumentNullException.ThrowIfNull(element);
         switch (role)
         {
+            // The current value of a text control (typed text, #1179) once it has one, else the value attribute or the text.
             case "textbox" or "searchbox" or "combobox" when element.IsHtml && element.LocalName == "input":
-                var value = element.GetAttribute("value") ?? string.Empty;
+                var value = element.FormState?.Value ?? element.GetAttribute("value") ?? string.Empty;
                 return AccessibilityTreeBuilder.InputType(element) == "password" ? new string('•', value.Length) : value;
+            case "textbox" when element.IsHtml && element.LocalName == "textarea" && element.FormState is { } state:
+                return state.Value;
             case "textbox":
                 return element.TextContent ?? string.Empty;
             case "combobox" or "listbox" when element.IsHtml && element.LocalName == "select":

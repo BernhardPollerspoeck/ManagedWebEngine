@@ -1,4 +1,5 @@
 using System.IO.Pipelines;
+using System.Text.RegularExpressions;
 using ManagedWebEngine.Host.Headless;
 using ManagedWebEngine.Host.Headless.Tests;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +17,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
 {
     private static readonly string FirstPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "first.html")).AbsoluteUri;
     private static readonly string SecondPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "second.html")).AbsoluteUri;
+    private static readonly string FormPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "form.html")).AbsoluteUri;
 
     private readonly CancellationTokenSource _stop = new();
     private BrowserSession _session = null!;
@@ -61,7 +63,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     {
         var tools = await _client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal(["back", "click", "forward", "navigate", "read_page", "reload", "screenshot", "scroll"],
+        Assert.Equal(["back", "click", "focus", "forward", "navigate", "read_page", "read_tree", "reload", "screenshot", "scroll", "type"],
             tools.Select(t => t.Name).Order());
     }
 
@@ -113,6 +115,71 @@ public sealed class BrowserToolsTests : IAsyncLifetime
 
         Assert.Contains("there is no link", text);
         Assert.Contains("Title: First page", await CallTextAsync("read_page"));
+    }
+
+    [Fact]
+    public async Task Read_tree_shows_roles_names_states_and_refs()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        var text = await CallTextAsync("read_tree");
+
+        Assert.Contains("Title: First page", text);
+        Assert.Matches(@"(?m)^\[\d+\] document ""First page""$", text);
+        Assert.Matches(@"(?m)^  \[\d+\] heading ""Welcome"" level=1$", text);
+        Assert.Matches(@"(?m)^    \[\d+\] link ""second page"" focusable$", text);
+        Assert.Matches(@"(?m)^    \[\d+\] text ""Go to the""$", text);
+        // The text inside the heading only repeats its name.
+        Assert.DoesNotContain("text \"Welcome\"", text);
+
+        var shallow = await CallTextAsync("read_tree", new() { ["max_depth"] = 1 });
+        Assert.Contains("heading \"Welcome\"", shallow);
+        Assert.DoesNotContain("link \"second page\"", shallow);
+        Assert.Contains("Nodes deeper than max_depth 1 are not shown.", shallow);
+    }
+
+    [Fact]
+    public async Task Click_by_ref_follows_the_link_and_the_old_refs_become_invalid()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+        var link = RefOf(await CallTextAsync("read_tree"), "link \"second page\"");
+
+        var clicked = await CallTextAsync("click", new() { ["ref"] = link });
+        Assert.Contains("title \"Second page\"", clicked);
+
+        var stale = await CallAsync("focus", new() { ["ref"] = link });
+        Assert.True(stale.IsError);
+        Assert.Contains($"Ref [{link}] is no longer valid", TextOf(stale));
+
+        var back = RefOf(await CallTextAsync("read_tree"), "link \"first page\"");
+        Assert.Contains("title \"First page\"", await CallTextAsync("click", new() { ["ref"] = back }));
+    }
+
+    [Fact]
+    public async Task Focus_and_type_by_ref_edit_the_text_field()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FormPage });
+        var tree = await CallTextAsync("read_tree");
+        var field = RefOf(tree, "textbox \"User name\"");
+        var button = RefOf(tree, "button \"Send\"");
+
+        Assert.Contains("focused", await CallTextAsync("focus", new() { ["ref"] = button }));
+        Assert.Matches($@"(?m)^\s*\[{button}\] button ""Send"" focusable focused$", await CallTextAsync("read_tree"));
+
+        var typed = await CallTextAsync("type", new() { ["ref"] = field, ["text"] = " lovelace" });
+        Assert.Contains($"[{field}] textbox \"User name\" value=\"ada lovelace\" focusable focused", typed);
+
+        var more = await CallTextAsync("type", new() { ["text"] = "!" });
+        Assert.Contains("value=\"ada lovelace!\"", more);
+
+        var notText = await CallAsync("type", new() { ["ref"] = button, ["text"] = "x" });
+        Assert.True(notText.IsError);
+        Assert.Contains("is not a text field", TextOf(notText));
+
+        var heading = RefOf(tree, "heading \"Sign in\"");
+        var notFocusable = await CallAsync("focus", new() { ["ref"] = heading });
+        Assert.True(notFocusable.IsError);
+        Assert.Contains("cannot take the focus", TextOf(notFocusable));
     }
 
     [Fact]
@@ -178,7 +245,21 @@ public sealed class BrowserToolsTests : IAsyncLifetime
 
         var noForward = await CallAsync("forward");
         Assert.True(noForward.IsError);
+
+        var noTree = await CallAsync("focus", new() { ["ref"] = 1 });
+        Assert.True(noTree.IsError);
+        Assert.Contains("call read_tree first", TextOf(noTree));
+
+        await CallTextAsync("read_tree");
+        var noNode = await CallAsync("click", new() { ["ref"] = 9999 });
+        Assert.True(noNode.IsError);
+        Assert.Contains("no node [9999]", TextOf(noNode));
     }
+
+    /// <summary>The ref of the first line of a read_tree output that contains <paramref name="node"/> after its ref.</summary>
+    private static int RefOf(string tree, string node) =>
+        int.Parse(Assert.Single(Regex.Matches(tree, $@"\[(\d+)\] {Regex.Escape(node)}")).Groups[1].Value,
+            System.Globalization.CultureInfo.InvariantCulture);
 
     private async Task<CallToolResult> CallAsync(string tool, Dictionary<string, object?>? arguments = null) =>
         await _client.CallToolAsync(tool, arguments, cancellationToken: TestContext.Current.CancellationToken);
