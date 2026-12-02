@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Script markup and style</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  .row { display: flex; gap: 20px; padding: 20px; }
+  .probe { width: 100px; height: 100px; background: rgb(255, 0, 0); color: white; }
+  .probe .done, .probe.done { background: rgb(0, 128, 0); }
+  .fill { width: 100px; height: 100px; }
+  [data-state="on"] { background: rgb(0, 128, 0); }
+</style>
+</head>
+<body>
+<!-- Five probes start red; innerHTML, insertAdjacentHTML, outerHTML, element.style and dataset each turn one green.
+     The script inserted with innerHTML must not run: it would turn the page's background red. -->
+<div class="row">
+  <div class="probe" id="inner">inner</div>
+  <div class="probe" id="adjacent"></div>
+  <div class="probe"><div class="fill" id="outer">outer</div></div>
+  <div class="probe" id="style">style</div>
+  <div class="probe" id="dataset">data</div>
+</div>
+<p id="text"></p>
+<script>
+  document.getElementById('inner').innerHTML =
+    '<div class="fill done">inner</div><script>document.body.style.background = "red";<' + '/script>';
+  document.getElementById('adjacent').insertAdjacentHTML('afterbegin', '<div class="fill done">adjacent</div>');
+  document.getElementById('outer').outerHTML = '<div class="fill done">outer</div>';
+  var style = document.getElementById('style').style;
+  style.backgroundColor = 'rgb(0, 128, 0)';
+  style.setProperty('border-radius', '12px');
+  document.getElementById('dataset').dataset.state = 'on';
+  var template = document.createElement('template');
+  template.innerHTML = '<b>template</b> round trip';
+  document.getElementById('text').innerHTML = template.innerHTML;
+</script>
+</body>
+</html>
