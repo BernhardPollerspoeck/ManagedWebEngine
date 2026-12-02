@@ -1,0 +1,9 @@
+namespace ManagedWebEngine.Core;
+
+/// <summary>
+/// How long the phases of a page's current navigation took, summed over every rendering update since the navigation
+/// started: HTML parse, style (cascade and computed values), layout, paint phase (fragments to display list) and raster
+/// (paint backend and reading the pixels). <see cref="Total"/> is the wall time from the start of the navigation to the end of
+/// the latest frame, so it includes loading and waiting and is at least the sum of the phases.
+/// </summary>
+public sealed record RenderTimings(TimeSpan Parse, TimeSpan Style, TimeSpan Layout, TimeSpan Paint, TimeSpan Raster, TimeSpan Total);

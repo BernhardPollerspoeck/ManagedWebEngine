@@ -29,9 +29,10 @@ public static class HeadlessEngine
     /// <summary>
     /// Starts an in-process engine with the first implementations of every contract. By default only the embedded fonts
     /// are used, so a page renders the same on every machine (CLAUDE.md, test rules); <paramref name="useSystemFonts"/>
-    /// adds the system fonts, with the embedded ones as fallback (the MCP server's option).
+    /// adds the system fonts, with the embedded ones as fallback (the MCP server's option). <paramref name="timings"/>, if
+    /// given, receives the phase timings of each page before its frames (see <see cref="EngineServices.Timings"/>).
     /// </summary>
-    public static IEngineConnection Start(bool useSystemFonts = false)
+    public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var block = new BlockFormattingContext();
@@ -56,6 +57,7 @@ public static class HeadlessEngine
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),
+            Timings = timings,
         });
     }
 }
