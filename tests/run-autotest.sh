@@ -21,6 +21,12 @@ dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release -- \
   2>&1 | tee "$results/html5lib.log"
 html5lib_status=${PIPESTATUS[0]}
 
+# The WPT reftests (no JavaScript): rendered by the headless host, numbers into report.md, never the exit code.
+dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
+  tests/data/wpt "$results/wpt" tests/ManagedWebEngine.Conformance.Wpt/baseline.txt \
+  2>&1 | tee "$results/wpt.log"
+wpt_status=${PIPESTATUS[0]}
+
 # Render step: every tests/reference-pages/<feature>/<page>.html through the headless host to
 # <results>/screenshots/<feature>/<page>.png (1024x768, full page). A page that fails to render is listed in report.md
 # but does not change the exit code.
@@ -84,10 +90,18 @@ report="$results/report.md"
     echo "The html5lib suite did not run (exit code $html5lib_status). See \`html5lib.log\`."
   fi
   echo
+  if [ "$wpt_status" -eq 0 ] && [ -f "$results/wpt/report-section.md" ]; then
+    cat "$results/wpt/report-section.md"
+  else
+    echo "## WPT reftests"
+    echo
+    echo "The WPT reftests did not run (exit code $wpt_status). See \`wpt.log\`."
+  fi
+  echo
   echo "## Left out"
   echo
   echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
-  echo "Of the conformance suites only html5lib tree-construction runs here; WPT, test262 and Acid come in their own tickets."
+  echo "Of the conformance suites html5lib tree-construction and the WPT reftests without JavaScript run here; test262 and Acid come in their own tickets."
   echo
   echo "## Rendered reference pages"
   echo
