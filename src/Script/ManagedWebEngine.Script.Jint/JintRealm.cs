@@ -26,6 +26,9 @@ internal sealed partial class JintRealm : IScriptRealm
     private readonly IScriptHost _host;
     private readonly string _documentUrl;
 
+    // How many evaluations, callbacks and listener calls are running (a listener can run inside a script: dispatchEvent).
+    private int _depth;
+
     // The text of the module script EvaluateModule is running, by its key, while it runs.
     private readonly Dictionary<string, string> _entryTexts = new(StringComparer.Ordinal);
 
@@ -67,7 +70,7 @@ internal sealed partial class JintRealm : IScriptRealm
         DefineStandardGlobals();
         if (options.Document is { } document)
         {
-            _ = new DomBindings(_engine, _host, document);
+            _ = new DomBindings(_engine, _host, document, CallListener);
         }
     }
 
@@ -76,6 +79,7 @@ internal sealed partial class JintRealm : IScriptRealm
         ArgumentNullException.ThrowIfNull(source);
         // Jint has no line offset option: leading line breaks move every reported position by the offset.
         var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
+        _depth++;
         try
         {
             var prepared = Engine.PrepareScript(text, source.Url);
@@ -85,6 +89,10 @@ internal sealed partial class JintRealm : IScriptRealm
         catch (Exception exception) when (ToError(exception, source.Url) is { } error)
         {
             return new ScriptResult(error);
+        }
+        finally
+        {
+            _depth--;
         }
     }
 
@@ -105,6 +113,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _baseUrls[key] = baseUrl;
         }
 
+        _depth++;
         try
         {
             _engine.Constraints.Reset();
@@ -117,6 +126,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
         finally
         {
+            _depth--;
             _entryTexts.Remove(key);
         }
     }
@@ -128,6 +138,7 @@ internal sealed partial class JintRealm : IScriptRealm
             throw new ArgumentException("The callback does not belong to this realm.", nameof(callback));
         }
 
+        _depth++;
         try
         {
             _engine.Constraints.Reset();
@@ -145,6 +156,41 @@ internal sealed partial class JintRealm : IScriptRealm
         catch (Exception exception) when (ToError(exception, _documentUrl) is { } error)
         {
             return new ScriptResult(error);
+        }
+        finally
+        {
+            _depth--;
+        }
+    }
+
+    /// <summary>
+    /// Calls an event listener (DOM "inner invoke"): what it throws is reported to the console as an uncaught error and the
+    /// dispatch goes on. Called by the engine (input, loading) it runs under the full limits, and Jint's promise jobs run
+    /// after it; inside a running script (dispatchEvent) it shares that script's limits, and a hit limit stops the script.
+    /// </summary>
+    private JsValue CallListener(JsValue function, JsValue thisValue, JsValue[] arguments)
+    {
+        var outermost = _depth == 0;
+        _depth++;
+        try
+        {
+            if (!outermost)
+            {
+                return _engine.Call(function, thisValue, arguments);
+            }
+
+            _engine.Constraints.Reset();
+            return _engine.Invoke(function, thisValue, arguments);
+        }
+        catch (Exception exception) when ((outermost || exception is JavaScriptException) && ToError(exception, _documentUrl) is { } error)
+        {
+            var text = error.Kind == ScriptErrorKind.Limit ? error.Message : $"Uncaught {error.Message}";
+            _host.Console(ScriptConsoleLevel.Error, text, error.Url, error.Line);
+            return JsValue.Undefined;
+        }
+        finally
+        {
+            _depth--;
         }
     }
 
