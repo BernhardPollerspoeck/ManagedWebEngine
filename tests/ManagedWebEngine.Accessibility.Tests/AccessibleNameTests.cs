@@ -103,6 +103,18 @@ public sealed class AccessibleNameTests
         Assert.Equal(value, AccessibleNames.Value(element, AccessibleRoles.Of(element, Fixture.IsFocusable(element))));
     }
 
+    [Theory]
+    [InlineData("""<input id="t" value="Ada">""", "Grace")]
+    [InlineData("""<input id="t" type="password" value="abc">""", "•••••")]
+    [InlineData("""<textarea id="t">Some text</textarea>""", "Grace")]
+    public void Text_controls_have_their_current_value(string html, string value)
+    {
+        var element = Fixture.Target(html);
+        element.GetOrCreateFormState(string.Empty).SetValue("Grace", 5);
+
+        Assert.Equal(value, AccessibleNames.Value(element, AccessibleRoles.Of(element, Fixture.IsFocusable(element))));
+    }
+
     private static string NameOf(string html)
     {
         var element = Fixture.Target(html);

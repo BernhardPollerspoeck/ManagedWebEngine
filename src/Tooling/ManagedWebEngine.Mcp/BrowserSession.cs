@@ -54,6 +54,13 @@ internal sealed class BrowserSession : IAsyncDisposable
     private FormSubmitted? _submittedForm;
     private PageText? _pageText;
 
+    // The accessibility tree of the shown document by node id (the refs of read_tree), kept current by the engine's changes;
+    // null before the first read_tree and after every navigation, when the refs become invalid.
+    private Dictionary<int, AccessibilityNode>? _tree;
+    private bool _treeRead;
+    private long _treeRequest;
+    private AccessibilityTree? _treeAnswer;
+
     public BrowserSession(IEngineConnection connection, TimeSpan timeout)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -158,14 +165,99 @@ internal sealed class BrowserSession : IAsyncDisposable
         }, cancellationToken);
 
     /// <summary>
-    /// Clicks link <paramref name="link"/> of <see cref="ReadPageAsync"/> (scrolled into view first) or the point
-    /// <paramref name="x"/>, <paramref name="y"/> of the viewport in CSS px. A click on a link opens it as a new history
-    /// entry: the engine reports the link, the session navigates.
+    /// Title, URL, scroll position and the accessibility tree as text, one node per line indented by depth:
+    /// <c>[ref] role "name" level=n value="..." states</c>. Nodes deeper than <paramref name="maxDepth"/> (the document is
+    /// depth 0) are left out; a text node that only repeats its parent's name is too. The refs stay valid until the next
+    /// navigation.
     /// </summary>
-    public Task<string> ClickAsync(int? link, float? x, float? y, CancellationToken cancellationToken) =>
+    public Task<string> ReadTreeAsync(int? maxDepth, CancellationToken cancellationToken) =>
         Serialized(async () =>
         {
             RequirePage();
+            if (maxDepth < 0)
+            {
+                throw new McpException("max_depth must be 0 or more.");
+            }
+
+            var nodes = await RequestTreeAsync(cancellationToken);
+            var result = new StringBuilder();
+            lock (_lock)
+            {
+                result.Append("Title: ").AppendLine(_title);
+                result.Append("URL: ").AppendLine(_url);
+                result.AppendLine(PositionLocked());
+            }
+
+            result.AppendLine();
+            var byId = nodes.ToDictionary(node => node.Id);
+            var depths = new Dictionary<int, int>();
+            var childCounts = nodes.CountBy(node => node.Parent).ToDictionary();
+            var cut = false;
+            foreach (var node in nodes)
+            {
+                var depth = byId.ContainsKey(node.Parent) ? depths[node.Parent] + 1 : 0;
+                depths[node.Id] = depth;
+                if (depth > maxDepth)
+                {
+                    cut = true;
+                    continue;
+                }
+
+                if (node.Role == "text" && byId.TryGetValue(node.Parent, out var parent) && parent.Name == node.Name
+                    && childCounts[node.Parent] == 1)
+                {
+                    continue;
+                }
+
+                result.Append(' ', depth * 2).AppendLine(Describe(node));
+            }
+
+            if (cut)
+            {
+                result.AppendLine();
+                result.Append(CultureInfo.InvariantCulture, $"Nodes deeper than max_depth {maxDepth} are not shown.").AppendLine();
+            }
+
+            return result.ToString().TrimEnd();
+        }, cancellationToken);
+
+    /// <summary>
+    /// Clicks link <paramref name="link"/> of <see cref="ReadPageAsync"/> (scrolled into view first), the node
+    /// <paramref name="nodeRef"/> of <see cref="ReadTreeAsync"/> (its default action) or the point <paramref name="x"/>,
+    /// <paramref name="y"/> of the viewport in CSS px. A click on a link opens it as a new history entry: the engine reports
+    /// the link, the session navigates.
+    /// </summary>
+    public Task<string> ClickAsync(int? link, int? nodeRef, float? x, float? y, CancellationToken cancellationToken) =>
+        Serialized(async () =>
+        {
+            RequirePage();
+            if ((link is null ? 0 : 1) + (nodeRef is null ? 0 : 1) + (x is null && y is null ? 0 : 1) > 1)
+            {
+                throw new McpException("Give only one of link, ref, or x and y.");
+            }
+
+            if (nodeRef is { } id)
+            {
+                var node = RequireNode(id);
+                lock (_lock)
+                {
+                    _clickedLink = null;
+                }
+
+                await _connection.SendAsync(new PerformAccessibilityAction(_page, id, AccessibilityAction.Click), cancellationToken);
+                // The engine handles messages in order, so LinkClicked, if any, comes before this answer.
+                await RequestPageTextAsync(cancellationToken);
+                string? target;
+                lock (_lock)
+                {
+                    target = _clickedLink;
+                }
+
+                return target is null
+                    ? $"Clicked {Describe(node)}: it is not a link, nothing was opened."
+                    : $"Clicked {Describe(node)}. " + await NavigateCoreAsync(target, addToHistory: true, cancellationToken);
+            }
+
             float pointX, pointY;
             if (link is { } index)
             {
@@ -206,7 +298,7 @@ internal sealed class BrowserSession : IAsyncDisposable
             }
             else
             {
-                throw new McpException("Give either link (the number from read_page) or both x and y.");
+                throw new McpException("Give link (the number from read_page), ref (from read_tree) or both x and y.");
             }
 
             var clicked = await ClickPointAsync(pointX, pointY, cancellationToken);
@@ -231,6 +323,62 @@ internal sealed class BrowserSession : IAsyncDisposable
             }
 
             return $"Clicked the link at {where}. " + await NavigateCoreAsync(clicked, addToHistory: true, cancellationToken);
+        }, cancellationToken);
+
+    /// <summary>Moves the focus to the node <paramref name="nodeRef"/> of <see cref="ReadTreeAsync"/>, as from the keyboard.</summary>
+    public Task<string> FocusAsync(int nodeRef, CancellationToken cancellationToken) =>
+        Serialized(async () =>
+        {
+            RequirePage();
+            var node = await FocusNodeAsync(nodeRef, cancellationToken);
+            return $"Focused {Describe(node)}.";
+        }, cancellationToken);
+
+    /// <summary>
+    /// Types <paramref name="text"/> into the text field <paramref name="nodeRef"/> of <see cref="ReadTreeAsync"/> (focused
+    /// first), or without it into the focused text field; the text replaces the field's selection, as typed text does.
+    /// </summary>
+    public Task<string> TypeAsync(int? nodeRef, string text, CancellationToken cancellationToken) =>
+        Serialized(async () =>
+        {
+            RequirePage();
+            ArgumentNullException.ThrowIfNull(text);
+            AccessibilityNode field;
+            if (nodeRef is { } id)
+            {
+                field = await FocusNodeAsync(id, cancellationToken);
+            }
+            else
+            {
+                var focused = (await RequestTreeAsync(cancellationToken)).Where(n => n.States.HasFlag(AccessibilityStates.Focused))
+                    .ToArray();
+                field = focused.Length > 0
+                    ? focused[^1]
+                    : throw new McpException("Nothing has the focus; give the ref of a text field from read_tree.");
+            }
+
+            bool isTextField;
+            lock (_lock)
+            {
+                isTextField = field.Role is "textbox" or "searchbox" or "spinbutton"
+                    || (field.Role == "combobox" && !_tree!.Values.Any(n => n.Parent == field.Id && n.Role == "option"));
+            }
+
+            if (!isTextField)
+            {
+                throw new McpException($"{Describe(field)} is not a text field.");
+            }
+
+            if (field.States.HasFlag(AccessibilityStates.Disabled))
+            {
+                throw new McpException($"{Describe(field)} is disabled.");
+            }
+
+            await _connection.SendAsync(new TextInput(_page, text), cancellationToken);
+            var typed = (await RequestTreeAsync(cancellationToken)).FirstOrDefault(n => n.Id == field.Id);
+            return typed.Id == 0
+                ? $"Typed into {Describe(field)}; it is no longer on the page."
+                : $"Typed into {Describe(typed)}.";
         }, cancellationToken);
 
     /// <summary>Scrolls the viewport by <paramref name="dy"/> CSS px (positive is down), kept inside the document.</summary>
@@ -298,6 +446,8 @@ internal sealed class BrowserSession : IAsyncDisposable
     {
         lock (_lock)
         {
+            // A navigation invalidates the refs of read_tree, even one that fails (the error page is a new document).
+            _tree = null;
             _navigation = new NavigationId(++_nextNavigation);
             _complete = false;
             _settled = false;
@@ -331,6 +481,95 @@ internal sealed class BrowserSession : IAsyncDisposable
             return _pageText!;
         }
     }
+
+    /// <summary>The whole accessibility tree in tree order, fresh from the engine; it also becomes the tree the refs refer to.</summary>
+    private async Task<AccessibilityNode[]> RequestTreeAsync(CancellationToken cancellationToken)
+    {
+        var request = Interlocked.Increment(ref _nextRequest);
+        lock (_lock)
+        {
+            _treeRequest = request;
+        }
+
+        await _connection.SendAsync(new GetAccessibilityTree(_page, request), cancellationToken);
+        await WaitOrThrowAsync(() => _treeAnswer?.RequestId == request, "the accessibility tree", cancellationToken);
+        lock (_lock)
+        {
+            return _treeAnswer!.Nodes;
+        }
+    }
+
+    /// <summary>The node of a ref of read_tree; a tool error if read_tree was not called since the last navigation or the node is gone.</summary>
+    private AccessibilityNode RequireNode(int nodeRef)
+    {
+        lock (_lock)
+        {
+            if (_tree is null)
+            {
+                throw new McpException(_treeRead
+                    ? $"Ref [{nodeRef}] is no longer valid: the page has navigated since read_tree. Call read_tree again."
+                    : "There are no refs yet; call read_tree first.");
+            }
+
+            return _tree.TryGetValue(nodeRef, out var node)
+                ? node
+                : throw new McpException($"There is no node [{nodeRef}] on this page; call read_tree again.");
+        }
+    }
+
+    /// <summary>Focuses a node of read_tree and returns it as it is with the focus; a tool error if it cannot take the focus.</summary>
+    private async Task<AccessibilityNode> FocusNodeAsync(int nodeRef, CancellationToken cancellationToken)
+    {
+        var node = RequireNode(nodeRef);
+        if (!node.States.HasFlag(AccessibilityStates.Focusable))
+        {
+            throw new McpException($"{Describe(node)} cannot take the focus.");
+        }
+
+        await _connection.SendAsync(new PerformAccessibilityAction(_page, nodeRef, AccessibilityAction.Focus), cancellationToken);
+        var focused = (await RequestTreeAsync(cancellationToken)).FirstOrDefault(n => n.Id == nodeRef);
+        return focused.States.HasFlag(AccessibilityStates.Focused)
+            ? focused
+            : throw new McpException($"{Describe(node)} did not take the focus.");
+    }
+
+    /// <summary>One node of read_tree: <c>[ref] role "name" level=n value="..." description="..." states</c>.</summary>
+    private static string Describe(AccessibilityNode node)
+    {
+        var line = new StringBuilder();
+        line.Append(CultureInfo.InvariantCulture, $"[{node.Id}] {node.Role}");
+        if (node.Name.Length > 0)
+        {
+            line.Append(' ').Append(Quote(node.Name));
+        }
+
+        if (node.Level > 0)
+        {
+            line.Append(CultureInfo.InvariantCulture, $" level={node.Level}");
+        }
+
+        if (node.Value.Length > 0)
+        {
+            line.Append(" value=").Append(Quote(node.Value));
+        }
+
+        if (node.Description.Length > 0)
+        {
+            line.Append(" description=").Append(Quote(node.Description));
+        }
+
+        foreach (var state in Enum.GetValues<AccessibilityStates>())
+        {
+            if (state != AccessibilityStates.None && node.States.HasFlag(state))
+            {
+                line.Append(' ').Append(state.ToString().ToLowerInvariant());
+            }
+        }
+
+        return line.ToString();
+    }
+
+    private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
     /// <summary>Move, press and release the left button; returns the link the engine reported, if any.</summary>
     private async Task<string?> ClickPointAsync(float x, float y, CancellationToken cancellationToken)
@@ -512,6 +751,25 @@ internal sealed class BrowserSession : IAsyncDisposable
 
             case PageText text:
                 _pageText = text;
+                break;
+
+            case AccessibilityTree tree when tree.RequestId == _treeRequest:
+                _treeAnswer = tree;
+                _tree = tree.Nodes.ToDictionary(node => node.Id);
+                _treeRead = true;
+                break;
+
+            case AccessibilityTreeChanged changed when _tree is not null:
+                foreach (var id in changed.Removed)
+                {
+                    _tree.Remove(id);
+                }
+
+                foreach (var node in changed.Changed)
+                {
+                    _tree[node.Id] = node;
+                }
+
                 break;
 
             case EngineFault fault:
