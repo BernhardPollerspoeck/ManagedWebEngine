@@ -105,6 +105,54 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         element.ClearChangedState();
     }
 
+    public IReadOnlyList<ComputedKeyframe> ResolveKeyframes(Element element, string name)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(name);
+        if (!_documents.TryGetValue(element.NodeDocument, out var state) || state.Rules is not { } rules
+            || !rules.Keyframes.TryGetValue(name, out var rule))
+        {
+            return [];
+        }
+
+        // Keyframes of the same offset merge, the later declaration of a property winning (CSS Animations 1, §3).
+        var byOffset = new SortedDictionary<float, Dictionary<PropertyId, CssValue>>();
+        foreach (var keyframe in rule.Keyframes)
+        {
+            foreach (var offset in keyframe.Offsets)
+            {
+                if (!byOffset.TryGetValue(offset, out var declarations))
+                {
+                    byOffset[offset] = declarations = [];
+                }
+
+                foreach (var declaration in keyframe.Declarations.Declarations)
+                {
+                    declarations[declaration.Property] = declaration.Value;
+                }
+            }
+        }
+
+        var document = element.NodeDocument;
+        var context = new StyleContext(state.Environment, document.DocumentElement is { } root ? root : null);
+        var parent = element.ParentNode is Element parentElement ? ElementStyle.Of(parentElement)?.Style : null;
+        var matched = rules.Match(element);
+        var styleAttribute = element.GetAttribute("style") is { } text && element.IsHtml
+            ? _parser.ParseDeclarations(text, new CssParseOptions(document.Url, CssOrigin.Author) { Mode = document.Mode })
+            : null;
+        var hints = PresentationalHints.Of(element, _parser, context.Environment);
+        var result = new List<ComputedKeyframe>(byOffset.Count);
+        foreach (var (offset, declarations) in byOffset)
+        {
+            EasingFunction? easing = declarations.Remove(PropertyId.AnimationTimingFunction, out var timing)
+                && timing is CssList { Items: [CssEasing first, ..] } ? first.Value : null;
+            var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, hints, styleAttribute, context, declarations);
+            result.Add(new ComputedKeyframe(offset, style, declarations.Keys.ToHashSet(), easing));
+        }
+
+        return result;
+    }
+
     private ElementStyle Compute(Element element, ComputedStyle? parent, RuleSet rules, StyleContext context)
     {
         var matched = rules.Match(element);
@@ -131,10 +179,16 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     // Custom properties and var() (#1144): the custom properties first, then var() substituted into the cascaded values.
-    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context)
+    // A keyframe's declarations (overlay) sit above the normal declarations (animation origin, CSS Cascade 5, 6.1).
+    private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context, Dictionary<PropertyId, CssValue>? overlay = null)
     {
         var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
         var values = Cascade(matched, pseudo, hints, styleAttribute);
+        foreach (var (property, value) in overlay ?? [])
+        {
+            values[property] = value;
+        }
+
         VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
         var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None);
         return ReferenceEquals(style.CustomProperties, customProperties) ? style : style with { CustomProperties = customProperties };

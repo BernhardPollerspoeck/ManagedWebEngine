@@ -18,7 +18,21 @@ public interface IStyleEngine
     /// writes them to <see cref="Element.StyleData"/> and clears the flags.
     /// </summary>
     void UpdateStyles(Document document, in StyleEnvironment environment);
+
+    /// <summary>
+    /// The keyframes of the @keyframes rule <paramref name="name"/> for an element, computed against its current style
+    /// (#1184): one entry per distinct offset, in offset order, each the element's style with that keyframe's declarations on
+    /// top (em, %, var() and currentcolor resolved as for the element). Empty if no such rule applies. Core's animation
+    /// timeline calls it right after <see cref="UpdateStyles"/>, while the element's style is still its own.
+    /// </summary>
+    IReadOnlyList<ComputedKeyframe> ResolveKeyframes(Element element, string name) => [];
 }
+
+/// <summary>
+/// One computed keyframe: its offset from 0 to 1, the element's style with the keyframe applied, the longhands the keyframe
+/// sets (only these are animated by it) and its animation-timing-function (null: the animation's own).
+/// </summary>
+public sealed record ComputedKeyframe(float Offset, ComputedStyle Style, IReadOnlySet<PropertyId> Properties, EasingFunction? Easing);
 
 public readonly record struct StyleEnvironment(Size ViewportCssPx, float DevicePixelRatio)
 {
