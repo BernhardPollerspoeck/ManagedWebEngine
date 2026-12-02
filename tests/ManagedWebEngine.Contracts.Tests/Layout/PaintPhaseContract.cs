@@ -53,6 +53,27 @@ public abstract class PaintPhaseContract
     }
 
     [Fact]
+    public void A_frame_paints_its_nested_document_scrolled_moved_to_its_content_box_and_clipped_to_it()
+    {
+        var nested = Box(default, new Size(60, 100), Block(Green));
+        var frame = new FrameFragment(new Point(10, 10), new Size(60, 40), null, ComputedStyle.Initial,
+            new FrameContent(new FragmentTree(nested, new Size(60, 100)), new Point(0, 20)));
+        var root = Box(default, new Size(100, 50), Block(Red), [frame]);
+
+        var items = Build(root);
+
+        Assert.Equal<DisplayItem>(
+        [
+            new FillRect(new Rect(0, 0, 100, 50), Red),
+            new PushClip(new Rect(10, 10, 60, 40), default),
+            new PushTransform(new Matrix2D(1, 0, 0, 1, 10, 10)),
+            new FillRect(new Rect(0, -20, 60, 100), Green),
+            new PopTransform(),
+            new PopClip(),
+        ], items);
+    }
+
+    [Fact]
     public void Overflow_clip_wraps_descendants_in_the_padding_box()
     {
         var child = Box(new Point(0, 0), new Size(300, 300), Block(Green));
