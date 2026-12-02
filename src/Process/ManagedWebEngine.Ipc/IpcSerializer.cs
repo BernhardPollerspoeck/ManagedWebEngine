@@ -25,7 +25,7 @@ public static class IpcSerializer
     [
         typeof(PageCreated), typeof(NavigationStarted), typeof(NavigationCommitted), typeof(NavigationFailed), typeof(LoadStateChanged),
         typeof(TitleChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
-        typeof(LinkClicked), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
+        typeof(LinkClicked), typeof(FormSubmitted), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
     ];
@@ -73,6 +73,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(SetProxy))]
 [JsonSerializable(typeof(ClosePage))]
 [JsonSerializable(typeof(Navigate))]
+[JsonSerializable(typeof(FormSubmitted))]
 [JsonSerializable(typeof(Reload))]
 [JsonSerializable(typeof(Stop))]
 [JsonSerializable(typeof(Resize))]

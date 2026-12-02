@@ -26,10 +26,21 @@ public sealed record SetProxy(PageId Page, ProxySettings? Proxy) : HostMessage(P
 /// <summary>Releases the page and its frame buffers.</summary>
 public sealed record ClosePage(PageId Page) : HostMessage(Page);
 
-/// <summary>Starts a navigation; the host picks the id so it can match replies.</summary>
-public sealed record Navigate(PageId Page, NavigationId Navigation, string Url) : HostMessage(Page);
+/// <summary>
+/// Starts a navigation; the host picks the id so it can match replies. Method is "GET" when null; a POST (a submitted form,
+/// <see cref="FormSubmitted"/>) carries its Body and the body's ContentType (null: none).
+/// </summary>
+public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, string? Method = null, byte[]? Body = null,
+    string? ContentType = null) : HostMessage(Page)
+{
+    public bool Equals(Navigate? other) =>
+        other is not null && base.Equals(other) && Navigation == other.Navigation && Url == other.Url && Method == other.Method
+        && Body.AsSpan().SequenceEqual(other.Body) && ContentType == other.ContentType;
 
-/// <summary>Navigates to the current URL again.</summary>
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Navigation, Url, Method, Body?.Length, ContentType);
+}
+
+/// <summary>Navigates to the current URL again; a document loaded by a POST is posted again with the same body.</summary>
 public sealed record Reload(PageId Page, NavigationId Navigation) : HostMessage(Page);
 
 /// <summary>Cancels the running navigation and outstanding loads.</summary>
@@ -126,6 +137,21 @@ public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessa
 /// the host decides (its history and address bar) and sends Navigate.
 /// </summary>
 public sealed record LinkClicked(PageId Page, string Url) : EngineMessage(Page);
+
+/// <summary>
+/// A form was submitted (HTML, form submission): the engine asks the host to navigate to Url with Method ("GET" or "POST"),
+/// Body and its ContentType (both null for GET, whose form data is in the URL's query). Like <see cref="LinkClicked"/> the
+/// engine does not navigate the top-level page itself: the host keeps its history and sends <see cref="Navigate"/> with
+/// the same method, body and content type. Links keep <see cref="LinkClicked"/>.
+/// </summary>
+public sealed record FormSubmitted(PageId Page, string Url, string Method, byte[]? Body, string? ContentType) : EngineMessage(Page)
+{
+    public bool Equals(FormSubmitted? other) =>
+        other is not null && base.Equals(other) && Url == other.Url && Method == other.Method && Body.AsSpan().SequenceEqual(other.Body)
+        && ContentType == other.ContentType;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Url, Method, Body?.Length, ContentType);
+}
 
 /// <summary>
 /// The answer to <see cref="GetPageText"/>: the rendered text of the document in reading order, one paragraph per block,

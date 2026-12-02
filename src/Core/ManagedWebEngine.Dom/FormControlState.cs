@@ -17,12 +17,19 @@ public sealed class FormControlState
     private int _selectionEnd;
     private bool _caretVisible = true;
     private bool _checked;
+    private bool _selected;
+    private bool _open;
+    private int _activeOption;
+    private string? _validationMessage;
 
     internal FormControlState(Element owner, string value)
     {
         _owner = owner;
         _value = value;
         _selectionStart = _selectionEnd = value.Length;
+        // Checkedness and selectedness start from the attributes (default checkedness and selectedness).
+        _checked = owner.HasAttribute("checked");
+        _selected = owner.HasAttribute("selected");
     }
 
     /// <summary>The current value; layout shows it instead of the value attribute or the textarea's text.</summary>
@@ -80,7 +87,86 @@ public sealed class FormControlState
     }
 
     /// <summary>Selectedness of an option (#1180).</summary>
-    public bool Selected { get; set; }
+    public bool Selected
+    {
+        get => _selected;
+        set
+        {
+            if (_selected != value)
+            {
+                _selected = value;
+                Changed();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether the drop-down list of a select is open (#1180): layout draws its options as an overlay below the control, with
+    /// the option at <see cref="ActiveOption"/> highlighted.
+    /// </summary>
+    public bool Open
+    {
+        get => _open;
+        set
+        {
+            if (_open != value)
+            {
+                _open = value;
+                Changed();
+            }
+        }
+    }
+
+    /// <summary>The index (among the select's options in tree order) of the option highlighted in the open drop-down list.</summary>
+    public int ActiveOption
+    {
+        get => _activeOption;
+        set
+        {
+            if (_activeOption != value)
+            {
+                _activeOption = value;
+                Changed();
+            }
+        }
+    }
+
+    /// <summary>
+    /// The message of a failed constraint validation (#1180) while it is shown: layout draws it as a bubble below the control.
+    /// Null when none is shown.
+    /// </summary>
+    public string? ValidationMessage
+    {
+        get => _validationMessage;
+        set
+        {
+            if (_validationMessage != value)
+            {
+                _validationMessage = value;
+                Changed();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Checkedness of a checkbox or radio button: the state's once Core created it, else the checked attribute (the default
+    /// checkedness, HTML 4.10.5.1.16).
+    /// </summary>
+    public static bool IsChecked(Element element) => element.FormState?.Checked ?? element.HasAttribute("checked");
+
+    /// <summary>Selectedness of an option: the state's once Core created it, else the selected attribute.</summary>
+    public static bool IsSelected(Element option) => option.FormState?.Selected ?? option.HasAttribute("selected");
+
+    /// <summary>The reset algorithm of a text control: the value goes back to <paramref name="value"/> and is no longer dirty.</summary>
+    public void Reset(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        _value = value;
+        Dirty = false;
+        _selectionStart = _selectionEnd = value.Length;
+        SelectionDirection = SelectionDirection.None;
+        Changed();
+    }
 
     /// <summary>Replaces the value (the dirty flag goes on) and puts the caret at <paramref name="caret"/>.</summary>
     public void SetValue(string value, int caret)

@@ -153,9 +153,13 @@ internal sealed class BrowsingContext : IDisposable
         return true;
     }
 
-    public void Navigate(NavigationId navigation, string url, bool revalidate)
+    /// <summary>The method and body of the current document's navigation (null for GET); a reload sends them again.</summary>
+    public DocumentRequest? CurrentRequest { get; private set; }
+
+    public void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request = null)
     {
         Stop();
+        CurrentRequest = request;
         _loader.Revalidate = revalidate;
         // Every request of this navigation (document, style sheets, images) goes through the page's proxy of now.
         _loader.Proxy = _page.Proxy;
@@ -163,7 +167,7 @@ internal sealed class BrowsingContext : IDisposable
         _loading = loading;
         _navigation = navigation;
         _currentUrl = url;
-        _ = NavigateAsync(navigation, url, null, loading.Token);
+        _ = NavigateAsync(navigation, url, null, loading.Token, request);
     }
 
     /// <summary>Loads the document of a nested context's iframe: its srcdoc, else its src, else about:blank.</summary>
@@ -286,7 +290,7 @@ internal sealed class BrowsingContext : IDisposable
     }
 
     private async Task NavigateAsync(NavigationId navigation, string urlText, (string Html, Url Base)? srcdoc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, DocumentRequest? request = null)
     {
         try
         {
@@ -316,7 +320,7 @@ internal sealed class BrowsingContext : IDisposable
             LoadedResource resource;
             try
             {
-                resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken);
+                resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request);
             }
             catch (NetException exception)
             {
@@ -335,6 +339,13 @@ internal sealed class BrowsingContext : IDisposable
             var (parsed, parseTime) = await Task.Run(() => TimedParse(resource.Body, options), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             _page.AddParseTime(parseTime);
+            if (CurrentRequest is not null && resource.Method == "GET")
+            {
+                // A POST answered by a redirect to a GET (303): a reload loads that page, it does not post again.
+                CurrentRequest = null;
+                _currentUrl = resource.Url.Href;
+            }
+
             Publish(new NavigationCommitted(_page.Id, navigation, resource.Url.Href, resource.Status));
             await ShowDocumentAsync(parsed.Document, null, cancellationToken);
         }

@@ -63,7 +63,10 @@ internal sealed class Engine : IAsyncDisposable
                 break;
 
             case Navigate navigate when _pages.TryGetValue(navigate.Page, out var page):
-                page.Navigate(navigate.Navigation, navigate.Url);
+                page.Navigate(navigate.Navigation, navigate.Url,
+                    navigate.Method is { } method && !method.Equals("GET", StringComparison.OrdinalIgnoreCase)
+                        ? new DocumentRequest(method, navigate.Body ?? [], navigate.ContentType)
+                        : null);
                 break;
 
             case Reload reload when _pages.TryGetValue(reload.Page, out var page):

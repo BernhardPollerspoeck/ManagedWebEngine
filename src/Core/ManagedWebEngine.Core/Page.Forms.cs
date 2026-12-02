@@ -96,8 +96,16 @@ internal sealed partial class Page
                 return true;
 
             case "Enter":
-                // Enter inserts a line break in a textarea; in an input it would submit the form (#1180).
-                if (TextFields.IsMultiline(field) && !control && TextFields.Insert(field, "\n"))
+                // Enter inserts a line break in a textarea; in an input it submits the form implicitly (#1180).
+                if (!TextFields.IsMultiline(field))
+                {
+                    HideValidationMessage();
+                    if (!control && !shift)
+                    {
+                        ImplicitSubmit(_focusedContext ?? _top, field);
+                    }
+                }
+                else if (!control && TextFields.Insert(field, "\n"))
                 {
                     Edited();
                 }
@@ -123,7 +131,11 @@ internal sealed partial class Page
     /// here (and change when the field loses the focus), and honour preventDefault of keydown and beforeinput before the
     /// edit is applied.
     /// </summary>
-    private void Edited() => CaretMoved();
+    private void Edited()
+    {
+        HideValidationMessage();
+        CaretMoved();
+    }
 
     /// <summary>The caret or selection of the focused field moved: the caret shows at once and blinks again from there.</summary>
     private void CaretMoved()
@@ -341,5 +353,382 @@ internal sealed partial class Page
         }
 
         return run.TextStart + run.TextLength;
+    }
+}
+
+/// <summary>
+/// Operating form controls (#1180): a click (press and release on the same control) toggles a checkbox, checks a radio button
+/// (and unchecks its group), opens and closes a drop-down's list (drawn by layout as an overlay) and picks its options, selects
+/// list box rows (Ctrl adds to a multiple one), resets or submits the form; a click on a label does that for its control (or
+/// focuses it). Keys: Space on a checkbox, radio button or button; the arrows, Space, Enter and Escape in a select; Enter in an
+/// input submits implicitly (HTML 4.10.21.2). Submission validates the constraints first: the first invalid control gets the
+/// focus and a message bubble. The top-level page leaves the navigation to the host (<see cref="FormSubmitted"/>); an iframe
+/// with no target or _self navigates itself.
+/// </summary>
+internal sealed partial class Page
+{
+    private Element? _pressedControl;
+    private Element? _openSelect;
+    private Element? _invalidShown;
+
+    /// <summary>The control a click on <paramref name="node"/> operates: the nearest option, button-like input, button, select or label.</summary>
+    private static Element? ClickTarget(Node? node)
+    {
+        for (var current = node; current is not null; current = current.ParentNode)
+        {
+            if (current is not Element { IsHtml: true } element)
+            {
+                continue;
+            }
+
+            switch (element.LocalName)
+            {
+                case "option" or "button" or "select" or "label":
+                    return element;
+                case "input" when Forms.InputType(element) is "checkbox" or "radio" or "submit" or "reset":
+                    return element;
+                case "input" or "textarea":
+                    return null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The form part of <see cref="Pointer"/>, after the press moved the focus.</summary>
+    private void FormPointer(PointerInput pointer, BrowsingContext context, Node? target)
+    {
+        if (pointer.Button != MouseButton.Left)
+        {
+            return;
+        }
+
+        if (pointer.Action == PointerAction.Down)
+        {
+            HideValidationMessage();
+            _pressedControl = ClickTarget(target);
+            if (_openSelect is { } open && !(target is not null && IsInclusiveAncestor(open, target)))
+            {
+                CloseDropDown();
+            }
+        }
+        else if (pointer.Action == PointerAction.Up)
+        {
+            var control = ClickTarget(target);
+            if (control is not null && control == _pressedControl)
+            {
+                Click(context, control, pointer.Modifiers);
+            }
+
+            _pressedControl = null;
+        }
+    }
+
+    private static bool IsInclusiveAncestor(Node ancestor, Node node)
+    {
+        for (var current = node; current is not null; current = current.ParentNode)
+        {
+            if (current == ancestor)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The activation behaviour of a clicked control.</summary>
+    private void Click(BrowsingContext context, Element control, Modifiers modifiers)
+    {
+        if (control.LocalName == "option")
+        {
+            if (ClosestSelect(control) is { } owner && !Forms.IsDisabled(owner) && !Forms.IsDisabled(control))
+            {
+                var dropDown = Forms.IsDropDown(owner);
+                Forms.SelectOption(owner, control, add: !dropDown && owner.HasAttribute("multiple") && modifiers.HasFlag(Modifiers.Control));
+                if (dropDown)
+                {
+                    CloseDropDown();
+                }
+            }
+
+            return;
+        }
+
+        if (Forms.IsDisabled(control))
+        {
+            return;
+        }
+
+        if (control.LocalName == "label")
+        {
+            if (Forms.LabeledControl(control) is { } labeled && !Forms.IsDisabled(labeled))
+            {
+                context.Input.FocusElement(labeled, visible: TextFields.IsTextControl(labeled));
+                UpdateCaret();
+                if (labeled.LocalName != "select" && ClickTarget(labeled) == labeled)
+                {
+                    Click(context, labeled, modifiers);
+                }
+            }
+
+            return;
+        }
+
+        if (Forms.IsSelect(control))
+        {
+            if (Forms.IsDropDown(control))
+            {
+                if (_openSelect == control)
+                {
+                    CloseDropDown();
+                }
+                else
+                {
+                    OpenDropDown(control);
+                }
+            }
+
+            return;
+        }
+
+        if (Forms.IsCheckbox(control) || Forms.IsRadio(control))
+        {
+            Forms.Activate(control);
+        }
+        else if (Forms.IsSubmitButton(control) && Forms.FormOwner(control) is { } form)
+        {
+            Submit(context, form, control);
+        }
+        else if (Forms.IsResetButton(control) && Forms.FormOwner(control) is { } resetForm)
+        {
+            Forms.Reset(resetForm);
+        }
+    }
+
+    private static Element? ClosestSelect(Element option)
+    {
+        for (var ancestor = option.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        {
+            if (ancestor.LocalName == "select")
+            {
+                return ancestor;
+            }
+
+            if (ancestor.LocalName != "optgroup")
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private void OpenDropDown(Element select)
+    {
+        CloseDropDown();
+        var state = Forms.SelectStateOf(select);
+        state.ActiveOption = Math.Max(0, Forms.SelectedIndex(select));
+        state.Open = true;
+        _openSelect = select;
+    }
+
+    private void CloseDropDown()
+    {
+        if (_openSelect?.FormState is { } state)
+        {
+            state.Open = false;
+        }
+
+        _openSelect = null;
+    }
+
+    private void HideValidationMessage()
+    {
+        if (_invalidShown?.FormState is { } state)
+        {
+            state.ValidationMessage = null;
+        }
+
+        _invalidShown = null;
+    }
+
+    /// <summary>The keys of the focused form control that is no text field; true if it handled the key.</summary>
+    private bool FormKey(KeyInput key)
+    {
+        if (key.Action != KeyAction.Down)
+        {
+            return false;
+        }
+
+        HideValidationMessage();
+        var context = _focusedContext ?? _top;
+        if (context.Input.Focused is not { IsHtml: true } focused || Forms.IsDisabled(focused))
+        {
+            return false;
+        }
+
+        var plain = key.Modifiers == Modifiers.None;
+        if (Forms.IsSelect(focused))
+        {
+            return SelectKey(context, focused, key, plain);
+        }
+
+        if (!plain)
+        {
+            return false;
+        }
+
+        if (key.Key == " " && (Forms.IsCheckbox(focused) || Forms.IsRadio(focused)))
+        {
+            Forms.Activate(focused);
+            return true;
+        }
+
+        if (key.Key is " " or "Enter" && ClickTarget(focused) == focused && focused.LocalName is "button" or "input"
+            && !(Forms.IsCheckbox(focused) || Forms.IsRadio(focused)))
+        {
+            Click(context, focused, key.Modifiers);
+            return true;
+        }
+
+        if (key.Key == "Enter" && focused.LocalName == "input")
+        {
+            ImplicitSubmit(context, focused);
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool SelectKey(BrowsingContext context, Element select, KeyInput key, bool plain)
+    {
+        var options = Forms.Options(select);
+        var state = Forms.SelectStateOf(select);
+        if (_openSelect == select)
+        {
+            switch (key.Key)
+            {
+                case "ArrowDown" or "ArrowUp" when plain:
+                    state.ActiveOption = Forms.NextEnabled(options, state.ActiveOption, key.Key == "ArrowDown" ? 1 : -1);
+                    return true;
+                case "Enter" or " " when plain:
+                    if (state.ActiveOption >= 0 && state.ActiveOption < options.Count && !Forms.IsDisabled(options[state.ActiveOption]))
+                    {
+                        Forms.SelectOption(select, options[state.ActiveOption]);
+                    }
+
+                    CloseDropDown();
+                    return true;
+                case "Escape":
+                    CloseDropDown();
+                    return true;
+                case "Tab":
+                    CloseDropDown();
+                    return false;
+                default:
+                    return true;
+            }
+        }
+
+        var dropDown = Forms.IsDropDown(select);
+        if (dropDown && (key.Key == " " && plain || key.Key == "F4" && plain || key.Key == "ArrowDown" && key.Modifiers == Modifiers.Alt))
+        {
+            OpenDropDown(select);
+            return true;
+        }
+
+        if (key.Key is "ArrowDown" or "ArrowUp" && plain)
+        {
+            var current = Forms.SelectedIndex(select);
+            var next = Forms.NextEnabled(options, current, key.Key == "ArrowDown" ? 1 : -1);
+            if (next >= 0 && next < options.Count)
+            {
+                Forms.SelectOption(select, options[next]);
+            }
+
+            return true;
+        }
+
+        if (key.Key == "Enter" && plain)
+        {
+            ImplicitSubmit(context, select);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Implicit submission (HTML 4.10.21.2): Enter in a field clicks the form's default button (nothing if it is disabled), or
+    /// without one submits the form if it has at most one field that blocks implicit submission.
+    /// </summary>
+    private void ImplicitSubmit(BrowsingContext context, Element field)
+    {
+        if (Forms.FormOwner(field) is not { } form)
+        {
+            return;
+        }
+
+        if (Forms.DefaultButton(form) is { } button)
+        {
+            if (!Forms.IsDisabled(button))
+            {
+                Click(context, button, Modifiers.None);
+            }
+
+            return;
+        }
+
+        if (Forms.AllowsImplicitSubmission(form))
+        {
+            Submit(context, form, null);
+        }
+    }
+
+    /// <summary>
+    /// Submits <paramref name="form"/> (HTML 4.10.21.3): validates its constraints unless novalidate or formnovalidate says
+    /// otherwise, then plans the request and hands it to the host (top level) or navigates the iframe.
+    /// </summary>
+    internal void Submit(BrowsingContext context, Element form, Element? submitter)
+    {
+        if (context.Document is not { } document || context.BaseUrl is not { } baseUrl)
+        {
+            return;
+        }
+
+        if (!form.HasAttribute("novalidate") && submitter?.HasAttribute("formnovalidate") != true
+            && Forms.FirstInvalid(form) is var (invalid, message))
+        {
+            var state = TextFields.IsTextControl(invalid) ? TextFields.StateOf(invalid)
+                : Forms.IsSelect(invalid) ? Forms.SelectStateOf(invalid)
+                : Forms.StateOf(invalid);
+            state.ValidationMessage = message;
+            _invalidShown = invalid;
+            context.Input.FocusElement(invalid, visible: true);
+            UpdateCaret();
+            return;
+        }
+
+        if (Forms.Plan(form, submitter, document.Url, baseUrl) is not { } plan)
+        {
+            return;
+        }
+
+        var target = plan.Target?.ToLowerInvariant();
+        var destination = context.IsTop ? null : target switch
+        {
+            null or "" or "_self" => context,
+            "_parent" => context.Parent!.IsTop ? null : context.Parent,
+            _ => null,
+        };
+        if (destination is null)
+        {
+            Publish(new FormSubmitted(_id, plan.Url, plan.Method, plan.Body, plan.ContentType));
+            return;
+        }
+
+        destination.Navigate(default, plan.Url, revalidate: false,
+            plan.Method == "POST" ? new DocumentRequest(plan.Method, plan.Body ?? [], plan.ContentType) : null);
     }
 }

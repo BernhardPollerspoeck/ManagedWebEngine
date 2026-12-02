@@ -63,8 +63,48 @@ public sealed partial class BoxTreeBuilder
                 break;
         }
 
+        if (element.FormState?.ValidationMessage is { Length: > 0 } message)
+        {
+            children.Add(ValidationBubble(control, message));
+            if (control.Position == Position.Static)
+            {
+                control = control with { Position = Position.Relative };
+            }
+        }
+
         output.Add(CreateBlockContainer(element, control, children, establishesBfc: true, background));
         return true;
+    }
+
+    private static readonly Color BubbleBackground = new(255, 255, 225, 255);
+    private static readonly Color BubbleText = new(0, 0, 0, 255);
+
+    /// <summary>
+    /// The simple message bubble of a failed constraint validation (#1180): a box with the message right below the control,
+    /// above everything else of the page, like the open drop-down list.
+    /// </summary>
+    private static BlockContainerBox ValidationBubble(ComputedStyle control, string message)
+    {
+        var style = ComputedStyle.CreateAnonymous(control, new Display(DisplayOutside.Block, DisplayInside.FlowRoot, false)) with
+        {
+            Position = Position.Absolute,
+            ZIndex = int.MaxValue,
+            Left = new LengthPercentageAuto(0, LengthKind.Length),
+            Top = new LengthPercentageAuto(100, LengthKind.Percentage),
+            MarginTop = new LengthPercentageAuto(4, LengthKind.Length),
+            FontSize = 13,
+            Color = BubbleText,
+            BackgroundColor = BubbleBackground,
+            PaddingTop = new LengthPercentage(4, false), PaddingBottom = new LengthPercentage(4, false),
+            PaddingLeft = new LengthPercentage(6, false), PaddingRight = new LengthPercentage(6, false),
+            BorderTopWidth = 1, BorderRightWidth = 1, BorderBottomWidth = 1, BorderLeftWidth = 1,
+            BorderTopStyle = BorderStyle.Solid, BorderRightStyle = BorderStyle.Solid, BorderBottomStyle = BorderStyle.Solid,
+            BorderLeftStyle = BorderStyle.Solid, BorderTopColor = DropDownBorderColor, BorderRightColor = DropDownBorderColor,
+            BorderBottomColor = DropDownBorderColor, BorderLeftColor = DropDownBorderColor,
+        };
+        var bubble = new BlockContainerBox(null, style, childrenAreInline: true, establishesBfc: true);
+        bubble.AppendChild(SingleLine(style, message, null));
+        return bubble;
     }
 
     private ComputedStyle BuildTextField(Element element, ComputedStyle control, List<Box> children)
@@ -130,13 +170,67 @@ public sealed partial class BoxTreeBuilder
     private ComputedStyle BuildDropDown(Element element, ComputedStyle control, List<Box> children)
     {
         var options = OptionsOf(element);
-        var selected = options.LastOrDefault(o => o.Option.HasAttribute(AttributeNames.Selected)).Option
+        // The selectedness of the options' state (#1180), else their selected attribute.
+        var selected = options.LastOrDefault(o => FormControlState.IsSelected(o.Option)).Option
             ?? options.FirstOrDefault(o => !o.Option.HasAttribute(AttributeNames.Disabled)).Option;
         children.Add(SingleLine(control, selected is null ? string.Empty : OptionText(selected), null));
         var widest = options.Count == 0 ? 0 : options.Max(o => TextWidth(OptionText(o.Option), control));
         // The arrow sits in a square of one em at the end of the content box; without the widget look there is none.
         var arrow = FormControls.HasWidgetLook(control) ? control.FontSize : 0;
+        if (element.FormState is { Open: true } state && options.Count > 0)
+        {
+            children.Add(DropDownList(control, options, state.ActiveOption));
+            if (control.Position == Position.Static)
+            {
+                // The list is placed against the control.
+                control = control with { Position = Position.Relative };
+            }
+        }
+
         return WithContentWidth(control, widest + arrow);
+    }
+
+    private static readonly Color DropDownBorderColor = new(118, 118, 118, 255);
+    private static readonly Color ActiveOptionColor = new(30, 144, 255, 255);
+    private static readonly Color ActiveOptionTextColor = new(255, 255, 255, 255);
+    private static readonly Color DropDownBackground = new(255, 255, 255, 255);
+
+    /// <summary>
+    /// The open drop-down list of a select (#1180), drawn by the engine as an overlay over the page: an absolutely positioned box
+    /// right below the control, at least as wide as it, above everything else of the page (the largest z-index), one row per
+    /// option with the active one highlighted. The rows' node is their option, so a click hits it.
+    /// </summary>
+    private static BlockContainerBox DropDownList(ComputedStyle control, List<(Element Option, Element? Group)> options, int active)
+    {
+        var style = ComputedStyle.CreateAnonymous(control, new Display(DisplayOutside.Block, DisplayInside.FlowRoot, false)) with
+        {
+            Position = Position.Absolute,
+            ZIndex = int.MaxValue,
+            Left = new LengthPercentageAuto(-control.BorderLeftWidth, LengthKind.Length),
+            Top = new LengthPercentageAuto(100, LengthKind.Percentage),
+            MinWidth = new LengthPercentageAuto(100, LengthKind.Percentage),
+            BackgroundColor = DropDownBackground,
+            BorderTopWidth = 1, BorderRightWidth = 1, BorderBottomWidth = 1, BorderLeftWidth = 1,
+            BorderTopStyle = BorderStyle.Solid, BorderRightStyle = BorderStyle.Solid, BorderBottomStyle = BorderStyle.Solid,
+            BorderLeftStyle = BorderStyle.Solid, BorderTopColor = DropDownBorderColor, BorderRightColor = DropDownBorderColor,
+            BorderBottomColor = DropDownBorderColor, BorderLeftColor = DropDownBorderColor,
+        };
+        var list = new BlockContainerBox(null, style, childrenAreInline: false, establishesBfc: true);
+        for (var i = 0; i < options.Count; i++)
+        {
+            var (option, group) = options[i];
+            var isActive = i == active;
+            var rowStyle = ComputedStyle.CreateAnonymous(style, new Display(DisplayOutside.Block, DisplayInside.Flow, false)) with
+            {
+                PaddingLeft = new LengthPercentage(4 + (group is null ? 0 : control.FontSize), false),
+                PaddingRight = new LengthPercentage(4, false),
+                BackgroundColor = isActive ? ActiveOptionColor : default,
+                Color = option.HasAttribute(AttributeNames.Disabled) ? DisabledOptionColor : isActive ? ActiveOptionTextColor : control.Color,
+            };
+            list.AppendChild(OptionRow(rowStyle, OptionText(option), option));
+        }
+
+        return list;
     }
 
     private ComputedStyle BuildListBox(Element element, ComputedStyle control, List<Box> children)
@@ -163,15 +257,15 @@ public sealed partial class BoxTreeBuilder
             {
                 PaddingLeft = new LengthPercentage(2 + indent, false),
                 PaddingRight = new LengthPercentage(2, false),
-                BackgroundColor = option.HasAttribute(AttributeNames.Selected) ? SelectedOptionColor : default,
+                BackgroundColor = FormControlState.IsSelected(option) ? SelectedOptionColor : default,
                 Color = option.HasAttribute(AttributeNames.Disabled) ? DisabledOptionColor : control.Color,
             };
-            children.Add(OptionRow(rowStyle, text));
+            children.Add(OptionRow(rowStyle, text, option));
             widest = Math.Max(widest, TextWidth(text, rowStyle) + 4 + indent);
         }
 
         var rows = FormControls.PositiveInt(element, AttributeNames.Size, element.HasAttribute(AttributeNames.Multiple) ? DefaultListBoxSize : 1);
-        // More options than rows are cut off (scrolling is interaction, a later ticket).
+        // More options than rows are cut off (scrolling comes with the scroll containers of #1181).
         var clipped = control with { OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden };
         return WithContentHeight(WithContentWidth(clipped, widest), rows * lineHeight);
     }
@@ -206,9 +300,10 @@ public sealed partial class BoxTreeBuilder
         return new TextBox(null, style, text.Length == 0 ? Strut : text);
     }
 
-    private static BlockContainerBox OptionRow(ComputedStyle style, string text)
+    // A row of a list box or drop-down list; its node is the option (null for a group label), so a click hits the option.
+    private static BlockContainerBox OptionRow(ComputedStyle style, string text, Element? option = null)
     {
-        var row = new BlockContainerBox(null, style, childrenAreInline: true, establishesBfc: false);
+        var row = new BlockContainerBox(option, style, childrenAreInline: true, establishesBfc: false);
         row.AppendChild(SingleLine(style, text, null));
         return row;
     }

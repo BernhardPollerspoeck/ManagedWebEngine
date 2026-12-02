@@ -210,7 +210,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void Key(KeyInput key)
     {
-        if (FieldKey(key) || SelectionKey(key))
+        if (FieldKey(key) || FormKey(key) || SelectionKey(key))
         {
             return;
         }
@@ -477,6 +477,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
         SelectionPointer(pointer, context);
         FieldPointer(pointer, context);
+        FormPointer(pointer, context, target);
     }
 
     /// <summary>
@@ -653,23 +654,25 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         };
 
-    public void Navigate(NavigationId navigation, string url) => Navigate(navigation, url, revalidate: false);
+    /// <summary>Starts a navigation; <paramref name="request"/> carries the method and body of a POST (null: GET).</summary>
+    public void Navigate(NavigationId navigation, string url, DocumentRequest? request = null) =>
+        Navigate(navigation, url, revalidate: false, request);
 
-    /// <summary>Navigates to the current URL again; its loads revalidate what the HTTP cache holds.</summary>
+    /// <summary>Navigates to the current URL again; its loads revalidate what the HTTP cache holds, and a POST is sent again.</summary>
     public void Reload(NavigationId navigation)
     {
         if (_top.CurrentUrl is { } url)
         {
-            Navigate(navigation, url, revalidate: true);
+            Navigate(navigation, url, revalidate: true, _top.CurrentRequest);
         }
     }
 
-    private void Navigate(NavigationId navigation, string url, bool revalidate)
+    private void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request)
     {
         _navigation = navigation;
         _navigationStarted = Stopwatch.GetTimestamp();
         _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
-        _top.Navigate(navigation, url, revalidate);
+        _top.Navigate(navigation, url, revalidate, request);
     }
 
     /// <summary>Cancels the running navigation and its outstanding loads, also those of the iframes.</summary>

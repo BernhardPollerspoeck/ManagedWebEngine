@@ -51,6 +51,7 @@ internal sealed class BrowserSession : IAsyncDisposable
     private float _scrollY;
     private long _scrollFrameId;
     private string? _clickedLink;
+    private FormSubmitted? _submittedForm;
     private PageText? _pageText;
 
     public BrowserSession(IEngineConnection connection, TimeSpan timeout)
@@ -210,6 +211,18 @@ internal sealed class BrowserSession : IAsyncDisposable
 
             var clicked = await ClickPointAsync(pointX, pointY, cancellationToken);
             var where = string.Create(CultureInfo.InvariantCulture, $"({pointX:0.#}, {pointY:0.#})");
+            FormSubmitted? form;
+            lock (_lock)
+            {
+                form = _submittedForm;
+            }
+
+            if (clicked is null && form is not null)
+            {
+                return $"Clicked at {where}: the form was submitted ({form.Method}). "
+                    + await NavigateCoreAsync(form.Url, addToHistory: true, cancellationToken, form);
+            }
+
             if (clicked is null)
             {
                 return link is { } missed
@@ -265,7 +278,9 @@ internal sealed class BrowserSession : IAsyncDisposable
         }
     }
 
-    private async Task<string> NavigateCoreAsync(string url, bool addToHistory, CancellationToken cancellationToken)
+    /// <param name="form">A submitted form: the navigation carries its method, body and content type.</param>
+    private async Task<string> NavigateCoreAsync(string url, bool addToHistory, CancellationToken cancellationToken,
+        FormSubmitted? form = null)
     {
         if (addToHistory)
         {
@@ -275,7 +290,7 @@ internal sealed class BrowserSession : IAsyncDisposable
         }
 
         var navigation = StartNavigation();
-        await _connection.SendAsync(new Navigate(_page, navigation, url), cancellationToken);
+        await _connection.SendAsync(new Navigate(_page, navigation, url, form?.Method, form?.Body, form?.ContentType), cancellationToken);
         return await AwaitLoadAsync(url, cancellationToken);
     }
 
@@ -323,6 +338,7 @@ internal sealed class BrowserSession : IAsyncDisposable
         lock (_lock)
         {
             _clickedLink = null;
+            _submittedForm = null;
         }
 
         var time = Environment.TickCount64;
@@ -333,7 +349,7 @@ internal sealed class BrowserSession : IAsyncDisposable
         await _connection.SendAsync(new PointerInput(_page, PointerAction.Up, x, y, MouseButton.Left, MouseButtons.None,
             Modifiers.None, time), cancellationToken);
 
-        // The engine handles messages in order, so LinkClicked, if any, comes before this answer.
+        // The engine handles messages in order, so LinkClicked or FormSubmitted, if any, comes before this answer.
         await RequestPageTextAsync(cancellationToken);
         lock (_lock)
         {
@@ -488,6 +504,10 @@ internal sealed class BrowserSession : IAsyncDisposable
 
             case LinkClicked clicked:
                 _clickedLink = clicked.Url;
+                break;
+
+            case FormSubmitted form:
+                _submittedForm = form;
                 break;
 
             case PageText text:

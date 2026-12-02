@@ -358,6 +358,13 @@ public sealed class WebView : Control
 
                 break;
 
+            case FormSubmitted form:
+                // A submitted form: a new history entry, loaded with the form's method and body (the engine resends a POST on reload).
+                _history.Push(form.Url);
+                OnHistoryChanged();
+                SendNavigate(form.Url, form.Method, form.Body, form.ContentType);
+                break;
+
             case ConsoleMessage line:
                 ConsoleMessageReceived?.Invoke(this, new WebViewConsoleMessageEventArgs(line.Level, line.Text, line.Source, line.Line));
                 break;
@@ -448,7 +455,7 @@ public sealed class WebView : Control
         }
     }
 
-    private void SendNavigate(string url)
+    private void SendNavigate(string url, string? method = null, byte[]? body = null, string? contentType = null)
     {
         SetSource(url);
         if (!IsPageCreated)
@@ -459,7 +466,7 @@ public sealed class WebView : Control
 
         _currentNavigation = new NavigationId(++_nextNavigation);
         IsLoading = true;
-        Send(new Navigate(_page, _currentNavigation, url));
+        Send(new Navigate(_page, _currentNavigation, url, method, body, contentType));
     }
 
     private void SetSource(string url) => SetAndRaise(SourceProperty, ref _source, url);

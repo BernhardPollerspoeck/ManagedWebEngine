@@ -5,13 +5,29 @@ using ManagedWebEngine.Primitives;
 namespace ManagedWebEngine.Core;
 
 /// <summary>A loaded resource: the URL after redirects, the HTTP status (200 for file: and data:), its MIME type and charset, the bytes.</summary>
-internal sealed record LoadedResource(Url Url, int Status, string? MimeType, string? Charset, byte[] Body);
+internal sealed record LoadedResource(Url Url, int Status, string? MimeType, string? Charset, byte[] Body)
+{
+    /// <summary>The method of the last request: "GET" unless a POST (or a 307/308 after it) brought the response.</summary>
+    public string Method { get; init; } = "GET";
+}
+
+/// <summary>
+/// The method and body of a document navigation (a submitted form): Method "POST" with the encoded form data in Body and its
+/// ContentType. Null stands for a plain GET.
+/// </summary>
+internal sealed record DocumentRequest(string Method, byte[] Body, string? ContentType)
+{
+    public bool IsPost => string.Equals(Method, "POST", StringComparison.OrdinalIgnoreCase);
+}
 
 /// <summary>
 /// The resource loader (design section 4.8): http and https through <see cref="IHttpTransport"/> with up to 20 redirects,
 /// asking the HTTP cache first if there is one (section 9.17), file: from the file system, data: decoded here,
 /// about:blank. Failures throw <see cref="NetException"/>. Every http hop sends the cookies of <see cref="ICookieStore"/>
-/// and stores the Set-Cookie headers of the responses that come from the network.
+/// and stores the Set-Cookie headers of the responses that come from the network. A document navigation can carry a method and
+/// a body (<see cref="DocumentRequest"/>, a submitted form): 301, 302 and 303 continue as GET without the body (Fetch, HTTP-redirect
+/// fetch, for POST; 303 for every method but HEAD), 307 and 308 keep the method and the body. Requests other than GET skip the
+/// HTTP cache.
 /// </summary>
 internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, IHttpCache? cache = null)
 {
@@ -24,14 +40,15 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     public bool Revalidate { get; set; }
 
     /// <param name="cookieContext">The SameSite context: a top-level navigation or a subresource of a document.</param>
+    /// <param name="request">The method and body of a document navigation; null (and for every scheme but http and https) is GET.</param>
     public async Task<LoadedResource> LoadAsync(Url url, RequestDestination destination, CookieContext cookieContext,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, DocumentRequest? request = null)
     {
         switch (url.Scheme)
         {
             case "http":
             case "https":
-                return await LoadHttpAsync(url, destination, cookieContext, cancellationToken);
+                return await LoadHttpAsync(url, destination, cookieContext, request, cancellationToken);
             case "file":
                 return await LoadFileAsync(url, cancellationToken);
             case "data":
@@ -44,8 +61,11 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     }
 
     private async Task<LoadedResource> LoadHttpAsync(Url url, RequestDestination destination, CookieContext cookieContext,
-        CancellationToken cancellationToken)
+        DocumentRequest? document, CancellationToken cancellationToken)
     {
+        var method = document?.Method.ToUpperInvariant() ?? "GET";
+        var body = document?.Body ?? [];
+        var contentType = document?.ContentType;
         for (var redirects = 0; ; redirects++)
         {
             var headers = new HeaderList();
@@ -60,8 +80,18 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 headers.Add("Cache-Control", "max-age=0");
             }
 
-            var request = new HttpRequest(url, "GET", headers) { Destination = destination, Proxy = Proxy };
-            var (status, responseHeaders, body) = await FetchAsync(request, cookieContext, cancellationToken);
+            if (method != "GET" && contentType is not null)
+            {
+                headers.Add("Content-Type", contentType);
+            }
+
+            var request = new HttpRequest(url, method, headers)
+            {
+                Destination = destination,
+                Proxy = Proxy,
+                Body = method == "GET" ? ReadOnlyMemory<byte>.Empty : body,
+            };
+            var (status, responseHeaders, responseBody) = await FetchAsync(request, cookieContext, cancellationToken);
             var location = responseHeaders.Get("Location");
             if (status is 301 or 302 or 303 or 307 or 308 && location is not null)
             {
@@ -76,11 +106,18 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 }
 
                 url = next!;
+                if (status is 303 && method != "HEAD" || status is 301 or 302 && method == "POST")
+                {
+                    method = "GET";
+                    body = [];
+                    contentType = null;
+                }
+
                 continue;
             }
 
             var (mimeType, charset) = ParseContentType(responseHeaders.Get("Content-Type"));
-            return new LoadedResource(url, status, mimeType, charset, body);
+            return new LoadedResource(url, status, mimeType, charset, responseBody) { Method = method };
         }
     }
 
@@ -88,7 +125,9 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     private async Task<(int Status, HeaderList Headers, byte[] Body)> FetchAsync(HttpRequest request, CookieContext cookieContext,
         CancellationToken cancellationToken)
     {
-        var cached = cache?.Lookup(request);
+        // Only GET responses come from (and go into) the cache.
+        var cacheable = request.Method == "GET";
+        var cached = cacheable ? cache?.Lookup(request) : null;
         if (cached is { IsFresh: true })
         {
             return (cached.Status, cached.Headers, cached.Body);
@@ -110,7 +149,11 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         using var buffer = new MemoryStream();
         await response.Body.CopyToAsync(buffer, cancellationToken);
         var body = buffer.ToArray();
-        cache?.Store(request, response, body);
+        if (cacheable)
+        {
+            cache?.Store(request, response, body);
+        }
+
         return (response.Status, response.Headers, body);
     }
 
