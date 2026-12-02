@@ -564,7 +564,8 @@ public sealed record FontFaceRule(string Family, IReadOnlyList<FontFaceSource> S
 public sealed record FontFaceSource(Url? Url, string? LocalName, string? Format);   // url() resolved against the sheet's URL, format() lower case; or local()
 public readonly record struct UnicodeRange(int First, int Last);
 public enum FontDisplay : byte { Auto, Block, Swap, Fallback, Optional }
-// @keyframes: not in M1 (see Q7); the parser drops them.
+public sealed record KeyframesRule(string Name, IReadOnlyList<Keyframe> Keyframes) : CssRule;   // #1184, Q7 lifted for keyframes (9.21)
+public sealed record Keyframe(IReadOnlyList<float> Offsets, DeclarationBlock Declarations);       // offsets 0..1; no !important, no animation longhands but the timing function
 
 public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations)
 {
@@ -1924,3 +1925,11 @@ public sealed record CachedResponse(Url Url, int Status, string StatusText, Head
 | 4.8 | no scripts | `EngineServices.Script` (optional; without it scripts do not run) and `EngineServices.ScriptLimits`; Core collects the scripts after the whole-document parse (Q13), fetches external ones, runs classic scripts in document order, then `defer`, `async` on arrival; owns the timers and the microtask queue (a checkpoint after every script and timer callback); Interactive waits for the blocking and deferred scripts, Complete also for the async ones | ticket #1164 |
 | 4.8 | — | promise reactions run in Jint's own job queue at the end of each script or callback, `queueMicrotask` callbacks in Core's checkpoint right after it; the two queues are not interleaved | Jint keeps its promise jobs internal; exact interleaving comes with the own engine |
 | 5.2 | — | new engine message `ConsoleMessage(Page, ConsoleLevel Level, string Text, string Source, int Line)` (Log, Info, Warn, Error, Debug) | console output of the page and uncaught script errors reach the host |
+
+### 9.21 Transitions and animations in the CSS contract (#1184, first part)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 4.3.1, Q7 | `@keyframes` not in M1, the parser drops it | `KeyframesRule(Name, Keyframes)` and `Keyframe(Offsets, Declarations)`: the name as written (case-sensitive; `none` and an empty name drop the rule), each block's selectors as offsets from 0 to 1 (`from` 0, `to` 1, percentages /100; a block with another selector is dropped), its declarations without `!important` and without the transition and animation longhands, except `animation-timing-function` (CSS Animations 1, §3) | Q7 lifted for keyframes: the animations of #1184 need them |
+| 4.3.1 | — | new specified values `CssTime(Milliseconds)`, `CssEasing(EasingFunction)`, `CssIdent(Value)` and the keywords `Infinite`, `Reverse`, `Alternate`, `AlternateReverse`, `Forwards`, `Backwards`, `Running`, `Paused`; `EasingFunction` (`LinearEasing`, `CubicBezierEasing(X1, Y1, X2, Y2)`, `StepsEasing(Steps, StepPosition)`; ease, ease-in, ease-out, ease-in-out, step-start and step-end resolved by the parser) | the values of the new properties |
+| 4.3.1, 4.3.3 | — | new longhands `TransitionProperty`, `TransitionDuration`, `TransitionTimingFunction`, `TransitionDelay`, `AnimationName`, `AnimationDuration`, `AnimationTimingFunction`, `AnimationIterationCount`, `AnimationDirection`, `AnimationFillMode`, `AnimationPlayState`, `AnimationDelay`; their specified value is always a comma `CssList`; the shorthands `transition` and `animation` set all their longhands (AngleSharp's own declarations for them are taken out of its factory, `DeclarationMapper` parses them); `ComputedStyle` holds each as a list as written (times in ms, infinite as `float.PositiveInfinity`, `TransitionProperty` empty for none, `AnimationName` null for none), not inherited; the lists are repeated or cut where they are used | CSS Transitions 1, CSS Animations 1, CSS Easing 1 |
