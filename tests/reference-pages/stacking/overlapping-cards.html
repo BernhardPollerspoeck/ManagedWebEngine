@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stacking: overlapping cards</title>
+<style>
+  body { margin: 24px; background: #f4f4f8; font-family: sans-serif; }
+  .card { position: relative; width: 220px; height: 120px; padding: 12px; border: 1px solid #556; border-radius: 6px; color: #fff; }
+  .a { background: #c33; z-index: 3; }
+  .b { background: #393; top: -70px; left: 60px; z-index: 1; }
+  .c { background: #36c; top: -140px; left: 120px; }
+  .d { background: #c90; top: -210px; left: 180px; z-index: 2; opacity: 0.8; }
+  p { margin: 0; }
+</style>
+</head>
+<body>
+<p style="margin-bottom: 12px; color: #223">Expected from top to bottom: red (z-index 3), yellow (z-index 2, 80 % opaque), green (z-index 1), blue (z-index auto).</p>
+<div class="card a"><p>Red: z-index 3</p></div>
+<div class="card b"><p>Green: z-index 1</p></div>
+<div class="card c"><p>Blue: z-index auto</p></div>
+<div class="card d"><p>Yellow: z-index 2, opacity 0.8</p></div>
+</body>
+</html>
