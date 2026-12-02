@@ -24,6 +24,7 @@ src/Core/ManagedWebEngine.Core        pipeline, event loop and wiring; reference
 src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Net, Html, Css, Text, Images, Paint, Layout, Host)
 src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (Images.Skia, Paint.Skia, ...)
 src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
+src/Rendering/ManagedWebEngine.Images.Svg     IVectorImageDecoder: SVG images with Svg.Skia, rasterised at the drawn size (Core's image cache asks per frame)
 src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL)
 src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities
 src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console command "render"; HeadlessEngine.cs is its composition root, the only place that names implementations
@@ -127,7 +128,7 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - Contracts between engine and host are asynchronous and serializable (message-capable), so a process boundary can be added later. This cannot be retrofitted.
 - Coarse seams are easy (networking, parser: bytes in and DOM out, paint backend: display list in and pixels out, hosts, media backend). Fine seams are the hard ones, mainly JS to DOM (bindings) and DOM to style/layout. They are called millions of times per page: watch performance there.
 - No Chromium as browser or fallback. Skia, ANGLE and Dawn are allowed as building blocks.
-- Building blocks only under a permissive licence that is compatible with closed source (MIT, BSD, Apache; MPL-2.0 for libdatachannel). Check the licence in the block's own repo before integrating it. Do not use SIPSorcery (non-standard additional clause since May 2025).
+- Building blocks only under a permissive licence that is compatible with closed source (MIT, BSD, Apache; MPL-2.0 for libdatachannel; MS-PL for Svg.Custom, the SVG parser under Svg.Skia, approved in #1156). Check the licence in the block's own repo before integrating it. Do not use SIPSorcery (non-standard additional clause since May 2025).
 - The renderer needs dynamic code generation (JS compiled to IL), so no Native AOT for the renderer, and a sandbox has to allow it.
 - The engine is a UI-free library with two narrow edges: pixels out (onto a Skia surface), and in: input events, window size, navigation. Everything above that is the host's job.
 - First hang ready-made building blocks behind the abstractions, then replace them module by module with our own.
