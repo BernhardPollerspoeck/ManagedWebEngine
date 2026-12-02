@@ -456,7 +456,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
-        if (!_needsFrame && !_top.Descendants().Any(context => context.Document is { } document && RenderingPipeline.NeedsUpdate(document)))
+        // Only documents that are laid out can ask for a frame: the document of an iframe without a content box (display:
+        // none, 0×0) keeps its dirty flags until its iframe gets a size.
+        if (!_needsFrame && !_top.Descendants().Any(context => context.Document is { } document && context.IsLaidOut
+                && RenderingPipeline.NeedsUpdate(document)))
         {
             return;
         }

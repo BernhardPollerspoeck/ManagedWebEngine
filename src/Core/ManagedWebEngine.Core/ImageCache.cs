@@ -37,6 +37,9 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
     /// <summary>The base URL of the &lt;img src&gt; of <paramref name="document"/> (a nested document), in place of <see cref="BaseUrl"/>.</summary>
     public void SetBaseUrl(Document document, Url baseUrl) => _documentBases[document] = baseUrl;
 
+    /// <summary>Forgets the base URL of a nested document that was replaced or closed.</summary>
+    public void RemoveBaseUrl(Document document) => _documentBases.Remove(document);
+
     public void Add(Url url, Bitmap bitmap)
     {
         _byUrl[url] = new ImageId(_bitmaps.Count);

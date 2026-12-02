@@ -8,6 +8,8 @@ using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Net;
+using ManagedWebEngine.Net.Cookies;
+using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
@@ -29,6 +31,7 @@ public sealed class FrameTests : IAsyncDisposable
         + "<div style=\"height:3000px\"></div></body>";
 
     private readonly Site _site = new();
+    private readonly RecordingCookies _cookies = new();
     private IEngineConnection? _connection;
     private IAsyncEnumerator<EngineMessage>? _messages;
 
@@ -120,6 +123,64 @@ public sealed class FrameTests : IAsyncDisposable
         Assert.Equal("framed words", Assert.IsType<CopyToClipboard>(copied[^1]).Text.Trim());
     }
 
+    [Theory]
+    [InlineData("display:none")]
+    [InlineData("width:0;height:0;border:0")]
+    public async Task An_iframe_without_a_content_box_loads_but_asks_for_no_more_frames(string style)
+    {
+        _site["index.html"] = Html($"<p>page</p><iframe src=\"frame.html\" style=\"{style}\"></iframe>");
+        _site["frame.html"] = Html("<p>hidden frame</p>");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var later = await ReadForAsync(TimeSpan.FromSeconds(1));
+
+        Assert.Contains("frame.html", _site.Served);
+        // At most the frame that shows Complete, then the page rests.
+        Assert.True(later.Count(m => m is FrameReady) <= 1, $"{later.Count(m => m is FrameReady)} frames after Complete");
+    }
+
+    [Fact]
+    public async Task The_width_and_height_attributes_size_the_iframe()
+    {
+        _site["index.html"] = Html("<body style=\"margin:0\"><iframe src=\"frame.html\" width=\"120\" height=\"60\" style=\"display:block;border:0\"></iframe></body>");
+        _site["frame.html"] = Html("<body style=\"margin:0;background:#0f0\"><div style=\"height:400px\"></div></body>");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var frame = (FrameReady)(await ReadUntilAsync(m => m is FrameReady, acknowledgeLast: false))[^1];
+
+        Assert.Equal((0, 255, 0), PixelOf(frame, 115, 55));
+        // Outside the 120×60 box (a default 300×150 iframe would still be green there).
+        Assert.NotEqual((0, 255, 0), PixelOf(frame, 125, 10));
+        Assert.NotEqual((0, 255, 0), PixelOf(frame, 10, 65));
+    }
+
+    [Fact]
+    public async Task Requests_of_an_iframe_use_the_top_level_document_as_the_site_for_cookies()
+    {
+        _site["index.html"] = Html("<iframe src=\"frame.html\"></iframe><iframe srcdoc=\"<link rel=stylesheet href=srcdoc.css>\"></iframe>");
+        _site["frame.html"] = Html("<link rel=\"stylesheet\" href=\"frame.css\"><p>frame</p>");
+        _site["frame.css"] = new Resource([], "text/css");
+        _site["srcdoc.css"] = new Resource([], "text/css");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var top = Origin + "index.html";
+        Assert.Equal(CookieContext.Navigation, _cookies.ContextOf(top));
+        Assert.Equal(new CookieContext(Url.TryParse(top, null, out var topUrl) ? topUrl : null, false), _cookies.ContextOf(Origin + "frame.html"));
+        Assert.Equal(topUrl, _cookies.ContextOf(Origin + "frame.css").SiteForCookies);
+        Assert.False(_cookies.ContextOf(Origin + "frame.css").IsTopLevelNavigation);
+        Assert.Equal(topUrl, _cookies.ContextOf(Origin + "srcdoc.css").SiteForCookies);
+    }
+
+    [Fact]
+    public async Task A_page_that_frames_itself_is_not_loaded_again_inside_itself()
+    {
+        _site["index.html"] = Html("<iframe src=\"index.html\"></iframe><iframe src=\"index.html#again\"></iframe>");
+
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        Assert.Equal(1, _site.Served.Count(path => path.StartsWith("index.html", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task Scripts_are_off_in_a_sandboxed_iframe_unless_it_allows_scripts()
     {
@@ -156,6 +217,7 @@ public sealed class FrameTests : IAsyncDisposable
         var services = Fakes.Services() with
         {
             Http = _site,
+            Cookies = _cookies,
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),
@@ -234,6 +296,24 @@ public sealed class FrameTests : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// The page's messages over about <paramref name="duration"/>, frames acknowledged as they come: every 100 ms a marker page
+    /// is created and everything up to its PageCreated is read (the engine handles its queue in order).
+    /// </summary>
+    private async Task<List<EngineMessage>> ReadForAsync(TimeSpan duration)
+    {
+        var messages = new List<EngineMessage>();
+        for (var round = 0; round * 100 < duration.TotalMilliseconds; round++)
+        {
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+            var marker = new PageId(100 + round);
+            await _connection!.SendAsync(new CreatePage(marker, 1, 1, 1), TestContext.Current.CancellationToken);
+            messages.AddRange(await ReadUntilAsync(m => m is PageCreated created && created.Page == marker));
+        }
+
+        return messages.Where(m => m.Page == Page).ToList();
+    }
+
     private async Task AcknowledgeAsync(EngineMessage message)
     {
         if (message is FrameReady frame)
@@ -243,6 +323,25 @@ public sealed class FrameTests : IAsyncDisposable
     }
 
     private sealed record Resource(byte[] Body, string ContentType, int DelayMs = 0);
+
+    /// <summary>The cookie jar, recording the context of the first request of every URL.</summary>
+    private sealed class RecordingCookies : ICookieStore
+    {
+        private readonly InMemoryCookieStore _store = new();
+        private readonly ConcurrentDictionary<string, CookieContext> _contexts = new();
+
+        public CookieContext ContextOf(string url) => _contexts[url];
+
+        public IReadOnlyList<Cookie> GetCookies(Url url, CookieContext context)
+        {
+            _contexts.TryAdd(url.Href, context);
+            return _store.GetCookies(url, context);
+        }
+
+        public void SetCookies(Url url, HeaderList responseHeaders, CookieContext context) => _store.SetCookies(url, responseHeaders, context);
+
+        public void Clear() => _store.Clear();
+    }
 
     /// <summary>Serves the resources below <see cref="Origin"/> (anything else is a 404) and records what it served.</summary>
     private sealed class Site : Dictionary<string, Resource>, IHttpTransport

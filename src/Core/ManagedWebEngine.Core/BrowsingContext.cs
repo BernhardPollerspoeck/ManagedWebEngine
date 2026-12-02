@@ -83,6 +83,12 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>The text selection in the context's document.</summary>
     public TextSelection Selection { get; } = new();
 
+    /// <summary>
+    /// True if the rendering update lays the context's document out: the top-level context, or a nested one whose iframe
+    /// has a content box (not display: none, not 0×0) in a context that is laid out.
+    /// </summary>
+    public bool IsLaidOut => Parent is not { } parent || (Viewport is { Width: > 0, Height: > 0 } && parent.IsLaidOut);
+
     /// <summary>True once the document's loads (style sheets, scripts, images, web fonts) are done.</summary>
     public bool LoadsDone { get; private set; }
 
@@ -164,8 +170,56 @@ internal sealed class BrowsingContext : IDisposable
 
         var src = iframe.GetAttribute("src")?.Trim();
         var url = !string.IsNullOrEmpty(src) && Url.TryParse(src, parentBase, out var resolved) ? resolved!.Href : "about:blank";
+        if (HasAncestorWithUrl(url))
+        {
+            // HTML, "process the iframe attributes": an iframe whose URL a context around it already shows stays about:blank,
+            // so a page that frames itself does not nest down to the depth limit.
+            url = "about:blank";
+        }
+
         Navigate(default, url, revalidate: false);
     }
+
+    /// <summary>True if a context around this one shows a document at <paramref name="url"/> (fragments ignored).</summary>
+    private bool HasAncestorWithUrl(string url)
+    {
+        var target = WithoutFragment(url);
+        for (var ancestor = Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor.Document is { } document && WithoutFragment(document.Url.Href) == target)
+            {
+                return true;
+            }
+        }
+
+        return false;
+
+        static string WithoutFragment(string href) => href.IndexOf('#') is var hash and >= 0 ? href[..hash] : href;
+    }
+
+    /// <summary>The URL of the top-level document: the site for cookies of every request of a nested context.</summary>
+    private Url? TopDocumentUrl
+    {
+        get
+        {
+            var top = this;
+            while (top.Parent is { } parent)
+            {
+                top = parent;
+            }
+
+            return top.Document?.Url;
+        }
+    }
+
+    /// <summary>
+    /// The cookie context of the context's document request: a top-level navigation for the top-level context; for a nested
+    /// one a request with the top-level document as the site for cookies (Net contract, CookieContext), so SameSite holds.
+    /// </summary>
+    private CookieContext DocumentCookies => IsTop ? CookieContext.Navigation : new CookieContext(TopDocumentUrl, false);
+
+    /// <summary>The cookie context of a subresource of <paramref name="document"/>: the site for cookies is the top-level document.</summary>
+    private CookieContext SubresourceCookies(Document document) => CookieContext.Subresource(IsTop ? document.Url : TopDocumentUrl ?? document.Url);
 
     /// <summary>Cancels the running navigation and its outstanding loads, also those of the nested contexts.</summary>
     public void Stop()
@@ -188,6 +242,11 @@ internal sealed class BrowsingContext : IDisposable
         if (Container is { } iframe)
         {
             _page.Unregister(iframe, this);
+        }
+
+        if (Document is { } document)
+        {
+            _page.Images.RemoveBaseUrl(document);
         }
     }
 
@@ -241,7 +300,7 @@ internal sealed class BrowsingContext : IDisposable
             LoadedResource resource;
             try
             {
-                resource = await _loader.LoadAsync(url!, RequestDestination.Document, CookieContext.Navigation, cancellationToken);
+                resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken);
             }
             catch (NetException exception)
             {
@@ -310,6 +369,11 @@ internal sealed class BrowsingContext : IDisposable
         var sheets = await LoadStyleSheetsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _styleEngine.SetStyleSheets(document, sheets);
+
+        if (Document is { } previous)
+        {
+            _page.Images.RemoveBaseUrl(previous);
+        }
 
         Document = document;
         DocumentSize = default;
@@ -490,7 +554,7 @@ internal sealed class BrowsingContext : IDisposable
         LoadedResource resource;
         try
         {
-            resource = await _loader.LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(document.Url), cancellationToken);
+            resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken);
         }
         catch (NetException exception)
         {
@@ -570,7 +634,7 @@ internal sealed class BrowsingContext : IDisposable
         LoadedResource resource;
         try
         {
-            resource = await _loader.LoadAsync(url, RequestDestination.Style, CookieContext.Subresource(document.Url), cancellationToken);
+            resource = await _loader.LoadAsync(url, RequestDestination.Style, SubresourceCookies(document), cancellationToken);
         }
         catch (NetException)
         {
@@ -630,7 +694,7 @@ internal sealed class BrowsingContext : IDisposable
     {
         try
         {
-            var resource = await _loader.LoadAsync(url, RequestDestination.Image, CookieContext.Subresource(document.Url), cancellationToken);
+            var resource = await _loader.LoadAsync(url, RequestDestination.Image, SubresourceCookies(document), cancellationToken);
             if (resource.Status is < 200 or >= 300)
             {
                 return;
@@ -698,7 +762,7 @@ internal sealed class BrowsingContext : IDisposable
             {
                 try
                 {
-                    var resource = await _loader.LoadAsync(url, RequestDestination.Font, CookieContext.Subresource(document.Url), cancellationToken);
+                    var resource = await _loader.LoadAsync(url, RequestDestination.Font, SubresourceCookies(document), cancellationToken);
                     if (resource.Status is >= 200 and < 300)
                     {
                         data = resource.Body;
