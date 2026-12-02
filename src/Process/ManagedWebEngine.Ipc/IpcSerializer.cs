@@ -1,0 +1,101 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using ManagedWebEngine.Host;
+
+namespace ManagedWebEngine.Ipc;
+
+/// <summary>
+/// The wire format of the host messages (Q10): one UTF-8 JSON object per message, System.Text.Json with source generation.
+/// The message records stay plain data in Host.Abstractions; the polymorphism (a "$type" property with the record's name)
+/// is added here, so the contract carries no serializer attribute. Frames do not go through JSON (see <see cref="SharedFrames"/>).
+/// </summary>
+public static class IpcSerializer
+{
+    private static readonly Type[] HostMessageTypes =
+    [
+        typeof(CreatePage), typeof(SetProxy), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
+        typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(ScrollTo), typeof(GetPageText),
+        typeof(FrameAck), typeof(SerializeDocument),
+    ];
+
+    private static readonly Type[] EngineMessageTypes =
+    [
+        typeof(PageCreated), typeof(NavigationStarted), typeof(NavigationCommitted), typeof(NavigationFailed), typeof(LoadStateChanged),
+        typeof(TitleChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
+        typeof(LinkClicked), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(EngineFault),
+        typeof(ConsoleMessage),
+    ];
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        TypeInfoResolver = IpcJsonContext.Default.WithAddedModifier(AddMessageTypes),
+    };
+
+    private static readonly JsonTypeInfo<HostMessage> HostInfo = (JsonTypeInfo<HostMessage>)Options.GetTypeInfo(typeof(HostMessage));
+
+    private static readonly JsonTypeInfo<EngineMessage> EngineInfo = (JsonTypeInfo<EngineMessage>)Options.GetTypeInfo(typeof(EngineMessage));
+
+    public static byte[] Serialize(HostMessage message) => JsonSerializer.SerializeToUtf8Bytes(message, HostInfo);
+
+    public static byte[] Serialize(EngineMessage message) => JsonSerializer.SerializeToUtf8Bytes(message, EngineInfo);
+
+    /// <summary>Reads a host message; throws <see cref="JsonException"/> for anything that is not one.</summary>
+    public static HostMessage DeserializeHostMessage(ReadOnlySpan<byte> json) =>
+        JsonSerializer.Deserialize(json, HostInfo) ?? throw new JsonException("A host message cannot be null.");
+
+    /// <summary>Reads an engine message; throws <see cref="JsonException"/> for anything that is not one.</summary>
+    public static EngineMessage DeserializeEngineMessage(ReadOnlySpan<byte> json) =>
+        JsonSerializer.Deserialize(json, EngineInfo) ?? throw new JsonException("An engine message cannot be null.");
+
+    private static void AddMessageTypes(JsonTypeInfo info)
+    {
+        var derived = info.Type == typeof(HostMessage) ? HostMessageTypes : info.Type == typeof(EngineMessage) ? EngineMessageTypes : null;
+        if (derived is null)
+        {
+            return;
+        }
+
+        info.PolymorphismOptions = new JsonPolymorphismOptions { UnknownDerivedTypeHandling = JsonUnknownDerivedTypeHandling.FailSerialization };
+        foreach (var type in derived)
+        {
+            info.PolymorphismOptions.DerivedTypes.Add(new JsonDerivedType(type, type.Name));
+        }
+    }
+}
+
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(HostMessage))]
+[JsonSerializable(typeof(CreatePage))]
+[JsonSerializable(typeof(SetProxy))]
+[JsonSerializable(typeof(ClosePage))]
+[JsonSerializable(typeof(Navigate))]
+[JsonSerializable(typeof(Reload))]
+[JsonSerializable(typeof(Stop))]
+[JsonSerializable(typeof(Resize))]
+[JsonSerializable(typeof(PointerInput))]
+[JsonSerializable(typeof(WheelInput))]
+[JsonSerializable(typeof(KeyInput))]
+[JsonSerializable(typeof(TextInput))]
+[JsonSerializable(typeof(ScrollTo))]
+[JsonSerializable(typeof(GetPageText))]
+[JsonSerializable(typeof(FrameAck))]
+[JsonSerializable(typeof(SerializeDocument))]
+[JsonSerializable(typeof(EngineMessage))]
+[JsonSerializable(typeof(PageCreated))]
+[JsonSerializable(typeof(NavigationStarted))]
+[JsonSerializable(typeof(NavigationCommitted))]
+[JsonSerializable(typeof(NavigationFailed))]
+[JsonSerializable(typeof(LoadStateChanged))]
+[JsonSerializable(typeof(TitleChanged))]
+[JsonSerializable(typeof(FrameReady))]
+[JsonSerializable(typeof(DocumentSizeChanged))]
+[JsonSerializable(typeof(ScrollPositionChanged))]
+[JsonSerializable(typeof(CursorChanged))]
+[JsonSerializable(typeof(LinkClicked))]
+[JsonSerializable(typeof(PageText))]
+[JsonSerializable(typeof(DocumentSerialized))]
+[JsonSerializable(typeof(CopyToClipboard))]
+[JsonSerializable(typeof(EngineFault))]
+[JsonSerializable(typeof(ConsoleMessage))]
+internal sealed partial class IpcJsonContext : JsonSerializerContext;

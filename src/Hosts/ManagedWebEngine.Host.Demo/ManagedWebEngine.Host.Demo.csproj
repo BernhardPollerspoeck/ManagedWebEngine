@@ -14,6 +14,9 @@
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.Host.Avalonia\ManagedWebEngine.Host.Avalonia.csproj" />
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
+    <!-- The out-of-process option: the client end of the process boundary, and the renderer program, which lands next to this one. -->
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations: used only by the composition root (DemoEngine.cs). -->

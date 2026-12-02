@@ -4,6 +4,7 @@ using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Images.Svg;
+using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
@@ -60,4 +61,14 @@ public static class HeadlessEngine
             Timings = timings,
         });
     }
+
+    /// <summary>
+    /// Starts the same engine in its own process (the renderer program next to this assembly) and returns the host's end of
+    /// the connection to it; see <see cref="IpcEngineConnection"/>. The phase timings stay in that process.
+    /// </summary>
+    public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false) =>
+        IpcEngineConnection.Start(RendererPath, useSystemFonts ? ["--system-fonts"] : []);
+
+    /// <summary>The renderer program, copied next to the headless host by the build.</summary>
+    public static string RendererPath => Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll");
 }

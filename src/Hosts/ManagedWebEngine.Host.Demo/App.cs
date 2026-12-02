@@ -12,8 +12,11 @@ internal sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var connection = DemoEngine.Start();
-            var startUrl = desktop.Args is [{ Length: > 0 } first, ..] ? first : Program.StartPageUrl;
+            // ManagedWebEngine.Host.Demo [--out-of-process] [url-or-file]
+            var args = desktop.Args ?? [];
+            var outOfProcess = args.Contains("--out-of-process");
+            var connection = outOfProcess ? DemoEngine.StartOutOfProcess() : DemoEngine.Start();
+            var startUrl = args.FirstOrDefault(a => a.Length > 0 && a != "--out-of-process") ?? Program.StartPageUrl;
             desktop.MainWindow = new MainWindow(connection, startUrl);
             desktop.Exit += (_, _) => connection.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
         }

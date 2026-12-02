@@ -1,12 +1,13 @@
 using System.Reflection;
-using System.Text.Json;
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Ipc;
 
 namespace ManagedWebEngine.Contracts.Tests;
 
 /// <summary>
 /// Engine-host messages are plain data (design section 5): only allowed member types, and every message survives a
-/// round trip through bytes. The serializer here is test-local; the wire format of the later IPC is not decided (Q10).
+/// round trip through bytes in the wire format of the process boundary (Q10: System.Text.Json, <see cref="IpcSerializer"/>),
+/// sent as its base type the way the boundary sends it.
 /// </summary>
 public sealed class MessageSerializabilityTests
 {
@@ -50,9 +51,14 @@ public sealed class MessageSerializabilityTests
         var type = FindType(typeName);
         var original = CreateSample(type);
 
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(original, type);
-        var copy = JsonSerializer.Deserialize(bytes, type);
+        object copy = original switch
+        {
+            HostMessage message => IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(message)),
+            EngineMessage message => IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(message)),
+            _ => throw new InvalidOperationException(type.Name),
+        };
 
+        Assert.IsType(type, copy);
         Assert.Equal(original, copy);
     }
 
@@ -64,7 +70,7 @@ public sealed class MessageSerializabilityTests
     {
         var original = new CursorChanged(new PageId(3), cursor);
 
-        var copy = JsonSerializer.Deserialize<CursorChanged>(JsonSerializer.SerializeToUtf8Bytes(original));
+        var copy = IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(original));
 
         Assert.Equal(original, copy);
     }
@@ -83,6 +89,14 @@ public sealed class MessageSerializabilityTests
             "NwseResize", "ZoomIn", "ZoomOut",
         ];
         Assert.Equal(keywords.Order(), Enum.GetNames<CursorKind>().Order());
+    }
+
+    [Fact]
+    public void A_message_without_or_with_an_unknown_type_is_rejected()
+    {
+        Assert.ThrowsAny<Exception>(() => IpcSerializer.DeserializeHostMessage("{\"Page\":{\"Value\":1}}"u8));
+        Assert.ThrowsAny<Exception>(() => IpcSerializer.DeserializeHostMessage("{\"$type\":\"Unknown\",\"Page\":{\"Value\":1}}"u8));
+        Assert.ThrowsAny<Exception>(() => IpcSerializer.DeserializeEngineMessage("{\"$type\":\"Navigate\",\"Page\":{\"Value\":1}}"u8));
     }
 
     [Fact]
