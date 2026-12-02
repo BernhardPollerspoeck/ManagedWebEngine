@@ -39,6 +39,7 @@
     <Project Path="src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Avalonia/ManagedWebEngine.Host.Avalonia.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Demo/ManagedWebEngine.Host.Demo.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.Web/ManagedWebEngine.Host.Web.csproj" />
   </Folder>
   <Folder Name="/src/Tooling/">
     <Project Path="src/Tooling/ManagedWebEngine.Cdp/ManagedWebEngine.Cdp.csproj" />
@@ -66,6 +67,7 @@
     <Project Path="tests/ManagedWebEngine.Host.Demo.Tests/ManagedWebEngine.Host.Demo.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Cdp.Tests/ManagedWebEngine.Cdp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Mcp.Tests/ManagedWebEngine.Mcp.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Host.Web.Tests/ManagedWebEngine.Host.Web.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />

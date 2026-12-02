@@ -106,6 +106,7 @@ report="$results/report.md"
   echo "## Left out"
   echo
   echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
+  echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
   echo "Of the conformance suites html5lib tree-construction and the WPT reftests without JavaScript run here; test262 and Acid come in their own tickets."
   echo
   echo "## Rendered reference pages"

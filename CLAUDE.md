@@ -35,6 +35,7 @@ src/Tooling/ManagedWebEngine.Cdp      minimal Chrome DevTools Protocol server (K
 src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console commands "render" and "serve" (CDP); HeadlessEngine.cs is its composition root, the only place that names implementations
 src/Hosts/ManagedWebEngine.Host.Avalonia   the NuGet Avalonia control WebView (for Vandle): page surface, scrollbar, navigation, back/forward history, events, zoom; references only Host.Abstractions and Avalonia, the host passes an IEngineConnection; README.md is the package's readme
 src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app) on WebView: address bar, back/forward/reload, Ctrl+Plus/Minus/0 zoom; DemoEngine.cs is its composition root
+src/Hosts/ManagedWebEngine.Host.Web   the test browser as a web host (Kestrel from the ASP.NET Core shared framework): a static client page (wwwroot/, embedded) drives one engine page per WebSocket; frames as PNG, input, history, console, timings, source, viewport and screenshots; it uses the headless host's composition root, PNG encoder and full-page renderer, and the demo's AddressNormalizer.cs and StartPage.html as linked files
 src/Tooling/ManagedWebEngine.Mcp   the MCP server for agents (stdio): one page driven through the host messages, history kept by the server; it uses the headless host's composition root
 src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/, Table/ and Grid/ formatting contexts, Positioned/ (absolute and fixed boxes); its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
@@ -48,6 +49,7 @@ tests/ManagedWebEngine.Host.Headless.Tests   PNG encoder tests and the end-to-en
 tests/ManagedWebEngine.Cdp.Tests     the CDP server with the real engine against a ClientWebSocket client on a free port, and the serve command as a process (stopped by Browser.close, SIGINT and SIGTERM)
 tests/ManagedWebEngine.Host.Avalonia.Tests   unit tests of WebView (history, events, link handling, zoom) in a headless window against the scripted engine connection
 tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, window title, zoom steps) and the window screenshots `screenshots/demo/start-page.png` and `start-page-zoom-150.png` on Avalonia's headless platform; no real window opens
+tests/ManagedWebEngine.Host.Web.Tests   the web host in process on a free port with the real engine against a ClientWebSocket client (local pages in Pages/), its command line as a process (SIGINT, SIGTERM, wrong arguments), and the frame screenshots `screenshots/web-host/reference-page.png` and `reference-page-phone.png`
 tests/ManagedWebEngine.Mcp.Tests      the MCP tools called through an in-process MCP client and server over pipes, against the local pages in Pages/
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
 tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step
@@ -152,6 +154,20 @@ or in a client's JSON configuration (`.mcp.json`, `claude_desktop_config.json`):
   }
 }
 ```
+
+### Testbrowser (web host)
+
+`src/Hosts/ManagedWebEngine.Host.Web` is a small browser around the engine that a person uses in their own browser: the server renders the page with ManagedWebEngine and the browser shows the frames. It is the test browser of test instances and of the Linux bundle (the demo window stays the desktop app for Windows).
+
+- Build: `dotnet publish src/Hosts/ManagedWebEngine.Host.Web -c Release -o artifacts/web` (works in the Linux agent container)
+- Output folder: `artifacts/web` (only built files: the managed assemblies, the native SkiaSharp and HarfBuzz libraries under `runtimes/`, and `StartPage.html`; the client page is embedded in the assembly)
+- Program that starts: `dotnet ManagedWebEngine.Host.Web.dll --bind 0.0.0.0 --port 5080` (in a test instance) or the published executable `ManagedWebEngine.Host.Web --bind 0.0.0.0 --port 5080`; for developers also `dotnet run --project src/Hosts/ManagedWebEngine.Host.Web -c Release`
+- Port: 5080 (HTTP; the client page at `/`, its WebSocket at `/ws`)
+- Options: `[--port 5080] [--bind 127.0.0.1] [--system-fonts]`. It binds to `127.0.0.1` by default; `--bind 0.0.0.0` is the way for a test instance. `--port 0` picks a free port. Without `--system-fonts` only the embedded fonts are used (like the headless host); with it the system fonts are added. It prints `Testbrowser listening on http://<address>:<port>/`. Ctrl+C or SIGTERM end it with exit code 0; wrong arguments exit with 2.
+- It needs the ASP.NET Core runtime (`Microsoft.AspNetCore.App`, part of the .NET SDK and of the ASP.NET Core runtime installers).
+- **Test instances and local use only:** it fetches any URL the person types from the server (also `file:` paths on the server) and has no login. Never expose it publicly.
+- Every browser tab (WebSocket) gets its own page on one shared engine, closed with the socket. The toolbar has back, forward, reload/stop and the address field (normalised like the demo: no scheme gets `https://`, a path becomes a `file:` URL on the server); a new tab opens the demo's start page. Ctrl+Plus/Minus/0 zoom (25 to 500 %, as the device scale sent to the engine). The drawer has the panels Console (cleared on each navigation, error counter), Timings (one row per navigation, the running one live), Source (the DOM as the engine serialises it), Viewport (Window, Phone 390×844, Tablet 820×1180, Desktop 1280×800, Full HD 1920×1080; a fixed size larger than the space scrolls) and Screenshot (Visible: the current frame; Whole page: the current URL rendered anew by `HeadlessRenderer`, full page, at the current viewport width and scale, with the embedded fonts).
+- Protocol: JSON text messages both ways; each frame is a `frame` header followed by the PNG as a binary message, and the server acknowledges the frame to the engine only after sending it (backpressure).
 
 ### Demo window (desktop app)
 
