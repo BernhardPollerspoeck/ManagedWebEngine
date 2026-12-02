@@ -28,6 +28,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     private readonly string _rendererPath;
     private readonly string[] _rendererArguments;
     private readonly RendererProcessOptions _options;
+    private readonly NetworkProcess _network;
     private int _nextBuffer;
     private bool _disposed;
 
@@ -35,7 +36,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     /// <paramref name="rendererPath"/> and <paramref name="rendererArguments"/> as for <see cref="IpcEngineConnection.Start"/>;
     /// <paramref name="options"/> default to a heartbeat every second with a timeout of 10 s and no memory limit. Throws
     /// <see cref="FileNotFoundException"/> when the renderer program is missing; a renderer that does not start later is a
-    /// <see cref="PageCrashed"/> of its page.
+    /// <see cref="PageCrashed"/> of its page. All renderers share one network process (the network program next to the
+    /// renderer), started here and ended on dispose, so the pages share cookies and the HTTP cache.
     /// </summary>
     public RendererProcessManager(string rendererPath, IEnumerable<string>? rendererArguments = null, RendererProcessOptions? options = null)
     {
@@ -44,6 +46,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _rendererPath = rendererPath;
         _rendererArguments = [.. rendererArguments ?? []];
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };
+        _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"));
     }
 
     public IFrameBuffers Frames => this;
@@ -184,6 +187,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
 
         await Task.WhenAll(running).ConfigureAwait(false);
+        await _network.DisposeAsync().ConfigureAwait(false);
         _toHost.Writer.TryComplete();
     }
 
@@ -240,7 +244,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         IpcEngineConnection connection;
         try
         {
-            connection = await Task.Run(() => IpcEngineConnection.Start(_rendererPath, _rendererArguments, options: _options)).ConfigureAwait(false);
+            connection = await Task.Run(() => IpcEngineConnection.Start(_rendererPath, _rendererArguments, options: _options, network: _network)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or Win32Exception or InvalidOperationException)
         {

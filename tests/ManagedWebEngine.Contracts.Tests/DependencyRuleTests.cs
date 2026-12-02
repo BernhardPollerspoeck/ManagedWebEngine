@@ -73,17 +73,33 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
-    public void Ipc_references_only_the_host_contract_and_no_package_and_the_renderer_is_a_composition_root()
+    public void Ipc_references_only_the_host_and_net_contracts_and_no_package_and_the_renderer_is_a_composition_root()
     {
         var ipc = Projects["ManagedWebEngine.Ipc"];
         var renderer = Projects["ManagedWebEngine.Renderer"];
 
-        Assert.Equal(["ManagedWebEngine.Host.Abstractions"], ipc.ProjectReferences);
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Net.Abstractions"], ipc.ProjectReferences.Order());
         Assert.Empty(ipc.PackageReferences);
         Assert.False(ipc.IsHost);
         Assert.True(renderer.IsHost);
         Assert.Contains("ManagedWebEngine.Ipc", renderer.ProjectReferences);
         Assert.Contains("ManagedWebEngine.Core", renderer.ProjectReferences);
+    }
+
+    [Fact]
+    public void The_renderer_has_no_network_implementation_and_the_network_program_is_a_composition_root_of_the_net_implementations()
+    {
+        var renderer = Projects["ManagedWebEngine.Renderer"];
+        var network = Projects["ManagedWebEngine.Network"];
+
+        Assert.DoesNotContain(renderer.ProjectReferences, name => name.StartsWith("ManagedWebEngine.Net.", StringComparison.Ordinal)
+            && !IsContract(name));
+        Assert.True(network.IsHost);
+        Assert.Empty(network.PackageReferences);
+        Assert.Equal(
+            ["ManagedWebEngine.Ipc", "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Net.Cache", "ManagedWebEngine.Net.Cookies",
+                "ManagedWebEngine.Net.HttpClient"],
+            network.ProjectReferences.Order());
     }
 
     [Fact]
@@ -137,9 +153,9 @@ public sealed class DependencyRuleTests
                 .Select(e => Path.GetFileNameWithoutExtension(e.Attribute("Include")!.Value.Replace('\\', '/')))
                 .ToList();
             var packageReferences = xml.Descendants("PackageReference").Select(e => e.Attribute("Include")!.Value).ToList();
-            // Hosts, tools (the MCP server) and the renderer program are composition roots: they may name implementations.
+            // Hosts, tools (the MCP server), the renderer and the network program are composition roots: they may name implementations.
             var isHost = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) is "Hosts" or "Tooling"
-                || Path.GetFileNameWithoutExtension(path) == "ManagedWebEngine.Renderer";
+                || Path.GetFileNameWithoutExtension(path) is "ManagedWebEngine.Renderer" or "ManagedWebEngine.Network";
             return new Project(Path.GetFileNameWithoutExtension(path), isHost, projectReferences, packageReferences);
         }
     }

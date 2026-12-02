@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <RootNamespace>ManagedWebEngine.Renderer</RootNamespace>
-    <Description>The renderer program of ManagedWebEngine: the engine in its own process, built like the headless host's engine, serving one host connection (ManagedWebEngine.Ipc).</Description>
+    <Description>The renderer program of ManagedWebEngine: the engine in its own process, built like the headless host's engine, serving one host connection (ManagedWebEngine.Ipc); its network goes through the engine's network process.</Description>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
@@ -12,9 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations: used only by the composition root (RendererEngine.cs). -->
-    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
-    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
-    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
     <ProjectReference Include="..\..\Html\ManagedWebEngine.Html.AngleSharp\ManagedWebEngine.Html.AngleSharp.csproj" />
     <ProjectReference Include="..\..\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
