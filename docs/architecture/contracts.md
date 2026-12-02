@@ -1493,13 +1493,14 @@ ManagedWebEngine.Accessibility           → Dom, Css.Abstractions, Layout.Abstr
 
 ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, Accessibility
 
-ManagedWebEngine.Ipc                     → Host.Abstractions (the process boundary; no package)
-ManagedWebEngine.Renderer                → Ipc, Host.Abstractions, Core, all implementations (composition root only)
+ManagedWebEngine.Ipc                     → Host.Abstractions, Net.Abstractions (the process boundary; no package)
+ManagedWebEngine.Renderer                → Ipc, Host.Abstractions, Core, all implementations except Net.* (composition root only)
+ManagedWebEngine.Network                 → Ipc, Net.Abstractions, Net.HttpClient, Net.Cookies, Net.Cache (composition root only)
 
-ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer
+ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer, Network
 ManagedWebEngine.Host.Avalonia           → Host.Abstractions + Avalonia (the WebView control; no engine)
 ManagedWebEngine.Host.Avalonia.DevTools  → Host.Abstractions + Avalonia (the DevToolsView inspector control; no engine)
-ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer + Host.Avalonia, Host.Avalonia.DevTools, Avalonia
+ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer, Network + Host.Avalonia, Host.Avalonia.DevTools, Avalonia
 ManagedWebEngine.Host.Web                → Host.Abstractions, Host.Headless (its composition root, PNG encoder and full-page renderer) + ASP.NET Core shared framework (the test browser)
 ```
 
@@ -2065,4 +2066,16 @@ Known limits: the box model and the highlight use the element's first box fragme
 | 6 | — | the renderer is started from its own executable (apphost) when it is self-contained (the demo's win-x64 bundle) or the host runs on its own executable (then with `DOTNET_ROOT` of the host's runtime), else as its .dll on the host's dotnet; the demo falls back to the in-process engine and shows the reason when the renderer does not start | the demo bundle has no dotnet; a host never crashes on a missing renderer |
 | 5, 9.1 Q10 | — | the wire format lists every message of the branch, also those of #1179 (`PasteText`), #1207 (the accessibility messages) and #1210 (the inspector messages); the renderer program takes `--no-caret-blink` and `--animation-time <ms>`, which `HeadlessEngine.StartOutOfProcess` passes, so an out-of-process screenshot is the same as an in-process one (the demo's renderer keeps the blinking caret and real-time animations) | merged with #1179, #1184, #1207 and #1210 |
 | 4.8 | — | the phase timings (`EngineServices.Timings`) stay in the renderer process: the headless host's `--timings` prints nothing with `--out-of-process` | timings are a callback, not a message |
+
+### 9.30 The network process (#1215)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 6 | Ipc → Host.Abstractions; the renderer names the Net implementations | Ipc → Host.Abstractions, Net.Abstractions (still no package); a new composition root `src/Process/ManagedWebEngine.Network` (the network program) → Ipc, Net.Abstractions, Net.HttpClient, Net.Cookies, Net.Cache; the renderer no longer references any Net implementation; the headless host and the demo reference the network program so it lands next to them | stage 2 of the process model: all network access of the renderers goes through one network process, a renderer needs no network access (the sandbox later) |
+| 4.1, 5.3 | one transport, cookie jar and cache per renderer process | one per engine, in the network process: `NetworkServer` serves `IHttpTransport`, `ICookieStore` and `IHttpCache` to every renderer that connects (a Unix domain socket in the engine's session folder, or a named pipe with `CurrentUserOnly`); the renderer's `NetworkClient` implements the three contracts as proxies; `IpcEngineConnection.Start` takes a `NetworkProcess` several connections share, or starts and owns one itself | cookies and the HTTP cache are shared across pages and renderers again |
+| 4.1 | — | wire format: binary, a 4-byte length, kind, request id and payload per message; requests run at once on one stream; a response's head, then its body in chunks of up to 64 KiB, then its end (or a failure with the `NetErrorKind`); disposing an unread body or cancelling stops the request in the network process; the cookie and cache calls stay synchronous for the engine (one message, one reply) | streaming bodies without waiting for the last byte; chunks over the pipe, measured below, no shared memory |
+| 4.1 | — | the proxy settings per page still apply: `HttpRequest.Proxy` travels with the request and the network process's transport routes it | proxy per page (#1159) unchanged |
+| 5.2 | — | `NetworkProcess` starts the network program (like the renderer: executable or .dll on the host's dotnet), waits for its "listening" line and starts it again on the same endpoint when it ends unexpectedly; pending requests of the renderers fail with `NetException` of kind `ConnectionReset` (the page's `NavigationFailed` says `ConnectionFailed`), and the next request connects to the new process (waiting up to 10 s); the new process starts with an empty cookie jar and cache (both are in memory); the network program ends when its standard input closes | a crashed network process is a failed connection, not a hang |
+| 8.1 | — | the HTTP transport, cookie and cache contract suites run once more through the proxies (`Net/NetworkProxyContracts.cs`: the server in the test process on a real endpoint, with the real implementations behind it) | acceptance criterion |
+| — | — | measured with `NetworkBenchmarks` (BenchmarkDotNet short job, agent container, local HTTP server, 50 MB read to the end): in process about 40 to 55 ms (about 1 GB/s), through the network process about 140 to 165 ms (about 300 to 350 MB/s), 2× the allocations (each chunk is copied once into a message and once out of it) | the PR's throughput numbers; enough for pages, shared memory for large bodies can follow when a ticket needs more |
 

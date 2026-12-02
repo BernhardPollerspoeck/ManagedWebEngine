@@ -67,7 +67,7 @@ internal static class NetworkWire
     }
 
     /// <summary>The next message (its kind, id and payload), or null at the end of the stream.</summary>
-    public static async ValueTask<(NetworkMessageKind Kind, int Id, byte[] Payload)?> ReadAsync(Stream stream, CancellationToken cancellationToken)
+    public static async ValueTask<(NetworkMessageKind Kind, int Id, ArraySegment<byte> Payload)?> ReadAsync(Stream stream, CancellationToken cancellationToken)
     {
         var message = await MessageFraming.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
         if (message is null)
@@ -80,10 +80,12 @@ internal static class NetworkWire
             throw new InvalidDataException("A network message without kind and id.");
         }
 
-        return ((NetworkMessageKind)message[0], BinaryPrimitives.ReadInt32LittleEndian(message.AsSpan(1)), message[5..]);
+        // The payload stays in the message's array: a body chunk is not copied again.
+        return ((NetworkMessageKind)message[0], BinaryPrimitives.ReadInt32LittleEndian(message.AsSpan(1)), new ArraySegment<byte>(message, 5, message.Length - 5));
     }
 
-    public static BinaryReader Reader(byte[] payload) => new(new MemoryStream(payload), System.Text.Encoding.UTF8);
+    public static BinaryReader Reader(ArraySegment<byte> payload) =>
+        new(new MemoryStream(payload.Array!, payload.Offset, payload.Count, writable: false), System.Text.Encoding.UTF8);
 
     public static void WriteUrl(this BinaryWriter writer, Url url) => writer.Write(url.Href);
 

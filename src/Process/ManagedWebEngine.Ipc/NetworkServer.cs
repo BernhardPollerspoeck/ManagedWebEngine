@@ -121,7 +121,7 @@ public static class NetworkServer
         }
     }
 
-    private static async Task SendAsync(IHttpTransport http, int id, byte[] payload, Func<byte[], Task> write,
+    private static async Task SendAsync(IHttpTransport http, int id, ArraySegment<byte> payload, Func<byte[], Task> write,
         CancellationTokenSource requestStop, ConcurrentDictionary<int, CancellationTokenSource> requests)
     {
         var token = requestStop.Token;
@@ -182,7 +182,7 @@ public static class NetworkServer
             w.Write(message);
         });
 
-    private static byte[] Answer(ICookieStore cookies, IHttpCache cache, NetworkMessageKind kind, int id, byte[] payload)
+    private static byte[] Answer(ICookieStore cookies, IHttpCache cache, NetworkMessageKind kind, int id, ArraySegment<byte> payload)
     {
         using var reader = NetworkWire.Reader(payload);
         switch (kind)

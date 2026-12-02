@@ -267,11 +267,11 @@ public sealed class NetworkClient : IAsyncDisposable
     private abstract class Pending
     {
         /// <summary>Takes a message for this request; true when it was the last one.</summary>
-        public abstract bool Receive(NetworkMessageKind kind, byte[] payload);
+        public abstract bool Receive(NetworkMessageKind kind, ArraySegment<byte> payload);
 
         public abstract void Fail(Exception exception);
 
-        protected static NetException Failure(byte[] payload)
+        protected static NetException Failure(ArraySegment<byte> payload)
         {
             using var reader = NetworkWire.Reader(payload);
             return new NetException((NetErrorKind)reader.ReadByte(), reader.ReadString());
@@ -280,9 +280,9 @@ public sealed class NetworkClient : IAsyncDisposable
 
     private sealed class PendingReply : Pending
     {
-        public TaskCompletionSource<byte[]> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<ArraySegment<byte>> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public override bool Receive(NetworkMessageKind kind, byte[] payload)
+        public override bool Receive(NetworkMessageKind kind, ArraySegment<byte> payload)
         {
             if (kind == NetworkMessageKind.Failed)
             {
@@ -308,7 +308,7 @@ public sealed class NetworkClient : IAsyncDisposable
 
         public void Abandon() => connection.Cancel(id);
 
-        public override bool Receive(NetworkMessageKind kind, byte[] payload)
+        public override bool Receive(NetworkMessageKind kind, ArraySegment<byte> payload)
         {
             switch (kind)
             {
@@ -351,11 +351,11 @@ public sealed class NetworkClient : IAsyncDisposable
         /// <summary>The response body: the chunks as they arrive; disposing it early stops the request in the network process.</summary>
         private sealed class BodyStream(PendingResponse owner) : Stream
         {
-            private byte[] _current = [];
+            private ArraySegment<byte> _current = ArraySegment<byte>.Empty;
             private int _offset;
             private bool _ended;
 
-            public Channel<byte[]> Chunks { get; } = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+            public Channel<ArraySegment<byte>> Chunks { get; } = Channel.CreateUnbounded<ArraySegment<byte>>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
 
             public override bool CanRead => true;
 
@@ -376,7 +376,7 @@ public sealed class NetworkClient : IAsyncDisposable
                     return 0;
                 }
 
-                while (_offset == _current.Length)
+                while (_offset == _current.Count)
                 {
                     if (_ended)
                     {
@@ -399,8 +399,8 @@ public sealed class NetworkClient : IAsyncDisposable
                     }
                 }
 
-                var count = Math.Min(buffer.Length, _current.Length - _offset);
-                _current.AsMemory(_offset, count).CopyTo(buffer);
+                var count = Math.Min(buffer.Length, _current.Count - _offset);
+                _current.AsMemory().Slice(_offset, count).CopyTo(buffer);
                 _offset += count;
                 return count;
             }
