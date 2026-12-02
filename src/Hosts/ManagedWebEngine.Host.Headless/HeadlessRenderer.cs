@@ -28,11 +28,12 @@ public static class HeadlessRenderer
     /// <paramref name="scale"/> device pixels per CSS px. With <paramref name="fullPage"/> the viewport grows to the
     /// document's height first. When the document cannot be loaded, the engine's error page is written and the result
     /// carries the error. Every console line of the page goes to <paramref name="console"/>, if given. With
-    /// <paramref name="animationTime"/> every CSS transition and animation is shown that long after it started (#1184).
+    /// <paramref name="animationTime"/> every CSS transition and animation is shown that long after it started (#1184). With
+    /// <paramref name="outOfProcess"/> the engine runs in its own process (the renderer program); the result then has no timings.
     /// </summary>
     public static async Task<HeadlessRenderResult> RenderToPngAsync(string url, int width, int height, float scale, bool fullPage,
         string outputPath, CancellationToken cancellationToken = default, Action<ConsoleMessage>? console = null,
-        TimeSpan? animationTime = null)
+        TimeSpan? animationTime = null, bool outOfProcess = false)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(outputPath);
@@ -41,8 +42,19 @@ public static class HeadlessRenderer
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scale);
 
         RenderTimings? timings = null;
-        await using var connection = HeadlessEngine.Start(timings: (_, latest) => Volatile.Write(ref timings, latest),
-            animationTime: animationTime);
+        IEngineConnection connection;
+        try
+        {
+            connection = outOfProcess
+                ? HeadlessEngine.StartOutOfProcess(animationTime: animationTime)
+                : HeadlessEngine.Start(timings: (_, latest) => Volatile.Write(ref timings, latest), animationTime: animationTime);
+        }
+        catch (IOException exception) when (outOfProcess)
+        {
+            return new HeadlessRenderResult($"The renderer did not start: {exception.Message}", PngWritten: false);
+        }
+
+        await using var _ = connection;
         var page = new PageId(1);
         var navigation = new NavigationId(1);
         var deviceWidth = (int)MathF.Ceiling(width * scale);

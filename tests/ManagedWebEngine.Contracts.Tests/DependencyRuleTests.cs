@@ -73,6 +73,20 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
+    public void Ipc_references_only_the_host_contract_and_no_package_and_the_renderer_is_a_composition_root()
+    {
+        var ipc = Projects["ManagedWebEngine.Ipc"];
+        var renderer = Projects["ManagedWebEngine.Renderer"];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions"], ipc.ProjectReferences);
+        Assert.Empty(ipc.PackageReferences);
+        Assert.False(ipc.IsHost);
+        Assert.True(renderer.IsHost);
+        Assert.Contains("ManagedWebEngine.Ipc", renderer.ProjectReferences);
+        Assert.Contains("ManagedWebEngine.Core", renderer.ProjectReferences);
+    }
+
+    [Fact]
     public void Implementations_reference_only_dom_and_abstractions()
     {
         var implementations = Projects.Values.Where(p => !IsContract(p.Name) && p.Name != "ManagedWebEngine.Core" && !p.IsHost);
@@ -123,8 +137,9 @@ public sealed class DependencyRuleTests
                 .Select(e => Path.GetFileNameWithoutExtension(e.Attribute("Include")!.Value.Replace('\\', '/')))
                 .ToList();
             var packageReferences = xml.Descendants("PackageReference").Select(e => e.Attribute("Include")!.Value).ToList();
-            // Hosts and tools (the MCP server) are composition roots: they may name implementations.
-            var isHost = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) is "Hosts" or "Tooling";
+            // Hosts, tools (the MCP server) and the renderer program are composition roots: they may name implementations.
+            var isHost = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) is "Hosts" or "Tooling"
+                || Path.GetFileNameWithoutExtension(path) == "ManagedWebEngine.Renderer";
             return new Project(Path.GetFileNameWithoutExtension(path), isHost, projectReferences, packageReferences);
         }
     }

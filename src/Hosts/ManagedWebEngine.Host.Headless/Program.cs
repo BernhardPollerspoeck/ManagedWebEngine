@@ -1,12 +1,13 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using ManagedWebEngine.Cdp;
+using ManagedWebEngine.Host;
 using ManagedWebEngine.Host.Headless;
 
-// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>]
-// serve --cdp-port <port> [--width 1024] [--height 768]
-const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>]\n"
-    + "       serve --cdp-port <port> [--width 1024] [--height 768]";
+// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process]
+// serve --cdp-port <port> [--width 1024] [--height 768] [--out-of-process]
+const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process]\n"
+    + "       serve --cdp-port <port> [--width 1024] [--height 768] [--out-of-process]";
 
 if (args.Length >= 1 && args[0] == "serve")
 {
@@ -28,6 +29,7 @@ var fullPage = false;
 var printConsole = false;
 var printTimings = false;
 TimeSpan? animationTime = null;
+var outOfProcess = false;
 for (var i = 1; i < args.Length; i++)
 {
     var arg = args[i];
@@ -62,6 +64,9 @@ for (var i = 1; i < args.Length; i++)
             animationTime = TimeSpan.FromMilliseconds(ms);
             i++;
             break;
+        case "--out-of-process":
+            outOfProcess = true;
+            break;
         default:
             if (target is null && !arg.StartsWith("--", StringComparison.Ordinal))
             {
@@ -88,7 +93,7 @@ using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 try
 {
     var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage, output, timeout.Token,
-        printConsole ? message => Console.WriteLine(ConsoleLine.Format(message)) : null, animationTime);
+        printConsole ? message => Console.WriteLine(ConsoleLine.Format(message)) : null, animationTime, outOfProcess);
     if (printTimings && result.Timings is { } timings)
     {
         Console.WriteLine(HeadlessRenderer.FormatTimings(timings));
@@ -125,8 +130,15 @@ static async Task<int> ServeAsync(string[] args)
     int? port = null;
     var width = 1024;
     var height = 768;
+    var outOfProcess = false;
     for (var i = 1; i < args.Length; i++)
     {
+        if (args[i] == "--out-of-process")
+        {
+            outOfProcess = true;
+            continue;
+        }
+
         var hasValue = i + 1 < args.Length;
         var value = hasValue && int.TryParse(args[i + 1], CultureInfo.InvariantCulture, out var parsed) ? parsed : -1;
         switch (args[i])
@@ -167,7 +179,18 @@ static async Task<int> ServeAsync(string[] args)
         stop.Cancel();
     }
 
-    await using var engine = HeadlessEngine.Start();
+    IEngineConnection engine;
+    try
+    {
+        engine = outOfProcess ? HeadlessEngine.StartOutOfProcess() : HeadlessEngine.Start();
+    }
+    catch (IOException exception) when (outOfProcess)
+    {
+        Console.Error.WriteLine($"Failed to start the renderer: {exception.Message}");
+        return 1;
+    }
+
+    await using var _ = engine;
     CdpServer server;
     try
     {

@@ -1,9 +1,11 @@
+using System.Globalization;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Images.Svg;
+using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
@@ -65,4 +67,28 @@ public static class HeadlessEngine
             AnimationTime = animationTime,
         });
     }
+
+    /// <summary>
+    /// Starts the same engine in its own process (the renderer program next to this assembly) and returns the host's end of
+    /// the connection to it; see <see cref="IpcEngineConnection"/>. The phase timings stay in that process. As in
+    /// <see cref="Start"/>, the caret of a focused field stays on and <paramref name="animationTime"/> fixes the animation time.
+    /// </summary>
+    public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null)
+    {
+        List<string> arguments = ["--no-caret-blink"];
+        if (useSystemFonts)
+        {
+            arguments.Add("--system-fonts");
+        }
+
+        if (animationTime is { } time)
+        {
+            arguments.AddRange(["--animation-time", time.TotalMilliseconds.ToString(CultureInfo.InvariantCulture)]);
+        }
+
+        return IpcEngineConnection.Start(RendererPath, arguments);
+    }
+
+    /// <summary>The renderer program, copied next to the headless host by the build.</summary>
+    public static string RendererPath => Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll");
 }

@@ -7,8 +7,9 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// <summary>
 /// The whole engine through the headless host: a page with an external style sheet, an &lt;img&gt; and a CSS background
 /// image (and a page with a web font), served over local HTTP or read from files, rendered to PNG and checked at chosen pixels.
+/// <see cref="OutOfProcessEndToEndTests"/> runs every one of them again with the engine in the renderer process.
 /// </summary>
-public sealed class EndToEndTests : IDisposable
+public class EndToEndTests : IDisposable
 {
     private const string Page = """
         <!DOCTYPE html>
@@ -27,7 +28,18 @@ public sealed class EndToEndTests : IDisposable
 
     private readonly string _folder = Directory.CreateTempSubdirectory("mwe-e2e-").FullName;
 
-    public void Dispose() => Directory.Delete(_folder, recursive: true);
+    public void Dispose()
+    {
+        Directory.Delete(_folder, recursive: true);
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>True to run the engine in its own process (the renderer program) instead of in the test process.</summary>
+    protected virtual bool OutOfProcess => false;
+
+    private Task<HeadlessRenderResult> Render(string url, int width, int height, float scale, bool fullPage, string output,
+        CancellationToken cancellationToken, Action<ConsoleMessage>? console = null) =>
+        HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage, output, cancellationToken, console, outOfProcess: OutOfProcess);
 
     private static Dictionary<string, (string ContentType, byte[] Body)> Files() => new()
     {
@@ -46,7 +58,7 @@ public sealed class EndToEndTests : IDisposable
         await using var server = LocalServer.Start(Files());
         var output = Path.Combine(_folder, "http.png");
 
-        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/index.html"), 320, 240, 1, fullPage: false, output,
+        var result = await Render(server.Url("/index.html"), 320, 240, 1, fullPage: false, output,
             TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded, result.Error);
@@ -82,7 +94,7 @@ public sealed class EndToEndTests : IDisposable
         await using var server = LocalServer.Start(files);
         var output = Path.Combine(_folder, "fonts.png");
 
-        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/fonts.html"), 320, 120, 1, fullPage: false, output,
+        var result = await Render(server.Url("/fonts.html"), 320, 120, 1, fullPage: false, output,
             TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded, result.Error);
@@ -123,7 +135,7 @@ public sealed class EndToEndTests : IDisposable
         var output = Path.Combine(_folder, "out", "file.png");
         var url = new Uri(Path.Combine(_folder, "index.html")).AbsoluteUri;
 
-        var result = await HeadlessRenderer.RenderToPngAsync(url, 320, 240, 1, fullPage: false, output, TestContext.Current.CancellationToken);
+        var result = await Render(url, 320, 240, 1, fullPage: false, output, TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded, result.Error);
         AssertRenderedPage(PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)));
@@ -168,7 +180,7 @@ public sealed class EndToEndTests : IDisposable
         var output = Path.Combine(_folder, "layers.png");
         var url = new Uri(Path.Combine(_folder, "layers.html")).AbsoluteUri;
 
-        var result = await HeadlessRenderer.RenderToPngAsync(url, 320, 240, 1, fullPage: false, output, TestContext.Current.CancellationToken);
+        var result = await Render(url, 320, 240, 1, fullPage: false, output, TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded, result.Error);
         Assert.True(PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)).Pixel(50, 25) is (0, 128, 255, _), reason);
@@ -183,7 +195,7 @@ public sealed class EndToEndTests : IDisposable
         var output = Path.Combine(_folder, "out", "script.png");
         var lines = new List<string>();
 
-        var result = await HeadlessRenderer.RenderToPngAsync(new Uri(page).AbsoluteUri, 160, 120, 1, fullPage: false, output,
+        var result = await Render(new Uri(page).AbsoluteUri, 160, 120, 1, fullPage: false, output,
             TestContext.Current.CancellationToken, message => lines.Add(ConsoleLine.Format(message)));
 
         Assert.True(result.Succeeded, result.Error);
@@ -229,9 +241,9 @@ public sealed class EndToEndTests : IDisposable
         var scaled = Path.Combine(_folder, "scaled.png");
         var full = Path.Combine(_folder, "full.png");
 
-        await HeadlessRenderer.RenderToPngAsync(server.Url("/index.html"), 160, 120, 2, fullPage: false, scaled,
+        await Render(server.Url("/index.html"), 160, 120, 2, fullPage: false, scaled,
             TestContext.Current.CancellationToken);
-        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/tall.html"), 200, 100, 1, fullPage: true, full,
+        var result = await Render(server.Url("/tall.html"), 200, 100, 1, fullPage: true, full,
             TestContext.Current.CancellationToken);
 
         var scaledPng = PngReader.Read(await File.ReadAllBytesAsync(scaled, TestContext.Current.CancellationToken));
@@ -249,7 +261,7 @@ public sealed class EndToEndTests : IDisposable
         await using var server = LocalServer.Start(Files());
         var output = Path.Combine(_folder, "error.png");
 
-        var result = await HeadlessRenderer.RenderToPngAsync(server.Url("/document.pdf"), 800, 400, 1, fullPage: false, output,
+        var result = await Render(server.Url("/document.pdf"), 800, 400, 1, fullPage: false, output,
             TestContext.Current.CancellationToken);
 
         Assert.False(result.Succeeded);
@@ -267,7 +279,7 @@ public sealed class EndToEndTests : IDisposable
     {
         var output = Path.Combine(_folder, "refused.png");
 
-        var result = await HeadlessRenderer.RenderToPngAsync($"http://127.0.0.1:{LocalServer.FreePort()}/", 320, 240, 1, fullPage: false,
+        var result = await Render($"http://127.0.0.1:{LocalServer.FreePort()}/", 320, 240, 1, fullPage: false,
             output, TestContext.Current.CancellationToken);
 
         Assert.False(result.Succeeded);

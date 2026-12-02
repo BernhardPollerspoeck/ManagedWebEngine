@@ -1458,7 +1458,8 @@ public readonly record struct FrameBufferHandle(int BufferIndex, int Stride, lon
 
 - **In-process now.** The engine owns a small pool of pixel buffers per page (two `byte[]` of `Stride * Height`). It renders into the surface, copies the pixels into a free pool buffer (`IRenderSurface.ReadPixels`), and sends `FrameReady` with the buffer's index. `IFrameBuffers.GetPixels` returns a span over that array. The buffer stays untouched until `FrameAck`. The in-process connection is two `System.Threading.Channels` channels; messages are passed as objects without serializing, which is fine because they are plain data.
 - **Over shared memory later.** With a process boundary, the pool becomes one shared memory segment per page (a memory-mapped file: named on Windows, an `memfd`/`/dev/shm` file on Linux) with the same slots. `FrameBufferHandle.BufferIndex` addresses the slot; the host's `IFrameBuffers` maps the segment once and returns spans into it. The messages travel serialized over a pipe. Neither the message records nor the host code change: only the `IEngineConnection` implementation is swapped. Zero-copy (rendering straight into the shared slot) is a later optimisation of the same shape.
-- **Serializability is tested now** (section 8): a contract test serializes every message type to bytes and back and checks it is equal, and fails for any member type outside the allowed list. The wire format of the later IPC is not decided in M1 (see Q10).
+- **Serializability is tested** (section 8): a contract test serializes every message type to bytes and back and checks it is equal, and fails for any member type outside the allowed list. Since #1213 it uses the wire format of the process boundary (`IpcSerializer`, see Q10 and 9.21).
+- **Built (#1213, stage 1 of the process model):** `ManagedWebEngine.Ipc` and the renderer program; see 9.21 for where it differs from the sketch above.
 
 ---
 
@@ -1492,10 +1493,13 @@ ManagedWebEngine.Accessibility           → Dom, Css.Abstractions, Layout.Abstr
 
 ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, Accessibility
 
-ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only)
+ManagedWebEngine.Ipc                     → Host.Abstractions (the process boundary; no package)
+ManagedWebEngine.Renderer                → Ipc, Host.Abstractions, Core, all implementations (composition root only)
+
+ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer
 ManagedWebEngine.Host.Avalonia           → Host.Abstractions + Avalonia (the WebView control; no engine)
 ManagedWebEngine.Host.Avalonia.DevTools  → Host.Abstractions + Avalonia (the DevToolsView inspector control; no engine)
-ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only) + Host.Avalonia, Host.Avalonia.DevTools, Avalonia
+ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer + Host.Avalonia, Host.Avalonia.DevTools, Avalonia
 ManagedWebEngine.Host.Web                → Host.Abstractions, Host.Headless (its composition root, PNG encoder and full-page renderer) + ASP.NET Core shared framework (the test browser)
 ```
 
@@ -1658,6 +1662,7 @@ Each question has options, the consequence of each, and a recommendation. The sk
 - (a) Decide now (System.Text.Json or an own binary format). Fixes it before it is used.
 - (b) Decide when the process boundary is built; M1 only proves serializability with a test-local serializer.
 - Recommendation: (b).
+- **Decided with the boundary (#1213):** System.Text.Json with source generation, no new package: one UTF-8 JSON object per message, the message records serialized as their base type (`HostMessage`, `EngineMessage`) with a `"$type"` property holding the record's name; enums as numbers. The polymorphism is configured in `ManagedWebEngine.Ipc` (a resolver modifier), so Host.Abstractions carries no serializer attribute. On the stream each message is a 4-byte little-endian length followed by the JSON. Frames do not go through JSON: their pixels are in shared memory (9.21).
 
 **Q11. How html5lib-tests data gets into the repository's test run.**
 - (a) Git submodule of `html5lib/html5lib-tests` at a pinned commit. Exact version, easy updates; contributors need `git submodule update`.
@@ -2046,3 +2051,18 @@ public sealed record CachedResponse(Url Url, int Status, string StatusText, Head
 | 6 | — | `ManagedWebEngine.Host.Avalonia.DevTools` → Host.Abstractions + Avalonia (the `DevToolsView` control, a NuGet package like Host.Avalonia); the demo references it. The connection has one reader, so `WebView` got the event `EngineMessageReceived` and the host passes the page's messages to `DevToolsView.HandleMessage` | Vandle embeds the same control as a tab |
 
 Known limits: the box model and the highlight use the element's first box fragment, so inline elements (laid out as line fragments) have none yet; fixed-position boxes and transforms are not taken into account in their coordinates; auto margins count as 0; cascade layers are respected for the overridden flags but not shown; computed values are shown as the engine stores them (lengths in px, keywords from the enums, lists joined). With iframes (#1185) the inspector shows the top-level document (an iframe is its element; inspect mode picks the iframe element over it), and the overlay does not follow the offsets of inner scroll containers (#1181). Editing styles or the DOM in place, Console and Network come later.
+
+### 9.29 The engine in its own process (#1213)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 6 | no Process area | `src/Process/ManagedWebEngine.Ipc` → Host.Abstractions (no package); `src/Process/ManagedWebEngine.Renderer` → Ipc, Core, all implementations: a composition root like the hosts (its own `RendererEngine.cs`, the same composition as `HeadlessEngine.cs`, as the demo has its own); the headless host and the demo reference both, so the renderer lands next to them | stage 1 of the process model: one engine process per connection |
+| 9.1 Q10 | wire format open | System.Text.Json, source generated, `"$type"` discriminator, length-prefixed (see Q10) | the boundary is built |
+| 5.4 | one shared memory segment per page, named on Windows | a ring of slots shared by all pages of the connection; each slot is a memory-mapped file `frames-<slot>-<generation>` in the connection's session folder (in `/dev/shm` on Linux, the temporary folder otherwise), opened with delete-on-close; `FrameBufferHandle.BufferIndex` = slot × 65536 + generation; a frame larger than its slot gives the slot a new, larger generation (1 MiB steps), so frames of any size (full page) fit; the host maps a slot's current generation once | .NET supports named memory-mapped files only on Windows; files work the same on both systems and the host deletes the session folder on dispose |
+| 5.4 | — | the renderer copies the engine's pixels into the slot and passes the host's `FrameAck` on to the engine, so back-pressure (one unacknowledged frame per page) is unchanged; `ClosePage` frees the page's slots | no backlog, no lost buffers |
+| 5.3 | — | messages travel over a named pipe (Windows, created and opened with `CurrentUserOnly`) or a Unix domain socket (Linux, in a session folder only the user can enter); the host listens, starts the renderer with the endpoint and the session folder, and waits for it to connect (30 s); closing the connection ends the renderer | the host owns the renderer's lifetime |
+| 5.2 | — | when the renderer ends unexpectedly, `IpcEngineConnection` sends an `EngineFault` for every page the host created (with the exit code), and one for every later message to a page (except `FrameAck` and `ClosePage`), so a host never waits forever | acceptance criterion: a killed renderer is a fault, not a hang |
+| 6 | — | the renderer is started from its own executable (apphost) when it is self-contained (the demo's win-x64 bundle) or the host runs on its own executable (then with `DOTNET_ROOT` of the host's runtime), else as its .dll on the host's dotnet; the demo falls back to the in-process engine and shows the reason when the renderer does not start | the demo bundle has no dotnet; a host never crashes on a missing renderer |
+| 5, 9.1 Q10 | — | the wire format lists every message of the branch, also those of #1179 (`PasteText`), #1207 (the accessibility messages) and #1210 (the inspector messages); the renderer program takes `--no-caret-blink` and `--animation-time <ms>`, which `HeadlessEngine.StartOutOfProcess` passes, so an out-of-process screenshot is the same as an in-process one (the demo's renderer keeps the blinking caret and real-time animations) | merged with #1179, #1184, #1207 and #1210 |
+| 4.8 | — | the phase timings (`EngineServices.Timings`) stay in the renderer process: the headless host's `--timings` prints nothing with `--out-of-process` | timings are a callback, not a message |
+

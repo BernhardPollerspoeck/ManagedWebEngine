@@ -196,6 +196,9 @@ internal sealed class MainWindow : Window
         }
     }
 
+    /// <summary>Shows an error from the start (the renderer did not start) until the next navigation.</summary>
+    internal void ShowStartError(string message) => ShowError(message);
+
     private void ShowError(string? message)
     {
         _error.Text = message;
