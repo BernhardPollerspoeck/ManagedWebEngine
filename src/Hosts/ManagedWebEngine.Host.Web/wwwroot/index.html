@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testbrowser</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="toolbar">
+  <button id="back" title="Back" disabled>&#8592;</button>
+  <button id="forward" title="Forward" disabled>&#8594;</button>
+  <button id="reload" title="Reload">&#8635;</button>
+  <form id="address-form" class="address">
+    <input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="Address or path on the server">
+    <span id="loading" class="loading" hidden>Loading&hellip;</span>
+  </form>
+  <span id="title" class="title"></span>
+</header>
+<div id="error" class="error" hidden><span id="error-text"></span><button id="error-close" title="Close">&#215;</button></div>
+<main id="stage" class="stage">
+  <canvas id="page" tabindex="0"></canvas>
+  <textarea id="input" class="input" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true"></textarea>
+</main>
+<section class="drawer">
+  <nav class="tabs">
+    <button data-panel="console">Console <span id="error-count" class="count" hidden>0</span></button>
+    <button data-panel="timings">Timings</button>
+    <button data-panel="source">Source</button>
+    <button data-panel="viewport">Viewport</button>
+    <button data-panel="screenshot">Screenshot</button>
+  </nav>
+  <div id="panel-console" class="panel" hidden>
+    <div class="panel-bar"><button id="console-clear">Clear</button></div>
+    <ol id="console" class="console"></ol>
+  </div>
+  <div id="panel-timings" class="panel" hidden>
+    <table class="timings">
+      <thead><tr><th>URL</th><th>Parse</th><th>Style</th><th>Layout</th><th>Paint</th><th>Raster</th><th>Total</th></tr></thead>
+      <tbody id="timings"></tbody>
+    </table>
+    <p class="hint">Milliseconds per navigation, summed over every frame so far; the row of the running navigation updates live. Total is the wall time from the start of the navigation, so it includes loading.</p>
+  </div>
+  <div id="panel-source" class="panel" hidden>
+    <div class="panel-bar"><button id="source-refresh">Refresh</button><button id="source-copy">Copy</button>
+      <span class="hint">The DOM as the engine serialises it, not the raw response of the server.</span></div>
+    <pre id="source" class="source"></pre>
+  </div>
+  <div id="panel-viewport" class="panel" hidden>
+    <div class="panel-bar">
+      <label>Size <select id="preset">
+        <option value="window">Window</option>
+        <option value="390x844">Phone 390&#215;844</option>
+        <option value="820x1180">Tablet 820&#215;1180</option>
+        <option value="1280x800">Desktop 1280&#215;800</option>
+        <option value="1920x1080">Full HD 1920&#215;1080</option>
+      </select></label>
+      <span id="size" class="hint"></span>
+    </div>
+    <div class="panel-bar">
+      Zoom <button id="zoom-out" title="Ctrl+Minus">&#8722;</button><span id="zoom" class="zoom">100 %</span><button id="zoom-in" title="Ctrl+Plus">+</button><button id="zoom-reset" title="Ctrl+0">Reset</button>
+    </div>
+    <p class="hint">A fixed size larger than the space here scrolls.</p>
+  </div>
+  <div id="panel-screenshot" class="panel" hidden>
+    <div class="panel-bar"><button id="shot-visible">Visible</button><button id="shot-full">Whole page</button><span id="shot-status" class="hint"></span></div>
+    <p class="hint">Visible downloads the frame shown now. Whole page loads the current address anew and renders it in full at the current viewport width and zoom, so what you typed or clicked on the page is not in it.</p>
+  </div>
+</section>
+<script src="app.js"></script>
+</body>
+</html>

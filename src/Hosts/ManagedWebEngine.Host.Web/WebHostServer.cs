@@ -1,0 +1,194 @@
+using System.Collections.Concurrent;
+using System.Net;
+using ManagedWebEngine.Core;
+using ManagedWebEngine.Host.Headless;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace ManagedWebEngine.Host.Web;
+
+/// <summary>
+/// The test browser's server on Kestrel: serves the client page (<c>/</c>, <c>/app.js</c>, <c>/app.css</c>) and the WebSocket
+/// <c>/ws</c>. Every WebSocket (browser tab) gets its own page on one shared engine; the page is closed with the socket.
+/// One pump reads the engine's messages and hands them to the tab of their page.
+/// </summary>
+internal sealed class WebHostServer : IAsyncDisposable
+{
+    private static readonly Dictionary<string, string> ClientFiles = new()
+    {
+        ["/"] = "index.html",
+        ["/index.html"] = "index.html",
+        ["/app.js"] = "app.js",
+        ["/app.css"] = "app.css",
+    };
+
+    private readonly WebApplication _app;
+    private readonly IEngineConnection _engine;
+    private readonly ConcurrentDictionary<int, BrowserTab> _tabs = new();
+    private readonly CancellationTokenSource _stop = new();
+    private readonly string _address;
+    private Task _pump = Task.CompletedTask;
+    private int _nextPage;
+
+    private WebHostServer(WebApplication app, IEngineConnection engine, string address)
+    {
+        _app = app;
+        _engine = engine;
+        _address = address;
+    }
+
+    /// <summary>The port the server listens on.</summary>
+    public int Port { get; private set; }
+
+    /// <summary>The URL to open in a browser.</summary>
+    public string Url => $"http://{(_address.Contains(':') ? $"[{_address}]" : _address)}:{Port}/";
+
+    /// <summary>The pages open right now: one per connected browser tab.</summary>
+    public int PageCount => _tabs.Count;
+
+    /// <summary>The <c>file:</c> URL of the start page next to the program.</summary>
+    public static string StartPageUrl => new Uri(Path.Combine(AppContext.BaseDirectory, "StartPage.html")).AbsoluteUri;
+
+    public static async Task<WebHostServer> StartAsync(WebHostOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var address = IPAddress.Parse(options.Address);
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        // The program owns Ctrl+C and SIGTERM (the default console lifetime would take them over).
+        builder.Services.AddSingleton<IHostLifetime, NoLifetime>();
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(address, options.Port));
+        var app = builder.Build();
+        app.UseWebSockets();
+
+        WebHostServer? server = null;
+        var engine = HeadlessEngine.Start(options.SystemFonts, (page, timings) => server?.OnTimings(page, timings));
+        server = new WebHostServer(app, engine, options.Address);
+        app.Run(server.HandleAsync);
+        try
+        {
+            await app.StartAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await engine.DisposeAsync().ConfigureAwait(false);
+            await app.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        var bound = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+        server.Port = new Uri(bound).Port;
+        server._pump = Task.Run(server.PumpAsync);
+        return server;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.StopAsync().ConfigureAwait(false);
+        await _stop.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            await _pump.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        await _engine.DisposeAsync().ConfigureAwait(false);
+        await _app.DisposeAsync().ConfigureAwait(false);
+        _stop.Dispose();
+    }
+
+    private async Task HandleAsync(HttpContext context)
+    {
+        var path = context.Request.Path.Value ?? "/";
+        if (path == "/ws")
+        {
+            if (!context.WebSockets.IsWebSocketRequest)
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+
+            // Only the client page served here may connect: a page of another site must not drive the engine.
+            var origin = context.Request.Headers.Origin.ToString();
+            if (origin.Length > 0 && (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri)
+                    || !string.Equals(originUri.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase)))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+
+            using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+            var page = new PageId(Interlocked.Increment(ref _nextPage));
+            var tab = new BrowserTab(_engine, page, socket, StartPageUrl);
+            _tabs[page.Value] = tab;
+            try
+            {
+                await tab.RunAsync(context.RequestAborted).ConfigureAwait(false);
+            }
+            finally
+            {
+                await tab.CloseAsync().ConfigureAwait(false);
+                _tabs.TryRemove(page.Value, out _);
+            }
+
+            return;
+        }
+
+        if (!ClientFiles.TryGetValue(path, out var file))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        await using var resource = typeof(WebHostServer).Assembly.GetManifestResourceStream($"ManagedWebEngine.Host.Web.wwwroot.{file}")!;
+        context.Response.ContentType = Path.GetExtension(file) switch
+        {
+            ".html" => "text/html; charset=utf-8",
+            ".js" => "text/javascript; charset=utf-8",
+            _ => "text/css; charset=utf-8",
+        };
+        context.Response.Headers.CacheControl = "no-cache";
+        await resource.CopyToAsync(context.Response.Body, context.RequestAborted).ConfigureAwait(false);
+    }
+
+    private void OnTimings(PageId page, RenderTimings timings)
+    {
+        if (_tabs.TryGetValue(page.Value, out var tab))
+        {
+            tab.Post(timings);
+        }
+    }
+
+    private async Task PumpAsync()
+    {
+        await foreach (var message in _engine.ReadMessagesAsync(_stop.Token).ConfigureAwait(false))
+        {
+            if (_tabs.TryGetValue(message.Page.Value, out var tab))
+            {
+                tab.Post(message);
+            }
+            else if (message is FrameReady frame)
+            {
+                // The tab is gone: release the buffer so the engine is not left waiting.
+                await _engine.SendAsync(new FrameAck(frame.Page, frame.FrameId), _stop.Token).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>A host lifetime that does nothing: the server starts and stops only through <see cref="WebHostServer"/>.</summary>
+    private sealed class NoLifetime : IHostLifetime
+    {
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+}

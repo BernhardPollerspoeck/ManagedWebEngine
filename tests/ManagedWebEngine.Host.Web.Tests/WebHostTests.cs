@@ -1,0 +1,244 @@
+using System.Text.Json.Nodes;
+using ManagedWebEngine.Host.Headless.Tests;
+
+namespace ManagedWebEngine.Host.Web.Tests;
+
+/// <summary>The web host in process on a free port with the real engine, driven by a WebSocket client like the browser page.</summary>
+public sealed class WebHostTests : IAsyncLifetime
+{
+    private WebHostServer _server = null!;
+
+    public async ValueTask InitializeAsync() =>
+        _server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
+
+    public async ValueTask DisposeAsync() => await _server.DisposeAsync();
+
+    private static string Page(string name) => new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", name)).AbsoluteUri;
+
+    [Fact]
+    public async Task Navigating_to_a_local_page_delivers_a_png_frame_whose_probe_pixels_match_the_page()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+
+        var frame = await client.NavigateAsync(Page("probe.html"));
+
+        var png = PngReader.Read(frame.Png!);
+        Assert.Equal(400, png.Width);
+        Assert.Equal(300, png.Height);
+        png.AssertColor(50, 50, 255, 0, 0);
+        png.AssertColor(300, 50, 255, 255, 255);
+        png.AssertColor(150, 120, 0, 0, 255);
+    }
+
+    [Fact]
+    public async Task The_title_arrives()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+
+        await client.NavigateAsync(Page("probe.html"));
+
+        var title = await client.WaitAsync(m => m.Type == "title" && m.Message["title"]!.GetValue<string>() == "Probe", what: "title Probe");
+        Assert.NotNull(title);
+    }
+
+    [Fact]
+    public async Task A_page_scripts_console_log_arrives_as_a_console_line_with_source_and_line()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+
+        await client.NavigateAsync(Page("probe.html"));
+
+        var line = (await client.WaitForTypeAsync("console")).Message;
+        Assert.Equal("log", line["level"]!.GetValue<string>());
+        Assert.Equal("hello from the probe page", line["text"]!.GetValue<string>());
+        Assert.EndsWith("probe.html", line["source"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.True(line["line"]!.GetValue<int>() > 0);
+    }
+
+    [Fact]
+    public async Task Timings_arrive_with_a_total_of_at_least_the_sum_of_the_phases()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+
+        var frame = await client.NavigateAsync(Page("probe.html"));
+
+        var navigation = await client.WaitAsync(m => m.Type == "navigation" && m.Message["url"]!.GetValue<string>().EndsWith("probe.html", StringComparison.Ordinal));
+        var timings = (await client.WaitAsync(m => m.Type == "timings"
+            && m.Message["navigation"]!.GetValue<long>() == navigation.Message["id"]!.GetValue<long>())).Message;
+        var sum = new[] { "parse", "style", "layout", "paint", "raster" }.Sum(name => timings[name]!.GetValue<double>());
+        Assert.True(timings["parse"]!.GetValue<double>() > 0);
+        Assert.True(timings["total"]!.GetValue<double>() >= sum, timings.ToJsonString());
+        Assert.True(frame.Index > 0);
+    }
+
+    [Fact]
+    public async Task The_source_contains_an_element_of_the_page()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("probe.html"));
+        var start = client.Count;
+
+        await client.SendAsync("source");
+
+        var source = await client.WaitForTypeAsync("source", start);
+        Assert.Contains("<div id=\"probe\">", source.Message["html"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Resize_to_a_preset_changes_the_frame_size_and_zoom_changes_the_device_scale()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("probe.html"));
+        var start = client.Count;
+
+        await client.SendAsync(Viewport(390, 844, zoom: 1));
+        var phone = await client.WaitAsync(m => m.Type == "frame" && m.Message["width"]!.GetValue<int>() == 390, start, "phone frame");
+        Assert.Equal(844, phone.Message["height"]!.GetValue<int>());
+        Assert.Equal(844, PngReader.Read(phone.Png!).Height);
+
+        start = client.Count;
+        await client.SendAsync(Viewport(390, 844, zoom: 2));
+        var zoomed = await client.WaitAsync(m => m.Type == "frame" && m.Message["scale"]!.GetValue<double>() == 2, start, "zoomed frame");
+        // The frame keeps its device size; the probe (100 CSS px) now covers 200 device px.
+        Assert.Equal(390, zoomed.Message["width"]!.GetValue<int>());
+        var png = PngReader.Read(zoomed.Png!);
+        png.AssertColor(150, 150, 255, 0, 0);
+        png.AssertColor(250, 100, 255, 255, 255);
+    }
+
+    [Fact]
+    public async Task A_click_on_a_link_navigates_and_back_and_forward_work()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("probe.html"));
+
+        var second = await client.AwaitLoadAsync(async () =>
+        {
+            await client.SendAsync(Pointer("down", 100, 130));
+            await client.SendAsync(Pointer("up", 100, 130));
+        });
+        PngReader.Read(second.Png!).AssertColor(200, 200, 0, 255, 0);
+        var navigation = await client.WaitAsync(m => m.Type == "navigation" && m.Message["url"]!.GetValue<string>().EndsWith("second.html", StringComparison.Ordinal));
+        Assert.True(navigation.Message["canBack"]!.GetValue<bool>());
+
+        var back = await client.AwaitLoadAsync(() => client.SendAsync("back"));
+        PngReader.Read(back.Png!).AssertColor(50, 50, 255, 0, 0);
+        var backNavigation = await client.WaitAsync(m => m.Type == "navigation", navigation.Index + 1);
+        Assert.EndsWith("probe.html", backNavigation.Message["url"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.True(backNavigation.Message["canForward"]!.GetValue<bool>());
+
+        var forward = await client.AwaitLoadAsync(() => client.SendAsync("forward"));
+        PngReader.Read(forward.Png!).AssertColor(200, 200, 0, 255, 0);
+    }
+
+    [Fact]
+    public async Task Reload_loads_the_page_again()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("probe.html"));
+        var start = client.Count;
+
+        var frame = await client.AwaitLoadAsync(() => client.SendAsync("reload"));
+
+        var navigation = await client.WaitForTypeAsync("navigation", start);
+        Assert.EndsWith("probe.html", navigation.Message["url"]!.GetValue<string>(), StringComparison.Ordinal);
+        await client.WaitAsync(m => m.Type == "console", navigation.Index, "the console line of the reloaded page");
+        PngReader.Read(frame.Png!).AssertColor(50, 50, 255, 0, 0);
+    }
+
+    [Fact]
+    public async Task The_whole_page_screenshot_is_a_png_taller_than_the_viewport_for_a_long_page()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("long.html"));
+        var start = client.Count;
+
+        await client.SendAsync("fullshot");
+
+        var shot = await client.WaitAsync(m => m.Type is "fullshot" or "fullshot-failed", start, "the whole-page screenshot");
+        Assert.Equal("fullshot", shot.Type);
+        var png = PngReader.Read(shot.Png!);
+        Assert.Equal(400, png.Width);
+        Assert.True(png.Height >= 3000, $"height {png.Height}");
+    }
+
+    [Fact]
+    public async Task Closing_the_socket_closes_the_page()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("probe.html"));
+        Assert.Equal(1, _server.PageCount);
+
+        await client.CloseAsync();
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (_server.PageCount > 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(0, _server.PageCount);
+    }
+
+    [Fact]
+    public async Task Every_socket_gets_its_own_page()
+    {
+        await using var first = await WebHostClient.ConnectAsync(_server.Port);
+        await using var second = await WebHostClient.ConnectAsync(_server.Port, 320, 200);
+
+        var one = await first.NavigateAsync(Page("probe.html"));
+        var two = await second.NavigateAsync(Page("second.html"));
+
+        PngReader.Read(one.Png!).AssertColor(50, 50, 255, 0, 0);
+        var png = PngReader.Read(two.Png!);
+        Assert.Equal(320, png.Width);
+        png.AssertColor(200, 150, 0, 255, 0);
+        Assert.Equal(2, _server.PageCount);
+    }
+
+    [Fact]
+    public async Task Home_opens_the_start_page_and_a_typed_path_is_normalised_like_the_demo()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+
+        await client.AwaitLoadAsync(() => client.SendAsync("home"));
+        var home = await client.WaitForTypeAsync("navigation");
+        Assert.EndsWith("/StartPage.html", home.Message["url"]!.GetValue<string>(), StringComparison.Ordinal);
+
+        var start = client.Count;
+        await client.NavigateAsync(Path.Combine(AppContext.BaseDirectory, "Pages", "second.html"));
+        var typed = await client.WaitForTypeAsync("navigation", start);
+        Assert.Equal(Page("second.html"), typed.Message["url"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task The_client_page_is_served()
+    {
+        using var http = new HttpClient();
+        var ct = TestContext.Current.CancellationToken;
+
+        var html = await http.GetStringAsync(_server.Url, ct);
+        var script = await http.GetStringAsync(_server.Url + "app.js", ct);
+
+        Assert.Contains("<canvas id=\"page\"", html, StringComparison.Ordinal);
+        Assert.Contains("new WebSocket", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Cursors_get_their_css_keywords()
+    {
+        Assert.Equal("pointer", BrowserTab.CssCursor(CursorKind.Pointer));
+        Assert.Equal("not-allowed", BrowserTab.CssCursor(CursorKind.NotAllowed));
+        Assert.Equal("nesw-resize", BrowserTab.CssCursor(CursorKind.NeswResize));
+        Assert.Equal("context-menu", BrowserTab.CssCursor(CursorKind.ContextMenu));
+    }
+
+    private static JsonObject Viewport(int width, int height, double zoom) =>
+        new() { ["type"] = "viewport", ["width"] = width, ["height"] = height, ["dpr"] = 1, ["zoom"] = zoom };
+
+    private static JsonObject Pointer(string action, float x, float y) => new()
+    {
+        ["type"] = "pointer", ["action"] = action, ["x"] = x, ["y"] = y, ["button"] = 0, ["buttons"] = action == "down" ? 1 : 0,
+        ["modifiers"] = 0,
+    };
+}
