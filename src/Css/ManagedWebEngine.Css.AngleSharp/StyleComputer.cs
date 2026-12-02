@@ -1465,6 +1465,7 @@ internal static partial class StyleComputer
 
         /// <summary>max-width, max-height: none, a length, a percentage or a sizing keyword.</summary>
         public MaxSize? MaxSizeOf(CssValue value) => value is CssKeyword { Value: Keyword.Auto } ? null
+            : value is CssCalc or CssMath ? Max(value)
             : Size(value) is { Kind: not LengthKind.Auto } size ? new MaxSize(size.Value, size.Kind)
             : Max(value);
 
