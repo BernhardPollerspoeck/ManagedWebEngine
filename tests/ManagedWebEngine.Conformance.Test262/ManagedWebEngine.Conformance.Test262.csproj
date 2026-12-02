@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The test262 runner: a console program, not an xUnit project, so failing conformance tests never fail the test run.
+    It runs only with tests/run-autotest.sh with the test262 option and in the nightly workflow, not in the default autotest run.
+    Its own logic is unit-tested in tests/ManagedWebEngine.Conformance.Test262.Tests.
+  -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Conformance.Test262</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3.mtp-v2" />
+    <Using Remove="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Conformance.Test262.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />
+    <!-- The engine under test: only Program.cs names it, the runner itself works on IScriptEngine. -->
+    <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
+  </ItemGroup>
+</Project>

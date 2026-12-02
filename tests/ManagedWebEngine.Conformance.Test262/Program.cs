@@ -1,0 +1,125 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using ManagedWebEngine.Conformance.Test262;
+using ManagedWebEngine.Script.Jint;
+
+// Runs test262 (test/language and test/built-ins) against IScriptEngine (Jint) and writes the results; never fails on a
+// failing test. Usage: ManagedWebEngine.Conformance.Test262 <test262 folder> <results folder> <baseline file> [path prefix]
+// The optional prefix (for example "built-ins/Array/") runs only the tests below it, for a quick look while working.
+if (args.Length is not (3 or 4))
+{
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Test262 <test262 folder> <results folder> <baseline file> [path prefix]");
+    return 2;
+}
+
+var (dataFolder, resultsFolder, baselineFile) = (args[0], args[1], args[2]);
+var prefix = args.Length == 4 ? args[3] : string.Empty;
+var testFolder = Path.Combine(dataFolder, "test");
+Directory.CreateDirectory(resultsFolder);
+var runner = new Test262Runner(new JintScriptEngine(), Path.Combine(dataFolder, "harness"));
+
+var tests = Directory.EnumerateFiles(testFolder, "*.js", SearchOption.AllDirectories)
+    .Select(path => Path.GetRelativePath(testFolder, path).Replace('\\', '/'))
+    .Where(path => !path.Contains("_FIXTURE", StringComparison.Ordinal) && path.StartsWith(prefix, StringComparison.Ordinal))
+    .Order(StringComparer.Ordinal)
+    .ToArray();
+
+var outcomes = new TestOutcome[tests.Length];
+var nextTest = -1;
+var clock = Stopwatch.StartNew();
+// Worker threads with a large stack: Jint recurses on the CLR stack, and the runner allows a call depth of 2000.
+var workers = Enumerable.Range(0, Environment.ProcessorCount).Select(_ => new Thread(() =>
+{
+    int index;
+    while ((index = Interlocked.Increment(ref nextTest)) < tests.Length)
+    {
+        try
+        {
+            outcomes[index] = runner.Run(File.ReadAllText(Path.Combine(testFolder, tests[index])));
+        }
+        catch (Exception exception)
+        {
+            outcomes[index] = new TestOutcome(TestResult.Fail, $"runner exception: {exception.GetType().Name}: {exception.Message}");
+        }
+    }
+}, 256 * 1024 * 1024)).ToArray();
+foreach (var worker in workers)
+{
+    worker.Start();
+}
+
+foreach (var worker in workers)
+{
+    worker.Join();
+}
+
+clock.Stop();
+
+var results = new StringBuilder("test\tresult\tnote\n");
+var perDirectory = new SortedDictionary<string, int[]>(StringComparer.Ordinal);
+var totals = new int[5];
+for (var i = 0; i < tests.Length; i++)
+{
+    var outcome = outcomes[i];
+    totals[(int)outcome.Result]++;
+    var parts = tests[i].Split('/');
+    var directory = parts.Length > 2 ? parts[0] + "/" + parts[1] : parts[0];
+    if (!perDirectory.TryGetValue(directory, out var counts))
+    {
+        counts = new int[5];
+        perDirectory[directory] = counts;
+    }
+
+    counts[(int)outcome.Result]++;
+    var label = outcome.Result switch
+    {
+        TestResult.Pass => "pass",
+        TestResult.Fail => "fail",
+        _ => "skip",
+    };
+    results.Append(tests[i]).Append('\t').Append(label).Append('\t').Append(outcome.Note).Append('\n');
+}
+
+int passed = totals[(int)TestResult.Pass], failed = totals[(int)TestResult.Fail];
+int skipModule = totals[(int)TestResult.SkipModule], skipFeature = totals[(int)TestResult.SkipFeature];
+int skipAgent = totals[(int)TestResult.SkipAgent];
+var run = passed + failed;
+var percent = run == 0 ? 0 : 100.0 * passed / run;
+var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim(), CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
+var change = prefix.Length > 0
+    ? $"only the tests below {prefix}, no comparison with the baseline"
+    : baseline switch
+    {
+        null => "no baseline",
+        var value when passed == value => $"no change against the baseline ({value} passed)",
+        var value => $"{passed - value:+#;-#} against the baseline ({value} passed)",
+    };
+
+var table = new StringBuilder("| Directory | Passed | Failed | Skipped | % |\n|---|---:|---:|---:|---:|\n");
+foreach (var (directory, counts) in perDirectory)
+{
+    var directoryRun = counts[0] + counts[1];
+    var directoryPercent = directoryRun == 0 ? "-" : (100.0 * counts[0] / directoryRun).ToString("0.0", CultureInfo.InvariantCulture);
+    table.Append(CultureInfo.InvariantCulture, $"| {directory} | {counts[0]} | {counts[1]} | {counts[2] + counts[3] + counts[4]} | {directoryPercent} |\n");
+}
+
+var minutes = clock.Elapsed.TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture);
+var section = new StringBuilder()
+    .Append("## test262\n\n")
+    .Append(CultureInfo.InvariantCulture, $"test262: {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
+    .Append("| Passed | Failed | Skipped: module | Skipped: feature | Skipped: Atomics/agent |\n|---:|---:|---:|---:|---:|\n")
+    .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} | {skipModule} | {skipFeature} | {skipAgent} |\n\n")
+    .Append("Engine: Jint through `IScriptEngine`; `test/language` and `test/built-ins`, a test passes when it passes in every mode it runs in. ")
+    .Append("Skipped: module tests (no module evaluation in the script contract yet, #1175), tests that need a feature on the runner's skip list, ")
+    .Append("Atomics/agent tests (CanBlock flag or `$262.agent`). Failing conformance tests do not fail the run. ")
+    .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
+    .Append("Per test: `test262/results.tsv`, per directory: `test262/per-dir.md`.\n\n")
+    .Append(table);
+
+File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
+File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
+File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
+Console.WriteLine($"test262: {passed} of {run} passed, skipped {skipModule} module, {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
+return 0;

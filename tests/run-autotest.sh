@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Builds the solution, runs every test project and writes a Markdown summary.
-# Usage: tests/run-autotest.sh [results-folder]   (default: artifacts/autotest)
+# Usage: tests/run-autotest.sh [--test262] [results-folder]   (default: artifacts/autotest)
+#   --test262  also runs the test262 suite against the script engine (long; the nightly workflow uses it).
 # Exit code 0 means every test passed; any failing test or a failed build makes it non-zero.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
+run_test262=0
+if [ "${1:-}" = "--test262" ]; then
+  run_test262=1
+  shift
+fi
 results="${1:-artifacts/autotest}"
 rm -rf "$results"
 mkdir -p "$results/trx" "$results/screenshots"
@@ -26,6 +32,15 @@ dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
   tests/data/wpt "$results/wpt" tests/ManagedWebEngine.Conformance.Wpt/baseline.txt \
   2>&1 | tee "$results/wpt.log"
 wpt_status=${PIPESTATUS[0]}
+
+# test262 against IScriptEngine (Jint), only with --test262: numbers into report.md, never the exit code.
+test262_status=0
+if [ "$run_test262" -eq 1 ]; then
+  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release -- \
+    tests/data/test262 "$results/test262" tests/ManagedWebEngine.Conformance.Test262/baseline.txt \
+    2>&1 | tee "$results/test262.log"
+  test262_status=${PIPESTATUS[0]}
+fi
 
 # Render step: every tests/reference-pages/<feature>/<page>.html through the headless host to
 # <results>/screenshots/<feature>/<page>.png (1024x768, full page). A page that fails to render is listed in report.md
@@ -103,10 +118,20 @@ report="$results/report.md"
     echo "The WPT reftests did not run (exit code $wpt_status). See \`wpt.log\`."
   fi
   echo
+  if [ "$run_test262" -eq 1 ]; then
+    if [ "$test262_status" -eq 0 ] && [ -f "$results/test262/report-section.md" ]; then
+      cat "$results/test262/report-section.md"
+    else
+      echo "## test262"
+      echo
+      echo "The test262 suite did not run (exit code $test262_status). See \`test262.log\`."
+    fi
+    echo
+  fi
   echo "## Left out"
   echo
   echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
-  echo "Of the conformance suites html5lib tree-construction and the WPT reftests without JavaScript run here; test262 and Acid come in their own tickets."
+  echo "Of the conformance suites html5lib tree-construction and the WPT reftests without JavaScript run here; test262 runs only with \`--test262\` (nightly), Acid comes in its own ticket."
   echo
   echo "## Rendered reference pages"
   echo
