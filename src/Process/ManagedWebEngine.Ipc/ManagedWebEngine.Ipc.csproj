@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Headless.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Contracts.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
