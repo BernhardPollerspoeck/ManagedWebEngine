@@ -1,0 +1,47 @@
+using ManagedWebEngine.Ipc;
+using ManagedWebEngine.Net.Cache;
+using ManagedWebEngine.Net.Cookies;
+using ManagedWebEngine.Net.HttpClient;
+
+// ManagedWebEngine.Network --endpoint <pipe-name-or-socket-path>
+// Started by the host (NetworkProcess.Start), not by people, and the composition root of the network process: one HTTP
+// transport, cookie jar and HTTP cache for every renderer of the engine. Prints "listening" once renderers can connect and
+// ends when its standard input closes (the host disposed it or ended).
+string? endpoint = null;
+for (var i = 0; i < args.Length; i++)
+{
+    if (args[i] == "--endpoint" && i + 1 < args.Length)
+    {
+        endpoint = args[++i];
+        continue;
+    }
+
+    Console.Error.WriteLine($"Invalid argument \"{args[i]}\".");
+    return 2;
+}
+
+if (endpoint is null)
+{
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Network --endpoint <name>");
+    return 2;
+}
+
+using var stop = new CancellationTokenSource();
+using var http = new HttpClientTransport();
+var serve = NetworkServer.ServeAsync(http, new InMemoryCookieStore(), new MemoryHttpCache(), endpoint, () =>
+{
+    Console.Out.WriteLine("listening");
+    Console.Out.Flush();
+}, stop.Token);
+
+// The host's end of standard input closes when it disposes the network process or ends in any way.
+var hostGone = Task.Run(async () =>
+{
+    while (await Console.In.ReadLineAsync() is not null)
+    {
+    }
+});
+await Task.WhenAny(serve, hostGone);
+await stop.CancelAsync();
+await serve;
+return 0;

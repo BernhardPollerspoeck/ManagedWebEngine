@@ -48,6 +48,7 @@
   <Folder Name="/src/Process/">
     <Project Path="src/Process/ManagedWebEngine.Ipc/ManagedWebEngine.Ipc.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Renderer/ManagedWebEngine.Renderer.csproj" />
+    <Project Path="src/Process/ManagedWebEngine.Network/ManagedWebEngine.Network.csproj" />
   </Folder>
   <Folder Name="/src/Tooling/">
     <Project Path="src/Tooling/ManagedWebEngine.Cdp/ManagedWebEngine.Cdp.csproj" />

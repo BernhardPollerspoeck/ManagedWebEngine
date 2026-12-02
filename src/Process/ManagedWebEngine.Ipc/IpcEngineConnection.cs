@@ -22,17 +22,19 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly Stream _stream;
     private readonly Process? _process;
     private readonly string _sessionDirectory;
+    private readonly NetworkProcess? _ownedNetwork;
     private readonly SharedFrameReader _frames;
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _reader;
     private string? _lost;
     private bool _disposed;
 
-    private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory)
+    private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory, NetworkProcess? ownedNetwork)
     {
         _stream = stream;
         _process = process;
         _sessionDirectory = sessionDirectory;
+        _ownedNetwork = ownedNetwork;
         _frames = new SharedFrameReader(sessionDirectory);
         _reader = Task.Run(ReadLoopAsync);
     }
@@ -48,15 +50,22 @@ public sealed class IpcEngineConnection : IEngineConnection
     /// preferred when the renderer is self-contained (a published bundle, no dotnet needed) or when this process does not run
     /// on the dotnet host; otherwise the .dll runs on this process's dotnet host. Throws <see cref="IOException"/> if the
     /// renderer ends or does not connect within <paramref name="connectTimeout"/> (default 30 s).
+    /// The renderer has no network of its own: all its requests, cookies and cache go through <paramref name="network"/>, the
+    /// engine's network process, which several connections (renderers) may share. Without one, the connection starts its own
+    /// from the network program next to the renderer (ManagedWebEngine.Network) and ends it on dispose.
     /// </summary>
     public static IpcEngineConnection Start(string rendererPath, IEnumerable<string>? rendererArguments = null,
-        TimeSpan? connectTimeout = null)
+        TimeSpan? connectTimeout = null, NetworkProcess? network = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(rendererPath);
         var start = RendererStartInfo(rendererPath);
+        var ownedNetwork = network is null
+            ? NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"), connectTimeout)
+            : null;
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);
-        foreach (var argument in (string[])["--endpoint", endpoint, "--frames", sessionDirectory, .. rendererArguments ?? []])
+        foreach (var argument in (string[])["--endpoint", endpoint, "--frames", sessionDirectory,
+            "--network", (network ?? ownedNetwork)!.Endpoint, .. rendererArguments ?? []])
         {
             start.ArgumentList.Add(argument);
         }
@@ -66,10 +75,11 @@ public sealed class IpcEngineConnection : IEngineConnection
         {
             using var timeout = new CancellationTokenSource(connectTimeout ?? TimeSpan.FromSeconds(30));
             var stream = ConnectAsync(endpoint, start, p => process = p, timeout.Token).GetAwaiter().GetResult();
-            return new IpcEngineConnection(stream, process, sessionDirectory);
+            return new IpcEngineConnection(stream, process, sessionDirectory, ownedNetwork);
         }
         catch (Exception exception)
         {
+            ownedNetwork?.DisposeAsync().AsTask().GetAwaiter().GetResult();
             var exited = process is { HasExited: true } ? $" (exit code {process.ExitCode})" : "";
             if (process is { HasExited: false })
             {
@@ -171,6 +181,11 @@ public sealed class IpcEngineConnection : IEngineConnection
         _writeLock.Dispose();
         _stop.Dispose();
         TryDelete(_sessionDirectory);
+        if (_ownedNetwork is not null)
+        {
+            await _ownedNetwork.DisposeAsync().ConfigureAwait(false);
+        }
+
         _toHost.Writer.TryComplete();
     }
 
@@ -269,7 +284,7 @@ public sealed class IpcEngineConnection : IEngineConnection
         throw new IOException($"The renderer ended before it connected (exit code {process.ExitCode}).");
     }
 
-    /// <summary>How to start the renderer: its executable or its .dll on a dotnet host (see <see cref="Start"/>).</summary>
+    /// <summary>How to start the renderer (or the network program): its executable or its .dll on a dotnet host (see <see cref="Start"/>).</summary>
     internal static ProcessStartInfo RendererStartInfo(string rendererPath)
     {
         var isDll = rendererPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
@@ -323,7 +338,7 @@ public sealed class IpcEngineConnection : IEngineConnection
     }
 
     // On Linux the session lives in /dev/shm (memory) when it exists, else in the temporary folder.
-    private static string CreateSessionDirectory()
+    internal static string CreateSessionDirectory()
     {
         var root = OperatingSystem.IsLinux() && Directory.Exists("/dev/shm") ? "/dev/shm" : Path.GetTempPath();
         var directory = Path.Combine(root, $"managedwebengine-{Guid.NewGuid():N}");
@@ -340,7 +355,7 @@ public sealed class IpcEngineConnection : IEngineConnection
         return directory;
     }
 
-    private static void TryDelete(string directory)
+    internal static void TryDelete(string directory)
     {
         try
         {
