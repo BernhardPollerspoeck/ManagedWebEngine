@@ -53,6 +53,12 @@ public sealed class LayoutEngine : ILayoutEngine
         return StackingContexts.HitTest(fragments, pointCssPx, scrollCssPx);
     }
 
+    public Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scrollCssPx, IReadOnlyDictionary<Node, Point>? scrollOffsets)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        return StackingContexts.HitTest(fragments, pointCssPx, scrollCssPx, scrollOffsets);
+    }
+
     public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx)
     {
         ArgumentNullException.ThrowIfNull(fragments);
