@@ -248,6 +248,21 @@ public abstract class StyleEngineContract
         Assert.Null(ElementStyle.Of(div)!.After);
     }
 
+    [Fact]
+    public void Custom_properties_inherit_and_var_is_substituted()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+        var p = Add(document, div, "p");
+
+        Update(document, ":root { --brand: #0a66c2; --space: 6px } div { --space: 9px } p { color: var(--brand); padding: var(--space); width: var(--nope) }");
+
+        Assert.Equal("#0a66c2", Style(p).CustomProperties["--brand"]);
+        Assert.Equal(new Color(0x0a, 0x66, 0xc2, 255), Style(p).Color);
+        Assert.Equal(new LengthPercentage(9, false), Style(p).PaddingLeft);
+        Assert.Equal(LengthKind.Auto, Style(p).Width.Kind);
+    }
+
     private void Update(Document document, string css) => Engine(document, css).UpdateStyles(document, Environment);
 
     private IStyleEngine Engine(Document document, string css)

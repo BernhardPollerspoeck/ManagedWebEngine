@@ -36,6 +36,14 @@ public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;
 /// <summary>fit-content(&lt;length&gt;) of width, height and their min/max.</summary>
 public sealed record CssFitContent(CssValue Limit) : CssValue;
 
+/// <summary>
+/// A value with var() that the parser cannot map yet: the style engine substitutes the custom properties into
+/// <paramref name="Text"/> at computed-value time and maps the result as the value of <paramref name="Property"/>.
+/// Property is the CSS name the text was written for: the longhand itself, or the shorthand it came from (e.g. "margin"),
+/// whose longhands each carry the same unresolved value. BaseUrl resolves url() in the result.
+/// </summary>
+public sealed record CssUnresolved(string Property, string Text, Url BaseUrl) : CssValue;
+
 /// <summary>Family names, grid line and area names.</summary>
 public sealed record CssCustomIdent(string Value) : CssValue;
 

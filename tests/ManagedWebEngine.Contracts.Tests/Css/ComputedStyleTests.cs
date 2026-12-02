@@ -20,6 +20,21 @@ public sealed class ComputedStyleTests
     }
 
     [Fact]
+    public void Custom_properties_are_empty_inherited_and_compared_by_content()
+    {
+        var parent = ComputedStyle.Initial with { CustomProperties = new Dictionary<string, string> { ["--a"] = "1px", ["--b"] = "red" } };
+        var same = ComputedStyle.Initial with { CustomProperties = new Dictionary<string, string> { ["--b"] = "red", ["--a"] = "1px" } };
+
+        Assert.Empty(ComputedStyle.Initial.CustomProperties);
+        Assert.Same(parent.CustomProperties, ComputedStyle.InheritFrom(parent).CustomProperties);
+        Assert.Same(parent.CustomProperties, ComputedStyle.CreateAnonymous(parent, ComputedStyle.Initial.Display).CustomProperties);
+        Assert.Equal(parent, same);
+        Assert.Equal(parent.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(parent, ComputedStyle.Initial with { CustomProperties = new Dictionary<string, string> { ["--a"] = "2px", ["--b"] = "red" } });
+        Assert.NotEqual(parent, ComputedStyle.Initial);
+    }
+
+    [Fact]
     public void CreateAnonymous_sets_the_display()
     {
         var block = new Display(DisplayOutside.Block, DisplayInside.Flow, false);

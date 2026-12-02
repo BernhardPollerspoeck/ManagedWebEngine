@@ -12,11 +12,13 @@ public sealed record ComputedStyle
     private static readonly LengthPercentageAuto ZeroLength = new(0, LengthKind.Length);
     private static readonly LengthPercentage Zero = new(0, false);
     private static readonly CornerRadius NoRadius = new(Zero, Zero);
+    private static readonly IReadOnlyDictionary<string, string> NoCustomProperties = new Dictionary<string, string>();
 
     // Compared by content (not by list reference), so identical styles compare equal and can be shared.
     private FamilyList _fontFamily = new(["serif"]);
     private ShadowList _boxShadow = new([]);
     private ShadowList _textShadow = new([]);
+    private CustomPropertyMap _customProperties = new(NoCustomProperties);
 
     private ComputedStyle()
     {
@@ -62,6 +64,7 @@ public sealed record ComputedStyle
             CaptionSide = parent.CaptionSide,
             EmptyCells = parent.EmptyCells,
             TextShadow = parent.TextShadow,
+            CustomProperties = parent.CustomProperties,
         };
     }
 
@@ -284,6 +287,18 @@ public sealed record ComputedStyle
         }
     }
 
+    // Custom properties
+
+    /// <summary>
+    /// The custom properties (<c>--*</c>) by name, with var() substituted, as token text; inherited. Empty (and shared)
+    /// when no custom property is set. Compared by content.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> CustomProperties
+    {
+        get => _customProperties.Items;
+        init => _customProperties = new CustomPropertyMap(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
         public IReadOnlyList<string> Items { get; } = items;
@@ -322,6 +337,48 @@ public sealed record ComputedStyle
             }
 
             return hash.ToHashCode();
+        }
+    }
+
+    private readonly struct CustomPropertyMap(IReadOnlyDictionary<string, string> items) : IEquatable<CustomPropertyMap>
+    {
+        public IReadOnlyDictionary<string, string> Items { get; } = items;
+
+        public bool Equals(CustomPropertyMap other)
+        {
+            if (ReferenceEquals(Items, other.Items))
+            {
+                return true;
+            }
+
+            if (Items.Count != other.Items.Count)
+            {
+                return false;
+            }
+
+            foreach (var (name, value) in Items)
+            {
+                if (!other.Items.TryGetValue(name, out var otherValue) || !string.Equals(value, otherValue, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        public override bool Equals(object? obj) => obj is CustomPropertyMap other && Equals(other);
+
+        // Order-independent: the count and the names, so equal maps hash equally whatever their order.
+        public override int GetHashCode()
+        {
+            var hash = Items.Count;
+            foreach (var name in Items.Keys)
+            {
+                hash ^= StringComparer.Ordinal.GetHashCode(name);
+            }
+
+            return hash;
         }
     }
 }
