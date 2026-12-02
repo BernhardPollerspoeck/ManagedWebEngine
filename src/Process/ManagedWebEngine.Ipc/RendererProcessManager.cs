@@ -33,11 +33,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
     /// <summary>
     /// <paramref name="rendererPath"/> and <paramref name="rendererArguments"/> as for <see cref="IpcEngineConnection.Start"/>;
-    /// <paramref name="options"/> default to a heartbeat every second with a timeout of 10 s and no memory limit.
+    /// <paramref name="options"/> default to a heartbeat every second with a timeout of 10 s and no memory limit. Throws
+    /// <see cref="FileNotFoundException"/> when the renderer program is missing; a renderer that does not start later is a
+    /// <see cref="PageCrashed"/> of its page.
     /// </summary>
     public RendererProcessManager(string rendererPath, IEnumerable<string>? rendererArguments = null, RendererProcessOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(rendererPath);
+        _ = IpcEngineConnection.RendererStartInfo(rendererPath);
         _rendererPath = rendererPath;
         _rendererArguments = [.. rendererArguments ?? []];
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };

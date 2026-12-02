@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ManagedWebEngine.TestDoubles;
 
 namespace ManagedWebEngine.Host.Avalonia.Tests;
@@ -184,6 +185,27 @@ public sealed class WebViewTests
         Pump(() => error is not null);
         Assert.Contains("boom", error);
         Assert.False(view.IsLoading);
+    });
+
+    [Fact]
+    public Task A_crashed_page_shows_the_crash_page_until_reload() => Run((view, engine) =>
+    {
+        WebViewCrashedEventArgs? crashed = null;
+        view.Crashed += (_, e) => crashed = e;
+
+        engine.Deliver(new PageCrashed(Page, PageCrashReason.Unresponsive, "The renderer process did not respond for 10 s and was ended."));
+        Pump(() => crashed is not null);
+        Assert.Equal(PageCrashReason.Unresponsive, crashed!.Reason);
+        Assert.True(view.IsCrashed);
+        Assert.False(view.IsLoading);
+        var reload = view.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Reload"));
+        Assert.True(reload.IsEffectivelyVisible);
+        Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "This page is not responding");
+
+        reload.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.IsType<Reload>(engine.Sent[^1]);
+        Assert.False(view.IsCrashed);
+        Assert.False(reload.IsEffectivelyVisible);
     });
 
     [Fact]

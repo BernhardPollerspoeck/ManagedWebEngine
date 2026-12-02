@@ -54,9 +54,10 @@ internal static class DemoEngine
     }
 
     /// <summary>
-    /// Starts the engine in its own process: the renderer program next to the demo, with the system fonts like
-    /// <see cref="Start"/>; see <see cref="IpcEngineConnection"/>.
+    /// Starts the engine out of process: a renderer program (next to the demo, with the system fonts like <see cref="Start"/>)
+    /// per page, so a crashed page shows its crash page and the others keep running; see <see cref="RendererProcessManager"/>.
+    /// Throws <see cref="FileNotFoundException"/> when the renderer program is missing.
     /// </summary>
-    public static IEngineConnection StartOutOfProcess() =>
-        IpcEngineConnection.Start(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"]);
+    public static RendererProcessManager StartOutOfProcess() =>
+        new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"]);
 }
