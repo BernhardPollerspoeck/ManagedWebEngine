@@ -1,4 +1,3 @@
-using ManagedWebEngine.Dom;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Paint;
@@ -285,6 +284,9 @@ public sealed class PaintPhase : IPaintPhase
                     break;
                 case ImageFragment image:
                     PaintImage(image, Add(parentPosition, image.Offset));
+                    break;
+                case FrameFragment frame:
+                    PaintFrame(frame, Add(parentPosition, frame.Offset));
                     break;
                 case LineFragment line:
                     foreach (var item in line.Children)
@@ -793,6 +795,25 @@ public sealed class PaintPhase : IPaintPhase
                 Items.Add(new DrawLineShadow(new Point(x + shadow.OffsetX, y + shadow.OffsetY), new Point(x + width + shadow.OffsetX, y + shadow.OffsetY),
                     thickness, shadow.Color, decoration.Style, shadow.Blur));
             }
+        }
+
+        // The nested document of an iframe: its own display list (its viewport is the content box, scrolled by the frame's
+        // scroll position), moved to the content box and clipped to it.
+        private void PaintFrame(FrameFragment frame, Point position)
+        {
+            if (frame.Style.Visibility != Visibility.Visible || frame.Size.Width <= 0 || frame.Size.Height <= 0)
+            {
+                return;
+            }
+
+            var scroll = frame.Content.Scroll;
+            var nested = new PaintPhase().BuildDisplayList(frame.Content.Fragments,
+                new Rect(scroll.X, scroll.Y, frame.Size.Width, frame.Size.Height), frame.Content.Selection, frame.Content.ScrollOffsets);
+            Items.Add(new PushClip(new Rect(position.X, position.Y, frame.Size.Width, frame.Size.Height), default));
+            Items.Add(new PushTransform(new Matrix2D(1, 0, 0, 1, position.X, position.Y)));
+            Items.AddRange(nested.Items);
+            Items.Add(new PopTransform());
+            Items.Add(new PopClip());
         }
 
         private void PaintImage(ImageFragment image, Point position)

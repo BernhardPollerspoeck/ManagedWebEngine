@@ -35,7 +35,25 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
+        scrollOffsets ??= [];
+        var laidOut = LayOut(document, viewport, devicePixelRatio, scrollOffsets, animations);
+        scroll = ClampScroll(scroll, laidOut.Fragments.DocumentSize, viewport);
+        var (paint, raster) = Paint(laidOut.Fragments, surface, devicePixelRatio, destination, stride, scroll, selection, scrollOffsets);
+        return new RenderedFrame(laidOut.Fragments, scroll, laidOut.ScrollContainers, laidOut.Style, laidOut.Layout, paint, raster)
+        {
+            LaidOut = laidOut.LaidOut,
+        };
+    }
 
+    /// <summary>
+    /// Styles and lays out the document for a viewport of <paramref name="viewport"/> CSS px (a nested document's viewport
+    /// is its iframe's content box), with the animated values of <paramref name="animations"/>; clamps
+    /// <paramref name="scrollOffsets"/> to the scroll containers of the new fragments. Returns the fragments, the scroll
+    /// containers, how long style and layout took, and whether layout ran (false: only paint-only values changed).
+    /// </summary>
+    public LaidOutDocument LayOut(Document document, Size viewport, float devicePixelRatio, Dictionary<Node, Point> scrollOffsets,
+        AnimationTimeline? animations = null)
+    {
         var start = Stopwatch.GetTimestamp();
         var dirty = NeedsUpdate(document);
         var environment = new StyleEnvironment(viewport, devicePixelRatio);
@@ -75,8 +93,6 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         _lastViewport = viewport;
         var laidOut = Stopwatch.GetTimestamp();
 
-        scroll = ClampScroll(scroll, fragments.DocumentSize, viewport);
-        scrollOffsets ??= [];
         var containers = ScrollContainers.Collect(fragments, scrollOffsets);
         ScrollContainers.Clamp(scrollOffsets, containers);
         if (scrollOffsets.Count > 0)
@@ -85,6 +101,22 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
             containers = ScrollContainers.Collect(fragments, scrollOffsets);
         }
 
+        return new LaidOutDocument(fragments, containers, Stopwatch.GetElapsedTime(start, styled), Stopwatch.GetElapsedTime(styled, laidOut),
+            laidOutAgain);
+    }
+
+    /// <summary>
+    /// Paints laid-out fragments into the surface with the viewport's top left corner at <paramref name="scroll"/> (already
+    /// clamped) and the scroll containers at <paramref name="scrollOffsets"/>, and copies the pixels into
+    /// <paramref name="destination"/>. Returns how long the paint phase and the raster took.
+    /// </summary>
+    public (TimeSpan Paint, TimeSpan Raster) Paint(FragmentTree fragments, IRenderSurface surface, float devicePixelRatio,
+        Span<byte> destination, int stride, Point scroll, TextRange? selection = null,
+        IReadOnlyDictionary<Node, Point>? scrollOffsets = null)
+    {
+        var size = surface.Size;
+        var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
+        var start = Stopwatch.GetTimestamp();
         var displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height),
             selection, scrollOffsets);
         var painted = Stopwatch.GetTimestamp();
@@ -95,9 +127,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
         paintBackend.Render(displayList, surface, devicePixelRatio, resources);
         surface.ReadPixels(destination, stride);
-        var rasterized = Stopwatch.GetTimestamp();
-        return new RenderedFrame(fragments, scroll, containers, Stopwatch.GetElapsedTime(start, styled), Stopwatch.GetElapsedTime(styled, laidOut),
-            Stopwatch.GetElapsedTime(laidOut, painted), Stopwatch.GetElapsedTime(painted, rasterized)) { LaidOut = laidOutAgain };
+        return (Stopwatch.GetElapsedTime(start, painted), Stopwatch.GetElapsedTime(painted));
     }
 
     // The fragment with the box fragments of the changed elements carrying their new style; unchanged subtrees are shared.
@@ -166,3 +196,10 @@ internal readonly record struct RenderedFrame(FragmentTree Fragments, Point Scro
     /// <summary>False when layout was skipped because only paint-only animated values changed (#1184).</summary>
     public bool LaidOut { get; init; } = true;
 }
+
+/// <summary>
+/// A styled and laid-out document: its fragments, its scroll containers (moved by the clamped scroll offsets), how long style
+/// and layout took, and whether layout ran (false when only paint-only animated values changed, #1184).
+/// </summary>
+internal readonly record struct LaidOutDocument(FragmentTree Fragments, IReadOnlyList<ScrollContainer> ScrollContainers, TimeSpan Style,
+    TimeSpan Layout, bool LaidOut);

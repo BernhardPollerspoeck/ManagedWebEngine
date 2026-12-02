@@ -9,15 +9,17 @@ namespace ManagedWebEngine.Core;
 /// Editing in text controls (#1179): typed text (<see cref="TextInput"/>) and pasted text (<see cref="PasteText"/>) go into
 /// the focused text field; while one has the focus, the keys edit it (caret and word movement, Shift for selection,
 /// Backspace and Delete, Ctrl+A/C/X inside the field, Enter in a textarea) instead of scrolling the viewport. The caret
-/// blinks by scheduled frames while a field has the focus. autofocus focuses its element once the document is shown.
+/// blinks by scheduled frames while a field has the focus. autofocus focuses its element once the document is shown. The
+/// field is the one focused in the focused browsing context (the one clicked last), so fields inside iframes edit alike.
 /// </summary>
 internal sealed partial class Page
 {
     private Element? _caretOwner;
     private CancellationTokenSource? _blink;
 
-    /// <summary>The focused element if it is a text control.</summary>
-    private Element? FocusedTextControl => _input.Focused is { } focused && TextFields.IsTextControl(focused) ? focused : null;
+    /// <summary>The focused element of the focused context if it is a text control.</summary>
+    private Element? FocusedTextControl =>
+        (_focusedContext ?? _top).Input.Focused is { } focused && TextFields.IsTextControl(focused) ? focused : null;
 
     /// <summary>Typed text: inserted into the focused text field, ignored without one.</summary>
     public void TextInput(string text)
@@ -152,7 +154,7 @@ internal sealed partial class Page
 
         var state = TextFields.StateOf(field);
         state.CaretVisible = true;
-        if (_services.CaretBlinkInterval is { } interval && interval > TimeSpan.Zero)
+        if (Services.CaretBlinkInterval is { } interval && interval > TimeSpan.Zero)
         {
             _blink = new CancellationTokenSource();
             _ = BlinkAsync(state, interval, _blink.Token);
@@ -183,13 +185,16 @@ internal sealed partial class Page
         _caretOwner = null;
     }
 
-    /// <summary>HTML 6.6.5: the first rendered, focusable element with autofocus gets the focus when the document is shown.</summary>
-    private void Autofocus(Document document)
+    /// <summary>
+    /// HTML 6.6.5: the first rendered, focusable element with autofocus gets the focus when the document of
+    /// <paramref name="context"/> is shown.
+    /// </summary>
+    internal void Autofocus(BrowsingContext context, Document document)
     {
         var candidate = document.DocumentElement is { } root ? FindAutofocus(root) : null;
         if (candidate is not null)
         {
-            _input.Focus(candidate, visible: TextFields.IsTextControl(candidate));
+            context.Input.Focus(candidate, visible: TextFields.IsTextControl(candidate));
             UpdateCaret();
         }
     }
@@ -221,10 +226,10 @@ internal sealed partial class Page
     /// A left press inside a text field puts its caret at the pressed character (Shift: extends the selection to it). The
     /// field's text is generated content, so its fragments are found by the field's box and its source offsets.
     /// </summary>
-    private void FieldPointer(PointerInput pointer)
+    private void FieldPointer(PointerInput pointer, BrowsingContext context)
     {
         if (pointer.Action != PointerAction.Down || pointer.Button != MouseButton.Left || FocusedTextControl is not { } field
-            || _fragments is not { } fragments)
+            || context.Fragments is not { } fragments || ViewportOrigin(context) is not { } origin)
         {
             UpdateCaret();
             return;
@@ -232,7 +237,8 @@ internal sealed partial class Page
 
         // The state first: on the first press it does not exist yet, and the shown text is its initial value.
         var state = TextFields.StateOf(field);
-        var point = new Primitives.Point(pointer.X / DeviceScale + _scroll.X, pointer.Y / DeviceScale + _scroll.Y);
+        var point = new Primitives.Point(pointer.X / DeviceScale - origin.X + context.Scroll.X,
+            pointer.Y / DeviceScale - origin.Y + context.Scroll.Y);
         if (FieldIndexAt(fragments.Root, field, point, 0, 0) is { } index)
         {
             state.Select(pointer.Modifiers.HasFlag(Modifiers.Shift) ? state.Anchor : index, index);

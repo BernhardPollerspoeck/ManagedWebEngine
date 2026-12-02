@@ -28,8 +28,17 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
     private readonly Dictionary<ImageId, IVectorImage> _vectors = [];
     private readonly Dictionary<(ImageId Image, int Width, int Height), ImageId?> _rasters = [];
 
-    /// <summary>The base URL against which &lt;img src&gt; is resolved: the current document's.</summary>
+    // The base URLs of the documents of nested browsing contexts (iframes), which share the page's image cache.
+    private readonly Dictionary<Document, Url> _documentBases = [];
+
+    /// <summary>The base URL against which &lt;img src&gt; is resolved: the current top-level document's.</summary>
     public Url? BaseUrl { get; set; }
+
+    /// <summary>The base URL of the &lt;img src&gt; of <paramref name="document"/> (a nested document), in place of <see cref="BaseUrl"/>.</summary>
+    public void SetBaseUrl(Document document, Url baseUrl) => _documentBases[document] = baseUrl;
+
+    /// <summary>Forgets the base URL of a nested document that was replaced or closed.</summary>
+    public void RemoveBaseUrl(Document document) => _documentBases.Remove(document);
 
     public void Add(Url url, Bitmap bitmap)
     {
@@ -51,11 +60,13 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
         _bitmaps.Clear();
         _vectors.Clear();
         _rasters.Clear();
+        _documentBases.Clear();
     }
 
     public bool TryGetImage(Element element, out Size naturalSize, out ImageId image)
     {
-        if (ResolveSource(element, BaseUrl) is { } url)
+        var baseUrl = element.OwnerDocument is { } document && _documentBases.TryGetValue(document, out var own) ? own : BaseUrl;
+        if (ResolveSource(element, baseUrl) is { } url)
         {
             return TryGetImage(url, out naturalSize, out image);
         }

@@ -716,6 +716,7 @@ internal sealed class TableModel
                 SourceOffsets = text.SourceOffsets,
             },
             ImageFragment image => new ImageFragment(offset, image.Size, image.Node, image.Style, image.Image, image.ContentRect),
+            FrameFragment frame => new FrameFragment(offset, frame.Size, frame.Node, frame.Style, frame.Content),
             _ => throw new InvalidOperationException($"Unknown fragment type {fragment.GetType().Name}."),
         };
     }

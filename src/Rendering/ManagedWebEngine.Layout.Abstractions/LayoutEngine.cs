@@ -70,12 +70,32 @@ public interface IImageLookup
     float? GetNaturalRatio(ImageId image);
 }
 
+/// <summary>
+/// Implemented by Core: the nested document of an &lt;iframe&gt; (a nested browsing context), laid out by Core with its own
+/// viewport, the iframe's content box from the previous layout (an iframe's size never depends on its document).
+/// </summary>
+public interface IFrameLookup
+{
+    /// <summary>The laid-out document of the iframe <paramref name="element"/>; false while it has none (loading, no context).</summary>
+    bool TryGetFrame(Element element, out FrameContent content);
+}
+
+/// <summary>
+/// The fragments of a nested document, the scroll position of its viewport (CSS px of the nested document), its text
+/// selection and the scroll offsets of its scroll containers, painted as by <see cref="IPaintPhase.BuildDisplayList"/>.
+/// </summary>
+public sealed record FrameContent(FragmentTree Fragments, Point Scroll, TextRange? Selection = null,
+    IReadOnlyDictionary<Node, Point>? ScrollOffsets = null);
+
 /// <summary>The services <see cref="ILayoutEngine"/>'s implementation receives in its constructor.</summary>
 public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IImageLookup Images,
     FormattingContextSet FormattingContexts)
 {
     /// <summary>The UAX #9 resolver for inline layout; null lays text out without bidi reordering.</summary>
     public IBidiResolver? BidiResolver { get; init; }
+
+    /// <summary>The nested documents of iframes; null lays every iframe out as an empty 300×150 box.</summary>
+    public IFrameLookup? Frames { get; init; }
 }
 
 /// <summary>Walks the fragment tree in CSS painting order (CSS 2.2 Appendix E) and produces the display list for the viewport.</summary>
