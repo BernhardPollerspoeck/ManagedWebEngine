@@ -290,6 +290,9 @@ public sealed class WebView : Control
     /// <summary>Puts the owner control of the node peers on the page surface (null removes it).</summary>
     internal void SetAutomationAnchor(Control? anchor) => _surface.AutomationAnchor = anchor;
 
+    /// <summary>Tells the page surface the peer of the page's focused node, for its focus proxy.</summary>
+    internal void SetFocusedNode(AutomationPeer? node) => _surface.FocusedNode = node;
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);

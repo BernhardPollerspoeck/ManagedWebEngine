@@ -5,8 +5,10 @@ using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ManagedWebEngine.TestDoubles;
 
 namespace ManagedWebEngine.Host.Avalonia.Tests;
@@ -308,6 +310,123 @@ public sealed class WebViewTests
         Assert.Equal(new PerformAccessibilityAction(Page, 4, AccessibilityAction.ScrollIntoView), engine.Sent[^1]);
         Assert.False(nodes[2].IsEnabled());
         Assert.Throws<ElementNotEnabledException>(() => nodes[2].GetProvider<IInvokeProvider>()!.Invoke());
+    });
+
+    [Fact]
+    public Task A_focus_move_in_the_page_raises_the_window_focus_event_with_the_node_peer() => Run((view, engine) =>
+    {
+        var window = Assert.IsType<Window>(TopLevel.GetTopLevel(view));
+        var root = Assert.IsAssignableFrom<IRootProvider>(ControlAutomationPeer.CreatePeerForElement(window));
+        var peer = Assert.IsType<WebViewAutomationPeer>(ControlAutomationPeer.CreatePeerForElement(view));
+        view.Surface.Focus();
+        var focused = new List<AutomationPeer?>();
+        // The event the platform backends raise the system focus event from, and the focus they announce; Avalonia's reference
+        // assemblies hide both, the runtime assembly has them.
+        var getFocus = typeof(IRootProvider).GetMethod("GetFocus")!;
+        typeof(IRootProvider).GetEvent("FocusChanged")!.AddEventHandler(root,
+            new EventHandler((_, _) => focused.Add((AutomationPeer?)getFocus.Invoke(root, null))));
+
+        var request = Assert.IsType<GetAccessibilityTree>(engine.Sent[^1]);
+        engine.Deliver(new AccessibilityTree(Page, request.RequestId, [
+            Node(1, 0, 0, "document", "Start"),
+            Node(3, 1, 0, "link", "Next page", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable),
+        ]));
+        Pump(() => focused.Count > 0);
+        var nodes = peer.GetChildren()[0].GetChildren();
+        Assert.Same(nodes[0], focused[^1]);
+        Assert.Equal("Next page", focused[^1]!.GetName());
+        Assert.True(focused[^1]!.HasKeyboardFocus());
+
+        // Tab in the page: the engine reports the new focused node.
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(3, 1, 0, "link", "Next page", states: AccessibilityStates.Focusable),
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+        ], []));
+        Pump(() => focused[^1] == nodes[1]);
+        Assert.Equal(AutomationControlType.CheckBox, focused[^1]!.GetAutomationControlType());
+        Assert.True(view.Surface.IsKeyboardFocusWithin);
+
+        // A change that keeps the focused node raises no new focus event.
+        var count = focused.Count;
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable | AccessibilityStates.Focused | AccessibilityStates.Checked),
+        ], []));
+        engine.Deliver(new TitleChanged(Page, "Same focus"));
+        Pump(() => view.Title == "Same focus");
+        Assert.Equal(count, focused.Count);
+
+        // No focused node in the page: the focus goes back to the surface, whose peer is the view's.
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable),
+        ], []));
+        Pump(() => focused[^1] == peer);
+        Assert.True(view.Surface.IsFocused);
+    });
+
+    [Fact]
+    public Task Keys_text_shortcuts_and_wheel_reach_the_engine_through_the_focus_proxy() => Run((view, engine) =>
+    {
+        var window = Assert.IsType<Window>(TopLevel.GetTopLevel(view));
+        var peer = Assert.IsType<WebViewAutomationPeer>(ControlAutomationPeer.CreatePeerForElement(view));
+        view.Surface.Focus();
+        var request = Assert.IsType<GetAccessibilityTree>(engine.Sent[^1]);
+        engine.Deliver(new AccessibilityTree(Page, request.RequestId, [
+            Node(1, 0, 0, "document", "Start"),
+            Node(5, 1, 0, "textbox", "Email", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+        ]));
+        Pump(() => peer.FocusedPeer is not null && window.FocusManager?.GetFocusedElement() != view.Surface);
+        var proxy = Assert.IsAssignableFrom<Control>(window.FocusManager!.GetFocusedElement());
+        Assert.Same(view.Surface, proxy.GetVisualParent());
+        Assert.Same(peer.FocusedPeer, ControlAutomationPeer.CreatePeerForElement(proxy));
+
+        var clipboard = window.Clipboard!;
+        var written = clipboard.SetTextAsync("pasted");
+        Pump(() => written.IsCompleted);
+        var sent = engine.Sent.Count;
+
+        foreach (var modifiers in new[] { RawInputModifiers.None, RawInputModifiers.Shift })
+        {
+            window.KeyPressQwerty(PhysicalKey.Tab, modifiers);
+            window.KeyReleaseQwerty(PhysicalKey.Tab, modifiers);
+        }
+
+        window.KeyTextInput("ab");
+        window.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
+        foreach (var key in new[] { PhysicalKey.A, PhysicalKey.C, PhysicalKey.X, PhysicalKey.V })
+        {
+            window.KeyPressQwerty(key, RawInputModifiers.Control);
+            window.KeyReleaseQwerty(key, RawInputModifiers.Control);
+        }
+
+        window.KeyPressQwerty(PhysicalKey.PageDown, RawInputModifiers.None);
+        window.MouseWheel(new Point(50, 50), new Vector(0, -1));
+        Pump(() => engine.Sent.OfType<PasteText>().Any());
+
+        var input = engine.Sent.Skip(sent).ToList();
+        Assert.Equal([("Tab", Modifiers.None), ("Tab", Modifiers.Shift), ("Backspace", Modifiers.None), ("a", Modifiers.Control),
+                ("c", Modifiers.Control), ("x", Modifiers.Control), ("v", Modifiers.Control), ("PageDown", Modifiers.None)],
+            input.OfType<KeyInput>().Where(k => k.Action == KeyAction.Down).Select(k => (k.Key, k.Modifiers)));
+        Assert.Equal("ab", string.Concat(input.OfType<TextInput>().Select(t => t.Text)));
+        Assert.Equal(new PasteText(Page, "pasted"), Assert.Single(input.OfType<PasteText>()));
+        Assert.Equal(1, Assert.Single(input.OfType<WheelInput>()).DeltaY);
+        // Tab stays in the page: the proxy keeps Avalonia's focus.
+        Assert.Same(proxy, window.FocusManager.GetFocusedElement());
+    });
+
+    [Fact]
+    public Task Without_a_screen_reader_the_surface_keeps_the_focus() => Run((view, engine) =>
+    {
+        view.Surface.Focus();
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(1, 0, 0, "document", "Start"),
+            Node(3, 1, 0, "link", "Next page", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+        ], []));
+        engine.Deliver(new TitleChanged(Page, "Applied"));
+        Pump(() => view.Title == "Applied");
+
+        Assert.True(view.Surface.IsFocused);
+        Assert.Same(view.Surface, TopLevel.GetTopLevel(view)!.FocusManager!.GetFocusedElement());
     });
 
     private static AccessibilityNode Node(int id, int parent, int index, string role, string name, AccessibilityStates states = default,
