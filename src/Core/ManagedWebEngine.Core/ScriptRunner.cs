@@ -80,6 +80,18 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
         PerformMicrotaskCheckpoint();
     }
 
+    /// <summary>
+    /// The microtask checkpoint after the engine dispatched events (input, loading): the listeners ran in the DOM's dispatch,
+    /// their queued microtasks run now.
+    /// </summary>
+    public void RunMicrotasks()
+    {
+        if (!_disposed)
+        {
+            PerformMicrotaskCheckpoint();
+        }
+    }
+
     /// <summary>A console line from the engine itself (a script that failed to load or was skipped).</summary>
     public void Log(ConsoleLevel level, string text, string source, int line = 0) => _console(level, text, source, line);
 

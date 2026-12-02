@@ -80,22 +80,27 @@ internal sealed class Engine : IAsyncDisposable
 
             case WheelInput wheel when _pages.TryGetValue(wheel.Page, out var page):
                 page.Wheel(wheel);
+                page.RunMicrotasks();
                 break;
 
             case KeyInput key when _pages.TryGetValue(key.Page, out var page):
                 page.Key(key);
+                page.RunMicrotasks();
                 break;
 
             case TextInput text when _pages.TryGetValue(text.Page, out var page):
                 page.TextInput(text.Text);
+                page.RunMicrotasks();
                 break;
 
             case PasteText paste when _pages.TryGetValue(paste.Page, out var page):
                 page.Paste(paste.Text);
+                page.RunMicrotasks();
                 break;
 
             case PointerInput pointer when _pages.TryGetValue(pointer.Page, out var page):
                 page.Pointer(pointer);
+                page.RunMicrotasks();
                 break;
 
             case GetPageText request when _pages.TryGetValue(request.Page, out var page):

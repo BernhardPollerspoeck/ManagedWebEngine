@@ -125,6 +125,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     public void Wheel(WheelInput wheel)
     {
         var path = Route(wheel.X, wheel.Y);
+        if (path.Count > 0 && !FireWheel(path[^1].Context, EventElement(path[^1].Node), wheel))
+        {
+            return;
+        }
+
         for (var i = path.Count - 1; i >= 0; i--)
         {
             var (context, node) = path[i];
@@ -210,7 +215,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void Key(KeyInput key)
     {
-        if (FieldKey(key) || SelectionKey(key))
+        var context = _focusedContext ?? _top;
+        if (!FireKey(context, key) || FieldKey(key) || SelectionKey(key))
         {
             return;
         }
@@ -220,7 +226,6 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
-        var context = _focusedContext ?? _top;
         if (key.Key == "Tab" && context.Document is { } document)
         {
             context.Input.MoveFocus(document, backwards: key.Modifiers == Modifiers.Shift);
@@ -231,7 +236,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         if (key.Key == "Enter" && key.Modifiers == Modifiers.None && context.Input.Focused is { } focused
             && context.BaseUrl is { } baseUrl && ResolveLink(focused, baseUrl) is { } focusedLink)
         {
-            FollowLink(context, focused, focusedLink);
+            // Enter activates the link: a click a listener can cancel.
+            if (FireSyntheticClick(focused))
+            {
+                FollowLink(context, focused, focusedLink);
+            }
+
             return;
         }
 
@@ -447,18 +457,44 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             Publish(new CursorChanged(_id, cursor));
         }
 
+        // The DOM events come first; a canceled mousedown keeps the focus, the selection and the caret where they are,
+        // a canceled click does not follow the link.
+        var element = EventElement(target);
+        var downNotCanceled = true;
+        var clickNotCanceled = true;
+        switch (pointer.Action)
+        {
+            case PointerAction.Move:
+                if (FireMouse(context, element, "pointermove", pointer, pointer: true))
+                {
+                    FireMouse(context, element, "mousemove", pointer);
+                }
+
+                break;
+            case PointerAction.Down:
+                downNotCanceled = FireDown(context, element, pointer);
+                break;
+            case PointerAction.Up:
+                clickNotCanceled = FireUp(context, element, pointer);
+                break;
+        }
+
         switch (pointer.Action)
         {
             case PointerAction.Down when pointer.Button == MouseButton.Left:
                 context.KeyScrollTarget = target as Element ?? target?.ParentElement;
                 _pressedLink = link;
                 _pressedContext = context;
-                _focusedContext = context;
-                context.Input.Press(target);
+                if (downNotCanceled)
+                {
+                    _focusedContext = context;
+                }
+
+                context.Input.Press(target, focus: downNotCanceled);
                 break;
 
             case PointerAction.Up when pointer.Button == MouseButton.Left:
-                if (link is not null && link == _pressedLink && context == _pressedContext)
+                if (link is not null && link == _pressedLink && context == _pressedContext && clickNotCanceled)
                 {
                     FollowLink(context, target!, link);
                 }
@@ -475,8 +511,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 break;
         }
 
-        SelectionPointer(pointer, context);
-        FieldPointer(pointer, context);
+        if (downNotCanceled)
+        {
+            SelectionPointer(pointer, context);
+            FieldPointer(pointer, context);
+        }
     }
 
     /// <summary>

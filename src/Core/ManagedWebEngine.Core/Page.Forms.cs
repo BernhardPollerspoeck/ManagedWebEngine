@@ -21,17 +21,31 @@ internal sealed partial class Page
     private Element? FocusedTextControl =>
         (_focusedContext ?? _top).Input.Focused is { } focused && TextFields.IsTextControl(focused) ? focused : null;
 
-    /// <summary>Typed text: inserted into the focused text field, ignored without one.</summary>
+    /// <summary>
+    /// Typed text: inserted into the focused text field, ignored without one, and held back after a canceled keydown or
+    /// when a beforeinput listener cancels it.
+    /// </summary>
     public void TextInput(string text)
     {
-        if (FocusedTextControl is { } field && TextFields.Insert(field, text))
+        if (_suppressText)
+        {
+            _suppressText = false;
+            return;
+        }
+
+        Insert(text, "insertText");
+    }
+
+    /// <summary>Pasted text from the host's clipboard: like typed text (beforeinput's inputType is insertFromPaste).</summary>
+    public void Paste(string text) => Insert(text, "insertFromPaste");
+
+    private void Insert(string text, string inputType)
+    {
+        if (FocusedTextControl is { } field && FireBeforeInput(field, text, inputType) && TextFields.Insert(field, text))
         {
             Edited();
         }
     }
-
-    /// <summary>Pasted text from the host's clipboard: like typed text.</summary>
-    public void Paste(string text) => TextInput(text);
 
     /// <summary>A key while a text field has the focus; true if the field handled it (Tab never: it moves the focus).</summary>
     private bool FieldKey(KeyInput key)

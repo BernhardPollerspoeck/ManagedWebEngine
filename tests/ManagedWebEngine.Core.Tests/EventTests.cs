@@ -1,0 +1,288 @@
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Layout.Block;
+using ManagedWebEngine.Layout.Inline;
+using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.Jint;
+using ManagedWebEngine.Text.HarfBuzz;
+using ManagedWebEngine.Text.Unicode;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// DOM events from the input messages and from loading, through the real stack: the page's scripts run in Jint, the
+/// pointer hits the laid-out boxes, and the listeners' console lines and the frames show what they did.
+/// </summary>
+public sealed class EventTests
+{
+    private const int Width = 300;
+    private const int Height = 200;
+    private static readonly PageId Page = new(1);
+
+    // The box covers the top-left 100×100 px; the link the 50 px below it.
+    private const string Style = """
+        <style>body{margin:0;font:20px/30px sans-serif;background:#fff}
+        #box{width:100px;height:100px;background:rgb(255,0,0)}
+        a{display:block;width:100px;height:50px}</style>
+        """;
+
+    [Fact]
+    public async Task A_click_handler_changes_the_dom_and_the_frame_and_events_come_in_the_standard_order()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <div id="box" tabindex="0"></div>
+            <script>
+              const box = document.getElementById('box');
+              for (const type of ['pointerdown', 'mousedown', 'focus', 'pointerup', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
+                box.addEventListener(type, e => console.log(type, e.isTrusted, e.detail, e.button, e.clientX, e.clientY));
+              }
+              box.addEventListener('click', () => { box.setAttribute('style', 'background:rgb(0,128,0)'); box.textContent = 'clicked'; });
+            </script>
+            """);
+
+        await session.ClickAsync(20, 30, 1000);
+        await session.ClickAsync(20, 30, 1200);
+        await session.SendAsync(new PointerInput(Page, PointerAction.Down, 20, 30, MouseButton.Right, MouseButtons.Right, Modifiers.None, 5000));
+        await session.SendAsync(new PointerInput(Page, PointerAction.Up, 20, 30, MouseButton.Right, MouseButtons.None, Modifiers.None, 5050));
+        var console = (await session.SyncAsync()).OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        var pixels = await session.FramePixelsAsync();
+
+        Assert.Equal(
+        [
+            "pointerdown true 0 0 20 30", "mousedown true 1 0 20 30", "focus true 0 undefined undefined undefined",
+            "pointerup true 0 0 20 30", "mouseup true 0 0 20 30", "click true 1 0 20 30",
+            "pointerdown true 0 0 20 30", "mousedown true 2 0 20 30", "pointerup true 0 0 20 30", "mouseup true 0 0 20 30",
+            "click true 2 0 20 30", "dblclick true 2 0 20 30",
+            "pointerdown true 0 2 20 30", "mousedown true 1 2 20 30", "pointerup true 0 2 20 30", "mouseup true 0 2 20 30",
+            "contextmenu true 0 2 20 30",
+        ], console);
+        var offset = (60 * Width + 60) * 4;
+        Assert.Equal((0, 128, 0), (pixels[offset + 2], pixels[offset + 1], pixels[offset]));
+        var html = (await session.SerializeAsync());
+        Assert.Contains(">clicked</div>", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PreventDefault_on_a_link_click_sends_no_LinkClicked_and_inline_onclick_works()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <div id="box"></div>
+            <a id="stay" href="https://elsewhere.test/" onclick="console.log('inline', this.id, event.type); return false">stay</a>
+            <a id="go" href="https://elsewhere.test/go" style="position:absolute;left:150px;top:0">go</a>
+            """);
+
+        await session.ClickAsync(20, 120, 1000);
+        var stay = await session.SyncAsync();
+        await session.ClickAsync(170, 20, 3000);
+        var go = await session.SyncAsync();
+
+        Assert.Equal(["inline stay click"], stay.OfType<ConsoleMessage>().Select(m => m.Text));
+        Assert.Empty(stay.OfType<LinkClicked>());
+        Assert.Equal("https://elsewhere.test/go", Assert.Single(go.OfType<LinkClicked>()).Url);
+    }
+
+    [Fact]
+    public async Task Key_events_carry_key_code_and_modifiers_and_a_canceled_keydown_types_nothing()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <input id="field" autofocus>
+            <script>
+              const field = document.getElementById('field');
+              for (const type of ['keydown', 'keyup', 'beforeinput']) {
+                document.addEventListener(type, e => console.log(type, e.key, e.code, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey,
+                  e.repeat, e.target === field, e.data, e.inputType));
+              }
+              field.addEventListener('keydown', e => { if (e.key === 'x') e.preventDefault(); });
+            </script>
+            """);
+
+        await session.SendAsync(new KeyInput(Page, KeyAction.Down, "A", "KeyA", Modifiers.Shift, false, 0));
+        await session.SendAsync(new TextInput(Page, "A"));
+        await session.SendAsync(new KeyInput(Page, KeyAction.Up, "A", "KeyA", Modifiers.Shift, false, 0));
+        await session.SendAsync(new KeyInput(Page, KeyAction.Down, "x", "KeyX", Modifiers.Control | Modifiers.Alt, true, 0));
+        await session.SendAsync(new TextInput(Page, "x"));
+        var console = (await session.SyncAsync()).OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+
+        Assert.Equal(
+        [
+            "keydown A KeyA true false false false false true undefined undefined",
+            "beforeinput undefined undefined undefined undefined undefined undefined undefined true A insertText",
+            "keyup A KeyA true false false false false true undefined undefined",
+            "keydown x KeyX false true true false true true undefined undefined",
+        ], console);
+    }
+
+    [Fact]
+    public async Task DOMContentLoaded_fires_before_load_and_window_listeners_and_body_onload_work()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <body onload="console.log('body onload', event.type)">
+            <script>
+              window.addEventListener('load', e => console.log('window load', e.isTrusted));
+              document.addEventListener('DOMContentLoaded', e => console.log('DOMContentLoaded', e.bubbles, e.target === document));
+              window.addEventListener('DOMContentLoaded', () => console.log('DOMContentLoaded at window'));
+              document.addEventListener('load', () => console.log('load at document'));
+              Promise.resolve().then(() => console.log('microtask'));
+            </script>
+            </body>
+            """);
+
+        var console = session.Seen.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+
+        Assert.Equal(
+        [
+            "microtask", "DOMContentLoaded true true", "DOMContentLoaded at window", "body onload load", "window load true",
+        ], console);
+    }
+
+    [Fact]
+    public async Task A_canceled_wheel_event_does_not_scroll_and_a_canceled_mousedown_keeps_the_focus()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <div id="box"></div><div style="height:2000px"></div><input id="field" autofocus>
+            <script>
+              document.addEventListener('wheel', e => { console.log('wheel', e.deltaY, e.deltaMode); e.preventDefault(); });
+              document.getElementById('box').addEventListener('mousedown', e => e.preventDefault());
+              document.getElementById('field').addEventListener('blur', () => console.log('blur'));
+            </script>
+            """);
+
+        await session.SendAsync(new WheelInput(Page, 20, 20, 0, 120, WheelDeltaMode.Pixel, Modifiers.None, 0));
+        await session.ClickAsync(20, 20, 1000);
+        var messages = await session.SyncAsync();
+
+        Assert.Equal(["wheel 120 0"], messages.OfType<ConsoleMessage>().Select(m => m.Text));
+        Assert.DoesNotContain(messages.OfType<ScrollPositionChanged>(), m => m.Y != 0);
+    }
+
+    private sealed class Session : IAsyncDisposable
+    {
+        private readonly IEngineConnection _connection;
+        private readonly IAsyncEnumerator<EngineMessage> _messages;
+        private int _nextMarker = 100;
+
+        private Session(IEngineConnection connection)
+        {
+            _connection = connection;
+            _messages = connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
+        }
+
+        /// <summary>The messages until the page was complete.</summary>
+        public List<EngineMessage> Seen { get; } = [];
+
+        public static async Task<Session> OpenAsync(string html)
+        {
+            var services = Fakes.Services() with
+            {
+                Html = new AngleSharpHtmlParser(),
+                CssParser = new AngleSharpCssParser(),
+                StyleEngine = parser => new AngleSharpStyleEngine(parser),
+                Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
+                Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
+                LineBreaker = new UnicodeLineBreaker(),
+                BidiResolver = new UnicodeBidiResolver(),
+                Layout = layout => new LayoutEngine(layout),
+                FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
+                    new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
+                PaintPhase = new PaintPhase(),
+                Paint = new SkiaPaintBackend(),
+                Script = new JintScriptEngine(),
+            };
+            var session = new Session(InProcessEngine.Start(services));
+            await session.SendAsync(new CreatePage(Page, Width, Height, 1));
+            await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString("<!DOCTYPE html>" + html)));
+            while (await session.NextAsync() is var message && message is not LoadStateChanged { State: LoadState.Complete })
+            {
+                session.Seen.Add(message);
+            }
+
+            // A frame after Complete: the boxes are laid out for hit testing.
+            await session.FramePixelsAsync();
+            return session;
+        }
+
+        public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
+
+        public async Task ClickAsync(float x, float y, long time)
+        {
+            await SendAsync(new PointerInput(Page, PointerAction.Down, x, y, MouseButton.Left, MouseButtons.Left, Modifiers.None, time));
+            await SendAsync(new PointerInput(Page, PointerAction.Up, x, y, MouseButton.Left, MouseButtons.None, Modifiers.None, time + 50));
+        }
+
+        public async Task<string> SerializeAsync()
+        {
+            await SendAsync(new SerializeDocument(Page, 7));
+            while (true)
+            {
+                if (await NextAsync() is DocumentSerialized serialized)
+                {
+                    return serialized.Html;
+                }
+            }
+        }
+
+        /// <summary>The pixels (BGRA8) of a frame rendered after every message sent so far.</summary>
+        public async Task<byte[]> FramePixelsAsync()
+        {
+            await SyncAsync();
+            await SendAsync(new Resize(Page, Width, Height, 1));
+            while (true)
+            {
+                if (await NextAsync(acknowledgeFrames: false) is FrameReady frame)
+                {
+                    var pixels = _connection.Frames.GetPixels(frame.Buffer).ToArray();
+                    await SendAsync(new FrameAck(Page, frame.FrameId));
+                    return pixels;
+                }
+            }
+        }
+
+        /// <summary>The page's messages until the engine handled every message sent so far (it answers in order).</summary>
+        public async Task<List<EngineMessage>> SyncAsync()
+        {
+            var marker = new PageId(_nextMarker++);
+            await SendAsync(new CreatePage(marker, 1, 1, 1));
+            var seen = new List<EngineMessage>();
+            while (true)
+            {
+                var message = await NextAsync();
+                if (message is PageCreated created && created.Page == marker)
+                {
+                    return seen;
+                }
+
+                seen.Add(message);
+            }
+        }
+
+        private async Task<EngineMessage> NextAsync(bool acknowledgeFrames = true)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var next = _messages.MoveNextAsync().AsTask();
+            await Task.WhenAny(next, Task.Delay(Timeout.Infinite, timeout.Token).ContinueWith(_ => { }, TaskScheduler.Default));
+            if (!next.IsCompleted || !await next)
+            {
+                throw new TimeoutException("No message from the engine.");
+            }
+
+            var message = _messages.Current;
+            Assert.IsNotType<EngineFault>(message);
+            if (acknowledgeFrames && message is FrameReady frame)
+            {
+                await SendAsync(new FrameAck(Page, frame.FrameId));
+            }
+
+            return message;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _messages.DisposeAsync();
+            await _connection.DisposeAsync();
+        }
+    }
+}
