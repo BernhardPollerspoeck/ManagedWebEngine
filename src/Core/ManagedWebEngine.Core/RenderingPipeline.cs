@@ -39,8 +39,8 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         return new RenderedFrame(fragments, scroll);
     }
 
-    /// <summary>The node under a point of the document in CSS px (the layout's hit test).</summary>
-    public Node? HitTest(FragmentTree fragments, Point pointCssPx) => layoutEngine.HitTest(fragments, pointCssPx);
+    /// <summary>The node under a point of the document in CSS px (the layout's hit test), at the scroll position the frame used.</summary>
+    public Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scroll) => layoutEngine.HitTest(fragments, pointCssPx, scroll);
 
     /// <summary>A scroll position kept inside the document: from 0 to the document's size minus the viewport.</summary>
     public static Point ClampScroll(Point scroll, Size documentSize, Size viewport) => new(

@@ -221,7 +221,7 @@ internal sealed class Page : IDisposable
         }
 
         var point = new Point(deviceX / DeviceScale + _scroll.X, deviceY / DeviceScale + _scroll.Y);
-        return ResolveLink(_pipeline.HitTest(fragments, point), baseUrl);
+        return ResolveLink(_pipeline.HitTest(fragments, point, _scroll), baseUrl);
     }
 
     public void Navigate(NavigationId navigation, string url)

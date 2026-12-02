@@ -2,6 +2,8 @@ using ManagedWebEngine.Css;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
 
+using ManagedWebEngine.Layout.Positioned;
+
 namespace ManagedWebEngine.Layout.Inline;
 
 /// <summary>
@@ -46,7 +48,7 @@ public sealed class InlineFormattingContext : IFormattingContext
         var incoming = establishesBfc ? ExclusionSpace.Empty : space.Exclusions ?? ExclusionSpace.Empty;
         var flow = new LineFlow(box, context, contentLeft, contentTop, contentWidth, definiteHeight, atomics,
             incoming.Translate(-contentLeft, -contentTop));
-        BreakLines(items, paragraph, contentWidth, contentWidth,
+        var lines = BreakLines(items, paragraph, contentWidth, contentWidth,
             item => atomics[item].Result.Fragment.Size.Width + atomics[item].Margin.Left + atomics[item].Margin.Right, flow);
         flow.PlaceQueued();
 
@@ -54,6 +56,7 @@ public sealed class InlineFormattingContext : IFormattingContext
         var y = flow.Y;
         var firstBaseline = flow.FirstBaseline;
         var lastBaseline = flow.LastBaseline;
+        AddDroppedOutOfFlow(items, lines, [.. flow.LineTops], y, new Point(contentLeft, contentTop), children);
         if (establishesBfc && flow.Exclusions.Bottom is { } floatBottom)
         {
             y = Math.Max(y, floatBottom);
@@ -77,6 +80,34 @@ public sealed class InlineFormattingContext : IFormattingContext
             LastBaseline = clips ? null : lastBaseline,
             Exclusions = establishesBfc || flow.Exclusions.IsEmpty ? null : flow.Exclusions.Translate(contentLeft, contentTop),
         };
+    }
+
+    // Absolutely positioned boxes on lines that were dropped as empty (CSS 2.2 §9.4.2) keep their static position at the
+    // start of the next line, or below the last line.
+    private static void AddDroppedOutOfFlow(List<InlineItem> items, List<LineData> lines, float[] lineTops, float bottom, Point content,
+        List<Fragment> children)
+    {
+        var placed = lines.SelectMany(l => l.Pieces).Where(p => p.Item.Kind == InlineItemKind.OutOfFlow).Select(p => p.Item).ToHashSet();
+        for (var index = 0; index < items.Count; index++)
+        {
+            var item = items[index];
+            if (item.Kind != InlineItemKind.OutOfFlow || placed.Contains(item))
+            {
+                continue;
+            }
+
+            var top = bottom;
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (lines[i].Pieces.Count > 0 && items.IndexOf(lines[i].Pieces[0].Item) > index)
+                {
+                    top = lineTops[i];
+                    break;
+                }
+            }
+
+            children.Add(PositionedLayout.Placeholder(item.Box, new Point(content.X, content.Y + top)));
+        }
     }
 
     public IntrinsicSizes ComputeIntrinsicSizes(Box box, ILayoutContext context)
@@ -424,6 +455,9 @@ public sealed class InlineFormattingContext : IFormattingContext
                     pending.Add(new Piece(item, 0, 0, atomicWidth(item)));
                     paragraphIndex = item.ParagraphStart + 1;
                     break;
+                case InlineItemKind.OutOfFlow:
+                    pending.Add(new Piece(item, 0, 0, 0));
+                    break;
                 case InlineItemKind.ForcedBreak:
                     Commit(force: true);
                     Finish(forced: true);
@@ -465,7 +499,7 @@ public sealed class InlineFormattingContext : IFormattingContext
         for (var i = pieces.Count - 1; i >= 0; i--)
         {
             var piece = pieces[i];
-            if (piece.Item.Kind is InlineItemKind.Close or InlineItemKind.Open)
+            if (piece.Item.Kind is InlineItemKind.Close or InlineItemKind.Open or InlineItemKind.OutOfFlow)
             {
                 continue;
             }
@@ -484,7 +518,7 @@ public sealed class InlineFormattingContext : IFormattingContext
         for (var i = 0; i < pieces.Count; i++)
         {
             var piece = pieces[i];
-            if (piece.Item.Kind == InlineItemKind.Open)
+            if (piece.Item.Kind is InlineItemKind.Open or InlineItemKind.OutOfFlow)
             {
                 continue;
             }

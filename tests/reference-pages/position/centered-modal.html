@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Position: centred modal</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; }
+  .backdrop { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.45); }
+  .modal { position: absolute; top: 0; left: 0; right: 0; bottom: 0; width: 360px; height: 180px; margin: auto; padding: 20px;
+           background: #fff; border-radius: 8px; border: 1px solid #777; }
+  .modal h2 { margin: 0 0 12px; }
+  .close { position: absolute; top: 8px; right: 12px; color: #900; }
+</style>
+</head>
+<body>
+<h1>Page under the modal</h1>
+<p>This text is covered by a fixed backdrop that fills the viewport (all four offsets set).</p>
+<p>The dialog is centred in the backdrop with auto margins and both offsets set on each axis.</p>
+<div class="backdrop">
+  <div class="modal">
+    <h2>Centred modal</h2>
+    <p>width: 360px; height: 180px; margin: auto; inset 0 in a fixed backdrop.</p>
+    <span class="close">close ×</span>
+  </div>
+</div>
+</body>
+</html>

@@ -49,6 +49,9 @@ internal sealed class LineFlow
     /// <summary>The top of the next line, relative to the content box.</summary>
     public float Y { get; private set; }
 
+    /// <summary>The top of each finished line in order, relative to the content box (also of lines dropped as empty).</summary>
+    public List<float> LineTops { get; } = [];
+
     public float? FirstBaseline { get; private set; }
 
     public float? LastBaseline { get; private set; }
@@ -84,6 +87,7 @@ internal sealed class LineFlow
     /// <summary>A finished line: builds its fragment in the current band, moves below it and places the floats that waited for it.</summary>
     public void LineFinished(LineData line, bool isLast)
     {
+        LineTops.Add(Y);
         if (line.IsVisible)
         {
             var builder = new LineBuilder(_container, _context, _contentWidth, _definiteHeight, _atomics);

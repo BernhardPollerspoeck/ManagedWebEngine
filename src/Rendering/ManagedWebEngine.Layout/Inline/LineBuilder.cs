@@ -1,6 +1,7 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
+using ManagedWebEngine.Layout.Positioned;
 using static ManagedWebEngine.Layout.Inline.InlineFormattingContext;
 
 namespace ManagedWebEngine.Layout.Inline;
@@ -13,7 +14,7 @@ internal sealed class LineBuilder(
     Box container, ILayoutContext context, float contentWidth, float? definiteHeight,
     Dictionary<InlineItem, (LayoutResult Result, Edges Margin)> atomics)
 {
-    private enum NodeKind : byte { Root, Inline, Text, Atomic }
+    private enum NodeKind : byte { Root, Inline, Text, Atomic, OutOfFlow }
 
     /// <summary>
     /// Builds the line at the given offset (relative to the container's border box); <paramref name="lineWidth"/> is the
@@ -94,6 +95,10 @@ internal sealed class LineBuilder(
                     break;
                 }
 
+                case InlineItemKind.OutOfFlow:
+                    // Only the static position (CSS 2.2 §10.3.7): at the pen, at the top of the line.
+                    parent.Children.Add(new Node(NodeKind.OutOfFlow, piece.Item.Box, parent) { X = x });
+                    break;
                 case InlineItemKind.Atomic:
                 {
                     var (result, margin) = atomics[piece.Item];
@@ -339,6 +344,11 @@ internal sealed class LineBuilder(
 
         foreach (var child in node.Children)
         {
+            if (child.Kind == NodeKind.OutOfFlow)
+            {
+                continue;
+            }
+
             if (aligned is not null && (child.AlignTop || child.AlignBottom))
             {
                 aligned.Add(child);
@@ -366,6 +376,9 @@ internal sealed class LineBuilder(
 
             case NodeKind.Text:
                 BuildText(node, baselineY, originX, originY, output);
+                return;
+            case NodeKind.OutOfFlow:
+                output.Add(PositionedLayout.Placeholder(node.Box, new Point(node.X - originX, -originY)));
                 return;
             default:
             {

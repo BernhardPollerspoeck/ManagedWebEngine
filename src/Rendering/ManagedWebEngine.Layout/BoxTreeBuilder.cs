@@ -123,7 +123,8 @@ public sealed class BoxTreeBuilder
         BuildContent(element, style, children);
         // A flex item establishes an independent formatting context (CSS Flexbox 1 §4), and so does a float (CSS 2.2 §9.4.1).
         var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow || style.Float != Float.None
-            || parentStyle.Display.Inside == DisplayInside.Flex || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible;
+            || parentStyle.Display.Inside == DisplayInside.Flex || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible
+            || IsOutOfFlow(style);
         output.Add(CreateBlockContainer(element, style, children, establishesBfc, background));
     }
 
@@ -512,17 +513,24 @@ public sealed class BoxTreeBuilder
 
     // A float is blockified but out of flow: it does not make its siblings block-level, and inside inline content it stays
     // in the inline formatting context, which places it (CSS 2.2 §9.2.1.1, §9.5).
+    // An absolutely positioned or fixed box is out of flow: it neither splits inline boxes nor makes its siblings
+    // block-level; its parent's formatting context only records its static position (see Positioned/PositionedLayout).
     internal static bool IsBlockLevel(Box box) => box switch
     {
         InlineBox or TextBox or LineBreakBox or ListMarkerBox => false,
+        _ when IsOutOfFlow(box.Style) => false,
         _ => box.Style.Display.Outside != DisplayOutside.Inline && !IsFloat(box),
     };
 
-    // Float does not apply to flex items (CSS Flexbox 1 §3) nor to table-internal boxes.
+    // Float does not apply to flex items (CSS Flexbox 1 §3) nor to table-internal boxes, and not to absolutely positioned
+    // or fixed boxes (CSS 2.2 §9.7).
     internal static bool IsFloat(Box box) =>
-        box.Style.Float != Float.None && box.Parent is not FlexContainerBox
+        box.Style.Float != Float.None && box.Parent is not FlexContainerBox && !IsOutOfFlow(box.Style)
         && box is not (InlineBox or TextBox or LineBreakBox or ListMarkerBox or TableCellBox or TableCaptionBox or TableRowBox
             or TableRowGroupBox or TableColumnBox or TableColumnGroupBox or TableBox);
+
+    /// <summary>position: absolute or fixed (CSS 2.2 §9.6).</summary>
+    internal static bool IsOutOfFlow(ComputedStyle style) => style.Position is Position.Absolute or Position.Fixed;
 
     private static bool IsCollapsibleWhiteSpace(Box box) =>
         box is TextBox text && text.Style.WhiteSpaceCollapse == WhiteSpaceCollapse.Collapse

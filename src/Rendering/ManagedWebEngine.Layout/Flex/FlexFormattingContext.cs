@@ -1,6 +1,8 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Primitives;
 
+using ManagedWebEngine.Layout.Positioned;
+
 namespace ManagedWebEngine.Layout.Flex;
 
 /// <summary>
@@ -41,8 +43,16 @@ public sealed class FlexFormattingContext : IFormattingContext
         var crossBasis = isRow ? definiteHeight : contentWidth;
 
         var items = new List<Item>();
+        var outOfFlow = new List<Box>();
         foreach (var child in box.Children.OrderBy(c => c.Style.Order))
         {
+            if (BoxTreeBuilder.IsOutOfFlow(child.Style))
+            {
+                // CSS Flexbox 1 §4.1: not a flex item; its static position is the content box's start corner.
+                outOfFlow.Add(child);
+                continue;
+            }
+
             if (child.Style.Visibility == Visibility.Collapse)
             {
                 continue;
@@ -301,6 +311,11 @@ public sealed class FlexFormattingContext : IFormattingContext
             crossPosition += line.CrossSize + lineBetween;
         }
 
+        foreach (var child in outOfFlow)
+        {
+            children.Add(PositionedLayout.Placeholder(child, new Point(contentLeft, contentTop)));
+        }
+
         var fragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
             children, LayoutHelpers.ClipsOverflow(style), box.Background);
         return new LayoutResult(fragment) { FirstBaseline = firstBaseline, LastBaseline = lastBaseline };
@@ -335,7 +350,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         var count = 0;
         foreach (var child in box.Children)
         {
-            if (child.Style.Visibility == Visibility.Collapse)
+            if (child.Style.Visibility == Visibility.Collapse || BoxTreeBuilder.IsOutOfFlow(child.Style))
             {
                 continue;
             }
