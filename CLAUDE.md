@@ -44,6 +44,7 @@ tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML
 tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt
 tests/data/html5lib-tests             vendored html5lib tree-construction .dat files with LICENSE and upstream commit (README)
 tests/run-autotest.sh                 the automated test suite (see below)
+ci/github-actions                     GitHub Actions workflows ci.yml and nightly.yml, kept outside .github/workflows (see CI below)
 docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages
 ```
 
@@ -81,7 +82,6 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - `--width`/`--height`: the viewport in CSS px; `--scale`: device pixels per CSS px (the PNG is width × scale by height × scale); `--full-page`: the viewport grows to the document's height (at most 16384 device px) before the PNG is taken.
 - Exit code 0 on success. On failure (network error, unsupported content type, engine fault, no frame within 60 s) it prints the reason and exits with 1; if the document could not be loaded, the PNG holds the engine's error page. Wrong arguments exit with 2.
 - Only the embedded fonts are used (Noto Sans, Noto Sans Mono), so a page renders the same on every machine.
-- Flex and table containers are laid out as block containers until their formatting contexts are merged; then `HeadlessEngine.cs` gets the real ones.
 
 ### Demo window (desktop app)
 
@@ -109,6 +109,16 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - Every test runs in the agent container (no Docker, no services, no secrets). A test that cannot must be left out by name in the script, and `report.md` must say which one and why.
 - Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. The script passes the folder to the tests in the environment variable `MANAGEDWEBENGINE_SCREENSHOTS` (without it, tests write below their output folder), and `report.md` lists the screenshots written. `tests/ManagedWebEngine.Paint.Skia.Tests` writes hand-built display lists (`screenshots/paint/`).
 - Render step: after the tests, the script renders every `tests/reference-pages/<feature>/<page>.html` with the headless host to `artifacts/autotest/screenshots/<feature>/<page>.png` (1024×768, full page; output in `render.log`). `report.md` lists the rendered pages and the pages that failed to render. A page that fails to render does not change the exit code. A new feature folder with HTML pages is picked up without changing the script.
+
+## CI
+
+GitHub Actions, without secrets; nothing is published (no NuGet push, no release), results are workflow artifacts.
+
+The workflow files live in `ci/github-actions/`, not in `.github/workflows/`: the token the agents push with may not create or change workflow files on GitHub. The repository owner copies them to `.github/workflows/` by hand (see `ci/github-actions/README.md`); change them in `ci/github-actions/` and let the owner copy them again.
+
+- `ci.yml`, on push to `main` and on pull requests: `linux` runs `tests/run-autotest.sh artifacts/autotest` (the same script as the review packages) and uploads `report.md`, the screenshots and the TRX files; `windows` runs `dotnet build` and `dotnet test` in Release (every test project, checked out with LF line endings); `demo-win-x64` publishes the demo window for win-x64 (the command above) and uploads it.
+- `nightly.yml`, daily at 03:00 UTC and by hand (Run workflow): the automated test suite with its conformance numbers (html5lib, WPT once its runner exists), all of `artifacts/autotest` uploaded.
+- The .NET SDK comes from `global.json`. A test that cannot run on Windows is left out by name in `ci.yml`, with the reason.
 
 ## Test rules
 
