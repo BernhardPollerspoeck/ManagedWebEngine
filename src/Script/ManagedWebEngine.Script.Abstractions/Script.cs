@@ -12,7 +12,7 @@ public interface IScriptEngine
     /// microtasks go to <see cref="ScriptRealmOptions.Host"/>; the realm never runs anything on its own. With
     /// <see cref="ScriptRealmOptions.Document"/> set, the realm also defines <c>document</c> and the DOM interfaces
     /// (Node, Document, Element, HTMLElement and its subtypes, CharacterData, Text, Comment, DocumentFragment, NodeList,
-    /// HTMLCollection, NamedNodeMap, Attr, DOMTokenList, DOMException) over that document.
+    /// HTMLCollection, NamedNodeMap, Attr, DOMTokenList, DOMException, MutationObserver, MutationRecord) over that document.
     /// </summary>
     IScriptRealm CreateRealm(ScriptRealmOptions options);
 }
