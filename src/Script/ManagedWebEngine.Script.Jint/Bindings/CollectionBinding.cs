@@ -215,7 +215,7 @@ internal sealed partial class DomBindings
     /// </summary>
     private void CopyArrayIteration(ObjectInstance prototype, bool withForEach)
     {
-        var functions = (ObjectInstance)Engine.Evaluate(IterationSource);
+        var functions = (ObjectInstance)Engine.Evaluate(global::Jint.Engine.PrepareScript(IterationSource, SourceUrl));
         if (withForEach)
         {
             foreach (var name in new[] { "forEach", "keys", "values", "entries" })

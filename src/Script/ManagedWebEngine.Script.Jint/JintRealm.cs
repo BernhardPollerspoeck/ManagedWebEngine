@@ -190,14 +190,14 @@ internal sealed partial class JintRealm : IScriptRealm
     private PropertyDescriptor Method(string name, Func<JsValue, JsValue[], JsValue> body) =>
         new(new ClrFunction(_engine, name, body), writable: true, enumerable: true, configurable: true);
 
-    /// <summary>The script position of the running host call: the innermost script frame.</summary>
+    /// <summary>The script position of the running host call: the innermost script frame of a page script.</summary>
     private (string Url, int Line) CallerPosition()
     {
         // Jint's stack text has one frame per line, innermost first: "   at name (url:line:column)".
         foreach (var frame in _engine.Advanced.StackTrace.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var match = FramePosition().Match(frame.Trim());
-            if (match.Success)
+            if (match.Success && match.Groups["url"].Value != DomBindings.SourceUrl)
             {
                 return (match.Groups["url"].Value, int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }

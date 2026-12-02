@@ -97,7 +97,7 @@ public sealed class DomBindingTests
         [
             "5 first SPAN null",
             "<x before I 3",
-            "false true before",
+            "false true gone",
             "HierarchyRequestError 3",
             "NotFoundError",
             "true",

@@ -233,13 +233,13 @@ public abstract class ScriptEngineContract
         var (realm, host) = CreateRealm(document: document);
 
         var result = realm.Evaluate(new ScriptSource("""
-            console.log(document.body.matches('body'), document.querySelector('body') === document.body,
-              document.querySelectorAll('body').length);
+            const matched = document.body.matches('body'), found = document.querySelector('body') === document.body;
+            console.log(matched, found, document.querySelectorAll('body').length);
             try { document.querySelector('!!'); } catch (e) { console.log(e instanceof DOMException, e.name, e.code); }
             """, PageUrl));
 
         Assert.True(result.Succeeded, result.Error?.Message);
-        Assert.Equal([$"Log true true 1 @{PageUrl}:1", $"Log true SyntaxError 12 @{PageUrl}:3"], host.Console);
+        Assert.Equal([$"Log true true 1 @{PageUrl}:2", $"Log true SyntaxError 12 @{PageUrl}:3"], host.Console);
         Assert.Equal(["matches body", "querySelector body", "querySelectorAll body", "querySelector !!"], host.Selectors);
     }
 

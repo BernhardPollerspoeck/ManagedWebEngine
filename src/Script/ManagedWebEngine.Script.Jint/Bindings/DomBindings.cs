@@ -26,7 +26,7 @@ internal sealed partial class DomBindings
         Engine = engine;
         Host = host;
         Document = document;
-        _domExceptionConstructor = engine.Evaluate(DomExceptionSource);
+        _domExceptionConstructor = engine.Evaluate(Engine.PrepareScript(DomExceptionSource, SourceUrl));
 
         DefineNode();
         DefineDocument();
@@ -37,6 +37,9 @@ internal sealed partial class DomBindings
 
         engine.SetValue("document", Wrap(document));
     }
+
+    /// <summary>The script URL of the bindings' own JS parts (DOMException, collection iteration); never a page position.</summary>
+    public const string SourceUrl = "managedwebengine:dom-bindings";
 
     public Engine Engine { get; }
 
