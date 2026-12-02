@@ -348,6 +348,18 @@ internal static partial class StyleComputer
                 return FontWeight(value, parent.FontWeight) is { } weight ? s with { FontWeight = weight } : s;
             case PropertyId.FontStyle:
                 return Enum<FontStyle>(value) is { } fontStyle ? s with { FontStyle = fontStyle } : s;
+            case PropertyId.FontStretch:
+                return FontStretch(value) is { } stretch ? s with { FontStretch = stretch } : s;
+            case PropertyId.FontVariantCaps:
+                return Enum<FontVariantCaps>(value) is { } caps ? s with { FontVariantCaps = caps } : s;
+            case PropertyId.FontVariantNumeric:
+                return VariantNumeric(value) is { } numeric ? s with { FontVariantNumeric = numeric } : s;
+            case PropertyId.FontVariantLigatures:
+                return VariantLigatures(value) is { } ligatures ? s with { FontVariantLigatures = ligatures } : s;
+            case PropertyId.FontFeatureSettings:
+                return FeatureSettings(value) is { } features ? s with { FontFeatureSettings = features } : s;
+            case PropertyId.FontKerning:
+                return Enum<FontKerning>(value) is { } kerning ? s with { FontKerning = kerning } : s;
             case PropertyId.LineHeight:
                 return value switch
                 {
@@ -633,6 +645,12 @@ internal static partial class StyleComputer
         PropertyId.OutlineColor => s with { OutlineColor = source.OutlineColor },
         PropertyId.OutlineOffset => s with { OutlineOffset = source.OutlineOffset },
         PropertyId.Cursor => s with { Cursor = source.Cursor },
+        PropertyId.FontStretch => s with { FontStretch = source.FontStretch },
+        PropertyId.FontVariantCaps => s with { FontVariantCaps = source.FontVariantCaps },
+        PropertyId.FontVariantNumeric => s with { FontVariantNumeric = source.FontVariantNumeric },
+        PropertyId.FontVariantLigatures => s with { FontVariantLigatures = source.FontVariantLigatures },
+        PropertyId.FontFeatureSettings => s with { FontFeatureSettings = source.FontFeatureSettings },
+        PropertyId.FontKerning => s with { FontKerning = source.FontKerning },
         _ => s,
     };
 
@@ -1006,6 +1024,136 @@ internal static partial class StyleComputer
         CssKeyword { Value: Keyword.Lighter } => parent < 100 ? parent : parent < 550 ? 100 : parent < 750 ? 400 : 700,
         _ => null,
     };
+
+    // CSS Fonts 4, 2.3: the keywords as percentages of the normal width; negative percentages are invalid.
+    private static float? FontStretch(CssValue value) => value switch
+    {
+        CssPercentage percentage when percentage.Value >= 0 => percentage.Value,
+        CssKeyword { Value: var keyword } => keyword switch
+        {
+            Keyword.UltraCondensed => 50,
+            Keyword.ExtraCondensed => 62.5f,
+            Keyword.Condensed => 75,
+            Keyword.SemiCondensed => 87.5f,
+            Keyword.Normal => 100,
+            Keyword.SemiExpanded => 112.5f,
+            Keyword.Expanded => 125,
+            Keyword.ExtraExpanded => 150,
+            Keyword.UltraExpanded => 200,
+            _ => null,
+        },
+        _ => null,
+    };
+
+    // normal, or at most one value of each group: figures, spacing, fractions, plus ordinal and slashed-zero.
+    private static FontVariantNumeric? VariantNumeric(CssValue value)
+    {
+        if (value is CssKeyword { Value: Keyword.Normal })
+        {
+            return FontVariantNumeric.Normal;
+        }
+
+        var result = FontVariantNumeric.Normal;
+        foreach (var item in value is CssList list ? list.Items : [value])
+        {
+            FontVariantNumeric? flag = item is CssKeyword { Value: var keyword } ? keyword switch
+            {
+                Keyword.LiningNums => FontVariantNumeric.LiningNums,
+                Keyword.OldstyleNums => FontVariantNumeric.OldstyleNums,
+                Keyword.ProportionalNums => FontVariantNumeric.ProportionalNums,
+                Keyword.TabularNums => FontVariantNumeric.TabularNums,
+                Keyword.DiagonalFractions => FontVariantNumeric.DiagonalFractions,
+                Keyword.StackedFractions => FontVariantNumeric.StackedFractions,
+                Keyword.Ordinal => FontVariantNumeric.Ordinal,
+                Keyword.SlashedZero => FontVariantNumeric.SlashedZero,
+                _ => null,
+            } : null;
+            if (flag is not { } f || (result & Group(f)) != 0)
+            {
+                return null;
+            }
+
+            result |= f;
+        }
+
+        return result;
+
+        static FontVariantNumeric Group(FontVariantNumeric flag) => flag switch
+        {
+            FontVariantNumeric.LiningNums or FontVariantNumeric.OldstyleNums => FontVariantNumeric.LiningNums | FontVariantNumeric.OldstyleNums,
+            FontVariantNumeric.ProportionalNums or FontVariantNumeric.TabularNums => FontVariantNumeric.ProportionalNums | FontVariantNumeric.TabularNums,
+            FontVariantNumeric.DiagonalFractions or FontVariantNumeric.StackedFractions => FontVariantNumeric.DiagonalFractions | FontVariantNumeric.StackedFractions,
+            _ => flag,
+        };
+    }
+
+    // normal, none, or at most one value (on or off) of each group: common, discretionary, historical, contextual.
+    private static FontVariantLigatures? VariantLigatures(CssValue value)
+    {
+        switch (value)
+        {
+            case CssKeyword { Value: Keyword.Normal }:
+                return FontVariantLigatures.Normal;
+            case CssKeyword { Value: Keyword.None }:
+                return FontVariantLigatures.NoLigatures;
+        }
+
+        var result = FontVariantLigatures.Normal;
+        foreach (var item in value is CssList list ? list.Items : [value])
+        {
+            (FontVariantLigatures Flag, FontVariantLigatures Group)? entry = item is CssKeyword { Value: var keyword } ? keyword switch
+            {
+                Keyword.CommonLigatures or Keyword.NoCommonLigatures =>
+                    (keyword == Keyword.CommonLigatures ? FontVariantLigatures.CommonLigatures : FontVariantLigatures.NoCommonLigatures,
+                        FontVariantLigatures.CommonLigatures | FontVariantLigatures.NoCommonLigatures),
+                Keyword.DiscretionaryLigatures or Keyword.NoDiscretionaryLigatures =>
+                    (keyword == Keyword.DiscretionaryLigatures ? FontVariantLigatures.DiscretionaryLigatures : FontVariantLigatures.NoDiscretionaryLigatures,
+                        FontVariantLigatures.DiscretionaryLigatures | FontVariantLigatures.NoDiscretionaryLigatures),
+                Keyword.HistoricalLigatures or Keyword.NoHistoricalLigatures =>
+                    (keyword == Keyword.HistoricalLigatures ? FontVariantLigatures.HistoricalLigatures : FontVariantLigatures.NoHistoricalLigatures,
+                        FontVariantLigatures.HistoricalLigatures | FontVariantLigatures.NoHistoricalLigatures),
+                Keyword.Contextual or Keyword.NoContextual =>
+                    (keyword == Keyword.Contextual ? FontVariantLigatures.Contextual : FontVariantLigatures.NoContextual,
+                        FontVariantLigatures.Contextual | FontVariantLigatures.NoContextual),
+                _ => null,
+            } : null;
+            if (entry is not { } e || (result & e.Group) != 0)
+            {
+                return null;
+            }
+
+            result |= e.Flag;
+        }
+
+        return result;
+    }
+
+    // normal (empty) or the list the parser built: per item the tag string and its integer value.
+    private static IReadOnlyList<FontFeatureSetting>? FeatureSettings(CssValue value)
+    {
+        if (value is CssKeyword { Value: Keyword.Normal })
+        {
+            return [];
+        }
+
+        if (value is not CssList { Separator: ListSeparator.Comma } list)
+        {
+            return null;
+        }
+
+        var result = new List<FontFeatureSetting>(list.Items.Count);
+        foreach (var item in list.Items)
+        {
+            if (item is not CssList { Items: [CssString tag, CssInteger setting] })
+            {
+                return null;
+            }
+
+            result.Add(new FontFeatureSetting(tag.Value, setting.Value));
+        }
+
+        return result;
+    }
 
     private static TextDecorationLine? DecorationLine(CssValue value)
     {

@@ -158,4 +158,7 @@ public enum PropertyId : ushort
 
     // User interface
     Cursor,
+
+    // Font variants and features (ticket #1154)
+    FontStretch, FontVariantCaps, FontVariantNumeric, FontVariantLigatures, FontFeatureSettings, FontKerning,
 }

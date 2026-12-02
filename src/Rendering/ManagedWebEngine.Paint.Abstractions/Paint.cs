@@ -16,7 +16,11 @@ public sealed record FillRoundedRect(Rect Rect, CornerRadii Radii, Color Color) 
 
 public sealed record DrawBorder(Rect Rect, Edges Widths, BorderSide Top, BorderSide Right, BorderSide Bottom, BorderSide Left, CornerRadii Radii) : DisplayItem;
 
-public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color) : DisplayItem;
+public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color) : DisplayItem
+{
+    /// <summary>From the glyph run: bold drawn emboldened, oblique drawn skewed.</summary>
+    public FontSynthesis Synthesis { get; init; }
+}
 
 /// <summary>Text decoration.</summary>
 public sealed record DrawLine(Point From, Point To, float Thickness, Color Color, LineStyle Style) : DisplayItem;
@@ -37,7 +41,11 @@ public sealed record DrawBoxShadow(Rect Rect, CornerRadii Radii, Point Offset, f
 /// One text-shadow (CSS Text Decoration 3, §4): the glyph run, already moved by the shadow offset, painted in the shadow
 /// colour and blurred with a Gaussian of sigma Blur / 2.
 /// </summary>
-public sealed record DrawTextShadow(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color, float Blur) : DisplayItem;
+public sealed record DrawTextShadow(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color, float Blur) : DisplayItem
+{
+    /// <summary>From the glyph run, as on <see cref="DrawGlyphs"/>: the shadow has the shape of the drawn glyphs.</summary>
+    public FontSynthesis Synthesis { get; init; }
+}
 
 /// <summary>
 /// The text-shadow of a text decoration line (CSS Text Decoration 3, §4): the line, already moved by the shadow offset,

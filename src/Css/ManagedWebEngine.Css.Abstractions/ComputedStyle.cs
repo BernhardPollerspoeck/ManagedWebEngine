@@ -21,6 +21,7 @@ public sealed record ComputedStyle
     private CustomPropertyMap _customProperties = new(NoCustomProperties);
     private LayerList _backgroundLayers = new([BackgroundLayer.Initial]);
     private TransformList _transform = new([]);
+    private FeatureList _fontFeatureSettings = new([]);
 
     private ComputedStyle()
     {
@@ -46,6 +47,12 @@ public sealed record ComputedStyle
             FontSize = parent.FontSize,
             FontWeight = parent.FontWeight,
             FontStyle = parent.FontStyle,
+            FontStretch = parent.FontStretch,
+            FontVariantCaps = parent.FontVariantCaps,
+            FontVariantNumeric = parent.FontVariantNumeric,
+            FontVariantLigatures = parent.FontVariantLigatures,
+            FontFeatureSettings = parent.FontFeatureSettings,
+            FontKerning = parent.FontKerning,
             LineHeight = parent.LineHeight,
             Color = parent.Color,
             TextAlign = parent.TextAlign,
@@ -80,7 +87,9 @@ public sealed record ComputedStyle
             or PropertyId.OverflowWrap or PropertyId.LetterSpacing or PropertyId.WordSpacing or PropertyId.Direction
             or PropertyId.ListStyleType or PropertyId.ListStylePosition or PropertyId.BorderCollapse
             or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.EmptyCells
-            or PropertyId.TextShadow or PropertyId.Cursor => true,
+            or PropertyId.TextShadow or PropertyId.Cursor
+            or PropertyId.FontStretch or PropertyId.FontVariantCaps or PropertyId.FontVariantNumeric
+            or PropertyId.FontVariantLigatures or PropertyId.FontFeatureSettings or PropertyId.FontKerning => true,
         _ => false,
     };
 
@@ -167,6 +176,25 @@ public sealed record ComputedStyle
     /// <summary>1..1000.</summary>
     public int FontWeight { get; init; } = 400;
     public FontStyle FontStyle { get; init; }
+
+    /// <summary>font-stretch as a percentage of the normal width (condensed = 75, expanded = 125).</summary>
+    public float FontStretch { get; init; } = 100;
+    public FontVariantCaps FontVariantCaps { get; init; }
+
+    /// <summary>None = normal.</summary>
+    public FontVariantNumeric FontVariantNumeric { get; init; }
+
+    /// <summary>None = normal; <see cref="Css.FontVariantLigatures.NoLigatures"/> alone = none.</summary>
+    public FontVariantLigatures FontVariantLigatures { get; init; }
+
+    /// <summary>font-feature-settings in declaration order; empty = normal.</summary>
+    public IReadOnlyList<FontFeatureSetting> FontFeatureSettings
+    {
+        get => _fontFeatureSettings.Items;
+        init => _fontFeatureSettings = new FeatureList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    public FontKerning FontKerning { get; init; }
     public LineHeight LineHeight { get; init; }
     public Color Color { get; init; } = Black;
     public TextAlign TextAlign { get; init; }
@@ -365,6 +393,26 @@ public sealed record ComputedStyle
         public bool Equals(TransformList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
 
         public override bool Equals(object? obj) => obj is TransformList other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (var item in Items)
+            {
+                hash.Add(item);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+
+    private readonly struct FeatureList(IReadOnlyList<FontFeatureSetting> items) : IEquatable<FeatureList>
+    {
+        public IReadOnlyList<FontFeatureSetting> Items { get; } = items;
+
+        public bool Equals(FeatureList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is FeatureList other && Equals(other);
 
         public override int GetHashCode()
         {
@@ -607,6 +655,44 @@ public enum Cursor : byte
 }
 
 public enum FontStyle : byte { Normal, Italic, Oblique }
+
+public enum FontVariantCaps : byte { Normal, SmallCaps, AllSmallCaps, PetiteCaps, AllPetiteCaps, Unicase, TitlingCaps }
+
+[Flags]
+public enum FontVariantNumeric : ushort
+{
+    Normal = 0,
+    LiningNums = 1,
+    OldstyleNums = 2,
+    ProportionalNums = 4,
+    TabularNums = 8,
+    DiagonalFractions = 16,
+    StackedFractions = 32,
+    Ordinal = 64,
+    SlashedZero = 128,
+}
+
+[Flags]
+public enum FontVariantLigatures : ushort
+{
+    Normal = 0,
+
+    /// <summary>font-variant-ligatures: none.</summary>
+    NoLigatures = 1,
+    CommonLigatures = 2,
+    NoCommonLigatures = 4,
+    DiscretionaryLigatures = 8,
+    NoDiscretionaryLigatures = 16,
+    HistoricalLigatures = 32,
+    NoHistoricalLigatures = 64,
+    Contextual = 128,
+    NoContextual = 256,
+}
+
+public enum FontKerning : byte { Auto, Normal, None }
+
+/// <summary>One entry of font-feature-settings: a four-letter OpenType tag and its value (on = 1, off = 0).</summary>
+public readonly record struct FontFeatureSetting(string Tag, int Value);
 
 public enum TextAlign : byte { Start, End, Left, Right, Center, Justify }
 

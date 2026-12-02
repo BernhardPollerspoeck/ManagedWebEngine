@@ -841,12 +841,16 @@ public sealed class FontFace
     public int UnitsPerEm { get; }
     public IReadOnlyList<CodePointRange> UnicodeRanges { get; init; }   // a web font's unicode-range; empty for every code point
     public bool Covers(int codePoint);                     // UnicodeRanges empty or containing the code point
+    public int Stretch { get; init; } = 100;               // width in percent of normal (OS/2 usWidthClass), for font-stretch matching
     public FontMetrics GetMetrics(float sizePx);           // ascent, descent, line gap, x-height, cap height, underline position/thickness
+    public FontSynthesis SynthesisFor(in FontQuery query); // bold if query >= 600 and face < 600; oblique if query slanted and face upright
 
     // Built by the font system; designMetrics in font units, GetMetrics scales them to the size.
     public FontFace(FontFaceId id, string familyName, int weight, FontSlant slant, ReadOnlyMemory<byte> data,
         int collectionIndex, int unitsPerEm, FontMetrics designMetrics);
 }
+
+[Flags] public enum FontSynthesis : byte { None = 0, Bold = 1, Oblique = 2 }   // what a renderer fakes (font-synthesis: auto)
 
 public readonly record struct FontMetrics(float Ascent, float Descent, float LineGap, float XHeight, float CapHeight,
     float UnderlineOffset, float UnderlineThickness);
@@ -862,7 +866,10 @@ public readonly record struct ShapeOptions(FontQuery Font, float SizePx, TextDir
     public string? Language { get; init; }                 // BCP 47, from lang=""
     public float LetterSpacing { get; init; }
     public float WordSpacing { get; init; }
+    public IReadOnlyList<FontFeature>? Features { get; init; }   // OpenType features in order, later wins; small caps synthesized where the face lacks them
 }
+
+public readonly record struct FontFeature(string Tag, int Value);   // e.g. ("smcp", 1), ("liga", 0)
 
 public enum TextDirection : byte { Ltr, Rtl }
 
@@ -871,7 +878,10 @@ public sealed record ShapedText(IReadOnlyList<GlyphRun> Runs, float Width);
 public sealed record GlyphRun(
     FontFaceId Font, float SizePx, int TextStart, int TextLength,
     ushort[] GlyphIds, float[] Advances, Point[] Offsets, int[] Clusters,   // Clusters: text index of each glyph
-    float Width);
+    float Width)
+{
+    public FontSynthesis Synthesis { get; init; }          // what the face lacks for the requested style
+}
 
 public interface ILineBreaker
 {
@@ -1168,7 +1178,10 @@ public abstract record DisplayItem;                  // coordinates: CSS px in v
 public sealed record FillRect(Rect Rect, Color Color) : DisplayItem;
 public sealed record FillRoundedRect(Rect Rect, CornerRadii Radii, Color Color) : DisplayItem;
 public sealed record DrawBorder(Rect Rect, Edges Widths, BorderSide Top, BorderSide Right, BorderSide Bottom, BorderSide Left, CornerRadii Radii) : DisplayItem;
-public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color) : DisplayItem;
+public sealed record DrawGlyphs(FontFaceId Font, float SizePx, Point Origin, ushort[] GlyphIds, Point[] Positions, Color Color) : DisplayItem
+{
+    public FontSynthesis Synthesis { get; init; }          // from the glyph run: bold drawn emboldened, oblique skewed
+}
 public sealed record DrawLine(Point From, Point To, float Thickness, Color Color, LineStyle Style) : DisplayItem;   // text decoration
 public sealed record DrawImage(ImageId Image, Rect Source, Rect Destination, ImageSampling Sampling) : DisplayItem;
 public sealed record DrawImageTiled(ImageId Image, Rect Area, Rect Tile, TileRepeat Repeat) : DisplayItem;          // background-repeat

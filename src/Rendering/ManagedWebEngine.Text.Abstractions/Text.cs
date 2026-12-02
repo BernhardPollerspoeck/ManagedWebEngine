@@ -123,6 +123,18 @@ public sealed class FontFace
         return false;
     }
 
+    /// <summary>The width of the face as a percentage of normal (font-stretch: condensed = 75, expanded = 125).</summary>
+    public int Stretch { get; init; } = 100;
+
+    /// <summary>
+    /// What a renderer has to fake when this face stands for the query (CSS Fonts 4, font-synthesis: auto): bold when the
+    /// query asks for 600 or more and the face is lighter than 600, oblique when the query asks for italic or oblique and
+    /// the face is upright.
+    /// </summary>
+    public FontSynthesis SynthesisFor(in FontQuery query) =>
+        (query.Weight >= 600 && Weight < 600 ? FontSynthesis.Bold : FontSynthesis.None)
+        | (query.Slant != FontSlant.Upright && Slant == FontSlant.Upright ? FontSynthesis.Oblique : FontSynthesis.None);
+
     /// <summary>Ascent, descent, line gap, x-height, cap height, underline position/thickness.</summary>
     public FontMetrics GetMetrics(float sizePx)
     {
@@ -132,6 +144,10 @@ public sealed class FontFace
             m.UnderlineOffset * scale, m.UnderlineThickness * scale);
     }
 }
+
+/// <summary>Styles a renderer fakes for a face that lacks them: bold by emboldening the outlines, oblique by skewing them.</summary>
+[Flags]
+public enum FontSynthesis : byte { None = 0, Bold = 1, Oblique = 2 }
 
 public readonly record struct FontMetrics(float Ascent, float Descent, float LineGap, float XHeight, float CapHeight,
     float UnderlineOffset, float UnderlineThickness);
@@ -159,7 +175,16 @@ public readonly record struct ShapeOptions(FontQuery Font, float SizePx, TextDir
     public float LetterSpacing { get; init; }
 
     public float WordSpacing { get; init; }
+
+    /// <summary>
+    /// OpenType features for the whole text, in order (a later entry for the same tag wins); null or empty = the font's
+    /// defaults. Small caps (smcp, c2sc, pcap, c2pc) are synthesized where the face lacks them: uppercase at a smaller size.
+    /// </summary>
+    public IReadOnlyList<FontFeature>? Features { get; init; }
 }
+
+/// <summary>An OpenType feature setting: a four-letter tag (e.g. "smcp", "liga") and its value (1 = on, 0 = off).</summary>
+public readonly record struct FontFeature(string Tag, int Value);
 
 public enum TextDirection : byte { Ltr, Rtl }
 
@@ -169,7 +194,11 @@ public sealed record ShapedText(IReadOnlyList<GlyphRun> Runs, float Width);
 public sealed record GlyphRun(
     FontFaceId Font, float SizePx, int TextStart, int TextLength,
     ushort[] GlyphIds, float[] Advances, Point[] Offsets, int[] Clusters,
-    float Width);
+    float Width)
+{
+    /// <summary>What the face lacks for the requested style and a renderer has to fake (see <see cref="FontFace.SynthesisFor"/>).</summary>
+    public FontSynthesis Synthesis { get; init; }
+}
 
 /// <summary>UAX #14 line break opportunities. Used by one engine thread per instance.</summary>
 public interface ILineBreaker

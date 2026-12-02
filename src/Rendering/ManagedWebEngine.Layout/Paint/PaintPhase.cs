@@ -551,7 +551,7 @@ public sealed class PaintPhase : IPaintPhase
                 if (count > 0)
                 {
                     Items.Add(new DrawTextShadow(run.Font, run.SizePx, new Point(baseline.X + shadow.OffsetX, baseline.Y + shadow.OffsetY),
-                        run.GlyphIds, positions, shadow.Color, shadow.Blur));
+                        run.GlyphIds, positions, shadow.Color, shadow.Blur) { Synthesis = run.Synthesis });
                 }
 
                 foreach (var decoration in all)
@@ -579,7 +579,7 @@ public sealed class PaintPhase : IPaintPhase
 
             if (count > 0)
             {
-                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color));
+                Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color) { Synthesis = run.Synthesis });
             }
 
             foreach (var decoration in all)
@@ -638,7 +638,10 @@ public sealed class PaintPhase : IPaintPhase
                 pen += i < run.Advances.Length ? run.Advances[i] : 0;
             }
 
-            return new DrawGlyphs(run.Font, run.SizePx, new Point(position.X, position.Y + text.Baseline), run.GlyphIds, positions, text.Style.Color);
+            return new DrawGlyphs(run.Font, run.SizePx, new Point(position.X, position.Y + text.Baseline), run.GlyphIds, positions, text.Style.Color)
+            {
+                Synthesis = run.Synthesis,
+            };
         }
 
         private void AddLine(float x, float width, float y, float thickness, Decoration decoration)

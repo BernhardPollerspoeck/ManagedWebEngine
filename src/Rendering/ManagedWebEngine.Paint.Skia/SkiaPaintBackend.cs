@@ -204,7 +204,14 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
             return;
         }
 
-        using var font = new SKFont(typeface, glyphs.SizePx) { Subpixel = true, Edging = SKFontEdging.Antialias };
+        // Synthetic styles as browsers draw them: emboldened outlines, and a skew of -1/4 (about 14 degrees, CSS Fonts 4 oblique).
+        using var font = new SKFont(typeface, glyphs.SizePx)
+        {
+            Subpixel = true,
+            Edging = SKFontEdging.Antialias,
+            Embolden = glyphs.Synthesis.HasFlag(FontSynthesis.Bold),
+            SkewX = glyphs.Synthesis.HasFlag(FontSynthesis.Oblique) ? -0.25f : 0,
+        };
         using var builder = new SKTextBlobBuilder();
         var run = builder.AllocatePositionedRun(font, count);
         var ids = run.Glyphs;
@@ -229,7 +236,10 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
     private void DrawTextShadow(SKCanvas canvas, DrawTextShadow shadow, IPaintResources resources)
     {
         using var blur = ShadowPainter.Blur(shadow.Blur);
-        DrawText(canvas, new DrawGlyphs(shadow.Font, shadow.SizePx, shadow.Origin, shadow.GlyphIds, shadow.Positions, shadow.Color), resources, blur);
+        DrawText(canvas, new DrawGlyphs(shadow.Font, shadow.SizePx, shadow.Origin, shadow.GlyphIds, shadow.Positions, shadow.Color)
+        {
+            Synthesis = shadow.Synthesis,
+        }, resources, blur);
     }
 
     private void DrawTiled(SKCanvas canvas, DrawImageTiled tiled, IPaintResources resources)

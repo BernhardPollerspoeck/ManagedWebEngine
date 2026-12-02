@@ -458,7 +458,10 @@ internal sealed class LineBuilder(
 
         var textStart = Math.Max(run.TextStart, start);
         var textEnd = Math.Min(run.TextStart + run.TextLength, end);
-        return new GlyphRun(run.Font, run.SizePx, textStart, Math.Max(0, textEnd - textStart), glyphs, advances, offsets, clusters, width);
+        return new GlyphRun(run.Font, run.SizePx, textStart, Math.Max(0, textEnd - textStart), glyphs, advances, offsets, clusters, width)
+        {
+            Synthesis = run.Synthesis,
+        };
     }
 
     private static int CountSpaces(LineData line) =>

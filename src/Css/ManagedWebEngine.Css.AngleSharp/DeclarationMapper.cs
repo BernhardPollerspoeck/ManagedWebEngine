@@ -142,6 +142,12 @@ internal static partial class DeclarationMapper
         ["outline-color"] = PropertyId.OutlineColor,
         ["outline-offset"] = PropertyId.OutlineOffset,
         ["cursor"] = PropertyId.Cursor,
+        ["font-stretch"] = PropertyId.FontStretch,
+        ["font-variant-caps"] = PropertyId.FontVariantCaps,
+        ["font-variant-numeric"] = PropertyId.FontVariantNumeric,
+        ["font-variant-ligatures"] = PropertyId.FontVariantLigatures,
+        ["font-feature-settings"] = PropertyId.FontFeatureSettings,
+        ["font-kerning"] = PropertyId.FontKerning,
     };
 
     private static readonly HashSet<PropertyId> GridTrackProperties =
@@ -153,6 +159,10 @@ internal static partial class DeclarationMapper
     [
         PropertyId.GridRowStart, PropertyId.GridRowEnd, PropertyId.GridColumnStart, PropertyId.GridColumnEnd,
     ];
+
+    // The longhands of the font-variant shorthand (CSS Fonts 4, 6.11), in the order it resets them.
+    private static readonly PropertyId[] FontVariantLonghands =
+        [PropertyId.FontVariantCaps, PropertyId.FontVariantNumeric, PropertyId.FontVariantLigatures];
 
     // Properties whose unitless numbers stay numbers; elsewhere a unitless 0 is the length 0px.
     private static readonly HashSet<PropertyId> NumberProperties =
@@ -240,6 +250,9 @@ internal static partial class DeclarationMapper
                 case "background":
                     AddBackground(result, text, property.IsImportant, baseUrl);
                     continue;
+                case "font-variant":
+                    AddFontVariant(result, text, property.IsImportant);
+                    continue;
             }
 
             if (Properties.TryGetValue(name, out var id) && MapValue(id, text, property.RawValue, baseUrl) is { } value)
@@ -260,6 +273,14 @@ internal static partial class DeclarationMapper
                 if (!result.Exists(d => d.Property == PropertyId.BackgroundRepeat && d.Value == value))
                 {
                     result.Add(new Declaration(PropertyId.BackgroundRepeat, value, important));
+                }
+
+                break;
+            case "font-variant":
+                // Not expanded by AngleSharp (taken out of its declaration factory): every longhand of the shorthand.
+                foreach (var longhand in FontVariantLonghands)
+                {
+                    result.Add(new Declaration(longhand, value, important));
                 }
 
                 break;
@@ -300,6 +321,12 @@ internal static partial class DeclarationMapper
         if (UnresolvedDeclarations.Contains(text))
         {
             return null;
+        }
+
+        // A font shorthand without a stretch part leaves the longhand empty: it resets it to its initial value.
+        if (text.Length == 0 && id == PropertyId.FontStretch)
+        {
+            return new CssWideKeyword(Css.WideKeyword.Initial);
         }
 
         if (LayerProperties.Contains(id))
@@ -349,6 +376,8 @@ internal static partial class DeclarationMapper
             case PropertyId.Translate or PropertyId.Scale when text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 2:
                 // A third value is the z component (3D, out of scope).
                 return null;
+            case PropertyId.FontFeatureSettings:
+                return MapFeatureSettings(text);
             case PropertyId.ZIndex or PropertyId.Order:
                 return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer)
                     ? new CssInteger(integer)
@@ -913,6 +942,116 @@ internal static partial class DeclarationMapper
     private static bool IsAngle(CssValue value) => value is CssAngle or CssNumber { Value: 0 };
 
     private static bool IsScale(CssValue value) => value is CssNumber or CssPercentage;
+
+    /// <summary>
+    /// font-feature-settings: normal, or a comma list of a quoted four-letter tag with an optional value (on, off or an
+    /// integer; 1 without one). Each item is a space list of the tag string and its integer value.
+    /// </summary>
+    private static CssValue? MapFeatureSettings(string text)
+    {
+        if (text.Equals("normal", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CssKeyword(Keyword.Normal);
+        }
+
+        var items = new List<CssValue>();
+        foreach (var part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var tokens = part.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length is < 1 or > 2 || Unquote(tokens[0]) is not { Length: 4 } tag || !tag.All(c => c is >= ' ' and <= '~'))
+            {
+                return null;
+            }
+
+            int? value = tokens.Length == 1 ? 1 : tokens[1].ToLowerInvariant() switch
+            {
+                "on" => 1,
+                "off" => 0,
+                var number => int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var integer) ? integer : null,
+            };
+            if (value is null)
+            {
+                return null;
+            }
+
+            items.Add(new CssList([new CssString(tag), new CssInteger(value.Value)], ListSeparator.Space));
+        }
+
+        return items.Count == 0 ? null : new CssList(items, ListSeparator.Comma);
+    }
+
+    /// <summary>
+    /// The font-variant shorthand (CSS Fonts 4): normal or none, or keywords of font-variant-caps, -numeric and
+    /// -ligatures. Every longhand it does not name is reset to normal; an empty value (from the font shorthand) resets all.
+    /// </summary>
+    private static void AddFontVariant(List<Declaration> result, string text, bool important)
+    {
+        if (WideKeyword(text) is { } wide)
+        {
+            foreach (var longhand in FontVariantLonghands)
+            {
+                result.Add(new Declaration(longhand, wide, important));
+            }
+
+            return;
+        }
+
+        var normal = new CssKeyword(Keyword.Normal);
+        if (text.Length == 0 || text.Equals("normal", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var longhand in FontVariantLonghands)
+            {
+                result.Add(new Declaration(longhand, normal, important));
+            }
+
+            return;
+        }
+
+        if (text.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            result.Add(new Declaration(PropertyId.FontVariantCaps, normal, important));
+            result.Add(new Declaration(PropertyId.FontVariantNumeric, normal, important));
+            result.Add(new Declaration(PropertyId.FontVariantLigatures, new CssKeyword(Keyword.None), important));
+            return;
+        }
+
+        CssKeyword? caps = null;
+        var numeric = new List<CssValue>();
+        var ligatures = new List<CssValue>();
+        foreach (var token in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            switch (MapKeyword(token))
+            {
+                case { Value: Keyword.SmallCaps or Keyword.AllSmallCaps or Keyword.PetiteCaps or Keyword.AllPetiteCaps
+                    or Keyword.Unicase or Keyword.TitlingCaps } keyword when caps is null:
+                    caps = keyword;
+                    break;
+                case { Value: Keyword.LiningNums or Keyword.OldstyleNums or Keyword.ProportionalNums or Keyword.TabularNums
+                    or Keyword.DiagonalFractions or Keyword.StackedFractions or Keyword.Ordinal or Keyword.SlashedZero } keyword:
+                    numeric.Add(keyword);
+                    break;
+                case { Value: Keyword.CommonLigatures or Keyword.NoCommonLigatures or Keyword.DiscretionaryLigatures
+                    or Keyword.NoDiscretionaryLigatures or Keyword.HistoricalLigatures or Keyword.NoHistoricalLigatures
+                    or Keyword.Contextual or Keyword.NoContextual } keyword:
+                    ligatures.Add(keyword);
+                    break;
+                default:
+                    // Other font-variant longhands (east-asian, position, alternates) are not supported: drop the declaration.
+                    return;
+            }
+        }
+
+        result.Add(new Declaration(PropertyId.FontVariantCaps, caps ?? normal, important));
+        result.Add(new Declaration(PropertyId.FontVariantNumeric, Group(numeric), important));
+        result.Add(new Declaration(PropertyId.FontVariantLigatures, Group(ligatures), important));
+
+        CssValue Group(List<CssValue> items) => items.Count switch
+        {
+            0 => normal,
+            1 => items[0],
+            _ => new CssList(items, ListSeparator.Space),
+        };
+    }
 
     private static void AddWhiteSpace(List<Declaration> result, string text, bool important)
     {
