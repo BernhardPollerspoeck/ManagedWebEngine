@@ -509,7 +509,20 @@ public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule       /
 public sealed record SupportsRule(string ConditionText, bool Supported, IReadOnlyList<CssRule> Rules) : CssRule;   // evaluated by the parser: supported = it maps the declaration (#1146)
 public sealed record LayerBlockRule(string? Name, IReadOnlyList<CssRule> Rules) : CssRule;  // null = anonymous; dotted = nested (#1146)
 public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;              // @layer a, b; (#1146)
-// @font-face, @keyframes: not in M1 (see Q7); the parser drops them.
+public sealed record FontFaceRule(string Family, IReadOnlyList<FontFaceSource> Sources) : CssRule   // @font-face (#1153)
+{
+    public int MinWeight { get; init; } = 400;         // font-weight range; a single value has Min == Max
+    public int MaxWeight { get; init; } = 400;
+    public FontStyle Style { get; init; }
+    public int MinStretch { get; init; } = 100;        // font-stretch in percent
+    public int MaxStretch { get; init; } = 100;
+    public IReadOnlyList<UnicodeRange> UnicodeRanges { get; init; } = [];   // empty: every code point
+    public FontDisplay Display { get; init; }
+}
+public sealed record FontFaceSource(Url? Url, string? LocalName, string? Format);   // url() resolved against the sheet's URL, format() lower case; or local()
+public readonly record struct UnicodeRange(int First, int Last);
+public enum FontDisplay : byte { Auto, Block, Swap, Fallback, Optional }
+// @keyframes: not in M1 (see Q7); the parser drops them.
 
 public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations)
 {
@@ -780,11 +793,38 @@ public interface IFontSystem
     // A face that has a glyph for the code point, for fallback. Null if no installed face has one.
     FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language);
 
-    // Faces from bytes (web fonts later; test fonts now).
+    // Faces from bytes (test fonts; web fonts go through CreatePageFonts). A broken font file throws FontLoadException.
     FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0);
 
     FontFace Get(FontFaceId id);
+
+    // A new, empty set of web fonts for one page, on top of this font system (#1153).
+    IPageFontSystem CreatePageFonts();
 }
+
+// The fonts of one page: its web fonts (@font-face) on top of the shared font system. The family list is walked in order;
+// for each family a web font of that name wins over an installed or embedded font of the same name. Face ids are unique
+// across both, so Get answers for either.
+public interface IPageFontSystem : IFontSystem, IDisposable
+{
+    // TrueType, OpenType or WOFF 1.0 bytes under the descriptor's family, weight, slant and unicode-range.
+    // A broken or unsupported font file throws FontLoadException.
+    FontFace AddWebFont(ReadOnlyMemory<byte> fontData, WebFontDescriptor descriptor);
+
+    void Clear();                                          // forgets every web font of the page (a new document)
+}
+
+public sealed record WebFontDescriptor(string Family)
+{
+    public int MinWeight { get; init; } = 400;
+    public int MaxWeight { get; init; } = 400;
+    public FontSlant Slant { get; init; }
+    public int MinStretch { get; init; } = 100;
+    public int MaxStretch { get; init; } = 100;
+    public IReadOnlyList<CodePointRange> UnicodeRanges { get; init; } = [];   // empty: every code point
+}
+
+public readonly record struct CodePointRange(int First, int Last);   // unicode-range, both ends included
 
 public readonly record struct FontQuery(IReadOnlyList<string> Families, int Weight, FontSlant Slant, int Stretch = 100);
 public enum FontSlant : byte { Upright, Italic, Oblique }
@@ -799,6 +839,8 @@ public sealed class FontFace
     public ReadOnlyMemory<byte> Data { get; }              // the font file bytes; shared, never copied per use
     public int CollectionIndex { get; }
     public int UnitsPerEm { get; }
+    public IReadOnlyList<CodePointRange> UnicodeRanges { get; init; }   // a web font's unicode-range; empty for every code point
+    public bool Covers(int codePoint);                     // UnicodeRanges empty or containing the code point
     public FontMetrics GetMetrics(float sizePx);           // ascent, descent, line gap, x-height, cap height, underline position/thickness
 
     // Built by the font system; designMetrics in font units, GetMetrics scales them to the size.
@@ -852,7 +894,7 @@ public static class BidiReordering                                // rule L2, im
 }
 ```
 
-- **Sync:** yes, all three. **Thread safety:** `IFontSystem` is thread-safe (fonts are shared across pages); `ITextShaper` and `ILineBreaker` instances are used by one engine thread each.
+- **Sync:** yes, all three. **Thread safety:** `IFontSystem` is thread-safe (fonts are shared across pages); an `IPageFontSystem` (the web fonts of one page), `ITextShaper` and `ILineBreaker` instances are used by one engine thread each. Each page has its own `IPageFontSystem` and its own shaper over it.
 - **Errors:** missing fonts are not errors: `Match` always returns a face; a code point without any face shapes as `.notdef` (glyph 0) of the primary face. A broken font file passed to `Load` throws `FontLoadException` (own type).
 - **Fonts across Text and Paint:** glyph runs carry a `FontFaceId`, not a font object of a library. The paint backend resolves the id through `IFontSystem.Get` and builds its own typeface from `FontFace.Data` and `CollectionIndex`, so glyph ids from shaping match glyph ids at paint time because both sides read the same font file.
 - **Whitespace collapsing, `text-transform` and bidi reordering are not the text module's job:** collapsing and transform are done by inline layout before shaping. Bidi (#1142, after Q16): inline layout builds the paragraph text with the bidi controls of the inline boxes' `unicode-bidi`, gets the levels from `IBidiResolver`, shapes every run of one level in its direction and reorders each line with `BidiReordering` (L2).
@@ -1228,7 +1270,7 @@ public sealed record EngineServices                  // composition root input; 
     public required ICssParser CssParser { get; init; }
     public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }
     public required IFontSystem Fonts { get; init; }
-    public required ITextShaper Shaper { get; init; }
+    public required Func<IFontSystem, ITextShaper> Shaper { get; init; }   // the shaper of one page, over its IPageFontSystem (#1153)
     public required ILineBreaker LineBreaker { get; init; }
     public IBidiResolver? BidiResolver { get; init; }             // #1142
     public required Func<LayoutServices, ILayoutEngine> Layout { get; init; }

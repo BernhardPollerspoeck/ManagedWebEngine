@@ -27,6 +27,50 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Font_face_rule_with_family_sources_ranges_and_display()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "@font-face { font-family: 'My Font'; src: local(\"My Font Regular\"), url(a.woff2) format('woff2'), url(\"../fonts/b.woff\") format(\"woff\"), url(c.ttf);"
+            + " font-weight: 300 700; font-style: italic; font-stretch: condensed; unicode-range: U+0000-00FF, U+0131, U+4??; font-display: swap }",
+            new CssParseOptions(Base, CssOrigin.Author));
+
+        var rule = Assert.IsType<FontFaceRule>(Assert.Single(sheet.Rules));
+        Assert.Equal("My Font", rule.Family);
+        Assert.Equal(
+            [
+                new FontFaceSource(null, "My Font Regular", null),
+                new FontFaceSource(Parse("https://example.test/css/a.woff2"), null, "woff2"),
+                new FontFaceSource(Parse("https://example.test/fonts/b.woff"), null, "woff"),
+                new FontFaceSource(Parse("https://example.test/css/c.ttf"), null, null),
+            ],
+            rule.Sources);
+        Assert.Equal((300, 700), (rule.MinWeight, rule.MaxWeight));
+        Assert.Equal(FontStyle.Italic, rule.Style);
+        Assert.Equal((75, 75), (rule.MinStretch, rule.MaxStretch));
+        Assert.Equal([new UnicodeRange(0, 0xFF), new UnicodeRange(0x131, 0x131), new UnicodeRange(0x400, 0x4FF)], rule.UnicodeRanges);
+        Assert.Equal(FontDisplay.Swap, rule.Display);
+    }
+
+    [Theory]
+    [InlineData("@font-face { font-family: X; src: url(x.ttf) }", 400, 400, FontStyle.Normal)]
+    [InlineData("@font-face { font-family: X; src: url(x.ttf); font-weight: bold; font-style: oblique 10deg }", 700, 700, FontStyle.Oblique)]
+    public void Font_face_descriptors_default_and_keywords(string css, int minWeight, int maxWeight, FontStyle style)
+    {
+        var rule = Assert.IsType<FontFaceRule>(Assert.Single(CreateParser().ParseStyleSheet(css, new CssParseOptions(Base, CssOrigin.Author)).Rules));
+
+        Assert.Equal((minWeight, maxWeight, style, FontDisplay.Auto), (rule.MinWeight, rule.MaxWeight, rule.Style, rule.Display));
+        Assert.Empty(rule.UnicodeRanges);
+    }
+
+    [Theory]
+    [InlineData("@font-face { src: url(x.ttf) }")]
+    [InlineData("@font-face { font-family: X }")]
+    public void Font_face_without_family_or_source_is_dropped(string css)
+    {
+        Assert.Empty(CreateParser().ParseStyleSheet(css, new CssParseOptions(Base, CssOrigin.Author)).Rules);
+    }
+
+    [Fact]
     public void Compound_selector_with_type_class_id_and_attribute()
     {
         var selector = Single(CreateParser().ParseSelector("a.big#main[href]"));
@@ -545,7 +589,8 @@ public abstract class CssParserContract
         var sheet = CreateParser().ParseStyleSheet(
             "@font-face { font-family: x; src: url(x.woff) } @keyframes k { from { opacity: 0 } } p { color: red }", Author());
 
-        Assert.IsType<StyleRule>(Assert.Single(sheet.Rules));
+        // @font-face is supported since #1153; @keyframes is still dropped.
+        Assert.Collection(sheet.Rules, rule => Assert.IsType<FontFaceRule>(rule), rule => Assert.IsType<StyleRule>(rule));
     }
 
     [Fact]

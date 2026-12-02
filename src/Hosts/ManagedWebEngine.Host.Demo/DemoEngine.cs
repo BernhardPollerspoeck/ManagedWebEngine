@@ -32,7 +32,7 @@ internal static class DemoEngine
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),
             Fonts = fonts,
-            Shaper = new HarfBuzzTextShaper(fonts),
+            Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
             LineBreaker = new UnicodeLineBreaker(),
             BidiResolver = new UnicodeBidiResolver(),
             Layout = services => new LayoutEngine(services),

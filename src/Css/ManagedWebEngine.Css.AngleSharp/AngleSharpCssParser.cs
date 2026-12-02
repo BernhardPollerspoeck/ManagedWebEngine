@@ -11,7 +11,7 @@ namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
 /// <see cref="ICssParser"/> on AngleSharp.Css: CSS text in, the own stylesheet model out. Never throws;
-/// invalid declarations and rules are dropped, as are @font-face and @keyframes (design Q7).
+/// invalid declarations and rules are dropped, as is @keyframes (design Q7).
 /// </summary>
 public sealed partial class AngleSharpCssParser : ICssParser
 {
@@ -99,6 +99,9 @@ public sealed partial class AngleSharpCssParser : ICssParser
                         result.Add(new ImportRule(url, importMedia) { Layered = layered, LayerName = layerName });
                     }
 
+                    break;
+                case ICssFontFaceRule fontFace when FontFaceMapper.Map(fontFace, baseUrl) is { } face:
+                    result.Add(face);
                     break;
             }
         }

@@ -37,11 +37,52 @@ public sealed class FixedAdvanceFontSystem : IFontSystem
 
     public FontFace Get(FontFaceId id) => _faces[id];
 
-    private FontFace Add(ReadOnlyMemory<byte> data)
+    /// <summary>Web fonts with the same synthetic metrics; a query whose family list names one of them gets it.</summary>
+    public IPageFontSystem CreatePageFonts() => new PageFonts(this);
+
+    private FontFace Add(ReadOnlyMemory<byte> data, string family = "Test")
     {
-        var face = new FontFace(new FontFaceId(_faces.Count + 1), "Test", 400, FontSlant.Upright, data, 0, 1000, DesignMetrics);
+        var face = new FontFace(new FontFaceId(_faces.Count + 1), family, 400, FontSlant.Upright, data, 0, 1000, DesignMetrics);
         _faces.Add(face.Id, face);
         return face;
+    }
+
+    private sealed class PageFonts(FixedAdvanceFontSystem fonts) : IPageFontSystem
+    {
+        private readonly List<FontFace> _web = [];
+
+        public FontFace Match(in FontQuery query)
+        {
+            foreach (var family in query.Families)
+            {
+                if (_web.FirstOrDefault(face => string.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase)) is { } web)
+                {
+                    return web;
+                }
+            }
+
+            return fonts.Face;
+        }
+
+        public FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language) => Match(query);
+
+        public FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0) => fonts.Load(fontData, collectionIndex);
+
+        public FontFace Get(FontFaceId id) => fonts.Get(id);
+
+        public IPageFontSystem CreatePageFonts() => fonts.CreatePageFonts();
+
+        public FontFace AddWebFont(ReadOnlyMemory<byte> fontData, WebFontDescriptor descriptor)
+        {
+            fonts.Load(fontData);
+            var face = fonts.Add(fontData, descriptor.Family);
+            _web.Add(face);
+            return face;
+        }
+
+        public void Clear() => _web.Clear();
+
+        public void Dispose() => Clear();
     }
 }
 

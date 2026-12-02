@@ -7,11 +7,12 @@ using ManagedWebEngine.Layout;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Core;
 
 /// <summary>
-/// One page on the engine thread: navigation (load, parse, style sheets, images), the load state, and the rendering
+/// One page on the engine thread: navigation (load, parse, style sheets, web fonts, images), the load state, and the rendering
 /// update with frame delivery (design sections 4.8 and 5). Every member runs on the engine thread.
 /// </summary>
 internal sealed class Page : IDisposable
@@ -29,6 +30,8 @@ internal sealed class Page : IDisposable
     private readonly InProcessConnection _connection;
     private readonly ResourceLoader _loader;
     private readonly ImageCache _images;
+    private readonly IPageFontSystem _fonts;
+    private readonly ITextShaper _shaper;
     private readonly IStyleEngine _styleEngine;
     private readonly RenderingPipeline _pipeline;
 
@@ -62,9 +65,11 @@ internal sealed class Page : IDisposable
         Height = height;
         DeviceScale = deviceScale;
         _loader = new ResourceLoader(services.Http);
-        _images = new ImageCache(services.Fonts);
+        _fonts = services.Fonts.CreatePageFonts();
+        _shaper = services.Shaper(_fonts);
+        _images = new ImageCache(_fonts);
         _styleEngine = services.StyleEngine(services.CssParser);
-        var layout = services.Layout(new LayoutServices(services.Fonts, services.Shaper, services.LineBreaker, _images,
+        var layout = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, _images,
             services.FormattingContexts) { BidiResolver = services.BidiResolver });
         _pipeline = new RenderingPipeline(_styleEngine, layout, services.PaintPhase, services.Paint, _images);
     }
@@ -371,6 +376,9 @@ internal sealed class Page : IDisposable
             _connection.FrameBuffers.Release(buffer);
             _unackedFrame = null;
         }
+
+        (_shaper as IDisposable)?.Dispose();
+        _fonts.Dispose();
     }
 
     private void Publish(EngineMessage message) => _connection.Publish(message);
@@ -437,7 +445,8 @@ internal sealed class Page : IDisposable
 
     /// <summary>
     /// Hands the document to the page: style sheets first, then the document becomes the page's (so the first rendering
-    /// update already has its sheets), then images; Complete when all are done. Until then the previous document stays.
+    /// update already has its sheets), then web fonts and images; Complete when all are done. Until then the previous
+    /// document stays. Text is laid out with the fallback fonts until its web font arrives, then laid out again.
     /// </summary>
     private async Task ShowDocumentAsync(Document document, CancellationToken cancellationToken)
     {
@@ -460,17 +469,30 @@ internal sealed class Page : IDisposable
         _completeSent = false;
         _images.Clear();
         _images.BaseUrl = baseUrl;
+        _fonts.Clear();
         _needsFrame = true;
 
         // The computed styles name the background images; the first rendering update runs while the images load.
         _styleEngine.UpdateStyles(document, StyleEnvironment);
         var imageUrls = CollectImageUrls(document, baseUrl);
-        await Task.WhenAll(imageUrls.Select(url => LoadImageAsync(document, url, cancellationToken)));
+        var fontFaces = sheets.SelectMany(sheet => FontFaces(sheet.Rules));
+        await Task.WhenAll(imageUrls.Select(url => LoadImageAsync(document, url, cancellationToken))
+            .Concat(fontFaces.Select(rule => LoadFontAsync(document, rule, cancellationToken))));
         cancellationToken.ThrowIfCancellationRequested();
 
         _loadsDone = true;
         _needsFrame = true;
     }
+
+    // The @font-face rules of a sheet, also those inside cascade layers (an imported sheet with layer() is one) and
+    // inside @supports blocks whose condition holds (#1146).
+    private static IEnumerable<FontFaceRule> FontFaces(IEnumerable<CssRule> rules) => rules.SelectMany(rule => rule switch
+    {
+        FontFaceRule face => [face],
+        LayerBlockRule layer => FontFaces(layer.Rules),
+        SupportsRule { Supported: true } supports => FontFaces(supports.Rules),
+        _ => Enumerable.Empty<FontFaceRule>(),
+    });
 
     private async Task<IReadOnlyList<StyleSheet>> LoadStyleSheetsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
     {
@@ -585,6 +607,75 @@ internal sealed class Page : IDisposable
             // A broken image stays broken; the load still counts as done.
         }
     }
+
+    /// <summary>
+    /// Loads the first source of an @font-face rule that gives a usable font (url() in a supported format, fetched through
+    /// the Net contract, or local() of an installed font) and adds it to the page's fonts. A broken file falls through to
+    /// the next source; with none the text keeps its fallback font.
+    /// </summary>
+    private async Task LoadFontAsync(Document document, FontFaceRule rule, CancellationToken cancellationToken)
+    {
+        var descriptor = new WebFontDescriptor(rule.Family)
+        {
+            MinWeight = rule.MinWeight,
+            MaxWeight = rule.MaxWeight,
+            Slant = rule.Style switch { FontStyle.Italic => FontSlant.Italic, FontStyle.Oblique => FontSlant.Oblique, _ => FontSlant.Upright },
+            MinStretch = rule.MinStretch,
+            MaxStretch = rule.MaxStretch,
+            UnicodeRanges = rule.UnicodeRanges.Select(range => new CodePointRange(range.First, range.Last)).ToList(),
+        };
+        foreach (var source in rule.Sources)
+        {
+            ReadOnlyMemory<byte>? data = null;
+            if (source.LocalName is { } local)
+            {
+                var installed = _services.Fonts.Match(new FontQuery([local], descriptor.MinWeight, descriptor.Slant));
+                if (string.Equals(installed.FamilyName, local, StringComparison.OrdinalIgnoreCase))
+                {
+                    data = installed.Data;
+                }
+            }
+            else if (source.Url is { } url && IsSupportedFontFormat(source.Format))
+            {
+                try
+                {
+                    var resource = await _loader.LoadAsync(url, RequestDestination.Font, cancellationToken);
+                    if (resource.Status is >= 200 and < 300)
+                    {
+                        data = resource.Body;
+                    }
+                }
+                catch (NetException)
+                {
+                    // An unreachable source falls through to the next one.
+                }
+            }
+
+            if (cancellationToken.IsCancellationRequested || _document != document)
+            {
+                return;
+            }
+
+            if (data is not { } bytes)
+            {
+                continue;
+            }
+
+            try
+            {
+                _fonts.AddWebFont(bytes, descriptor);
+                document.MarkLayoutDirty();
+                return;
+            }
+            catch (FontLoadException)
+            {
+                // A broken font file: try the next source.
+            }
+        }
+    }
+
+    /// <summary>TrueType, OpenType and WOFF 1.0; a source without format() is tried. WOFF2 is not supported yet.</summary>
+    private static bool IsSupportedFontFormat(string? format) => format is null or "truetype" or "opentype" or "woff";
 
     private static List<Url> CollectImageUrls(Document document, Url baseUrl)
     {

@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Text.HarfBuzz;
 
 /// <summary>
 /// Shapes text with HarfBuzz. Splits the text into runs by font (fallback per character where the primary face has no
-/// glyph) and by script, and shapes each run in the given direction. Works with any <see cref="IFontSystem"/>: it opens
+/// glyph, or where the code point is outside its unicode-range) and by script, and shapes each run in the given direction. Works with any <see cref="IFontSystem"/>: it opens
 /// the faces from <see cref="FontFace.Data"/>. One instance per engine thread.
 /// </summary>
 public sealed class HarfBuzzTextShaper(IFontSystem fonts) : ITextShaper, IDisposable
@@ -87,7 +87,7 @@ public sealed class HarfBuzzTextShaper(IFontSystem fonts) : ITextShaper, IDispos
 
     private FontFace FaceFor(int codePoint, FontFace primary, in ShapeOptions options)
     {
-        if (codePoint < 0x20 || File(primary).HasGlyph(codePoint))
+        if (codePoint < 0x20 || (primary.Covers(codePoint) && File(primary).HasGlyph(codePoint)))
         {
             return primary;
         }

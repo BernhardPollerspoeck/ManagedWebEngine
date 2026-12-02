@@ -11,11 +11,53 @@ public interface IFontSystem
     /// <summary>A face that has a glyph for the code point, for fallback. Null if no installed face has one.</summary>
     FontFace? MatchForCodePoint(int codePoint, in FontQuery query, string? language);
 
-    /// <summary>Faces from bytes (web fonts later; test fonts now). A broken font file throws <see cref="FontLoadException"/>.</summary>
+    /// <summary>Faces from bytes (test fonts; web fonts go through <see cref="CreatePageFonts"/>). A broken font file throws <see cref="FontLoadException"/>.</summary>
     FontFace Load(ReadOnlyMemory<byte> fontData, int collectionIndex = 0);
 
     FontFace Get(FontFaceId id);
+
+    /// <summary>A new, empty set of web fonts for one page, on top of this font system.</summary>
+    IPageFontSystem CreatePageFonts();
 }
+
+/// <summary>
+/// The fonts of one page: its web fonts (@font-face) on top of the shared font system. In family matching the page's web
+/// fonts come first; faces it does not have come from the shared font system. Face ids are unique across both, so
+/// <see cref="IFontSystem.Get"/> answers for either. Used by one engine thread.
+/// </summary>
+public interface IPageFontSystem : IFontSystem, IDisposable
+{
+    /// <summary>
+    /// Adds a web font face (TrueType, OpenType or WOFF 1.0 bytes) under the descriptor's family, weight, slant and
+    /// unicode-range. A broken or unsupported font file throws <see cref="FontLoadException"/>.
+    /// </summary>
+    FontFace AddWebFont(ReadOnlyMemory<byte> fontData, WebFontDescriptor descriptor);
+
+    /// <summary>Forgets every web font of the page (a new document).</summary>
+    void Clear();
+}
+
+/// <summary>
+/// The @font-face descriptors of a web font. Weight and stretch are ranges (a single value has Min == Max); an empty
+/// <see cref="UnicodeRanges"/> covers every code point.
+/// </summary>
+public sealed record WebFontDescriptor(string Family)
+{
+    public int MinWeight { get; init; } = 400;
+
+    public int MaxWeight { get; init; } = 400;
+
+    public FontSlant Slant { get; init; }
+
+    public int MinStretch { get; init; } = 100;
+
+    public int MaxStretch { get; init; } = 100;
+
+    public IReadOnlyList<CodePointRange> UnicodeRanges { get; init; } = [];
+}
+
+/// <summary>A range of code points, both ends included (unicode-range).</summary>
+public readonly record struct CodePointRange(int First, int Last);
 
 public readonly record struct FontQuery(IReadOnlyList<string> Families, int Weight, FontSlant Slant, int Stretch = 100);
 
@@ -58,6 +100,28 @@ public sealed class FontFace
     public int CollectionIndex { get; }
 
     public int UnitsPerEm { get; }
+
+    /// <summary>The code points the face is used for (a web font's unicode-range); empty for every code point.</summary>
+    public IReadOnlyList<CodePointRange> UnicodeRanges { get; init; } = [];
+
+    /// <summary>True if the face is used for the code point: its <see cref="UnicodeRanges"/> are empty or contain it.</summary>
+    public bool Covers(int codePoint)
+    {
+        if (UnicodeRanges.Count == 0)
+        {
+            return true;
+        }
+
+        foreach (var range in UnicodeRanges)
+        {
+            if (codePoint >= range.First && codePoint <= range.Last)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Ascent, descent, line gap, x-height, cap height, underline position/thickness.</summary>
     public FontMetrics GetMetrics(float sizePx)

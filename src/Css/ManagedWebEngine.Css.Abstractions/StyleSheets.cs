@@ -42,6 +42,36 @@ public sealed record ImportRule(Url Url, MediaQueryList Media) : CssRule
 }
 
 /// <summary>
+/// An @font-face rule (CSS Fonts 4, section 4). Weight and stretch are ranges (a single value has Min == Max); the URLs
+/// of the sources are resolved against the sheet's URL. An empty <see cref="UnicodeRanges"/> covers every code point.
+/// </summary>
+public sealed record FontFaceRule(string Family, IReadOnlyList<FontFaceSource> Sources) : CssRule
+{
+    public int MinWeight { get; init; } = 400;
+
+    public int MaxWeight { get; init; } = 400;
+
+    public FontStyle Style { get; init; }
+
+    /// <summary>Percent of the normal width.</summary>
+    public int MinStretch { get; init; } = 100;
+
+    public int MaxStretch { get; init; } = 100;
+
+    public IReadOnlyList<UnicodeRange> UnicodeRanges { get; init; } = [];
+
+    public FontDisplay Display { get; init; }
+}
+
+/// <summary>One entry of src: a url() with its optional format() hint (lower case), or a local() font name.</summary>
+public sealed record FontFaceSource(Url? Url, string? LocalName, string? Format);
+
+/// <summary>A range of code points, both ends included.</summary>
+public readonly record struct UnicodeRange(int First, int Last);
+
+public enum FontDisplay : byte { Auto, Block, Swap, Fallback, Optional }
+
+/// <summary>
 /// <c>@supports</c>: the condition is evaluated by the parser, because only the parser knows which properties and values
 /// it maps ("supported" means the parser turns the declaration into at least one <see cref="Declaration"/>).
 /// </summary>
@@ -53,7 +83,7 @@ public sealed record LayerBlockRule(string? Name, IReadOnlyList<CssRule> Rules) 
 /// <summary><c>@layer a, b.c;</c>: declares the order of the layers without rules.</summary>
 public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;
 
-// @font-face, @keyframes: not in M1 (design Q7); the parser drops them.
+// @keyframes: not in M1 (design Q7); the parser drops them.
 
 public sealed record DeclarationBlock(IReadOnlyList<Declaration> Declarations)
 {
