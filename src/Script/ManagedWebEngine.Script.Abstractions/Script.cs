@@ -21,6 +21,17 @@ public interface IScriptRealm : IDisposable
     /// </summary>
     ScriptResult Evaluate(ScriptSource source);
 
+    /// <summary>
+    /// Runs a module script (an ES module) whose text the host already has. An external module script is evaluated under
+    /// its <see cref="ScriptSource.Url"/>, its key in the realm's module map: a URL that is already in the map is not
+    /// evaluated again. An <paramref name="inline"/> module script is never put into the map; its imports resolve against
+    /// <see cref="ScriptSource.Url"/>, the document's URL. Static imports and dynamic <c>import()</c> (also from classic
+    /// scripts) are resolved with <see cref="IScriptHost.ResolveModule"/> and fetched with <see cref="IScriptHost.LoadModule"/>,
+    /// each URL once per realm. A resolution, network or syntax error anywhere in the graph, a thrown exception or a hit
+    /// limit comes back as <see cref="ScriptResult.Error"/>; the realm stays usable.
+    /// </summary>
+    ScriptResult EvaluateModule(ScriptSource source, bool inline = false);
+
     /// <summary>Calls a callback the script handed to the host (a timer or microtask callback) under the same limits.</summary>
     ScriptResult Invoke(ScriptCallback callback);
 
@@ -111,6 +122,20 @@ public interface IScriptHost
 
     /// <summary><c>queueMicrotask</c>: the callback runs at the next microtask checkpoint of the event loop.</summary>
     void QueueMicrotask(ScriptCallback callback);
+
+    /// <summary>
+    /// The absolute URL a module specifier names, resolved against <paramref name="referrerUrl"/> (the URL of the importing
+    /// module, or the document's URL for inline module scripts and classic scripts) and the document's import map; null if
+    /// the specifier cannot be resolved (for example a bare specifier the import map does not name).
+    /// </summary>
+    string? ResolveModule(string specifier, string referrerUrl);
+
+    /// <summary>
+    /// The text of the module script at <paramref name="url"/> (a URL <see cref="ResolveModule"/> gave), fetched by the host
+    /// so the page's proxy, cookies and cache apply; null if it could not be loaded (the host reports why). Called on the
+    /// engine thread while a module graph is evaluated, and blocks it until the module is there.
+    /// </summary>
+    ScriptSource? LoadModule(string url);
 }
 
 public enum ScriptConsoleLevel
