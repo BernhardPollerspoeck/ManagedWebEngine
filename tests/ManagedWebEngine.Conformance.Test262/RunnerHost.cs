@@ -56,6 +56,13 @@ internal sealed class RunnerHost : IScriptHost
     public IReadOnlyList<Element> QuerySelectorAll(Node root, string selectors) =>
         throw new NotSupportedException("No DOM in test262 realms.");
 
+    public DocumentFragment ParseFragment(string markup, Element context) => throw new NotSupportedException("No DOM in test262 realms.");
+
+    public string SerializeNode(Node node, bool includeNode) => throw new NotSupportedException("No DOM in test262 realms.");
+
+    public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text) =>
+        throw new NotSupportedException("No DOM in test262 realms.");
+
     /// <summary>The next callback to run: a microtask first, else the timer with the smallest delay; null when both are empty.</summary>
     public ScriptCallback? Next()
     {
