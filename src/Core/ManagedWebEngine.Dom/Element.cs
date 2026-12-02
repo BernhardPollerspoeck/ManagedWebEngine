@@ -122,6 +122,12 @@ public class Element : Node
     /// <summary>Called by the style engine after it handled the state changes.</summary>
     public void ClearChangedState() => ChangedState = ElementState.None;
 
+    /// <summary>
+    /// The 1-based line of the element's start tag in the document's source, set by the HTML parser for the inspector (the
+    /// line of a style element's rules); 0 if unknown (created by script, from a fragment).
+    /// </summary>
+    public int SourceLine { get; set; }
+
     /// <summary>Style slot (design section 2.5): written only by the style engine.</summary>
     public object? StyleData { get; set; }
 

@@ -94,6 +94,12 @@ public sealed class WebView : Control
     /// <summary>A console line of the page's scripts (console.log and the others, uncaught script errors).</summary>
     public event EventHandler<WebViewConsoleMessageEventArgs>? ConsoleMessageReceived;
 
+    /// <summary>
+    /// Every engine message of the view's page, on the UI thread, before the view handles it: the view is the connection's
+    /// one reader, so a host passes the messages on to other parts that talk to the same page (the DevTools inspector).
+    /// </summary>
+    public event EventHandler<EngineMessage>? EngineMessageReceived;
+
     /// <summary>The engine's end of the channel; set it before the view is shown. The host owns and disposes it.</summary>
     public IEngineConnection? Connection { get; set; }
 
@@ -279,6 +285,7 @@ public sealed class WebView : Control
             return;
         }
 
+        EngineMessageReceived?.Invoke(this, message);
         switch (message)
         {
             case Host.NavigationStarted started when started.Navigation == _currentNavigation:

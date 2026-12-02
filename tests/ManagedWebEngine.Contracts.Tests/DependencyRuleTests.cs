@@ -91,6 +91,18 @@ public sealed class DependencyRuleTests
         Assert.Empty(web.PackageReferences);
     }
 
+    // Section 6: the Avalonia controls carry no engine: Host.Abstractions and Avalonia only.
+    [Theory]
+    [InlineData("ManagedWebEngine.Host.Avalonia")]
+    [InlineData("ManagedWebEngine.Host.Avalonia.DevTools")]
+    public void Avalonia_controls_reference_only_host_abstractions_and_avalonia(string name)
+    {
+        var project = Projects[name];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions"], project.ProjectReferences);
+        Assert.Equal(["Avalonia"], project.PackageReferences);
+    }
+
     private static bool IsContract(string name) =>
         name == "ManagedWebEngine.Dom" || name.EndsWith(".Abstractions", StringComparison.Ordinal);
 

@@ -64,6 +64,9 @@ internal sealed class BrowsingContext : IDisposable
 
     public RenderingPipeline Pipeline { get; }
 
+    /// <summary>The style engine of the context's documents (the inspector reads the matched rules from it).</summary>
+    public IStyleEngine StyleEngine => _styleEngine;
+
     public Document? Document { get; private set; }
 
     public Url? BaseUrl { get; private set; }
@@ -756,7 +759,8 @@ internal sealed class BrowsingContext : IDisposable
         {
             if (element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
-                var sheet = ParseSheet(element.TextContent ?? string.Empty, baseUrl, document.Mode);
+                // The rules' lines count in the document: the style element's text starts on the line of its start tag.
+                var sheet = ParseSheet(element.TextContent ?? string.Empty, baseUrl, document.Mode, element.SourceLine);
                 pending.Add(WithImportsAsync(sheet, document, 0, cancellationToken));
             }
             else if (element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)
@@ -834,8 +838,8 @@ internal sealed class BrowsingContext : IDisposable
         return result;
     }
 
-    private StyleSheet ParseSheet(string text, Url baseUrl, DocumentMode mode) =>
-        _page.Services.CssParser.ParseStyleSheet(text, new CssParseOptions(baseUrl, CssOrigin.Author) { Mode = mode });
+    private StyleSheet ParseSheet(string text, Url baseUrl, DocumentMode mode, int firstLine = 1) =>
+        _page.Services.CssParser.ParseStyleSheet(text, new CssParseOptions(baseUrl, CssOrigin.Author) { Mode = mode, FirstLine = firstLine });
 
     private async Task LoadImageAsync(Document document, Url url, CancellationToken cancellationToken)
     {

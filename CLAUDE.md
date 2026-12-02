@@ -34,7 +34,8 @@ src/Script/ManagedWebEngine.Script.Jint   IScriptEngine on Jint (BSD-2-Clause): 
 src/Tooling/ManagedWebEngine.Cdp      minimal Chrome DevTools Protocol server (Kestrel from the ASP.NET Core shared framework): HTTP endpoints, WebSocket sessions and domains on top of IEngineConnection, references only Host.Abstractions
 src/Hosts/ManagedWebEngine.Host.Headless   headless host: HeadlessRenderer (page to PNG, own PNG encoder), the console commands "render" and "serve" (CDP); HeadlessEngine.cs is its composition root, the only place that names implementations
 src/Hosts/ManagedWebEngine.Host.Avalonia   the NuGet Avalonia control WebView (for Vandle): page surface, scrollbar, navigation, back/forward history, events, zoom; references only Host.Abstractions and Avalonia, the host passes an IEngineConnection; README.md is the package's readme
-src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app) on WebView: address bar, back/forward/reload, Ctrl+Plus/Minus/0 zoom; DemoEngine.cs is its composition root
+src/Hosts/ManagedWebEngine.Host.Avalonia.DevTools   the NuGet Avalonia control DevToolsView (F12 inspector, for Vandle as a tab): DOM tree, highlight of the hovered element, matched rules, box model and computed style of the selected element, "Select element" mode; talks only through the host messages (the host passes the page's messages to HandleMessage, e.g. from WebView.EngineMessageReceived); references only Host.Abstractions and Avalonia; README.md is the package's readme
+src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app) on WebView: address bar, back/forward/reload, Ctrl+Plus/Minus/0 zoom, F12 docks the inspector (DevToolsView) below the page; DemoEngine.cs is its composition root
 src/Hosts/ManagedWebEngine.Host.Web   the test browser as a web host (Kestrel from the ASP.NET Core shared framework): a static client page (wwwroot/, embedded) drives one engine page per WebSocket; frames as PNG, input, history, console, timings, source, viewport and screenshots; it uses the headless host's composition root, PNG encoder and full-page renderer, and the demo's AddressNormalizer.cs and StartPage.html as linked files
 src/Tooling/ManagedWebEngine.Mcp   the MCP server for agents (stdio): one page driven through the host messages, history kept by the server; it uses the headless host's composition root
 src/Accessibility/ManagedWebEngine.Accessibility   the accessibility tree (roles from HTML-AAM and ARIA, accname 1.2 names, states, bounds from the fragments); a library Core uses, no contract of its own
@@ -49,7 +50,8 @@ tests/ManagedWebEngine.Paint.Skia.Tests  unit tests of the Skia paint backend: d
 tests/ManagedWebEngine.Host.Headless.Tests   PNG encoder tests and the end-to-end tests (local HTTP server and files rendered to PNG, pixels checked)
 tests/ManagedWebEngine.Cdp.Tests     the CDP server with the real engine against a ClientWebSocket client on a free port, and the serve command as a process (stopped by Browser.close, SIGINT and SIGTERM)
 tests/ManagedWebEngine.Host.Avalonia.Tests   unit tests of WebView (history, events, link handling, zoom) in a headless window against the scripted engine connection
-tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, window title, zoom steps) and the window screenshots `screenshots/demo/start-page.png` and `start-page-zoom-150.png` on Avalonia's headless platform; no real window opens
+tests/ManagedWebEngine.Host.Avalonia.DevTools.Tests   unit tests of DevToolsView (tree expand, selection, style pane, highlight and inspect messages) in a headless window against the scripted engine connection
+tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, window title, zoom steps) and the window screenshots `screenshots/demo/start-page.png`, `start-page-zoom-150.png`, `selection.png` and `inspector.png` (F12 open, the heading selected and highlighted) on Avalonia's headless platform; no real window opens
 tests/ManagedWebEngine.Host.Web.Tests   the web host in process on a free port with the real engine against a ClientWebSocket client (local pages in Pages/), its command line as a process (SIGINT, SIGTERM, wrong arguments), and the frame screenshots `screenshots/web-host/reference-page.png` and `reference-page-phone.png`
 tests/ManagedWebEngine.Mcp.Tests      the MCP tools called through an in-process MCP client and server over pipes, against the local pages in Pages/
 tests/ManagedWebEngine.Accessibility.Tests   role mapping, accname fixtures (the spec's examples) and tree tests on parsed HTML without layout
@@ -93,7 +95,7 @@ dotnet pack -c Release -o artifacts/packages
 
 - Build output: libraries under each project's `bin/`, NuGet packages under `artifacts/packages/`.
 - `dotnet test` runs on Microsoft.Testing.Platform (set in `global.json`). One project: `dotnet test --project tests/ManagedWebEngine.Dom.Tests -c Release`. A filter: add `--filter-method "*Attribute*"`.
-- Whoever adds a host adds to this file how it builds and which program starts (and, for a desktop app, its short name of lower-case letters, digits and hyphens). The Avalonia control for Vandle is `ManagedWebEngine.Host.Avalonia` (a library, packed by `dotnet pack`; nothing to start).
+- Whoever adds a host adds to this file how it builds and which program starts (and, for a desktop app, its short name of lower-case letters, digits and hyphens). The Avalonia controls for Vandle are `ManagedWebEngine.Host.Avalonia` and the inspector `ManagedWebEngine.Host.Avalonia.DevTools` (libraries, packed by `dotnet pack`; nothing to start).
 
 ### Render a page with the headless host
 
@@ -190,7 +192,7 @@ The demo window is an Avalonia desktop app (`src/Hosts/ManagedWebEngine.Host.Dem
 - Output folder: `artifacts/demo-win-x64` (only built files: the exe, the .NET runtime, the managed assemblies, the native `libSkiaSharp.dll` and `libHarfBuzzSharp.dll`, and `StartPage.html`)
 - Program that starts: `ManagedWebEngine.Host.Demo.exe [url-or-file]`
 - On a Linux desktop, for developers: `dotnet run --project src/Hosts/ManagedWebEngine.Host.Demo -c Release -- [url-or-file]` (not tested in CI).
-- Without an argument it opens the built-in start page (`StartPage.html` next to the program). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page (25 to 500 %). In the address bar, Enter navigates; an address without a scheme gets `https://`, a local path becomes a `file:` URL. Unexpected errors show in a red bar and are logged to `mwe-demo.log` in the user's local application data folder (`ManagedWebEngine/`); the pages' console lines are logged there too.
+- Without an argument it opens the built-in start page (`StartPage.html` next to the program). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page (25 to 500 %). F12 docks the inspector below the page (resizable; F12 again closes it): the DOM tree, hovering a node highlights it in the page, selecting one shows its matched CSS rules with source and line, its box model and computed style; "Select element" picks the next clicked element in the page. In the address bar, Enter navigates; an address without a scheme gets `https://`, a local path becomes a `file:` URL. Unexpected errors show in a red bar and are logged to `mwe-demo.log` in the user's local application data folder (`ManagedWebEngine/`); the pages' console lines are logged there too.
 - The demo uses the system fonts (with the embedded Noto fonts as fallback), unlike the headless host.
 
 ## Automated test suite

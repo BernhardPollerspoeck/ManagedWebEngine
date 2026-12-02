@@ -46,7 +46,8 @@ public sealed partial class AngleSharpCssParser : ICssParser
         var importLayers = ExtractImportLayers(text, out var rewritten);
         var sheet = _parser.ParseStyleSheet(rewritten);
         var importIndex = 0;
-        return new StyleSheet(MapRules(sheet.Rules, options.BaseUrl, importLayers, ref importIndex), options.BaseUrl, options.Origin);
+        var lines = new RuleLines(rewritten, Math.Max(0, options.FirstLine - 1));
+        return new StyleSheet(MapRules(sheet.Rules, options.BaseUrl, importLayers, ref importIndex, lines), options.BaseUrl, options.Origin);
     }
 
     public DeclarationBlock ParseDeclarations(string text, in CssParseOptions options)
@@ -77,7 +78,8 @@ public sealed partial class AngleSharpCssParser : ICssParser
         return style is not null && DeclarationMapper.Map(style, UserAgentStyleSheet.BaseUrl).Declarations.Count > 0;
     }
 
-    private List<CssRule> MapRules(ICssRuleList rules, Url baseUrl, List<(bool Layered, string? Name)> importLayers, ref int importIndex)
+    private List<CssRule> MapRules(ICssRuleList rules, Url baseUrl, List<(bool Layered, string? Name)> importLayers, ref int importIndex,
+        RuleLines lines)
     {
         var result = new List<CssRule>();
         foreach (var rule in rules)
@@ -85,14 +87,18 @@ public sealed partial class AngleSharpCssParser : ICssParser
             switch (rule)
             {
                 case ICssStyleRule style when style.Selector is not null && SelectorMapper.Map(style.Selector) is { } selectors:
-                    result.Add(new StyleRule(selectors, DeclarationMapper.Map(style.Style, baseUrl)));
+                    result.Add(new StyleRule(selectors, DeclarationMapper.Map(style.Style, baseUrl))
+                    {
+                        SelectorText = style.SelectorText,
+                        Line = lines.Find(style.SelectorText),
+                    });
                     break;
                 case ICssMediaRule media:
-                    result.Add(new MediaRule(MapMedia(media.Media), MapRules(media.Rules, baseUrl, importLayers, ref importIndex)));
+                    result.Add(new MediaRule(MapMedia(media.Media), MapRules(media.Rules, baseUrl, importLayers, ref importIndex, lines)));
                     break;
                 case ICssSupportsRule supports:
                     var condition = supports.ConditionText ?? string.Empty;
-                    result.Add(new SupportsRule(condition, new SupportsEvaluator(condition, this).Evaluate(), MapRules(supports.Rules, baseUrl, importLayers, ref importIndex)));
+                    result.Add(new SupportsRule(condition, new SupportsEvaluator(condition, this).Evaluate(), MapRules(supports.Rules, baseUrl, importLayers, ref importIndex, lines)));
                     break;
                 case ICssLayerRule { IsStatement: true } layer:
                     var names = layer.Name.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -104,7 +110,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
                     break;
                 case ICssLayerRule layer:
                     var name = string.IsNullOrWhiteSpace(layer.Name) ? null : layer.Name.Trim();
-                    result.Add(new LayerBlockRule(name, MapRules(layer.Rules, baseUrl, importLayers, ref importIndex)));
+                    result.Add(new LayerBlockRule(name, MapRules(layer.Rules, baseUrl, importLayers, ref importIndex, lines)));
                     break;
                 case ICssImportRule import:
                     var (layered, layerName) = importIndex < importLayers.Count ? importLayers[importIndex] : (false, null);

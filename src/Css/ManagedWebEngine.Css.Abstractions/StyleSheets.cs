@@ -19,6 +19,12 @@ public readonly record struct CssParseOptions(Url BaseUrl, CssOrigin Origin)
 {
     /// <summary>Quirks: unitless lengths, case-insensitive class/id.</summary>
     public DocumentMode Mode { get; init; }
+
+    /// <summary>
+    /// The line of the source the text starts at (a style element's line in its document), so <see cref="StyleRule.Line"/>
+    /// counts in that source; 1 (or 0, the default) for a sheet of its own.
+    /// </summary>
+    public int FirstLine { get; init; }
 }
 
 public enum CssOrigin : byte { UserAgent, User, Author }
@@ -27,7 +33,14 @@ public sealed record StyleSheet(IReadOnlyList<CssRule> Rules, Url BaseUrl, CssOr
 
 public abstract record CssRule;
 
-public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule;
+public sealed record StyleRule(SelectorList Selectors, DeclarationBlock Declarations) : CssRule
+{
+    /// <summary>The selector list as text (for the inspector); empty if the parser does not keep it.</summary>
+    public string SelectorText { get; init; } = string.Empty;
+
+    /// <summary>The 1-based line of the rule's selector in the sheet's text (for the inspector); 0 if unknown.</summary>
+    public int Line { get; init; }
+}
 
 public sealed record MediaRule(MediaQueryList Media, IReadOnlyList<CssRule> Rules) : CssRule;
 

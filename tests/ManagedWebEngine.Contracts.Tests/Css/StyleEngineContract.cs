@@ -407,6 +407,36 @@ public abstract class StyleEngineContract
         Assert.Empty(engine.ResolveKeyframes(p, "K"));
     }
 
+    [Fact]
+    public void Matched_rules_come_highest_precedence_first_with_overridden_declarations()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p", ("id", "x"), ("class", "c"), ("style", "color: green"));
+        var engine = Engine(document, "p { color: red; margin-top: 3px } .c { color: blue } #x { color: navy !important } div { color: gray }");
+        engine.UpdateStyles(document, Environment);
+
+        var matched = engine.GetMatchedRules(p);
+
+        Assert.Null(matched[0].Rule);
+        Assert.Equal(["#x", ".c", "p"], matched.Skip(1).Where(m => m.Origin == CssOrigin.Author).Select(m => m.Rule!.SelectorText));
+        Assert.Contains(matched, m => m.Origin == CssOrigin.UserAgent);
+        Assert.All(matched.Where(m => m.Rule is not null), m => Assert.NotNull(m.Sheet));
+        var author = matched.Where(m => m.Origin == CssOrigin.Author && m.Rule is not null).ToList();
+        Assert.False(author[0].Declarations.Single().Overridden);
+        Assert.True(author[1].Declarations.Single().Overridden);
+        Assert.Equal([true, false], author[2].Declarations.Select(d => d.Overridden));
+        Assert.True(matched[0].Declarations.Single().Overridden);
+    }
+
+    [Fact]
+    public void Matched_rules_are_empty_before_the_first_update()
+    {
+        var (document, body) = Page();
+        var p = Add(document, body, "p");
+
+        Assert.Empty(CreateEngine(CreateParser()).GetMatchedRules(p));
+    }
+
     private void Update(Document document, string css) => Engine(document, css).UpdateStyles(document, Environment);
 
     private IStyleEngine Engine(Document document, string css)

@@ -402,6 +402,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void Pointer(PointerInput pointer)
     {
+        if (InspectPointer(pointer))
+        {
+            return;
+        }
+
         if (_drag is { } drag)
         {
             switch (pointer.Action)
@@ -721,7 +726,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
         var (paint, raster) = _top.Pipeline.Paint(fragments, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride,
-            _top.Scroll, _top.Selection.Range, _top.ElementScroll);
+            _top.Scroll, _top.Selection.Range, _top.ElementScroll, _highlight);
         AnimatesAfterLastFrame = false;
         foreach (var context in _top.Descendants())
         {
@@ -902,6 +907,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             _focusedContext = null;
             _drag = null;
             ResetSelection();
+            InspectorDocumentReplaced();
             _publishedDocumentSize = default;
             _interactiveSent = false;
             _completeSent = false;

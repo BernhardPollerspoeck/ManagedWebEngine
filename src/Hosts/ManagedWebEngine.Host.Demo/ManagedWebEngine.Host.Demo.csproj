@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.Host.Avalonia\ManagedWebEngine.Host.Avalonia.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Host.Avalonia.DevTools\ManagedWebEngine.Host.Avalonia.DevTools.csproj" />
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
   </ItemGroup>
   <ItemGroup>

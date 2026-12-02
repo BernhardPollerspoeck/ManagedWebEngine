@@ -27,6 +27,32 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Style_rules_keep_their_selector_text_and_source_line()
+    {
+        var css = "/* header\n comment */\np { color: red }\n\n@media screen {\n  div.a > span,\n  em { color: blue }\n}\nb::after { content: \"{\" }\ni { }";
+
+        var sheet = CreateParser().ParseStyleSheet(css, new CssParseOptions(Base, CssOrigin.Author));
+
+        var p = Assert.IsType<StyleRule>(sheet.Rules[0]);
+        Assert.Equal(("p", 3), (p.SelectorText, p.Line));
+        var nested = Assert.IsType<StyleRule>(Assert.IsType<MediaRule>(sheet.Rules[1]).Rules[0]);
+        Assert.Equal(6, nested.Line);
+        Assert.Contains("div.a", nested.SelectorText, StringComparison.Ordinal);
+        Assert.Contains("em", nested.SelectorText, StringComparison.Ordinal);
+        Assert.Equal(9, Assert.IsType<StyleRule>(sheet.Rules[2]).Line);
+        Assert.Equal(10, Assert.IsType<StyleRule>(sheet.Rules[3]).Line);
+    }
+
+    [Fact]
+    public void Rule_lines_count_from_the_first_line_of_the_options()
+    {
+        var sheet = CreateParser().ParseStyleSheet("p { color: red }\n\nem { color: blue }",
+            new CssParseOptions(Base, CssOrigin.Author) { FirstLine = 10 });
+
+        Assert.Equal([10, 12], sheet.Rules.OfType<StyleRule>().Select(r => r.Line));
+    }
+
+    [Fact]
     public void Font_face_rule_with_family_sources_ranges_and_display()
     {
         var sheet = CreateParser().ParseStyleSheet(

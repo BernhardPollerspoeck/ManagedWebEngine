@@ -26,19 +26,21 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
     /// <summary>
     /// Renders the document into the surface, with the viewport's top left corner at <paramref name="scroll"/> (CSS px,
-    /// clamped to the document's scrollable size after layout) with <paramref name="selection"/> highlighted, and copies its pixels (BGRA8 premultiplied) into
+    /// clamped to the document's scrollable size after layout) with <paramref name="selection"/> highlighted and the inspector's
+    /// overlay over <paramref name="highlight"/>, and copies its pixels (BGRA8 premultiplied) into
     /// <paramref name="destination"/>. Returns the fragments, the scroll position used and how long each phase took.
     /// </summary>
     public RenderedFrame Update(Document document, IRenderSurface surface, float devicePixelRatio, Span<byte> destination, int stride,
         Point scroll = default, TextRange? selection = null, Dictionary<Node, Point>? scrollOffsets = null,
-        AnimationTimeline? animations = null)
+        AnimationTimeline? animations = null, Node? highlight = null)
     {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
         scrollOffsets ??= [];
         var laidOut = LayOut(document, viewport, devicePixelRatio, scrollOffsets, animations);
         scroll = ClampScroll(scroll, laidOut.Fragments.DocumentSize, viewport);
-        var (paint, raster) = Paint(laidOut.Fragments, surface, devicePixelRatio, destination, stride, scroll, selection, scrollOffsets);
+        var (paint, raster) = Paint(laidOut.Fragments, surface, devicePixelRatio, destination, stride, scroll, selection, scrollOffsets,
+            highlight);
         return new RenderedFrame(laidOut.Fragments, scroll, laidOut.ScrollContainers, laidOut.Style, laidOut.Layout, paint, raster)
         {
             LaidOut = laidOut.LaidOut,
@@ -107,18 +109,25 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
     /// <summary>
     /// Paints laid-out fragments into the surface with the viewport's top left corner at <paramref name="scroll"/> (already
-    /// clamped) and the scroll containers at <paramref name="scrollOffsets"/>, and copies the pixels into
-    /// <paramref name="destination"/>. Returns how long the paint phase and the raster took.
+    /// clamped) and the scroll containers at <paramref name="scrollOffsets"/>, with the inspector's overlay over
+    /// <paramref name="highlight"/>, and copies the pixels into <paramref name="destination"/>. Returns how long the paint
+    /// phase and the raster took.
     /// </summary>
     public (TimeSpan Paint, TimeSpan Raster) Paint(FragmentTree fragments, IRenderSurface surface, float devicePixelRatio,
         Span<byte> destination, int stride, Point scroll, TextRange? selection = null,
-        IReadOnlyDictionary<Node, Point>? scrollOffsets = null)
+        IReadOnlyDictionary<Node, Point>? scrollOffsets = null, Node? highlight = null)
     {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
         var start = Stopwatch.GetTimestamp();
         var displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height),
             selection, scrollOffsets);
+        if (highlight is not null)
+        {
+            // The inspector's overlay over the highlighted node, on top of the page.
+            displayList = displayList with { Items = [.. displayList.Items, .. InspectorData.Overlay(fragments, highlight, scroll)] };
+        }
+
         var painted = Stopwatch.GetTimestamp();
         if (images is not null)
         {
