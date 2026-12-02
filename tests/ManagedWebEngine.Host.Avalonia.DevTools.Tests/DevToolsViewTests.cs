@@ -1,0 +1,224 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.LogicalTree;
+using Avalonia.Media;
+using Avalonia.Threading;
+using ManagedWebEngine.TestDoubles;
+
+namespace ManagedWebEngine.Host.Avalonia.DevTools.Tests;
+
+/// <summary>
+/// The inspector in a headless window against the scripted engine connection: what it sends, and what it shows for the
+/// engine's answers, which the test passes to <see cref="DevToolsView.HandleMessage"/> as the host would.
+/// </summary>
+public sealed class DevToolsViewTests
+{
+    // One headless Avalonia session for the test run; not disposed (disposing waits for its dispatcher thread forever).
+    private static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(TestApp));
+
+    private static readonly PageId Page = new(1);
+
+    private static readonly DomNode Doctype = new(10, DomNodeKind.DocumentType, "html", "", 0);
+    private static readonly DomNode Html = new(11, DomNodeKind.Element, "html", "", 2);
+    private static readonly DomNode Head = new(12, DomNodeKind.Element, "head", "", 0);
+    private static readonly DomNode Body = new(13, DomNodeKind.Element, "body", "", 1);
+    private static readonly DomNode Paragraph = new(14, DomNodeKind.Element, "p", "", 1);
+
+    [Fact]
+    public Task Opening_loads_the_top_level_and_expanding_a_node_asks_for_its_children() => Run((view, engine) =>
+    {
+        var open = Assert.IsType<GetDomChildren>(engine.Sent[1]);
+        Assert.Equal(new SetInspectorEnabled(Page, true), engine.Sent[0]);
+        Assert.Equal(0, open.ParentNodeId);
+        view.HandleMessage(new DomChildren(Page, open.RequestId, 0, [Doctype, Html], []));
+
+        Assert.Equal(2, view.Tree.Items.Count);
+        var html = view.ItemOf(Html.NodeId)!;
+        Assert.Single(html.Items); // the placeholder until expanded
+
+        html.IsExpanded = true;
+        var request = Assert.IsType<GetDomChildren>(engine.Sent[^1]);
+        Assert.Equal(Html.NodeId, request.ParentNodeId);
+        view.HandleMessage(new DomChildren(Page, request.RequestId, Html.NodeId, [Head, Body],
+            [new DomAttribute(Body.NodeId, "class", "main")]));
+
+        Assert.Equal([Head.NodeId, Body.NodeId], html.Items.Cast<TreeViewItem>().Select(i => (long)i.Tag!));
+        Assert.Equal("<body class=\"main\">", HeaderText(view.ItemOf(Body.NodeId)!));
+    });
+
+    [Fact]
+    public Task Selecting_a_node_asks_for_its_styles_and_box_and_highlights_it_and_the_style_pane_shows_them() => Run((view, engine) =>
+    {
+        LoadToParagraph(view, engine);
+
+        view.Tree.SelectedItem = view.ItemOf(Paragraph.NodeId);
+
+        Assert.Equal(Paragraph.NodeId, view.SelectedNodeId);
+        var styles = Assert.Single(engine.Sent.OfType<GetNodeStyles>());
+        var box = Assert.Single(engine.Sent.OfType<GetBoxModel>());
+        Assert.Equal(new HighlightNode(Page, Paragraph.NodeId), engine.Sent[^1]);
+
+        view.HandleMessage(new NodeStyles(Page, styles.RequestId, Paragraph.NodeId, true,
+            [
+                new MatchedCssRule("#x", "https://site.test/css/site.css", 12, CssRuleOrigin.Author),
+                new MatchedCssRule("p", "about:blank", 0, CssRuleOrigin.UserAgent),
+            ],
+            [
+                new CssDeclarationEntry(0, "color", "rgb(0, 0, 255)", false, false),
+                new CssDeclarationEntry(1, "margin-top", "16px", false, true),
+            ],
+            [new ComputedCssProperty("color", "rgb(0, 0, 255)")]));
+        view.HandleMessage(new NodeBoxModel(Page, box.RequestId, Paragraph.NodeId, true, new BoxRect(0, 0, 120, 40),
+            new BoxRect(10, 10, 100, 20), new BoxRect(10, 10, 100, 20), new BoxRect(10, 10, 100, 20)));
+
+        var texts = Texts(view.StylesPanel);
+        Assert.Contains("#x {", texts);
+        Assert.Contains("site.css:12", texts);
+        Assert.Contains("  color: rgb(0, 0, 255);", texts);
+        Assert.Contains("user agent stylesheet", texts);
+        Assert.Contains("margin: 120 × 40 at 0, 0", texts);
+        Assert.Contains("color: rgb(0, 0, 255)", texts);
+        var overridden = Blocks(view.StylesPanel).Single(t => t.Text == "  margin-top: 16px;");
+        Assert.Equal(TextDecorations.Strikethrough, overridden.TextDecorations);
+    });
+
+    [Fact]
+    public Task Hovering_a_node_highlights_it_and_leaving_goes_back_to_the_selection() => Run((view, engine) =>
+    {
+        LoadToParagraph(view, engine);
+        var body = view.ItemOf(Body.NodeId)!;
+
+        var window = (Window)TopLevel.GetTopLevel(view)!;
+        for (var i = 0; i < 5; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            window.UpdateLayout();
+        }
+
+
+        var header = (Border)body.Header!;
+        var center = header.TranslatePoint(new Point(header.Bounds.Width / 2, header.Bounds.Height / 2), window)!.Value;
+
+        window.MouseMove(center);
+        Assert.Equal(new HighlightNode(Page, Body.NodeId), engine.Sent[^1]);
+
+        window.MouseMove(new Point(790, 390));
+        Assert.Equal(new ClearHighlight(Page), engine.Sent[^1]);
+    });
+
+    [Fact]
+    public Task Select_element_mode_is_sent_and_an_inspected_element_is_revealed_and_selected() => Run((view, engine) =>
+    {
+        var open = Assert.IsType<GetDomChildren>(engine.Sent[1]);
+        view.HandleMessage(new DomChildren(Page, open.RequestId, 0, [Doctype, Html], []));
+
+        view.InspectButton.IsChecked = true;
+        Assert.Equal(new SetInspectMode(Page, true), engine.Sent[^1]);
+
+        view.HandleMessage(new NodeInspected(Page, Paragraph.NodeId, [Html, Body, Paragraph]));
+        Assert.False(view.InspectButton.IsChecked);
+        var htmlChildren = engine.Sent.OfType<GetDomChildren>().Last();
+        Assert.Equal(Html.NodeId, htmlChildren.ParentNodeId);
+        view.HandleMessage(new DomChildren(Page, htmlChildren.RequestId, Html.NodeId, [Head, Body], []));
+        var bodyChildren = engine.Sent.OfType<GetDomChildren>().Last();
+        Assert.Equal(Body.NodeId, bodyChildren.ParentNodeId);
+        view.HandleMessage(new DomChildren(Page, bodyChildren.RequestId, Body.NodeId, [Paragraph], []));
+
+        Assert.Equal(Paragraph.NodeId, view.SelectedNodeId);
+        Assert.Same(view.ItemOf(Paragraph.NodeId), view.Tree.SelectedItem);
+    });
+
+    [Fact]
+    public Task Dom_changes_reload_shown_children_and_a_new_document_reloads_the_tree() => Run((view, engine) =>
+    {
+        LoadToParagraph(view, engine);
+
+        view.HandleMessage(new DomChildrenChanged(Page, Body.NodeId, 2));
+        var reload = Assert.IsType<GetDomChildren>(engine.Sent[^1]);
+        Assert.Equal(Body.NodeId, reload.ParentNodeId);
+
+        view.HandleMessage(new DomNodeChanged(Page, Paragraph, [new DomAttribute(Paragraph.NodeId, "id", "x")]));
+        Assert.Equal("<p id=\"x\">", HeaderText(view.ItemOf(Paragraph.NodeId)!));
+
+        view.HandleMessage(new DomDocumentReplaced(Page));
+        Assert.Empty(view.Tree.Items);
+        Assert.Equal(0, Assert.IsType<GetDomChildren>(engine.Sent[^1]).ParentNodeId);
+    });
+
+    [Fact]
+    public Task Closing_turns_the_inspector_off_and_nothing_is_sent_while_closed() => Run((view, engine) =>
+    {
+        view.IsInspectorOpen = false;
+        Assert.Equal(new SetInspectorEnabled(Page, false), engine.Sent[^1]);
+        var count = engine.Sent.Count;
+
+        view.HandleMessage(new DomDocumentReplaced(Page));
+
+        Assert.Equal(count, engine.Sent.Count);
+    });
+
+    [Theory]
+    [InlineData("https://site.test/css/site.css?v=2", 7, CssRuleOrigin.Author, "site.css:7")]
+    [InlineData("data:text/html,...", 3, CssRuleOrigin.Author, "(inline):3")]
+    [InlineData("about:blank", 0, CssRuleOrigin.UserAgent, "user agent stylesheet")]
+    [InlineData("https://site.test/", 0, CssRuleOrigin.StyleAttribute, "style attribute")]
+    public void Source_text_names_the_sheet_and_line(string source, int line, CssRuleOrigin origin, string expected) =>
+        Assert.Equal(expected, DevToolsView.SourceText(new MatchedCssRule("p", source, line, origin)));
+
+    private static void LoadToParagraph(DevToolsView view, ScriptedEngineConnection engine)
+    {
+        var open = Assert.IsType<GetDomChildren>(engine.Sent[1]);
+        view.HandleMessage(new DomChildren(Page, open.RequestId, 0, [Doctype, Html], []));
+        view.ItemOf(Html.NodeId)!.IsExpanded = true;
+        view.HandleMessage(new DomChildren(Page, engine.Sent.OfType<GetDomChildren>().Last().RequestId, Html.NodeId, [Head, Body], []));
+        view.ItemOf(Body.NodeId)!.IsExpanded = true;
+        view.HandleMessage(new DomChildren(Page, engine.Sent.OfType<GetDomChildren>().Last().RequestId, Body.NodeId, [Paragraph], []));
+    }
+
+    private static string HeaderText(TreeViewItem item)
+    {
+        var block = Assert.IsType<TextBlock>(Assert.IsType<Border>(item.Header).Child);
+        return block.Inlines is { Count: > 0 } inlines
+            ? string.Concat(inlines.OfType<global::Avalonia.Controls.Documents.Run>().Select(r => r.Text))
+            : block.Text ?? "";
+    }
+
+    private static List<TextBlock> Blocks(Control root) => root.GetLogicalDescendants().OfType<TextBlock>().ToList();
+
+    private static List<string> Texts(Control root) => Blocks(root).Select(t => t.Text ?? "").ToList();
+
+    private static async Task Run(Action<DevToolsView, ScriptedEngineConnection> test)
+    {
+        var engine = new ScriptedEngineConnection();
+        await Session.Dispatch(() =>
+        {
+            var view = new DevToolsView { Connection = engine, Page = Page };
+            var window = new Window { Width = 800, Height = 400, Content = view };
+            window.Show();
+            view.IsInspectorOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            try
+            {
+                test(view, engine);
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            return true;
+        }, TestContext.Current.CancellationToken);
+        await engine.DisposeAsync();
+    }
+}
+
+/// <summary>An app on Avalonia's headless platform with the Fluent theme (the tree view needs its templates).</summary>
+public sealed class TestApp : Application
+{
+    public override void Initialize() => Styles.Add(new global::Avalonia.Themes.Fluent.FluentTheme());
+
+    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<TestApp>()
+        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = true });
+}

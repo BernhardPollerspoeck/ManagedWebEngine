@@ -1480,7 +1480,8 @@ ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host
 
 ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only)
 ManagedWebEngine.Host.Avalonia           → Host.Abstractions + Avalonia (the WebView control; no engine)
-ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only) + Host.Avalonia, Avalonia
+ManagedWebEngine.Host.Avalonia.DevTools  → Host.Abstractions + Avalonia (the DevToolsView inspector control; no engine)
+ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only) + Host.Avalonia, Host.Avalonia.DevTools, Avalonia
 ```
 
 Rules (checked by a test in the foundation that reads the project references, or by review until then):
