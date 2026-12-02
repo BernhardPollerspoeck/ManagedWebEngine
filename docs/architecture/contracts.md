@@ -1424,6 +1424,8 @@ public abstract record EngineMessage(PageId Page);
 | `TextInput` | `Page`, `string Text` | Committed text (after IME). |
 | `PasteText` | `Page`, `string Text` | Clipboard text of a paste (Ctrl+V), read by the host; inserted into the focused text field (#1179). |
 | `GetPageText` | `Page`, `long RequestId` | Asks for the page as text; the engine answers with `PageText` and the same `RequestId` (#1161). |
+| `GetAccessibilityTree` | `Page`, `long RequestId` | Asks for the accessibility tree; the engine answers with `AccessibilityTree` and the same `RequestId`, and from then on sends `AccessibilityTreeChanged` (#1207). |
+| `PerformAccessibilityAction` | `Page`, `int Node`, `AccessibilityAction Action` (Focus, Click, ScrollIntoView) | An action on a node of the tree; unknown ids are ignored; the effects come as the usual messages (#1207). |
 | `FrameAck` | `Page`, `long FrameId` | The host is done with the frame's buffer; the engine may reuse it and may send the next frame. |
 
 ### 5.2 Engine to host
@@ -1438,6 +1440,8 @@ public abstract record EngineMessage(PageId Page);
 | `TitleChanged` | `Page`, `string Title` | |
 | `FrameReady` | `Page`, `long FrameId`, `int Width`, `int Height`, `float DeviceScale`, `FrameBufferHandle Buffer` | A new frame; pixels via `IFrameBuffers.GetPixels(Buffer)`. |
 | `PageText` | `Page`, `long RequestId`, `string Title`, `string Url`, `string Text`, `PageTextLink[] Links` | The answer to `GetPageText`, read from the fragments of the last frame: the rendered, visible text in reading order, one paragraph per block container, headings marked `#` to `######` by level, each link marked `[n] ` before its text. `PageTextLink(int Index, string Text, string Href, float X, float Y, float Width, float Height)`: Index from 1, Href resolved against the base URL, bounds in document CSS px (union of the link's fragments). All empty without a document (#1161). |
+| `AccessibilityTree` | `Page`, `long RequestId`, `AccessibilityNode[] Nodes` | The answer to `GetAccessibilityTree`: every node in tree order (parent before children), the document node first; empty without a document (#1207). |
+| `AccessibilityTreeChanged` | `Page`, `AccessibilityNode[] Changed`, `int[] Removed` | The new and changed nodes and the ids of the removed ones since the last tree or update; at most once per frame, only after the host asked for the tree (#1207). |
 | `EngineFault` | `Page`, `string Message` | An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging. |
 
 ```csharp
@@ -1484,7 +1488,9 @@ ManagedWebEngine.Images.Skia             → Images.Abstractions, Dom           
 ManagedWebEngine.Paint.Skia              → Paint.Abstractions, Text.Abstractions, Images.Abstractions, Dom   + SkiaSharp
 ManagedWebEngine.Layout                  → Layout.Abstractions, Css.Abstractions, Text.Abstractions, Images.Abstractions, Paint.Abstractions, Dom
 
-ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions
+ManagedWebEngine.Accessibility           → Dom, Css.Abstractions, Layout.Abstractions, Host.Abstractions   (a library of the engine, no contract of its own)
+
+ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, Accessibility
 
 ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only)
 ManagedWebEngine.Host.Avalonia           → Host.Abstractions + Avalonia (the WebView control; no engine)
@@ -1497,7 +1503,7 @@ Rules (checked by a test in the foundation that reads the project references, or
 1. An `*.Abstractions` project references only `Dom` and other `*.Abstractions`; never an implementation, never a NuGet package (except BCL packages).
 2. **An implementation references only its own abstraction, `Dom`, and the abstractions of the contracts it consumes.** It never references another implementation and never `Core`. (**Refinement** of the ticket's rule "only their abstraction plus Dom/Core abstractions": there is no `Core.Abstractions`; Core is a consumer. The layout and paint implementations consume other contracts and therefore reference those abstractions.)
 3. Third-party packages appear only in implementation projects and hosts.
-4. `Core` references abstractions only; which implementation is used is decided by the host through `EngineServices`.
+4. `Core` references abstractions only (and the `Accessibility` library, which is not swappable and has no contract of its own); which implementation is used is decided by the host through `EngineServices`.
 5. Hosts reference `Core` and the implementations only in their composition root (a few lines building `EngineServices`); the rest of the host code uses `Host.Abstractions` only.
 6. No cycles. `Dom` and `Host.Abstractions` are the two roots.
 
@@ -2008,3 +2014,17 @@ public sealed record CachedResponse(Url Url, int Status, string StatusText, Head
 | 8.3 | — | WPT reftests compared per test with main: `flexbox-basic-iframe-horiz-001` and `-vert-001` now pass; `background-margin-iframe-root`, `grid-painting-rtl-001` and `grid-item-margin-box-overflowing-grid-area-paint-001` passed before only because test and reference both showed empty iframes, and now show what is missing inside them (the root background does not extend to the canvas, RTL grid placement). `baseline.txt` is 2371 | the vendored reftests that use iframes now render their documents |
 | 4.8, 4.5.1 | — | with #1170, #1175, #1179, #1181, #1183 and #1184 on the branch, each browsing context has its own script realm (module map and import map, DOM bindings on its document), animation timeline, scroll container offsets (`FrameContent.ScrollOffsets` hands a nested document's offsets to the paint phase), key scroll target and autofocus; text fields, Shift+click/arrow selection, triple click, wheel chaining through scroll containers and scrollbar dragging work inside iframes the same way, keys and typed text going to the focused context | everything also in iframes |
 | — | not included | web fonts per document: the page keeps one font system (one paint backend resolves its font ids), so an `@font-face` of an iframe document also applies to same-named families in the other documents of the page; process separation (#1218), cross-origin access checks (#1191), `postMessage` (#1197), `<frameset>`, scrollbars inside iframes, `name` targets that name an iframe, `loading=lazy`, transforms and fixed positioning when routing into an iframe, iframes added later by script (there are no DOM bindings yet) | out of scope of #1185 |
+
+### 9.27 The accessibility tree (#1207)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 6 | no Accessibility area | `src/Accessibility/ManagedWebEngine.Accessibility` → Dom, Css.Abstractions, Layout.Abstractions, Host.Abstractions; Core → Accessibility (the dependency test allows exactly this one non-contract reference of Core) | the plan's Accessibility area; the tree is computed inside the engine and has nothing to swap, so it gets no contract |
+| 5.1, 5.2 | — | host messages `GetAccessibilityTree(Page, long RequestId)` and `PerformAccessibilityAction(Page, int Node, AccessibilityAction Action)`; engine messages `AccessibilityTree(Page, long RequestId, AccessibilityNode[] Nodes)` and `AccessibilityTreeChanged(Page, AccessibilityNode[] Changed, int[] Removed)` | the host contract stays message-capable: requests, replies and updates are separate messages |
+| 5 | arrays only of plain value records | `AccessibilityNode(int Id, int Parent, int Index, string Role, string Name, string Description, string Value, AccessibilityStates States, int Level, float X, float Y, float Width, float Height)` is a flat record: the children of a node are the nodes whose `Parent` is its `Id`, ordered by `Index`; `int[]` (node ids) is now an allowed member type | a nested record would need an array of itself, which neither compares by value nor fits the allowed member types; flat nodes let an update carry only what changed (a moved node changes its `Parent` or `Index`) |
+| 5 | — | `AccessibilityStates` flags: Focusable, Focused, Checked, Mixed, Selected, Expanded, Collapsed, Disabled, Required, Invalid; `Level` is the heading level; Role is the ARIA role name, "document" for the root (named by the title), "text" for a run of text | the states of the ticket as plain values |
+| 4.8 | — | Core builds the tree on the engine thread from the DOM, the computed styles and the fragments of the last frame. Node ids stay the same for a DOM node while it lives. Generic, none and presentation elements are left out and their children move up; display: none, aria-hidden="true", the hidden attribute (without style) and never-rendered elements prune their subtree; visibility: hidden hides an element but not a visible descendant. Bounds in document CSS px: an element's box fragments, else the union of its content | a tree an agent and later a screen reader can walk |
+| 4.8 | — | after the first `GetAccessibilityTree` the page rebuilds the tree after every rendered frame and sends the difference, so a DOM or state change (focus, attributes, a new document) reaches the host at most once per frame; pages whose host never asked compute nothing | throttling by the frame loop, no timer |
+| 4.8 | — | actions: Focus moves the focus as from the keyboard (focus-visible), Click focuses a focusable node and reports `LinkClicked` for a link (no DOM events yet), ScrollIntoView scrolls so the node's bounds are visible. Set value is not there: the form controls have no value state yet | the form ticket that would give controls a value does not exist yet |
+| 4.8 | — | with iframes (#1185) on the branch the tree and its actions are the top-level document's (like `PageText`); an action's focus makes the top-level context the focused one, and a focused text field shows its caret (#1179). The documents of iframes are not part of the tree yet | the builder walks one document |
+| — | — | roles: the first valid ARIA token wins (abstract roles are invalid, none/presentation are ignored on focusable elements), else HTML-AAM; names and descriptions follow accname 1.2 (aria-labelledby, embedded controls, aria-label, label elements, alt, legend, caption, figcaption, input values, content, title, placeholder); generated content (::before, ::after) is not part of names yet | ticket #1207 |

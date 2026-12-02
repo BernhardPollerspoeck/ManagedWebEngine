@@ -97,14 +97,28 @@ public sealed class MessageSerializabilityTests
         Assert.Contains("Host = proxy.test, Port = 3128, User = user", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Accessibility_messages_compare_their_nodes_by_content()
+    {
+        AccessibilityNode Node() => new(2, 1, 0, "button", "Save", "Saves the file", "", AccessibilityStates.Focusable
+            | AccessibilityStates.Focused, 0, 8, 16, 80, 24);
+
+        Assert.Equal(new AccessibilityTree(new PageId(1), 7, [Node()]), new AccessibilityTree(new PageId(1), 7, [Node()]));
+        Assert.NotEqual(new AccessibilityTree(new PageId(1), 7, [Node()]), new AccessibilityTree(new PageId(1), 7, []));
+        Assert.Equal(new AccessibilityTreeChanged(new PageId(1), [Node()], [3, 4]),
+            new AccessibilityTreeChanged(new PageId(1), [Node()], [3, 4]));
+        Assert.NotEqual(new AccessibilityTreeChanged(new PageId(1), [Node()], [3]),
+            new AccessibilityTreeChanged(new PageId(1), [Node()], [4]));
+    }
+
     private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
 
-    // int, long, float, bool, string, enums of Host.Abstractions, byte[], other plain records of Host.Abstractions and
+    // int, long, float, bool, string, enums of Host.Abstractions, byte[], int[] (ids), other plain records of Host.Abstractions and
     // arrays of those records, also as optional (nullable) values.
     private static bool IsAllowed(Type type) =>
         Nullable.GetUnderlyingType(type) is { } underlying ? IsAllowed(underlying) :
         type == typeof(int) || type == typeof(long) || type == typeof(float) || type == typeof(bool) || type == typeof(string)
-        || type == typeof(byte[])
+        || type == typeof(byte[]) || type == typeof(int[])
         || (type.IsArray && type.GetElementType() is { Assembly: var assembly, IsValueType: true } element && assembly == HostAssembly
             && IsAllowed(element))
         || (type.IsEnum && type.Assembly == HostAssembly)

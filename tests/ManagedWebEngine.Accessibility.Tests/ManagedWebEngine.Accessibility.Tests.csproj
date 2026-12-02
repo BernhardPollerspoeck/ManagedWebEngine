@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Accessibility\ManagedWebEngine.Accessibility\ManagedWebEngine.Accessibility.csproj" />
+    <!-- The fixtures are HTML: the AngleSharp parser builds their DOM (no style, no layout). -->
+    <ProjectReference Include="..\..\src\Html\ManagedWebEngine.Html.AngleSharp\ManagedWebEngine.Html.AngleSharp.csproj" />
+  </ItemGroup>
+</Project>

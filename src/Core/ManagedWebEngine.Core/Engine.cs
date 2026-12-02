@@ -106,6 +106,14 @@ internal sealed class Engine : IAsyncDisposable
                 _connection.Publish(new DocumentSerialized(serialize.Page, serialize.RequestId, page.SerializeDocument()));
                 break;
 
+            case GetAccessibilityTree request when _pages.TryGetValue(request.Page, out var page):
+                page.PublishAccessibilityTree(request.RequestId);
+                break;
+
+            case PerformAccessibilityAction action when _pages.TryGetValue(action.Page, out var page):
+                page.PerformAccessibilityAction(action.Node, action.Action);
+                break;
+
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):
                 page.Acknowledge(ack.FrameId);
                 break;

@@ -25,6 +25,9 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.Host.Abstractions"] = [],
     };
 
+    // Section 6: the accessibility tree is a library of the engine (no contract of its own), used by Core.
+    private const string Accessibility = "ManagedWebEngine.Accessibility";
+
     private static readonly Dictionary<string, Project> Projects = LoadProjects();
 
     [Fact]
@@ -49,12 +52,24 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
-    public void Core_references_only_dom_and_abstractions()
+    public void Core_references_only_dom_abstractions_and_the_accessibility_library()
     {
         var core = Projects["ManagedWebEngine.Core"];
 
         Assert.Empty(core.PackageReferences);
-        Assert.All(core.ProjectReferences, name => Assert.True(IsContract(name), name));
+        Assert.All(core.ProjectReferences, name => Assert.True(IsContract(name) || name == Accessibility, name));
+    }
+
+    [Fact]
+    public void Accessibility_references_exactly_the_designed_projects_and_no_package()
+    {
+        var accessibility = Projects[Accessibility];
+
+        Assert.Empty(accessibility.PackageReferences);
+        Assert.Equal(
+            ["ManagedWebEngine.Css.Abstractions", "ManagedWebEngine.Dom", "ManagedWebEngine.Host.Abstractions",
+                "ManagedWebEngine.Layout.Abstractions"],
+            accessibility.ProjectReferences.Order());
     }
 
     [Fact]

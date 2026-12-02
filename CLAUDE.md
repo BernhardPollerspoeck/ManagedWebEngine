@@ -37,6 +37,7 @@ src/Hosts/ManagedWebEngine.Host.Avalonia   the NuGet Avalonia control WebView (f
 src/Hosts/ManagedWebEngine.Host.Demo   the demo window (Avalonia desktop app) on WebView: address bar, back/forward/reload, Ctrl+Plus/Minus/0 zoom; DemoEngine.cs is its composition root
 src/Hosts/ManagedWebEngine.Host.Web   the test browser as a web host (Kestrel from the ASP.NET Core shared framework): a static client page (wwwroot/, embedded) drives one engine page per WebSocket; frames as PNG, input, history, console, timings, source, viewport and screenshots; it uses the headless host's composition root, PNG encoder and full-page renderer, and the demo's AddressNormalizer.cs and StartPage.html as linked files
 src/Tooling/ManagedWebEngine.Mcp   the MCP server for agents (stdio): one page driven through the host messages, history kept by the server; it uses the headless host's composition root
+src/Accessibility/ManagedWebEngine.Accessibility   the accessibility tree (roles from HTML-AAM and ARIA, accname 1.2 names, states, bounds from the fragments); a library Core uses, no contract of its own
 src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/, Table/ and Grid/ formatting contexts, Positioned/ (absolute and fixed boxes); its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
 tests/ManagedWebEngine.Core.Tests     unit tests of Core
@@ -51,6 +52,7 @@ tests/ManagedWebEngine.Host.Avalonia.Tests   unit tests of WebView (history, eve
 tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, window title, zoom steps) and the window screenshots `screenshots/demo/start-page.png` and `start-page-zoom-150.png` on Avalonia's headless platform; no real window opens
 tests/ManagedWebEngine.Host.Web.Tests   the web host in process on a free port with the real engine against a ClientWebSocket client (local pages in Pages/), its command line as a process (SIGINT, SIGTERM, wrong arguments), and the frame screenshots `screenshots/web-host/reference-page.png` and `reference-page-phone.png`
 tests/ManagedWebEngine.Mcp.Tests      the MCP tools called through an in-process MCP client and server over pipes, against the local pages in Pages/
+tests/ManagedWebEngine.Accessibility.Tests   role mapping, accname fixtures (the spec's examples) and tree tests on parsed HTML without layout
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
 tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step; next to each <page>.html its committed reference image <page>.png
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
