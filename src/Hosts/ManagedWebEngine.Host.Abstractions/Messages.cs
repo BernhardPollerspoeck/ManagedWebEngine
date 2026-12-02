@@ -222,6 +222,17 @@ public enum AccessibilityAction : byte { Focus, Click, ScrollIntoView }
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
 
 /// <summary>
+/// The renderer process of the page died (Exited) or stopped answering its heartbeat (Unresponsive, then the process is
+/// ended). Other pages keep running. The page is gone until the host sends Reload (or Navigate): that starts a new renderer
+/// process for the page, recreates it with its last viewport and proxy, and navigates to its last URL (or the new one).
+/// Only a connection with a process per page (the IPC process manager) sends it.
+/// </summary>
+public sealed record PageCrashed(PageId Page, PageCrashReason Reason, string Message) : EngineMessage(Page);
+
+/// <summary>Why a page's renderer is gone: the process ended, or it did not answer the heartbeat in time.</summary>
+public enum PageCrashReason : byte { Exited, Unresponsive }
+
+/// <summary>
 /// A proxy for the requests of a page. User and Password (both or neither) authenticate at the proxy. Bypass lists the hosts
 /// that connect directly, separated by commas or semicolons: "example.com" matches the host and its subdomains, "*" is a
 /// wildcard ("*.internal", "10.*"). Loopback hosts (localhost, 127.0.0.0/8, ::1) always connect directly.

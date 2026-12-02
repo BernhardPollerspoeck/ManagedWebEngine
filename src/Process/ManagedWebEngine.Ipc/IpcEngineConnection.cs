@@ -11,6 +11,8 @@ namespace ManagedWebEngine.Ipc;
 /// <see cref="IEngineConnection"/> as in-process. Messages travel as length-prefixed JSON over a named pipe (Windows) or a
 /// Unix domain socket (Linux); frames are read from shared memory. When the renderer ends unexpectedly, every page the host
 /// created gets an <see cref="EngineFault"/>, and so does every later message to a page, so the host never waits forever.
+/// With a heartbeat (<see cref="RendererProcessOptions.HeartbeatInterval"/>) a renderer that stops answering is ended and
+/// treated the same way.
 /// </summary>
 public sealed class IpcEngineConnection : IEngineConnection
 {
@@ -25,17 +27,40 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly SharedFrameReader _frames;
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _reader;
+    private readonly Task _heartbeat;
+    private readonly IDisposable? _limits;
+    private long _lastReply = Stopwatch.GetTimestamp();
     private string? _lost;
     private bool _disposed;
 
-    private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory)
+    private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory, RendererProcessOptions? options,
+        IDisposable? limits)
     {
         _stream = stream;
         _process = process;
         _sessionDirectory = sessionDirectory;
+        _limits = limits;
         _frames = new SharedFrameReader(sessionDirectory);
         _reader = Task.Run(ReadLoopAsync);
+        _heartbeat = options?.HeartbeatInterval is { } interval
+            ? Task.Run(() => HeartbeatLoopAsync(interval, options.HeartbeatTimeout))
+            : Task.CompletedTask;
     }
+
+    /// <summary>Why the renderer is gone (the message of the faults it caused), or null while it runs.</summary>
+    public string? LostReason
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _lost;
+            }
+        }
+    }
+
+    /// <summary>The renderer was ended because it did not answer its heartbeat in time.</summary>
+    public bool IsUnresponsive { get; private set; }
 
     public IFrameBuffers Frames => _frames;
 
@@ -49,8 +74,9 @@ public sealed class IpcEngineConnection : IEngineConnection
     /// on the dotnet host; otherwise the .dll runs on this process's dotnet host. Throws <see cref="IOException"/> if the
     /// renderer ends or does not connect within <paramref name="connectTimeout"/> (default 30 s).
     /// </summary>
+    /// <param name="options">The heartbeat and the memory limit of the renderer; none of them without.</param>
     public static IpcEngineConnection Start(string rendererPath, IEnumerable<string>? rendererArguments = null,
-        TimeSpan? connectTimeout = null)
+        TimeSpan? connectTimeout = null, RendererProcessOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(rendererPath);
         var start = RendererStartInfo(rendererPath);
@@ -62,14 +88,23 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
 
         Process? process = null;
+        IDisposable? limits = null;
         try
         {
             using var timeout = new CancellationTokenSource(connectTimeout ?? TimeSpan.FromSeconds(30));
-            var stream = ConnectAsync(endpoint, start, p => process = p, timeout.Token).GetAwaiter().GetResult();
-            return new IpcEngineConnection(stream, process, sessionDirectory);
+            var stream = ConnectAsync(endpoint, start, p =>
+            {
+                process = p;
+                if (options?.MemoryLimitBytes is { } bytes)
+                {
+                    limits = RendererLimits.Apply(p, bytes);
+                }
+            }, timeout.Token).GetAwaiter().GetResult();
+            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits);
         }
         catch (Exception exception)
         {
+            limits?.Dispose();
             var exited = process is { HasExited: true } ? $" (exit code {process.ExitCode})" : "";
             if (process is { HasExited: false })
             {
@@ -149,6 +184,7 @@ public sealed class IpcEngineConnection : IEngineConnection
 
         _disposed = true;
         await _stop.CancelAsync().ConfigureAwait(false);
+        await _heartbeat.ConfigureAwait(false);
         // Closing the stream ends the renderer: it sees the end of its stream and exits.
         await _stream.DisposeAsync().ConfigureAwait(false);
         await _reader.ConfigureAwait(false);
@@ -167,6 +203,7 @@ public sealed class IpcEngineConnection : IEngineConnection
             _process.Dispose();
         }
 
+        _limits?.Dispose();
         _frames.Dispose();
         _writeLock.Dispose();
         _stop.Dispose();
@@ -181,7 +218,14 @@ public sealed class IpcEngineConnection : IEngineConnection
         {
             while (await MessageFraming.ReadAsync(_stream, _stop.Token).ConfigureAwait(false) is { } json)
             {
-                _toHost.Writer.TryWrite(IpcSerializer.DeserializeEngineMessage(json));
+                var message = IpcSerializer.DeserializeEngineMessage(json);
+                if (message is HeartbeatReply)
+                {
+                    Interlocked.Exchange(ref _lastReply, Stopwatch.GetTimestamp());
+                    continue;
+                }
+
+                _toHost.Writer.TryWrite(message);
             }
 
             reason = "The renderer closed the connection.";
@@ -192,7 +236,7 @@ public sealed class IpcEngineConnection : IEngineConnection
             reason = $"The connection to the renderer broke: {exception.Message}";
         }
 
-        if (_stop.IsCancellationRequested)
+        if (_stop.IsCancellationRequested || IsUnresponsive)
         {
             return;
         }
@@ -214,6 +258,65 @@ public sealed class IpcEngineConnection : IEngineConnection
         lock (_lock)
         {
             Lose(reason);
+        }
+    }
+
+    /// <summary>The test hook of a hung renderer: a renderer started with --test-hooks stops reading and answering.</summary>
+    internal ValueTask HangForTestAsync(CancellationToken cancellationToken = default) => WriteControlAsync(new HangForTest(), cancellationToken);
+
+    private async ValueTask WriteControlAsync(HostMessage message, CancellationToken cancellationToken)
+    {
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await MessageFraming.WriteAsync(_stream, IpcSerializer.Serialize(message), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    // Sends a heartbeat every interval; a renderer whose last reply is older than the timeout is ended as unresponsive.
+    private async Task HeartbeatLoopAsync(TimeSpan interval, TimeSpan timeout)
+    {
+        var sequence = 0L;
+        using var timer = new PeriodicTimer(interval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(false))
+            {
+                if (LostReason is not null)
+                {
+                    return;
+                }
+
+                if (Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastReply)) > timeout)
+                {
+                    lock (_lock)
+                    {
+                        IsUnresponsive = true;
+                        Lose($"The renderer process did not respond for {timeout.TotalSeconds:0.#} s and was ended.");
+                    }
+
+                    try
+                    {
+                        _process?.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+                    {
+                        // It ended on its own meanwhile.
+                    }
+
+                    return;
+                }
+
+                await WriteControlAsync(new Heartbeat(++sequence), _stop.Token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or IOException or ObjectDisposedException)
+        {
+            // The connection stops or broke; the read loop reports a broken connection.
         }
     }
 
