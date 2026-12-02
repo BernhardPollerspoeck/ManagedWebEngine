@@ -116,7 +116,7 @@ foreach (var test in tests)
 
 var run = tests.Count;
 var percent = run == 0 ? 0 : 100.0 * passed / run;
-var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim(), CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
+var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim().Split(" of ")[0], CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
 var change = baseline switch
 {
     null => "no baseline",

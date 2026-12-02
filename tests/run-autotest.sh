@@ -56,6 +56,13 @@ if [ -f "$headless" ]; then
   done < <(find tests/reference-pages -mindepth 2 -maxdepth 2 -name '*.html' | sort)
 fi
 
+# Conformance history: the passed share of every suite over time, from the git history of tests/*/baseline.txt, to
+# <results>/conformance-history.csv and <results>/conformance-history/<suite>.svg. Without history (a shallow clone) it
+# says so in report.md; it never changes the exit code.
+dotnet run --project tests/ManagedWebEngine.Conformance.History -c Release -- . "$results" \
+  2>&1 | tee "$results/conformance-history.log"
+history_status=${PIPESTATUS[0]}
+
 report="$results/report.md"
 {
   echo "# Automated tests"
@@ -101,6 +108,14 @@ report="$results/report.md"
     echo "## WPT reftests"
     echo
     echo "The WPT reftests did not run (exit code $wpt_status). See \`wpt.log\`."
+  fi
+  echo
+  if [ "$history_status" -eq 0 ] && [ -f "$results/conformance-history/report-section.md" ]; then
+    cat "$results/conformance-history/report-section.md"
+  else
+    echo "## Conformance history"
+    echo
+    echo "The conformance history did not run (exit code $history_status). See \`conformance-history.log\`."
   fi
   echo
   echo "## Left out"

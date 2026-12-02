@@ -55,6 +55,8 @@
     <Project Path="tests/ManagedWebEngine.Conformance.Html5Lib/ManagedWebEngine.Conformance.Html5Lib.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Wpt/ManagedWebEngine.Conformance.Wpt.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Wpt.Tests/ManagedWebEngine.Conformance.Wpt.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Conformance.History/ManagedWebEngine.Conformance.History.csproj" />
+    <Project Path="tests/ManagedWebEngine.Conformance.History.Tests/ManagedWebEngine.Conformance.History.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Benchmarks/ManagedWebEngine.Benchmarks.csproj" />
     <Project Path="tests/ManagedWebEngine.Css.AngleSharp.Tests/ManagedWebEngine.Css.AngleSharp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Text.HarfBuzz.Tests/ManagedWebEngine.Text.HarfBuzz.Tests.csproj" />
