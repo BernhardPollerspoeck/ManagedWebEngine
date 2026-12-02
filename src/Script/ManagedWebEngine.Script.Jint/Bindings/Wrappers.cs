@@ -23,6 +23,21 @@ internal class TargetWrapper : ObjectInstance
     public EventTarget Target { get; }
 }
 
+/// <summary>The script object of an AbortController: its signal stays here, out of reach of script.</summary>
+internal sealed class AbortControllerWrapper : ObjectInstance
+{
+    public AbortControllerWrapper(DomBindings bindings, AbortSignal signal, ObjectInstance prototype) : base(bindings.Engine)
+    {
+        Bindings = bindings;
+        Signal = signal;
+        Prototype = prototype;
+    }
+
+    public DomBindings Bindings { get; }
+
+    public AbortSignal Signal { get; }
+}
+
 /// <summary>The script object of one event; its prototype is the interface prototype of the event's class.</summary>
 internal sealed class EventWrapper : ObjectInstance
 {

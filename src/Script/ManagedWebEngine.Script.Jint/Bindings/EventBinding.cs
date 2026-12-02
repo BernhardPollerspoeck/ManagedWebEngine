@@ -267,26 +267,21 @@ internal sealed partial class DomBindings
         Method(signal, "throwIfAborted", 0, (t, _) =>
             ThisSignal(t) is { Aborted: true } aborted ? throw new JavaScriptException(aborted.Reason as JsValue ?? JsValue.Undefined) : JsValue.Undefined);
 
-        var controller = Interface("AbortController", null, (prototype, _) =>
-        {
-            var created = new JsObject(Engine) { Prototype = prototype };
-            created.DefineOwnProperty("__signal", new PropertyDescriptor(WrapTarget(new AbortSignal()), writable: false, enumerable: false, configurable: false));
-            return created;
-        });
-        Accessor(controller, "signal", t => t is ObjectInstance o && o.GetOwnProperty("__signal").Value is TargetWrapper wrapper
-            ? wrapper
-            : throw TypeError("Illegal invocation"));
+        var controller = Interface("AbortController", null, (prototype, _) => new AbortControllerWrapper(this, new AbortSignal(), prototype));
+        Accessor(controller, "signal", t => WrapTarget(ThisController(t).Signal));
         Method(controller, "abort", 0, (t, args) =>
         {
-            var owned = t is ObjectInstance o && o.GetOwnProperty("__signal").Value is TargetWrapper { Target: AbortSignal s } ? s
-                : throw TypeError("Illegal invocation");
+            var signal = ThisController(t).Signal;
             var reason = args.Length > 0 && !args[0].IsUndefined()
                 ? args[0]
                 : DomError("AbortError", "signal is aborted without reason").Error;
-            owned.Abort(reason);
+            signal.Abort(reason);
             return JsValue.Undefined;
         });
     }
+
+    private AbortControllerWrapper ThisController(JsValue thisObject) =>
+        thisObject is AbortControllerWrapper wrapper && wrapper.Bindings == this ? wrapper : throw TypeError("Illegal invocation");
 
     private void DefineMouseMembers(ObjectInstance mouse)
     {
@@ -603,12 +598,23 @@ internal sealed partial class DomBindings
         handler.Body = null;
         try
         {
+            // The body must be a function body on its own: spliced into a function, it must leave exactly that function, so
+            // a body that closes the function early (e.g. "}; run(); function x() {") is a syntax error and never runs.
+            var check = new Acornima.Parser().ParseScript($"function handler(event) {{\n{body}\n}}");
+            if (check.Body.Count != 1 || check.Body[0] is not Acornima.Ast.FunctionDeclaration)
+            {
+                Host.Console(ScriptConsoleLevel.Error, "Uncaught SyntaxError: The event handler is not a valid function body.",
+                    Document.Url.Href, 0);
+                handler.Function = null;
+                return null;
+            }
+
             var factory = Engine.Evaluate(Engine.PrepareScript(
                 $"(function (element, document) {{ with (document) {{ with (element) {{ return function (event) {{\n{body}\n}}; }} }} }})",
                 Document.Url.Href));
             handler.Function = Engine.Call(factory, JsValue.Undefined, [Wrap(owner), Wrap(Document)]) as Function;
         }
-        catch (Exception exception) when (exception is JavaScriptException or ScriptPreparationException)
+        catch (Exception exception) when (exception is JavaScriptException or ScriptPreparationException or Acornima.ParseErrorException)
         {
             Host.Console(ScriptConsoleLevel.Error, $"Uncaught SyntaxError: {exception.InnerException?.Message ?? exception.Message}",
                 Document.Url.Href, 0);

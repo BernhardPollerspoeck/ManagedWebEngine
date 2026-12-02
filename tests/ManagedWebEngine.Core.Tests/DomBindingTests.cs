@@ -370,6 +370,28 @@ public sealed class DomBindingTests
         ], log);
     }
 
+    [Fact]
+    public void An_event_handler_attribute_that_closes_its_function_early_is_a_syntax_error_and_runs_nothing()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            main.setAttribute('onclick', "}; log('escaped'); function x() {");
+            log(main.onclick);
+            main.setAttribute('onclick', "log('handler', event.type)");
+            main.dispatchEvent(new Event('click'));
+            const controller = new AbortController();
+            log(Object.getOwnPropertyNames(controller).length, controller.signal === controller.signal, controller.signal.aborted);
+            """);
+
+        Assert.Equal(
+        [
+            "Error: Uncaught SyntaxError: The event handler is not a valid function body.",
+            "null",
+            "handler click",
+            "0 true false",
+        ], log);
+    }
+
     /// <summary>Runs <paramref name="script"/> on <see cref="Page"/>; <c>log(...)</c> joins its arguments with spaces.</summary>
     private static (List<string> Log, Document Document) Run(string script)
     {

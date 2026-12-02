@@ -72,15 +72,23 @@ public sealed class EventTests
             <div id="box"></div>
             <a id="stay" href="https://elsewhere.test/" onclick="console.log('inline', this.id, event.type); return false">stay</a>
             <a id="go" href="https://elsewhere.test/go" style="position:absolute;left:150px;top:0">go</a>
+            <a id="listened" href="https://elsewhere.test/listened" style="position:absolute;left:150px;top:100px">listened</a>
+            <script>
+              document.getElementById('listened').addEventListener('click', e => { e.preventDefault(); console.log('canceled'); });
+            </script>
             """);
 
         await session.ClickAsync(20, 120, 1000);
         var stay = await session.SyncAsync();
-        await session.ClickAsync(170, 20, 3000);
+        await session.ClickAsync(170, 120, 3000);
+        var listened = await session.SyncAsync();
+        await session.ClickAsync(170, 20, 5000);
         var go = await session.SyncAsync();
 
         Assert.Equal(["inline stay click"], stay.OfType<ConsoleMessage>().Select(m => m.Text));
         Assert.Empty(stay.OfType<LinkClicked>());
+        Assert.Equal(["canceled"], listened.OfType<ConsoleMessage>().Select(m => m.Text));
+        Assert.Empty(listened.OfType<LinkClicked>());
         Assert.Equal("https://elsewhere.test/go", Assert.Single(go.OfType<LinkClicked>()).Url);
     }
 
