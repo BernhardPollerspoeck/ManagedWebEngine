@@ -141,7 +141,7 @@ public sealed class MutationObserverBindingTests
         var document = new AngleSharpHtmlParser().ParseDocument(Encoding.UTF8.GetBytes(Page), new HtmlParseOptions(url)).Document;
         var cssParser = new AngleSharpCssParser();
         var log = new List<string>();
-        using var runner = new ScriptRunner(new JintScriptEngine(), document, cssParser, new AngleSharpStyleEngine(cssParser),
+        using var runner = new ScriptRunner(new JintScriptEngine(), document, new AngleSharpHtmlParser(), cssParser, new AngleSharpStyleEngine(cssParser),
             ScriptLimits.Default, (level, text, _, _) => log.Add(level == Host.ConsoleLevel.Log ? text : $"{level}: {text}"),
             (_, _) => null, (_, _) => null);
         runner.Run(new ScriptSource("function log(...args) { console.log(args.map(String).join(' ')); }\n" + script, url.Href));
