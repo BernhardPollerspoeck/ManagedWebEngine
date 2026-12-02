@@ -91,7 +91,7 @@ The headless host is a one-off console command (no server, no window). It builds
 ```
 dotnet build src/Hosts/ManagedWebEngine.Host.Headless -c Release
 dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll \
-  render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings]
+  render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>]
 # or: dotnet run --project src/Hosts/ManagedWebEngine.Host.Headless -c Release -- render tests/reference-pages/basics/article.html --out article.png
 ```
 
@@ -100,6 +100,7 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - `--console`: prints the page's console lines (console calls of its scripts, uncaught script errors, scripts that failed to load or were skipped) to stdout as `[console.<level>] <text> (<source>:<line>)`.
 - The page's classic scripts run (Jint): inline and external, blocking in document order after the parse, then `defer`, `async` on arrival; `type=module` is skipped with a console warning, `nomodule` scripts do not run. No DOM bindings yet.
 - `--timings`: prints the phase timings of the navigation as one line, in ms: `timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3`. Parse is HTML to DOM, style the cascade and computed values, layout the box tree and formatting contexts, paint the paint phase (fragments to display list), raster the Skia backend and reading the pixels; each is summed over every frame up to the written one. Total is the wall time from the start of the navigation to the written frame, so it includes loading and is at least the sum. Core measures them (`RenderTimings`, handed to `EngineServices.Timings`).
+- `--animation-time <ms>`: shows every CSS transition and animation of the page that many ms after it started, instead of running them on the clock (`EngineServices.AnimationTime`), so a screenshot of an animated page is reproducible. Without it animations run in real time and the PNG shows the frame right after load. The autotest render step shows the pages of `tests/reference-pages/animations/` at 0, 500 and 1000 ms (`<page>-0.png`, `<page>-50.png`, `<page>-end.png`).
 - Exit code 0 on success. On failure (network error, unsupported content type, engine fault, no frame within 60 s) it prints the reason and exits with 1; if the document could not be loaded, the PNG holds the engine's error page. Wrong arguments exit with 2.
 - Only the embedded fonts (Noto Sans, Noto Sans Mono, and Noto Sans Hebrew and Noto Sans Arabic as fallback) and the page's own web fonts (`@font-face`, TTF, OTF and WOFF 1.0) are used, so a page renders the same on every machine.
 
