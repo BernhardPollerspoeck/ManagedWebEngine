@@ -66,6 +66,16 @@ public sealed class DependencyRuleTests
             Assert.All(project.ProjectReferences, name => Assert.True(IsContract(name), $"{project.Name} -> {name}")));
     }
 
+    [Fact]
+    public void The_web_host_references_only_host_abstractions_and_the_headless_host_and_no_package()
+    {
+        var web = Projects["ManagedWebEngine.Host.Web"];
+
+        Assert.True(web.IsHost);
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Headless"], web.ProjectReferences.Order());
+        Assert.Empty(web.PackageReferences);
+    }
+
     private static bool IsContract(string name) =>
         name == "ManagedWebEngine.Dom" || name.EndsWith(".Abstractions", StringComparison.Ordinal);
 
