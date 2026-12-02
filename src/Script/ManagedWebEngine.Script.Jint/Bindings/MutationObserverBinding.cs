@@ -11,14 +11,19 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// MutationObserver and MutationRecord. The class itself is JS (constructible, the options dictionary with the defaults
 /// and checks of <c>observe()</c>); its methods call the engine-side <see cref="Dom.MutationObserver"/> through a handle
 /// in a private field. Delivery is the DOM standard's "notify mutation observers": one microtask through the host's
-/// <see cref="IScriptHost.QueueMicrotask"/> for all observers with records, called in the order they were created.
+/// <see cref="IScriptHost.QueueMicrotask"/> for all observers with records, called in the order they were created. The
+/// delivery never stalls: a callback stopped by a limit leaves the observers after it pending in a new microtask, and a
+/// notify microtask the host dropped (Core drops all queued microtasks when they run past the time limit) is queued again
+/// when the realm is next entered (<see cref="Entering"/>).
 /// </summary>
 internal sealed partial class DomBindings
 {
     private readonly Action<JavaScriptException> _reportUncaught;
+    private readonly Func<JsValue, long> _queueMicrotask;
     private readonly List<ObserverHandle> _pendingObservers = [];
     private ClrFunction? _notifyObservers;
-    private bool _notifyQueued;
+    // The number of the queued notify microtask; 0 while none is queued.
+    private long _notifyMicrotask;
     private long _lastObserverSequence;
 
     private void DefineMutationObserver()
@@ -83,38 +88,74 @@ internal sealed partial class DomBindings
     private void ObserverNeedsNotify(ObserverHandle handle)
     {
         _pendingObservers.Add(handle);
-        if (!_notifyQueued)
+        QueueNotify();
+    }
+
+    private void QueueNotify()
+    {
+        if (_notifyMicrotask == 0)
         {
-            _notifyQueued = true;
-            Host.QueueMicrotask(new JintRealm.JintCallback(_notifyObservers!, [], null));
+            _notifyMicrotask = _queueMicrotask(_notifyObservers!);
+        }
+    }
+
+    /// <summary>
+    /// The realm is about to run a script (<paramref name="microtask"/> 0, also a timer callback) or the microtask with that
+    /// number. The host runs microtasks in the order they were queued, at a checkpoint after every script and callback, and
+    /// drops them only all at once. So while the notify microtask is queued, only a microtask queued before it can run; anything
+    /// else means the host dropped it, and the pending observers get a new one.
+    /// </summary>
+    public void Entering(long microtask)
+    {
+        if (_notifyMicrotask != 0 && (microtask == 0 || microtask > _notifyMicrotask))
+        {
+            _notifyMicrotask = 0;
+            if (_pendingObservers.Count > 0)
+            {
+                QueueNotify();
+            }
         }
     }
 
     /// <summary>
     /// "Notify mutation observers": the observers pending now, in creation order, each called with its records. An observer
     /// that gets records during this step (also one created in a callback) is notified in a microtask queued anew. A callback
-    /// that throws is reported and does not stop the others.
+    /// that throws is reported and does not stop the others; one stopped by a limit (time, statements, memory, recursion)
+    /// ends this step, and the observers not called yet stay pending in a new microtask.
     /// </summary>
     private void NotifyObservers()
     {
-        _notifyQueued = false;
+        _notifyMicrotask = 0;
         var observers = _pendingObservers.OrderBy(handle => handle.Sequence).ToArray();
         _pendingObservers.Clear();
-        foreach (var handle in observers)
+        var done = 0;
+        try
         {
-            var records = handle.Observer.TakeRecordsForNotify();
-            if (records.Count == 0)
+            while (done < observers.Length)
             {
-                continue;
-            }
+                var handle = observers[done++];
+                var records = handle.Observer.TakeRecordsForNotify();
+                if (records.Count == 0)
+                {
+                    continue;
+                }
 
-            try
-            {
-                Engine.Invoke(handle.Callback, handle.Script, [Records(records), handle.Script]);
+                try
+                {
+                    Engine.Invoke(handle.Callback, handle.Script, [Records(records), handle.Script]);
+                }
+                catch (JavaScriptException exception)
+                {
+                    _reportUncaught(exception);
+                }
             }
-            catch (JavaScriptException exception)
+        }
+        finally
+        {
+            if (done < observers.Length)
             {
-                _reportUncaught(exception);
+                _pendingObservers.AddRange(observers[done..]);
+                QueueNotify();
             }
         }
     }

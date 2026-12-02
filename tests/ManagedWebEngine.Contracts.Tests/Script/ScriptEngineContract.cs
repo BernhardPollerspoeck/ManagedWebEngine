@@ -225,6 +225,60 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Mutation_records_of_several_changes_arrive_in_one_microtask_queued_with_the_host()
+    {
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            console.log(typeof MutationObserver, typeof MutationRecord);
+            new MutationObserver((records, observer) => console.log(records.length, records[0] instanceof MutationRecord,
+              records.map(r => r.type).join(), observer instanceof MutationObserver)).observe(document.body, { childList: true, attributes: true });
+            document.body.appendChild(document.createElement('p'));
+            document.body.setAttribute('class', 'x');
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log function function @{PageUrl}:1"], host.Console);
+        var notify = Assert.Single(host.Microtasks);
+        Assert.True(realm.Invoke(notify).Succeeded);
+        Assert.Equal($"Log 2 true childList,attributes true @{PageUrl}:2", host.Console[1]);
+        Assert.Single(host.Microtasks);
+    }
+
+    [Fact]
+    public void Observers_stay_notified_after_a_callback_hits_a_limit_and_after_the_host_dropped_the_notify_microtask()
+    {
+        var (realm, host) = CreateRealm(ScriptLimits.Default with { MaxStatements = 10_000 }, DocumentWithBody());
+        Assert.True(realm.Evaluate(new ScriptSource("""
+            var runaway = new MutationObserver(() => { while (true) {} });
+            runaway.observe(document.body, { attributes: true });
+            new MutationObserver(r => console.log('second', r.length)).observe(document.body, { attributes: true });
+            document.body.setAttribute('a', '1');
+            """, PageUrl)).Succeeded);
+
+        // The first callback is stopped by the limit; the second observer gets a microtask of its own.
+        Assert.Equal(ScriptErrorKind.Limit, realm.Invoke(host.Microtasks[0]).Error?.Kind);
+        Assert.Equal(2, host.Microtasks.Count);
+        Assert.True(realm.Invoke(host.Microtasks[1]).Succeeded);
+        Assert.Equal([$"Log second 1 @{PageUrl}:3"], host.Console);
+
+        // The host drops the next notify microtask (as Core does past the time limit): the next script queues a new one.
+        Assert.True(realm.Evaluate(new ScriptSource("runaway.disconnect(); document.body.setAttribute('b', '2');", PageUrl)).Succeeded);
+        Assert.Equal(3, host.Microtasks.Count);
+        Assert.True(realm.Evaluate(new ScriptSource("document.body.setAttribute('c', '3');", PageUrl)).Succeeded);
+        Assert.Equal(4, host.Microtasks.Count);
+        Assert.True(realm.Invoke(host.Microtasks[3]).Succeeded);
+        Assert.Equal([$"Log second 1 @{PageUrl}:3", $"Log second 2 @{PageUrl}:3"], host.Console);
+    }
+
+    private static Document DocumentWithBody()
+    {
+        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
+        document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
+        return document;
+    }
+
+    [Fact]
     public void Selector_operations_go_to_the_host_and_its_syntax_error_becomes_a_DOMException()
     {
         var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());

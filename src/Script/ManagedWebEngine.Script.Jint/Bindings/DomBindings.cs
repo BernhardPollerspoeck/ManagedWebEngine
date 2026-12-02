@@ -21,12 +21,16 @@ internal sealed partial class DomBindings
     private readonly Dictionary<string, ObjectInstance> _htmlPrototypeByLocalName = new(StringComparer.Ordinal);
     private readonly JsValue _domExceptionConstructor;
 
-    public DomBindings(Engine engine, IScriptHost host, Document document, Action<JavaScriptException> reportUncaught)
+    /// <param name="reportUncaught">Reports an exception of a mutation observer's callback to the console.</param>
+    /// <param name="queueMicrotask">Hands a function to the host as a microtask and returns its number (see <see cref="Entering"/>).</param>
+    public DomBindings(Engine engine, IScriptHost host, Document document, Action<JavaScriptException> reportUncaught,
+        Func<JsValue, long> queueMicrotask)
     {
         Engine = engine;
         Host = host;
         Document = document;
         _reportUncaught = reportUncaught;
+        _queueMicrotask = queueMicrotask;
         _domExceptionConstructor = engine.Evaluate(Engine.PrepareScript(DomExceptionSource, SourceUrl));
 
         DefineNode();
