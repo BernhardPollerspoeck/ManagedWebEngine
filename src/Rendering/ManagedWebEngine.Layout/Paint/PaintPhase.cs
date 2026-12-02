@@ -1,3 +1,4 @@
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
@@ -559,13 +560,15 @@ public sealed class PaintPhase : IPaintPhase
             var lineThroughY = baseline.Y - run.SizePx * 0.3f;
 
             // The selection background goes under the shadows, the decorations and the glyphs.
+            var selectedColor = HighlightText;
             (int From, int To)? selected = selection is not null && style.UserSelect != UserSelect.None
                 && text.TryGetSelectedCharacters(selection, out var from, out var to) ? (from, to) : null;
             if (selected is { } span)
             {
-                var left = SelectionGeometry.BoundaryX(text, span.From);
-                var right = SelectionGeometry.BoundaryX(text, span.To);
-                Items.Add(new FillRect(new Rect(position.X + left, position.Y, right - left, text.Size.Height), Highlight));
+                var (left, right) = SelectionGeometry.SpanX(text, span.From, span.To);
+                var (background, foreground) = SelectionColors(text.Node, style.Color);
+                Items.Add(new FillRect(new Rect(position.X + left, position.Y, right - left, text.Size.Height), background));
+                selectedColor = foreground;
             }
 
             // Text shadows of the text and its decorations below all of them, the first shadow on top (CSS Text Decoration 3, §4).
@@ -625,7 +628,7 @@ public sealed class PaintPhase : IPaintPhase
                 if (selected is { From: var first, To: var last })
                 {
                     AddGlyphs(run, baseline, positions, style.Color, cluster => cluster < first || cluster >= last);
-                    AddGlyphs(run, baseline, positions, HighlightText, cluster => cluster >= first && cluster < last);
+                    AddGlyphs(run, baseline, positions, selectedColor, cluster => cluster >= first && cluster < last);
                 }
                 else
                 {
@@ -640,6 +643,28 @@ public sealed class PaintPhase : IPaintPhase
                     AddLine(position.X, text.Size.Width, lineThroughY, thickness, decoration);
                 }
             }
+        }
+
+        /// <summary>
+        /// The background and the text colour of selected text: the nearest ancestor element's ::selection that sets each
+        /// (highlight inheritance), else the system colours Highlight and HighlightText (the text keeps its own colour when only
+        /// the background is set).
+        /// </summary>
+        private static (Color Background, Color Foreground) SelectionColors(Node? node, Color textColor)
+        {
+            Color? background = null;
+            Color? foreground = null;
+            for (var element = node?.ParentNode as Element; element is not null && (background is null || foreground is null); element = element.ParentNode as Element)
+            {
+                if (ElementStyle.Of(element)?.Selection is { } selection)
+                {
+                    background ??= selection.BackgroundColor;
+                    foreground ??= selection.Color;
+                }
+            }
+
+            // A page that sets only the background keeps the text colour, as browsers do; with no ::selection the system pair applies.
+            return (background ?? Highlight, foreground ?? (background is null ? HighlightText : textColor));
         }
 
         /// <summary>The glyph runs of the text inside a box (for background-clip: text), positioned as PaintForeground paints them.</summary>

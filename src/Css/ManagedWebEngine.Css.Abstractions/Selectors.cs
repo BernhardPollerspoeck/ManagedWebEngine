@@ -17,7 +17,7 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
         }
     }
 
-    /// <summary>None, Before, After (design Q7); set by the parser for a trailing pseudo-element.</summary>
+    /// <summary>None, Before, After (design Q7), Selection (#1183); set by the parser for a trailing pseudo-element.</summary>
     public PseudoElement PseudoElement { get; init; }
 
     private static Specificity SpecificityOf(IReadOnlyList<CompoundSelector> compounds)
@@ -114,7 +114,7 @@ public readonly record struct Specificity(int Ids, int Classes, int Types) : ICo
     }
 }
 
-public enum PseudoElement : byte { None, Before, After, Unknown }
+public enum PseudoElement : byte { None, Before, After, Selection, Unknown }
 
 /// <summary>Empty = all.</summary>
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);

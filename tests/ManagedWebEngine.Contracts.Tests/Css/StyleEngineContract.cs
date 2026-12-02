@@ -316,6 +316,26 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Selection_holds_only_the_colours_a_selection_rule_sets()
+    {
+        var (document, body) = Page();
+        var both = Add(document, body, "p");
+        var onlyBackground = Add(document, body, "div");
+        var none = Add(document, body, "span");
+
+        Update(document, "p::selection { color: white; background-color: #ff0000; width: 10px } div::selection { background: yellow }");
+
+        var selection = ElementStyle.Of(both)!.Selection!.Value;
+        Assert.Equal(new Color(255, 255, 255, 255), selection.Color);
+        Assert.Equal(new Color(255, 0, 0, 255), selection.BackgroundColor);
+        var background = ElementStyle.Of(onlyBackground)!.Selection!.Value;
+        Assert.Null(background.Color);
+        Assert.Equal(new Color(255, 255, 0, 255), background.BackgroundColor);
+        Assert.Null(ElementStyle.Of(none)!.Selection);
+        Assert.Null(ElementStyle.Of(both)!.Before);
+    }
+
+    [Fact]
     public void Custom_properties_inherit_and_var_is_substituted()
     {
         var (document, body) = Page();

@@ -30,15 +30,22 @@ public readonly record struct StyleEnvironment(Size ViewportCssPx, float DeviceP
 
 public enum ColorScheme : byte { Light, Dark }
 
+/// <summary>
+/// The properties of ::selection that apply to selected text: the colour of the text and the background colour; null for
+/// one a ::selection rule does not set (the paint phase then takes the one of the parent's ::selection, else its default).
+/// </summary>
+public readonly record struct SelectionStyle(Color? Color, Color? BackgroundColor);
+
 /// <summary>The content of <see cref="Element.StyleData"/>.</summary>
 public sealed class ElementStyle
 {
-    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null)
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null)
     {
         ArgumentNullException.ThrowIfNull(style);
         Style = style;
         Before = before;
         After = after;
+        Selection = selection;
     }
 
     public ComputedStyle Style { get; }
@@ -48,6 +55,9 @@ public sealed class ElementStyle
 
     /// <summary>::after, null if content is none.</summary>
     public ComputedStyle? After { get; }
+
+    /// <summary>::selection of this element's text: only what a ::selection rule sets; null if no such rule matches (#1183).</summary>
+    public SelectionStyle? Selection { get; }
 
     /// <summary>Typed read of the slot, no interface call.</summary>
     public static ElementStyle? Of(Element element) => element.StyleData as ElementStyle;
