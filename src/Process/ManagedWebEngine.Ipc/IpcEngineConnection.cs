@@ -43,32 +43,19 @@ public sealed class IpcEngineConnection : IEngineConnection
     public int ProcessId => _process?.Id ?? throw new InvalidOperationException("The connection has no process.");
 
     /// <summary>
-    /// Starts the renderer program (<paramref name="rendererPath"/>: its .dll, run with the dotnet host, or its executable)
-    /// with <paramref name="rendererArguments"/>, and waits until it connected. Throws <see cref="IOException"/> if it ends
-    /// or does not connect within <paramref name="connectTimeout"/> (default 30 s).
+    /// Starts the renderer program with <paramref name="rendererArguments"/> and waits until it connected.
+    /// <paramref name="rendererPath"/> is its .dll or its executable (apphost). The renderer's executable next to the .dll is
+    /// preferred when the renderer is self-contained (a published bundle, no dotnet needed) or when this process does not run
+    /// on the dotnet host; otherwise the .dll runs on this process's dotnet host. Throws <see cref="IOException"/> if the
+    /// renderer ends or does not connect within <paramref name="connectTimeout"/> (default 30 s).
     /// </summary>
     public static IpcEngineConnection Start(string rendererPath, IEnumerable<string>? rendererArguments = null,
         TimeSpan? connectTimeout = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(rendererPath);
-        if (!File.Exists(rendererPath))
-        {
-            throw new FileNotFoundException("The renderer program was not found.", rendererPath);
-        }
-
+        var start = RendererStartInfo(rendererPath);
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);
-        var start = new ProcessStartInfo { UseShellExecute = false };
-        if (rendererPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-        {
-            start.FileName = DotnetHost();
-            start.ArgumentList.Add(rendererPath);
-        }
-        else
-        {
-            start.FileName = rendererPath;
-        }
-
         foreach (var argument in (string[])["--endpoint", endpoint, "--frames", sessionDirectory, .. rendererArguments ?? []])
         {
             start.ArgumentList.Add(argument);
@@ -282,16 +269,57 @@ public sealed class IpcEngineConnection : IEngineConnection
         throw new IOException($"The renderer ended before it connected (exit code {process.ExitCode}).");
     }
 
-    /// <summary>The dotnet host that runs this process if there is one, else the one on the PATH.</summary>
-    private static string DotnetHost()
+    /// <summary>How to start the renderer: its executable or its .dll on a dotnet host (see <see cref="Start"/>).</summary>
+    internal static ProcessStartInfo RendererStartInfo(string rendererPath)
     {
-        var current = Environment.ProcessPath;
-        if (current is not null && Path.GetFileNameWithoutExtension(current).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+        var isDll = rendererPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+        var basePath = isDll ? rendererPath[..^4] : rendererPath;
+        var executable = isDll ? basePath + (OperatingSystem.IsWindows() ? ".exe" : "") : rendererPath;
+        var dll = isDll ? rendererPath : basePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? basePath[..^4] + ".dll" : basePath + ".dll";
+        var runtimeConfig = Path.ChangeExtension(dll, ".runtimeconfig.json");
+        var selfContained = File.Exists(runtimeConfig) && File.ReadAllText(runtimeConfig).Contains("\"includedFrameworks\"", StringComparison.Ordinal);
+        var dotnetHost = CurrentDotnetHost();
+        var start = new ProcessStartInfo { UseShellExecute = false };
+        if (File.Exists(executable) && (selfContained || dotnetHost is null || !File.Exists(dll)))
         {
-            return current;
+            start.FileName = executable;
+            // A framework-dependent renderer finds the runtime this process runs on, also when it is not installed globally.
+            if (!selfContained && Environment.GetEnvironmentVariable("DOTNET_ROOT") is null or "" && CurrentDotnetRoot() is { } root)
+            {
+                start.Environment["DOTNET_ROOT"] = root;
+            }
+        }
+        else if (File.Exists(dll))
+        {
+            start.FileName = dotnetHost
+                ?? (Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host && File.Exists(host) ? host : "dotnet");
+            start.ArgumentList.Add(dll);
+        }
+        else
+        {
+            throw new FileNotFoundException("The renderer program was not found.", rendererPath);
         }
 
-        return Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host && File.Exists(host) ? host : "dotnet";
+        return start;
+    }
+
+    /// <summary>The dotnet host running this process, or null when it runs on its own executable.</summary>
+    private static string? CurrentDotnetHost() =>
+        Environment.ProcessPath is { } current && Path.GetFileNameWithoutExtension(current).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            ? current
+            : null;
+
+    /// <summary>The installation this process's runtime belongs to (…/shared/Microsoft.NETCore.App/&lt;version&gt;), if any.</summary>
+    private static string? CurrentDotnetRoot()
+    {
+        var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location);
+        if (string.IsNullOrEmpty(runtime))
+        {
+            return null;
+        }
+
+        var root = Path.GetFullPath(Path.Combine(runtime, "..", "..", ".."));
+        return Directory.Exists(Path.Combine(root, "host", "fxr")) ? root : null;
     }
 
     // On Linux the session lives in /dev/shm (memory) when it exists, else in the temporary folder.

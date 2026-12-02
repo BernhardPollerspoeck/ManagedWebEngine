@@ -115,4 +115,47 @@ public sealed class OutOfProcessTests : IDisposable
         Assert.True(await messages.MoveNextAsync());
         Assert.Equal(new PageId(1), Assert.IsType<EngineFault>(messages.Current).Page);
     }
+
+    [Fact]
+    public async Task The_renderer_also_starts_from_its_own_executable()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        var executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "ManagedWebEngine.Renderer.exe" : "ManagedWebEngine.Renderer");
+        await using var connection = IpcEngineConnection.Start(executable);
+        await connection.SendAsync(new CreatePage(new PageId(7), 200, 100, 1), timeout.Token);
+
+        await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+        {
+            Assert.IsNotType<EngineFault>(message);
+            if (message is PageCreated created)
+            {
+                Assert.Equal(new PageId(7), created.Page);
+                break;
+            }
+        }
+    }
+
+    [Fact]
+    public void A_self_contained_renderer_starts_from_its_executable_without_a_dotnet_host()
+    {
+        var executable = Path.Combine(_folder, OperatingSystem.IsWindows() ? "ManagedWebEngine.Renderer.exe" : "ManagedWebEngine.Renderer");
+        File.WriteAllText(executable, "");
+        File.WriteAllText(Path.Combine(_folder, "ManagedWebEngine.Renderer.dll"), "");
+        File.WriteAllText(Path.Combine(_folder, "ManagedWebEngine.Renderer.runtimeconfig.json"),
+            """{ "runtimeOptions": { "tfm": "net11.0", "includedFrameworks": [ { "name": "Microsoft.NETCore.App", "version": "11.0.0" } ] } }""");
+
+        var start = IpcEngineConnection.RendererStartInfo(Path.Combine(_folder, "ManagedWebEngine.Renderer.dll"));
+
+        Assert.Equal(executable, start.FileName);
+        Assert.Empty(start.ArgumentList);
+        Assert.False(start.Environment.ContainsKey("DOTNET_ROOT") && Environment.GetEnvironmentVariable("DOTNET_ROOT") is null);
+    }
+
+    [Fact]
+    public void A_missing_renderer_is_a_file_not_found_error()
+    {
+        Assert.Throws<FileNotFoundException>(() => IpcEngineConnection.Start(Path.Combine(_folder, "ManagedWebEngine.Renderer.dll")));
+    }
 }
+

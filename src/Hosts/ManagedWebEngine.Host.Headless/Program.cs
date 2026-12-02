@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using ManagedWebEngine.Cdp;
+using ManagedWebEngine.Host;
 using ManagedWebEngine.Host.Headless;
 
 // render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--out-of-process]
@@ -173,7 +174,18 @@ static async Task<int> ServeAsync(string[] args)
         stop.Cancel();
     }
 
-    await using var engine = outOfProcess ? HeadlessEngine.StartOutOfProcess() : HeadlessEngine.Start();
+    IEngineConnection engine;
+    try
+    {
+        engine = outOfProcess ? HeadlessEngine.StartOutOfProcess() : HeadlessEngine.Start();
+    }
+    catch (IOException exception) when (outOfProcess)
+    {
+        Console.Error.WriteLine($"Failed to start the renderer: {exception.Message}");
+        return 1;
+    }
+
+    await using var _ = engine;
     CdpServer server;
     try
     {

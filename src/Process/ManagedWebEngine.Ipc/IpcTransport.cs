@@ -5,7 +5,8 @@ namespace ManagedWebEngine.Ipc;
 
 /// <summary>
 /// The message channel between the processes: a named pipe on Windows, a Unix domain socket on Linux. The host listens on an
-/// endpoint (a pipe name, or the socket's path) and passes it to the renderer, which connects.
+/// endpoint (a pipe name, or the socket's path) and passes it to the renderer, which connects. Only processes of the same
+/// user can connect: the pipe is created and opened with CurrentUserOnly, the socket lives in a folder only the user can enter.
 /// </summary>
 public static class IpcTransport
 {
@@ -18,7 +19,8 @@ public static class IpcTransport
     {
         if (OperatingSystem.IsWindows())
         {
-            var pipe = new NamedPipeServerStream(endpoint, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            var pipe = new NamedPipeServerStream(endpoint, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             try
             {
                 listening();
@@ -46,7 +48,8 @@ public static class IpcTransport
         ArgumentException.ThrowIfNullOrEmpty(endpoint);
         if (OperatingSystem.IsWindows())
         {
-            var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut, PipeOptions.Asynchronous);
+            var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             try
             {
                 await pipe.ConnectAsync(cancellationToken).ConfigureAwait(false);
