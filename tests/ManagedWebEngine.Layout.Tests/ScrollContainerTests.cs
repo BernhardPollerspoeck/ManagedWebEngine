@@ -130,6 +130,22 @@ public sealed class ScrollContainerTests
     }
 
     [Fact]
+    public void Horizontal_scrollbar_does_not_grow_a_box_whose_min_height_wins()
+    {
+        var page = new LayoutHarness();
+        var scroller = page.Add(page.Body, "div", BlockStyle with
+        {
+            Width = Px(200), MinHeight = Px(100), OverflowX = Overflow.Scroll, OverflowY = Overflow.Hidden,
+        });
+        page.Add(scroller, "div", BlockStyle with { Width = Px(500), Height = Px(20) });
+
+        var fragment = (BoxFragment)page.Layout().BoxOf(scroller).Fragment;
+
+        Assert.Equal(100, fragment.Size.Height);
+        Assert.Equal(Scrollbars.Thickness, fragment.HorizontalScrollbarHeight);
+    }
+
+    [Fact]
     public void Overflow_hidden_is_a_scroll_container_without_scrollbars()
     {
         var page = new LayoutHarness();

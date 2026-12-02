@@ -140,13 +140,20 @@ public sealed class LayoutDispatcher : ILayoutContext
         var style = laidOut.Style;
         var bar = style.OverflowX == Overflow.Hidden ? 0 : horizontal;
         var height = laidOut.Size.Height;
-        if (bar > 0 && !space.IsFixedBlockSize)
+        if (bar > 0 && space.IsContentBlockSize)
         {
+            height += bar;
+        }
+        else if (bar > 0 && !space.IsFixedBlockSize)
+        {
+            // Only where the content sets the height: a given height or a min-height that wins keeps the box's size.
+            var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
             var extras = laidOut.Border.Top + laidOut.Border.Bottom + laidOut.Padding.Top + laidOut.Padding.Bottom;
-            height = space.IsContentBlockSize
-                ? height + bar
-                : BoxModel.ResolveBlockSize(style, BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize),
-                    Math.Max(0, height - extras) + bar, space.PercentageResolutionBlockSize);
+            var withoutContent = BoxModel.ResolveBlockSize(style, edges, 0, space.PercentageResolutionBlockSize);
+            if (height > withoutContent + 0.01f)
+            {
+                height = BoxModel.ResolveBlockSize(style, edges, Math.Max(0, height - extras) + bar, space.PercentageResolutionBlockSize);
+            }
         }
 
         var padding = laidOut.Padding with { Right = laidOut.Padding.Right - reservedGutter };
