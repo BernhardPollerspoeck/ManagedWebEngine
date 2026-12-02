@@ -503,6 +503,16 @@ internal sealed class BrowserTab
                 case EngineFault fault:
                     await SendAsync(new JsonObject { ["type"] = "fault", ["message"] = fault.Message }, cancellationToken).ConfigureAwait(false);
                     break;
+
+                case PageCrashed crashed:
+                    // Only an engine with a renderer process per page sends it; the client shows its crash page with Reload.
+                    await SendAsync(new JsonObject
+                    {
+                        ["type"] = "crashed",
+                        ["reason"] = crashed.Reason.ToString().ToLowerInvariant(),
+                        ["message"] = crashed.Message,
+                    }, cancellationToken).ConfigureAwait(false);
+                    break;
             }
         }
     }

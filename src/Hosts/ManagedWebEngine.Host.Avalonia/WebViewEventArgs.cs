@@ -53,3 +53,12 @@ public sealed class WebViewConsoleMessageEventArgs(ConsoleLevel level, string te
 
     public int Line { get; } = line;
 }
+
+/// <summary>The page's renderer process died or stopped responding (see <see cref="PageCrashed"/>); the view shows its crash page.</summary>
+public sealed class WebViewCrashedEventArgs(PageCrashReason reason, string message) : EventArgs
+{
+    public PageCrashReason Reason { get; } = reason;
+
+    /// <summary>The reason as the engine connection reported it (the exit code or the heartbeat timeout).</summary>
+    public string Message { get; } = message;
+}

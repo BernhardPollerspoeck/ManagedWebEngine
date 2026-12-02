@@ -11,9 +11,10 @@ view.LinkClicked += (_, e) => { /* e.Handled = true to open e.Url elsewhere */ }
 view.ZoomFactor = 1.5;                                // 0.25 to 5
 ```
 
-- Properties (Avalonia properties, bindable): `Source` (the current URL; setting it navigates), `Title`, `IsLoading`, `CanGoBack`, `CanGoForward`, `ZoomFactor`.
+- Properties (Avalonia properties, bindable): `Source` (the current URL; setting it navigates), `Title`, `IsLoading`, `CanGoBack`, `CanGoForward`, `ZoomFactor`, `IsCrashed`.
 - Methods: `Navigate(url)`, `GoBack()`, `GoForward()`, `Reload()`, `Stop()`. URLs are sent as they are: the host normalises typed addresses.
-- Events: `NavigationStarted`, `NavigationCommitted`, `NavigationFailed`, `TitleChanged`, `LinkClicked` (set `Handled` and the view does not navigate), `Error` (engine faults and failures while talking to the engine), `EngineMessageReceived` (every engine message of the view's page, for other parts on the same page such as the inspector `DevToolsView` of `ManagedWebEngine.Host.Avalonia.DevTools`).
+- Events: `NavigationStarted`, `NavigationCommitted`, `NavigationFailed`, `TitleChanged`, `LinkClicked` (set `Handled` and the view does not navigate), `Error` (engine faults and failures while talking to the engine), `Crashed` (the page's renderer process died or stopped responding, `PageCrashed`), `EngineMessageReceived` (every engine message of the view's page, for other parts on the same page such as the inspector `DevToolsView` of `ManagedWebEngine.Host.Avalonia.DevTools`).
+- With a renderer process per page (`RendererProcessManager` of `ManagedWebEngine.Ipc`), a crashed or hung page shows a crash page over the view with a Reload button; `Reload()` (or a navigation) starts a new renderer for the page and hides it.
 - Zoom scales the device scale the view sends to the engine, so the viewport in CSS px shrinks or grows accordingly; the scroll position is kept proportionally.
 - The view reads the connection's messages while it is in the visual tree, on the UI thread; one view per connection.
 

@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
+using Avalonia.Media;
 
 namespace ManagedWebEngine.Host.Avalonia;
 
@@ -34,12 +35,18 @@ public sealed class WebView : Control
     public static readonly DirectProperty<WebView, bool> CanGoForwardProperty =
         AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(CanGoForward), o => o.CanGoForward);
 
+    public static readonly DirectProperty<WebView, bool> IsCrashedProperty =
+        AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(IsCrashed), o => o.IsCrashed);
+
     public static readonly DirectProperty<WebView, double> ZoomFactorProperty =
         AvaloniaProperty.RegisterDirect<WebView, double>(nameof(ZoomFactor), o => o.ZoomFactor, (o, v) => o.ZoomFactor = v, 1);
 
     private readonly NavigationHistory _history = new();
     private readonly PageSurface _surface;
     private readonly ScrollBar _scrollBar = new() { Orientation = Orientation.Vertical, Minimum = 0, Maximum = 0, AllowAutoHide = false };
+    private readonly Border _crashPage;
+    private readonly TextBlock _crashHeading = new() { FontSize = 22, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _crashDetails = new() { TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x55)) };
     private PageId _page = new(1);
     private long _nextNavigation;
     private NavigationId _currentNavigation;
@@ -56,6 +63,7 @@ public sealed class WebView : Control
     private bool _isLoading;
     private bool _canGoBack;
     private bool _canGoForward;
+    private bool _isCrashed;
     private double _zoomFactor = 1;
     private WebViewAutomationPeer? _automationPeer;
     private long _nextAccessibilityRequest;
@@ -67,8 +75,25 @@ public sealed class WebView : Control
         DockPanel.SetDock(_scrollBar, Dock.Right);
         var panel = new DockPanel();
         panel.Children.AddRange([_scrollBar, _surface]);
-        VisualChildren.Add(panel);
-        LogicalChildren.Add(panel);
+
+        // The crash page: over the last frame while the page's renderer is gone, until Reload.
+        var reload = new Button { Content = "Reload", Margin = new Thickness(0, 8, 0, 0) };
+        reload.Click += (_, _) => Reload();
+        var crashContent = new StackPanel
+        {
+            MaxWidth = 520,
+            Spacing = 8,
+            Margin = new Thickness(24),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        crashContent.Children.AddRange([_crashHeading, _crashDetails, reload]);
+        _crashPage = new Border { Background = new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF5)), Child = crashContent, IsVisible = false };
+
+        var root = new Panel();
+        root.Children.AddRange([panel, _crashPage]);
+        VisualChildren.Add(root);
+        LogicalChildren.Add(root);
 
         _surface.SizeChanged += (_, _) =>
         {
@@ -94,6 +119,9 @@ public sealed class WebView : Control
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
+
+    /// <summary>The page's renderer process died or stopped responding; the view shows its crash page with Reload.</summary>
+    public event EventHandler<WebViewCrashedEventArgs>? Crashed;
 
     /// <summary>A console line of the page's scripts (console.log and the others, uncaught script errors).</summary>
     public event EventHandler<WebViewConsoleMessageEventArgs>? ConsoleMessageReceived;
@@ -153,6 +181,13 @@ public sealed class WebView : Control
     {
         get => _canGoForward;
         private set => SetAndRaise(CanGoForwardProperty, ref _canGoForward, value);
+    }
+
+    /// <summary>The page's renderer is gone (<see cref="PageCrashed"/>) and the view shows its crash page until Reload or a navigation.</summary>
+    public bool IsCrashed
+    {
+        get => _isCrashed;
+        private set => SetAndRaise(IsCrashedProperty, ref _isCrashed, value);
     }
 
     /// <summary>
@@ -220,15 +255,18 @@ public sealed class WebView : Control
         }
     }
 
+    /// <summary>Navigates to the current URL again; after a crash this starts a new renderer for the page.</summary>
     public void Reload()
     {
-        if (!IsPageCreated || _history.Current is null)
+        if (!IsPageCreated || (_history.Current is null && !IsCrashed))
         {
             return;
         }
 
+        HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
-        IsLoading = true;
+        // A crashed page that never navigated comes back empty: no navigation follows, so it does not load.
+        IsLoading = _history.Current is not null;
         Send(new Reload(_page, _currentNavigation));
     }
 
@@ -423,6 +461,15 @@ public sealed class WebView : Control
                 ConsoleMessageReceived?.Invoke(this, new WebViewConsoleMessageEventArgs(line.Level, line.Text, line.Source, line.Line));
                 break;
 
+            case PageCrashed crashed:
+                IsLoading = false;
+                IsCrashed = true;
+                _crashHeading.Text = crashed.Reason == PageCrashReason.Unresponsive ? "This page is not responding" : "This page crashed";
+                _crashDetails.Text = $"{crashed.Message} Other pages keep running. Reload starts the page again.";
+                _crashPage.IsVisible = true;
+                Crashed?.Invoke(this, new WebViewCrashedEventArgs(crashed.Reason, crashed.Message));
+                break;
+
             case EngineFault fault:
                 IsLoading = false;
                 Error?.Invoke(this, new WebViewErrorEventArgs($"The engine reported an error: {fault.Message}", null));
@@ -523,12 +570,19 @@ public sealed class WebView : Control
             return;
         }
 
+        HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
         IsLoading = true;
         Send(new Navigate(_page, _currentNavigation, url, method, body, contentType));
     }
 
     private void RequestAccessibilityTree() => Send(new GetAccessibilityTree(_page, ++_nextAccessibilityRequest));
+
+    private void HideCrashPage()
+    {
+        IsCrashed = false;
+        _crashPage.IsVisible = false;
+    }
 
     private void SetSource(string url) => SetAndRaise(SourceProperty, ref _source, url);
 

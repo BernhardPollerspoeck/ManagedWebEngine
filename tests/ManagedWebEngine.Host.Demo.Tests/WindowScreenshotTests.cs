@@ -10,7 +10,7 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
-/// selected (screenshots/demo/selection.png).
+/// selected (screenshots/demo/selection.png), and with its renderer killed (screenshots/demo/crashed.png, the crash page).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -142,6 +142,50 @@ public sealed class WindowScreenshotTests
 
             window.ToggleDevTools();
             Assert.False(devTools.IsVisible);
+            window.Close();
+            return (File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    [Fact]
+    public async Task A_killed_renderer_shows_the_crash_page_and_reload_brings_the_page_back()
+    {
+        var result = await Session.Dispatch(() =>
+        {
+            // Out of process: the start page in its own renderer process, which the test kills.
+            var connection = DemoEngine.StartOutOfProcess();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            window.Show();
+            RunUntil(() => IsDone(view, 1) && connection.GetProcessId(view.Page) is not null);
+            Assert.False(view.IsLoading);
+            var renderer = connection.GetProcessId(view.Page);
+            Assert.NotNull(renderer);
+
+            using (var process = System.Diagnostics.Process.GetProcessById(renderer.Value))
+            {
+                process.Kill();
+            }
+
+            RunUntil(() => view.IsCrashed);
+            Assert.True(view.IsCrashed);
+            var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var file = Path.Combine(ScreenshotFolder(), "demo", "crashed.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            frame.Save(file, new PngBitmapEncoderOptions());
+
+            // Reload starts a new renderer for the page and loads the start page again.
+            var before = view.LastFrame!.FrameId;
+            view.Reload();
+            RunUntil(() => view.LastFrame!.FrameId != before && !view.IsLoading);
+            Assert.False(view.IsCrashed);
+            Assert.NotEqual(renderer, connection.GetProcessId(view.Page));
+            Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
             window.Close();
             return (File: file, Connection: connection);
         }, TestContext.Current.CancellationToken);
