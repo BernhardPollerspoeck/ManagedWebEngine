@@ -121,7 +121,7 @@ public sealed class LayoutDispatcher : ILayoutContext
         {
             // The content height: as if height, min-height and max-height were auto.
             var sizing = box.Style with { Height = default, MinHeight = default, MaxHeight = new MaxSize(0, LengthKind.None) };
-            box = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize, box.Background, box.NaturalRatio);
+            box = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize, box.Background, box.NaturalRatio) { Frame = box.Frame };
         }
 
         var style = box.Style;
@@ -181,7 +181,9 @@ public sealed class LayoutDispatcher : ILayoutContext
         IReadOnlyList<Fragment> children = box.Image is { } image
             ? [new ImageFragment(new Point(content.X, content.Y), new Size(content.Width, content.Height), box.Node, style, image,
                 ObjectFit(style, natural, content.Width, content.Height))]
-            : [];
+            : box.Frame is { } frame
+                ? [new FrameFragment(new Point(content.X, content.Y), new Size(content.Width, content.Height), box.Node, style, frame)]
+                : [];
         var fragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
             children, LayoutHelpers.ClipsOverflow(style), box.Background);
         return new LayoutResult(fragment) { FirstBaseline = borderHeight, LastBaseline = borderHeight };

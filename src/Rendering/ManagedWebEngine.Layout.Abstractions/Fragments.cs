@@ -181,3 +181,23 @@ public sealed class ImageFragment : Fragment
 
     public Rect ContentRect { get; }
 }
+
+/// <summary>
+/// The content box of an &lt;iframe&gt; with its nested document: the paint phase paints the nested fragments clipped to
+/// this fragment, scrolled by <see cref="FrameContent.Scroll"/>; the hit test stops here (Core routes into the nested document).
+/// </summary>
+public sealed class FrameFragment : Fragment
+{
+    public FrameFragment(Point offset, Size size, Node? node, ComputedStyle style, FrameContent content)
+        : base(offset, size, node)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        ArgumentNullException.ThrowIfNull(content);
+        Style = style;
+        Content = content;
+    }
+
+    public ComputedStyle Style { get; }
+
+    public FrameContent Content { get; }
+}
