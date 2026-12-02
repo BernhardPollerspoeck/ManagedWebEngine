@@ -45,6 +45,12 @@ public sealed record EngineServices
     public ScriptLimits ScriptLimits { get; init; } = ScriptLimits.Default;
 
     /// <summary>
+    /// How long the caret of a focused text field stays on and off; null (or zero) keeps it on. Screenshot hosts (the
+    /// headless host) turn blinking off, so a frame never depends on when it was taken.
+    /// </summary>
+    public TimeSpan? CaretBlinkInterval { get; init; } = TimeSpan.FromMilliseconds(530);
+
+    /// <summary>
     /// Optional: receives the phase timings of a page's navigation, on the engine thread, right before each frame of the page
     /// goes out (so a host has them when it reads the frame). Measuring hosts (the headless host's --timings) set it.
     /// </summary>

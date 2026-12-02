@@ -53,6 +53,12 @@ public sealed record KeyInput(PageId Page, KeyAction Action, string Key, string 
 /// <summary>Committed text (after IME).</summary>
 public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
 
+/// <summary>
+/// The user pasted (Ctrl+V): Text is the text on the host's clipboard (the engine owns no clipboard). The engine inserts it
+/// into the focused text field and ignores it otherwise.
+/// </summary>
+public sealed record PasteText(PageId Page, string Text) : HostMessage(Page);
+
 /// <summary>Scrolls the viewport so its top left corner is at X, Y of the document in CSS px (clamped by the engine).</summary>
 public sealed record ScrollTo(PageId Page, float X, float Y) : HostMessage(Page);
 

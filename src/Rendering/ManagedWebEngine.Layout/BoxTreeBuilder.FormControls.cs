@@ -69,17 +69,62 @@ public sealed partial class BoxTreeBuilder
 
     private ComputedStyle BuildTextField(Element element, ComputedStyle control, List<Box> children)
     {
-        var value = element.GetAttribute(AttributeNames.Value) ?? string.Empty;
+        // The current value of the control's state (#1179), else the value attribute.
+        var state = element.FormState;
+        var value = state?.Value ?? element.GetAttribute(AttributeNames.Value) ?? string.Empty;
         if (FormControls.InputType(element) == "password")
         {
             value = new string('•', value.Length);
         }
 
         var placeholder = element.GetAttribute(AttributeNames.Placeholder);
-        children.Add(value.Length == 0 && !string.IsNullOrEmpty(placeholder)
+        var line = value.Length == 0 && !string.IsNullOrEmpty(placeholder)
             ? SingleLine(control, placeholder, PlaceholderColor)
-            : SingleLine(control, value, null));
-        return WithContentWidth(control, FormControls.PositiveInt(element, AttributeNames.Size, DefaultInputSize) * CharWidth(control));
+            : SingleLine(control, value, null);
+        control = WithContentWidth(control, FormControls.PositiveInt(element, AttributeNames.Size, DefaultInputSize) * CharWidth(control));
+        if (state is null || ContentWidth(control) is not { } contentWidth || TextWidth(value, line.Style) is var textWidth
+            && textWidth <= contentWidth)
+        {
+            children.Add(line);
+            if (state is not null)
+            {
+                state.ScrollLeft = 0;
+            }
+
+            return control;
+        }
+
+        // A value wider than the field is clipped and scrolled horizontally so the caret stays inside (and the caret at the
+        // end has room); the scroll position is kept while the caret moves inside the visible part.
+        var caretX = TextWidth(value[..Math.Min(state.Caret, value.Length)], line.Style);
+        var scroll = state.ScrollLeft;
+        scroll = Math.Min(scroll, caretX);
+        scroll = Math.Max(scroll, caretX + CaretWidth - contentWidth);
+        scroll = Math.Clamp(scroll, 0, Math.Max(0, textWidth + CaretWidth - contentWidth));
+        state.ScrollLeft = scroll;
+        var shifted = new BlockContainerBox(null, ComputedStyle.CreateAnonymous(control,
+            new Display(DisplayOutside.Block, DisplayInside.Flow, false)) with { MarginLeft = new LengthPercentageAuto(-scroll, LengthKind.Length) },
+            childrenAreInline: true, establishesBfc: false);
+        shifted.AppendChild(line);
+        children.Add(shifted);
+        return control with { OverflowX = Overflow.Clip, OverflowY = Overflow.Clip };
+    }
+
+    /// <summary>The width of the caret paint draws in a focused text control, in CSS px.</summary>
+    internal const float CaretWidth = 1;
+
+    // The content width of a control whose width is a length (as WithContentWidth makes an auto width); null otherwise.
+    private static float? ContentWidth(ComputedStyle style)
+    {
+        if (style.Width.Kind != LengthKind.Length)
+        {
+            return null;
+        }
+
+        var extras = style.BoxSizing == BoxSizing.BorderBox
+            ? FixedPadding(style.PaddingLeft) + FixedPadding(style.PaddingRight) + style.BorderLeftWidth + style.BorderRightWidth
+            : 0;
+        return Math.Max(0, style.Width.Value - extras);
     }
 
     private ComputedStyle BuildDropDown(Element element, ComputedStyle control, List<Box> children)
@@ -133,7 +178,7 @@ public sealed partial class BoxTreeBuilder
 
     private ComputedStyle BuildTextArea(Element element, ComputedStyle control, List<Box> children)
     {
-        var text = element.TextContent ?? string.Empty;
+        var text = element.FormState?.Value ?? element.TextContent ?? string.Empty;
         var placeholder = element.GetAttribute(AttributeNames.Placeholder);
         if (text.Length > 0)
         {

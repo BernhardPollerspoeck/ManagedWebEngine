@@ -125,6 +125,23 @@ public class Element : Node
     /// <summary>Style slot (design section 2.5): written only by the style engine.</summary>
     public object? StyleData { get; set; }
 
+    /// <summary>
+    /// The form control state of an input, textarea, select or option (#1179); null until Core first needs it (layout then
+    /// shows the attributes). Created by <see cref="GetOrCreateFormState"/>.
+    /// </summary>
+    public FormControlState? FormState { get; private set; }
+
+    /// <summary>
+    /// The form control state, created on first use with <paramref name="initialValue"/> as its value (the value attribute
+    /// or a textarea's text) and the caret at its end.
+    /// </summary>
+    public FormControlState GetOrCreateFormState(string initialValue)
+    {
+        ArgumentNullException.ThrowIfNull(initialValue);
+        NodeDocument.VerifyAccess();
+        return FormState ??= new FormControlState(this, initialValue);
+    }
+
     public string? GetAttribute(string qualifiedName)
     {
         ArgumentNullException.ThrowIfNull(qualifiedName);
