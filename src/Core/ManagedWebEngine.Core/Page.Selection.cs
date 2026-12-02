@@ -5,7 +5,7 @@ using ManagedWebEngine.Primitives;
 namespace ManagedWebEngine.Core;
 
 /// <summary>
-/// Text selection in the top-level document of the page: drag with the left button (the viewport scrolls when the pointer leaves it at an edge), a
+/// Text selection, one per browsing context of the page: drag with the left button (the viewport scrolls when the pointer leaves it at an edge), a
 /// double-click selects a word, a click clears, Ctrl+A selects everything and Ctrl+C sends the text to the host
 /// (<see cref="CopyToClipboard"/>).
 /// </summary>
@@ -17,19 +17,22 @@ internal sealed partial class Page
     /// <summary>The farthest two presses of a double-click may lie apart, in device px.</summary>
     internal const float DoubleClickDistance = 4;
 
-    private readonly TextSelection _selection = new();
     private bool _selecting;
     private long? _lastPressMs;
     private Point _lastPress;
 
+    // The context whose document holds the selection being made or made last; each context keeps its own selection.
+    private BrowsingContext? _selectionContext;
+
     private void ResetSelection()
     {
-        _selection.Clear();
         _selecting = false;
         _lastPressMs = null;
+        _selectionContext = null;
     }
 
-    private void SelectionPointer(PointerInput pointer)
+    /// <summary>Selection by pointer in <paramref name="pressed"/>, the innermost context under the pointer.</summary>
+    private void SelectionPointer(PointerInput pointer, BrowsingContext pressed)
     {
         switch (pointer.Action)
         {
@@ -39,37 +42,43 @@ internal sealed partial class Page
                 _lastPressMs = doubleClick ? null : pointer.TimestampMs;
                 _lastPress = new Point(pointer.X, pointer.Y);
                 _selecting = false;
-                var position = TextPositionAt(pointer.X, pointer.Y);
+                SelectIn(pressed);
+                var position = TextPositionAt(pressed, pointer.X, pointer.Y);
                 if (position is not { } press || !TextSelection.IsSelectable(press.Node))
                 {
-                    SetSelection(null);
+                    SetSelection(pressed, null);
                 }
                 else if (doubleClick)
                 {
                     var (start, end) = TextSelection.WordAt(press);
-                    SetSelection((start, end));
+                    SetSelection(pressed, (start, end));
                 }
                 else
                 {
-                    SetSelection((press, press));
+                    SetSelection(pressed, (press, press));
                     _selecting = true;
                 }
 
                 break;
 
-            case PointerAction.Move when _selecting && pointer.Buttons.HasFlag(MouseButtons.Left):
-                // Outside the viewport the page scrolls by the overshoot and the selection follows to the edge.
-                var overX = pointer.X < 0 ? pointer.X : pointer.X > Width ? pointer.X - Width : 0;
-                var overY = pointer.Y < 0 ? pointer.Y : pointer.Y > Height ? pointer.Y - Height : 0;
+            case PointerAction.Move when _selecting && pointer.Buttons.HasFlag(MouseButtons.Left) && _selectionContext is { } context
+                && ViewportOrigin(context) is { } origin:
+                // Outside the context's viewport it scrolls by the overshoot and the selection follows to the edge.
+                var left = origin.X * DeviceScale;
+                var top = origin.Y * DeviceScale;
+                var right = left + context.Viewport.Width * DeviceScale;
+                var bottom = top + context.Viewport.Height * DeviceScale;
+                var overX = pointer.X < left ? pointer.X - left : pointer.X > right ? pointer.X - right : 0;
+                var overY = pointer.Y < top ? pointer.Y - top : pointer.Y > bottom ? pointer.Y - bottom : 0;
                 if (overX != 0 || overY != 0)
                 {
-                    ScrollTo(new Point(_top.Scroll.X + overX / DeviceScale, _top.Scroll.Y + overY / DeviceScale));
+                    context.ScrollTo(new Point(context.Scroll.X + overX / DeviceScale, context.Scroll.Y + overY / DeviceScale));
                 }
 
-                if (_selection.Anchor is { } anchor
-                    && TextPositionAt(Math.Clamp(pointer.X, 0, Width), Math.Clamp(pointer.Y, 0, Height)) is { } focus)
+                if (context.Selection.Anchor is { } anchor
+                    && TextPositionAt(context, Math.Clamp(pointer.X, left, right), Math.Clamp(pointer.Y, top, bottom)) is { } focus)
                 {
-                    SetSelection((anchor, focus));
+                    SetSelection(context, (anchor, focus));
                 }
 
                 break;
@@ -81,6 +90,17 @@ internal sealed partial class Page
         }
     }
 
+    /// <summary>Makes <paramref name="context"/> the one with the selection; the selection of the previous one goes away.</summary>
+    private void SelectIn(BrowsingContext context)
+    {
+        if (_selectionContext is { } previous && previous != context)
+        {
+            SetSelection(previous, null);
+        }
+
+        _selectionContext = context;
+    }
+
     /// <summary>Ctrl+A and Ctrl+C; true if the key was one of them.</summary>
     private bool SelectionKey(KeyInput key)
     {
@@ -89,11 +109,14 @@ internal sealed partial class Page
             return false;
         }
 
+        // Ctrl+A and Ctrl+C act in the focused context (the one clicked last).
+        var context = _focusedContext ?? _top;
         if (key.Key is "a" or "A")
         {
-            if (_top.Document is { } document)
+            if (context.Document is { } document)
             {
-                _selection.SelectAll(document);
+                SelectIn(context);
+                context.Selection.SelectAll(document);
                 _needsFrame = true;
             }
 
@@ -102,7 +125,8 @@ internal sealed partial class Page
 
         if (key.Key is "c" or "C")
         {
-            if (_selection.Range is { } range && _top.Fragments is { } fragments && TextSelection.TextOf(fragments, range) is { Length: > 0 } text)
+            if (context.Selection.Range is { } range && context.Fragments is { } fragments
+                && TextSelection.TextOf(fragments, range) is { Length: > 0 } text)
             {
                 Publish(new CopyToClipboard(_id, text));
             }
@@ -113,26 +137,45 @@ internal sealed partial class Page
         return false;
     }
 
-    private void SetSelection((TextPosition Anchor, TextPosition Focus)? selection)
+    private void SetSelection(BrowsingContext context, (TextPosition Anchor, TextPosition Focus)? selection)
     {
-        var before = _selection.Range;
+        var before = context.Selection.Range;
         if (selection is { } ends)
         {
-            _selection.Select(ends.Anchor, ends.Focus);
+            context.Selection.Select(ends.Anchor, ends.Focus);
         }
         else
         {
-            _selection.Clear();
+            context.Selection.Clear();
         }
 
-        if (before != _selection.Range)
+        if (before != context.Selection.Range)
         {
             _needsFrame = true;
         }
     }
 
-    private TextPosition? TextPositionAt(float deviceX, float deviceY) =>
-        _top.Fragments is { } fragments
-            ? _top.Pipeline.HitTestText(fragments, new Point(deviceX / DeviceScale + _top.Scroll.X, deviceY / DeviceScale + _top.Scroll.Y))
+    /// <summary>The text position under a point of the viewport in device px, in the document of <paramref name="context"/>.</summary>
+    private TextPosition? TextPositionAt(BrowsingContext context, float deviceX, float deviceY) =>
+        context.Fragments is { } fragments && ViewportOrigin(context) is { } origin
+            ? context.Pipeline.HitTestText(fragments,
+                new Point(deviceX / DeviceScale - origin.X + context.Scroll.X, deviceY / DeviceScale - origin.Y + context.Scroll.Y))
             : null;
+
+    /// <summary>
+    /// Where the viewport of <paramref name="context"/> lies in the page's viewport, CSS px: its iframe's content box moved by
+    /// the scroll positions of the contexts around it; null if an iframe on the way is not laid out.
+    /// </summary>
+    private Point? ViewportOrigin(BrowsingContext context)
+    {
+        if (context.Parent is not { } parent)
+        {
+            return default(Point);
+        }
+
+        return ViewportOrigin(parent) is { } outer && parent.Fragments is { } fragments && context.Container is { } iframe
+            && FrameRect(fragments, iframe) is { } rect
+            ? new Point(outer.X + rect.X - parent.Scroll.X, outer.Y + rect.Y - parent.Scroll.Y)
+            : null;
+    }
 }

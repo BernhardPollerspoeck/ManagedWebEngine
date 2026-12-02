@@ -746,7 +746,7 @@ public sealed class PaintPhase : IPaintPhase
 
             var scroll = frame.Content.Scroll;
             var nested = new PaintPhase().BuildDisplayList(frame.Content.Fragments,
-                new Rect(scroll.X, scroll.Y, frame.Size.Width, frame.Size.Height));
+                new Rect(scroll.X, scroll.Y, frame.Size.Width, frame.Size.Height), frame.Content.Selection);
             Items.Add(new PushClip(new Rect(position.X, position.Y, frame.Size.Width, frame.Size.Height), default));
             Items.Add(new PushTransform(new Matrix2D(1, 0, 0, 1, position.X, position.Y)));
             Items.AddRange(nested.Items);

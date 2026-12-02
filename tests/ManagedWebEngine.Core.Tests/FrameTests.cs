@@ -105,6 +105,22 @@ public sealed class FrameTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Each_frame_has_its_own_selection_and_focus_and_copy_takes_the_focused_frame()
+    {
+        _site["index.html"] = Html("<body style=\"margin:0\"><iframe src=\"frame.html\" style=\"display:block;border:0;width:300px;height:150px\"></iframe>"
+            + "<p>outside text</p></body>");
+        _site["frame.html"] = Html("<body style=\"margin:0\"><p style=\"margin:0\">framed words</p></body>");
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        await ClickAsync(5, 5, until: m => m is FrameReady);
+        await _connection!.SendAsync(new KeyInput(Page, KeyAction.Down, "a", "KeyA", Modifiers.Control, false, 0), TestContext.Current.CancellationToken);
+        var copied = await SendUntilAsync(new KeyInput(Page, KeyAction.Down, "c", "KeyC", Modifiers.Control, false, 0),
+            m => m is CopyToClipboard);
+
+        Assert.Equal("framed words", Assert.IsType<CopyToClipboard>(copied[^1]).Text.Trim());
+    }
+
+    [Fact]
     public async Task Scripts_are_off_in_a_sandboxed_iframe_unless_it_allows_scripts()
     {
         _site["index.html"] = Html("<iframe sandbox srcdoc=\"<script>console.log('sandboxed')</script>\"></iframe>"

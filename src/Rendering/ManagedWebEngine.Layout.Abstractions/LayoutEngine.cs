@@ -72,8 +72,11 @@ public interface IFrameLookup
     bool TryGetFrame(Element element, out FrameContent content);
 }
 
-/// <summary>The fragments of a nested document and the scroll position of its viewport (CSS px of the nested document).</summary>
-public sealed record FrameContent(FragmentTree Fragments, Point Scroll);
+/// <summary>
+/// The fragments of a nested document, the scroll position of its viewport (CSS px of the nested document) and its text
+/// selection, painted as by <see cref="IPaintPhase.BuildDisplayList"/>.
+/// </summary>
+public sealed record FrameContent(FragmentTree Fragments, Point Scroll, TextRange? Selection = null);
 
 /// <summary>The services <see cref="ILayoutEngine"/>'s implementation receives in its constructor.</summary>
 public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IImageLookup Images,

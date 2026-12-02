@@ -233,11 +233,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 break;
         }
 
-        // Text selection is the top-level document's.
-        if (context == _top || _selecting || pointer.Action == PointerAction.Leave)
-        {
-            SelectionPointer(pointer);
-        }
+        SelectionPointer(pointer, context);
     }
 
     /// <summary>
@@ -484,7 +480,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
         var (paint, raster) = _top.Pipeline.Paint(fragments, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride,
-            _top.Scroll, _selection.Range);
+            _top.Scroll, _top.Selection.Range);
         _paintTime += paint;
         _rasterTime += raster;
         var documentSize = fragments.DocumentSize;
@@ -573,7 +569,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     {
         if (_frames.TryGetValue(element, out var context) && context.Fragments is { } fragments)
         {
-            content = new FrameContent(fragments, context.Scroll);
+            content = new FrameContent(fragments, context.Scroll, context.Selection.Range);
             return true;
         }
 

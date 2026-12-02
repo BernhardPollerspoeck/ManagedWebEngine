@@ -14,7 +14,7 @@ namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// A browsing context (a frame) of a page: one document with its navigation and loader, script runner, style and layout
-/// state, scroll position and focus. The page's top-level context reports its navigation to the host; every
+/// state, scroll position, focus and text selection. The page's top-level context reports its navigation to the host; every
 /// &lt;iframe&gt; of a document gets a nested context of its own, in the same process and on the engine thread, whose
 /// navigation the host never sees. Every member runs on the engine thread.
 /// </summary>
@@ -79,6 +79,9 @@ internal sealed class BrowsingContext : IDisposable
     public Size Viewport { get; set; }
 
     public InputState Input { get; private set; } = new();
+
+    /// <summary>The text selection in the context's document.</summary>
+    public TextSelection Selection { get; } = new();
 
     /// <summary>True once the document's loads (style sheets, scripts, images, web fonts) are done.</summary>
     public bool LoadsDone { get; private set; }
@@ -314,6 +317,7 @@ internal sealed class BrowsingContext : IDisposable
         Fragments = null;
         Scroll = default;
         Input = new InputState();
+        Selection.Clear();
         LoadsDone = false;
         _scriptsReady = false;
         _scripts?.Dispose();
