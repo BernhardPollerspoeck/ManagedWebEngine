@@ -265,7 +265,8 @@ public sealed class BlockFormattingContext : IFormattingContext
 
         var boxFragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
             children, LayoutHelpers.ClipsOverflow(style), box.Background);
-        var hasLineBaseline = !LayoutHelpers.ClipsOverflow(style);
+        // A scroll container's baseline is synthesized; overflow: clip makes none, so its line baselines stay (CSS Overflow 3).
+        var hasLineBaseline = style.OverflowX is Overflow.Visible or Overflow.Clip && style.OverflowY is Overflow.Visible or Overflow.Clip;
         return new LayoutResult(boxFragment)
         {
             FirstBaseline = hasLineBaseline ? firstBaseline : null,

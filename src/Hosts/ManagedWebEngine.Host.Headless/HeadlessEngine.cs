@@ -58,6 +58,8 @@ public static class HeadlessEngine
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),
             Timings = timings,
+            // Frames of the headless host are screenshots: the caret of a focused field stays on.
+            CaretBlinkInterval = null,
         });
     }
 }

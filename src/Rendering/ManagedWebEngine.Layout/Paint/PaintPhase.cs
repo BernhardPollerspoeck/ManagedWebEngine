@@ -75,6 +75,9 @@ public sealed class PaintPhase : IPaintPhase
 
         public List<DisplayItem> Items { get; } = [];
 
+        // The focused text control whose decorations were painted last; its text follows them.
+        private FormControlPainter.FocusedField? _field;
+
         /// <summary>
         /// Paints a stacking context and its layers; <paramref name="position"/> is its border box origin in viewport space,
         /// <paramref name="scroll"/> the scroll position that moves the fixed boxes inside it.
@@ -321,6 +324,15 @@ public sealed class PaintPhase : IPaintPhase
             PaintShadows(box.Style, borderBox, box.Border, radii, inset: true);
             PaintBorder(box.Style, borderBox, box.Border, radii);
             FormControlPainter.PaintMarks(box, borderBox, Items);
+            // A focused text control: its text is painted after its decorations, with its selection and caret.
+            if (FormControlPainter.FocusedFieldOf(box, borderBox) is { } field)
+            {
+                _field = field;
+                if (field.ShowCaret && field.FallbackCaret is { } caret)
+                {
+                    Items.Add(new FillRect(caret, field.CaretColor));
+                }
+            }
             AddOutline(box.Style, borderBox, radii);
         }
 
@@ -559,8 +571,12 @@ public sealed class PaintPhase : IPaintPhase
             var lineThroughY = baseline.Y - run.SizePx * 0.3f;
 
             // The selection background goes under the shadows, the decorations and the glyphs.
+            var field = _field is { } focused && focused.Texts.Contains(text) ? focused : null;
             (int From, int To)? selected = selection is not null && style.UserSelect != UserSelect.None
-                && text.TryGetSelectedCharacters(selection, out var from, out var to) ? (from, to) : null;
+                && text.TryGetSelectedCharacters(selection, out var from, out var to) ? (from, to)
+                : field is not null && FormControlPainter.TryGetSelectedCharacters(text, field.State, out var fieldFrom, out var fieldTo)
+                    ? (fieldFrom, fieldTo)
+                    : null;
             if (selected is { } span)
             {
                 var left = SelectionGeometry.BoundaryX(text, span.From);
@@ -631,6 +647,13 @@ public sealed class PaintPhase : IPaintPhase
                 {
                     Items.Add(new DrawGlyphs(run.Font, run.SizePx, baseline, run.GlyphIds, positions, style.Color) { Synthesis = run.Synthesis });
                 }
+            }
+
+            // The caret of a focused text control, on top of its glyphs.
+            if (field is { ShowCaret: true, CaretText: { } caretText } && caretText == text)
+            {
+                Items.Add(new FillRect(new Rect(position.X + field.CaretX, position.Y, BoxTreeBuilder.CaretWidth, text.Size.Height),
+                    field.CaretColor));
             }
 
             foreach (var decoration in all)

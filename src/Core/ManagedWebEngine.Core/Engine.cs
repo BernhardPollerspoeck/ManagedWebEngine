@@ -4,7 +4,7 @@ namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// The engine side of the host messages: owns the engine thread and the pages, dispatches the host messages to them and
-/// runs the rendering update after every task (design sections 4.8 and 5). Text input is accepted and ignored.
+/// runs the rendering update after every task (design sections 4.8 and 5). Typed and pasted text goes to the page's focused text field.
 /// </summary>
 internal sealed class Engine : IAsyncDisposable
 {
@@ -84,6 +84,14 @@ internal sealed class Engine : IAsyncDisposable
 
             case KeyInput key when _pages.TryGetValue(key.Page, out var page):
                 page.Key(key);
+                break;
+
+            case TextInput text when _pages.TryGetValue(text.Page, out var page):
+                page.TextInput(text.Text);
+                break;
+
+            case PasteText paste when _pages.TryGetValue(paste.Page, out var page):
+                page.Paste(paste.Text);
                 break;
 
             case PointerInput pointer when _pages.TryGetValue(pointer.Page, out var page):

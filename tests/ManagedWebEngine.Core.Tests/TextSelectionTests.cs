@@ -23,7 +23,7 @@ public sealed class TextSelectionTests
     // Lines of 30 px: the first paragraph from y 0 to 30, the second from 30 to 60.
     private const string Style = "<style>body{margin:0;font:20px/30px sans-serif;color:#000;background:#fff}p{margin:0}</style>";
 
-    private static readonly PageId Page = new(1);
+    internal static readonly PageId Page = new(1);
 
     [Fact]
     public async Task Drag_over_two_paragraphs_selects_both_and_copies_them_with_a_line_feed_between()
@@ -131,10 +131,10 @@ public sealed class TextSelectionTests
         Assert.Equal(60, scroll.Y);
     }
 
-    private static PointerInput Pointer(PointerAction action, float x, float y, long time, MouseButton button, MouseButtons buttons) =>
+    internal static PointerInput Pointer(PointerAction action, float x, float y, long time, MouseButton button, MouseButtons buttons) =>
         new(Page, action, x, y, button, buttons, Modifiers.None, time);
 
-    private static (byte R, byte G, byte B) Probe(byte[] pixels, int x, int y)
+    internal static (byte R, byte G, byte B) Probe(byte[] pixels, int x, int y)
     {
         var i = (y * Width + x) * 4;
         return (pixels[i + 2], pixels[i + 1], pixels[i]);
@@ -143,7 +143,7 @@ public sealed class TextSelectionTests
     private static IEnumerable<(byte R, byte G, byte B)> Row(byte[] pixels, int y) => Enumerable.Range(0, Width).Select(x => Probe(pixels, x, y));
 
     /// <summary>One page of an in-process engine with the real implementations, loaded and complete.</summary>
-    private sealed class Session : IAsyncDisposable
+    internal sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
         private readonly IAsyncEnumerator<EngineMessage> _messages;
@@ -226,7 +226,7 @@ public sealed class TextSelectionTests
         /// Waits until the engine handled every message sent so far, and returns the page's messages until then: the engine
         /// answers in order, so the reply to a marker page created now comes after them.
         /// </summary>
-        private async Task<List<EngineMessage>> SyncAsync()
+        public async Task<List<EngineMessage>> SyncAsync()
         {
             var marker = new PageId(_nextMarker++);
             await SendAsync(new CreatePage(marker, 1, 1, 1));

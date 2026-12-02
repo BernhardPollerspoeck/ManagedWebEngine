@@ -1415,6 +1415,7 @@ public abstract record EngineMessage(PageId Page);
 | `WheelInput` | `Page`, `float X`, `float Y`, `float DeltaX`, `float DeltaY`, `WheelDeltaMode Mode` (Pixel, Line, Page), `Modifiers Modifiers`, `long TimestampMs` | Scroll wheel and touchpad. |
 | `KeyInput` | `Page`, `KeyAction Action` (Down, Up), `string Key` (DOM `key`), `string Code` (DOM `code`), `Modifiers Modifiers`, `bool Repeat`, `long TimestampMs` | Keys, DOM `KeyboardEvent` names so no host key enum leaks in. |
 | `TextInput` | `Page`, `string Text` | Committed text (after IME). |
+| `PasteText` | `Page`, `string Text` | Clipboard text of a paste (Ctrl+V), read by the host; inserted into the focused text field (#1179). |
 | `GetPageText` | `Page`, `long RequestId` | Asks for the page as text; the engine answers with `PageText` and the same `RequestId` (#1161). |
 | `FrameAck` | `Page`, `long FrameId` | The host is done with the frame's buffer; the engine may reuse it and may send the next frame. |
 

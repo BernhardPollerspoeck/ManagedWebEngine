@@ -130,12 +130,13 @@ internal sealed partial class Page : IDisposable
     }
 
     /// <summary>
-    /// Scrolls the viewport with the arrow, page, Home and End keys (DOM key names); Tab and Shift+Tab move the focus, Enter
-    /// on a focused link reports <see cref="LinkClicked"/>.
+    /// Scrolls the viewport with the arrow, page, Home and End keys (DOM key names) when no text field has the focus (a
+    /// focused field takes them, Page.Forms.cs); Tab and Shift+Tab move the focus, Enter on a focused link reports
+    /// <see cref="LinkClicked"/>.
     /// </summary>
     public void Key(KeyInput key)
     {
-        if (SelectionKey(key))
+        if (FieldKey(key) || SelectionKey(key))
         {
             return;
         }
@@ -148,6 +149,7 @@ internal sealed partial class Page : IDisposable
         if (key.Key == "Tab" && _document is { } document)
         {
             _input.MoveFocus(document, backwards: key.Modifiers == Modifiers.Shift);
+            UpdateCaret();
             return;
         }
 
@@ -218,6 +220,7 @@ internal sealed partial class Page : IDisposable
         }
 
         SelectionPointer(pointer);
+        FieldPointer(pointer);
     }
 
     /// <summary>
@@ -429,6 +432,7 @@ internal sealed partial class Page : IDisposable
     public void Dispose()
     {
         Stop();
+        StopCaret();
         _scripts?.Dispose();
         _scripts = null;
         _surface?.Dispose();
@@ -536,6 +540,7 @@ internal sealed partial class Page : IDisposable
         _scroll = default;
         _pressedLink = null;
         _input = new InputState();
+        StopCaret();
         ResetSelection();
         _loadsDone = false;
         _scriptsReady = false;
@@ -552,6 +557,7 @@ internal sealed partial class Page : IDisposable
         var styleStart = Stopwatch.GetTimestamp();
         _styleEngine.UpdateStyles(document, StyleEnvironment);
         _styleTime += Stopwatch.GetElapsedTime(styleStart);
+        Autofocus(document);
         var imageUrls = CollectImageUrls(document, baseUrl);
         var images = Task.WhenAll(imageUrls.Select(url => LoadImageAsync(document, url, cancellationToken))
             .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken))));

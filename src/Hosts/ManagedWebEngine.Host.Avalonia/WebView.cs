@@ -59,7 +59,7 @@ public sealed class WebView : Control
     public WebView()
     {
         Focusable = true;
-        _surface = new PageSurface(Send) { Page = _page };
+        _surface = new PageSurface(Send, () => _ = PasteFromClipboardAsync()) { Page = _page };
         DockPanel.SetDock(_scrollBar, Dock.Right);
         var panel = new DockPanel();
         panel.Children.AddRange([_scrollBar, _surface]);
@@ -328,6 +328,8 @@ public sealed class WebView : Control
 
                 break;
 
+            // Pasting goes the other way: PasteFromClipboardAsync sends the clipboard's text as PasteText.
+
             case ScrollPositionChanged scroll:
                 _scrollY = scroll.Y;
                 _scrollBar.Value = scroll.Y;
@@ -469,6 +471,25 @@ public sealed class WebView : Control
         _scrollBar.Maximum = Math.Max(0, _documentHeight - viewport);
         _scrollBar.LargeChange = viewport * 0.875;
         _scrollBar.SmallChange = 40;
+    }
+
+    /// <summary>
+    /// Ctrl+V on the page: the text on the window's clipboard goes to the engine as <see cref="PasteText"/> (the engine owns no
+    /// clipboard, as for <see cref="CopyToClipboard"/>); the engine inserts it into the focused text field.
+    /// </summary>
+    private async Task PasteFromClipboardAsync()
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard && await clipboard.TryGetTextAsync() is { Length: > 0 } text)
+            {
+                Send(new PasteText(_page, text));
+            }
+        }
+        catch (Exception exception)
+        {
+            RaiseError($"Reading the clipboard failed: {exception.Message}", exception);
+        }
     }
 
     private void Send(HostMessage message)
