@@ -74,13 +74,33 @@ public sealed class Document : Node
 
     public Element? Body => FindHtmlChildOfRoot(HtmlNames.Body, HtmlNames.Frameset);
 
-    /// <summary>The text of the first &lt;title&gt;, with ASCII whitespace stripped and collapsed.</summary>
+    /// <summary>
+    /// The text of the first &lt;title&gt;, with ASCII whitespace stripped and collapsed. Setting it replaces the children
+    /// of the first &lt;title&gt; with the text; without one, a new &lt;title&gt; is appended to the head, and without a head
+    /// nothing happens (HTML standard, document.title for a non-SVG document element).
+    /// </summary>
     public string Title
     {
         get
         {
             var title = FindFirstElement(this, HtmlNames.Title);
             return title is null ? string.Empty : StripAndCollapseAsciiWhitespace(title.ChildTextContent());
+        }
+        set
+        {
+            var title = FindFirstElement(this, HtmlNames.Title);
+            if (title is null)
+            {
+                if (Head is not { } head)
+                {
+                    return;
+                }
+
+                title = CreateElementCore(Namespaces.Html, null, HtmlNames.Title);
+                head.AppendChild(title);
+            }
+
+            title.TextContent = value ?? string.Empty;
         }
     }
 
@@ -254,7 +274,7 @@ public sealed class Document : Node
         }
     }
 
-    private Element CreateElementCore(string? namespaceUri, string? prefix, string localName) =>
+    internal Element CreateElementCore(string? namespaceUri, string? prefix, string localName) =>
         namespaceUri == Namespaces.Html && localName == HtmlNames.Template
             ? new TemplateElement(this, prefix)
             : new Element(this, namespaceUri, prefix, localName);

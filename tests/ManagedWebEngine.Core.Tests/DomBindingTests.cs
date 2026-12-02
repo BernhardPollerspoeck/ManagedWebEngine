@@ -1,0 +1,338 @@
+using System.Text;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Html;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script;
+using ManagedWebEngine.Script.Jint;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// The DOM bindings per interface group, through the real stack: the AngleSharp parser builds the document, Jint runs the
+/// script, Core's script runner answers the selector operations with the AngleSharp CSS parser and style engine.
+/// </summary>
+public sealed class DomBindingTests
+{
+    private const string Page = """
+        <!DOCTYPE html>
+        <html><head><title> The  page </title></head>
+        <body><div id="main" class="box wide"><p class="a">one</p><p class="b">two</p><!--note--><a href="next.html">link</a></div>
+        <img src="/img/x.png" alt="x" width="40"><input type="CHECKBOX" checked></body></html>
+        """;
+
+    [Fact]
+    public void Document_members_find_the_tree_and_title_reads_and_writes()
+    {
+        var (log, document) = Run("""
+            log(document.documentElement.tagName, document.head.tagName, document.body.tagName, document.title);
+            log(document.getElementById('main').className, document.getElementById('none'));
+            log(document.getElementsByTagName('p').length, document.getElementsByClassName('box wide').length);
+            log(document.doctype.name, document.nodeType, document.nodeName, document.compatMode, document.URL);
+            document.title = 'New title';
+            log(document.title, document instanceof Document, document instanceof Node);
+            """);
+
+        Assert.Equal(
+        [
+            "HTML HEAD BODY The page",
+            "box wide null",
+            "2 1",
+            "html 9 #document CSS1Compat https://dom.test/page.html",
+            "New title true true",
+        ], log);
+        Assert.Equal("New title", document.Title);
+    }
+
+    [Fact]
+    public void Create_methods_make_nodes_of_the_right_interfaces()
+    {
+        var (log, _) = Run("""
+            const div = document.createElement('DIV');
+            const text = document.createTextNode('t');
+            const comment = document.createComment('c');
+            const fragment = document.createDocumentFragment();
+            log(div.tagName, div.localName, div instanceof HTMLDivElement, div instanceof HTMLElement, div instanceof Element);
+            log(text.nodeType, text.data, text instanceof Text, text instanceof CharacterData, comment.nodeType, comment.nodeName);
+            log(fragment.nodeType, fragment instanceof DocumentFragment, div.ownerDocument === document, div.parentNode);
+            try { document.createElement('1x'); } catch (e) { log(e.name, e instanceof DOMException, e instanceof Error); }
+            """);
+
+        Assert.Equal(
+        [
+            "DIV div true true true",
+            "3 t true true 8 #comment",
+            "11 true true null",
+            "InvalidCharacterError true true",
+        ], log);
+    }
+
+    [Fact]
+    public void Tree_mutation_methods_change_the_dom_and_hierarchy_errors_are_DOMExceptions()
+    {
+        var (log, document) = Run("""
+            const main = document.getElementById('main');
+            const span = document.createElement('span');
+            main.appendChild(span);
+            main.insertBefore(document.createTextNode('first'), main.firstChild);
+            const old = main.querySelector('p.b');
+            main.replaceChild(document.createElement('em'), old);
+            main.removeChild(main.querySelector('a'));
+            log(main.childNodes.length, main.firstChild.data, main.lastChild.tagName, old.parentNode);
+            span.append('x', document.createElement('b'));
+            span.prepend('<');
+            span.before('before');
+            span.after(document.createElement('i'));
+            log(span.textContent, span.previousSibling.data, span.nextSibling.tagName, span.childNodes.length);
+            span.replaceWith('gone');
+            main.lastChild.remove();
+            log(main.contains(span), document.contains(main), main.lastChild.data);
+            try { main.appendChild(document); } catch (e) { log(e.name, e.code); }
+            try { main.removeChild(document.body); } catch (e) { log(e.name); }
+            try { main.appendChild('x'); } catch (e) { log(e instanceof TypeError); }
+            """);
+
+        Assert.Equal(
+        [
+            "6 first SPAN null",
+            "<xb before I 3",
+            "false true before",
+            "HierarchyRequestError 3",
+            "NotFoundError",
+            "true",
+        ], log);
+        var main = document.GetElementById("main")!;
+        Assert.Equal(["first", "one"], new[] { main.FirstChild!.TextContent!, main.FirstChild!.NextSibling!.TextContent! });
+    }
+
+    [Fact]
+    public void CloneNode_copies_attributes_and_children_only_when_deep()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            const shallow = main.cloneNode();
+            const deep = main.cloneNode(true);
+            log(shallow.id, shallow.className, shallow.childNodes.length, shallow.parentNode, shallow === main);
+            log(deep.childNodes.length, deep.querySelector('p.b').textContent, deep.firstChild === main.firstChild);
+            log(document.getElementById('main') === main);
+            """);
+
+        Assert.Equal(["main box wide 0 null false", "4 two false", "true"], log);
+    }
+
+    [Fact]
+    public void The_same_node_is_always_the_same_object()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            log(main === document.body.firstChild, main.firstChild === main.childNodes[0], main.childNodes === main.childNodes);
+            log(main.children === main.children, main.classList === main.classList, main.attributes === main.attributes);
+            log(document.querySelector('p') === document.getElementsByTagName('p')[0], document.body.parentNode === document.documentElement);
+            """);
+
+        Assert.Equal(["true true true", "true true true", "true true"], log);
+    }
+
+    [Fact]
+    public void Traversal_and_node_properties_follow_the_standard()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            const p = main.firstElementChild;
+            log(main.nodeName, main.nodeType, p.nextElementSibling.textContent, p.previousElementSibling, main.childElementCount);
+            log(main.children.length, main.childNodes.length, main.lastElementChild.tagName, p.parentElement === main);
+            log(main.childNodes[2].nodeValue, main.childNodes[2].nodeType, main.nodeValue, document.textContent);
+            log(p.firstChild.nodeName, p.textContent, main.hasChildNodes(), p.firstChild.hasChildNodes(), p.isConnected);
+            p.textContent = 'replaced';
+            log(p.childNodes.length, p.firstChild.data, document.createElement('x').isConnected, p.getRootNode() === document);
+            log(Node.ELEMENT_NODE, main.TEXT_NODE, Node.COMMENT_NODE, Array.from(main.children).map(e => e.tagName).join());
+            """);
+
+        Assert.Equal(
+        [
+            "DIV 1 two null 3",
+            "3 4 A true",
+            "note 8 null null",
+            "#text one true false true",
+            "1 replaced false true",
+            "1 3 8 P,P,A",
+        ], log);
+    }
+
+    [Fact]
+    public void Attribute_methods_id_className_and_attributes_reflect_the_dom()
+    {
+        var (log, document) = Run("""
+            const main = document.getElementById('main');
+            main.setAttribute('data-x', '1');
+            main.setAttribute('ID', 'renamed');
+            log(main.getAttribute('data-x'), main.hasAttribute('data-x'), main.id, main.getAttribute('missing'));
+            main.removeAttribute('data-x');
+            main.className = 'one two';
+            log(main.hasAttribute('data-x'), main.getAttribute('class'), main.getAttributeNames().join());
+            log(main.attributes.length, main.attributes[0].name, main.attributes.getNamedItem('class').value);
+            const attr = main.attributes.getNamedItem('class');
+            attr.value = 'three';
+            log(main.className, attr.ownerElement === main, attr === main.getAttributeNode('class'));
+            log(main.toggleAttribute('hidden'), main.hidden, main.toggleAttribute('hidden', true));
+            try { main.setAttribute('a b', ''); } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(
+        [
+            "1 true renamed null",
+            "false one two id,class",
+            "2 id one two",
+            "three true true",
+            "true true true",
+            "InvalidCharacterError",
+        ], log);
+        Assert.Equal("three", document.GetElementById("renamed")!.GetAttribute("class"));
+    }
+
+    [Fact]
+    public void ClassList_is_a_live_DOMTokenList()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            const list = main.classList;
+            log(list.length, list[0], list.item(1), list.contains('box'), list.value);
+            list.add('x', 'box');
+            list.remove('wide');
+            log(main.className, list.toggle('x'), list.toggle('y'), list.toggle('y', true), main.className);
+            log(list.replace('box', 'z'), list.replace('nope', 'q'), main.className, [...list].join('|'));
+            try { list.add(''); } catch (e) { log(e.name); }
+            try { list.add('a b'); } catch (e) { log(e.name); }
+            main.className = 'fresh';
+            log(list.length, list[0]);
+            """);
+
+        Assert.Equal(
+        [
+            "2 box wide true box wide",
+            "box x false true true box y",
+            "true false z y z|y",
+            "SyntaxError",
+            "InvalidCharacterError",
+            "1 fresh",
+        ], log);
+    }
+
+    [Fact]
+    public void Selector_queries_matches_and_closest_use_the_style_engine()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            const a = document.querySelector('div.box > a[href]');
+            log(a.textContent, document.querySelectorAll('p').length, main.querySelectorAll('.a, .b').length);
+            log(a.matches('#main a'), a.matches('p'), a.closest('.box') === main, a.closest('p'), a.closest('a') === a);
+            const all = document.querySelectorAll('p');
+            main.appendChild(document.createElement('p'));
+            log(all.length, document.querySelectorAll('p').length, document.getElementsByTagName('p').length);
+            try { document.querySelectorAll('p:::'); } catch (e) { log(e.name, e.code); }
+            try { a.matches('['); } catch (e) { log(e.name); }
+            try { a.closest(''); } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(["link 2 2", "true false true null true", "2 3 3", "SyntaxError 12", "SyntaxError", "SyntaxError"], log);
+    }
+
+    [Fact]
+    public void Live_collections_follow_the_tree()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            const children = main.children;
+            const nodes = main.childNodes;
+            const ps = document.getElementsByTagName('P');
+            const boxes = document.getElementsByClassName('a');
+            log(children.length, nodes.length, ps.length, boxes.length, ps.item(5), ps[7], children.namedItem('nothing'));
+            const p = document.createElement('p');
+            p.className = 'a';
+            main.appendChild(p);
+            log(children.length, nodes.length, ps.length, boxes.length, children[3] === p, nodes.item(4) === p);
+            let seen = 0;
+            nodes.forEach(() => seen++);
+            log(seen, ps instanceof HTMLCollection, nodes instanceof NodeList, Object.keys(children).join());
+            """);
+
+        Assert.Equal(["3 4 2 1 null undefined null", "4 5 3 2 true true", "5 true true 0,1,2,3"], log);
+    }
+
+    [Fact]
+    public void Html_interfaces_are_chosen_by_local_name_and_reflect_their_attributes()
+    {
+        var (log, _) = Run("""
+            const a = document.querySelector('a');
+            const img = document.querySelector('img');
+            const input = document.querySelector('input');
+            log(a instanceof HTMLAnchorElement, img instanceof HTMLImageElement, input instanceof HTMLInputElement,
+              document.body instanceof HTMLBodyElement, document.createElement('section').constructor === HTMLElement);
+            log(a.href, img.src, img.alt, img.width, img.height, input.type, input.checked, input.disabled);
+            img.width = 64;
+            input.checked = false;
+            a.href = '/root';
+            log(img.getAttribute('width'), input.hasAttribute('checked'), a.href, a.getAttribute('href'));
+            document.body.title = 'tip';
+            document.body.hidden = true;
+            log(document.body.getAttribute('title'), document.body.hasAttribute('hidden'), document.body.lang === '');
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            log(svg instanceof Element, svg instanceof HTMLElement, svg.namespaceURI, svg.tagName);
+            log(Object.prototype.toString.call(a), typeof HTMLDivElement);
+            try { new Node(); } catch (e) { log(e instanceof TypeError); }
+            """);
+
+        Assert.Equal(
+        [
+            "true true true true true",
+            "https://dom.test/next.html https://dom.test/img/x.png x 40 0 checkbox true false",
+            "64 false https://dom.test/root /root",
+            "tip true true",
+            "true false http://www.w3.org/2000/svg svg",
+            "[object HTMLAnchorElement] function",
+            "true",
+        ], log);
+    }
+
+    [Fact]
+    public void CharacterData_methods_edit_the_text()
+    {
+        var (log, document) = Run("""
+            const text = document.querySelector('p').firstChild;
+            text.appendData('!');
+            text.insertData(0, '>');
+            text.replaceData(1, 3, 'ONE');
+            log(text.data, text.length, text.substringData(1, 3));
+            text.deleteData(0, 1);
+            text.data = text.data + '?';
+            log(text.data, text.nodeValue, text.textContent, text.parentNode.textContent);
+            try { text.substringData(99, 1); } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal([">ONE! 5 ONE", "ONE!? ONE!? ONE!? ONE!?", "IndexSizeError"], log);
+        Assert.Equal("ONE!?", document.GetElementById("main")!.FirstChild!.TextContent);
+    }
+
+    [Fact]
+    public void An_uncaught_DOMException_reaches_the_console_with_its_name()
+    {
+        var (log, _) = Run("document.body.removeChild(document.createElement('p'));");
+
+        var line = Assert.Single(log);
+        Assert.StartsWith("Error: Uncaught NotFoundError:", line, StringComparison.Ordinal);
+    }
+
+    /// <summary>Runs <paramref name="script"/> on <see cref="Page"/>; <c>log(...)</c> joins its arguments with spaces.</summary>
+    private static (List<string> Log, Document Document) Run(string script)
+    {
+        var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();
+        var document = new AngleSharpHtmlParser().ParseDocument(Encoding.UTF8.GetBytes(Page), new HtmlParseOptions(url)).Document;
+        var cssParser = new AngleSharpCssParser();
+        var log = new List<string>();
+        using var runner = new ScriptRunner(new JintScriptEngine(), document, cssParser, new AngleSharpStyleEngine(cssParser),
+            ScriptLimits.Default, (level, text, _, _) => log.Add(level == Host.ConsoleLevel.Log ? text : $"{level}: {text}"));
+        runner.Run(new ScriptSource("function log(...args) { console.log(args.map(String).join(' ')); }\n" + script, url.Href));
+        return (log, document);
+    }
+}

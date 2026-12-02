@@ -1,3 +1,4 @@
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Script;
 
 namespace ManagedWebEngine.Contracts.Tests.Script;
@@ -191,10 +192,63 @@ public abstract class ScriptEngineContract
         Assert.IsAssignableFrom<ScriptCallback>(received[5]);
     }
 
-    private (IScriptRealm Realm, RecordingHost Host) CreateRealm(ScriptLimits? limits = null)
+    [Fact]
+    public void A_realm_without_a_document_has_no_document_global()
+    {
+        var (realm, host) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource("console.log(typeof document, typeof Node);", Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log undefined undefined @{Url}:1"], host.Console);
+    }
+
+    [Fact]
+    public void The_document_of_the_options_is_document_in_script_and_changes_reach_the_dom()
+    {
+        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
+        var html = document.AppendChild(document.CreateElement("html"));
+        var body = html.AppendChild(document.CreateElement("body"));
+        var (realm, host) = CreateRealm(document: document);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const p = document.createElement('p');
+            p.textContent = 'hi';
+            document.body.appendChild(p);
+            console.log(document.body === document.body, p instanceof HTMLParagraphElement, document.URL);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true true {PageUrl} @{PageUrl}:4"], host.Console);
+        var p = Assert.IsType<Element>(body.FirstChild);
+        Assert.Equal(("p", "hi"), (p.LocalName, p.TextContent));
+    }
+
+    [Fact]
+    public void Selector_operations_go_to_the_host_and_its_syntax_error_becomes_a_DOMException()
+    {
+        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
+        var html = document.AppendChild(document.CreateElement("html"));
+        html.AppendChild(document.CreateElement("body"));
+        var (realm, host) = CreateRealm(document: document);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            console.log(document.body.matches('body'), document.querySelector('body') === document.body,
+              document.querySelectorAll('body').length);
+            try { document.querySelector('!!'); } catch (e) { console.log(e instanceof DOMException, e.name, e.code); }
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true true 1 @{PageUrl}:1", $"Log true SyntaxError 12 @{PageUrl}:3"], host.Console);
+        Assert.Equal(["matches body", "querySelector body", "querySelectorAll body", "querySelector !!"], host.Selectors);
+    }
+
+    private const string PageUrl = "https://example.test/dom.html";
+
+    private (IScriptRealm Realm, RecordingHost Host) CreateRealm(ScriptLimits? limits = null, Document? document = null)
     {
         var host = new RecordingHost();
-        var options = new ScriptRealmOptions(Url, host) { Limits = limits ?? ScriptLimits.Default };
+        var options = new ScriptRealmOptions(Url, host) { Limits = limits ?? ScriptLimits.Default, Document = document };
         var realm = CreateEngine().CreateRealm(options);
         _hosts[realm] = host;
         return (realm, host);
@@ -222,6 +276,46 @@ public abstract class ScriptEngineContract
         public void ClearTimer(int id) => Cleared.Add(id);
 
         public void QueueMicrotask(ScriptCallback callback) => Microtasks.Add(callback);
+
+        /// <summary>The selector calls; this host matches only the selector "body" (by local name) and rejects anything else.</summary>
+        public List<string> Selectors { get; } = [];
+
+        public bool MatchesSelector(Element element, string selectors)
+        {
+            Selectors.Add($"matches {selectors}");
+            return Match(element, selectors);
+        }
+
+        public Element? QuerySelector(Node root, string selectors)
+        {
+            Selectors.Add($"querySelector {selectors}");
+            return Descendants(root).FirstOrDefault(element => Match(element, selectors));
+        }
+
+        public IReadOnlyList<Element> QuerySelectorAll(Node root, string selectors)
+        {
+            Selectors.Add($"querySelectorAll {selectors}");
+            return Descendants(root).Where(element => Match(element, selectors)).ToList();
+        }
+
+        private static bool Match(Element element, string selectors) =>
+            selectors == "body" ? element.LocalName == "body" : throw new DomException("SyntaxError", "Not a selector this host knows.");
+
+        private static IEnumerable<Element> Descendants(Node node)
+        {
+            for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+            {
+                if (child is Element element)
+                {
+                    yield return element;
+                }
+
+                foreach (var descendant in Descendants(child))
+                {
+                    yield return descendant;
+                }
+            }
+        }
     }
 }
 

@@ -601,7 +601,7 @@ internal sealed partial class Page : IDisposable
                 continue;
             }
 
-            var scripts = _scripts ??= new ScriptRunner(engine, document.Url.Href, _services.ScriptLimits,
+            var scripts = _scripts ??= new ScriptRunner(engine, document, _services.CssParser, _styleEngine, _services.ScriptLimits,
                 (level, text, source, line) => Publish(new ConsoleMessage(_id, level, text, source, line)));
             var kind = ScriptKindOf(element);
             if (kind == ScriptKind.Module)

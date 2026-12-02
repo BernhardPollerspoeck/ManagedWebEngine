@@ -1,3 +1,5 @@
+using ManagedWebEngine.Dom;
+
 namespace ManagedWebEngine.Script;
 
 /// <summary>A script engine: creates one realm (global object and its own heap) per document.</summary>
@@ -7,7 +9,10 @@ public interface IScriptEngine
     /// A new realm with the standard globals of this ticket's scope: <c>globalThis</c>, <c>window</c> and <c>self</c>
     /// (the global object), <c>console</c>, <c>setTimeout</c>, <c>setInterval</c>, <c>clearTimeout</c>,
     /// <c>clearInterval</c>, <c>queueMicrotask</c> and a read-only <c>location.href</c>. Console calls, timers and
-    /// microtasks go to <see cref="ScriptRealmOptions.Host"/>; the realm never runs anything on its own.
+    /// microtasks go to <see cref="ScriptRealmOptions.Host"/>; the realm never runs anything on its own. With
+    /// <see cref="ScriptRealmOptions.Document"/> set, the realm also defines <c>document</c> and the DOM interfaces
+    /// (Node, Document, Element, HTMLElement and its subtypes, CharacterData, Text, Comment, DocumentFragment, NodeList,
+    /// HTMLCollection, NamedNodeMap, Attr, DOMTokenList, DOMException) over that document.
     /// </summary>
     IScriptRealm CreateRealm(ScriptRealmOptions options);
 }
@@ -91,10 +96,19 @@ public sealed record ScriptLimits
     public int? MaxRecursionDepth { get; init; } = 256;
 }
 
-/// <summary>What a new realm gets: the document URL (for <c>location.href</c>), the host side and the limits.</summary>
+/// <summary>
+/// What a new realm gets: the document URL (for <c>location.href</c>), the host side, the limits and the document its
+/// DOM bindings work on.
+/// </summary>
 public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
 {
     public ScriptLimits Limits { get; init; } = ScriptLimits.Default;
+
+    /// <summary>
+    /// The document of the realm: <c>document</c> in script, and the tree the bindings read and change directly (on the
+    /// engine thread, without locks). Null: a realm without DOM (no <c>document</c> global).
+    /// </summary>
+    public Document? Document { get; init; }
 }
 
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>
@@ -111,6 +125,24 @@ public interface IScriptHost
 
     /// <summary><c>queueMicrotask</c>: the callback runs at the next microtask checkpoint of the event loop.</summary>
     void QueueMicrotask(ScriptCallback callback);
+
+    /// <summary>
+    /// <c>element.matches(selectors)</c>: true if <paramref name="element"/> matches the selector list. Throws a
+    /// <see cref="DomException"/> named <c>SyntaxError</c> if <paramref name="selectors"/> does not parse.
+    /// </summary>
+    bool MatchesSelector(Element element, string selectors);
+
+    /// <summary>
+    /// <c>querySelector</c>: the first element in tree order among the descendants of <paramref name="root"/> that matches,
+    /// or null. Throws a <see cref="DomException"/> named <c>SyntaxError</c> if <paramref name="selectors"/> does not parse.
+    /// </summary>
+    Element? QuerySelector(Node root, string selectors);
+
+    /// <summary>
+    /// <c>querySelectorAll</c>: all descendants of <paramref name="root"/> that match, in tree order. Throws a
+    /// <see cref="DomException"/> named <c>SyntaxError</c> if <paramref name="selectors"/> does not parse.
+    /// </summary>
+    IReadOnlyList<Element> QuerySelectorAll(Node root, string selectors);
 }
 
 public enum ScriptConsoleLevel

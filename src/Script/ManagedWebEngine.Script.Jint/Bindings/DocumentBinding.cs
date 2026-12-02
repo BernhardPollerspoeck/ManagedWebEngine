@@ -1,0 +1,87 @@
+using Jint;
+using Jint.Native;
+using Jint.Native.Object;
+using Jint.Runtime;
+using ManagedWebEngine.Dom;
+
+namespace ManagedWebEngine.Script.Jint.Bindings;
+
+/// <summary>Document, HTMLDocument, DocumentType and DocumentFragment.</summary>
+internal sealed partial class DomBindings
+{
+    private void DefineDocument()
+    {
+        var document = Interface("Document", "Node");
+        Interface("HTMLDocument", "Document");
+        Accessor(document, "documentElement", t => Wrap(This<Document>(t).DocumentElement));
+        Accessor(document, "head", t => Wrap(This<Document>(t).Head));
+        Accessor(document, "body", t => Wrap(This<Document>(t).Body));
+        Accessor(document, "doctype", t => Wrap(This<Document>(t).Doctype));
+        Accessor(document, "title", t => This<Document>(t).Title, (t, value) => This<Document>(t).Title = TypeConverter.ToString(value));
+        Accessor(document, "URL", t => This<Document>(t).Url.Href);
+        Accessor(document, "documentURI", t => This<Document>(t).Url.Href);
+        Accessor(document, "characterSet", t => This<Document>(t).CharacterSet);
+        Accessor(document, "charset", t => This<Document>(t).CharacterSet);
+        Accessor(document, "inputEncoding", t => This<Document>(t).CharacterSet);
+        Accessor(document, "contentType", t => This<Document>(t).ContentType);
+        Accessor(document, "compatMode", t => This<Document>(t).Mode == DocumentMode.Quirks ? "BackCompat" : "CSS1Compat");
+        Accessor(document, "defaultView", t => This<Document>(t) == Document ? Engine.Global : JsValue.Null);
+
+        Method(document, "createElement", 1, (t, args) => Wrap(This<Document>(t).CreateElement(Text(args, 0, "createElement"))));
+        Method(document, "createElementNS", 2, (t, args) =>
+        {
+            var namespaceUri = args.Length > 0 && !args[0].IsNull() && !args[0].IsUndefined() ? TypeConverter.ToString(args[0]) : null;
+            return Wrap(This<Document>(t).CreateElementNS(namespaceUri, Text(args, 1, "createElementNS")));
+        });
+        Method(document, "createTextNode", 1, (t, args) => Wrap(This<Document>(t).CreateTextNode(Text(args, 0, "createTextNode"))));
+        Method(document, "createComment", 1, (t, args) => Wrap(This<Document>(t).CreateComment(Text(args, 0, "createComment"))));
+        Method(document, "createDocumentFragment", 0, (t, _) => Wrap(This<Document>(t).CreateDocumentFragment()));
+        Method(document, "createProcessingInstruction", 2, (t, args) =>
+            Wrap(This<Document>(t).CreateProcessingInstruction(Text(args, 0, "createProcessingInstruction"),
+                Text(args, 1, "createProcessingInstruction"))));
+        Method(document, "getElementById", 1, (t, args) => Wrap(This<Document>(t).GetElementById(Text(args, 0, "getElementById"))));
+        DefineElementQueries(document);
+        DefineParentNode(document);
+
+        var doctype = Interface("DocumentType", "Node");
+        Accessor(doctype, "name", t => This<DocumentType>(t).Name);
+        Accessor(doctype, "publicId", t => This<DocumentType>(t).PublicId);
+        Accessor(doctype, "systemId", t => This<DocumentType>(t).SystemId);
+        DefineChildNode(doctype);
+
+        var fragment = Interface("DocumentFragment", "Node");
+        Method(fragment, "getElementById", 1, (t, args) =>
+        {
+            var id = Text(args, 0, "getElementById");
+            return Wrap(new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], This<DocumentFragment>(t), childrenOnly: false,
+                element => element.Id == id).Elements().FirstOrDefault());
+        });
+        DefineParentNode(fragment);
+    }
+
+    /// <summary>getElementsByTagName and getElementsByClassName (Document and Element): live HTMLCollections.</summary>
+    private void DefineElementQueries(ObjectInstance prototype)
+    {
+        Method(prototype, "getElementsByTagName", 1, (t, args) =>
+        {
+            var root = This<Node>(t);
+            var name = Text(args, 0, "getElementsByTagName");
+            var lowerName = name.ToLowerInvariant();
+            var html = string.Equals(root.NodeDocument.ContentType, "text/html", StringComparison.Ordinal);
+            Func<Element, bool> filter = name == "*"
+                ? static _ => true
+                : element => QualifiedName(element) == (html && element.IsHtml ? lowerName : name);
+            return new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], root, childrenOnly: false, filter);
+        });
+        Method(prototype, "getElementsByClassName", 1, (t, args) =>
+        {
+            var classes = Text(args, 0, "getElementsByClassName")
+                .Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries);
+            return new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], This<Node>(t), childrenOnly: false,
+                element => classes.Length > 0 && classes.All(name => element.ClassList.Contains(name)));
+        });
+    }
+
+    private static string QualifiedName(Element element) =>
+        element.Prefix is null ? element.LocalName : element.Prefix + ":" + element.LocalName;
+}

@@ -9,6 +9,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
+using ManagedWebEngine.Script.Jint.Bindings;
 
 namespace ManagedWebEngine.Script.Jint;
 
@@ -50,6 +51,10 @@ internal sealed partial class JintRealm : IScriptRealm
             }
         });
         DefineStandardGlobals();
+        if (options.Document is { } document)
+        {
+            _ = new DomBindings(_engine, _host, document);
+        }
     }
 
     public ScriptResult Evaluate(ScriptSource source)

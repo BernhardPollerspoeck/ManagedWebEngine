@@ -212,7 +212,7 @@ public class Element : Node
         return builder.ToString();
     }
 
-    private void AppendAttribute(Attribute attribute)
+    internal void AppendAttribute(Attribute attribute)
     {
         NodeDocument.VerifyAccess();
         Attributes.Add(attribute);
