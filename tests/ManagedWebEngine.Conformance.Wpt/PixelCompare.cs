@@ -43,7 +43,8 @@ internal static class PixelCompare
             : Compare(a.Value.Rgba, b.Value.Rgba);
     }
 
-    private static (int Width, int Height, byte[] Rgba)? Decode(byte[] png)
+    /// <summary>Decodes a PNG to RGBA8 (unpremultiplied); null when it is no image.</summary>
+    public static (int Width, int Height, byte[] Rgba)? Decode(byte[] png)
     {
         using var codec = SKCodec.Create(new MemoryStream(png));
         if (codec is null)

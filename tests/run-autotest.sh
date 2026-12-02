@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the solution, runs every test project and writes a Markdown summary.
 # Usage: tests/run-autotest.sh [results-folder]   (default: artifacts/autotest)
-# Exit code 0 means every test passed; any failing test or a failed build makes it non-zero.
+# Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
+# its committed reference image makes it non-zero.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -56,11 +57,30 @@ if [ -f "$headless" ]; then
   done < <(find tests/reference-pages -mindepth 2 -maxdepth 2 -name '*.html' | sort)
 fi
 
+# Render comparison: every rendered page against its committed reference tests/reference-pages/<feature>/<page>.png.
+# A changed page makes the run fail (a changed rendering must be accepted on purpose with tests/update-references.sh);
+# a page without a reference is reported as new and does not. Diff images go to <results>/screenshots/diff/.
+compare_status=0
+if [ "$render_ran" -eq 1 ]; then
+  dotnet run --project tests/ManagedWebEngine.RenderCompare -c Release -- \
+    tests/reference-pages "$results/screenshots" "$results/screenshots/diff" "$results/render-compare" \
+    2>&1 | tee "$results/render-compare.log"
+  compare_status=${PIPESTATUS[0]}
+  if [ "$status" -eq 0 ] && [ "$compare_status" -ne 0 ]; then status=$compare_status; fi
+fi
+
 report="$results/report.md"
 {
   echo "# Automated tests"
   echo
   if [ "$status" -eq 0 ]; then echo "Result: **passed**"; else echo "Result: **failed** (exit code $status)"; fi
+  if [ "$compare_status" -eq 1 ]; then
+    echo
+    echo "The render comparison found changed pages (see \"Render comparison\")."
+  elif [ "$compare_status" -ne 0 ]; then
+    echo
+    echo "The render comparison did not run (exit code $compare_status). See \`render-compare.log\`."
+  fi
   echo
   echo "| Suite | Passed | Failed | Skipped |"
   echo "|---|---:|---:|---:|"
@@ -127,6 +147,14 @@ report="$results/report.md"
       for failure in "${render_failed[@]}"; do echo "- $failure"; done
     else
       echo "No page failed to render."
+    fi
+    echo
+    if [ -f "$results/render-compare/report-section.md" ]; then
+      cat "$results/render-compare/report-section.md"
+    else
+      echo "## Render comparison"
+      echo
+      echo "The render comparison did not run (exit code $compare_status). See \`render-compare.log\`."
     fi
     echo
     echo "## Render timings"

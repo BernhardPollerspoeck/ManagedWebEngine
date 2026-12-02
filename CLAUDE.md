@@ -50,7 +50,7 @@ tests/ManagedWebEngine.Host.Avalonia.Tests   unit tests of WebView (history, eve
 tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (address normalisation, window title, zoom steps) and the window screenshots `screenshots/demo/start-page.png` and `start-page-zoom-150.png` on Avalonia's headless platform; no real window opens
 tests/ManagedWebEngine.Mcp.Tests      the MCP tools called through an in-process MCP client and server over pipes, against the local pages in Pages/
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
-tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step
+tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step; next to each <page>.html its committed reference image <page>.png
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
 tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML parser (encoding sniffing, conversion)
 tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt
@@ -58,8 +58,11 @@ tests/ManagedWebEngine.Benchmarks     BenchmarkDotNet suite of the pipeline phas
 tests/data/html5lib-tests             vendored html5lib tree-construction .dat files with LICENSE and upstream commit (README)
 tests/ManagedWebEngine.Conformance.Wpt   WPT reftest runner (a console program) and its baseline.txt
 tests/ManagedWebEngine.Conformance.Wpt.Tests   unit tests of the WPT runner (fuzzy parsing, match/mismatch, reference chains)
+tests/ManagedWebEngine.RenderCompare   comparison of the rendered reference pages with their committed reference images (a console program; reuses the WPT runner's PixelCompare, Fuzzy and ReftestJudge as linked source)
+tests/ManagedWebEngine.RenderCompare.Tests   unit tests of the render comparison (identical, within and beyond the tolerance, meta fuzzy, size change, missing reference)
 tests/data/wpt                        vendored WPT reftests without JavaScript, with LICENSE.md and upstream commit and directories (README)
 tests/run-autotest.sh                 the automated test suite (see below)
+tests/update-references.sh            re-renders every reference page and overwrites its reference image (see below)
 tests/run-benchmarks.sh               the benchmark run (see below)
 ci/github-actions                     GitHub Actions workflows ci.yml and nightly.yml, kept outside .github/workflows (see CI below)
 docs/architecture/contracts.md        the design of the DOM, the contracts, the dependency graph and the work packages
@@ -180,6 +183,8 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - Every test runs in the agent container (no Docker, no services, no secrets). A test that cannot must be left out by name in the script, and `report.md` must say which one and why.
 - Screenshots: render screenshots go to `artifacts/autotest/screenshots/<feature>/` as PNG, one per reference page or state, no near-duplicates. The script passes the folder to the tests in the environment variable `MANAGEDWEBENGINE_SCREENSHOTS` (without it, tests write below their output folder), and `report.md` lists the screenshots written. `tests/ManagedWebEngine.Paint.Skia.Tests` writes hand-built display lists (`screenshots/paint/`).
 - Render step: after the tests, the script renders every `tests/reference-pages/<feature>/<page>.html` with the headless host to `artifacts/autotest/screenshots/<feature>/<page>.png` (1024×768, full page; output in `render.log`). `report.md` lists the rendered pages and the pages that failed to render. A page that fails to render does not change the exit code. A new feature folder with HTML pages is picked up without changing the script.
+- Render comparison: then `tests/ManagedWebEngine.RenderCompare` compares every rendered page with its committed reference `tests/reference-pages/<feature>/<page>.png` (the WPT runner's pixel comparison: largest channel difference of r, g, b and number of differing pixels). Default tolerance: a channel difference up to 8 on up to 100 pixels; a page sets its own with `<meta name=fuzzy content="maxDifference=A-B;totalPixels=C-D">` as in WPT. A page that differs beyond its tolerance or changes size fails the run (non-zero exit code) and gets a diff image (reference faded to grey, differing pixels red) in `artifacts/autotest/screenshots/diff/<feature>/<page>.png`. A page without a reference is listed as new and does not fail; a page that failed to render is listed and does not fail. `report.md` has the section "Render comparison" (from `artifacts/autotest/render-compare/report-section.md`, log in `render-compare.log`).
+- `tests/update-references.sh` builds the headless host in Release, renders every reference page exactly as the render step does and overwrites the reference images. The comparison runs only in the Linux job of CI and in the agent container; the Windows job does not render the reference pages (see `ci/github-actions/ci.yml`).
 - Render timings: the render step passes `--timings`, and `report.md` gets a "Render timings" table: per rendered page the parse, style, layout, paint, raster and total ms of its navigation. Each page renders in a fresh process, so the numbers include warm-up (JIT): watch them for jumps between runs, not as absolute speed. The benchmarks (above) measure warm.
 
 ### Benchmarks
@@ -209,6 +214,7 @@ The workflow files live in `ci/github-actions/`, not in `.github/workflows/`: th
 - Every ticket that changes behaviour adds or updates unit tests (xUnit v3).
 - Every ticket that adds or changes a contract (a `*.Abstractions` project) adds contract tests in `tests/ManagedWebEngine.Contracts.Tests`. They run against every implementation of that contract: one abstract test class per contract, one small derived class per implementation (see `Text/LineBreakerContract.cs`).
 - Every ticket that changes what a person sees (rendering, layout, paint, a host's window) adds or updates automated tests with screenshots: rendered PNGs of reference pages, written to `<results>/screenshots/<feature>/`. The HTML test pages live as fixtures next to the tests. A reference page under `tests/reference-pages/<feature>/` is enough: the autotest render step renders it.
+- A ticket that changes rendering on purpose runs `tests/update-references.sh`, checks the changed reference images, commits them in the same ticket and names the changed pages (`<feature>/<page>`) in its PR. A new reference page gets its reference image the same way. Never update a reference to hide a change that was not intended, and never widen a page's `<meta name=fuzzy>` to make a run pass.
 - The conformance suites (WPT, test262, Acid) do not belong in every ticket. They come in their own tickets and are not part of every test run. Exceptions: html5lib tree-construction (#1124) and the WPT reftests without JavaScript (#1165) run in every autotest run, as percentages that never fail the run.
 - Every ticket that changes behaviour runs the automated test suite (above) before it is done.
 - Never delete, skip or weaken a test to make a build pass.
