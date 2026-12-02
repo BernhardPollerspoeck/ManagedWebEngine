@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Builds the solution, runs every test project and writes a Markdown summary.
-# Usage: tests/run-autotest.sh [results-folder]   (default: artifacts/autotest)
+# Usage: tests/run-autotest.sh [--test262] [results-folder]   (default: artifacts/autotest)
+#   --test262  also runs the test262 suite against the script engine (long; the nightly workflow uses it).
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
+run_test262=0
+if [ "${1:-}" = "--test262" ]; then
+  run_test262=1
+  shift
+fi
 results="${1:-artifacts/autotest}"
 rm -rf "$results"
 mkdir -p "$results/trx" "$results/screenshots"
@@ -27,6 +33,15 @@ dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
   tests/data/wpt "$results/wpt" tests/ManagedWebEngine.Conformance.Wpt/baseline.txt \
   2>&1 | tee "$results/wpt.log"
 wpt_status=${PIPESTATUS[0]}
+
+# test262 against IScriptEngine (Jint), only with --test262: numbers into report.md, never the exit code.
+test262_status=0
+if [ "$run_test262" -eq 1 ]; then
+  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release -- \
+    tests/data/test262 "$results/test262" tests/ManagedWebEngine.Conformance.Test262/baseline.txt \
+    2>&1 | tee "$results/test262.log"
+  test262_status=${PIPESTATUS[0]}
+fi
 
 # Acid2: test.html#top and reference.html of tests/data/acid/acid2 from the WPT runner's local server, compared pixel by
 # pixel; both PNGs go to <results>/screenshots/acid/, the line "Acid2: passed" or "failed (N differing pixels)" into
@@ -151,6 +166,16 @@ report="$results/report.md"
     echo "The WPT reftests did not run (exit code $wpt_status). See \`wpt.log\`."
   fi
   echo
+  if [ "$run_test262" -eq 1 ]; then
+    if [ "$test262_status" -eq 0 ] && [ -f "$results/test262/report-section.md" ]; then
+      cat "$results/test262/report-section.md"
+    else
+      echo "## test262"
+      echo
+      echo "The test262 suite did not run (exit code $test262_status). See \`test262.log\`."
+    fi
+    echo
+  fi
   if [ "$acid2_status" -eq 0 ] && [ -f "$results/acid2/report-section.md" ]; then
     cat "$results/acid2/report-section.md"
   else
@@ -171,7 +196,7 @@ report="$results/report.md"
   echo
   echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
-  echo "Of the conformance suites html5lib tree-construction, the WPT reftests without JavaScript and Acid2 run here; test262 and Acid3 (needs JavaScript) come in their own tickets."
+  echo "Of the conformance suites html5lib tree-construction, the WPT reftests without JavaScript and Acid2 run here; test262 runs only with \`--test262\` (nightly), Acid3 (needs JavaScript) comes in its own ticket."
   echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."
   echo
   echo "## Rendered reference pages"

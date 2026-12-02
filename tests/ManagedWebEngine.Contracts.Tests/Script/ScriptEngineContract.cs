@@ -84,6 +84,60 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void A_syntax_error_carries_the_name_SyntaxError()
+    {
+        var (realm, _) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource("var = ;", Url));
+
+        Assert.Equal("SyntaxError", result.Error!.Name);
+    }
+
+    [Theory]
+    [InlineData("null.x;", "TypeError")]
+    [InlineData("undefinedThing;", "ReferenceError")]
+    [InlineData("new Array(-1);", "RangeError")]
+    [InlineData("eval('var = ;');", "SyntaxError")]
+    [InlineData("throw new URIError('u');", "URIError")]
+    [InlineData("class MyError extends Error {} MyError.prototype.name = 'MyError'; throw new MyError('m');", "MyError")]
+    public void A_runtime_error_carries_the_constructor_name(string script, string name)
+    {
+        var (realm, _) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource(script, Url));
+
+        Assert.Equal(name, result.Error!.Name);
+    }
+
+    [Fact]
+    public void An_error_class_without_a_name_property_is_named_by_its_constructor()
+    {
+        var (realm, _) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource("function Custom(m) { this.message = m; } throw new Custom('c');", Url));
+
+        Assert.Equal("Custom", result.Error!.Name);
+    }
+
+    [Fact]
+    public void A_thrown_primitive_and_the_time_limit_have_no_name()
+    {
+        var (realm, _) = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(200) });
+
+        Assert.Null(realm.Evaluate(new ScriptSource("throw 1;", Url)).Error!.Name);
+        Assert.Null(realm.Evaluate(new ScriptSource("while (true) {}", Url)).Error!.Name);
+    }
+
+    [Fact]
+    public void A_throwing_callback_carries_the_name_too()
+    {
+        var (realm, _) = CreateRealm();
+        realm.Evaluate(new ScriptSource("queueMicrotask(function () { throw new TypeError('boom'); });", Url));
+
+        Assert.Equal("TypeError", realm.Invoke(Microtask(realm)).Error!.Name);
+    }
+
+    [Fact]
     public void Globals_of_one_script_are_seen_by_the_next()
     {
         var (realm, host) = CreateRealm();
@@ -313,6 +367,21 @@ public abstract class ScriptEngineContract
         Assert.True(dynamic.Succeeded, dynamic.Error?.Message);
         Assert.True(next.Succeeded, next.Error?.Message);
         Assert.Equal([$"Log caught TypeError @{Url}:1", $"Log next @{Url}:1"], host.Console);
+    }
+
+    [Fact]
+    public void Module_errors_carry_the_constructor_name()
+    {
+        var (realm, host) = CreateRealm();
+        host.Modules["https://example.test/broken.js"] = "export const = 1;";
+
+        var syntax = realm.EvaluateModule(new ScriptSource("import './broken.js';", Url), inline: true);
+        var thrown = realm.EvaluateModule(new ScriptSource("null.x;", Url), inline: true);
+        var rejected = realm.EvaluateModule(new ScriptSource("await Promise.reject(new RangeError('r'));", Url), inline: true);
+
+        Assert.Equal("SyntaxError", syntax.Error!.Name);
+        Assert.Equal("TypeError", thrown.Error!.Name);
+        Assert.Equal("RangeError", rejected.Error!.Name);
     }
 
     [Fact]

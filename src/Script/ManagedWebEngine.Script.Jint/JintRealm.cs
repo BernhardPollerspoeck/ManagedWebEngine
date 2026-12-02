@@ -388,6 +388,28 @@ internal sealed partial class JintRealm : IScriptRealm
     /// <summary>The URL to show for a script position: an inline module script's key becomes its document's URL.</summary>
     private string DisplayUrl(string location) => _inlineUrls.TryGetValue(location, out var url) ? url : location;
 
+    /// <summary>
+    /// The constructor name of a thrown value: its <c>name</c>, or for an error class without its own name property (as
+    /// test262's Test262Error) its constructor's name; null for a value that is no object.
+    /// </summary>
+    private static string? ErrorName(JsValue thrown)
+    {
+        if (thrown is not ObjectInstance error)
+        {
+            return null;
+        }
+
+        if (error.Get("name") is JsString name)
+        {
+            return name.ToString();
+        }
+
+        return error.Get("constructor") is ObjectInstance constructor && constructor.Get("name") is JsString constructorName
+            && constructorName.ToString().Length > 0
+            ? constructorName.ToString()
+            : null;
+    }
+
     private ScriptError? ToError(Exception exception, string url)
     {
         switch (exception)
@@ -397,7 +419,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
             case ParseErrorException parse:
                 return new ScriptError(ScriptErrorKind.Syntax, $"SyntaxError: {parse.Description}", null, url, parse.LineNumber,
-                    parse.Column);
+                    parse.Column) { Name = "SyntaxError" };
 
             case JavaScriptException script:
             {
@@ -407,12 +429,12 @@ internal sealed partial class JintRealm : IScriptRealm
                 var kind = name == "SyntaxError" ? ScriptErrorKind.Syntax : ScriptErrorKind.Runtime;
                 var file = string.IsNullOrEmpty(location.SourceFile) ? url : DisplayUrl(location.SourceFile);
                 return new ScriptError(kind, message, script.JavaScriptStackTrace, file, location.Start.Line,
-                    location.Start.Line > 0 ? location.Start.Column + 1 : 0);
+                    location.Start.Line > 0 ? location.Start.Column + 1 : 0) { Name = ErrorName(script.Error) };
             }
 
             case PromiseRejectedException rejected:
                 // A module whose top-level await rejected.
-                return new ScriptError(ScriptErrorKind.Runtime, rejected.Message, null, url, 0, 0);
+                return new ScriptError(ScriptErrorKind.Runtime, rejected.Message, null, url, 0, 0) { Name = ErrorName(rejected.RejectedValue) };
 
             case TimeoutException:
                 return new ScriptError(ScriptErrorKind.Limit, "The script ran longer than the time limit and was stopped.", null, url, 0, 0);
@@ -425,7 +447,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
             case RecursionDepthOverflowException recursion:
                 return new ScriptError(ScriptErrorKind.Limit,
-                    $"RangeError: Maximum call stack size exceeded ({recursion.CallChain}).", null, url, 0, 0);
+                    $"RangeError: Maximum call stack size exceeded ({recursion.CallChain}).", null, url, 0, 0) { Name = "RangeError" };
 
             default:
                 return null;
