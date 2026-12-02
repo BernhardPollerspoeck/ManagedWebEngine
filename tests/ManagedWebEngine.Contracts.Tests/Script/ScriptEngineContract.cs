@@ -347,6 +347,31 @@ public abstract class ScriptEngineContract
         return (realm, host);
     }
 
+    [Fact]
+    public void Markup_and_style_bindings_go_through_the_host()
+    {
+        var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
+        var body = document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
+        var engine = CreateEngine();
+        var host = new RecordingHost();
+        using var realm = engine.CreateRealm(new ScriptRealmOptions(Url, host) { Document = document });
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const body = document.body;
+            console.log(body.innerHTML, body.outerHTML);
+            body.innerHTML = '<b>x</b>';
+            body.style.color = 'red';
+            body.style.width = '10px';
+            console.log(body.style.cssText, body.style.width);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("<b>x</b>", body.FirstChild!.TextContent);
+        Assert.Equal("color: red;", ((Element)body).GetAttribute("style"));
+        // width is no property this host knows: it stays an ordinary property of the object.
+        Assert.Equal(["inner BODY outer BODY", "color: red; 10px"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
     private readonly Dictionary<IScriptRealm, RecordingHost> _hosts = [];
 
     private ScriptCallback Microtask(IScriptRealm realm) => Assert.Single(_hosts[realm].Microtasks);
