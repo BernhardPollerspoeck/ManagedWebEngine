@@ -30,7 +30,8 @@ public sealed class TableFormattingContext : IFormattingContext
 
         // The table box's border-box width (CSS 2.2 §17.5.2): fixed by the parent, specified, or shrink-to-fit.
         var captionMin = captions.Select(c => context.GetIntrinsicSizes(c).MinContent + HorizontalMargins(c.Style)).DefaultIfEmpty(0).Max();
-        var specified = SpecifiedWidth(table.Style, model.Edges, space.PercentageResolutionInlineSize);
+        var specified = SpecifiedWidth(table.Style, model.Edges, space.PercentageResolutionInlineSize)
+            ?? KeywordWidth(table.Style, model, space.AvailableInlineSize);
         float tableWidth;
         if (space.IsFixedInlineSize)
         {
@@ -97,6 +98,14 @@ public sealed class TableFormattingContext : IFormattingContext
         {
             min = model.MinWidth;
             max = Math.Max(model.MinWidth, model.MaxWidth);
+            if (table.Style.Width.Kind == LengthKind.MinContent)
+            {
+                max = min;
+            }
+            else if (table.Style.Width.Kind == LengthKind.MaxContent)
+            {
+                min = max;
+            }
         }
 
         return new IntrinsicSizes(Math.Max(min, captionMin), Math.Max(max, captionMin));
@@ -113,6 +122,23 @@ public sealed class TableFormattingContext : IFormattingContext
         style.Width.Kind is LengthKind.Length or LengthKind.Percentage
             ? BoxModel.ResolveInlineSize(style with { MinWidth = default, MaxWidth = new MaxSize(0, LengthKind.None) }, edges, containingWidth)
             : null;
+
+    // The table's border-box width for a sizing keyword (CSS Sizing 3 §3.2): its min-content or max-content width, or that
+    // range fitted into the available space or the fit-content() length; null for the other kinds.
+    private static float? KeywordWidth(ComputedStyle style, TableModel model, float available)
+    {
+        var max = Math.Max(model.MinWidth, model.MaxWidth);
+        return style.Width.Kind switch
+        {
+            LengthKind.MinContent => model.MinWidth,
+            LengthKind.MaxContent => max,
+            LengthKind.FitContent => Math.Max(model.MinWidth, Math.Min(available, max)),
+            LengthKind.FitContentLength => Math.Max(model.MinWidth, Math.Min(style.BoxSizing == BoxSizing.BorderBox
+                ? style.Width.Value
+                : style.Width.Value + model.Edges.Border.Left + model.Edges.Border.Right + model.Edges.Padding.Left + model.Edges.Padding.Right, max)),
+            _ => null,
+        };
+    }
 
     /// <summary>A style that paints neither borders nor a background (the wrapper; rows, columns and groups).</summary>
     internal static ComputedStyle Undecorated(ComputedStyle style) => style with

@@ -495,6 +495,23 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Sizing_keywords_aspect_ratio_object_position_and_text_overflow()
+    {
+        var declarations = Declarations(
+            "width: min-content; max-width: fit-content(200px); aspect-ratio: auto 16 / 9; object-position: left top; text-overflow: ellipsis");
+
+        Assert.Equal(new CssKeyword(Keyword.MinContent), Value(declarations, PropertyId.Width));
+        Assert.Equal(new CssFitContent(new CssLength(200, LengthUnit.Px)), Value(declarations, PropertyId.MaxWidth));
+        var ratio = Assert.IsType<CssList>(Value(declarations, PropertyId.AspectRatio));
+        Assert.Equal(new CssKeyword(Keyword.Auto), ratio.Items[0]);
+        var pair = Assert.IsType<CssList>(ratio.Items[1]);
+        Assert.Equal(ListSeparator.Slash, pair.Separator);
+        Assert.Equal([new CssNumber(16), new CssNumber(9)], pair.Items);
+        Assert.Equal([new CssKeyword(Keyword.Left), new CssKeyword(Keyword.Top)], Assert.IsType<CssList>(Value(declarations, PropertyId.ObjectPosition)).Items);
+        Assert.Equal(new CssKeyword(Keyword.Ellipsis), Value(declarations, PropertyId.TextOverflow));
+    }
+
+    [Fact]
     public void Garbage_never_throws()
     {
         var parser = CreateParser();

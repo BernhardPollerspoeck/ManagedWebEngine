@@ -240,6 +240,14 @@ public sealed record ComputedStyle
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }
 
+    /// <summary>object-position, against the free space of the content box; initial 50% 50%.</summary>
+    public LengthPercentage ObjectPositionX { get; init; } = new(50, true);
+    public LengthPercentage ObjectPositionY { get; init; } = new(50, true);
+
+    // Sizing and text overflow
+    public AspectRatio AspectRatio { get; init; }
+    public TextOverflow TextOverflow { get; init; }
+
     // Shadows
 
     /// <summary>box-shadow, first shadow on top; empty = none. Colours are resolved, currentcolor against this element's color.</summary>
@@ -320,14 +328,26 @@ public sealed record ComputedStyle
 
 public readonly record struct LengthPercentage(float Value, bool IsPercentage);
 
-/// <summary>Kind Auto, Length or Percentage; FlexBasis may also be Content.</summary>
+/// <summary>
+/// Kind Auto, Length or Percentage; FlexBasis may also be Content; width, height and min-width/min-height may also be
+/// MinContent, MaxContent, FitContent or FitContentLength.
+/// </summary>
 public readonly record struct LengthPercentageAuto(float Value, LengthKind Kind);
 
-/// <summary>Kind None, Length or Percentage.</summary>
+/// <summary>Kind None, Length or Percentage, or one of the intrinsic sizing kinds (MinContent, MaxContent, FitContent, FitContentLength).</summary>
 public readonly record struct MaxSize(float Value, LengthKind Kind);
 
-/// <summary>Content occurs only in <see cref="ComputedStyle.FlexBasis"/> (flex-basis: content).</summary>
-public enum LengthKind : byte { Auto, Length, Percentage, None, Content }
+/// <summary>
+/// Content occurs only in <see cref="ComputedStyle.FlexBasis"/> (flex-basis: content). MinContent, MaxContent and
+/// FitContent are the sizing keywords; FitContentLength is fit-content(&lt;length&gt;) with the length in px as the value.
+/// </summary>
+public enum LengthKind : byte { Auto, Length, Percentage, None, Content, MinContent, MaxContent, FitContent, FitContentLength }
+
+/// <summary>
+/// aspect-ratio: Ratio is width / height, 0 for auto (no preferred ratio). PreferNatural is "auto &lt;ratio&gt;": a replaced
+/// element with a natural ratio uses that one instead.
+/// </summary>
+public readonly record struct AspectRatio(float Ratio, bool PreferNatural);
 
 /// <summary>One corner of border-radius: horizontal and vertical radius.</summary>
 public readonly record struct CornerRadius(LengthPercentage Horizontal, LengthPercentage Vertical);
@@ -437,3 +457,5 @@ public enum CaptionSide : byte { Top, Bottom }
 public enum EmptyCells : byte { Show, Hide }
 
 public enum ObjectFit : byte { Fill, Contain, Cover, None, ScaleDown }
+
+public enum TextOverflow : byte { Clip, Ellipsis }

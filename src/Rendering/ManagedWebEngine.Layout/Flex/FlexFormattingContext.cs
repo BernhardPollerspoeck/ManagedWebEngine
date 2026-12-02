@@ -25,7 +25,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         var style = box.Style;
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var ctx = context;
-        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, () => ComputeIntrinsicSizes(box, ctx));
+        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, ctx, () => ComputeIntrinsicSizes(box, ctx));
         var contentLeft = edges.Border.Left + edges.Padding.Left;
         var contentTop = edges.Border.Top + edges.Padding.Top;
         var contentWidth = Math.Max(0, borderWidth - contentLeft - edges.Border.Right - edges.Padding.Right);
@@ -114,7 +114,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         else
         {
             var longest = lines.Max(l => l.Items.Sum(i => i.Hypothetical + i.MainMargins) + mainGap * Math.Max(0, l.Items.Count - 1));
-            borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, definiteHeight ?? longest);
+            borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, definiteHeight ?? longest, borderWidth);
             innerMain = Math.Max(0, borderHeight - extrasHeight);
         }
 
@@ -177,7 +177,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         float innerCross;
         if (isRow)
         {
-            borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, linesCross);
+            borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, linesCross, borderWidth);
             innerCross = Math.Max(0, borderHeight - extrasHeight);
             if (!multiLine)
             {
@@ -383,13 +383,13 @@ public sealed class FlexFormattingContext : IFormattingContext
     // container's width when it stretches in a single line, else fit-content (shrink-to-fit).
     private static float ColumnItemWidth(Item item, float contentWidth, bool stretchToLine, ILayoutContext context)
     {
-        var style = item.Box.Style;
+        var available = Math.Max(0, contentWidth - item.CrossMargins);
+        var style = LayoutHelpers.SizingStyle(item.Box, item.Edges, available, context);
         if (BoxModel.ResolveInlineSize(style, item.Edges, contentWidth) is { } specified)
         {
             return specified;
         }
 
-        var available = Math.Max(0, contentWidth - item.CrossMargins);
         if (stretchToLine && item.Align == Align.Stretch && !item.AutoCrossStart && !item.AutoCrossEnd)
         {
             return BoxModel.ClampInlineSize(style, item.Edges, available, contentWidth);
@@ -427,7 +427,8 @@ public sealed class FlexFormattingContext : IFormattingContext
     // §9.2 step 3 (flex base size), the min/max main sizes with §4.5 (automatic minimum size), and the hypothetical main size.
     private static void Measure(Item item, bool isRow, float contentWidth, float? definiteHeight, ILayoutContext context)
     {
-        var style = item.Box.Style;
+        // Rows: the sizing keywords of width and min/max-width become lengths, fit-content against the line.
+        var style = isRow ? LayoutHelpers.SizingStyle(item.Box, item.Edges, Math.Max(0, contentWidth - item.MainMargins), context) : item.Box.Style;
         var extras = item.MainExtras;
         float? mainBasis = isRow ? contentWidth : definiteHeight;
         var mainSizeProperty = isRow ? style.Width : style.Height;
@@ -597,7 +598,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         var style = item.Box.Style;
         return isRow
             ? style.Height.Kind == LengthKind.Length || (style.Height.Kind == LengthKind.Percentage && definiteHeight is not null)
-            : style.Width.Kind is LengthKind.Length or LengthKind.Percentage;
+            : style.Width.Kind is LengthKind.Length or LengthKind.Percentage || LayoutHelpers.IsSizingKeyword(style.Width.Kind);
     }
 
     // A stretched cross size clamped by the item's min/max cross size.

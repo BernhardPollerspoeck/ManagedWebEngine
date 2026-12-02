@@ -24,7 +24,7 @@ public sealed class BlockFormattingContext : IFormattingContext
         var style = box.Style;
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var ctx = context;
-        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, () => ComputeIntrinsicSizes(box, ctx));
+        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, ctx, () => ComputeIntrinsicSizes(box, ctx));
         var contentLeft = edges.Border.Left + edges.Padding.Left;
         var contentTop = edges.Border.Top + edges.Padding.Top;
         var contentWidth = Math.Max(0, borderWidth - contentLeft - edges.Border.Right - edges.Padding.Right);
@@ -110,8 +110,9 @@ public sealed class BlockFormattingContext : IFormattingContext
                 float childWidth = bandWidth - margin.Left - margin.Right;
                 if (fixedWidth)
                 {
-                    childWidth = BoxModel.ResolveInlineSize(child.Style, childEdges, contentWidth)
-                        ?? BoxModel.ClampInlineSize(child.Style, childEdges, childWidth, contentWidth);
+                    var childStyle = LayoutHelpers.SizingStyle(child, childEdges, childWidth, context);
+                    childWidth = BoxModel.ResolveInlineSize(childStyle, childEdges, contentWidth)
+                        ?? BoxModel.ClampInlineSize(childStyle, childEdges, childWidth, contentWidth);
                 }
 
                 var preMarginLeft = fixedWidth ? ResolveAutoMarginLeft(childEdges, bandWidth, childWidth) : margin.Left;
@@ -236,7 +237,7 @@ public sealed class BlockFormattingContext : IFormattingContext
             contentHeight = Math.Max(contentHeight, floatBottom);
         }
 
-        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, contentHeight);
+        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, contentHeight, borderWidth);
         if (marker is not null)
         {
             var markerResult = context.LayoutChild(marker, new ConstraintSpace(contentWidth, null, contentWidth, definiteHeight));

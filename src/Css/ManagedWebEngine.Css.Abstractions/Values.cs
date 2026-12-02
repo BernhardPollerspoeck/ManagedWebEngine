@@ -33,6 +33,9 @@ public sealed record CssList(IReadOnlyList<CssValue> Items, ListSeparator Separa
 /// </summary>
 public sealed record CssCalc(IReadOnlyList<CssLength> Terms) : CssValue;
 
+/// <summary>fit-content(&lt;length&gt;) of width, height and their min/max.</summary>
+public sealed record CssFitContent(CssValue Limit) : CssValue;
+
 /// <summary>Family names, grid line and area names.</summary>
 public sealed record CssCustomIdent(string Value) : CssValue;
 
@@ -104,4 +107,7 @@ public enum Keyword : ushort
 
     // grid
     Grid, InlineGrid, Dense, Span, MinContent, MaxContent, AutoFill, AutoFit,
+
+    // sizing keywords (min-content and max-content above), text-overflow
+    FitContent, Ellipsis,
 }

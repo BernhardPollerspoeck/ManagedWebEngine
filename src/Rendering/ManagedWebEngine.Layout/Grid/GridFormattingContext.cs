@@ -27,7 +27,7 @@ public sealed class GridFormattingContext : IFormattingContext
         var style = box.Style;
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var ctx = context;
-        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, () => ComputeIntrinsicSizes(box, ctx));
+        var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, ctx, () => ComputeIntrinsicSizes(box, ctx));
         var contentLeft = edges.Border.Left + edges.Padding.Left;
         var contentTop = edges.Border.Top + edges.Padding.Top;
         var contentWidth = Math.Max(0, borderWidth - contentLeft - edges.Border.Right - edges.Padding.Right);
@@ -65,7 +65,7 @@ public sealed class GridFormattingContext : IFormattingContext
         var rows = new Tracks(placement.Tracks[1], placement.Collapsed[1], rowGap, definiteHeight);
         rows.Size(placement.Areas[1], heightContributions, definiteHeight, style.AlignContent == AlignContent.Stretch);
 
-        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, definiteHeight ?? rows.Total);
+        var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, definiteHeight ?? rows.Total, borderWidth);
         var innerHeight = Math.Max(0, borderHeight - extrasHeight);
         if (definiteHeight is null && Math.Abs(innerHeight - rows.Total) > Epsilon)
         {

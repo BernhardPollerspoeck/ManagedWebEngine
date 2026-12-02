@@ -474,7 +474,20 @@ public sealed class PaintPhase : IPaintPhase
             // The fragment does not carry the image's natural size, so Source stays empty: the backend reads an empty
             // Source as "the whole image" (object-fit is already resolved into ContentRect by layout).
             var destination = new Rect(position.X + content.X, position.Y + content.Y, content.Width, content.Height);
+
+            // object-fit cover/none and object-position can move the image past its box: replaced content is clipped there.
+            var overflows = content.X < 0 || content.Y < 0 || content.X + content.Width > image.Size.Width
+                || content.Y + content.Height > image.Size.Height;
+            if (overflows)
+            {
+                Items.Add(new PushClip(new Rect(position.X, position.Y, image.Size.Width, image.Size.Height), default));
+            }
+
             Items.Add(new DrawImage(image.Image, new Rect(0, 0, 0, 0), destination, ImageSampling.Smooth));
+            if (overflows)
+            {
+                Items.Add(new PopClip());
+            }
         }
 
         private void PushOverflowClip(BoxFragment box, Point position)

@@ -105,4 +105,7 @@ public enum PropertyId : ushort
 
     // Shadows
     BoxShadow, TextShadow,
+
+    // Sizing, replaced elements and text overflow (ticket #1143)
+    AspectRatio, ObjectPosition, TextOverflow,
 }
