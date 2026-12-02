@@ -22,7 +22,7 @@ internal sealed class BrowserTools(BrowserSession session)
     [McpServerTool(Name = "read_page"), Description("The page as text in reading order: title, URL, scroll position, headings marked with #, every link marked [n] before its text, and the list of links with their targets.")]
     public Task<string> ReadPage(CancellationToken cancellationToken) => session.ReadPageAsync(cancellationToken);
 
-    [McpServerTool(Name = "click"), Description("Clicks link n from read_page (scrolled into view first), or the point x, y of the viewport in CSS px. A click on a link opens it.")]
+    [McpServerTool(Name = "click"), Description("Clicks link n from read_page (scrolled into view first), or the point x, y of the viewport in CSS px. A click on a link opens it; a click that submits a form loads its result.")]
     public Task<string> Click(
         [Description("The number n of a link marked [n] by read_page.")] int? link = null,
         [Description("The x coordinate in the viewport, in CSS px.")] float? x = null,

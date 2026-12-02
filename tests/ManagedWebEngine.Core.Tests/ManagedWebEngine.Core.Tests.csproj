@@ -6,6 +6,11 @@
     <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
+    <!-- The real HTTP transport against the local echo server of the form submission tests (FormSubmissionTests.cs). -->
+    <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations for the selection tests, which render real text (TextSelectionTests.cs), and for the script

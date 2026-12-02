@@ -33,7 +33,7 @@ internal static class FormControlPainter
         var color = box.Style.Color;
         switch (kind)
         {
-            case FormControlKind.Checkbox when element.HasAttribute(Dom.AttributeNames.Checked):
+            case FormControlKind.Checkbox when Dom.FormControlState.IsChecked(element):
                 var thickness = Math.Max(1.5f, content.Width / 7);
                 var start = new Point(content.X + content.Width * 0.18f, content.Y + content.Height * 0.52f);
                 var corner = new Point(content.X + content.Width * 0.42f, content.Y + content.Height * 0.76f);
@@ -41,7 +41,7 @@ internal static class FormControlPainter
                 items.Add(new DrawLine(start, corner, thickness, color, LineStyle.Solid));
                 items.Add(new DrawLine(corner, end, thickness, color, LineStyle.Solid));
                 break;
-            case FormControlKind.Radio when element.HasAttribute(Dom.AttributeNames.Checked):
+            case FormControlKind.Radio when Dom.FormControlState.IsChecked(element):
                 var inset = Math.Min(content.Width, content.Height) * 0.22f;
                 var dot = new Rect(content.X + inset, content.Y + inset, content.Width - 2 * inset, content.Height - 2 * inset);
                 var radius = new Size(dot.Width / 2, dot.Height / 2);

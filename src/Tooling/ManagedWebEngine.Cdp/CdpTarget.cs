@@ -105,7 +105,8 @@ internal sealed class CdpTarget
     }
 
     /// <summary>Starts a navigation and returns its id and loader id; the task completes with the error text or null on commit.</summary>
-    public async Task<(string LoaderId, Task<string?> Committed)> StartNavigationAsync(string url)
+    /// <param name="form">A submitted form: the navigation carries its method, body and content type.</param>
+    public async Task<(string LoaderId, Task<string?> Committed)> StartNavigationAsync(string url, FormSubmitted? form = null)
     {
         var navigation = _browser.NextId();
         var loaderId = CdpBrowser.NewId();
@@ -120,7 +121,8 @@ internal sealed class CdpTarget
                 _navigations[navigation] = committed;
             }
 
-            await Engine.SendAsync(new Navigate(Page, new NavigationId(navigation), url)).ConfigureAwait(false);
+            await Engine.SendAsync(new Navigate(Page, new NavigationId(navigation), url, form?.Method, form?.Body, form?.ContentType))
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -313,6 +315,11 @@ internal sealed class CdpTarget
             case LinkClicked link:
                 // The engine leaves link navigation to the host; this host follows every link.
                 await StartNavigationAsync(link.Url).ConfigureAwait(false);
+                break;
+
+            case FormSubmitted form:
+                // So it does with submitted forms, with their method and body.
+                await StartNavigationAsync(form.Url, form).ConfigureAwait(false);
                 break;
 
             case DocumentSerialized serialized:

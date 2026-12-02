@@ -112,6 +112,24 @@ public sealed class MessageSerializabilityTests
     }
 
     [Fact]
+    public void Navigate_defaults_to_get_and_form_messages_compare_their_body_by_content()
+    {
+        var plain = new Navigate(new PageId(1), new NavigationId(2), "https://example.test/");
+        Assert.Equal((null, null, null), (plain.Method, plain.Body, plain.ContentType));
+
+        Navigate Post(byte[] body) => new(new PageId(1), new NavigationId(2), "https://example.test/", "POST", body, "text/plain");
+        Assert.Equal(Post([1, 2]), Post([1, 2]));
+        Assert.NotEqual(Post([1, 2]), Post([1, 3]));
+        Assert.NotEqual(plain, Post([]));
+
+        FormSubmitted Form(byte[]? body) => new(new PageId(1), "https://example.test/", "POST", body, "text/plain");
+        Assert.Equal(Form([7]), Form([7]));
+        Assert.NotEqual(Form([7]), Form(null));
+        Assert.Equal(new FormSubmitted(new PageId(1), "https://example.test/?q=1", "GET", null, null),
+            new FormSubmitted(new PageId(1), "https://example.test/?q=1", "GET", null, null));
+    }
+
+    [Fact]
     public void Accessibility_messages_compare_their_nodes_by_content()
     {
         AccessibilityNode Node() => new(2, 1, 0, "button", "Save", "Saves the file", "", AccessibilityStates.Focusable

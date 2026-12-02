@@ -124,6 +124,18 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task A_submitted_form_navigates_with_its_method_and_body_into_a_new_history_entry() => Run((view, engine) =>
+    {
+        engine.Deliver(new FormSubmitted(Page, "https://start.test/echo", "POST", [97, 61, 49], "application/x-www-form-urlencoded"));
+        Pump(() => LastNavigate(engine).Url == "https://start.test/echo");
+
+        var navigate = LastNavigate(engine);
+        Assert.Equal(("POST", "a=1", "application/x-www-form-urlencoded"),
+            (navigate.Method, System.Text.Encoding.ASCII.GetString(navigate.Body!), navigate.ContentType));
+        Assert.Equal(["https://start.test/", "https://start.test/echo"], view.History.Entries);
+    });
+
+    [Fact]
     public Task Zoom_scales_the_device_scale_sent_and_keeps_the_viewport_in_device_pixels() => Run((view, engine) =>
     {
         var created = Assert.IsType<CreatePage>(engine.Sent[0]);

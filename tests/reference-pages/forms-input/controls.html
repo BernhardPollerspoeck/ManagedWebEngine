@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forms: checkboxes, radio buttons, selects and submission</title>
+<style>
+  /* Fixed positions: the screenshot test clicks the controls, opens the drop-down and submits (FormControlScreenshotTests). */
+  body { margin: 0; font: 14px sans-serif; background: #f4f4f8; }
+  form { position: absolute; left: 20px; top: 20px; width: 360px; height: 340px; padding: 16px; background: #fff; border: 1px solid #ccd; }
+  form > * { position: absolute; margin: 0; }
+  input[type=checkbox], input[type=radio] { width: 16px; height: 16px; }
+  .text { left: 40px; }
+  .right { left: 240px; width: 120px; }
+  button { font-size: 12px; height: 22px; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<!-- The form goes to httpbin.org, a public service that echoes the request (method, form data, headers) as JSON. -->
+<form action="https://httpbin.org/post" method="post">
+  <input type="checkbox" id="news" name="news" checked style="left:16px;top:16px">
+  <label for="news" class="text" style="top:16px">Newsletter (checked)</label>
+  <input type="checkbox" id="terms" name="terms" style="left:16px;top:48px">
+  <label for="terms" class="text" style="top:48px">I accept the terms</label>
+  <input type="radio" id="free" name="plan" value="free" checked style="left:16px;top:80px">
+  <label for="free" class="text" style="top:80px">Free</label>
+  <input type="radio" id="pro" name="plan" value="pro" style="left:120px;top:80px">
+  <label for="pro" style="left:144px;top:80px">Pro</label>
+  <select id="country" name="country" style="left:16px;top:120px;width:200px;height:24px">
+    <option>Austria</option>
+    <option selected>Germany</option>
+    <option>Switzerland</option>
+    <option>Italy</option>
+    <option disabled>France</option>
+  </select>
+  <select name="topics" multiple size="3" style="left:16px;top:260px;width:200px">
+    <option selected>Engines</option>
+    <option>Layout</option>
+    <option selected>Forms</option>
+  </select>
+  <label for="email" class="right" style="top:120px">Email (required)</label>
+  <input type="email" id="email" name="email" required class="right" style="top:140px;height:22px">
+  <label for="age" class="right" style="top:172px">Age (18 to 120)</label>
+  <input type="number" id="age" name="age" min="18" max="120" class="right" style="top:192px;height:22px">
+  <button name="send" value="post" class="right" style="top:228px">Send (POST)</button>
+  <button name="send" value="multipart" formenctype="multipart/form-data" class="right" style="top:252px">Send multipart</button>
+  <button name="send" value="get" formmethod="get" formaction="https://httpbin.org/get" class="right" style="top:276px">Search (GET)</button>
+  <button formaction="https://httpbin.org/redirect-to?url=https%3A%2F%2Fhttpbin.org%2Fanything&amp;status_code=303" class="right" style="top:300px">POST, 303 to GET</button>
+  <button formaction="https://httpbin.org/redirect-to?url=https%3A%2F%2Fhttpbin.org%2Fanything&amp;status_code=307" class="right" style="top:324px">POST, 307 keeps it</button>
+</form>
+</body>
+</html>
