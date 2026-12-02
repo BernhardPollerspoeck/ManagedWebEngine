@@ -79,7 +79,8 @@ internal static class StackingContexts
     /// <paramref name="scroll"/>, because it is laid out against the viewport at scroll position 0. Inside a transformed
     /// context (<paramref name="scroll"/> null) fixed boxes are treated like absolute ones.
     /// </summary>
-    public static StackingLayers Collect(BoxFragment context, Point position, Decoration[] decorations, Point? scroll)
+    public static StackingLayers Collect(BoxFragment context, Point position, Decoration[] decorations, Point? scroll,
+        IReadOnlyDictionary<Node, Point>? offsets = null)
     {
         var entries = new List<StackingEntry>();
         var clips = new List<PushClip>();
@@ -96,7 +97,8 @@ internal static class StackingContexts
         }
 
         var containingBlockClips = context.Style.Position != Position.Static || transformed ? clips.Count : 0;
-        Walk(context.Children, ParentOf(context), position, clips, containingBlockClips, scroll, decorations, entries);
+        Walk(context.Children, ParentOf(context), Scrolled(context, position, offsets), clips, containingBlockClips, scroll,
+            decorations, entries, offsets);
         return new StackingLayers(
             [.. entries.Where(e => e.ZIndex < 0).OrderBy(e => e.ZIndex)],
             [.. entries.Where(e => e.ZIndex == 0)],
@@ -105,21 +107,22 @@ internal static class StackingContexts
 
     /// <summary>The node painted on top at <paramref name="point"/> (document space): the painting order walked back to front.</summary>
     /// <summary><paramref name="scroll"/> moves the fixed boxes to where they are painted.</summary>
-    public static Node? HitTest(FragmentTree fragments, Point point, Point scroll)
+    public static Node? HitTest(FragmentTree fragments, Point point, Point scroll, IReadOnlyDictionary<Node, Point>? offsets = null)
     {
         var root = fragments.Root;
-        return HitStackingContext(root, root.Offset, point, scroll);
+        return HitStackingContext(root, root.Offset, point, scroll, offsets);
     }
 
     private static void Walk(IReadOnlyList<Fragment> children, BoxFragment? parent, Point origin, List<PushClip> clips,
-        int containingBlockClips, Point? scroll, Decoration[] decorations, List<StackingEntry> entries)
+        int containingBlockClips, Point? scroll, Decoration[] decorations, List<StackingEntry> entries,
+        IReadOnlyDictionary<Node, Point>? offsets)
     {
         foreach (var child in children)
         {
             switch (child)
             {
                 case LineFragment line:
-                    Walk(line.Children, null, Add(origin, line.Offset), clips, containingBlockClips, scroll, decorations, entries);
+                    Walk(line.Children, null, Add(origin, line.Offset), clips, containingBlockClips, scroll, decorations, entries, offsets);
                     break;
                 case BoxFragment box:
                     var position = Add(origin, box.Offset);
@@ -173,7 +176,8 @@ internal static class StackingContexts
                     }
 
                     var innerContainingBlockClips = box.Style.Position != Position.Static ? innerClips.Count : containingBlockClips;
-                    Walk(box.Children, ParentOf(box), position, innerClips, innerContainingBlockClips, boxScroll, inner, entries);
+                    Walk(box.Children, ParentOf(box), Scrolled(box, position, offsets), innerClips, innerContainingBlockClips, boxScroll, inner,
+                        entries, offsets);
                     if (clip is not null)
                     {
                         innerClips.RemoveAt(clipCount);
@@ -184,7 +188,8 @@ internal static class StackingContexts
         }
     }
 
-    private static Node? HitStackingContext(BoxFragment box, Point position, Point point, Point? scroll)
+    private static Node? HitStackingContext(BoxFragment box, Point position, Point point, Point? scroll,
+        IReadOnlyDictionary<Node, Point>? offsets)
     {
         // A transformed box is hit where it is painted: the point is mapped through the inverse of its transform.
         if (Transforms.Of(box, new Rect(position.X, position.Y, box.Size.Width, box.Size.Height)) is { } matrix)
@@ -197,19 +202,19 @@ internal static class StackingContexts
             point = inverse.Map(point);
         }
 
-        var layers = Collect(box, position, [], scroll);
-        if ((HitEntries(layers.Positive, point) ?? HitEntries(layers.Zero, point)) is { } top)
+        var layers = Collect(box, position, [], scroll, offsets);
+        if ((HitEntries(layers.Positive, point, offsets) ?? HitEntries(layers.Zero, point, offsets)) is { } top)
         {
             return top;
         }
 
         var inside = Contains(position, box.Size, point);
-        if ((inside || !box.ClipsOverflow) && HitChildren(box.Children, ParentOf(box), position, point) is { } flow)
+        if (InsideClip(box, position, point) && HitChildren(box.Children, ParentOf(box), Scrolled(box, position, offsets), point, offsets) is { } flow)
         {
             return flow;
         }
 
-        if (HitEntries(layers.Negative, point) is { } below)
+        if (HitEntries(layers.Negative, point, offsets) is { } below)
         {
             return below;
         }
@@ -217,7 +222,7 @@ internal static class StackingContexts
         return inside ? box.Node : null;
     }
 
-    private static Node? HitEntries(IReadOnlyList<StackingEntry> entries, Point point)
+    private static Node? HitEntries(IReadOnlyList<StackingEntry> entries, Point point, IReadOnlyDictionary<Node, Point>? offsets)
     {
         for (var i = entries.Count - 1; i >= 0; i--)
         {
@@ -228,8 +233,8 @@ internal static class StackingContexts
             }
 
             var node = entry.IsStackingContext
-                ? HitStackingContext(entry.Box, entry.Position, point, entry.Scroll)
-                : HitBox(entry.Box, entry.Position, point);
+                ? HitStackingContext(entry.Box, entry.Position, point, entry.Scroll, offsets)
+                : HitBox(entry.Box, entry.Position, point, offsets);
             if (node is not null)
             {
                 return node;
@@ -240,10 +245,10 @@ internal static class StackingContexts
     }
 
     /// <summary>The normal flow of a box: later content paints over earlier content, the deepest hit wins.</summary>
-    private static Node? HitBox(BoxFragment box, Point position, Point point)
+    private static Node? HitBox(BoxFragment box, Point position, Point point, IReadOnlyDictionary<Node, Point>? offsets)
     {
         var inside = Contains(position, box.Size, point);
-        if ((inside || !box.ClipsOverflow) && HitChildren(box.Children, ParentOf(box), position, point) is { } node)
+        if (InsideClip(box, position, point) && HitChildren(box.Children, ParentOf(box), Scrolled(box, position, offsets), point, offsets) is { } node)
         {
             return node;
         }
@@ -251,16 +256,17 @@ internal static class StackingContexts
         return inside ? box.Node : null;
     }
 
-    private static Node? HitChildren(IReadOnlyList<Fragment> children, BoxFragment? parent, Point origin, Point point)
+    private static Node? HitChildren(IReadOnlyList<Fragment> children, BoxFragment? parent, Point origin, Point point,
+        IReadOnlyDictionary<Node, Point>? offsets)
     {
         for (var i = children.Count - 1; i >= 0; i--)
         {
             var node = children[i] switch
             {
-                LineFragment line => HitChildren(line.Children, null, Add(origin, line.Offset), point),
+                LineFragment line => HitChildren(line.Children, null, Add(origin, line.Offset), point, offsets),
                 // Positioned boxes and stacking contexts are hit through the layers of their stacking context.
                 BoxFragment box when Classify(box, parent) is StackingKind.StackingContext or StackingKind.Positioned => null,
-                BoxFragment box => HitBox(box, Add(origin, box.Offset), point),
+                BoxFragment box => HitBox(box, Add(origin, box.Offset), point, offsets),
                 var leaf => Contains(Add(origin, leaf.Offset), leaf.Size, point) ? leaf.Node : null,
             };
             if (node is not null)
@@ -272,8 +278,22 @@ internal static class StackingContexts
         return null;
     }
 
+    /// <summary>
+    /// The origin of a box's children: its border box origin, moved back by its scroll offset if it is a scrolled scroll
+    /// container (its content scrolls inside its clip).
+    /// </summary>
+    internal static Point Scrolled(BoxFragment box, Point position, IReadOnlyDictionary<Node, Point>? offsets) =>
+        box.IsScrollContainer && box.Node is { } node && offsets is not null && offsets.TryGetValue(node, out var offset)
+            ? new Point(position.X - offset.X, position.Y - offset.Y)
+            : position;
+
     /// <summary>The children of an inline box are inline-level: they have no parent box for <see cref="Classify"/>.</summary>
     private static BoxFragment? ParentOf(BoxFragment box) => box.Box is InlineBox ? null : box;
+
+    // The flow children of a clipping box are hit only inside its clip: the padding box without the scrollbars, as painted.
+    private static bool InsideClip(BoxFragment box, Point position, Point point) =>
+        PaintPhase.OverflowClip(box, position) is not { } clip
+        || Contains(new Point(clip.Rect.X, clip.Rect.Y), new Size(clip.Rect.Width, clip.Rect.Height), point);
 
     private static bool Contains(Point position, Size size, Point point) =>
         point.X >= position.X && point.Y >= position.Y && point.X < position.X + size.Width && point.Y < position.Y + size.Height;

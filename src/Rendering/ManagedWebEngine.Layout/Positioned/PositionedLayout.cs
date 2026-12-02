@@ -91,8 +91,14 @@ internal static class PositionedLayout
 
         return fragment switch
         {
-            BoxFragment box => new BoxFragment(box.Offset, box.Size, box.Box, box.Style, box.Border, box.Padding, placed,
-                box.ClipsOverflow, box.Background),
+            BoxFragment box => LayoutHelpers.WithScrollableOverflow(new BoxFragment(box.Offset, box.Size, box.Box, box.Style,
+                box.Border, box.Padding, placed, box.ClipsOverflow, box.Background)
+            {
+                IsScrollContainer = box.IsScrollContainer,
+                VerticalScrollbarWidth = box.VerticalScrollbarWidth,
+                HorizontalScrollbarHeight = box.HorizontalScrollbarHeight,
+                ScrollableOverflow = box.ScrollableOverflow,
+            }),
             LineFragment line => new LineFragment(line.Offset, line.Size, placed, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak },
             _ => fragment,
         };

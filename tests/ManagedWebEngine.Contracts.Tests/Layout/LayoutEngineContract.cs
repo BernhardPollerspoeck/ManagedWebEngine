@@ -146,6 +146,27 @@ public abstract class LayoutEngineContract
     }
 
     [Fact]
+    public void Scroll_containers_get_their_scrollable_overflow_and_hit_testing_follows_their_scroll_offset()
+    {
+        var (document, body) = CreateDocument();
+        var scroller = Append(body, "div", BlockStyle with
+        {
+            Height = new LengthPercentageAuto(100, LengthKind.Length), OverflowX = Overflow.Hidden, OverflowY = Overflow.Auto,
+        });
+        var first = Append(scroller, "p", BlockStyle with { Height = new LengthPercentageAuto(100, LengthKind.Length) });
+        var second = Append(scroller, "p", BlockStyle with { Height = new LengthPercentageAuto(100, LengthKind.Length) });
+        var engine = CreateEngine(Services());
+        var tree = engine.Layout(document, new LayoutEnvironment(new Size(640, 480), 1));
+        var fragment = (BoxFragment)Walk(tree.Root).Single(f => f.Node == scroller);
+
+        Assert.True(fragment.IsScrollContainer);
+        Assert.Equal(200, fragment.ScrollableOverflow.Height);
+        Assert.Equal(100, fragment.MaxScrollOffset.Y);
+        Assert.Equal(first, engine.HitTest(tree, new Point(10, 50), default, null));
+        Assert.Equal(second, engine.HitTest(tree, new Point(10, 50), default, new Dictionary<Node, Point> { [scroller] = new Point(0, 80) }));
+    }
+
+    [Fact]
     public void Hit_test_finds_text_on_lines()
     {
         var (document, body) = CreateDocument();

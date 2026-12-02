@@ -429,6 +429,34 @@ public abstract class PaintPhaseContract
         Assert.Equal(Green, glyphs.Color);
     }
 
+    [Fact]
+    public void Content_of_a_scroll_container_moves_by_its_scroll_offset_inside_its_clip()
+    {
+        Url.TryParse("https://example.test/", null, out var url);
+        var element = new Document(url!).CreateElement("div");
+        var style = Block(Red) with { OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden };
+        var child = Box(default, new Size(100, 200), Block(Green));
+        var scroller = new BoxFragment(default, new Size(100, 50), new BlockContainerBox(element, style, false, false, null), style,
+            default, default, [child], true, null)
+        {
+            IsScrollContainer = true,
+            ScrollableOverflow = new Rect(0, 0, 100, 200),
+        };
+        var tree = new FragmentTree(scroller, scroller.Size);
+
+        var still = CreatePaintPhase().BuildDisplayList(tree, Viewport, null, null).Items;
+        var scrolled = CreatePaintPhase().BuildDisplayList(tree, Viewport, null,
+            new Dictionary<Node, Point> { [element] = new Point(0, 30) }).Items;
+
+        Assert.Contains(new FillRect(new Rect(0, 0, 100, 200), Green), still);
+        Assert.Contains(new FillRect(new Rect(0, -30, 100, 200), Green), scrolled);
+        // The moved content stays inside the container's clip.
+        var clip = scrolled.ToList().FindIndex(i => i is PushClip);
+        var fill = scrolled.ToList().IndexOf(new FillRect(new Rect(0, -30, 100, 200), Green));
+        Assert.InRange(clip, 0, fill - 1);
+        Assert.Contains(scrolled.Skip(fill), i => i is PopClip);
+    }
+
     // The text "abcd" of a DOM text node on one line.
     private static (BoxFragment Root, Node Node) SelectableText(ComputedStyle style)
     {

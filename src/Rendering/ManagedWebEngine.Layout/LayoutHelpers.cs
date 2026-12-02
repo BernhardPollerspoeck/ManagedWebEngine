@@ -228,9 +228,93 @@ internal static class LayoutHelpers
     /// <summary>The same fragment at another offset (fragments are immutable).</summary>
     public static BoxFragment MoveTo(BoxFragment fragment, Point offset) =>
         new(offset, fragment.Size, fragment.Box, fragment.Style, fragment.Border, fragment.Padding, fragment.Children,
-            fragment.ClipsOverflow, fragment.Background);
+            fragment.ClipsOverflow, fragment.Background)
+        {
+            IsScrollContainer = fragment.IsScrollContainer,
+            ScrollableOverflow = fragment.ScrollableOverflow,
+            VerticalScrollbarWidth = fragment.VerticalScrollbarWidth,
+            HorizontalScrollbarHeight = fragment.HorizontalScrollbarHeight,
+        };
 
     public static bool ClipsOverflow(ComputedStyle style) => style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible;
+
+    /// <summary>A scroll container (CSS Overflow 3 §3): overflow hidden, scroll or auto in either axis (clip is none).</summary>
+    public static bool IsScrollContainer(ComputedStyle style) =>
+        style.OverflowX is Overflow.Hidden or Overflow.Scroll or Overflow.Auto
+        || style.OverflowY is Overflow.Hidden or Overflow.Scroll or Overflow.Auto;
+
+    /// <summary>
+    /// The vertical scrollbar gutter the dispatcher reserves for <paramref name="box"/> while it lays it out (0 for none):
+    /// the formatting context adds it to the right padding after resolving the box's width, so the content gets narrower
+    /// and the border box keeps its size.
+    /// </summary>
+    public static BoxEdges WithScrollbarGutter(Box box, BoxEdges edges, ILayoutContext context) =>
+        context is LayoutDispatcher dispatcher && dispatcher.GutterOf(box) is > 0 and var gutter
+            ? edges with { Padding = edges.Padding with { Right = edges.Padding.Right + gutter } }
+            : edges;
+
+    /// <summary>
+    /// A scroll container's fragment with its scrollable overflow measured again (after its children changed); the area the
+    /// fragment already has (the tracks of a grid, or the overflow measured before) stays part of it.
+    /// </summary>
+    public static BoxFragment WithScrollableOverflow(BoxFragment fragment) => !fragment.IsScrollContainer ? fragment
+        : new BoxFragment(fragment.Offset, fragment.Size, fragment.Box, fragment.Style, fragment.Border, fragment.Padding,
+            fragment.Children, fragment.ClipsOverflow, fragment.Background)
+        {
+            IsScrollContainer = true,
+            VerticalScrollbarWidth = fragment.VerticalScrollbarWidth,
+            HorizontalScrollbarHeight = fragment.HorizontalScrollbarHeight,
+            ScrollableOverflow = ScrollableOverflowOf(fragment),
+        };
+
+    /// <summary>
+    /// The scrollable overflow rectangle of <paramref name="box"/> relative to its border box (CSS Overflow 3 §2.2): the
+    /// scrollport united with the border boxes of the descendants (not inside a nested clipping box), with the end padding
+    /// added after the content.
+    /// </summary>
+    public static Rect ScrollableOverflowOf(BoxFragment box)
+    {
+        var port = box.Scrollport;
+        var right = port.X + port.Width;
+        var bottom = port.Y + port.Height;
+        var contentRight = float.NegativeInfinity;
+        var contentBottom = float.NegativeInfinity;
+        foreach (var child in box.Children)
+        {
+            Extend(child, child.Offset, ref contentRight, ref contentBottom);
+        }
+
+        if (!float.IsNegativeInfinity(contentRight))
+        {
+            right = Math.Max(right, contentRight + box.Padding.Right);
+            bottom = Math.Max(bottom, contentBottom + box.Padding.Bottom);
+        }
+
+        if (box.ScrollableOverflow is { Width: > 0 } or { Height: > 0 })
+        {
+            right = Math.Max(right, box.ScrollableOverflow.X + box.ScrollableOverflow.Width);
+            bottom = Math.Max(bottom, box.ScrollableOverflow.Y + box.ScrollableOverflow.Height);
+        }
+
+        return new Rect(port.X, port.Y, right - port.X, bottom - port.Y);
+
+        static void Extend(Fragment fragment, Point origin, ref float maxRight, ref float maxBottom)
+        {
+            maxRight = Math.Max(maxRight, origin.X + fragment.Size.Width);
+            maxBottom = Math.Max(maxBottom, origin.Y + fragment.Size.Height);
+            IReadOnlyList<Fragment> children = fragment switch
+            {
+                BoxFragment { ClipsOverflow: true } => [],
+                BoxFragment nested => nested.Children,
+                LineFragment line => line.Children,
+                _ => [],
+            };
+            foreach (var child in children)
+            {
+                Extend(child, new Point(origin.X + child.Offset.X, origin.Y + child.Offset.Y), ref maxRight, ref maxBottom);
+            }
+        }
+    }
 
     public static FontQuery FontQueryOf(ComputedStyle style) => new(style.FontFamily, style.FontWeight, style.FontStyle switch
     {

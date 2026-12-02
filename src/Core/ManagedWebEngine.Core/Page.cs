@@ -56,6 +56,13 @@ internal sealed partial class Page : IDisposable
     private FragmentTree? _fragments;
     private Point _scroll;
     private Point _publishedScroll;
+
+    // The scroll offsets of the scroll containers per element (fragments are rebuilt), the containers of the last frame, the
+    // container the keyboard scrolls (the last clicked one) and the scrollbar thumb being dragged.
+    private readonly Dictionary<Node, Point> _elementScroll = [];
+    private IReadOnlyList<ScrollContainer> _scrollContainers = [];
+    private Element? _keyScrollTarget;
+    private ScrollbarDrag? _drag;
     private CursorKind _cursor;
     private string? _pressedLink;
     private InputState _input = new();
@@ -118,21 +125,86 @@ internal sealed partial class Page : IDisposable
     }
 
     /// <summary>Wheel deltas follow the DOM: positive DeltaY scrolls down; Pixel deltas are in device px.</summary>
+    /// <remarks>
+    /// The wheel scrolls the innermost scroll container under the pointer that can still scroll in the wheel's direction,
+    /// else the next one out, and the viewport last (scroll chaining).
+    /// </remarks>
     public void Wheel(WheelInput wheel)
     {
-        var factor = wheel.Mode switch
+        var target = NodeAt(wheel.X, wheel.Y);
+        for (var element = target as Element ?? target?.ParentElement; element is not null; element = element.ParentElement)
         {
-            WheelDeltaMode.Line => LineScrollStep,
-            WheelDeltaMode.Page => Viewport.Height * PageScrollShare,
-            _ => 1 / DeviceScale,
-        };
-        ScrollTo(new Point(_scroll.X + wheel.DeltaX * factor, _scroll.Y + wheel.DeltaY * factor));
+            if (ContainerOf(element) is not { } container)
+            {
+                continue;
+            }
+
+            var factor = WheelFactor(wheel.Mode, container.Fragment.Scrollport.Height);
+            if (ScrollContainerBy(container, new Point(wheel.DeltaX * factor, wheel.DeltaY * factor)))
+            {
+                return;
+            }
+        }
+
+        var viewportFactor = WheelFactor(wheel.Mode, Viewport.Height);
+        ScrollTo(new Point(_scroll.X + wheel.DeltaX * viewportFactor, _scroll.Y + wheel.DeltaY * viewportFactor));
+    }
+
+    private float WheelFactor(WheelDeltaMode mode, float pageHeight) => mode switch
+    {
+        WheelDeltaMode.Line => LineScrollStep,
+        WheelDeltaMode.Page => pageHeight * PageScrollShare,
+        _ => 1 / DeviceScale,
+    };
+
+    /// <summary>The scroll offset of a scroll container's element (CSS px); 0 for none.</summary>
+    internal Point ElementScrollOffset(Element element) => _elementScroll.TryGetValue(element, out var offset) ? offset : default;
+
+    /// <summary>The scroll container of the last frame for <paramref name="element"/>; null if it is none.</summary>
+    private ScrollContainer? ContainerOf(Element element)
+    {
+        foreach (var container in _scrollContainers)
+        {
+            if (container.Element == element)
+            {
+                return container;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
-    /// Scrolls the viewport with the arrow, page, Home and End keys (DOM key names) when no text field has the focus (a
-    /// focused field takes them, Page.Forms.cs); Tab and Shift+Tab move the focus, Enter on a focused link reports
-    /// <see cref="LinkClicked"/>.
+    /// Scrolls a container by <paramref name="delta"/> along the axes the user may scroll it in; false if it cannot move
+    /// that way (at the end of its range, or not user-scrollable), so the delta goes on to the next container out.
+    /// </summary>
+    private bool ScrollContainerBy(ScrollContainer container, Point delta)
+    {
+        var current = ElementScrollOffset(container.Element);
+        var target = new Point(container.UserScrollableX ? current.X + delta.X : current.X,
+            container.UserScrollableY ? current.Y + delta.Y : current.Y);
+        return SetElementScroll(container, target);
+    }
+
+    /// <summary>Sets a container's offset, clamped to its range; false if that did not change it.</summary>
+    private bool SetElementScroll(ScrollContainer container, Point offset)
+    {
+        var current = ElementScrollOffset(container.Element);
+        var clamped = container.Clamp(offset);
+        if (clamped == current)
+        {
+            return false;
+        }
+
+        _elementScroll[container.Element] = clamped;
+        _needsFrame = true;
+        return true;
+    }
+
+    /// <summary>
+    /// Scrolls the focused or last clicked scroll container, else the viewport, with the arrow, page, Home, End and space keys
+    /// (DOM key names; Shift+Space pages up) when no text field has the focus (a focused field takes them, Page.Forms.cs);
+    /// Tab and Shift+Tab move the focus, Enter on a focused link reports <see cref="LinkClicked"/>.
     /// </summary>
     public void Key(KeyInput key)
     {
@@ -160,8 +232,15 @@ internal sealed partial class Page : IDisposable
             return;
         }
 
+        // Space and Shift+Space page like PageDown and PageUp.
+        var name = key.Key == " " ? key.Modifiers == Modifiers.Shift ? "PageUp" : "PageDown" : key.Key;
+        if (KeyScrollContainer(name))
+        {
+            return;
+        }
+
         var page = Viewport.Height * PageScrollShare;
-        Point? target = key.Key switch
+        Point? target = name switch
         {
             "ArrowDown" => new Point(_scroll.X, _scroll.Y + LineScrollStep),
             "ArrowUp" => new Point(_scroll.X, _scroll.Y - LineScrollStep),
@@ -180,12 +259,157 @@ internal sealed partial class Page : IDisposable
     }
 
     /// <summary>
+    /// The keyboard scrolls the focused element's or the last clicked scroll container (the innermost around it that can still
+    /// move that way); false if none can, so the viewport scrolls.
+    /// </summary>
+    private bool KeyScrollContainer(string key)
+    {
+        for (var element = _input.Focused ?? _keyScrollTarget; element is not null; element = element.ParentElement)
+        {
+            if (ContainerOf(element) is not { } container)
+            {
+                continue;
+            }
+
+            var current = ElementScrollOffset(container.Element);
+            var max = container.Fragment.MaxScrollOffset;
+            var page = container.Fragment.Scrollport.Height * PageScrollShare;
+            Point? target = key switch
+            {
+                "ArrowDown" => new Point(current.X, current.Y + LineScrollStep),
+                "ArrowUp" => new Point(current.X, current.Y - LineScrollStep),
+                "ArrowRight" => new Point(current.X + LineScrollStep, current.Y),
+                "ArrowLeft" => new Point(current.X - LineScrollStep, current.Y),
+                "PageDown" => new Point(current.X, current.Y + page),
+                "PageUp" => new Point(current.X, current.Y - page),
+                "Home" => new Point(current.X, 0),
+                "End" => new Point(current.X, max.Y),
+                _ => null,
+            };
+            if (target is null)
+            {
+                return false;
+            }
+
+            if (ScrollContainerBy(container, new Point(target.Value.X - current.X, target.Value.Y - current.Y)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// A left press on a scroll container's scrollbar: on the thumb it starts dragging it, on the track it pages towards the
+    /// press. True if the press hit a scrollbar that is not covered or clipped away there.
+    /// </summary>
+    private bool ScrollbarPress(float deviceX, float deviceY)
+    {
+        var viewportPoint = new Point(deviceX / DeviceScale, deviceY / DeviceScale);
+        for (var i = _scrollContainers.Count - 1; i >= 0; i--)
+        {
+            var container = _scrollContainers[i];
+            var point = container.InFixed ? viewportPoint : new Point(viewportPoint.X + _scroll.X, viewportPoint.Y + _scroll.Y);
+            var local = new Point(point.X - container.Origin.X, point.Y - container.Origin.Y);
+            var box = container.Fragment;
+            var offset = ElementScrollOffset(container.Element);
+            var onBar = Scrollbars.VerticalTrack(box) is { } bar && Inside(bar, local)
+                || Scrollbars.HorizontalTrack(box) is { } across && Inside(across, local);
+            // A bar counts only where the container itself is hit there: not under a box that covers it, not clipped away
+            // by an outer scroll container.
+            if (!onBar || NodeAt(deviceX, deviceY) != container.Element)
+            {
+                continue;
+            }
+
+            if (Scrollbars.VerticalTrack(box) is { } vertical && Inside(vertical, local))
+            {
+                if (Scrollbars.VerticalThumb(box, offset.Y) is { } thumb && Inside(thumb, local))
+                {
+                    _drag = new ScrollbarDrag(container, Vertical: true, local.Y, offset,
+                        Scrollbars.ScrollPerThumbPixel(vertical.Height, box.Scrollport.Height, box.MaxScrollOffset.Y));
+                }
+                else if (Scrollbars.VerticalThumb(box, offset.Y) is { } before)
+                {
+                    var step = box.Scrollport.Height * PageScrollShare;
+                    SetElementScroll(container, new Point(offset.X, offset.Y + (local.Y < before.Y ? -step : step)));
+                }
+
+                return true;
+            }
+
+            if (Scrollbars.HorizontalTrack(box) is { } horizontal && Inside(horizontal, local))
+            {
+                if (Scrollbars.HorizontalThumb(box, offset.X) is { } thumb && Inside(thumb, local))
+                {
+                    _drag = new ScrollbarDrag(container, Vertical: false, local.X, offset,
+                        Scrollbars.ScrollPerThumbPixel(horizontal.Width, box.Scrollport.Width, box.MaxScrollOffset.X));
+                }
+                else if (Scrollbars.HorizontalThumb(box, offset.X) is { } before)
+                {
+                    var step = box.Scrollport.Width * PageScrollShare;
+                    SetElementScroll(container, new Point(offset.X + (local.X < before.X ? -step : step), offset.Y));
+                }
+
+                return true;
+            }
+        }
+
+        return false;
+
+        static bool Inside(Rect rect, Point p) => p.X >= rect.X && p.Y >= rect.Y && p.X < rect.X + rect.Width && p.Y < rect.Y + rect.Height;
+    }
+
+    /// <summary>The pointer moved while a thumb is dragged: the content follows by the thumb's scale.</summary>
+    private void ScrollbarDragMove(ScrollbarDrag drag, float deviceX, float deviceY)
+    {
+        var viewportPoint = new Point(deviceX / DeviceScale, deviceY / DeviceScale);
+        var container = drag.Container;
+        var point = container.InFixed ? viewportPoint : new Point(viewportPoint.X + _scroll.X, viewportPoint.Y + _scroll.Y);
+        var moved = drag.Vertical ? point.Y - container.Origin.Y - drag.Start : point.X - container.Origin.X - drag.Start;
+        var target = drag.Vertical
+            ? new Point(drag.StartOffset.X, drag.StartOffset.Y + moved * drag.ScrollPerPixel)
+            : new Point(drag.StartOffset.X + moved * drag.ScrollPerPixel, drag.StartOffset.Y);
+        // The container of the frame the drag started in: its element is the key, its range the last frame's.
+        SetElementScroll(ContainerOf(container.Element) ?? container, target);
+    }
+
+    /// <summary>A thumb being dragged: the axis, where along it the press was (container space) and the offset then.</summary>
+    private sealed record ScrollbarDrag(ScrollContainer Container, bool Vertical, float Start, Point StartOffset, float ScrollPerPixel);
+
+    /// <summary>
     /// Hover sets the cursor (<see cref="CursorOf"/>) and the hover chain; a left press makes the chain active and moves the
     /// focus; a left click on a link (press and release on the same link) reports <see cref="LinkClicked"/> and leaves the
     /// navigation to the host.
     /// </summary>
     public void Pointer(PointerInput pointer)
     {
+        if (_drag is { } drag)
+        {
+            switch (pointer.Action)
+            {
+                // A move without the left button: it was released outside the view, the drag ends.
+                case PointerAction.Move when (pointer.Buttons & MouseButtons.Left) == 0:
+                    _drag = null;
+                    break;
+                case PointerAction.Move:
+                    ScrollbarDragMove(drag, pointer.X, pointer.Y);
+                    return;
+                case PointerAction.Up:
+                    _drag = null;
+                    return;
+                case PointerAction.Leave:
+                    // The pointer left the view while dragging: the drag goes on until the button is released.
+                    return;
+            }
+        }
+
+        if (pointer.Action == PointerAction.Down && pointer.Button == MouseButton.Left && ScrollbarPress(pointer.X, pointer.Y))
+        {
+            return;
+        }
+
         var target = pointer.Action == PointerAction.Leave ? null : NodeAt(pointer.X, pointer.Y);
         var link = target is not null && _baseUrl is { } baseUrl ? ResolveLink(target, baseUrl) : null;
         _input.Hover(target);
@@ -199,6 +423,7 @@ internal sealed partial class Page : IDisposable
         switch (pointer.Action)
         {
             case PointerAction.Down when pointer.Button == MouseButton.Left:
+                _keyScrollTarget = target as Element ?? target?.ParentElement;
                 _pressedLink = link;
                 _input.Press(target);
                 break;
@@ -292,7 +517,7 @@ internal sealed partial class Page : IDisposable
         }
 
         var point = new Point(deviceX / DeviceScale + _scroll.X, deviceY / DeviceScale + _scroll.Y);
-        return _pipeline.HitTest(fragments, point, _scroll);
+        return _pipeline.HitTest(fragments, point, _scroll, _elementScroll);
     }
 
     /// <summary>The proxy of the page's next navigation; the running navigation keeps its proxy.</summary>
@@ -393,8 +618,9 @@ internal sealed partial class Page : IDisposable
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
         var rendered = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride, _scroll,
-            _selection.Range);
+            _selection.Range, _elementScroll);
         _fragments = rendered.Fragments;
+        _scrollContainers = rendered.ScrollContainers;
         _scroll = rendered.Scroll;
         _styleTime += rendered.Style;
         _layoutTime += rendered.Layout;
@@ -538,6 +764,10 @@ internal sealed partial class Page : IDisposable
         _baseUrl = baseUrl;
         _fragments = null;
         _scroll = default;
+        _elementScroll.Clear();
+        _scrollContainers = [];
+        _keyScrollTarget = null;
+        _drag = null;
         _pressedLink = null;
         _input = new InputState();
         StopCaret();
