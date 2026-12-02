@@ -115,19 +115,27 @@ public sealed class LineBreakBox(Node? node, ComputedStyle style) : Box(node, st
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Internal;
 }
 
-/// <summary>Atom: &lt;img&gt;, resolved through IImageLookup by the builder. Image and NaturalSize are null while loading or broken.</summary>
+/// <summary>
+/// Atom: &lt;img&gt;, resolved through IImageLookup by the builder. Image and NaturalSize are null while loading or broken;
+/// NaturalSize is also null for an image without a natural size, whose NaturalRatio may still be known (an SVG with a viewBox).
+/// </summary>
 public sealed class ReplacedBox : Box
 {
-    public ReplacedBox(Node? node, ComputedStyle style, ImageId? image, Size? naturalSize, BackgroundImage? background = null)
+    public ReplacedBox(Node? node, ComputedStyle style, ImageId? image, Size? naturalSize, BackgroundImage? background = null,
+        float? naturalRatio = null)
         : base(node, style, background)
     {
         Image = image;
         NaturalSize = naturalSize;
+        NaturalRatio = naturalRatio;
     }
 
     public ImageId? Image { get; }
 
     public Size? NaturalSize { get; }
+
+    /// <summary>The natural aspect ratio (width / height) when NaturalSize is null; null if the image has none.</summary>
+    public float? NaturalRatio { get; }
 
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Atom;
 }

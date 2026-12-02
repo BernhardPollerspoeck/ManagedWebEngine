@@ -32,6 +32,13 @@ public interface IImageLookup
 
     /// <summary>Image of a CSS url() (background-image); the Url in ComputedStyle is already absolute.</summary>
     bool TryGetImage(Url url, out Size naturalSize, out ImageId image);
+
+    /// <summary>
+    /// The natural aspect ratio (width / height) of an image found by TryGetImage whose natural size has no width or no
+    /// height (an SVG with only a viewBox; TryGetImage reports such a size as 0 by 0). Null if it has none, or if the
+    /// natural size is complete (its own ratio applies).
+    /// </summary>
+    float? GetNaturalRatio(ImageId image);
 }
 
 /// <summary>The services <see cref="ILayoutEngine"/>'s implementation receives in its constructor.</summary>

@@ -72,7 +72,7 @@ public sealed class LayoutDispatcher : ILayoutContext
             case ReplacedBox replaced:
                 // The natural size (through the ratio from a definite height), without width, min-width and max-width.
                 var sizing = replaced.Style with { Width = default, MinWidth = default, MaxWidth = new MaxSize(0, LengthKind.None) };
-                var probe = new ReplacedBox(replaced.Node, sizing, replaced.Image, replaced.NaturalSize);
+                var probe = new ReplacedBox(replaced.Node, sizing, replaced.Image, replaced.NaturalSize, null, replaced.NaturalRatio);
                 var width = LayoutReplaced(probe, new ConstraintSpace(0, null, 0, null)).Fragment.Size.Width;
                 return new IntrinsicSizes(width, width);
             case ListMarkerBox:
@@ -95,7 +95,7 @@ public sealed class LayoutDispatcher : ILayoutContext
             MaxWidth = percentageMaxWidth ? new MaxSize(0, LengthKind.None) : style.MaxWidth,
             MinWidth = style.MinWidth.Kind == LengthKind.Percentage ? default : style.MinWidth,
         };
-        var probe = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize);
+        var probe = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize, null, box.NaturalRatio);
         var max = LayoutReplaced(probe, new ConstraintSpace(0, null, 0, null)).Fragment.Size.Width;
         var min = percentageWidth || percentageMaxWidth ? LayoutHelpers.FixedInlineExtras(style) : max;
         return new IntrinsicSizes(min, max);
@@ -118,7 +118,7 @@ public sealed class LayoutDispatcher : ILayoutContext
         {
             // The content height: as if height, min-height and max-height were auto.
             var sizing = box.Style with { Height = default, MinHeight = default, MaxHeight = new MaxSize(0, LengthKind.None) };
-            box = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize, box.Background);
+            box = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize, box.Background, box.NaturalRatio);
         }
 
         var style = box.Style;
@@ -127,7 +127,7 @@ public sealed class LayoutDispatcher : ILayoutContext
         var extrasH = edges.Border.Top + edges.Border.Bottom + edges.Padding.Top + edges.Padding.Bottom;
         var element = box.Node as Element;
         var natural = box.NaturalSize;
-        float? ratio = natural is { Width: > 0, Height: > 0 } n ? n.Width / n.Height : null;
+        float? ratio = natural is { Width: > 0, Height: > 0 } n ? n.Width / n.Height : box.NaturalRatio;
 
         var cssWidth = BoxModel.ResolveInlineSize(style, edges, space.PercentageResolutionInlineSize);
         var attrWidth = cssWidth is null ? Attribute(element, AttributeNames.Width) : null;
@@ -149,7 +149,7 @@ public sealed class LayoutDispatcher : ILayoutContext
         {
             contentHeight = attrHeight ?? natural?.Height ?? 150;
             var contentWidth = hasHeight && ratio is { } r && !cssHeightDefinite ? contentHeight * r
-                : natural?.Width ?? 300;
+                : natural?.Width ?? StretchWidth(box, edges, extrasW, space);
             if (cssHeightDefinite && ratio is { } r2)
             {
                 contentWidth = (BoxModel.ResolveBlockSize(style, edges, 0, space.PercentageResolutionBlockSize) - extrasH) * r2;
@@ -178,6 +178,14 @@ public sealed class LayoutDispatcher : ILayoutContext
         var fragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
             children, LayoutHelpers.ClipsOverflow(style), box.Background);
         return new LayoutResult(fragment) { FirstBaseline = borderHeight, LastBaseline = borderHeight };
+    }
+
+    // CSS 2.2 §10.3.2: a ratio but no natural size makes width the containing block's width less margins (as for a
+    // block in normal flow); 300 without a ratio or while the containing block's width is unknown (intrinsic sizing).
+    private static float StretchWidth(ReplacedBox box, in BoxEdges edges, float extrasW, in ConstraintSpace space)
+    {
+        var stretch = space.PercentageResolutionInlineSize - edges.Margin.Left - edges.Margin.Right - extrasW;
+        return box.NaturalSize is null && box.NaturalRatio is not null && stretch > 0 ? stretch : 300;
     }
 
     // The rectangle the image is drawn into, relative to the content box; object-position is the centre.

@@ -72,7 +72,9 @@ public sealed class BoxTreeBuilder
         if (element.IsHtml && element.LocalName == HtmlNames.Img)
         {
             var found = _images.TryGetImage(element, out var naturalSize, out var image);
-            output.Add(new ReplacedBox(element, style, found ? image : null, found ? naturalSize : null, background));
+            var complete = naturalSize is { Width: > 0, Height: > 0 };
+            output.Add(new ReplacedBox(element, style, found ? image : null, found && complete ? naturalSize : null, background,
+                found && !complete ? _images.GetNaturalRatio(image) : null));
             return;
         }
 
@@ -500,7 +502,9 @@ public sealed class BoxTreeBuilder
     }
 
     private BackgroundImage? ResolveBackground(ComputedStyle style) =>
-        style.BackgroundImage is { } url && _images.TryGetImage(url, out var size, out var image) ? new BackgroundImage(image, size) : null;
+        style.BackgroundImage is { } url && _images.TryGetImage(url, out var size, out var image)
+            ? new BackgroundImage(image, size, size is { Width: > 0, Height: > 0 } ? null : _images.GetNaturalRatio(image))
+            : null;
 
     internal static bool IsBlockLevel(Box box) => box switch
     {

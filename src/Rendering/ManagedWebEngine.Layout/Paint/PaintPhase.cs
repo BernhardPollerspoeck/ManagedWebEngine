@@ -206,14 +206,14 @@ public sealed class PaintPhase : IPaintPhase
                     : new FillRect(borderBox, style.BackgroundColor));
             }
 
-            if (image is null || image.NaturalSize.Width <= 0 || image.NaturalSize.Height <= 0)
+            if (image is null)
             {
                 return;
             }
 
             // The positioning area is the padding box; the painting area the border box (background-origin/-clip initial values).
             var area = Deflate(borderBox, border);
-            var tileSize = TileSize(style.BackgroundSize, image.NaturalSize, new Size(area.Width, area.Height));
+            var tileSize = TileSize(style.BackgroundSize, image, new Size(area.Width, area.Height));
             if (tileSize.Width <= 0 || tileSize.Height <= 0)
             {
                 return;
@@ -442,18 +442,20 @@ public sealed class PaintPhase : IPaintPhase
 
     private static bool IsZero(CornerRadii radii) => radii == default;
 
-    /// <summary>background-size; auto keeps the natural size and aspect ratio (CSS Backgrounds 3, §3.9).</summary>
-    private static Size TileSize(BackgroundSize size, Size natural, Size area)
+    /// <summary>
+    /// background-size (CSS Backgrounds 3, §3.9): auto keeps the natural size and aspect ratio; a missing natural dimension
+    /// (an SVG) follows from the ratio, or from the positioning area without one; a ratio alone sizes as contain.
+    /// </summary>
+    private static Size TileSize(BackgroundSize size, BackgroundImage image, Size area)
     {
-        var ratio = natural.Width / natural.Height;
+        float? naturalWidth = image.NaturalSize.Width > 0 ? image.NaturalSize.Width : null;
+        float? naturalHeight = image.NaturalSize.Height > 0 ? image.NaturalSize.Height : null;
+        var ratio = naturalWidth is { } w0 && naturalHeight is { } h0 ? w0 / h0 : image.NaturalRatio;
         switch (size.Kind)
         {
             case BackgroundSizeKind.Cover:
             case BackgroundSizeKind.Contain:
-                var scale = size.Kind == BackgroundSizeKind.Cover
-                    ? Math.Max(area.Width / natural.Width, area.Height / natural.Height)
-                    : Math.Min(area.Width / natural.Width, area.Height / natural.Height);
-                return new Size(natural.Width * scale, natural.Height * scale);
+                return Fit(size.Kind == BackgroundSizeKind.Cover, ratio, area);
             case BackgroundSizeKind.Explicit:
                 var autoWidth = size.Width.Kind == LengthKind.Auto;
                 var autoHeight = size.Height.Kind == LengthKind.Auto;
@@ -461,14 +463,36 @@ public sealed class PaintPhase : IPaintPhase
                 var height = Resolve(size.Height, area.Height);
                 return (autoWidth, autoHeight) switch
                 {
-                    (true, true) => natural,
-                    (true, false) => new Size(height * ratio, height),
-                    (false, true) => new Size(width, width / ratio),
+                    (true, true) => AutoSize(naturalWidth, naturalHeight, ratio, area),
+                    (true, false) => new Size(ratio is { } r1 ? height * r1 : naturalWidth ?? area.Width, height),
+                    (false, true) => new Size(width, ratio is { } r2 ? width / r2 : naturalHeight ?? area.Height),
                     _ => new Size(width, height),
                 };
             default:
-                return natural;
+                return AutoSize(naturalWidth, naturalHeight, ratio, area);
         }
+    }
+
+    private static Size AutoSize(float? naturalWidth, float? naturalHeight, float? ratio, Size area) =>
+        (naturalWidth, naturalHeight, ratio) switch
+        {
+            ({ } w, { } h, _) => new Size(w, h),
+            ({ } w, null, { } r) => new Size(w, w / r),
+            (null, { } h, { } r) => new Size(h * r, h),
+            (null, null, { } _) => Fit(cover: false, ratio, area),
+            _ => new Size(naturalWidth ?? area.Width, naturalHeight ?? area.Height),
+        };
+
+    // The largest (contain) or smallest (cover) size of the ratio that fits into or covers the area; the area without a ratio.
+    private static Size Fit(bool cover, float? ratio, Size area)
+    {
+        if (ratio is not { } r || r <= 0)
+        {
+            return area;
+        }
+
+        var width = cover ? Math.Max(area.Width, area.Height * r) : Math.Min(area.Width, area.Height * r);
+        return new Size(width, width / r);
     }
 
     private static float Resolve(LengthPercentage value, float basis) => value.IsPercentage ? value.Value / 100 * basis : value.Value;
