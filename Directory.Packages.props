@@ -22,5 +22,10 @@
     <PackageVersion Include="SkiaSharp" Version="3.119.4" />
     <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.4" />
     <PackageVersion Include="SkiaSharp.NativeAssets.Win32" Version="3.119.4" />
+    <!--
+      Svg.Skia (MIT) 5.1.x is the last line on SkiaSharp 3.119; 5.2 needs SkiaSharp 4. Its parser Svg.Custom is MS-PL,
+      allowed as an exception in #1156. Change it only together with the SkiaSharp version.
+    -->
+    <PackageVersion Include="Svg.Skia" Version="5.1.1" />
   </ItemGroup>
 </Project>

@@ -24,6 +24,7 @@
     <Project Path="src/Rendering/ManagedWebEngine.Paint.Abstractions/ManagedWebEngine.Paint.Abstractions.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Layout.Abstractions/ManagedWebEngine.Layout.Abstractions.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Images.Skia/ManagedWebEngine.Images.Skia.csproj" />
+    <Project Path="src/Rendering/ManagedWebEngine.Images.Svg/ManagedWebEngine.Images.Svg.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Paint.Skia/ManagedWebEngine.Paint.Skia.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Layout/ManagedWebEngine.Layout.csproj" />
   </Folder>

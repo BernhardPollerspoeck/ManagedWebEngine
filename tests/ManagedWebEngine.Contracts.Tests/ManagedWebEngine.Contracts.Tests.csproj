@@ -19,6 +19,7 @@
   <ItemGroup>
     <!-- The implementations whose derived contract classes live here. -->
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Images.Skia\ManagedWebEngine.Images.Skia.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Images.Svg\ManagedWebEngine.Images.Svg.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
   </ItemGroup>
