@@ -18,6 +18,12 @@ public interface IStyleEngine
     /// writes them to <see cref="Element.StyleData"/> and clears the flags.
     /// </summary>
     void UpdateStyles(Document document, in StyleEnvironment environment);
+
+    /// <summary>
+    /// True if <paramref name="element"/> matches any selector of <paramref name="selectors"/>, with the same matcher the
+    /// cascade uses (for <c>matches</c>, <c>closest</c> and <c>querySelector</c>). Needs no style sheets or computed styles.
+    /// </summary>
+    bool Matches(SelectorList selectors, Element element);
 }
 
 public readonly record struct StyleEnvironment(Size ViewportCssPx, float DevicePixelRatio)

@@ -36,6 +36,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     /// <summary>How many elements the last <see cref="UpdateStyles"/> recomputed (for tests of the invalidation).</summary>
     internal int RestyledElements { get; private set; }
 
+    public bool Matches(SelectorList selectors, Element element)
+    {
+        ArgumentNullException.ThrowIfNull(selectors);
+        ArgumentNullException.ThrowIfNull(element);
+        return SelectorMatcher.MatchesAny(selectors, element);
+    }
+
     public void UpdateStyles(Document document, in StyleEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(document);

@@ -34,6 +34,23 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Matches_tests_an_element_against_a_parsed_selector_list_without_styles()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div", ("class", "box"));
+        var a = Add(document, div, "a", ("id", "link"), ("href", "x"));
+        var parser = CreateParser();
+        var engine = CreateEngine(parser);
+
+        Assert.True(engine.Matches(parser.ParseSelector("div.box > a")!, a));
+        Assert.True(engine.Matches(parser.ParseSelector("p, #link")!, a));
+        Assert.True(engine.Matches(parser.ParseSelector("a[href]:link")!, a));
+        Assert.False(engine.Matches(parser.ParseSelector("body > a")!, a));
+        Assert.False(engine.Matches(parser.ParseSelector(".box")!, a));
+        Assert.True(engine.Matches(parser.ParseSelector("body .box")!, div));
+    }
+
+    [Fact]
     public void Higher_specificity_wins_over_source_order()
     {
         var (document, body) = Page();

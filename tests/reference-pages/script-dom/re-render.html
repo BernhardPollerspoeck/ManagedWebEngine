@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Script DOM re-render</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  .row { display: flex; gap: 20px; padding: 20px; }
+  .probe { width: 100px; height: 100px; background: rgb(255, 0, 0); color: white; display: flex; align-items: center; justify-content: center; }
+  .probe.done { background: rgb(0, 128, 0); }
+  #list li.added { color: rgb(0, 0, 255); }
+</style>
+</head>
+<body>
+<!-- Three probes start red; a script, a microtask and a timer each turn one green through the DOM bindings. -->
+<div class="row">
+  <div class="probe" id="script">script</div>
+  <div class="probe" id="microtask">microtask</div>
+  <div class="probe" id="timer">timer</div>
+</div>
+<ul id="list"><li>from the HTML</li></ul>
+<script>
+  document.getElementById('script').classList.add('done');
+  queueMicrotask(function () {
+    document.querySelector('#microtask').className = 'probe done';
+  });
+  setTimeout(function () {
+    var probe = document.getElementById('timer');
+    probe.classList.add('done');
+    probe.textContent = 'timer ran';
+  }, 0);
+  var item = document.createElement('li');
+  item.className = 'added';
+  item.append('added by script: ', document.title);
+  document.getElementById('list').appendChild(item);
+</script>
+</body>
+</html>

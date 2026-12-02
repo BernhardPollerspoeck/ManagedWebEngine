@@ -54,6 +54,12 @@ public abstract partial class Node
     /// <summary>True if the node is in a Document's tree.</summary>
     public bool IsConnected => GetRoot() is Document;
 
+    /// <summary>
+    /// The script binding's wrapper of this node (design section 3.3): set once by the bindings, so the same node is always
+    /// the same script object. The DOM stores it and never looks into it; no script engine type enters the DOM.
+    /// </summary>
+    public object? ScriptWrapper { get; set; }
+
     public virtual string? NodeValue
     {
         get => null;
@@ -161,6 +167,79 @@ public abstract partial class Node
 
         InsertCore(node, reference);
         return child;
+    }
+
+    /// <summary>
+    /// The DOM standard's "clone a node" for <c>cloneNode</c>: a copy in the same node document, with the attributes of an
+    /// element (and, if <paramref name="deep"/>, the children and the contents of a template). The copy has no parent.
+    /// </summary>
+    public Node CloneNode(bool deep = false)
+    {
+        _document.VerifyAccess();
+        return CloneCore(_document, deep);
+    }
+
+    private Node CloneCore(Document document, bool deep)
+    {
+        Node copy;
+        switch (this)
+        {
+            case Element element:
+            {
+                var clone = document.CreateElementCore(element.NamespaceUri, element.Prefix, element.LocalName);
+                foreach (var attribute in element.Attributes)
+                {
+                    clone.AppendAttribute(attribute);
+                }
+
+                if (deep && element is TemplateElement template && clone is TemplateElement templateClone)
+                {
+                    for (var child = template.Content.FirstChild; child is not null; child = child._nextSibling)
+                    {
+                        templateClone.Content.InsertCore(child.CloneCore(templateClone.Content.NodeDocument, deep: true), null);
+                    }
+                }
+
+                copy = clone;
+                break;
+            }
+
+            case CDataSection cdata:
+                copy = new CDataSection(document, cdata.Data);
+                break;
+            case Text text:
+                copy = new Text(document, text.Data);
+                break;
+            case Comment comment:
+                copy = new Comment(document, comment.Data);
+                break;
+            case ProcessingInstruction instruction:
+                copy = new ProcessingInstruction(document, instruction.Target, instruction.Data);
+                break;
+            case DocumentType doctype:
+                copy = new DocumentType(document, doctype.Name, doctype.PublicId, doctype.SystemId);
+                break;
+            case DocumentFragment:
+                copy = new DocumentFragment(document);
+                break;
+            case Document source:
+                var documentCopy = new Document(source.Url, source.ContentType) { Mode = source.Mode, CharacterSet = source.CharacterSet };
+                copy = documentCopy;
+                document = documentCopy;
+                break;
+            default:
+                throw new NotSupportedException($"Cloning a {GetType().Name} is not supported.");
+        }
+
+        if (deep)
+        {
+            for (var child = _firstChild; child is not null; child = child._nextSibling)
+            {
+                copy.InsertCore(child.CloneCore(document, deep: true), null);
+            }
+        }
+
+        return copy;
     }
 
     /// <summary>Removes this node from its parent; does nothing without a parent.</summary>
