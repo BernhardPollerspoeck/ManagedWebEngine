@@ -95,8 +95,8 @@ public sealed class DomBindingTests
 
         Assert.Equal(
         [
-            "6 first SPAN null",
-            "<xb before I 3",
+            "5 first SPAN null",
+            "<x before I 3",
             "false true before",
             "HierarchyRequestError 3",
             "NotFoundError",

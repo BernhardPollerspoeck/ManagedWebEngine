@@ -12,19 +12,17 @@ internal sealed partial class DomBindings
 {
     private void DefineCollections()
     {
-        var arrayPrototype = Engine.Intrinsics.Array.PrototypeObject;
-
         var nodeList = Interface("NodeList", null);
         Accessor(nodeList, "length", t => This<NodeListWrapper>(t, "NodeList").Length);
         Method(nodeList, "item", 1, (t, args) => This<NodeListWrapper>(t, "NodeList").Item(Index(args)) ?? JsValue.Null);
-        CopyArrayIteration(nodeList, arrayPrototype, withForEach: true);
+        CopyArrayIteration(nodeList, withForEach: true);
 
         var collection = Interface("HTMLCollection", null);
         Accessor(collection, "length", t => This<HtmlCollectionWrapper>(t, "HTMLCollection").Length);
         Method(collection, "item", 1, (t, args) => This<HtmlCollectionWrapper>(t, "HTMLCollection").Item(Index(args)) ?? JsValue.Null);
         Method(collection, "namedItem", 1, (t, args) =>
             Wrap(This<HtmlCollectionWrapper>(t, "HTMLCollection").NamedItem(Text(args, 0, "namedItem"))));
-        CopyArrayIteration(collection, arrayPrototype, withForEach: false);
+        CopyArrayIteration(collection, withForEach: false);
 
         var map = Interface("NamedNodeMap", null);
         Accessor(map, "length", t => This<NamedNodeMapWrapper>(t, "NamedNodeMap").Length);
@@ -63,7 +61,7 @@ internal sealed partial class DomBindings
 
             return JsValue.Null;
         });
-        CopyArrayIteration(map, arrayPrototype, withForEach: false);
+        CopyArrayIteration(map, withForEach: false);
 
         var attr = Interface("Attr", null);
         Accessor(attr, "name", t => ThisAttr(t).Attribute.QualifiedName);
@@ -176,7 +174,7 @@ internal sealed partial class DomBindings
             SetTokens(owner, list);
             return true;
         });
-        CopyArrayIteration(tokens, arrayPrototype, withForEach: true);
+        CopyArrayIteration(tokens, withForEach: true);
     }
 
     /// <summary>The Attr object of one attribute of an element: the same object while the attribute keeps its names.</summary>
@@ -211,18 +209,35 @@ internal sealed partial class DomBindings
         return value > int.MaxValue ? -1 : (int)value;
     }
 
-    /// <summary>Iteration like an array, as browsers give NodeList and DOMTokenList (forEach, keys, values, entries, @@iterator).</summary>
-    private static void CopyArrayIteration(ObjectInstance prototype, ObjectInstance arrayPrototype, bool withForEach)
+    /// <summary>
+    /// Iteration as browsers give NodeList and DOMTokenList (forEach, keys, values, entries) and every collection
+    /// (@@iterator), over length and the indexed items.
+    /// </summary>
+    private void CopyArrayIteration(ObjectInstance prototype, bool withForEach)
     {
-        var names = withForEach ? new[] { "forEach", "keys", "values", "entries" } : [];
-        foreach (var name in names)
+        var functions = (ObjectInstance)Engine.Evaluate(IterationSource);
+        if (withForEach)
         {
-            prototype.FastSetProperty(name, new PropertyDescriptor(arrayPrototype.Get(name), true, true, true));
+            foreach (var name in new[] { "forEach", "keys", "values", "entries" })
+            {
+                prototype.FastSetProperty(name, new PropertyDescriptor(functions.Get(name), true, true, true));
+            }
         }
 
-        prototype.FastSetProperty(((ObjectInstance)arrayPrototype.Engine.GetValue("Symbol")).Get("iterator"),
-            new PropertyDescriptor(arrayPrototype.Get("values"), true, false, true));
+        var iterator = ((ObjectInstance)Engine.GetValue("Symbol")).Get("iterator");
+        prototype.FastSetProperty(iterator, new PropertyDescriptor(functions.Get("values"), true, false, true));
     }
+
+    private const string IterationSource = """
+        ({
+          forEach: function forEach(callback, thisArg) {
+            for (let i = 0; i < this.length; i++) { callback.call(thisArg, this[i], i, this); }
+          },
+          keys: function* keys() { for (let i = 0; i < this.length; i++) { yield i; } },
+          values: function* values() { for (let i = 0; i < this.length; i++) { yield this[i]; } },
+          entries: function* entries() { for (let i = 0; i < this.length; i++) { yield [i, this[i]]; } }
+        })
+        """;
 
     /// <summary>The DOMTokenList token checks: an empty token is a SyntaxError, one with whitespace an InvalidCharacterError.</summary>
     private static List<string> ValidTokens(JsValue[] args)
