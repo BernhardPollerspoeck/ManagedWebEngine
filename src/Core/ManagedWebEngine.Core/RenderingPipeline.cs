@@ -38,6 +38,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var start = Stopwatch.GetTimestamp();
         var dirty = NeedsUpdate(document);
         var environment = new StyleEnvironment(viewport, devicePixelRatio);
+        animations?.RestoreBaseStyles();
         styleEngine.UpdateStyles(document, environment);
         var animated = TimelineUpdate.None;
         if (animations is not null)
@@ -62,6 +63,8 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         else
         {
             // Opacity and transforms skip layout: the last fragments with the animated styles (until the compositor of #1201).
+            // The document's scrollable size stays the one of the last layout, also where a transform moves a box beyond it;
+            // a transform from or to none (which changes the containing block of fixed descendants) is laid out again.
             fragments = new FragmentTree((BoxFragment)Restyle(_lastFragments!.Root, animated.PaintChanged), _lastFragments.DocumentSize);
         }
 

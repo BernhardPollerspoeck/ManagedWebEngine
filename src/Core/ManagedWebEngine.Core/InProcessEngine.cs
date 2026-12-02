@@ -31,6 +31,9 @@ internal sealed class InProcessConnection : IEngineConnection
 
     public void Attach(Engine engine) => _engine = engine;
 
+    /// <summary>The engine behind the connection; for tests.</summary>
+    internal Engine? Engine => _engine;
+
     public ValueTask SendAsync(HostMessage message, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(message);

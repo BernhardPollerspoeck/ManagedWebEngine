@@ -63,6 +63,23 @@ internal sealed class AnimationTimeline
     private double StartTime => _fixedTime is null ? _clock() : 0;
 
     /// <summary>
+    /// Puts every animated element's own style back into <see cref="Element.StyleData"/>; runs right before the style
+    /// engine's update, so the style engine compares a new style with the element's own one, not with an animated value
+    /// that happens to be equal to it. <see cref="Update"/> writes the animated styles again. An element with an animated
+    /// inherited value keeps it, so that restyled children inherit the animated value.
+    /// </summary>
+    public void RestoreBaseStyles()
+    {
+        foreach (var (element, state) in _states)
+        {
+            if (!ReferenceEquals(state.Applied, state.Base) && !state.AnimatesInherited && ReferenceEquals(element.StyleData, state.Applied))
+            {
+                element.StyleData = state.Base;
+            }
+        }
+    }
+
+    /// <summary>
     /// Runs after the style engine's update. <paramref name="restylePass"/> is the second pass after the children of an
     /// element with an animated inherited property were restyled: then new computed styles start no transitions.
     /// </summary>
@@ -89,7 +106,7 @@ internal sealed class AnimationTimeline
                 _states[element] = state;
                 UpdateAnimations(element, state, current.Style, now);
             }
-            else if (!ReferenceEquals(current, state.Applied))
+            else if (!ReferenceEquals(current, state.Base) && !ReferenceEquals(current, state.Applied))
             {
                 // The style engine computed a new style: the element's own (base) style changed.
                 if (!restylePass)
@@ -98,7 +115,6 @@ internal sealed class AnimationTimeline
                 }
 
                 state.Base = current;
-                state.Applied = current;
                 UpdateAnimations(element, state, current.Style, now);
 
                 // A style the style engine changed (a state change, a class) may change anything: lay out again.
@@ -118,14 +134,17 @@ internal sealed class AnimationTimeline
                 applied = Equals(style, state.Base.Style) ? state.Base : new ElementStyle(style, state.Base.Before, state.Base.After);
             }
 
+            // Always written: RestoreBaseStyles put the base style back before the style engine ran.
+            element.StyleData = applied;
             if (!ReferenceEquals(applied, state.Applied))
             {
                 state.Applied = applied;
-                element.StyleData = applied;
+                state.AnimatesInherited = !ReferenceEquals(applied, state.Base) && Interpolation.All.Any(property =>
+                    ComputedStyle.IsInherited(property) && !Interpolation.Equal(property, state.Base.Style, applied.Style));
                 if (!ReferenceEquals(previous, applied.Style) && !Equals(previous, applied.Style))
                 {
                     changed = true;
-                    var paintOnly = true;
+                    var paintOnly = previous.HasTransform == applied.Style.HasTransform;
                     foreach (var property in Interpolation.All)
                     {
                         if (Interpolation.Equal(property, previous, applied.Style))
@@ -506,8 +525,11 @@ internal sealed class AnimationTimeline
         /// <summary>The style the style engine computed: the element's own, without animations.</summary>
         public ElementStyle Base { get; set; } = style;
 
-        /// <summary>The style last written to the element (Base, or Base with the animated values).</summary>
+        /// <summary>The style last written to the element for layout and paint (Base, or Base with the animated values).</summary>
         public ElementStyle Applied { get; set; } = style;
+
+        /// <summary>Applied differs from Base in an inherited property.</summary>
+        public bool AnimatesInherited { get; set; }
 
         public Dictionary<PropertyId, Transition> Transitions { get; } = [];
 

@@ -51,6 +51,24 @@ public sealed class AnimationTimelineTests
     }
 
     [Fact]
+    public void New_own_style_equal_to_the_animated_value_is_still_noticed()
+    {
+        var page = new TimelinePage("#box { opacity: 1; transition: opacity 1s linear } #box.off { opacity: 0 } #box.half { opacity: 0.5 }");
+        page.Frame();
+        page.Box.SetAttribute("class", "off");
+        page.Frame();
+        page.Now = 500;
+        Assert.Equal(0.5f, page.Frame().Opacity, 3);
+
+        // The new own value is exactly the animated one: the transition towards 0 must stop all the same.
+        page.Box.SetAttribute("class", "half");
+        page.Frame();
+        page.Now = 1500;
+
+        Assert.Equal(0.5f, page.Frame().Opacity, 3);
+    }
+
+    [Fact]
     public void Transition_is_cancelled_when_its_property_leaves_transition_property()
     {
         var page = new TimelinePage("#box { opacity: 1; transition: opacity 1s linear } #box.off { opacity: 0 } #box.now { transition: none }");
@@ -204,6 +222,7 @@ internal sealed class TimelinePage
     /// <summary>A rendering update's style part: the style engine, then the timeline; the box's style as layout sees it.</summary>
     public ComputedStyle Frame()
     {
+        Timeline.RestoreBaseStyles();
         _engine.UpdateStyles(Document, Environment);
         Timeline.Update(Document);
         return ElementStyle.Of(Box)!.Style;

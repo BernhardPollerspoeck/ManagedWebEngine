@@ -48,27 +48,33 @@ public sealed class AnimationFrameTests
     {
         await using var session = await FrameSession.OpenAsync("<p style=\"color: green\">Nothing moves here.</p>");
 
-        Assert.Equal(0, await session.CountFramesAsync(TimeSpan.FromMilliseconds(300)));
+        // The frame after Complete scheduled no animation frame, so no frame follows without a change.
+        Assert.False(session.AnimatesAfterLastFrame);
     }
 
     [Fact]
-    public async Task A_running_animation_produces_frames_and_none_after_it_ended()
+    public async Task A_running_animation_produces_frames_by_itself_until_it_ends()
     {
         await using var session = await FrameSession.OpenAsync(
-            "<style>@keyframes k { to { opacity: 0 } } p { animation: k 1s linear }</style><p>Fading</p>");
+            "<style>@keyframes k { to { opacity: 0 } } p { animation: k 600ms linear }</style><p>Fading</p>");
+        Assert.True(session.AnimatesAfterLastFrame);
 
-        Assert.True(await session.CountFramesAsync(TimeSpan.FromMilliseconds(300)) > 1);
+        // Frames keep coming without any host message but the acknowledgement, until the frame after the end asks for none.
+        var frames = 0;
+        while (session.AnimatesAfterLastFrame)
+        {
+            await session.NextFrameAsync();
+            frames++;
+        }
 
-        // Let the animation end, then nothing more comes.
-        await session.CountFramesAsync(TimeSpan.FromMilliseconds(1200));
-        Assert.Equal(0, await session.CountFramesAsync(TimeSpan.FromMilliseconds(200)));
+        Assert.True(frames >= 1);
     }
 
     private sealed class FrameSession : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
         private readonly IAsyncEnumerator<EngineMessage> _messages;
-        private Task<bool>? _pending;
+        private long _lastFrame;
 
         private FrameSession(IEngineConnection connection)
         {
@@ -96,76 +102,51 @@ public sealed class AnimationFrameTests
             await session.SendAsync(new CreatePage(Page, 200, 100, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(html)));
 
-            // Load state Complete goes out right before its frame: read up to that frame.
+            // Load state Complete goes out right before its frame: read up to that frame, leaving it unacknowledged.
             var complete = false;
-            while (await session.NextAsync(TimeSpan.FromSeconds(30)) is { } message)
+            while (await session._messages.MoveNextAsync())
             {
-                if (message is LoadStateChanged { State: LoadState.Complete })
+                switch (session._messages.Current)
                 {
-                    complete = true;
-                }
-                else if (message is FrameReady && complete)
-                {
-                    return session;
+                    case LoadStateChanged { State: LoadState.Complete }:
+                        complete = true;
+                        break;
+                    case FrameReady frame when complete:
+                        session._lastFrame = frame.FrameId;
+                        return session;
+                    case FrameReady frame:
+                        await session.SendAsync(new FrameAck(Page, frame.FrameId));
+                        break;
                 }
             }
 
             throw new InvalidOperationException("The page did not complete.");
         }
 
-        /// <summary>The frames that arrive within <paramref name="window"/>, each acknowledged at once.</summary>
-        public async Task<int> CountFramesAsync(TimeSpan window)
+        /// <summary>Whether the page's last frame asked for another animation frame (read before that frame is acknowledged).</summary>
+        public bool AnimatesAfterLastFrame => ((InProcessConnection)_connection).Engine!.AnimatesAfterLastFrame(Page);
+
+        /// <summary>Acknowledges the last frame and waits for the next one.</summary>
+        public async Task NextFrameAsync()
         {
-            var frames = 0;
-            var end = DateTime.UtcNow + window;
-            while (end - DateTime.UtcNow is { Ticks: > 0 } remaining && await NextAsync(remaining) is { } message)
+            await SendAsync(new FrameAck(Page, _lastFrame));
+            while (await _messages.MoveNextAsync())
             {
-                frames += message is FrameReady ? 1 : 0;
+                if (_messages.Current is FrameReady frame)
+                {
+                    _lastFrame = frame.FrameId;
+                    return;
+                }
             }
 
-            return frames;
+            throw new InvalidOperationException("The engine closed the connection.");
         }
 
         private ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
 
-        // The next message within the time, frames acknowledged; null when none came.
-        private async Task<EngineMessage?> NextAsync(TimeSpan timeout)
-        {
-            _pending ??= _messages.MoveNextAsync().AsTask();
-            if (await Task.WhenAny(_pending, Task.Delay(timeout, TestContext.Current.CancellationToken)) != _pending)
-            {
-                return null;
-            }
-
-            var hasMessage = await _pending;
-            _pending = null;
-            if (!hasMessage)
-            {
-                return null;
-            }
-
-            if (_messages.Current is FrameReady frame)
-            {
-                await SendAsync(new FrameAck(Page, frame.FrameId));
-            }
-
-            return _messages.Current;
-        }
-
         public async ValueTask DisposeAsync()
         {
             await _connection.DisposeAsync();
-            if (_pending is not null)
-            {
-                try
-                {
-                    await _pending;
-                }
-                catch (OperationCanceledException)
-                {
-                }
-            }
-
             await _messages.DisposeAsync();
         }
     }

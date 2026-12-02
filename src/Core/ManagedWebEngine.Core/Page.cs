@@ -394,9 +394,9 @@ internal sealed partial class Page : IDisposable
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
         var rendered = _pipeline.Update(document, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride, _scroll,
             _selection.Range, _animations);
-        LayoutsRun += rendered.LaidOut ? 1 : 0;
         _animations?.Events.Clear();
-        if (_animations is { NeedsFrames: true })
+        AnimatesAfterLastFrame = _animations is { NeedsFrames: true };
+        if (AnimatesAfterLastFrame)
         {
             ScheduleFrameTick();
         }
@@ -436,11 +436,11 @@ internal sealed partial class Page : IDisposable
         }
     }
 
-    /// <summary>How many rendering updates ran layout (tests: an opacity or transform animation runs none).</summary>
-    internal int LayoutsRun { get; private set; }
-
-    /// <summary>The frames delivered so far (tests: an idle page delivers none).</summary>
-    internal long FramesDelivered => _frameId;
+    /// <summary>
+    /// Whether the timeline asked for another animation frame when the last frame was rendered (tests: an idle page asks for
+    /// none). It changes only with the next frame, which waits for the host's FrameAck.
+    /// </summary>
+    internal bool AnimatesAfterLastFrame { get; private set; }
 
     // The frame clock (#1184): while something animates, a frame about every 16 ms, still only after the host acknowledged
     // the previous one (RenderIfNeeded waits for FrameAck); nothing while the page is idle.
