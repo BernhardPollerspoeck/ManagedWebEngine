@@ -115,6 +115,7 @@ public sealed class PaintPhase : IPaintPhase
             var inner = WithOwnDecoration(decorations, box.Style);
             var layers = StackingContexts.Collect(box, position, inner, scroll, offsets);
             PaintBoxDecorations(box, position);
+            PaintScrollbars(box, position);
             PaintEntries(layers.Negative);
             PaintFlow(box, position, inner);
             PaintEntries(layers.Zero);
@@ -156,6 +157,7 @@ public sealed class PaintPhase : IPaintPhase
             _clips = [];
             _outerClips = outerClips;
             PaintBoxDecorations(box, position);
+            PaintScrollbars(box, position);
             PaintFlow(box, position, WithOwnDecoration(decorations, box.Style));
             _clips = savedClips;
             _outerClips = savedOuterClips;
@@ -205,7 +207,6 @@ public sealed class PaintPhase : IPaintPhase
             PushOverflowClip(box, position);
             PaintForeground(box, StackingContexts.Scrolled(box, position, offsets), decorations);
             PopOverflowClip(box);
-            PaintScrollbars(box, position);
             _clips = savedClips;
         }
 
@@ -231,6 +232,7 @@ public sealed class PaintPhase : IPaintPhase
                 }
 
                 PaintBoxDecorations(box, position);
+                PaintScrollbars(box, position);
                 PushOverflowClip(box, position);
                 PaintBlockBackgrounds(box, StackingContexts.Scrolled(box, position, offsets), floats, WithOwnDecoration(decorations, box.Style));
                 PopOverflowClip(box);
@@ -254,7 +256,6 @@ public sealed class PaintPhase : IPaintPhase
                         PushOverflowClip(box, position);
                         PaintForeground(box, StackingContexts.Scrolled(box, position, offsets), WithOwnDecoration(decorations, box.Style));
                         PopOverflowClip(box);
-                        PaintScrollbars(box, position);
                         break;
                     case LineFragment line:
                         var linePosition = Add(parentPosition, line.Offset);
@@ -797,10 +798,11 @@ public sealed class PaintPhase : IPaintPhase
         }
 
         // The thin scrollbars of an overflow auto or scroll container, inside its border box over the gutter: a light track and a
-        // rounded grey thumb, like the viewport scrollbar of the Avalonia WebView.
+        // rounded grey thumb, like the viewport scrollbar of the Avalonia WebView. Painted right after the box's background and
+        // border (the content is clipped to the scrollport, which leaves the bars out), so later siblings cover them.
         private void PaintScrollbars(BoxFragment box, Point position)
         {
-            if (!box.IsScrollContainer || (box.VerticalScrollbarWidth <= 0 && box.HorizontalScrollbarHeight <= 0))
+            if (!box.IsScrollContainer || box.Style.Visibility != Visibility.Visible || (box.VerticalScrollbarWidth <= 0 && box.HorizontalScrollbarHeight <= 0))
             {
                 return;
             }

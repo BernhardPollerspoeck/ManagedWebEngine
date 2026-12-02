@@ -97,6 +97,7 @@ internal static class PositionedLayout
                 IsScrollContainer = box.IsScrollContainer,
                 VerticalScrollbarWidth = box.VerticalScrollbarWidth,
                 HorizontalScrollbarHeight = box.HorizontalScrollbarHeight,
+                ScrollableOverflow = box.ScrollableOverflow,
             }),
             LineFragment line => new LineFragment(line.Offset, line.Size, placed, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak },
             _ => fragment,

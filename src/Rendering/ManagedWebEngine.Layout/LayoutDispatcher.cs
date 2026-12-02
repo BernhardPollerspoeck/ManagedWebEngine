@@ -142,6 +142,7 @@ public sealed class LayoutDispatcher : ILayoutContext
             IsScrollContainer = true,
             VerticalScrollbarWidth = laidOut.Style.OverflowY == Overflow.Hidden ? 0 : vertical,
             HorizontalScrollbarHeight = laidOut.Style.OverflowX == Overflow.Hidden ? 0 : horizontal,
+            ScrollableOverflow = laidOut.ScrollableOverflow,
         };
         return LayoutHelpers.WithScrollableOverflow(fragment);
     }

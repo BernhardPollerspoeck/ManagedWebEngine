@@ -28,6 +28,7 @@ public sealed class GridFormattingContext : IFormattingContext
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var ctx = context;
         var borderWidth = LayoutHelpers.ResolveOwnInlineSize(box, edges, space, ctx, () => ComputeIntrinsicSizes(box, ctx));
+        var endPadding = new Point(edges.Padding.Right, edges.Padding.Bottom);
         edges = LayoutHelpers.WithScrollbarGutter(box, edges, context);
         var contentLeft = edges.Border.Left + edges.Padding.Left;
         var contentTop = edges.Border.Top + edges.Padding.Top;
@@ -165,7 +166,12 @@ public sealed class GridFormattingContext : IFormattingContext
         }
 
         var boxFragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
-            children, LayoutHelpers.ClipsOverflow(style), box.Background);
+            children, LayoutHelpers.ClipsOverflow(style), box.Background)
+        {
+            // The grid's tracks overflow a scroll container even where no item lies in them (CSS Grid 2 §5.3), with the end
+            // padding after them (without the scrollbar gutter).
+            ScrollableOverflow = new Rect(contentLeft, contentTop, columns.Total + endPadding.X, rows.Total + endPadding.Y),
+        };
         return new LayoutResult(boxFragment) { FirstBaseline = firstBaseline, LastBaseline = lastBaseline };
     }
 

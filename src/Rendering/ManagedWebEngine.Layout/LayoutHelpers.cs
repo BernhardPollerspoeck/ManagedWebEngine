@@ -253,7 +253,10 @@ internal static class LayoutHelpers
             ? edges with { Padding = edges.Padding with { Right = edges.Padding.Right + gutter } }
             : edges;
 
-    /// <summary>A scroll container's fragment with its scrollable overflow measured again (after its children changed).</summary>
+    /// <summary>
+    /// A scroll container's fragment with its scrollable overflow measured again (after its children changed); the area the
+    /// fragment already has (the tracks of a grid, or the overflow measured before) stays part of it.
+    /// </summary>
     public static BoxFragment WithScrollableOverflow(BoxFragment fragment) => !fragment.IsScrollContainer ? fragment
         : new BoxFragment(fragment.Offset, fragment.Size, fragment.Box, fragment.Style, fragment.Border, fragment.Padding,
             fragment.Children, fragment.ClipsOverflow, fragment.Background)
@@ -285,6 +288,12 @@ internal static class LayoutHelpers
         {
             right = Math.Max(right, contentRight + box.Padding.Right);
             bottom = Math.Max(bottom, contentBottom + box.Padding.Bottom);
+        }
+
+        if (box.ScrollableOverflow is { Width: > 0 } or { Height: > 0 })
+        {
+            right = Math.Max(right, box.ScrollableOverflow.X + box.ScrollableOverflow.Width);
+            bottom = Math.Max(bottom, box.ScrollableOverflow.Y + box.ScrollableOverflow.Height);
         }
 
         return new Rect(port.X, port.Y, right - port.X, bottom - port.Y);

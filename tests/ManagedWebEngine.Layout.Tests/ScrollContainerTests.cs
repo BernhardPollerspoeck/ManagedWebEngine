@@ -70,6 +70,43 @@ public sealed class ScrollContainerTests
     }
 
     [Fact]
+    public void Tracks_of_an_empty_grid_overflow_its_scroll_container()
+    {
+        var page = new LayoutHarness();
+        var track = new GridTrackSize(new GridBreadth(GridBreadthKind.Length, 150), new GridBreadth(GridBreadthKind.Length, 150));
+        var grid = page.Add(page.Body, "div", Box(100, 100, Overflow.Auto, Overflow.Auto) with
+        {
+            Display = new(DisplayOutside.Block, DisplayInside.Grid, false),
+            GridTemplateColumns = GridTrackList.Of(track),
+            GridTemplateRows = GridTrackList.Of(track),
+        });
+
+        var fragment = (BoxFragment)page.Layout().BoxOf(grid).Fragment;
+
+        // No item, but the 150 px tracks overflow the 100 px box: both scrollbars, as for a block with a 150 px child.
+        Assert.Equal(Scrollbars.Thickness, fragment.VerticalScrollbarWidth);
+        Assert.Equal(Scrollbars.Thickness, fragment.HorizontalScrollbarHeight);
+        Assert.Equal(new Rect(0, 0, 150, 150), fragment.ScrollableOverflow);
+    }
+
+    [Fact]
+    public void Scrollbars_are_painted_with_the_box_background_so_later_siblings_cover_them()
+    {
+        var page = new LayoutHarness();
+        var scroller = page.Add(page.Body, "div", Box(100, 100, Overflow.Scroll, Overflow.Scroll));
+        page.Add(scroller, "div", BlockStyle with { Height = Px(200) });
+        var cover = new Color(0, 128, 0, 255);
+        page.Add(page.Body, "div", BlockStyle with { Width = Px(100), Height = Px(100), MarginTop = Px(-100), BackgroundColor = cover });
+
+        var list = new PaintPhase().BuildDisplayList(page.Layout(), new Rect(0, 0, 800, 600), null, null);
+
+        var fills = list.Items.OfType<ManagedWebEngine.Paint.FillRect>().ToList();
+        var track = fills.FindIndex(f => f.Rect.X == 100 - Scrollbars.Thickness && f.Rect.Width == Scrollbars.Thickness);
+        Assert.True(track >= 0);
+        Assert.True(track < fills.FindIndex(f => f.Color == cover));
+    }
+
+    [Fact]
     public void Overflow_hidden_is_a_scroll_container_without_scrollbars()
     {
         var page = new LayoutHarness();
