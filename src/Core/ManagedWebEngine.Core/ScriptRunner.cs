@@ -14,6 +14,8 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     private readonly IScriptRealm _realm;
     private readonly ScriptLimits _limits;
     private readonly Action<ConsoleLevel, string, string, int> _console;
+    private readonly Func<string, string, string?> _resolveModule;
+    private readonly Func<string, ScriptSource?> _loadModule;
     private readonly Queue<ScriptCallback> _microtasks = new();
     private readonly Dictionary<int, ScriptTimer> _timers = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -24,10 +26,15 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     private CancellationTokenSource? _wake;
     private double _wakeAt;
 
-    public ScriptRunner(IScriptEngine engine, string documentUrl, ScriptLimits limits, Action<ConsoleLevel, string, string, int> console)
+    /// <param name="resolveModule">A module specifier and the referrer's URL to the module's URL (null if it names none).</param>
+    /// <param name="loadModule">The module script at a URL, fetched while the engine thread waits (null if it failed to load).</param>
+    public ScriptRunner(IScriptEngine engine, string documentUrl, ScriptLimits limits, Action<ConsoleLevel, string, string, int> console,
+        Func<string, string, string?> resolveModule, Func<string, ScriptSource?> loadModule)
     {
         _limits = limits;
         _console = console;
+        _resolveModule = resolveModule;
+        _loadModule = loadModule;
         _realm = engine.CreateRealm(new ScriptRealmOptions(documentUrl, this) { Limits = limits });
     }
 
@@ -40,6 +47,21 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
         }
 
         Report(_realm.Evaluate(source));
+        PerformMicrotaskCheckpoint();
+    }
+
+    /// <summary>
+    /// Runs a module script with its import graph (an <paramref name="inline"/> one under the document's URL), reports an
+    /// error to the console, then performs a microtask checkpoint.
+    /// </summary>
+    public void RunModule(ScriptSource source, bool inline)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Report(_realm.EvaluateModule(source, inline));
         PerformMicrotaskCheckpoint();
     }
 
@@ -68,6 +90,10 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     void IScriptHost.ClearTimer(int id) => _timers.Remove(id);
 
     void IScriptHost.QueueMicrotask(ScriptCallback callback) => _microtasks.Enqueue(callback);
+
+    string? IScriptHost.ResolveModule(string specifier, string referrerUrl) => _resolveModule(specifier, referrerUrl);
+
+    ScriptSource? IScriptHost.LoadModule(string url) => _disposed ? null : _loadModule(url);
 
     public void Dispose()
     {

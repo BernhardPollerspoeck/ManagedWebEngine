@@ -581,8 +581,10 @@ internal sealed partial class Page : IDisposable
     });
 
     /// <summary>
-    /// Collects the document's scripts, starts fetching the external ones, runs the classic scripts in document order and
-    /// then the deferred ones. Returns the task of the async scripts, which run whenever they arrive.
+    /// Collects the document's scripts and import maps, starts fetching the external scripts, runs the parser-blocking
+    /// classic scripts in document order and then the deferred ones: classic <c>defer</c> scripts and module scripts without
+    /// <c>async</c>, in document order (HTML "prepare the script element"). Returns the task of the async scripts (classic
+    /// and module), which run whenever they arrive.
     /// </summary>
     private async Task<Task> RunScriptsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
     {
@@ -591,8 +593,9 @@ internal sealed partial class Page : IDisposable
             return Task.CompletedTask;
         }
 
+        var importMap = new ImportMap();
         var blocking = new List<Task<ScriptSource?>>();
-        var deferred = new List<Task<ScriptSource?>>();
+        var deferred = new List<(Task<ScriptSource?> Fetch, bool Module, bool Inline)>();
         var asynchronous = new List<Task>();
         foreach (var element in Elements(document))
         {
@@ -601,42 +604,63 @@ internal sealed partial class Page : IDisposable
                 continue;
             }
 
-            var scripts = _scripts ??= new ScriptRunner(engine, document.Url.Href, _services.ScriptLimits,
-                (level, text, source, line) => Publish(new ConsoleMessage(_id, level, text, source, line)));
+            ScriptRunner? created = null;
+            var scripts = _scripts ??= created = new ScriptRunner(engine, document.Url.Href, _services.ScriptLimits,
+                (level, text, source, line) => Publish(new ConsoleMessage(_id, level, text, source, line)),
+                (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),
+                url => LoadModule(created!, url, document, cancellationToken));
             var kind = ScriptKindOf(element);
-            if (kind == ScriptKind.Module)
+            if (kind == ScriptKind.ImportMap)
             {
-                scripts.Log(ConsoleLevel.Warn, "Module scripts are not supported yet; the script was skipped.",
-                    element.GetAttribute("src") ?? document.Url.Href);
+                var error = element.HasAttribute("src")
+                    ? "External import maps are not supported; the import map was skipped."
+                    : importMap.Add(element.TextContent ?? string.Empty, baseUrl);
+                if (error is not null)
+                {
+                    scripts.Log(ConsoleLevel.Error, error, document.Url.Href);
+                }
+
                 continue;
             }
 
-            if (kind != ScriptKind.Classic || element.HasAttribute("nomodule"))
+            // nomodule holds back classic scripts only: a browser that runs modules does not need the fallback.
+            if (kind == ScriptKind.Data || (kind == ScriptKind.Classic && element.HasAttribute("nomodule")))
             {
                 continue;
             }
 
-            if (element.GetAttribute("src") is not { } src)
+            var module = kind == ScriptKind.Module;
+            Task<ScriptSource?> fetch;
+            var src = element.GetAttribute("src");
+            var inline = src is null;
+            if (inline)
             {
                 var text = element.TextContent ?? string.Empty;
-                blocking.Add(Task.FromResult<ScriptSource?>(new ScriptSource(text, document.Url.Href)));
-                continue;
+                fetch = Task.FromResult<ScriptSource?>(new ScriptSource(text, document.Url.Href));
+                if (!module)
+                {
+                    blocking.Add(fetch);
+                    continue;
+                }
             }
-
-            if (src.Trim().Length == 0 || !Url.TryParse(src.Trim(), baseUrl, out var url))
+            else if (src!.Trim().Length == 0 || !Url.TryParse(src.Trim(), baseUrl, out var url))
             {
                 scripts.Log(ConsoleLevel.Error, $"The script source \"{src}\" is not a valid URL.", document.Url.Href);
                 continue;
             }
+            else
+            {
+                fetch = FetchScriptAsync(scripts, url!, element.GetAttribute("charset"), document, module, cancellationToken);
+            }
 
-            var fetch = FetchScriptAsync(scripts, url!, element.GetAttribute("charset"), document, cancellationToken);
+            // Module scripts are deferred unless async; for classic scripts, defer counts only with src.
             if (element.HasAttribute("async"))
             {
-                asynchronous.Add(RunWhenFetchedAsync(scripts, fetch, document, cancellationToken));
+                asynchronous.Add(RunWhenFetchedAsync(scripts, fetch, module, inline, document, cancellationToken));
             }
-            else if (element.HasAttribute("defer"))
+            else if (module || element.HasAttribute("defer"))
             {
-                deferred.Add(fetch);
+                deferred.Add((fetch, module, inline));
             }
             else
             {
@@ -644,34 +668,89 @@ internal sealed partial class Page : IDisposable
             }
         }
 
-        foreach (var fetch in blocking.Concat(deferred))
+        foreach (var (fetch, module, inline) in blocking.Select(fetch => (fetch, false, false)).Concat(deferred))
         {
             var source = await fetch;
             cancellationToken.ThrowIfCancellationRequested();
             if (source is not null && _document == document)
             {
-                _scripts?.Run(source);
+                RunScript(_scripts, source, module, inline);
             }
         }
 
         return Task.WhenAll(asynchronous);
     }
 
-    private async Task RunWhenFetchedAsync(ScriptRunner scripts, Task<ScriptSource?> fetch, Document document,
+    private static void RunScript(ScriptRunner? scripts, ScriptSource source, bool module, bool inline)
+    {
+        if (module)
+        {
+            scripts?.RunModule(source, inline);
+        }
+        else
+        {
+            scripts?.Run(source);
+        }
+    }
+
+    private async Task RunWhenFetchedAsync(ScriptRunner scripts, Task<ScriptSource?> fetch, bool module, bool inline, Document document,
         CancellationToken cancellationToken)
     {
+        // An inline async module script does not run during the collection: it runs as a task of its own, like a fetch that arrived.
+        await Task.Yield();
         var source = await fetch;
         if (source is not null && !cancellationToken.IsCancellationRequested && _document == document)
         {
-            scripts.Run(source);
+            RunScript(scripts, source, module, inline);
         }
     }
 
     /// <summary>
-    /// An external classic script, decoded with a byte order mark, else the response's charset, else the element's
-    /// charset attribute, else the document's encoding. A failed load is reported to the console and gives null.
+    /// A module specifier from a module or script at <paramref name="referrer"/> through the document's import map; the
+    /// document's own scripts (its URL) resolve against its base URL.
     /// </summary>
-    private async Task<ScriptSource?> FetchScriptAsync(ScriptRunner scripts, Url url, string? charsetAttribute, Document document,
+    private static string? ResolveModule(ImportMap importMap, string specifier, string referrer, Document document, Url baseUrl)
+    {
+        var referrerUrl = referrer == document.Url.Href ? baseUrl : Url.TryParse(referrer, null, out var parsed) ? parsed! : baseUrl;
+        return importMap.Resolve(specifier, referrerUrl)?.Href;
+    }
+
+    /// <summary>
+    /// A module script the realm needs now, while it evaluates a module graph. The fetch runs off the engine thread (the
+    /// loader's continuations must not wait for the blocked engine thread) and the engine thread waits for it.
+    /// </summary>
+    private ScriptSource? LoadModule(ScriptRunner scripts, string href, Document document, CancellationToken cancellationToken)
+    {
+        if (!Url.TryParse(href, null, out var url))
+        {
+            return null;
+        }
+
+        LoadedResource resource;
+        try
+        {
+            resource = Task.Run(() => _loader.LoadAsync(url!, RequestDestination.Other, CookieContext.Subresource(document.Url), cancellationToken),
+                cancellationToken).GetAwaiter().GetResult();
+        }
+        catch (NetException exception)
+        {
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the module script {href}: {exception.Message}", href);
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+
+        return ScriptFromResource(scripts, url!, resource, null, document, module: true);
+    }
+
+    /// <summary>
+    /// An external script. A classic script is decoded with a byte order mark, else the response's charset, else the
+    /// element's charset attribute, else the document's encoding; a module script always as UTF-8. A failed load is reported
+    /// to the console and gives null.
+    /// </summary>
+    private async Task<ScriptSource?> FetchScriptAsync(ScriptRunner scripts, Url url, string? charsetAttribute, Document document, bool module,
         CancellationToken cancellationToken)
     {
         LoadedResource resource;
@@ -681,21 +760,30 @@ internal sealed partial class Page : IDisposable
         }
         catch (NetException exception)
         {
-            scripts.Log(ConsoleLevel.Error, $"Failed to load the script {url.Href}: {exception.Message}", url.Href);
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the {(module ? "module " : string.Empty)}script {url.Href}: {exception.Message}", url.Href);
             return null;
         }
 
+        return ScriptFromResource(scripts, url, resource, charsetAttribute, document, module);
+    }
+
+    private static ScriptSource? ScriptFromResource(ScriptRunner scripts, Url url, LoadedResource resource, string? charsetAttribute,
+        Document document, bool module)
+    {
+        var what = module ? "module script" : "script";
         if (resource.Status is < 200 or >= 300)
         {
-            scripts.Log(ConsoleLevel.Error, $"Failed to load the script {url.Href}: HTTP status {resource.Status}.", url.Href);
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the {what} {url.Href}: HTTP status {resource.Status}.", url.Href);
             return null;
         }
 
-        var charset = resource.Charset ?? (string.IsNullOrWhiteSpace(charsetAttribute) ? document.CharacterSet : charsetAttribute.Trim());
+        var charset = module
+            ? "utf-8"
+            : resource.Charset ?? (string.IsNullOrWhiteSpace(charsetAttribute) ? document.CharacterSet : charsetAttribute.Trim());
         return new ScriptSource(DecodeText(resource.Body, charset), resource.Url.Href);
     }
 
-    private enum ScriptKind { Classic, Module, Data }
+    private enum ScriptKind { Classic, Module, ImportMap, Data }
 
     private static readonly HashSet<string> JavaScriptMimeTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -705,7 +793,7 @@ internal sealed partial class Page : IDisposable
         "text/x-ecmascript", "text/x-javascript",
     };
 
-    /// <summary>The script's type (HTML "prepare the script element"): classic, module, or a data block that never runs.</summary>
+    /// <summary>The script's type (HTML "prepare the script element"): classic, module, import map, or a data block that never runs.</summary>
     private static ScriptKind ScriptKindOf(Element script)
     {
         var type = script.GetAttribute("type");
@@ -721,7 +809,12 @@ internal sealed partial class Page : IDisposable
             return ScriptKind.Classic;
         }
 
-        return essence.Equals("module", StringComparison.OrdinalIgnoreCase) ? ScriptKind.Module : ScriptKind.Data;
+        return essence.ToLowerInvariant() switch
+        {
+            "module" => ScriptKind.Module,
+            "importmap" => ScriptKind.ImportMap,
+            _ => ScriptKind.Data,
+        };
     }
 
     private async Task<IReadOnlyList<StyleSheet>> LoadStyleSheetsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
