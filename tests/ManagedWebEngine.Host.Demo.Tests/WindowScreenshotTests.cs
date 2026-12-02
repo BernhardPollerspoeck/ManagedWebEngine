@@ -13,7 +13,7 @@ public sealed class WindowScreenshotTests
 {
     // One headless Avalonia session for the test run, as Avalonia's own test integrations keep it; it is not disposed,
     // because disposing waits for its dispatcher thread and never returns.
-    private static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+    internal static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
 
     [Fact]
     public async Task Start_page_renders_in_the_demo_window()

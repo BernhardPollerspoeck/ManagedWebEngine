@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Interaction: menu states</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; background: #fff; color: #222; }
+  ul { list-style: none; margin: 0 0 16px; padding: 0; width: 240px; border: 1px solid #889; }
+  li a { display: block; padding: 8px 12px; color: #234; text-decoration: none; background: #eef; }
+  /* The dynamic rules: in the render step nothing is hovered, pressed or focused, so they do not apply. */
+  li a:hover { background: #48c; color: #fff; }
+  li a:active { background: #236; color: #fff; }
+  li a:focus-visible { background: #fd6; }
+  ul:focus-within { border-color: #c60; }
+  /* The same looks as static classes, so the screenshot shows what each state looks like. */
+  li a.hover { background: #48c; color: #fff; }
+  li a.active { background: #236; color: #fff; }
+  li a.focus-visible { background: #fd6; }
+  ul.focus-within { border-color: #c60; }
+  p { margin: 0 0 16px; }
+</style>
+</head>
+<body>
+<p>Live menu: moving the mouse over an item turns it blue, pressing it dark blue; Tab gives it a yellow background and the list an orange border.</p>
+<ul>
+  <li><a href="#home">Home</a></li>
+  <li><a href="#products">Products</a></li>
+  <li><a href="#about">About</a></li>
+</ul>
+<p>Static copies of the states: hover, active, focus-visible (with focus-within on the list).</p>
+<ul class="focus-within">
+  <li><a class="hover" href="#home">Hover</a></li>
+  <li><a class="active" href="#products">Active</a></li>
+  <li><a class="focus-visible" href="#about">Focus-visible</a></li>
+</ul>
+</body>
+</html>

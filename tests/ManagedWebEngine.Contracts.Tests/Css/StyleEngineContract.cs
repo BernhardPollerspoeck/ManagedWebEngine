@@ -159,6 +159,34 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Element_state_change_restyles_the_state_pseudo_classes()
+    {
+        var (document, body) = Page();
+        var nav = Add(document, body, "nav");
+        var a = Add(document, nav, "a", ("href", "/x"));
+        var engine = Engine(document, "a:hover { color: red } nav:focus-within a { background-color: blue } a:focus-visible { color: green }");
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 0, 238, 255), Style(a).Color);
+
+        a.SetState(ElementState.Hover, on: true);
+        nav.SetState(ElementState.FocusWithin, on: true);
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(255, 0, 0, 255), Style(a).Color);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(a).BackgroundColor);
+        Assert.Equal(NodeFlags.None, a.Flags & NodeFlags.StateStyleDirty);
+
+        a.SetState(ElementState.FocusVisible, on: true);
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 128, 0, 255), Style(a).Color);
+
+        a.SetState(ElementState.Hover | ElementState.FocusVisible, on: false);
+        nav.SetState(ElementState.FocusWithin, on: false);
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 0, 238, 255), Style(a).Color);
+        Assert.Equal(new Color(0, 0, 0, 0), Style(a).BackgroundColor);
+    }
+
+    [Fact]
     public void Class_change_restyles_following_siblings()
     {
         var (document, body) = Page();
