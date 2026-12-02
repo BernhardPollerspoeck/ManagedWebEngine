@@ -86,6 +86,52 @@ public sealed class ScrollContainerScreenshotTests
     }
 
     [Fact]
+    public async Task Wheel_chains_to_the_viewport_once_the_container_is_at_its_end()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var html = "<body style=\"margin:0\"><div style=\"height:200px;overflow:auto\"><div style=\"height:400px\"></div></div>"
+            + "<div style=\"height:3000px\"></div></body>";
+        await using var connection = HeadlessEngine.Start();
+        var page = new PageId(1);
+        var navigation = new NavigationId(1);
+        await connection.SendAsync(new CreatePage(page, Width, Height, 1), cancellation);
+        await connection.SendAsync(new Navigate(page, navigation, "data:text/html," + Uri.EscapeDataString(html)), cancellation);
+
+        // The first wheel (100 lines) scrolls the 200 px container to its end and must not move the viewport; the second
+        // one finds the container at its end and goes on to the viewport.
+        var complete = false;
+        var wheels = 0;
+        await foreach (var message in connection.ReadMessagesAsync(cancellation))
+        {
+            switch (message)
+            {
+                case EngineFault fault:
+                    Assert.Fail(fault.Message);
+                    break;
+                case LoadStateChanged { State: LoadState.Complete } state when state.Navigation == navigation:
+                    complete = true;
+                    break;
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellation);
+                    if (complete && wheels < 2)
+                    {
+                        wheels++;
+                        await connection.SendAsync(new WheelInput(page, 100, 100, 0, 100, WheelDeltaMode.Line, Modifiers.None, 0),
+                            cancellation);
+                    }
+
+                    break;
+                case ScrollPositionChanged scroll:
+                    Assert.Equal(2, wheels);
+                    Assert.True(scroll.Y > 0);
+                    return;
+            }
+        }
+
+        Assert.Fail("The viewport did not scroll.");
+    }
+
+    [Fact]
     public async Task Space_pages_the_viewport_down()
     {
         var cancellation = TestContext.Current.CancellationToken;
