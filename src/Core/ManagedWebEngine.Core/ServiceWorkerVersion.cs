@@ -144,8 +144,11 @@ internal sealed class ServiceWorkerVersion
         }
     }
 
-    /// <summary>Stops the worker's thread (idle, redundant, engine gone); events still waiting fail.</summary>
-    public void Stop()
+    /// <summary>
+    /// Stops the worker's thread (idle, redundant, engine gone); events still waiting fail. The worker ends after the task its
+    /// thread runs now, so a script that is running finishes; <paramref name="now"/> stops a running script at once.
+    /// </summary>
+    public void Stop(bool now = false)
     {
         DedicatedWorker? worker;
         List<TaskCompletionSource<EventOutcome>> pending;
@@ -160,7 +163,15 @@ internal sealed class ServiceWorkerVersion
             _events.Clear();
         }
 
-        worker?.Terminate();
+        if (now)
+        {
+            worker?.Terminate();
+        }
+        else
+        {
+            worker?.Post(_ => worker.Terminate());
+        }
+
         foreach (var waiting in pending)
         {
             waiting.TrySetResult(new EventOutcome("failed", "the worker stopped", null));
@@ -317,7 +328,8 @@ internal sealed class ServiceWorkerVersion
                 }
             }
 
-            idle?.Terminate();
+            // Between two tasks of its thread, so no running script is cut off.
+            idle?.Post(_ => idle.Terminate());
         }, null, _owner.IdleTimeout, Timeout.InfiniteTimeSpan);
     }
 

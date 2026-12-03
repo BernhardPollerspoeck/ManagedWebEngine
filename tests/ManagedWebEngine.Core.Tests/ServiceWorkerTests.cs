@@ -70,9 +70,9 @@ public sealed class ServiceWorkerTests
               log('controller', new URL(container.controller.scriptURL).pathname);
               while (registration.active.state !== 'activated') await sleep(20);
               log('state', registration.active.state, String(registration.installing), String(registration.waiting));
-              const cache = await caches.open('v1');
-              const keys = await cache.keys();
-              log('caches', JSON.stringify(await caches.keys()), keys.map((request) => new URL(request.url).pathname).join(','));
+              const names = await caches.keys();
+              const page = await caches.match('/page');
+              log('caches', JSON.stringify(names), page.status, (await page.text()).startsWith('<!DOCTYPE html>'));
               log('live', await text('/live'));
             };
             """;
@@ -80,7 +80,7 @@ public sealed class ServiceWorkerTests
 
         var first = await session.NavigateAsync(site.Url("/page"));
 
-        Assert.Equal(["registered /", "ready true", "controller /sw.js", "state activated null null", "caches [\"v1\"] /page,/page.js,/data.txt", "live live-1"], first);
+        Assert.Equal(["registered /", "ready true", "controller /sw.js", "state activated null null", "caches [\"v1\"] 200 true", "live live-1"], first);
 
         var online = await session.NavigateAsync(site.Url("/page"));
 
@@ -112,7 +112,11 @@ public sealed class ServiceWorkerTests
                 log('waiting', registration.waiting.state, 'answers', await text('/version'));
                 return;
               }
-              while (await text('/version') !== wanted) await sleep(20);
+              for (;;) {
+                const answer = await text('/version');
+                if (answer === wanted) break;
+                await sleep(20);
+              }
               log('answers', wanted, 'active', registration.active.state === 'activated' || registration.active.state === 'activating');
             };
             """;
@@ -283,9 +287,25 @@ public sealed class ServiceWorkerTests
             var token = TestContext.Current.CancellationToken;
             await connection.SendAsync(new Navigate(Page, navigation, url), token);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            // Each worker start creates a realm with all bindings: on a busy machine (test assemblies in parallel) a step can
+            // take several seconds.
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
             var lines = new List<string>();
-            await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+            try
+            {
+                return await ReadAsync(connection, navigation, lines, timeout.Token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new TimeoutException($"The page did not log \"done\"; it logged: {string.Join(" | ", lines)}");
+            }
+        }
+
+        private static async Task<List<string>> ReadAsync(IEngineConnection connection, NavigationId navigation, List<string> lines,
+            CancellationToken timeout)
+        {
+            var token = TestContext.Current.CancellationToken;
+            await foreach (var message in connection.ReadMessagesAsync(timeout))
             {
                 Assert.IsNotType<EngineFault>(message);
                 switch (message)

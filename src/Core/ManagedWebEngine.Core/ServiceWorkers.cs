@@ -11,7 +11,7 @@ namespace ManagedWebEngine.Core;
 /// the engine's lifetime, their jobs (register, update, unregister) one after the other per registration, the lifecycle of
 /// their worker versions (installing, installed/waiting, activating, activated, redundant) and the clients, the top-level
 /// documents of the engine's pages with the worker that controls them. Only secure contexts take part (https, and http on
-/// localhost). A worker's own requests (its script, <c>fetch</c>, <c>cache.add</c>) go through a loader of its own, with the
+/// localhost). A worker's own requests (its script, <c>fetch</c>, <c>cache.add</c>) go through loaders of their own, with the
 /// engine's transport, cookies and HTTP cache, and are never intercepted. State is kept under one lock; clients are told of
 /// changes on their own thread.
 /// </summary>
@@ -20,13 +20,11 @@ internal sealed class ServiceWorkers : IDisposable
     private readonly Lock _lock = new();
     private readonly List<ServiceWorkerRegistration> _registrations = [];
     private readonly List<ServiceWorkerClient> _clients = [];
-    private readonly ResourceLoader _loader;
     private bool _disposed;
 
     public ServiceWorkers(EngineServices services)
     {
         Services = services;
-        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp);
     }
 
     public EngineServices Services { get; }
@@ -100,11 +98,12 @@ internal sealed class ServiceWorkers : IDisposable
                 "The script and the scope of a service worker must be of the page's origin."));
         }
 
-        var maxScope = script.Href[..(script.Href.LastIndexOf('/') + 1)];
-        if (!scope.Href.StartsWith(Url.TryParse(maxScope, null, out var max) ? WithoutQuery(max!) : maxScope, StringComparison.Ordinal))
+        // The max scope is the script's directory (no Service-Worker-Allowed header).
+        var maxScope = script.Path[..(script.Path.LastIndexOf('/') + 1)];
+        if (!scope.Path.StartsWith(maxScope, StringComparison.Ordinal))
         {
             return Task.FromException<ServiceWorkerRegistration>(new InvalidOperationException(
-                $"The path of the scope ('{scope.Href}') is not under the max scope allowed ('{maxScope}')."));
+                $"The path of the scope ('{scope.Path}') is not under the max scope allowed ('{maxScope}')."));
         }
 
         ServiceWorkerRegistration registration;
@@ -170,6 +169,12 @@ internal sealed class ServiceWorkers : IDisposable
     {
         lock (_lock)
         {
+            // The worker that handled the navigation may have been replaced meanwhile: the client gets its successor.
+            if (client.Controller is { State: ServiceWorkerState.Redundant } replaced)
+            {
+                client.Controller = replaced.Registration.Unregistered ? null : replaced.Registration.Active;
+            }
+
             _clients.Add(client);
         }
 
@@ -279,7 +284,7 @@ internal sealed class ServiceWorkers : IDisposable
         {
             Referrer = registration.ScriptUrl,
         };
-        var resource = await _loader.LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(registration.ScriptUrl), abort,
+        var resource = await Loader().LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(registration.ScriptUrl), abort,
             new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers }, policy).ConfigureAwait(false);
         return ToScriptResponse(resource, url);
     }
@@ -301,7 +306,7 @@ internal sealed class ServiceWorkers : IDisposable
     {
         try
         {
-            var resource = await _loader.LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(url), cancellationToken,
+            var resource = await Loader().LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(url), cancellationToken,
                 new DocumentRequest("GET", [], null) { Headers = [new("Service-Worker", "script")] }).ConfigureAwait(false);
             return resource.Status is >= 200 and < 300 ? System.Text.Encoding.UTF8.GetString(resource.Body) : null;
         }
@@ -324,7 +329,7 @@ internal sealed class ServiceWorkers : IDisposable
 
         foreach (var version in versions)
         {
-            version.Stop();
+            version.Stop(now: true);
         }
     }
 
@@ -342,6 +347,13 @@ internal sealed class ServiceWorkers : IDisposable
             client.Post(client.StateChanged);
         }
     }
+
+    /// <summary>
+    /// A loader for one request of the workers: a loader's own state (its preflight cache) is not safe for concurrent use,
+    /// and the workers' requests come from several threads at once.
+    /// </summary>
+    private ResourceLoader Loader() =>
+        new(Services.Http, Services.Cookies, Services.HttpCache, Services.LoadFilesThroughHttp);
 
     private ServiceWorkerRegistration? MatchLocked(Url url)
     {
@@ -365,6 +377,19 @@ internal sealed class ServiceWorkers : IDisposable
     }
 
     private async Task UpdateAsync(ServiceWorkerRegistration registration, Url script, TaskCompletionSource<ServiceWorkerRegistration> started)
+    {
+        try
+        {
+            await RunUpdateAsync(registration, script, started).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // The caller learns of a failed job; the job queue goes on with the next one.
+            started.TrySetException(exception);
+        }
+    }
+
+    private async Task RunUpdateAsync(ServiceWorkerRegistration registration, Url script, TaskCompletionSource<ServiceWorkerRegistration> started)
     {
         if (registration.Unregistered)
         {
@@ -476,8 +501,6 @@ internal sealed class ServiceWorkers : IDisposable
     }
 
     private static string WithoutFragment(Url url) => url.Fragment.Length == 0 ? url.Href : url.Href[..url.Href.IndexOf('#')];
-
-    private static string WithoutQuery(Url url) => url.Query.Length == 0 ? url.Href : url.Href[..url.Href.IndexOf('?')];
 }
 
 /// <summary>The state of a service worker version, as <c>ServiceWorker.state</c> names it.</summary>
