@@ -1,4 +1,5 @@
 using System.Text;
+using ManagedWebEngine.Host;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Security;
@@ -69,7 +70,9 @@ internal sealed record DocumentRequest(string Method, byte[] Body, string? Conte
 /// mode, and the tainted origin rule on redirects (a redirect from a cross-origin URL to another origin sends Origin "null").
 /// </summary>
 /// <remarks>With <c>filesThroughHttp</c> file: URLs go to the transport too (a sandboxed renderer's network process reads them).</remarks>
-internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, IHttpCache? cache = null, bool filesThroughHttp = false)
+/// <remarks>Every load is reported to the page's <see cref="NetworkLog"/> (if there is one) as one request, redirects included.</remarks>
+internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, IHttpCache? cache = null, bool filesThroughHttp = false,
+    NetworkLog? network = null)
 {
     private const int MaxRedirects = 20;
 
@@ -87,15 +90,50 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// Called with the target of every redirect before it is requested; an exception it throws ends the load (the URL check
     /// of a document navigation, #1194).
     /// </param>
+    /// <param name="type">The kind of resource the network log reports; null derives it from the destination (Other with a
+    /// request body or headers is a script's fetch).</param>
+    /// <param name="initiator">The URL of the document that asked for the resource, for the network log; empty for a navigation.</param>
     public async Task<LoadedResource> LoadAsync(Url url, RequestDestination destination, CookieContext cookieContext,
         CancellationToken cancellationToken, DocumentRequest? request = null, RequestPolicy? policy = null,
-        Func<Url, CancellationToken, Task>? beforeRedirect = null)
+        Func<Url, CancellationToken, Task>? beforeRedirect = null, NetworkResourceType? type = null, string initiator = "")
+    {
+        var entry = network?.Start(request?.Method.ToUpperInvariant() ?? "GET", url, type ?? TypeOf(destination, request), initiator);
+        if (entry is null)
+        {
+            return await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, null, cancellationToken);
+        }
+
+        try
+        {
+            var resource = await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, entry, cancellationToken);
+            entry.Finish(resource);
+            return resource;
+        }
+        catch (Exception exception)
+        {
+            entry.Fail(exception);
+            throw;
+        }
+    }
+
+    private static NetworkResourceType TypeOf(RequestDestination destination, DocumentRequest? request) => destination switch
+    {
+        RequestDestination.Document => NetworkResourceType.Document,
+        RequestDestination.Style => NetworkResourceType.Stylesheet,
+        RequestDestination.Image => NetworkResourceType.Image,
+        RequestDestination.Font => NetworkResourceType.Font,
+        _ => request is null ? NetworkResourceType.Other : NetworkResourceType.Fetch,
+    };
+
+    private async Task<LoadedResource> LoadCoreAsync(Url url, RequestDestination destination, CookieContext cookieContext,
+        DocumentRequest? request, RequestPolicy? policy, Func<Url, CancellationToken, Task>? beforeRedirect, NetworkLog.Entry? entry,
+        CancellationToken cancellationToken)
     {
         switch (url.Scheme)
         {
             case "http":
             case "https":
-                return await LoadHttpAsync(url, destination, cookieContext, request, policy, beforeRedirect, cancellationToken);
+                return await LoadHttpAsync(url, destination, cookieContext, request, policy, beforeRedirect, entry, cancellationToken);
             case "file" when filesThroughHttp:
                 return await LoadFileThroughHttpAsync(url, destination, cancellationToken);
             case "file":
@@ -110,7 +148,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     }
 
     private async Task<LoadedResource> LoadHttpAsync(Url url, RequestDestination destination, CookieContext cookieContext,
-        DocumentRequest? document, RequestPolicy? policy, Func<Url, CancellationToken, Task>? beforeRedirect,
+        DocumentRequest? document, RequestPolicy? policy, Func<Url, CancellationToken, Task>? beforeRedirect, NetworkLog.Entry? entry,
         CancellationToken cancellationToken)
     {
         var method = document?.Method.ToUpperInvariant() ?? "GET";
@@ -188,7 +226,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 Origin = origin,
                 Referrer = referrer,
             };
-            var (status, statusText, responseHeaders, responseBody) = await FetchAsync(request, cookieContext, credentials, cancellationToken);
+            var (status, statusText, responseHeaders, responseBody) = await FetchAsync(request, cookieContext, credentials, entry, cancellationToken);
             if (cors && !Cors.Check(responseHeaders, origin!, policy!.Credentials == RequestCredentials.Include))
             {
                 throw new NetException(NetErrorKind.Other,
@@ -295,13 +333,14 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
     /// <summary>One hop: a fresh cached response, or the network with a conditional request for a stale one (304 = the cached body).</summary>
     private async Task<(int Status, string StatusText, HeaderList Headers, byte[] Body)> FetchAsync(HttpRequest request,
-        CookieContext cookieContext, bool credentials, CancellationToken cancellationToken)
+        CookieContext cookieContext, bool credentials, NetworkLog.Entry? entry, CancellationToken cancellationToken)
     {
         // Only GET responses come from (and go into) the cache.
         var cacheable = request.Method == "GET";
         var cached = cacheable ? cache?.Lookup(request) : null;
         if (cached is { IsFresh: true })
         {
+            entry?.ResponseArrived();
             return (cached.Status, cached.StatusText, cached.Headers, cached.Body);
         }
 
@@ -311,6 +350,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         }
 
         await using var response = await http.SendAsync(request, cancellationToken);
+        entry?.ResponseArrived();
         if (credentials)
         {
             cookies.SetCookies(request.Url, response.Headers, cookieContext);

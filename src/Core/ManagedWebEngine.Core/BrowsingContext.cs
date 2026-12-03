@@ -56,7 +56,7 @@ internal sealed class BrowsingContext : IDisposable
         Container = container;
         Depth = parent is null ? 0 : parent.Depth + 1;
         var services = page.Services;
-        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp);
+        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp, page.Network);
         _styleEngine = services.StyleEngine(services.CssParser);
         Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images);
     }
@@ -945,7 +945,8 @@ internal sealed class BrowsingContext : IDisposable
         var cookies = SubresourceCookies(document);
         // An imported module is a cors request with the credentials of a module script without crossorigin (HTML).
         var policy = PolicyFor(document, null, corsByDefault: true);
-        var fetch = Task.Run(() => _loader.LoadAsync(url!, RequestDestination.Other, cookies, limit.Token, policy: policy), limit.Token);
+        var fetch = Task.Run(() => _loader.LoadAsync(url!, RequestDestination.Other, cookies, limit.Token, policy: policy,
+            type: NetworkResourceType.Script, initiator: document.Url.Href), limit.Token);
         bool arrived;
         try
         {
@@ -1063,7 +1064,8 @@ internal sealed class BrowsingContext : IDisposable
         };
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
         var resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), linked.Token,
-            new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers }, policy);
+            new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers }, policy,
+            initiator: document.Url.Href);
         var headers = resource.Tainting == ResponseTainting.Cors
             ? Cors.ExposedHeaders(resource.Headers, credentials == RequestCredentials.Include).ToList()
             : resource.Headers.All.ToList();
@@ -1164,7 +1166,8 @@ internal sealed class BrowsingContext : IDisposable
         try
         {
             resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken,
-                policy: PolicyFor(document, element, corsByDefault: module));
+                policy: PolicyFor(document, element, corsByDefault: module), type: NetworkResourceType.Script,
+                initiator: document.Url.Href);
         }
         catch (NetException exception)
         {
@@ -1265,7 +1268,7 @@ internal sealed class BrowsingContext : IDisposable
         try
         {
             resource = await _loader.LoadAsync(url, RequestDestination.Style, SubresourceCookies(document), cancellationToken,
-                policy: PolicyFor(document, link));
+                policy: PolicyFor(document, link), initiator: document.Url.Href);
         }
         catch (NetException)
         {
@@ -1327,7 +1330,7 @@ internal sealed class BrowsingContext : IDisposable
         try
         {
             var resource = await _loader.LoadAsync(url, RequestDestination.Image, SubresourceCookies(document), cancellationToken,
-                policy: PolicyFor(document, img));
+                policy: PolicyFor(document, img), initiator: document.Url.Href);
             if (resource.Status is < 200 or >= 300)
             {
                 return;
@@ -1398,7 +1401,7 @@ internal sealed class BrowsingContext : IDisposable
                     // Fonts are cors requests with same-origin credentials (CSS Fonts, "font fetching requirements"): a
                     // cross-origin font needs Access-Control-Allow-Origin, as in browsers.
                     var resource = await _loader.LoadAsync(url, RequestDestination.Font, SubresourceCookies(document), cancellationToken,
-                        policy: PolicyFor(document, null, corsByDefault: true));
+                        policy: PolicyFor(document, null, corsByDefault: true), initiator: document.Url.Href);
                     if (resource.Status is >= 200 and < 300)
                     {
                         data = resource.Body;

@@ -11,6 +11,8 @@ devTools.IsInspectorOpen = true;                                                
 - Elements: the DOM tree, loaded one level at a time when a node is expanded, kept up to date while the inspector is open.
 - Hovering a node highlights the element in the page (content, padding, border and margin in the DevTools colours); selecting it shows its matched CSS rules (selector, declarations, source sheet and line, overridden declarations struck through), its box model and its computed style.
 - "Select element": the next click in the page selects the element under the pointer.
+- Console: the page's console lines, filtered by level, each with a link to its source and line (`SourceLinkClicked` tells the host, which shows the source); an input line evaluates JavaScript in the page (Up and Down walk the history), and objects in a result expand into their properties.
+- Network: every request of the page while the inspector is open, in start order, with method, status, type, size and time; filter by type, "Preserve log" (otherwise a navigation clears the list), Clear; the selected request's headers, timing and response (text or image).
 - The control sends nothing until `IsInspectorOpen` is true; setting it to false clears the highlight.
 
 License: MIT.
