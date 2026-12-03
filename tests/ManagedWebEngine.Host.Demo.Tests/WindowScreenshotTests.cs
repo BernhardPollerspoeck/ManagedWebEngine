@@ -11,7 +11,7 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
-/// selected (screenshots/demo/selection.png), the inspector's Console and Network tabs (inspector-console.png,
+/// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
 /// inspector-network.png), and with its renderer killed (screenshots/demo/crashed.png, the crash page).
 /// </summary>
 public sealed class WindowScreenshotTests
@@ -195,6 +195,66 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
+    }
+
+    [Fact]
+    public async Task The_sources_tab_shows_a_page_paused_on_a_breakpoint_with_its_call_stack_and_scopes()
+    {
+        var page = Path.Combine(Path.GetTempPath(), $"mwe-debugger-{Guid.NewGuid():N}.html");
+        await File.WriteAllTextAsync(page, """
+            <!doctype html>
+            <title>Debugger</title>
+            <h1>Ticking</h1>
+            <script>
+            function tick(count) {
+              var doubled = count * 2;
+              document.querySelector('h1').textContent = 'Tick ' + doubled;
+            }
+            setInterval(() => tick(21), 100);
+            </script>
+            """, TestContext.Current.CancellationToken);
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 1024, Height = 768 };
+                var view = window.WebView;
+                var devTools = window.DevTools;
+                window.Show();
+                RunUntil(window, () => IsDone(view, 1));
+                window.ToggleDevTools();
+                devTools.Tabs.SelectedIndex = 3;
+                // The page was loaded before the inspector opened: its scripts are debuggable after a reload.
+                view.Reload();
+                RunUntil(window, () => IsDone(view, 1) && devTools.ScriptList.Items.Count > 0);
+
+                // A breakpoint on "var doubled" (its line in the page, as the source view numbers it): the next tick pauses there.
+                var script = (DebuggerScriptParsed)((global::Avalonia.Controls.ListBoxItem)devTools.ScriptList.Items[0]!).Tag!;
+                var line = script.LineOffset + 1 + Array.FindIndex(script.Source.Split('\n'), l => l.Contains("var doubled", StringComparison.Ordinal));
+                devTools.ToggleBreakpoint(line);
+                RunUntil(window, () => devTools.PausedBanner.IsVisible
+                    && devTools.Scopes.Items.OfType<global::Avalonia.Controls.TreeViewItem>().FirstOrDefault() is { } local
+                    && local.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Any(i => i.Header is string text && text.StartsWith("count", StringComparison.Ordinal)));
+                Assert.True(devTools.PausedBanner.IsVisible, $"Not paused; line offset {script.LineOffset}, breakpoint on line {line}.");
+                Assert.StartsWith("tick", (string)((global::Avalonia.Controls.ListBoxItem)devTools.CallStack.Items[0]!).Content!, StringComparison.Ordinal);
+                var file = Save(window, "inspector-sources.png");
+
+                devTools.ToggleBreakpoint(line);
+                devTools.ResumeOrPause();
+                RunUntil(window, () => !devTools.PausedBanner.IsVisible);
+                window.Close();
+                return (File: file, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.File).Length > 0);
+        }
+        finally
+        {
+            File.Delete(page);
+        }
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)

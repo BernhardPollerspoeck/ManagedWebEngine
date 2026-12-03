@@ -100,6 +100,9 @@ public interface IScriptRealm : IDisposable
     /// realm on another thread; returned as <see cref="EvaluateValue"/> returns a value.
     /// </summary>
     ScriptValue Deserialize(StructuredData data, ScriptValueOptions options);
+
+    /// <summary>The realm's debugger; null when its options named no <see cref="ScriptRealmOptions.Debugger"/> host.</summary>
+    IScriptDebugger? Debugger => null;
 }
 
 /// <summary>
@@ -231,6 +234,12 @@ public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
     /// <see cref="ScriptErrorKind.Limit"/>; every later one stops at once too.
     /// </summary>
     public CancellationToken Cancellation { get; init; }
+
+    /// <summary>
+    /// Set: the realm can be debugged (<see cref="IScriptRealm.Debugger"/>) and reports its scripts and pauses to this host.
+    /// An engine may run scripts slower with a debugger, so the host names one only where it wants to debug.
+    /// </summary>
+    public IScriptDebugHost? Debugger { get; init; }
 }
 
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>

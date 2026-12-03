@@ -333,6 +333,90 @@ public sealed class DevToolsViewTests
 
     private static List<string> Texts(Control root) => Blocks(root).Select(t => t.Text ?? "").ToList();
 
+    [Fact]
+    public Task Sources_lists_scripts_sets_breakpoints_and_shows_a_pause_with_stack_scopes_and_steps() => Run((view, engine) =>
+    {
+        const string Url = "https://site.test/js/app.js";
+        Assert.Contains(new SetDebuggerEnabled(Page, true), engine.Sent);
+        Assert.True(view.NoScriptsHint.IsVisible);
+        view.HandleMessage(new DebuggerScriptParsed(Page, "1.1", Url, "function twice(a) {\n  return a * 2;\n}\ntwice(1);", 0));
+        view.HandleMessage(new DebuggerScriptParsed(Page, "1.2", "https://site.test/page.html", "var inline = 1;", 9));
+
+        Assert.False(view.NoScriptsHint.IsVisible);
+        Assert.Equal(["app.js", "page.html (10)"], view.ScriptList.Items.Cast<ListBoxItem>().Select(i => (string)i.Content!));
+        Assert.Equal(4, view.SourceLines.Children.Count);
+
+        view.ToggleBreakpoint(2);
+        Assert.Equal(new SetBreakpoint(Page, Url, 2, 0), engine.Sent[^1]);
+        Assert.Equal([(Url, 2)], view.Breakpoints);
+
+        var unknown = new RemoteValue("undefined", null, null, null, null, null, null);
+        var local = new RemoteValue("object", null, "Object", "Object", null, null, "scope-1");
+        view.HandleMessage(new DebuggerPaused(Page, PauseReason.Breakpoint,
+            [new DebugCallFrame("twice", "1.1", Url, 2, 3, unknown), new DebugCallFrame("", "1.1", Url, 4, 1, unknown)],
+            [new DebugScope(0, DebugScopeKind.Local, local), new DebugScope(0, DebugScopeKind.Global, local with { ObjectId = "scope-2" })],
+            null));
+
+        Assert.True(view.PausedBanner.IsVisible);
+        Assert.Equal("Paused on breakpoint", view.PausedText.Text);
+        Assert.Equal(3, view.Tabs.SelectedIndex);
+        Assert.Equal(["twice   app.js:2", "(anonymous)   app.js:4"], view.CallStack.Items.Cast<ListBoxItem>().Select(i => (string)i.Content!));
+        Assert.Equal(["Local", "Global"], view.Scopes.Items.Cast<TreeViewItem>().Select(i => (string)i.Header!));
+        Assert.Equal(new GetRemoteProperties(Page, ((GetRemoteProperties)engine.Sent[^1]).RequestId, "scope-1", true), engine.Sent[^1]);
+        var current = view.SourceLines.Children.Cast<DockPanel>().Single(row => row.Background is not null);
+        Assert.Equal(2, current.Tag);
+
+        // The console evaluates on the selected frame while paused.
+        view.CallStack.SelectedIndex = 1;
+        view.ConsoleInput.Text = "a";
+        view.SubmitConsoleInput();
+        Assert.Equal(1, Assert.IsType<EvaluateOnCallFrame>(engine.Sent[^1]).FrameIndex);
+
+        view.Step(ResumeAction.StepOver);
+        Assert.Equal(new ResumeScript(Page, ResumeAction.StepOver), engine.Sent[^1]);
+        view.ResumeOrPause();
+        Assert.Equal(new ResumeScript(Page, ResumeAction.Resume), engine.Sent[^1]);
+
+        view.HandleMessage(new DebuggerResumed(Page));
+        Assert.False(view.PausedBanner.IsVisible);
+        Assert.Empty(view.CallStack.Items);
+        view.ResumeOrPause();
+        Assert.Equal(new PauseScript(Page), engine.Sent[^1]);
+
+        view.ToggleBreakpoint(2);
+        Assert.Equal(new RemoveBreakpoint(Page, Url, 2, 0), engine.Sent[^1]);
+
+        // Closing while paused: the engine resumes the page (its DebuggerResumed no longer reaches the closed view), so the view
+        // ends its pause itself; after reopening F8 pauses and the console evaluates in the page again.
+        view.HandleMessage(new DebuggerPaused(Page, PauseReason.Breakpoint, [new DebugCallFrame("twice", "1.1", Url, 2, 3, unknown)],
+            [new DebugScope(0, DebugScopeKind.Local, local)], null));
+        Assert.True(view.PausedBanner.IsVisible);
+        view.IsInspectorOpen = false;
+        view.IsInspectorOpen = true;
+        Assert.False(view.PausedBanner.IsVisible);
+        Assert.Empty(view.CallStack.Items);
+        Assert.Empty(view.Scopes.Items);
+        view.ResumeOrPause();
+        Assert.Equal(new PauseScript(Page), engine.Sent[^1]);
+        view.ConsoleInput.Text = "1";
+        view.SubmitConsoleInput();
+        Assert.IsType<EvaluateScript>(engine.Sent[^1]);
+        view.HandleMessage(new DebuggerScriptParsed(Page, "2.1", Url, "function twice(a) {\n  return a * 2;\n}\ntwice(1);", 0));
+
+        // Closing turns the engine's debugger off; reopening sends the breakpoints and the exception choice again.
+        view.ToggleBreakpoint(3);
+        view.ExceptionMode.SelectedIndex = 2;
+        Assert.Equal(new SetPauseOnExceptions(Page, PauseOnExceptions.All), engine.Sent[^1]);
+        view.IsInspectorOpen = false;
+        Assert.Contains(new SetDebuggerEnabled(Page, false), engine.Sent);
+        var before = engine.Sent.Count;
+        view.IsInspectorOpen = true;
+        var reopened = engine.Sent.Skip(before).ToList();
+        Assert.Contains(new SetDebuggerEnabled(Page, true), reopened);
+        Assert.Contains(new SetBreakpoint(Page, Url, 3, 0), reopened);
+        Assert.Contains(new SetPauseOnExceptions(Page, PauseOnExceptions.All), reopened);
+    });
+
     private static async Task Run(Action<DevToolsView, ScriptedEngineConnection> test)
     {
         var engine = new ScriptedEngineConnection();

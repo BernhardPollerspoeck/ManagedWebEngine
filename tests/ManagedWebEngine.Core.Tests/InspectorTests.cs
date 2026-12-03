@@ -41,6 +41,9 @@ public sealed class InspectorTests : IAsyncDisposable
     private IAsyncEnumerator<EngineMessage>? _messages;
     private long _requestId;
 
+    // The page file of a test with scripts (file: URL), deleted at the end.
+    private string? _pageFile;
+
     [Fact]
     public async Task Dom_children_come_one_level_at_a_time_with_node_ids_and_attributes()
     {
@@ -239,9 +242,55 @@ public sealed class InspectorTests : IAsyncDisposable
         {
             await _connection.DisposeAsync();
         }
+
+        if (_pageFile is not null)
+        {
+            File.Delete(_pageFile);
+        }
     }
 
-    private async Task OpenAsync(string html)
+    [Fact]
+    public async Task The_debugger_pauses_a_timer_on_a_breakpoint_answers_while_paused_and_resumes()
+    {
+        await OpenAsync("""
+            <!DOCTYPE html><title>t</title>
+            <script>
+            function tick(count) {
+              var doubled = count * 2;
+              document.title = 'Tick ' + doubled;
+            }
+            setInterval(() => tick(21), 20);
+            </script>
+            """, scripts: true);
+
+        // The document loaded before the debugger was on has no debuggable realm; the reloaded one has.
+        await SendAsync(new SetDebuggerEnabled(Page, true));
+        await SendAsync(new Reload(Page, new NavigationId(2)));
+        var script = (DebuggerScriptParsed)await ReadUntilAsync(m => m is DebuggerScriptParsed);
+        // The line of "var doubled" in the document: the script's text starts on the line of its start tag.
+        var line = script.LineOffset + 1 + Array.FindIndex(script.Source.Split('\n'), l => l.Contains("var doubled", StringComparison.Ordinal));
+        await SendAsync(new SetBreakpoint(Page, script.Url, line, 0));
+
+        var paused = (DebuggerPaused)await ReadUntilAsync(m => m is DebuggerPaused);
+        Assert.Equal(PauseReason.Breakpoint, paused.Reason);
+        Assert.Equal(("tick", line), (paused.CallFrames[0].FunctionName, paused.CallFrames[0].Line));
+        Assert.Contains(paused.Scopes, s => s.FrameIndex == 0 && s.Kind == DebugScopeKind.Local);
+
+        // Paused: the engine thread still answers the debugger, also a plain evaluation and the properties of a scope.
+        var evaluated = await RequestAsync<ScriptEvaluated>(id => new EvaluateOnCallFrame(Page, id, 0, "count * 2", null));
+        Assert.Equal("42", evaluated.Result?.Description ?? evaluated.Result?.Json);
+        var local = paused.Scopes.First(s => s.Kind == DebugScopeKind.Local).Object.ObjectId!;
+        var properties = await RequestAsync<RemoteProperties>(id => new GetRemoteProperties(Page, id, local, true));
+        Assert.Contains(properties.Properties, p => p.Name == "count");
+
+        await SendAsync(new RemoveBreakpoint(Page, script.Url, line, 0));
+        await SendAsync(new ResumeScript(Page, ResumeAction.Resume));
+        await ReadUntilAsync(m => m is DebuggerResumed);
+        var title = await RequestAsync<ScriptEvaluated>(id => new EvaluateScript(Page, id, "document.title", true, false, null));
+        Assert.Equal("\"Tick 42\"", title.Result?.Json);
+    }
+
+    private async Task OpenAsync(string html, bool scripts = false)
     {
         var services = Fakes.Services() with
         {
@@ -257,11 +306,20 @@ public sealed class InspectorTests : IAsyncDisposable
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
             Compositor = new LayerCompositor(new SkiaPaintBackend()),
+            Script = scripts ? new ManagedWebEngine.Script.Jint.JintScriptEngine() : null,
         };
         _connection = InProcessEngine.Start(services);
         _messages = _connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
         await SendAsync(new CreatePage(Page, Width, Height, 1));
-        await SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(html)));
+        var url = "data:text/html," + Uri.EscapeDataString(html);
+        if (scripts)
+        {
+            _pageFile = Path.Combine(Path.GetTempPath(), $"mwe-inspector-{Guid.NewGuid():N}.html");
+            File.WriteAllText(_pageFile, html);
+            url = new Uri(_pageFile).AbsoluteUri;
+        }
+
+        await SendAsync(new Navigate(Page, new NavigationId(1), url));
         await ReadUntilAsync(m => m is LoadStateChanged { State: LoadState.Complete });
     }
 
@@ -287,6 +345,8 @@ public sealed class InspectorTests : IAsyncDisposable
         DomChildren m => m.RequestId,
         NodeStyles m => m.RequestId,
         NodeBoxModel m => m.RequestId,
+        ScriptEvaluated m => m.RequestId,
+        RemoteProperties m => m.RequestId,
         _ => -1,
     };
 

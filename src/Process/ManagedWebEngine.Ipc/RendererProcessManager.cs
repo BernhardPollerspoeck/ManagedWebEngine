@@ -181,7 +181,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     Start(page, [navigate]);
                     break;
                 case GetPageText or SerializeDocument or GetAccessibilityTree or GetDomChildren or GetNodeStyles or GetBoxModel
-                    or EvaluateScript or CallScriptFunction or GetRemoteProperties:
+                    or EvaluateScript or CallScriptFunction or GetRemoteProperties or EvaluateOnCallFrame:
                     // A request gets an answer instead of silence; input and the rest wait for the reload.
                     _toHost.Writer.TryWrite(new EngineFault(message.Page, page.CrashMessage!));
                     break;

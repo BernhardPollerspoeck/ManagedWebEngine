@@ -702,7 +702,7 @@ public abstract class ScriptEngineContract
     }
 
     /// <summary>A message port that records what is posted on it.</summary>
-    private sealed class RecordingPort : IScriptMessagePort
+    internal sealed class RecordingPort : IScriptMessagePort
     {
         public List<StructuredData> Sent { get; } = [];
 
@@ -1039,7 +1039,7 @@ public abstract class ScriptEngineContract
 
     private ScriptCallback Microtask(IScriptRealm realm) => Assert.Single(_hosts[realm].Microtasks);
 
-    private sealed class RecordingHost : IScriptHost
+    internal sealed class RecordingHost : IScriptHost
     {
         public List<string> Console { get; } = [];
 
@@ -1248,7 +1248,7 @@ public abstract class ScriptEngineContract
         }
     }
 
-    private sealed class RecordedWebSocket : IScriptWebSocket
+    internal sealed class RecordedWebSocket : IScriptWebSocket
     {
         public List<string> Calls { get; } = [];
 

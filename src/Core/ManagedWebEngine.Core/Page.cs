@@ -68,6 +68,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         storage.Add(this);
         _id = id;
         ServiceWorkers = serviceWorkers;
+        Debugging = new DebugHost(this);
         Proxy = ToProxyRoute(proxy);
         Services = services;
         _connection = connection;
