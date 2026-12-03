@@ -12,6 +12,7 @@ using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Media.GStreamer;
+using ManagedWebEngine.Media.MediaFoundation;
 using ManagedWebEngine.Sandbox.Windows;
 using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Net.Cookies;
@@ -64,8 +65,9 @@ internal static class DemoEngine
             Canvas = new SkiaCanvas2DBackend(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
-            // GStreamer on Linux where it is installed (#1203); otherwise none, and the media elements say "Media not available".
-            Media = GStreamerMediaBackend.TryCreate(),
+            // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
+            // it is installed (#1203); otherwise none, and the media elements say "Media not available".
+            Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
             Script = new JintScriptEngine(),
             UrlCheck = urlCheck,
         });

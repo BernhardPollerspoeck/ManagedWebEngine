@@ -23,12 +23,14 @@ mkdir -p "$results/trx" "$results/screenshots"
 # Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
 
-# The renderer's Windows sandbox (AppContainer, job object) is tested in the Windows CI job only: left out here by name.
+# The renderer's Windows sandbox (AppContainer, job object) and the Media Foundation media backend are tested in the
+# Windows CI job only: left out here by name.
 # The GStreamer media backend's contract tests (#1203) need the system's GStreamer with every element they use: the backend's
 # (playbin, appsrc, appsink; libgstapp-1.0 is loaded by appsrc and appsink) and the clip's (videotestsrc, jpegenc, avimux,
 # avidemux, jpegdec). Asked with gst-inspect-1.0 (gstreamer1.0-tools); where it or an element is missing, the class is left
 # out by name and report.md says what was missing. The unit tests of its bus mapping and installation pages run anyway.
-left_out=(--filter-not-class "ManagedWebEngine.Host.Headless.Tests.WindowsSandboxTests")
+left_out=(--filter-not-class "ManagedWebEngine.Host.Headless.Tests.WindowsSandboxTests"
+  --filter-not-class "ManagedWebEngine.Contracts.Tests.Media.MediaFoundationBackendContractTests")
 gstreamer_missing=""
 if ! command -v gst-inspect-1.0 > /dev/null 2>&1; then
   gstreamer_missing="gst-inspect-1.0 is not installed, so GStreamer and its elements cannot be checked (in the agent container GStreamer is not installed at all: no \`libgstreamer-1.0.so.0\`, and there is no root to install it)"
@@ -249,6 +251,7 @@ report="$results/report.md"
   if [ -n "$gstreamer_missing" ]; then
     echo "Left out by name: \`GStreamerMediaBackendContractTests\` (the media backend contract against the GStreamer backend: a clip generated with \`videotestsrc\` opens, plays, seeks and ends with red frames probed, and a clip whose codec no plugin decodes reports the missing plugin with its installation page): $gstreamer_missing. The unit tests of the bus message mapping and the installation pages run, the contract runs against the test backend, and the missing-plugin hint is shown from a simulated error (\`screenshots/media/missing-plugin.png\`)."
   fi
+  echo "Left out by name: \`MediaFoundationBackendContractTests\` (Contracts.Tests): the Media Foundation media backend needs Windows (Media Foundation, Direct3D 11, the H.264 sink writer of its test video); it runs in the Windows job of \`ci/github-actions/ci.yml\`."
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
   echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\` and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
   echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."

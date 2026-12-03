@@ -46,6 +46,7 @@
   <Folder Name="/src/Media/">
     <Project Path="src/Media/ManagedWebEngine.Media.Abstractions/ManagedWebEngine.Media.Abstractions.csproj" />
     <Project Path="src/Media/ManagedWebEngine.Media.GStreamer/ManagedWebEngine.Media.GStreamer.csproj" />
+    <Project Path="src/Media/ManagedWebEngine.Media.MediaFoundation/ManagedWebEngine.Media.MediaFoundation.csproj" />
   </Folder>
   <Folder Name="/src/Accessibility/">
     <Project Path="src/Accessibility/ManagedWebEngine.Accessibility/ManagedWebEngine.Accessibility.csproj" />
