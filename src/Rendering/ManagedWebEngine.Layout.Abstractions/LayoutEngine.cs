@@ -97,6 +97,9 @@ public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILine
 
     /// <summary>The nested documents of iframes; null lays every iframe out as an empty 300×150 box.</summary>
     public IFrameLookup? Frames { get; init; }
+
+    /// <summary>The state of video and audio elements (#1202); null lays them out with their poster and initial controls.</summary>
+    public IMediaLookup? Media { get; init; }
 }
 
 /// <summary>Walks the fragment tree in CSS painting order (CSS 2.2 Appendix E) and produces the display list for the viewport.</summary>

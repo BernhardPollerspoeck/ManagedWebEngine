@@ -411,6 +411,9 @@ public sealed class PaintPhase : IPaintPhase
                 case FrameFragment frame:
                     PaintFrame(frame, Add(parentPosition, frame.Offset));
                     break;
+                case MediaFragment media:
+                    PaintMedia(media, Add(parentPosition, media.Offset));
+                    break;
                 case LineFragment line:
                     foreach (var item in line.Children)
                     {
@@ -938,6 +941,146 @@ public sealed class PaintPhase : IPaintPhase
             Items.Add(new PopTransform());
             Items.Add(new PopClip());
         }
+
+        // A media element (#1202): the current frame from its external surface (object-fit resolved by layout, clipped to the
+        // content box), then the engine-drawn controls (MediaControlsLayout's parts).
+        private void PaintMedia(MediaFragment media, Point position)
+        {
+            if (media.Style.Visibility != Visibility.Visible || media.Size.Width <= 0 || media.Size.Height <= 0)
+            {
+                return;
+            }
+
+            var box = new Rect(position.X, position.Y, media.Size.Width, media.Size.Height);
+            if (media.ShowsVideo && media.Content?.Surface is { } surface)
+            {
+                var fit = media.VideoRect;
+                Items.Add(new PushClip(box, default));
+                Items.Add(new DrawSurface(surface, new Rect(position.X + fit.X, position.Y + fit.Y, fit.Width, fit.Height))
+                {
+                    Protected = media.Content.Protected,
+                });
+                Items.Add(new PopClip());
+            }
+
+            if (media.HasControls)
+            {
+                PaintMediaControls(media, position);
+            }
+        }
+
+        private void PaintMediaControls(MediaFragment media, Point position)
+        {
+            var state = media.Content?.Controls ?? new MediaControlsState(true, 0, double.NaN, [], false, 1);
+            var white = new Color(255, 255, 255, 255);
+            var bar = MediaControlsLayout.Bar(media.Size, media.IsVideo);
+            Items.Add(new PushClip(new Rect(position.X, position.Y, media.Size.Width, media.Size.Height), default));
+            Items.Add(new FillRect(Move(bar, position), media.IsVideo ? new Color(0, 0, 0, 150) : new Color(48, 48, 48, 255)));
+            foreach (var (part, local) in MediaControlsLayout.Parts(media.Size, media.IsVideo))
+            {
+                var r = Move(local, position);
+                var cx = r.X + r.Width / 2;
+                var cy = r.Y + r.Height / 2;
+                switch (part)
+                {
+                    case MediaControlPart.PlayPause when state.Paused:
+                        // A triangle pointing right, drawn as vertical lines that shrink towards its tip.
+                        for (var i = 0; i < 12; i++)
+                        {
+                            var half = 7 * (1 - i / 12f);
+                            Items.Add(new FillRect(new Rect(cx - 5 + i, cy - half, 1, half * 2), white));
+                        }
+
+                        break;
+                    case MediaControlPart.PlayPause:
+                        Items.Add(new FillRect(new Rect(cx - 6, cy - 7, 4, 14), white));
+                        Items.Add(new FillRect(new Rect(cx + 2, cy - 7, 4, 14), white));
+                        break;
+                    case MediaControlPart.Time when media.TimeLabel is { } label:
+                        var x = r.X;
+                        var baseline = cy - 6 + media.TimeLabelAscent;
+                        foreach (var run in label.Runs)
+                        {
+                            var positions = new Point[run.GlyphIds.Length];
+                            var pen = 0f;
+                            for (var i = 0; i < positions.Length; i++)
+                            {
+                                var offset = i < run.Offsets.Length ? run.Offsets[i] : default;
+                                positions[i] = new Point(pen + offset.X, offset.Y);
+                                pen += i < run.Advances.Length ? run.Advances[i] : 0;
+                            }
+
+                            Items.Add(new DrawGlyphs(run.Font, run.SizePx, new Point(x, baseline), run.GlyphIds, positions, white)
+                            {
+                                Synthesis = run.Synthesis,
+                            });
+                            x += run.Width;
+                        }
+
+                        break;
+                    case MediaControlPart.Timeline:
+                        var track = new Rect(r.X, cy - 2, r.Width, 4);
+                        Items.Add(new FillRect(track, new Color(255, 255, 255, 70)));
+                        var duration = state.Duration;
+                        if (duration > 0 && !double.IsInfinity(duration))
+                        {
+                            foreach (var (start, end) in state.Buffered)
+                            {
+                                var from = (float)Math.Clamp(start / duration, 0, 1);
+                                var to = (float)Math.Clamp(end / duration, 0, 1);
+                                Items.Add(new FillRect(new Rect(track.X + from * track.Width, track.Y, (to - from) * track.Width, track.Height),
+                                    new Color(255, 255, 255, 130)));
+                            }
+
+                            var played = (float)Math.Clamp(state.CurrentTime / duration, 0, 1) * track.Width;
+                            Items.Add(new FillRect(new Rect(track.X, track.Y, played, track.Height), white));
+                            var knob = new Size(6, 6);
+                            Items.Add(new FillRoundedRect(new Rect(track.X + played - 6, cy - 6, 12, 12), new CornerRadii(knob, knob, knob, knob), white));
+                        }
+
+                        break;
+                    case MediaControlPart.Mute:
+                        // A speaker: a small box and a cone, crossed out when muted.
+                        Items.Add(new FillRect(new Rect(cx - 8, cy - 3, 4, 6), white));
+                        for (var i = 0; i < 6; i++)
+                        {
+                            var half = 3 + i;
+                            Items.Add(new FillRect(new Rect(cx - 4 + i, cy - half, 1, half * 2), white));
+                        }
+
+                        if (state.Muted || state.Volume == 0)
+                        {
+                            Items.Add(new DrawLine(new Point(cx + 4, cy - 5), new Point(cx + 10, cy + 5), 2, white, LineStyle.Solid));
+                            Items.Add(new DrawLine(new Point(cx + 10, cy - 5), new Point(cx + 4, cy + 5), 2, white, LineStyle.Solid));
+                        }
+
+                        break;
+                    case MediaControlPart.Volume:
+                        var level = state.Muted ? 0 : (float)Math.Clamp(state.Volume, 0, 1);
+                        Items.Add(new FillRect(new Rect(r.X, cy - 2, r.Width, 4), new Color(255, 255, 255, 70)));
+                        Items.Add(new FillRect(new Rect(r.X, cy - 2, r.Width * level, 4), white));
+                        break;
+                    case MediaControlPart.Fullscreen:
+                        // Four corners.
+                        const float s = 14, t = 2, l = 5;
+                        var left = cx - s / 2;
+                        var top = cy - s / 2;
+                        Items.Add(new FillRect(new Rect(left, top, l, t), white));
+                        Items.Add(new FillRect(new Rect(left, top, t, l), white));
+                        Items.Add(new FillRect(new Rect(left + s - l, top, l, t), white));
+                        Items.Add(new FillRect(new Rect(left + s - t, top, t, l), white));
+                        Items.Add(new FillRect(new Rect(left, top + s - t, l, t), white));
+                        Items.Add(new FillRect(new Rect(left, top + s - l, t, l), white));
+                        Items.Add(new FillRect(new Rect(left + s - l, top + s - t, l, t), white));
+                        Items.Add(new FillRect(new Rect(left + s - t, top + s - l, t, l), white));
+                        break;
+                }
+            }
+
+            Items.Add(new PopClip());
+        }
+
+        private static Rect Move(Rect rect, Point by) => new(rect.X + by.X, rect.Y + by.Y, rect.Width, rect.Height);
 
         private void PaintImage(ImageFragment image, Point position)
         {

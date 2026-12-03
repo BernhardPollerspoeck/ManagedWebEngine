@@ -207,4 +207,20 @@ public sealed class UserAgentDefaultsTests
 
         Assert.Equal(Appearance.None, StyledDocument.Of(input).Appearance);
     }
+
+    [Fact]
+    public void Audio_without_controls_is_not_displayed_audio_with_controls_is_300_by_54_and_video_fits_contain()
+    {
+        var page = new StyledDocument();
+        var hidden = page.Add("audio");
+        var shown = page.Add("audio", ("controls", ""));
+        var video = page.Add("video");
+        page.Style();
+
+        Assert.Equal(Display.None, StyledDocument.Of(hidden).Display);
+        Assert.NotEqual(Display.None, StyledDocument.Of(shown).Display);
+        Assert.Equal(new LengthPercentageAuto(300, LengthKind.Length), StyledDocument.Of(shown).Width);
+        Assert.Equal(new LengthPercentageAuto(54, LengthKind.Length), StyledDocument.Of(shown).Height);
+        Assert.Equal(ObjectFit.Contain, StyledDocument.Of(video).ObjectFit);
+    }
 }
