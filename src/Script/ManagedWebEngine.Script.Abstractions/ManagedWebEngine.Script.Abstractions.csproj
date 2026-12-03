@@ -7,5 +7,7 @@
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
     <!-- The 2D canvas backend (#1200): the canvas bindings draw on the surface the host keeps per canvas element. -->
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Paint.Abstractions\ManagedWebEngine.Paint.Abstractions.csproj" />
+    <!-- The IndexedDB backend (#1196): the IndexedDB bindings work on the databases the host keeps per origin. -->
+    <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
   </ItemGroup>
 </Project>

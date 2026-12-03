@@ -351,9 +351,12 @@ internal sealed partial class JintRealm
         }
     }
 
-    private bool IsDetached(ObjectInstance buffer) => TypeConverter.ToBoolean(buffer.Get("detached"));
+    /// <summary>The realm's own constructor <paramref name="name"/> (Date, ArrayBuffer, Uint8Array, ...), taken before any page script ran.</summary>
+    internal ObjectInstance Constructor(string name) => _constructors[name];
 
-    private byte[] ReadBytes(ObjectInstance buffer)
+    internal bool IsDetached(ObjectInstance buffer) => TypeConverter.ToBoolean(buffer.Get("detached"));
+
+    internal byte[] ReadBytes(ObjectInstance buffer)
     {
         var view = (JsTypedArray)_engine.Construct(_constructors["Uint8Array"], buffer);
         var bytes = new byte[view.Length];
@@ -365,7 +368,7 @@ internal sealed partial class JintRealm
         return bytes;
     }
 
-    private ObjectInstance CreateBuffer(byte[] data)
+    internal ObjectInstance CreateBuffer(byte[] data)
     {
         var buffer = _engine.Construct(_constructors["ArrayBuffer"], JsNumber.Create(data.Length));
         var view = (JsTypedArray)_engine.Construct(_constructors["Uint8Array"], buffer);
@@ -377,7 +380,7 @@ internal sealed partial class JintRealm
         return buffer;
     }
 
-    private string ClassName(ObjectInstance obj) =>
+    internal string ClassName(ObjectInstance obj) =>
         obj.Get(((ObjectInstance)_engine.GetValue("Symbol")).Get("toStringTag")) is JsString tag ? $"A {tag}" : "This";
 
     private static DomException CloneError(string message) => new("DataCloneError", message);

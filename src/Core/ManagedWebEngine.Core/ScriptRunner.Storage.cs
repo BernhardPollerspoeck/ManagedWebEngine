@@ -5,7 +5,8 @@ using ManagedWebEngine.WebApi;
 namespace ManagedWebEngine.Core;
 
 /// <summary>
-/// localStorage, sessionStorage and document.cookie of the document's scripts (#1195). The areas are keyed by the document's
+/// localStorage, sessionStorage and document.cookie of the document's scripts (#1195), and their IndexedDB databases (#1196,
+/// keyed like localStorage). The areas are keyed by the document's
 /// serialized origin; every file: document shares the area "file://" (as in Chrome), other opaque origins have none. A change
 /// fires a storage event at the other documents of the origin that see the area, each as a task of its own.
 /// </summary>
@@ -30,6 +31,9 @@ internal sealed partial class ScriptRunner
             : page.Storage.Local(origin);
         return area is null ? null : new ScriptStorage(this, page, session, area);
     }
+
+    IIndexedDbOrigin? IScriptHost.GetIndexedDb() =>
+        _context is { } context && StorageOrigin is { } origin ? context.Page.Services.IndexedDb?.Open(origin) : null;
 
     void IScriptHost.SetStorageListener(ScriptCallback onStorage) => _storageListener = onStorage;
 

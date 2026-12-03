@@ -32,6 +32,12 @@ public sealed record EngineServices
     /// </summary>
     public IStorageBackend? Storage { get; init; }
 
+    /// <summary>
+    /// The IndexedDB databases of the engine's pages, per origin like <see cref="Storage"/> (#1196): in memory, a folder, or the
+    /// host's own persistence. Null: <c>indexedDB.open</c> throws a SecurityError.
+    /// </summary>
+    public IIndexedDbBackend? IndexedDb { get; init; }
+
     /// <summary>The HTTP cache shared by the engine's pages; without one every request goes to the network.</summary>
     public IHttpCache? HttpCache { get; init; }
 

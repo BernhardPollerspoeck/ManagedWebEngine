@@ -537,6 +537,15 @@ public interface IScriptHost
     void SetCookie(string text)
     {
     }
+
+    // IndexedDB (#1196).
+
+    /// <summary>
+    /// The IndexedDB databases of the document's origin (keyed like <see cref="GetStorage"/>); null when the document may not
+    /// have them (an opaque origin other than a file: document, or an engine without an IndexedDB backend), so
+    /// <c>indexedDB.open</c> fails with a SecurityError.
+    /// </summary>
+    ManagedWebEngine.WebApi.IIndexedDbOrigin? GetIndexedDb() => null;
 }
 
 /// <summary>
