@@ -10,6 +10,7 @@
     <Using Remove="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Media\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.Abstractions\ManagedWebEngine.Text.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Paint.Abstractions\ManagedWebEngine.Paint.Abstractions.csproj" />
