@@ -1,0 +1,95 @@
+using ManagedWebEngine.Contracts.Tests.Net;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Net.HttpClient;
+using static ManagedWebEngine.Core.Tests.TextSelectionTests;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// The network events of a page (#1211) with the real HTTP transport against a local server: sent only while the host has
+/// them on, one started, response and finished (or failed) per request in order, and the response bodies on request.
+/// </summary>
+public sealed class NetworkEventTests
+{
+    private static readonly PageId Id = TextSelectionTests.Page;
+
+    private const string Css = "p { color: blue }";
+
+    private static LocalHttpServer Server() => LocalHttpServer.Respond(request => request.Target switch
+    {
+        "/page" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+            "<link rel=stylesheet href=/site.css><p>Hi<img src=\"http://127.0.0.1:1/gone.png\"><img src=/missing.png>",
+            ("Content-Type", "text/html; charset=utf-8")),
+        "/site.css" => LocalHttpServer.Response("HTTP/1.1 200 OK", Css, ("Content-Type", "text/css"), ("X-Test", "yes")),
+        "/missing.png" => LocalHttpServer.Response("HTTP/1.1 404 Not Found", "nope", ("Content-Type", "text/plain")),
+        _ => LocalHttpServer.Response("HTTP/1.1 200 OK", "<p>start", ("Content-Type", "text/html")),
+    });
+
+    [Fact]
+    public async Task Requests_are_reported_in_order_only_while_enabled_and_their_bodies_can_be_fetched()
+    {
+        await using var server = Server();
+        await using var session = await Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/"));
+
+        await session.SendAsync(new SetNetworkEnabled(Id, true));
+        await session.SendAsync(new Navigate(Id, new NavigationId(2), server.Url("/page")));
+        var seen = new List<EngineMessage>();
+        await session.ReadUntilAsync<EngineMessage>(m =>
+        {
+            seen.Add(m);
+            return m is LoadStateChanged { State: LoadState.Complete } complete && complete.Navigation == new NavigationId(2);
+        });
+
+        var started = seen.OfType<NetworkRequestStarted>().ToList();
+        Assert.Equal(
+            [
+                ("GET", server.Url("/page"), NetworkResourceType.Document, ""),
+                ("GET", server.Url("/site.css"), NetworkResourceType.Stylesheet, server.Url("/page")),
+                ("GET", "http://127.0.0.1:1/gone.png", NetworkResourceType.Image, server.Url("/page")),
+                ("GET", server.Url("/missing.png"), NetworkResourceType.Image, server.Url("/page")),
+            ],
+            started.Select(s => (s.Method, s.Url, s.Type, s.Initiator)));
+        Assert.Equal(started.Count, started.Select(s => s.NetworkRequestId).Distinct().Count());
+        var css = started[1].NetworkRequestId;
+
+        // Each request: started, then the response, then finished; the unreachable image fails.
+        var cssMessages = seen.Where(m => m is NetworkRequestStarted s && s.NetworkRequestId == css
+            || m is NetworkResponseReceived r && r.NetworkRequestId == css || m is NetworkRequestFinished f && f.NetworkRequestId == css).ToList();
+        Assert.Collection(cssMessages,
+            m => Assert.IsType<NetworkRequestStarted>(m),
+            m =>
+            {
+                var response = Assert.IsType<NetworkResponseReceived>(m);
+                Assert.Equal((200, "OK", "text/css"), (response.Status, response.StatusText, response.MimeType));
+                Assert.Contains(new NetworkHeader("X-Test", "yes"), response.Headers);
+            },
+            m =>
+            {
+                var finished = Assert.IsType<NetworkRequestFinished>(m);
+                Assert.Equal(Css.Length, finished.Size);
+                Assert.InRange(finished.WaitMs, 0, finished.DurationMs);
+            });
+        Assert.Equal(404, seen.OfType<NetworkResponseReceived>().Single(r => r.NetworkRequestId == started[3].NetworkRequestId).Status);
+        var failed = Assert.Single(seen.OfType<NetworkRequestFailed>());
+        Assert.Equal(started[2].NetworkRequestId, failed.NetworkRequestId);
+        Assert.False(failed.Cancelled);
+
+        await session.SendAsync(new GetResponseBody(Id, 7, css));
+        var body = await session.ReadUntilAsync<ResponseBody>(b => b.RequestId == 7);
+        Assert.True(body.Found);
+        Assert.Equal(("text/css", Css), (body.MimeType, System.Text.Encoding.UTF8.GetString(body.Body)));
+
+        // Off: no events, and the bodies are dropped.
+        await session.SendAsync(new SetNetworkEnabled(Id, false));
+        await session.SendAsync(new Navigate(Id, new NavigationId(3), server.Url("/page")));
+        seen.Clear();
+        await session.ReadUntilAsync<EngineMessage>(m =>
+        {
+            seen.Add(m);
+            return m is LoadStateChanged { State: LoadState.Complete } complete && complete.Navigation == new NavigationId(3);
+        });
+        Assert.DoesNotContain(seen, m => m is NetworkRequestStarted or NetworkResponseReceived or NetworkRequestFinished or NetworkRequestFailed);
+        await session.SendAsync(new GetResponseBody(Id, 8, css));
+        Assert.False((await session.ReadUntilAsync<ResponseBody>(b => b.RequestId == 8)).Found);
+    }
+}
