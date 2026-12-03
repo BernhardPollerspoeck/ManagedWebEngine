@@ -18,23 +18,26 @@ public static class NetworkBroker
         {
             while (await broker.ReadAsync(request, cancellationToken).ConfigureAwait(false) == 1)
             {
-                NetworkStream? connection = null;
+                // A plain blocking connect: the socket is never registered with this process's event loop, and it is handed
+                // over whole. Disposing it normally would shut the connection down for the renderer too, so only this
+                // process's descriptor is closed.
+                var connection = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
                 try
                 {
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(2));
-                    connection = (NetworkStream)await IpcTransport.ConnectAsync(networkEndpoint, timeout.Token).ConfigureAwait(false);
+                    connection.Connect(new UnixDomainSocketEndPoint(networkEndpoint));
+                    var descriptor = (int)connection.SafeHandle.DangerousGetHandle();
+                    DescriptorPassing.Send(broker.Socket, descriptor);
+                    connection.SafeHandle.SetHandleAsInvalid();
+                    DescriptorPassing.Close(descriptor);
                 }
-                catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+                catch (SocketException)
                 {
                     // Not listening (it is being restarted): the renderer gets none and asks again.
+                    DescriptorPassing.Send(broker.Socket, -1);
                 }
-
-                // The renderer gets its own copy of the descriptor; the host's copy closes with the stream.
-                DescriptorPassing.Send(broker.Socket, connection is null ? -1 : (int)connection.Socket.SafeHandle.DangerousGetHandle());
-                if (connection is not null)
+                finally
                 {
-                    await connection.DisposeAsync().ConfigureAwait(false);
+                    connection.Dispose();
                 }
             }
         }

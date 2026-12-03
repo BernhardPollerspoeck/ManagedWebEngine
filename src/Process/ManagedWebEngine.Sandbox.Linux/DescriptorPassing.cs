@@ -44,6 +44,9 @@ public static unsafe class DescriptorPassing
         }
     }
 
+    /// <summary>Closes a descriptor of this process (after it was passed on).</summary>
+    public static void Close(int descriptor) => Native.close(descriptor);
+
     /// <summary>
     /// Waits for a descriptor on <paramref name="socket"/>: the received descriptor, or -1 when the other side had none.
     /// Throws <see cref="IOException"/> when the socket closed or failed.
