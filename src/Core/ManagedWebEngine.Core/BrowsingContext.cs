@@ -680,6 +680,8 @@ internal sealed class BrowsingContext : IDisposable
         DocumentPolicies.AddOrUpdate(document, enginePage ? CspList.Empty
             : parentDocument is not null ? CspOf(parentDocument)
             : new CspList(headerCsp).With(MetaPolicies(document)));
+        var documentCsp = CspOf(document);
+        _styleEngine.SetStyleAttributeFilter(document, documentCsp.Policies.Count == 0 ? null : StyleAttributeFilter(document, documentCsp));
 
         _referrerPolicy = MetaReferrerPolicy(document) ?? _responseReferrerPolicy
             ?? (parentDocument is not null ? Parent!._referrerPolicy : ReferrerPolicy.StrictOriginWhenCrossOrigin);
@@ -1594,6 +1596,26 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         return fallback ?? document.Url;
+    }
+
+    /// <summary>
+    /// CSP style-src-attr for the style engine: each element's style attribute is checked once per text, so a refusal is
+    /// reported once and not on every restyle.
+    /// </summary>
+    private Func<Element, string, bool> StyleAttributeFilter(Document document, CspList csp)
+    {
+        var decided = new System.Runtime.CompilerServices.ConditionalWeakTable<Element, Tuple<string, bool>>();
+        return (element, text) =>
+        {
+            if (decided.TryGetValue(element, out var decision) && decision.Item1 == text)
+            {
+                return decision.Item2;
+            }
+
+            var allowed = !Refused(csp.CheckInline(CspInline.StyleAttribute, text), document);
+            decided.AddOrUpdate(element, Tuple.Create(text, allowed));
+            return allowed;
+        };
     }
 
     /// <summary>The CSP list of a shown document; empty for a document the context has not shown (yet).</summary>
