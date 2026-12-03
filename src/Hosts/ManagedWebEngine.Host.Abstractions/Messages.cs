@@ -177,14 +177,20 @@ public sealed record FrameReady(PageId Page, long FrameId, int Width, int Height
     /// The places of protected surfaces that never reach the engine (#1201): the host shows the operating system's surface
     /// over each of them; the frame's own pixels there are the page beneath it. Empty for almost every frame.
     /// </summary>
-    public IReadOnlyList<FrameHole> Holes { get; init; } = [];
+    public FrameHole[] Holes { get; init; } = [];
+
+    public bool Equals(FrameReady? other) =>
+        other is not null && base.Equals(other) && FrameId == other.FrameId && Width == other.Width && Height == other.Height
+        && DeviceScale.Equals(other.DeviceScale) && Buffer.Equals(other.Buffer) && Holes.AsSpan().SequenceEqual(other.Holes);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), FrameId, Width, Height, DeviceScale, Buffer, Holes.Length);
 }
 
 /// <summary>
 /// A hole of a frame (#1201): the protected surface <paramref name="Surface"/> (the engine's surface id) covers this
 /// rectangle in frame pixels; the host composites the surface there.
 /// </summary>
-public sealed record FrameHole(long Surface, int X, int Y, int Width, int Height);
+public readonly record struct FrameHole(long Surface, int X, int Y, int Width, int Height);
 
 /// <summary>
 /// The document's scrollable size in CSS px changed; sent before the frame that shows it. A host that renders the whole page

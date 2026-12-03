@@ -105,6 +105,21 @@ public sealed class MessageSerializabilityTests
     }
 
     [Fact]
+    public void Frame_ready_travels_with_its_holes_over_the_wire()
+    {
+        var frame = new FrameReady(new PageId(2), 9, 800, 600, 1.5f, new FrameBufferHandle(1, 3200, 1_920_000))
+        {
+            Holes = [new FrameHole(42, 10, 20, 320, 180)],
+        };
+
+        var copy = Assert.IsType<FrameReady>(IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(frame)));
+
+        Assert.Equal(frame, copy);
+        Assert.Equal([new FrameHole(42, 10, 20, 320, 180)], copy.Holes);
+        Assert.NotEqual(frame, frame with { Holes = [] });
+    }
+
+    [Fact]
     public void A_message_without_or_with_an_unknown_type_is_rejected()
     {
         Assert.ThrowsAny<Exception>(() => IpcSerializer.DeserializeHostMessage("{\"Page\":{\"Value\":1}}"u8));

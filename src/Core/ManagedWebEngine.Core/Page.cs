@@ -846,7 +846,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     }
 
     // The protected surfaces' places in frame pixels (#1201), rounded outwards and kept inside the frame.
-    private IReadOnlyList<FrameHole> FrameHoles(IReadOnlyList<SurfaceHole> holes)
+    private FrameHole[] FrameHoles(IReadOnlyList<SurfaceHole> holes)
     {
         if (holes.Count == 0)
         {
@@ -866,7 +866,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             }
         }
 
-        return result;
+        return [.. result];
     }
 
     /// <summary>
