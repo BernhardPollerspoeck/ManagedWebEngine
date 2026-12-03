@@ -1,0 +1,117 @@
+using ManagedWebEngine.Conformance.Wpt;
+
+namespace ManagedWebEngine.Conformance.Wpt.Tests;
+
+public sealed class TestharnessResultTests
+{
+    [Fact]
+    public void Passed_subtests_are_counted()
+    {
+        var result = TestharnessResult.Parse(
+            """wpt-testharness-result {"status":0,"message":null,"tests":[{"name":"a","status":0,"message":null},{"name":"b","status":0,"message":null}]}""");
+
+        Assert.NotNull(result);
+        Assert.Equal(HarnessStatus.Ok, result.Status);
+        Assert.Equal(["a", "b"], result.Subtests.Select(subtest => subtest.Name));
+        Assert.Equal(2, result.Passed);
+        Assert.Equal(2, result.Total);
+    }
+
+    [Fact]
+    public void Failed_subtests_keep_their_message_and_do_not_count_as_passed()
+    {
+        var result = TestharnessResult.Parse(
+            """wpt-testharness-result {"status":0,"message":null,"tests":[{"name":"a","status":0,"message":null},{"name":"b","status":1,"message":"assert_equals: expected 1 but got 2"}]}""");
+
+        Assert.NotNull(result);
+        Assert.Equal(new Subtest("b", SubtestStatus.Fail, "assert_equals: expected 1 but got 2"), result.Subtests[1]);
+        Assert.Equal(1, result.Passed);
+        Assert.Equal(2, result.Total);
+    }
+
+    [Fact]
+    public void A_harness_timeout_keeps_the_subtests_reported_so_far()
+    {
+        var result = TestharnessResult.Parse(
+            """wpt-testharness-result {"status":2,"message":null,"tests":[{"name":"a","status":0,"message":null},{"name":"b","status":2,"message":"Test timed out"},{"name":"c","status":3,"message":null}]}""");
+
+        Assert.NotNull(result);
+        Assert.Equal(HarnessStatus.Timeout, result.Status);
+        Assert.Equal([SubtestStatus.Pass, SubtestStatus.Timeout, SubtestStatus.NotRun], result.Subtests.Select(subtest => subtest.Status));
+        Assert.Equal(1, result.Passed);
+        Assert.Equal(3, result.Total);
+    }
+
+    [Fact]
+    public void A_page_timeout_counts_as_one_failed_subtest()
+    {
+        var result = TestharnessResult.PageTimeout(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(HarnessStatus.Timeout, result.Status);
+        Assert.Equal("no result within 10 s", result.Message);
+        Assert.Equal(0, result.Passed);
+        Assert.Equal(1, result.Total);
+    }
+
+    [Fact]
+    public void A_harness_error_without_subtests_counts_as_one_failed_subtest()
+    {
+        var result = TestharnessResult.Parse("""wpt-testharness-result {"status":1,"message":"Uncaught ReferenceError: x is not defined","tests":[]}""");
+
+        Assert.NotNull(result);
+        Assert.Equal(HarnessStatus.Error, result.Status);
+        Assert.Equal("Uncaught ReferenceError: x is not defined", result.Message);
+        Assert.Equal(0, result.Passed);
+        Assert.Equal(1, result.Total);
+    }
+
+    [Fact]
+    public void A_harness_error_with_subtests_counts_the_subtests()
+    {
+        var result = TestharnessResult.Parse(
+            """wpt-testharness-result {"status":1,"message":"error","tests":[{"name":"a","status":0,"message":null}]}""");
+
+        Assert.NotNull(result);
+        Assert.Equal(1, result.Passed);
+        Assert.Equal(1, result.Total);
+    }
+
+    [Fact]
+    public void The_crash_line_of_testharness_js_parses_as_a_harness_error()
+    {
+        var result = TestharnessResult.Parse(TestharnessResult.HarnessCrashLine("testharness.js failed: Uncaught TypeError (line 151)"));
+
+        Assert.NotNull(result);
+        Assert.Equal(HarnessStatus.Error, result.Status);
+        Assert.Equal("testharness.js failed: Uncaught TypeError (line 151)", result.Message);
+        Assert.Empty(result.Subtests);
+    }
+
+    [Theory]
+    [InlineData("wpt-testharness-result {not json")]
+    [InlineData("wpt-testharness-result [1, 2]")]
+    public void An_unreadable_result_line_is_a_harness_error(string line)
+    {
+        var result = TestharnessResult.Parse(line);
+
+        Assert.NotNull(result);
+        Assert.Equal(HarnessStatus.Error, result.Status);
+        Assert.StartsWith("unreadable result", result.Message);
+        Assert.Equal(1, result.Total);
+    }
+
+    [Fact]
+    public void Other_console_lines_are_no_result()
+    {
+        Assert.Null(TestharnessResult.Parse("hello"));
+    }
+
+    [Theory]
+    [InlineData("<script src=/resources/testharness.js></script><script src=/resources/testharnessreport.js></script>", true)]
+    [InlineData("<link rel=match href=ref.html><script src=/resources/testharness.js></script>", false)]
+    [InlineData("<script>document.title = 'x'</script>", false)]
+    public void Only_testharness_pages_that_are_no_reftests_are_testharness_tests(string html, bool expected)
+    {
+        Assert.Equal(expected, Testharness.IsTestharnessTest(html));
+    }
+}
