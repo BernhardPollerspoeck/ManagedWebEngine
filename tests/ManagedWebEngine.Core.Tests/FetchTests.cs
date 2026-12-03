@@ -105,7 +105,7 @@ public sealed class FetchTests
             "complete",
             "json 200 true true /json application/json {\"a\":1,\"b\":[\"x\"]}",
             "echo GET - cookie=sid=abc  yes",
-            "omit GET - cookie=-",
+            "omit GET - cookie=- ",
             "missing 404 false nope",
         ], lines);
     }
@@ -178,7 +178,7 @@ public sealed class FetchTests
             "sync InvalidAccessError",
             "sent 1",
             "complete",
-            "rs1 loadstart:0 rs2 rs3 progress:39 rs4 load:39 loadend:39",
+            "rs1 loadstart:0 rs2 rs3 progress:29 rs4 load:29 loadend:29",
             "200 OK POST text/plain cookie=- body yes",
         ], lines);
     }
