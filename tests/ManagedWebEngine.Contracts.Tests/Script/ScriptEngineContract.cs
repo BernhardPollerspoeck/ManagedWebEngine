@@ -575,6 +575,92 @@ public abstract class ScriptEngineContract
         Assert.Equal("DataCloneError", error.Name);
     }
 
+    [Fact]
+    public void A_canceled_token_stops_the_running_script_and_every_later_one_as_a_limit()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var host = new RecordingHost();
+        using var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host)
+        {
+            Limits = ScriptLimits.Default with { Timeout = TimeSpan.FromSeconds(30) },
+            Cancellation = cancellation.Token,
+        });
+        realm.DefineGlobal("cancel", new ScriptFunction(_ =>
+        {
+            cancellation.Cancel();
+            return null;
+        }));
+
+        var running = realm.Evaluate(new ScriptSource("cancel(); while (true) {}", "https://example.test/busy.js"));
+        var later = realm.Evaluate(new ScriptSource("1 + 1", "https://example.test/later.js"));
+
+        Assert.Equal((ScriptErrorKind.Limit, "The script was terminated."), (running.Error?.Kind, running.Error?.Message));
+        Assert.Equal(ScriptErrorKind.Limit, later.Error?.Kind);
+    }
+
+    [Fact]
+    public void A_worker_scope_has_self_name_postMessage_onmessage_close_and_importScripts_but_no_window_or_document()
+    {
+        var host = new RecordingHost();
+        var port = new RecordingPort();
+        host.Imports["https://example.test/lib.js"] = "var fromLib = 'lib';";
+        using var realm = CreateEngine().CreateRealm(new ScriptRealmOptions("https://example.test/worker.js", host)
+        {
+            Worker = new ScriptWorkerScope(port, "w1"),
+        });
+
+        var result = realm.Evaluate(new ScriptSource("""
+            console.log(typeof window, typeof document, self === globalThis, name, typeof postMessage, typeof close, typeof fetch, String(self));
+            importScripts('lib.js');
+            onmessage = (e) => console.log('got', e.data.x, e instanceof MessageEvent);
+            postMessage({ from: fromLib });
+            """, "https://example.test/worker.js"));
+        Assert.True(result.Succeeded, result.Error?.Message);
+
+        // The scope's own port is started at once; a message on it becomes a message event at the global object.
+        var (startedPort, onMessage) = Assert.Single(host.StartedPorts);
+        Assert.Same(port, startedPort);
+        var incoming = new ClonedObject();
+        incoming.Properties.Add(new KeyValuePair<string, object?>("x", 7.0));
+        Assert.True(realm.Invoke(onMessage!, [new StructuredData(incoming, [])]).Succeeded);
+        realm.Evaluate(new ScriptSource("close();", "https://example.test/worker.js"));
+
+        Assert.Equal([
+            "Log undefined undefined true w1 function function function [object DedicatedWorkerGlobalScope] @https://example.test/worker.js:1",
+            "Log got 7 true @https://example.test/worker.js:3",
+        ], host.Console);
+        var sent = Assert.IsType<ClonedObject>(Assert.Single(port.Sent).Value);
+        Assert.Equal([new KeyValuePair<string, object?>("from", "lib")], sent.Properties);
+        Assert.True(host.WorkerClosed);
+    }
+
+    [Fact]
+    public void An_uncaught_error_of_a_listener_is_reported_to_the_host()
+    {
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource(
+            "document.body.addEventListener('x', () => { throw new TypeError('boom'); });\ndocument.body.dispatchEvent(new Event('x'));\nconsole.log('after');",
+            "https://example.test/app.js"));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var error = Assert.Single(host.Errors);
+        Assert.Equal(("TypeError: boom", "https://example.test/app.js", 1), (error.Message, error.Url, error.Line));
+        Assert.Equal("Log after @https://example.test/app.js:3", host.Console[^1]);
+    }
+
+    /// <summary>A message port that records what is posted on it.</summary>
+    private sealed class RecordingPort : IScriptMessagePort
+    {
+        public List<StructuredData> Sent { get; } = [];
+
+        public void PostMessage(StructuredData message) => Sent.Add(message);
+
+        public void Close()
+        {
+        }
+    }
+
     private const string PageUrl = "https://example.test/dom.html";
 
     private (IScriptRealm Realm, RecordingHost Host) CreateRealm(ScriptLimits? limits = null, Document? document = null)
@@ -833,6 +919,27 @@ public abstract class ScriptEngineContract
         public Dictionary<string, string> BaseUrls { get; } = [];
 
         void IScriptHost.Console(ScriptConsoleLevel level, string text, string url, int line) => Console.Add($"{level} {text} @{url}:{line}");
+
+        /// <summary>The errors the realm reported (ReportError), also written to <see cref="Console"/> as the default does.</summary>
+        public List<ScriptError> Errors { get; } = [];
+
+        public void ReportError(ScriptError error)
+        {
+            Errors.Add(error);
+            Console.Add($"Error Uncaught {error.Message} @{error.Url}:{error.Line}");
+        }
+
+        public List<(IScriptMessagePort Port, ScriptCallback? Callback)> StartedPorts { get; } = [];
+
+        public void StartPort(IScriptMessagePort port, ScriptCallback? onMessage) => StartedPorts.Add((port, onMessage));
+
+        public Dictionary<string, string> Imports { get; } = [];
+
+        public ScriptSource? ImportScript(string url) => Imports.TryGetValue(url, out var text) ? new ScriptSource(text, url) : null;
+
+        public bool WorkerClosed { get; private set; }
+
+        public void CloseWorker() => WorkerClosed = true;
 
         public int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat)
         {

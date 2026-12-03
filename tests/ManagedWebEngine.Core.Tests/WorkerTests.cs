@@ -215,17 +215,22 @@ public sealed class WorkerTests
         var (pagePort, workerPort) = ScriptMessagePort.CreatePair();
         var worker = new DedicatedWorker("https://example.test/busy.js", new ScriptWorkerOptions(false, string.Empty), pagePort, workerPort,
             created => new ScriptRunner(new JintScriptEngine(), new Document(Url.TryParse("https://example.test/busy.js", null, out var url) ? url! : throw new InvalidOperationException()), new AngleSharpHtmlParser(),
-                cssParser, new AngleSharpStyleEngine(cssParser), limits, (_, _, _, _) => { }, (_, _) => null, (_, _) => null,
+                cssParser, new AngleSharpStyleEngine(cssParser), limits,
+                (_, text, _, _) =>
+                {
+                    // Logged by the script itself, right before it enters the loop.
+                    if (text == "looping")
+                    {
+                        started.TrySetResult();
+                    }
+                },
+                (_, _) => null, (_, _) => null,
                 (_, _) => Task.FromException<ScriptResponse>(new InvalidOperationException("No network in this test.")),
                 _ => Task.FromResult<ScriptSource?>(null), worker: created),
-            _ =>
-            {
-                started.TrySetResult();
-                return Task.FromResult<ScriptSource?>(new ScriptSource("while (true) {}", "https://example.test/busy.js"));
-            },
+            _ => Task.FromResult<ScriptSource?>(new ScriptSource("console.log('looping'); while (true) {}", "https://example.test/busy.js")),
             _ => { }, _ => { });
         await started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.False(worker.Join(TimeSpan.Zero), "The worker's script ended on its own.");
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         worker.Terminate();

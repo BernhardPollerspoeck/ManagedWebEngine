@@ -29,6 +29,8 @@ internal sealed partial class ScriptRunner
                 }
             }, null),
             fault => page.Post(_ => _console(ConsoleLevel.Error, $"The worker {url} failed: {fault.Message}", url, 0), null));
+        // Workers that ended (terminate, close) are let go, so a page that starts many short-lived ones does not keep them.
+        _workers.RemoveAll(started => started.Ended);
         _workers.Add(worker);
         return worker;
     }
