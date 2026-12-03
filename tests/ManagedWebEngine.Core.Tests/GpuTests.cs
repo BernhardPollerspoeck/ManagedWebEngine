@@ -1,0 +1,426 @@
+using ManagedWebEngine.Compositor;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Gpu;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Images;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Layout.Block;
+using ManagedWebEngine.Layout.Inline;
+using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.Jint;
+using ManagedWebEngine.Text.HarfBuzz;
+using ManagedWebEngine.Text.Unicode;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// The WebGPU bindings (#1219) over a test double of the GPU contract, through the real stack (Jint, Core, paint): no GPU
+/// needed. The contract itself is tested against wgpu in the contract tests.
+/// </summary>
+public sealed class GpuTests
+{
+    private const int Width = 200;
+    private const int Height = 100;
+    private static readonly PageId Page = new(1);
+
+    private const string Html = """
+        <!DOCTYPE html><style>body{margin:0}canvas{display:block}</style>
+        <canvas id="c" width="100" height="50"></canvas><p id="after">before</p>
+        <script>
+          window.adapterResult = navigator.gpu.requestAdapter().then((adapter) => {
+            document.getElementById('after').textContent = 'went on';
+            return adapter === null ? 'null' : adapter.info.device;
+          });
+        </script>
+        """;
+
+    [Fact]
+    public async Task Without_an_adapter_requestAdapter_resolves_to_null_and_the_page_goes_on()
+    {
+        await using var session = await Session.OpenAsync(new FakeGpu(hasAdapter: false));
+
+        var answer = await session.EvaluateAsync("window.adapterResult.then((r) => r + ' ' + document.getElementById('after').textContent)");
+
+        Assert.Equal("\"null went on\"", answer);
+    }
+
+    [Fact]
+    public async Task Device_calls_pass_through_with_their_descriptors_data_and_error_scopes()
+    {
+        var gpu = new FakeGpu(hasAdapter: true);
+        await using var session = await Session.OpenAsync(gpu);
+
+        var answer = await session.EvaluateAsync("""
+            (async () => {
+              const adapter = await navigator.gpu.requestAdapter();
+              const device = await adapter.requestDevice();
+              const buffer = device.createBuffer({ size: 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.VERTEX });
+              device.queue.writeBuffer(buffer, 0, new Float32Array([1, 2]));
+              device.pushErrorScope('validation');
+              const error = await device.popErrorScope();
+              let thrown = '';
+              try { device.createTexture({ size: [1, 1], format: 'no-such-format', usage: 0 }); } catch (e) { thrown = e.constructor.name; }
+              return [adapter.info.device, navigator.gpu.getPreferredCanvasFormat(), buffer.size, error.constructor.name, error.message, thrown].join('|');
+            })()
+            """);
+
+        Assert.Equal("\"Fake GPU|bgra8unorm|8|GPUValidationError|scope error|TypeError\"", answer);
+        var created = Assert.Single(gpu.Device!.Buffers);
+        Assert.Equal((8ul, GpuBufferUsage.CopyDst | GpuBufferUsage.Vertex), (created.Size, created.Usage));
+        Assert.Equal(new byte[] { 0, 0, 128, 63, 0, 0, 0, 64 }, gpu.Device.Written);
+    }
+
+    [Fact]
+    public async Task A_canvas_with_a_webgpu_context_shows_its_presented_frame_and_has_no_2d_context()
+    {
+        await using var session = await Session.OpenAsync(new FakeGpu(hasAdapter: true));
+
+        var answer = await session.EvaluateAsync("""
+            (async () => {
+              const adapter = await navigator.gpu.requestAdapter();
+              const device = await adapter.requestDevice();
+              const canvas = document.getElementById('c');
+              const context = canvas.getContext('webgpu');
+              context.configure({ device, format: 'bgra8unorm' });
+              const texture = context.getCurrentTexture();
+              return [context === canvas.getContext('webgpu'), canvas.getContext('2d'), texture.width, texture.height].join('|');
+            })()
+            """);
+        Assert.Equal("\"true||100|50\"", answer);
+        // The fake presents lime (BGRA 0, 255, 0, 255) at the canvas's place.
+        var frame = await session.FrameAsync(pixels => Pixel(pixels, 50, 25) is [0, 255, 0, 255]);
+        Assert.Equal((byte[])[0, 255, 0, 255], Pixel(frame, 99, 49));
+    }
+
+    private static byte[] Pixel(byte[] bgra, int x, int y) => bgra.AsSpan((y * Width + x) * 4, 4).ToArray();
+
+    private sealed class Session : IAsyncDisposable
+    {
+        private readonly IEngineConnection _connection;
+        private readonly IAsyncEnumerator<EngineMessage> _messages;
+        private readonly CancellationTokenSource _timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        private long _requests;
+        private byte[]? _lastFrame;
+
+        private Session(IEngineConnection connection)
+        {
+            _connection = connection;
+            _timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            _messages = connection.ReadMessagesAsync(_timeout.Token).GetAsyncEnumerator(_timeout.Token);
+        }
+
+        public static async Task<Session> OpenAsync(IGpu gpu)
+        {
+            var session = new Session(InProcessEngine.Start(Services(gpu)));
+            await session.SendAsync(new CreatePage(Page, Width, Height, 1));
+            await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(Html)));
+            var complete = false;
+            while (await session._messages.MoveNextAsync())
+            {
+                switch (session._messages.Current)
+                {
+                    case LoadStateChanged { State: LoadState.Complete }:
+                        complete = true;
+                        break;
+                    case FrameReady frame:
+                        await session.SendAsync(new FrameAck(Page, frame.FrameId));
+                        if (complete)
+                        {
+                            return session;
+                        }
+
+                        break;
+                }
+            }
+
+            throw new InvalidOperationException("The engine ended before the page loaded.");
+        }
+
+        public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
+
+        /// <summary>The JSON of the awaited result of the expression.</summary>
+        public async Task<string?> EvaluateAsync(string expression)
+        {
+            var id = ++_requests;
+            await SendAsync(new EvaluateScript(Page, id, expression, true, true, null));
+            while (await _messages.MoveNextAsync())
+            {
+                switch (_messages.Current)
+                {
+                    case ScriptEvaluated answer when answer.RequestId == id:
+                        return answer.Exception is { } exception ? "exception: " + exception.Text : answer.Result?.Json;
+                    case FrameReady frame:
+                        // A frame may come before the answer: kept for FrameAsync.
+                        _lastFrame = _connection.Frames.GetPixels(frame.Buffer).ToArray();
+                        await SendAsync(new FrameAck(Page, frame.FrameId));
+                        break;
+                }
+            }
+
+            throw new InvalidOperationException("The engine ended before the answer.");
+        }
+
+        /// <summary>The last frame received, or the next one, that matches.</summary>
+        public async Task<byte[]> FrameAsync(Func<byte[], bool> matches)
+        {
+            if (_lastFrame is { } last && matches(last))
+            {
+                return last;
+            }
+
+            while (await _messages.MoveNextAsync())
+            {
+                if (_messages.Current is FrameReady frame)
+                {
+                    var pixels = _connection.Frames.GetPixels(frame.Buffer).ToArray();
+                    await SendAsync(new FrameAck(Page, frame.FrameId));
+                    if (matches(pixels))
+                    {
+                        return pixels;
+                    }
+                }
+            }
+
+            throw new InvalidOperationException("The engine ended before the frame.");
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _messages.DisposeAsync();
+            await _connection.DisposeAsync();
+            _timeout.Dispose();
+        }
+    }
+
+    private static EngineServices Services(IGpu gpu)
+    {
+        var paint = new SkiaPaintBackend();
+        return Fakes.Services() with
+        {
+            Html = new AngleSharpHtmlParser(),
+            CssParser = new AngleSharpCssParser(),
+            StyleEngine = parser => new AngleSharpStyleEngine(parser),
+            Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
+            Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
+            LineBreaker = new UnicodeLineBreaker(),
+            BidiResolver = new UnicodeBidiResolver(),
+            Layout = services => new LayoutEngine(services),
+            FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
+                new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
+            PaintPhase = new PaintPhase(),
+            Paint = paint,
+            Compositor = new LayerCompositor(paint),
+            Script = new JintScriptEngine(),
+            Gpu = gpu,
+        };
+    }
+
+    // ---- the test double of the GPU contract ----
+
+    private sealed class FakeGpu(bool hasAdapter) : IGpu, IGpuAdapter
+    {
+        public FakeDevice? Device { get; private set; }
+
+        public string PreferredCanvasFormat => "bgra8unorm";
+
+        public GpuAdapterInfo Info => new("Fake", "", "Fake GPU", "");
+
+        public bool IsFallbackAdapter => true;
+
+        public IReadOnlyDictionary<string, double> Limits => new Dictionary<string, double> { ["maxBindGroups"] = 4 };
+
+        public IGpuAdapter? RequestAdapter(GpuRequestAdapterOptions options) => hasAdapter ? this : null;
+
+        public IGpuCanvasContext CreateCanvasContext(int width, int height) => new FakeCanvasContext(width, height);
+
+        public IGpuDevice RequestDevice(string? label = null) => Device = new FakeDevice();
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class FakeDevice : IGpuDevice, IGpuQueue
+    {
+        public List<FakeBuffer> Buffers { get; } = [];
+
+        public byte[] Written { get; private set; } = [];
+
+        public IGpuQueue Queue => this;
+
+        public IReadOnlyDictionary<string, double> Limits => new Dictionary<string, double>();
+
+        public event Action<GpuError>? UncapturedError
+        {
+            add { }
+            remove { }
+        }
+
+        public event Action<string, string>? Lost
+        {
+            add { }
+            remove { }
+        }
+
+        public IGpuBuffer CreateBuffer(GpuBufferDescriptor descriptor)
+        {
+            var buffer = new FakeBuffer(descriptor.Size, descriptor.Usage);
+            Buffers.Add(buffer);
+            return buffer;
+        }
+
+        public IGpuTexture CreateTexture(GpuTextureDescriptor descriptor) => descriptor.Format == "no-such-format"
+            ? throw new ArgumentException("'no-such-format' is not a valid value for GPUTextureFormat.")
+            : new FakeTexture(descriptor.Size);
+
+        public IGpuSampler CreateSampler(GpuSamplerDescriptor descriptor) => new FakeObject();
+
+        public IGpuShaderModule CreateShaderModule(string code, string? label = null) => new FakeObject();
+
+        public IGpuBindGroupLayout CreateBindGroupLayout(IReadOnlyList<GpuBindGroupLayoutEntry> entries, string? label = null) => new FakeObject();
+
+        public IGpuPipelineLayout CreatePipelineLayout(IReadOnlyList<IGpuBindGroupLayout> bindGroupLayouts, string? label = null) => new FakeObject();
+
+        public IGpuBindGroup CreateBindGroup(IGpuBindGroupLayout layout, IReadOnlyList<GpuBindGroupEntry> entries, string? label = null) => new FakeObject();
+
+        public IGpuRenderPipeline CreateRenderPipeline(GpuRenderPipelineDescriptor descriptor) => throw new NotSupportedException();
+
+        public IGpuComputePipeline CreateComputePipeline(GpuComputePipelineDescriptor descriptor) => throw new NotSupportedException();
+
+        public IGpuCommandEncoder CreateCommandEncoder(string? label = null) => throw new NotSupportedException();
+
+        public void PushErrorScope(string filter)
+        {
+        }
+
+        public GpuError? PopErrorScope() => new("validation", "scope error");
+
+        public void Destroy()
+        {
+        }
+
+        public void Submit(IReadOnlyList<IGpuCommandBuffer> commandBuffers)
+        {
+        }
+
+        public void WriteBuffer(IGpuBuffer buffer, ulong bufferOffset, ReadOnlySpan<byte> data) => Written = data.ToArray();
+
+        public void WriteTexture(GpuImageCopyTexture destination, ReadOnlySpan<byte> data, GpuTextureDataLayout layout, GpuExtent3D size)
+        {
+        }
+
+        public void WaitIdle()
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class FakeBuffer(ulong size, uint usage) : IGpuBuffer
+    {
+        public ulong Size => size;
+
+        public uint Usage => usage;
+
+        public bool Map(uint mode, ulong offset, ulong size) => true;
+
+        public byte[] ReadMapped(ulong offset, ulong size) => new byte[size];
+
+        public void WriteMapped(ulong offset, ReadOnlySpan<byte> data)
+        {
+        }
+
+        public void Unmap()
+        {
+        }
+
+        public void Destroy()
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class FakeTexture(GpuExtent3D size) : IGpuTexture
+    {
+        public GpuExtent3D Size => size;
+
+        public string Format => "bgra8unorm";
+
+        public uint Usage => GpuTextureUsage.RenderAttachment;
+
+        public string Dimension => "2d";
+
+        public uint MipLevelCount => 1;
+
+        public uint SampleCount => 1;
+
+        public IGpuTextureView CreateView(GpuTextureViewDescriptor? descriptor = null) => new FakeObject();
+
+        public void Destroy()
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class FakeObject : IGpuSampler, IGpuShaderModule, IGpuBindGroupLayout, IGpuPipelineLayout, IGpuBindGroup, IGpuTextureView
+    {
+        public void Dispose()
+        {
+        }
+    }
+
+    // Presents a lime frame of its size after every getCurrentTexture().
+    private sealed class FakeCanvasContext(int width, int height) : IGpuCanvasContext
+    {
+        private FakeTexture? _current;
+
+        public int Width => width;
+
+        public int Height => height;
+
+        public void Resize(int width, int height)
+        {
+        }
+
+        public void Configure(IGpuDevice device, string format, uint usage, string alphaMode)
+        {
+        }
+
+        public void Unconfigure()
+        {
+        }
+
+        public IGpuTexture GetCurrentTexture() => _current ??= new FakeTexture(new GpuExtent3D((uint)width, (uint)height));
+
+        public Bitmap? Present()
+        {
+            if (_current is null)
+            {
+                return null;
+            }
+
+            _current = null;
+            var pixels = new byte[width * height * 4];
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]) = ((byte)0, (byte)255, (byte)0, (byte)255);
+            }
+
+            return new Bitmap(width, height, width * 4, pixels);
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+}
