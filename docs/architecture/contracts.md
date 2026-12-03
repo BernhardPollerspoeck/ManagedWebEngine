@@ -1487,6 +1487,7 @@ ManagedWebEngine.Layout.Abstractions     → Dom, Css.Abstractions, Text.Abstrac
 ManagedWebEngine.Script.Abstractions     → Dom, Paint.Abstractions (the 2D canvas surface, #1200)
 ManagedWebEngine.Host.Abstractions       (no references)
 ManagedWebEngine.UrlCheck.Abstractions   (no references; the host's URL check, #1194)
+ManagedWebEngine.WebApi.Abstractions     (no references; the localStorage backend, one area per origin, #1195)
 
 ManagedWebEngine.Net.HttpClient          → Net.Abstractions, Dom
 ManagedWebEngine.Net.Cookies             → Net.Abstractions, Dom
@@ -1500,12 +1501,13 @@ ManagedWebEngine.Images.Skia             → Images.Abstractions, Dom           
 ManagedWebEngine.Paint.Skia              → Paint.Abstractions, Text.Abstractions, Images.Abstractions, Dom   + SkiaSharp
 ManagedWebEngine.Layout                  → Layout.Abstractions, Css.Abstractions, Text.Abstractions, Images.Abstractions, Paint.Abstractions, Dom
 ManagedWebEngine.Compositor              → Paint.Abstractions, Images.Abstractions, Dom   (ICompositor; rasterizes through the IPaintBackend it is given, #1201)
+ManagedWebEngine.WebApi.Storage          → WebApi.Abstractions   (the in-memory and the file storage backend, #1195)
 
 ManagedWebEngine.Accessibility           → Dom, Css.Abstractions, Layout.Abstractions, Host.Abstractions   (a library of the engine, no contract of its own)
 
 ManagedWebEngine.Security                → Dom, Net.Abstractions   (origin, same-site, referrer policy and CORS logic; a library of the engine, no contract of its own)
 
-ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, UrlCheck.Abstractions, Accessibility, Security
+ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, UrlCheck.Abstractions, WebApi.Abstractions, Accessibility, Security
 
 ManagedWebEngine.Sandbox.Abstractions    (no references; the renderer sandbox's options)
 ManagedWebEngine.Sandbox.Linux           → Sandbox.Abstractions (seccomp filter, descriptor passing, the namespace launcher's logic; no package)
@@ -2495,3 +2497,15 @@ The engine ships only the contract; the host fills it in (Vandle: Google Safe Br
 | 6 DevTools | — | `DevToolsView` has three tabs: Elements (as before), Console (`ConsoleMessage` lines filtered by level, a source link per line that raises `SourceLinkClicked(Url, Line)` for the host, which shows sources; an input line with history (Up/Down) that sends `EvaluateScript` in the object group "console"; objects of a result expand through `GetRemoteProperties`; Clear releases the group) and Network (a table in start order with name, method, status, type, size and time, a filter by type, Preserve log (otherwise `NavigationStarted` clears the table), Clear, and a detail pane with general data, timing, response headers and the response as text or image through `GetResponseBody`). Opening the inspector sends `SetNetworkEnabled(true)`, closing it `false` | the ticket |
 
 Not done: the CDP server does not map the network events to the CDP Network domain yet (its `Network.enable` still succeeds without events); that needs `requestWillBeSent`/`responseReceived`/`loadingFinished`/`loadingFailed` and `Network.getResponseBody` on top of these messages, a follow-up. The request headers are not reported (the loader adds cookies per hop); requests of documents in other processes (site isolation) show under their own frame page, not in the inspector of the top-level page. Throttling, request blocking, HAR export and the debugger are out of scope.
+
+### 9.48 Web storage and document.cookie (#1195)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| plan, project list | `ManagedWebEngine.WebApi.Abstractions`, `ManagedWebEngine.WebApi.Storage` | new contract `src/WebApi/ManagedWebEngine.WebApi.Abstractions` (namespace `ManagedWebEngine.WebApi`, no references, no package): `IStorageBackend.Open(string origin)` → `IStorageArea` (`Origin`, `Quota`, `Usage`, `Keys` in the order first set, `Get`, `Set` (false and no change beyond the quota), `Remove`, `Clear`), `StorageQuota` (`DefaultBytes` 5 MiB, `SizeOf` two bytes per UTF-16 code unit of key and value). `src/WebApi/ManagedWebEngine.WebApi.Storage`: `MemoryStorageBackend` and `FileStorageBackend(folder)` (one JSON file per origin, the origin escaped as the file name, written through a temporary file after every change) | the host fills the persistence (Vandle stores its data itself); the origin is a string (the serialized origin, `"file://"` for file: documents), so the contract needs no reference |
+| 4.8 Core | — | `EngineServices.Storage` (optional; null: `localStorage` throws SecurityError). Areas are keyed by the document's serialized origin; every file: document shares `"file://"` (as in Chrome); other opaque origins have no storage (SecurityError). `sessionStorage` lives in memory per page and origin (shared by the page's frames). A change fires a storage event at every other document of the origin that sees the area: localStorage in every page of the engine, sessionStorage in the same page, each as a task of its own | the plan's per-origin storage on the origin model of #1191 |
+| 3.3 Script | — | `IScriptHost.GetStorage(session)` → `IScriptStorage` (`Keys`, `GetItem`, `SetItem` false beyond the quota, `RemoveItem`, `Clear`), `SetStorageListener(callback)` (("local"/"session", key, old, new, url)), `GetCookie()`, `SetCookie(text)`; all with defaults, so other hosts are unchanged. Script.Jint: `StorageBindings` (JavaScript on native operations): `Storage` with getItem/setItem/removeItem/clear/key/length and named properties (a Proxy), QuotaExceededError, `StorageEvent`, `onstorage`, `document.cookie` | the bindings reach the areas only through the host, as fetch and WebSocket do |
+| 4.1 Net | — | `CookieContext.FromScript` (and `CookieContext.Script(topLevelUrl)`): the store leaves out HttpOnly cookies, ignores a cookie with HttpOnly and one that would replace an HttpOnly cookie (RFC 6265bis "non-HTTP API"); carried over the network process's wire | the HttpOnly rules belong in the store, which alone knows the stored cookies |
+| hosts | — | headless host (so the MCP server and the test browser) and the renderer program: `MemoryStorageBackend`; demo: `FileStorageBackend` under `%LOCALAPPDATA%/ManagedWebEngine/Storage` (`~/.local/share/...` on Linux) | the ticket |
+
+Not done: out of process each renderer has its own in-memory localStorage, so pages in different renderer processes neither share items nor get each other's storage events. IndexedDB, the Cookie Store API and partitioned storage are out of scope.
