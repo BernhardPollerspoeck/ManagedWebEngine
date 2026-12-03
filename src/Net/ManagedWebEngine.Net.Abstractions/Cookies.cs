@@ -31,6 +31,16 @@ public interface ICookieStore
 /// <param name="IsTopLevelNavigation">True for the request of a top-level document (every hop of its redirect chain).</param>
 public sealed record CookieContext(Url? SiteForCookies, bool IsTopLevelNavigation)
 {
+    /// <summary>
+    /// True for a script's <c>document.cookie</c> (RFC 6265bis "non-HTTP API"): <see cref="ICookieStore.GetCookies"/> leaves out
+    /// HttpOnly cookies, and <see cref="ICookieStore.SetCookies"/> ignores a cookie with HttpOnly and one that would replace an
+    /// HttpOnly cookie.
+    /// </summary>
+    public bool FromScript { get; init; }
+
+    /// <summary>A script's <c>document.cookie</c> in a document whose top-level document is at <paramref name="topLevelUrl"/>.</summary>
+    public static CookieContext Script(Url topLevelUrl) => new(topLevelUrl, false) { FromScript = true };
+
     /// <summary>A top-level navigation started by the host or the user (address bar, link click handled by the host).</summary>
     public static CookieContext Navigation { get; } = new(null, true);
 
