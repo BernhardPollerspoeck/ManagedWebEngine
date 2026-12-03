@@ -24,9 +24,18 @@ mkdir -p "$results/trx" "$results/screenshots"
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
 
 # The renderer's Windows sandbox (AppContainer, job object) is tested in the Windows CI job only: left out here by name.
+# The GStreamer media backend's playback tests (#1203) need the system's GStreamer: left out by name where its core library
+# is not installed (as in the agent container); the unit tests of its bus mapping and installation pages run anyway.
+left_out=(--filter-not-class "ManagedWebEngine.Host.Headless.Tests.WindowsSandboxTests")
+gstreamer_missing=0
+if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep -q 'libgstreamer-1\.0\.so\.0' \
+  && ! ls /usr/lib/libgstreamer-1.0.so.0 /usr/lib64/libgstreamer-1.0.so.0 /usr/lib/*/libgstreamer-1.0.so.0 > /dev/null 2>&1; then
+  gstreamer_missing=1
+  left_out+=(--filter-not-class "ManagedWebEngine.Media.GStreamer.Tests.GStreamerPlaybackTests")
+fi
 dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress \
   --results-directory "$results/trx" --report-xunit-trx \
-  --filter-not-class "ManagedWebEngine.Host.Headless.Tests.WindowsSandboxTests" 2>&1 | tee "$results/dotnet-test.log"
+  "${left_out[@]}" 2>&1 | tee "$results/dotnet-test.log"
 status=${PIPESTATUS[0]}
 
 # The html5lib tree-construction suite: its numbers go into report.md, its failures never change the exit code.
@@ -226,6 +235,9 @@ report="$results/report.md"
   # The renderer sandbox's namespace test (#1217) needs unprivileged user namespaces; it is skipped where they are disabled.
   if ! command -v unshare > /dev/null 2>&1 || ! unshare --user --map-root-user --net --pid --fork true > /dev/null 2>&1; then
     echo "Left out by name: \`SandboxTests.Full_sandbox_hides_the_home_folder_from_the_renderer\` (skipped): this machine does not allow unprivileged user namespaces (\`unshare\` fails with \"Operation not permitted\" in the agent container), so renderers run with the seccomp filter only and the mount view that hides \`\$HOME\` cannot be tested. The filter tests (socket and execve fail) run."
+  fi
+  if [ "$gstreamer_missing" -eq 1 ]; then
+    echo "Left out by name: \`GStreamerPlaybackTests\` (the GStreamer media backend playing, seeking and ending a clip generated with \`videotestsrc\`, frames probed): GStreamer is not installed on this machine (no \`libgstreamer-1.0.so.0\`, as in the agent container, which has no root to install it). The unit tests of the bus message mapping and the installation pages run, and the missing-plugin hint is shown from a simulated error (\`screenshots/media/missing-plugin.png\`)."
   fi
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
   echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\` and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."

@@ -565,6 +565,11 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         Fire("loadstart");
         if (_selected is not { } selected)
         {
+            if (_owner.Backend is null)
+            {
+                _notice = new MediaNotice(NotAvailable);
+            }
+
             Fail(4, "MEDIA_ELEMENT_ERROR: No supported source was found.");
             return;
         }
