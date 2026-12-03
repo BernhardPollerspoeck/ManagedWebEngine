@@ -482,6 +482,21 @@ public sealed class WebView : Control
 
                 break;
 
+            case UnsafeUrlBackRequested:
+                // "Back to safety": the previous entry, or about:blank in place of the flagged one when there is none.
+                if (CanGoBack)
+                {
+                    GoBack();
+                }
+                else
+                {
+                    _history.Replace("about:blank");
+                    OnHistoryChanged();
+                    SendNavigate("about:blank");
+                }
+
+                break;
+
             case NavigationRequested requested:
                 // A script set location: a new entry, or with Replace the current one replaced (location.replace, reload).
                 if (requested.Replace)

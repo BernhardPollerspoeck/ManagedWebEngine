@@ -151,6 +151,23 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task Back_to_safety_goes_back_when_the_history_allows_it_and_otherwise_replaces_the_entry_with_about_blank() => Run((view, engine) =>
+    {
+        // The flagged page is the first entry: nothing to go back to, so about:blank takes its place.
+        engine.Deliver(new UnsafeUrlBackRequested(Page, "https://start.test/"));
+        Pump(() => LastNavigate(engine).Url == "about:blank");
+        Assert.Equal(["about:blank"], view.History.Entries);
+        Assert.False(view.CanGoBack);
+
+        view.Navigate("https://bad.test/");
+        Pump(() => view.CanGoBack);
+        engine.Deliver(new UnsafeUrlBackRequested(Page, "https://bad.test/"));
+        Pump(() => !view.CanGoBack);
+        Assert.Equal("about:blank", LastNavigate(engine).Url);
+        Assert.Equal(["about:blank", "https://bad.test/"], view.History.Entries);
+    });
+
+    [Fact]
     public Task Push_state_and_back_follow_in_the_history_and_address_and_go_back_with_popstate() => Run((view, engine) =>
     {
         // The page pushed an entry with state, then replaced it: no load, the address follows.

@@ -60,12 +60,9 @@ public sealed class UrlCheckTests : IAsyncDisposable
         var check = new ScriptedUrlCheck().Flag(Origin + "index.html", UrlVerdict.Malware);
         await OpenAsync(check, until: m => m is LoadStateChanged { State: LoadState.Complete });
 
-        // Without a history entry to go back to, "Back to safety" asks the host for about:blank; the engine does not navigate.
-        var back = await ClickLinkAsync("Back to safety", m => m is NavigationRequested);
-        Assert.Equal(new NavigationRequested(Page, "about:blank", Replace: true), back[^1]);
-        await _connection!.SendAsync(new SetHistoryLength(Page, 2), TestContext.Current.CancellationToken);
-        back = await ClickLinkAsync("Back to safety", m => m is HistoryTraversalRequested);
-        Assert.Equal(new HistoryTraversalRequested(Page, -1), back[^1]);
+        // "Back to safety" asks the host to leave the page (only it knows its history); the engine does not navigate.
+        var back = await ClickLinkAsync("Back to safety", m => m is UnsafeUrlBackRequested);
+        Assert.Equal(new UnsafeUrlBackRequested(Page, Origin + "index.html"), back[^1]);
 
         var proceed = await ClickLinkAsync("Continue anyway", m => m is UnsafeUrlContinueRequested);
         Assert.Equal(new UnsafeUrlContinueRequested(Page, Origin + "index.html", UrlThreat.Malware), proceed[^1]);
@@ -76,6 +73,30 @@ public sealed class UrlCheckTests : IAsyncDisposable
         Assert.Equal(new NavigationCommitted(Page, Navigation, Origin + "index.html", 200), loaded[^1]);
         Assert.Equal(["index.html"], _site.Served);
         Assert.Single(check.Checked);
+    }
+
+    [Fact]
+    public async Task A_redirect_to_a_flagged_url_shows_the_warning_page_without_requesting_the_target()
+    {
+        // An unflagged short link that redirects to a flagged page.
+        _site["index.html"] = "redirect:" + Origin + "bad.html";
+        _site["bad.html"] = "<body><p>the phishing page</p></body>";
+        var check = new ScriptedUrlCheck().Flag(Origin + "bad.html", UrlVerdict.Phishing);
+
+        var messages = await OpenAsync(check, until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var failed = Assert.Single(messages.OfType<NavigationFailed>());
+        Assert.Equal((NavigationError.UnsafeUrl, Origin + "bad.html"), (failed.Error, failed.Url));
+        Assert.DoesNotContain(messages, m => m is NavigationCommitted);
+        Assert.Equal(["index.html"], _site.Served);
+        Assert.Equal([Origin + "index.html", Origin + "bad.html"], check.Checked);
+
+        // Continue anyway goes on to the flagged target itself.
+        var proceed = await ClickLinkAsync("Continue anyway", m => m is UnsafeUrlContinueRequested);
+        Assert.Equal(new UnsafeUrlContinueRequested(Page, Origin + "bad.html", UrlThreat.Phishing), proceed[^1]);
+        var loaded = await SendUntilAsync(new ContinueToUnsafeUrl(Page, Origin + "bad.html"), m => m is NavigationCommitted);
+        Assert.Equal(new NavigationCommitted(Page, Navigation, Origin + "bad.html", 200), loaded[^1]);
+        Assert.Equal(["index.html", "bad.html"], _site.Served);
     }
 
     [Fact]
@@ -269,14 +290,21 @@ public sealed class UrlCheckTests : IAsyncDisposable
 
             var headers = new HeaderList();
             headers.Add("Content-Type", "text/html; charset=utf-8");
+            // "redirect:<url>" answers 302 with that Location.
+            var redirect = found && body!.StartsWith("redirect:", StringComparison.Ordinal);
+            if (redirect)
+            {
+                headers.Add("Location", body!["redirect:".Length..]);
+            }
+
             return Task.FromResult(new HttpResponse
             {
                 Url = request.Url,
-                Status = found ? 200 : 404,
-                StatusText = found ? "OK" : "Not Found",
+                Status = redirect ? 302 : found ? 200 : 404,
+                StatusText = redirect ? "Found" : found ? "OK" : "Not Found",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,
-                Body = new MemoryStream(Encoding.UTF8.GetBytes(found ? "<!DOCTYPE html><html>" + body + "</html>" : "")),
+                Body = new MemoryStream(Encoding.UTF8.GetBytes(found && !redirect ? "<!DOCTYPE html><html>" + body + "</html>" : "")),
             });
         }
     }

@@ -223,7 +223,8 @@ internal sealed class BrowsingContext : IDisposable
     {
         if (UrlWarning is { } warning)
         {
-            Navigate(_navigation, warning.Url, revalidate: false, CurrentRequest, skipUrlCheck: true);
+            // A flagged redirect target is loaded with GET; the method and body belong to the navigation's first URL.
+            Navigate(_navigation, warning.Url, revalidate: false, warning.Url == _currentUrl ? CurrentRequest : null, skipUrlCheck: true);
         }
     }
 
@@ -476,7 +477,14 @@ internal sealed class BrowsingContext : IDisposable
             LoadedResource resource;
             try
             {
-                resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request);
+                // Every redirect target is checked too, before it is requested (skipUrlCheck covers only the first URL).
+                resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
+                    _page.Services.UrlCheck is null ? null : CheckRedirectAsync);
+            }
+            catch (UnsafeRedirectException blocked)
+            {
+                await ShowUrlWarningAsync(navigation, blocked.Url.Href, blocked.Url, blocked.Threat, cancellationToken);
+                return;
             }
             catch (NetException exception)
             {
@@ -552,6 +560,23 @@ internal sealed class BrowsingContext : IDisposable
             _page.Publish(new ConsoleMessage(_page.Id, ConsoleLevel.Warn, $"The URL check {reason}; {url.Href} loads unchecked.", url.Href, 0));
             return null;
         }
+    }
+
+    /// <summary>The URL check of a redirect target: throws <see cref="UnsafeRedirectException"/> when it is flagged.</summary>
+    private async Task CheckRedirectAsync(Url target, CancellationToken cancellationToken)
+    {
+        if (await CheckUrlAsync(target, cancellationToken) is { } threat)
+        {
+            throw new UnsafeRedirectException(target, threat);
+        }
+    }
+
+    /// <summary>A redirect of a document navigation led to a URL the URL check flagged; it was not requested.</summary>
+    private sealed class UnsafeRedirectException(Url url, UrlThreat threat) : Exception($"The redirect target {url.Href} was flagged.")
+    {
+        public Url Url { get; } = url;
+
+        public UrlThreat Threat { get; } = threat;
     }
 
     /// <summary>Reports the blocked navigation and shows the engine's warning page for the URL check's verdict in place of the document.</summary>

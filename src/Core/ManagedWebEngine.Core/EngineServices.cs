@@ -47,7 +47,7 @@ public sealed record EngineServices
 
     /// <summary>
     /// Optional: the host's URL check (#1194, e.g. Safe Browsing). Before the engine requests the document of a top-level or an
-    /// iframe navigation to an http or https URL it waits for the check's verdict, at most two seconds (then it loads the
+    /// iframe navigation to an http or https URL, and of each of its redirect targets, it waits for the check's verdict, at most two seconds (then it loads the
     /// document anyway: fail open, as for Unknown and for a check that throws). A dangerous verdict commits the engine's warning
     /// page instead of the document, with "Back to safety" and "Continue anyway" (<see cref="Host.UnsafeUrlContinueRequested"/>).
     /// Null: no check and no delay.

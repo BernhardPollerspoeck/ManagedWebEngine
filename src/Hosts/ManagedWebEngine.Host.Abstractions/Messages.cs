@@ -220,11 +220,15 @@ public sealed record FormSubmitted(PageId Page, string Url, string Method, byte[
 /// <summary>
 /// "Continue anyway" was clicked on the engine's warning page for a URL the host's URL check flagged (Threat). The engine
 /// does not load it on its own: the host decides and answers with <see cref="ContinueToUnsafeUrl"/>, or does nothing.
-/// "Back to safety" needs no answer: the engine asks for the previous history entry (<see cref="HistoryTraversalRequested"/>
-/// with -1) or, without one, for about:blank (<see cref="NavigationRequested"/> with Replace); in an iframe it shows
-/// about:blank itself.
 /// </summary>
 public sealed record UnsafeUrlContinueRequested(PageId Page, string Url, UrlThreat Threat) : EngineMessage(Page);
+
+/// <summary>
+/// "Back to safety" was clicked on the engine's warning page in the top-level frame (Url is the flagged URL). The host, which
+/// knows where in its history the page is, leaves it: back to the previous entry if there is one, otherwise for example to
+/// about:blank in place of the current entry. In an iframe the engine shows about:blank in the frame itself and sends nothing.
+/// </summary>
+public sealed record UnsafeUrlBackRequested(PageId Page, string Url) : EngineMessage(Page);
 
 /// <summary>What the host's URL check found at a URL the engine blocked.</summary>
 public enum UrlThreat : byte { Malware, Phishing, UnwantedSoftware }

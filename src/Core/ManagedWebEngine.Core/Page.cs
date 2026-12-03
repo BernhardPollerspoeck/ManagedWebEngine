@@ -745,8 +745,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     /// <summary>
     /// The buttons of the URL check's warning page (#1194). "Continue anyway" asks the host (<see cref="UnsafeUrlContinueRequested"/>),
-    /// which answers with <see cref="ContinueToUnsafeUrl"/>. "Back to safety" in the top-level frame asks the host for the
-    /// previous history entry, or for about:blank when there is none; in an iframe the frame shows about:blank itself.
+    /// which answers with <see cref="ContinueToUnsafeUrl"/>. "Back to safety" in the top-level frame asks the host to leave the
+    /// page (<see cref="UnsafeUrlBackRequested"/>; only it knows whether its history has an entry before this one); in an iframe
+    /// the frame shows about:blank itself.
     /// </summary>
     private void WarningPageAction(BrowsingContext context, string url, UrlThreat threat, string action)
     {
@@ -758,13 +759,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         {
             context.Navigate(default, "about:blank", revalidate: false);
         }
-        else if (HistoryLength > 1)
-        {
-            Publish(new HistoryTraversalRequested(_id, -1));
-        }
         else
         {
-            Publish(new NavigationRequested(_id, "about:blank", Replace: true));
+            Publish(new UnsafeUrlBackRequested(_id, url));
         }
     }
 

@@ -60,14 +60,18 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
     /// <param name="cookieContext">The SameSite context: a top-level navigation or a subresource of a document.</param>
     /// <param name="request">The method and body of a document navigation; null (and for every scheme but http and https) is GET.</param>
+    /// <param name="beforeRedirect">
+    /// Called with the target of every redirect before it is requested; an exception it throws ends the load (the URL check
+    /// of a document navigation, #1194).
+    /// </param>
     public async Task<LoadedResource> LoadAsync(Url url, RequestDestination destination, CookieContext cookieContext,
-        CancellationToken cancellationToken, DocumentRequest? request = null)
+        CancellationToken cancellationToken, DocumentRequest? request = null, Func<Url, CancellationToken, Task>? beforeRedirect = null)
     {
         switch (url.Scheme)
         {
             case "http":
             case "https":
-                return await LoadHttpAsync(url, destination, cookieContext, request, cancellationToken);
+                return await LoadHttpAsync(url, destination, cookieContext, request, beforeRedirect, cancellationToken);
             case "file" when filesThroughHttp:
                 return await LoadFileThroughHttpAsync(url, destination, cancellationToken);
             case "file":
@@ -82,7 +86,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     }
 
     private async Task<LoadedResource> LoadHttpAsync(Url url, RequestDestination destination, CookieContext cookieContext,
-        DocumentRequest? document, CancellationToken cancellationToken)
+        DocumentRequest? document, Func<Url, CancellationToken, Task>? beforeRedirect, CancellationToken cancellationToken)
     {
         var method = document?.Method.ToUpperInvariant() ?? "GET";
         var body = document?.Body ?? [];
@@ -132,6 +136,11 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 if (!Url.TryParse(location, url, out var next))
                 {
                     throw new NetException(NetErrorKind.Protocol, $"Invalid redirect location \"{location}\".");
+                }
+
+                if (beforeRedirect is not null)
+                {
+                    await beforeRedirect(next!, cancellationToken);
                 }
 
                 url = next!;

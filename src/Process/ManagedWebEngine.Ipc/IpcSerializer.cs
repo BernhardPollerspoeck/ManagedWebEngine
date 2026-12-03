@@ -33,7 +33,7 @@ public static class IpcSerializer
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
         typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
         typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
-        typeof(ScriptEvaluated), typeof(RemoteProperties), typeof(UnsafeUrlContinueRequested),
+        typeof(ScriptEvaluated), typeof(RemoteProperties), typeof(UnsafeUrlContinueRequested), typeof(UnsafeUrlBackRequested),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -125,6 +125,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(CursorChanged))]
 [JsonSerializable(typeof(LinkClicked))]
 [JsonSerializable(typeof(UnsafeUrlContinueRequested))]
+[JsonSerializable(typeof(UnsafeUrlBackRequested))]
 [JsonSerializable(typeof(ContinueToUnsafeUrl))]
 [JsonSerializable(typeof(NavigationRequested))]
 [JsonSerializable(typeof(HistoryEntryChanged))]
