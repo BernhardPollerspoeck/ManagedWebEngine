@@ -52,6 +52,25 @@ public sealed class BusMessagesTests
         Assert.Equal(new MediaMissingPlugin("H.264 (Main Profile) decoder", Page), error.MissingPlugin);
     }
 
+    [Fact]
+    public void A_missing_plugin_message_of_an_optional_stream_does_not_turn_a_later_unrelated_error_into_the_hint()
+    {
+        var messages = new BusMessages(Page);
+
+        // playbin plays the video on without the audio whose decoder is missing; later the network fails.
+        Assert.Empty(messages.Map(new BusMessage(BusMessage.Element) { MissingPlugin = "AAC decoder" }));
+        var network = Assert.Single(messages.Map(new BusMessage(BusMessage.Error) { ErrorDomain = "gst-resource-error-quark", ErrorCode = 3, Text = "read failed" }));
+
+        var other = new BusMessages(Page);
+        Assert.Empty(other.Map(new BusMessage(BusMessage.Element) { MissingPlugin = "AAC decoder" }));
+        var decode = Assert.Single(other.Map(new BusMessage(BusMessage.Error) { ErrorDomain = "gst-stream-error-quark", ErrorCode = 7, Text = "decode failed" }));
+
+        Assert.Equal(MediaErrorKind.Network, network.ErrorKind);
+        Assert.Null(network.MissingPlugin);
+        Assert.Equal(MediaErrorKind.Decode, decode.ErrorKind);
+        Assert.Null(decode.MissingPlugin);
+    }
+
     [Theory]
     [InlineData("gst-stream-error-quark", 6, MediaErrorKind.SourceNotSupported, true)]
     [InlineData("gst-core-error-quark", 12, MediaErrorKind.SourceNotSupported, true)]

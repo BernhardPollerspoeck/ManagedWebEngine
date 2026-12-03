@@ -77,14 +77,15 @@ internal sealed class BusMessages(string installPage)
         }
     }
 
-    // A missing plugin (announced by a missing-plugin message, or the error's code says so) is "source not supported" with the
-    // hint; a resource error is a network error (the engine's byte source failed); a stream that no plugin recognises is not
+    // An error whose code says a plugin is missing (codec not found, missing plugin) is "source not supported" with the hint,
+    // described by the missing-plugin messages before it. Such a message alone does not make a later error a plugin error:
+    // playbin also posts one for an optional stream it then plays without (a video whose audio decoder is missing). A resource error is a network error (the engine's byte source failed); a stream that no plugin recognises is not
     // supported; every other failure is a decode error.
     private MediaPlayerEvent ErrorOf(BusMessage message)
     {
         var stream = message.ErrorDomain == "gst-stream-error-quark";
         var core = message.ErrorDomain == "gst-core-error-quark";
-        if (_missing.Count > 0 || (stream && message.ErrorCode == StreamCodecNotFound) || (core && message.ErrorCode == CoreMissingPlugin))
+        if ((stream && message.ErrorCode == StreamCodecNotFound) || (core && message.ErrorCode == CoreMissingPlugin))
         {
             var description = _missing.Count > 0 ? string.Join(", ", _missing) : message.Text ?? "unknown codec";
             return new MediaPlayerEvent(MediaPlayerEventKind.Error)

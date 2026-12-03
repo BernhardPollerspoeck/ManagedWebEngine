@@ -1025,8 +1025,15 @@ public sealed class PaintPhase : IPaintPhase
             var bar = MediaControlsLayout.Bar(media.Size, media.IsVideo);
             Items.Add(new PushClip(new Rect(position.X, position.Y, media.Size.Width, media.Size.Height), default));
             Items.Add(new FillRect(Move(bar, position), media.IsVideo ? new Color(0, 0, 0, 150) : new Color(48, 48, 48, 255)));
+            // On an audio element a notice takes the place of the time and the timeline (MediaControlsLayout.Notice).
+            var noticeReplaces = !media.IsVideo && media.NoticeLines.Count > 0;
             foreach (var (part, local) in MediaControlsLayout.Parts(media.Size, media.IsVideo))
             {
+                if (noticeReplaces && part is MediaControlPart.Time or MediaControlPart.Timeline)
+                {
+                    continue;
+                }
+
                 var r = Move(local, position);
                 var cx = r.X + r.Width / 2;
                 var cy = r.Y + r.Height / 2;

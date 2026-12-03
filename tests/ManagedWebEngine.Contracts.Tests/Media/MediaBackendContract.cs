@@ -19,6 +19,12 @@ public abstract class MediaBackendContract
     /// <summary>Moves a playing player on by <paramref name="seconds"/> (a real backend waits that long).</summary>
     protected abstract Task AdvanceAsync(IMediaPlayer player, double seconds);
 
+    /// <summary>
+    /// A backend and a resource of a codec that backend has no plugin for (#1203): a real backend gets one whose codec no
+    /// plugin decodes, the test backend is told to lack it.
+    /// </summary>
+    protected abstract (IMediaBackend Backend, byte[] Bytes, string MimeType) LackingPlugin();
+
     [Fact]
     public void CanPlayType_answers_probably_for_its_resource_and_no_for_an_unknown_type()
     {
@@ -137,6 +143,24 @@ public abstract class MediaBackendContract
         Assert.NotEqual(MediaErrorKind.None, events.First(e => e.Kind == MediaPlayerEventKind.Error).ErrorKind);
     }
 
+    [Fact]
+    public async Task A_resource_without_its_codec_plugin_reports_source_not_supported_with_the_missing_plugin_and_its_installation_page()
+    {
+        var (backend, bytes, type) = LackingPlugin();
+        using var player = backend.CreatePlayer(new MemoryMediaByteSource(bytes, type), new RecordingFrameSink());
+        var events = Collect(player);
+
+        await WaitFor(events, MediaPlayerEventKind.Error);
+
+        var error = events.First(e => e.Kind == MediaPlayerEventKind.Error);
+        Assert.Equal(MediaErrorKind.SourceNotSupported, error.ErrorKind);
+        Assert.NotNull(error.MissingPlugin);
+        Assert.False(string.IsNullOrWhiteSpace(error.MissingPlugin.Description));
+        Assert.True(Uri.TryCreate(error.MissingPlugin.InstallPage, UriKind.Absolute, out var page) && page.Scheme == Uri.UriSchemeHttps,
+            $"The installation page '{error.MissingPlugin.InstallPage}' is no absolute https URL.");
+        Assert.Equal(MediaPlayerState.Failed, player.State);
+    }
+
     private static ConcurrentQueue<MediaPlayerEvent> Collect(IMediaPlayer player)
     {
         var events = new ConcurrentQueue<MediaPlayerEvent>();
@@ -186,4 +210,8 @@ public sealed class TestMediaBackendContractTests : MediaBackendContract
         ((TestMediaPlayer)player).Advance(seconds);
         return Task.CompletedTask;
     }
+
+    protected override (IMediaBackend Backend, byte[] Bytes, string MimeType) LackingPlugin() =>
+        (new TestMediaBackend { MissingPlugin = new MediaMissingPlugin("Test codec decoder", "https://example.test/install") },
+            TestMediaBackend.CreateResource(64, 36, 2), TestMediaBackend.VideoType);
 }

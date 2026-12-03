@@ -11,7 +11,7 @@ ManagedWebEngine is an embeddable browser engine in managed .NET, delivered as a
 - .NET 11 (`net11.0`), C#.
 - xUnit v3 for all test projects.
 - SkiaSharp (paint backend, image decoding) with native assets for Linux (`NoDependencies`) and Windows; its version follows the Avalonia version of the demo host (see `Directory.Packages.props`).
-- Runtime requirement for video and audio on Linux: the system's GStreamer 1.x (`libgstreamer1.0-0` with `gstreamer1.0-plugins-base` and `-good`; more codecs from the distribution's `-bad`, `-ugly` and `libav` packages). It is loaded dynamically (LGPL, never shipped); without it the hosts run without a media backend and media elements show "Media not available". The GStreamer playback tests need it (with videotestsrc, jpegenc, avimux and jpegdec) and are left out by name in `tests/run-autotest.sh` where it is missing.
+- Runtime requirement for video and audio on Linux: the system's GStreamer 1.x (`libgstreamer1.0-0` with `gstreamer1.0-plugins-base` and `-good`; more codecs from the distribution's `-bad`, `-ugly` and `libav` packages). It is loaded dynamically (LGPL, never shipped); without it the hosts run without a media backend and media elements show "Media not available". The media contract tests against it (`Media/GStreamerMediaBackendContractTests` in Contracts.Tests) need it with playbin, appsrc, appsink, videotestsrc, jpegenc, avimux, avidemux and jpegdec, and `gst-inspect-1.0` (gstreamer1.0-tools) to check them: `tests/run-autotest.sh` leaves the class out by name where any of these is missing, and `ci.yml` leaves it out on Windows.
 
 ## Layout
 
@@ -71,7 +71,7 @@ tests/ManagedWebEngine.Host.Demo.Tests   unit tests of the demo window's logic (
 tests/ManagedWebEngine.Host.Web.Tests   the web host in process on a free port with the real engine against a ClientWebSocket client (local pages in Pages/), its command line as a process (SIGINT, SIGTERM, wrong arguments), and the frame screenshots `screenshots/web-host/reference-page.png` and `reference-page-phone.png`
 tests/ManagedWebEngine.Mcp.Tests      the MCP tools called through an in-process MCP client and server over pipes, against the local pages in Pages/
 tests/ManagedWebEngine.Accessibility.Tests   role mapping, accname fixtures (the spec's examples) and tree tests on parsed HTML without layout
-tests/ManagedWebEngine.Media.GStreamer.Tests   unit tests of the GStreamer backend's bus mapping and installation pages (run everywhere) and GStreamerPlaybackTests (a clip generated with videotestsrc plays, seeks and ends, frames probed; needs GStreamer, left out by name in tests/run-autotest.sh where it is missing)
+tests/ManagedWebEngine.Media.GStreamer.Tests   unit tests of the GStreamer backend's bus mapping and installation pages (no GStreamer needed); the backend's contract tests are `Media/GStreamerMediaBackendContractTests` in Contracts.Tests (a clip generated with videotestsrc plays, seeks and ends with red frames probed; a clip whose codec no plugin decodes reports the missing plugin), left out by name where GStreamer is missing and on Windows
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
 tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step; next to each <page>.html its committed reference image <page>.png
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)

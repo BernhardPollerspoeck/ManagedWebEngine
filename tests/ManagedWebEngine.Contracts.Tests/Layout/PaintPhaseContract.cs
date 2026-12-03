@@ -519,6 +519,47 @@ public abstract class PaintPhaseContract
         Assert.Contains(scrolled.Skip(fill), i => i is PopClip);
     }
 
+    [Fact]
+    public void A_media_notice_is_drawn_as_a_dark_panel_with_its_lines_and_replaces_the_time_and_timeline_of_an_audio_element()
+    {
+        var content = new MediaContent(null, null) { Notice = new MediaNotice("Media not available") };
+        var line = Text(default, "Media", ComputedStyle.Initial).Glyphs;
+        var label = new ShapedText([line], line.Width);
+        var video = new MediaFragment(default, new Size(320, 180), null, ComputedStyle.Initial, content, new Rect(0, 0, 320, 180))
+        {
+            IsVideo = true,
+            HasControls = true,
+            TimeLabel = label,
+            NoticeLines = [label],
+        };
+        var audio = new MediaFragment(default, new Size(300, 54), null, ComputedStyle.Initial, content, new Rect(0, 0, 300, 54))
+        {
+            HasControls = true,
+            TimeLabel = label,
+            NoticeLines = [label],
+        };
+        var bare = new MediaFragment(default, new Size(300, 54), null, ComputedStyle.Initial, content with { Notice = null },
+            new Rect(0, 0, 300, 54)) { HasControls = true, TimeLabel = label };
+
+        var videoItems = Build(Box(default, new Size(320, 180), ComputedStyle.Initial, [video]));
+        var audioItems = Build(Box(default, new Size(300, 54), ComputedStyle.Initial, [audio]));
+        var bareItems = Build(Box(default, new Size(300, 54), ComputedStyle.Initial, [bare]));
+
+        // The video's panel above the controls bar, the line drawn inside it after the controls.
+        var panel = MediaControlsLayout.Notice(new Size(320, 180), video: true, lines: 1);
+        var fill = videoItems.FindIndex(i => i is FillRoundedRect r && r.Rect == panel && r.Color.A > 128 && r.Color.R == 0);
+        Assert.True(fill >= 0, "No notice panel.");
+        Assert.Contains(videoItems.Skip(fill), i => i is DrawGlyphs g && g.Origin.Y > panel.Y && g.Origin.Y < panel.Y + panel.Height);
+
+        // The audio element: its panel in place of the time and the timeline, which are not drawn (no time label glyphs,
+        // no timeline track), while the controls without a notice draw both.
+        var audioPanel = MediaControlsLayout.Notice(new Size(300, 54), video: false, lines: 1);
+        Assert.Contains(audioItems, i => i is FillRoundedRect r && r.Rect == audioPanel);
+        Assert.Single(audioItems, i => i is DrawGlyphs);
+        Assert.Single(bareItems, i => i is DrawGlyphs);
+        Assert.True(audioItems.Count(i => i is FillRect) < bareItems.Count(i => i is FillRect));
+    }
+
     // The text "abcd" of a DOM text node on one line.
     private static (BoxFragment Root, Node Node) SelectableText(ComputedStyle style)
     {

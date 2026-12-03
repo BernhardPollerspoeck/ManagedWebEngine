@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Media.GStreamer.Tests" />
+    <!-- The contract tests generate their clip with a GStreamer pipeline through the bindings. -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Contracts.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />

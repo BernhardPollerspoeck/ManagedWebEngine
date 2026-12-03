@@ -106,6 +106,12 @@ internal sealed unsafe class GStreamerPlayer : IMediaPlayer
                 {
                     return _duration;
                 }
+
+                // Paused, the position stays where Pause or the last seek left it (the pipeline pauses asynchronously).
+                if (_state != MediaPlayerState.Playing)
+                {
+                    return _lastTime;
+                }
             }
 
             if (_pipeline != 0 && !_disposed && _messages.Prerolled
@@ -262,6 +268,8 @@ internal sealed unsafe class GStreamerPlayer : IMediaPlayer
             return;
         }
 
+        // The position while still playing is the one a paused player reports.
+        _ = CurrentTime;
         lock (_lock)
         {
             if (_failed)

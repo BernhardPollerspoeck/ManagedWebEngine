@@ -103,13 +103,30 @@ public static class MediaControlsLayout
     public const float NoticeLineHeight = 16;
 
     /// <summary>
-    /// The panel of a <see cref="MediaNotice"/> with <paramref name="lines"/> lines, relative to the content box: as wide as
-    /// the box less 8 px each side, centred in the part above the controls bar of a video (in the whole box of an audio
-    /// element, or of a video too low for both).
+    /// The panel of a <see cref="MediaNotice"/> with <paramref name="lines"/> lines, relative to the content box. On a video it
+    /// is as wide as the box less 8 px each side, centred in the part above the controls bar (in the whole box of a video too
+    /// low for both). On an audio element, whose box is the controls bar, it takes the place of the time and the timeline,
+    /// which are then not drawn; play/pause, mute and volume stay.
     /// </summary>
     public static Rect Notice(Size box, bool video, int lines)
     {
-        var areaHeight = video && box.Height >= BarHeight * 2 ? box.Height - BarHeight : box.Height;
+        if (!video)
+        {
+            var parts = Parts(box, video: false);
+            var left = Button + 2 * Gap;
+            var right = box.Width - Gap;
+            if (parts.Any(p => p.Part == MediaControlPart.Time) && parts.Any(p => p.Part == MediaControlPart.Timeline))
+            {
+                left = parts.First(p => p.Part == MediaControlPart.Time).Rect.X;
+                var timeline = parts.First(p => p.Part == MediaControlPart.Timeline).Rect;
+                right = timeline.X + timeline.Width;
+            }
+
+            var barHeight = Math.Min(box.Height, lines * NoticeLineHeight + 8);
+            return new Rect(left, (box.Height - barHeight) / 2, Math.Max(0, right - left), barHeight);
+        }
+
+        var areaHeight = box.Height >= BarHeight * 2 ? box.Height - BarHeight : box.Height;
         var height = Math.Min(areaHeight, lines * NoticeLineHeight + 8);
         return new Rect(8, (areaHeight - height) / 2, Math.Max(0, box.Width - 16), height);
     }
