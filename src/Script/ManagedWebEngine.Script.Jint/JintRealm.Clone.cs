@@ -156,7 +156,7 @@ internal sealed partial class JintRealm
 
         if (value is not ObjectInstance obj)
         {
-            throw CloneError($"{Display(value)} could not be cloned.");
+            throw CloneError(value.IsSymbol() ? "A symbol could not be cloned." : "The value could not be cloned.");
         }
 
         if (memo.TryGetValue(obj, out var seen))

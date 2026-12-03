@@ -147,7 +147,8 @@ internal sealed class BrowsingContext : IDisposable
             (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
             (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),
             (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken),
-            (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken), this);
+            (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken),
+            href => LoadWorkerScriptAsync(created!, href, document, cancellationToken), this);
         if (IsTop)
         {
             foreach (var source in _page.InitScripts)
@@ -852,6 +853,49 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         return ScriptFromResource(scripts, url!, resource, null, document, module: true);
+    }
+
+    /// <summary>
+    /// A worker's script (its main script, a module it imports, importScripts) through the loader on the engine thread, so
+    /// the page's proxy, cookies and cache apply; decoded as UTF-8, as HTML decodes worker scripts. Its URL is the requested
+    /// one, its base URL the response URL after a redirect. Null (with the reason in the console) if it did not load.
+    /// </summary>
+    private async Task<ScriptSource?> LoadWorkerScriptAsync(ScriptRunner scripts, string href, Document document,
+        CancellationToken cancellationToken)
+    {
+        if (!Url.TryParse(href, null, out var url))
+        {
+            return null;
+        }
+
+        if (url!.Scheme == "file" && document.Url.Scheme != "file")
+        {
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the worker script {href}: a page that is not a file: page cannot load file: URLs.", href);
+            return null;
+        }
+
+        LoadedResource resource;
+        try
+        {
+            resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken);
+        }
+        catch (NetException exception)
+        {
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the worker script {href}: {exception.Message}", href);
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+
+        if (resource.Status is < 200 or >= 300)
+        {
+            scripts.Log(ConsoleLevel.Error, $"Failed to load the worker script {href}: HTTP status {resource.Status}.", href);
+            return null;
+        }
+
+        return new ScriptSource(DecodeText(resource.Body, "utf-8"), url.Href, BaseUrl: resource.Url.Equals(url) ? null : resource.Url.Href);
     }
 
     /// <summary>

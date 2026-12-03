@@ -493,6 +493,88 @@ public abstract class ScriptEngineContract
         Assert.Equal(["https://example.test/new/entry.js", "https://example.test/old/lib.js", "https://example.test/new/dep.js"], host.Loaded);
     }
 
+    /// <summary>The value of <paramref name="expression"/> in <paramref name="from"/>, cloned into a new realm (#1197).</summary>
+    private (IScriptRealm Realm, ScriptValue Value) CloneIntoNewRealm(IScriptRealm from, string expression)
+    {
+        var source = from.EvaluateValue(expression, new ScriptValueOptions(ObjectGroup: "clone")).Settled().Value!;
+        var data = from.Serialize(new ScriptArgument(ObjectId: source.ObjectId));
+        var (to, _) = CreateRealm();
+        return (to, to.Deserialize(data, new ScriptValueOptions(ObjectGroup: "clone")));
+    }
+
+    private static string Check(IScriptRealm realm, ScriptValue value, string function) =>
+        realm.CallFunction(function, ScriptArgument.Undefined, [new ScriptArgument(ObjectId: value.ObjectId)],
+            new ScriptValueOptions(ReturnByValue: true)).Settled().Value!.Json!;
+
+    [Fact]
+    public void Structured_clone_round_trips_every_supported_type_into_another_realm()
+    {
+        var (from, _) = CreateRealm();
+        var (to, clone) = CloneIntoNewRealm(from, """
+            ({ n: -1.5, nan: NaN, s: 'ä', t: true, f: false, nil: null, u: undefined, big: 12345678901234567890n,
+               d: new Date(86400000), r: /a+b/gi, m: new Map([[1, 'one'], ['k', { x: 1 }]]), set: new Set(['a', 2]),
+               arr: [1, , 'x'], buf: new Uint8Array([1, 2, 255]).buffer, f64: new Float64Array([0.5, -2]),
+               view: new Int16Array(new Int16Array([1, 2, 3, 4]).buffer, 2, 2), nested: { deep: [{ v: 'w' }] } })
+            """);
+
+        var json = Check(to, clone, """
+            (v) => [
+              v.n, Number.isNaN(v.nan), v.s, v.t, v.f, v.nil, 'u' in v && v.u === undefined, typeof v.big, String(v.big),
+              v.d instanceof Date, v.d.getTime(), v.r instanceof RegExp, v.r.source, v.r.flags,
+              v.m instanceof Map, [...v.m.keys()], v.m.get('k').x, v.set instanceof Set, [...v.set],
+              Array.isArray(v.arr), v.arr.length, 1 in v.arr, v.arr[2],
+              v.buf instanceof ArrayBuffer, [...new Uint8Array(v.buf)], v.f64 instanceof Float64Array, [...v.f64],
+              v.view instanceof Int16Array, v.view.byteOffset, [...v.view], v.view.buffer.byteLength, v.nested.deep[0].v]
+            """);
+
+        Assert.Equal("[-1.5,true,\"ä\",true,false,null,true,\"bigint\",\"12345678901234567890\",true,86400000,true,\"a+b\",\"gi\","
+            + "true,[1,\"k\"],1,true,[\"a\",2],true,3,false,\"x\",true,[1,2,255],true,[0.5,-2],true,2,[2,3],8,\"w\"]", json);
+    }
+
+    [Fact]
+    public void Structured_clone_keeps_cycles_and_shared_references()
+    {
+        var (from, _) = CreateRealm();
+        var (to, clone) = CloneIntoNewRealm(from,
+            "(() => { const o = { name: 'o' }; const shared = [1]; o.self = o; o.a = shared; o.b = shared; o.m = new Map([[o, o]]); return o; })()");
+
+        Assert.Equal("[true,true,true,\"o\"]", Check(to, clone,
+            "(v) => [v.self === v, v.a === v.b, v.m.get(v) === v, v.self.self.name]"));
+    }
+
+    [Fact]
+    public void Transferring_an_array_buffer_detaches_it_in_the_sender()
+    {
+        var (from, _) = CreateRealm();
+        var buffer = from.EvaluateValue("globalThis.buf = new Uint8Array([7, 8]).buffer", new ScriptValueOptions(ObjectGroup: "g")).Settled().Value!;
+        var argument = new ScriptArgument(ObjectId: buffer.ObjectId);
+
+        var data = from.Serialize(argument, [argument]);
+
+        Assert.Equal("[0,true]", from.EvaluateValue("[buf.byteLength, buf.detached]", new ScriptValueOptions(true)).Settled().Value!.Json);
+        var (to, _) = CreateRealm();
+        var clone = to.Deserialize(data, new ScriptValueOptions(ObjectGroup: "g"));
+        Assert.Equal("[7,8]", Check(to, clone, "(v) => [...new Uint8Array(v)]"));
+        var again = Assert.Throws<DomException>(() => from.Serialize(argument));
+        Assert.Equal("DataCloneError", again.Name);
+    }
+
+    [Theory]
+    [InlineData("(() => function () {})")]
+    [InlineData("({ s: Symbol('s') })")]
+    [InlineData("({ ok: 1, bad: new WeakMap() })")]
+    [InlineData("document.body")]
+    public void Values_that_cannot_be_cloned_throw_a_data_clone_error(string expression)
+    {
+        var (realm, _) = CreateRealm(document: DocumentWithBody());
+        var value = realm.EvaluateValue(expression, new ScriptValueOptions(ObjectGroup: "g")).Settled().Value!;
+        var argument = value.ObjectId is { } id ? new ScriptArgument(ObjectId: id) : new ScriptArgument(Unserializable: value.Unserializable);
+
+        var error = Assert.Throws<DomException>(() => realm.Serialize(argument));
+
+        Assert.Equal("DataCloneError", error.Name);
+    }
+
     private const string PageUrl = "https://example.test/dom.html";
 
     private (IScriptRealm Realm, RecordingHost Host) CreateRealm(ScriptLimits? limits = null, Document? document = null)

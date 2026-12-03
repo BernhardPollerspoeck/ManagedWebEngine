@@ -88,7 +88,8 @@ public sealed class ScriptHostTests
         var cssParser = new AngleSharpCssParser();
         var runner = new ScriptRunner(new JintScriptEngine(), document, new AngleSharpHtmlParser(), cssParser,
             new AngleSharpStyleEngine(cssParser), ScriptLimits.Default, (_, _, _, _) => { }, (_, _) => null, (_, _) => null,
-            (_, _) => Task.FromException<ScriptResponse>(new InvalidOperationException("No network in this test.")));
+            (_, _) => Task.FromException<ScriptResponse>(new InvalidOperationException("No network in this test.")),
+            _ => Task.FromResult<ScriptSource?>(null));
         return (runner, document);
     }
 }

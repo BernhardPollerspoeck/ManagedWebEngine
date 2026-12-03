@@ -1,0 +1,232 @@
+using ManagedWebEngine.Contracts.Tests.Net;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Net.Cache;
+using ManagedWebEngine.Net.HttpClient;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script;
+using ManagedWebEngine.Script.Jint;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// Dedicated workers, postMessage and MessageChannel (#1197) on a real page with Jint and the real HTTP transport against a
+/// local server: the page's script and the worker scripts come from the server; the console lines of the page and of its
+/// workers are collected until "done".
+/// </summary>
+public sealed class WorkerTests
+{
+    private static readonly PageId Page = new(1);
+
+    private static async Task<List<string>> RunAsync(string pageScript, params (string Path, string Script)[] workers)
+    {
+        var scripts = workers.ToDictionary(w => w.Path, w => w.Script);
+        await using var server = new LocalHttpServer(async (request, socket) =>
+        {
+            var response = request.Target switch
+            {
+                "/page" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                    "<!DOCTYPE html><body><p id=out>0</p><script>function log(...a) { console.log(a.join(' ')); }\n" + pageScript + "</script>",
+                    ("Content-Type", "text/html; charset=utf-8")),
+                var path when path.StartsWith("/data", StringComparison.Ordinal) => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                    "data" + path[5..], ("Content-Type", "text/plain")),
+                var path when scripts.TryGetValue(path, out var script) => LocalHttpServer.Response("HTTP/1.1 200 OK", script,
+                    ("Content-Type", "text/javascript")),
+                _ => LocalHttpServer.Response("HTTP/1.1 404 Not Found", "", ("Content-Type", "text/plain")),
+            };
+            await socket.SendAsync(response);
+        });
+        var services = Fakes.Services() with
+        {
+            Http = new HttpClientTransport(),
+            HttpCache = new MemoryHttpCache(),
+            Html = new AngleSharpHtmlParser(),
+            Script = new JintScriptEngine(),
+        };
+        await using var connection = InProcessEngine.Start(services);
+        var token = TestContext.Current.CancellationToken;
+        await connection.SendAsync(new CreatePage(Page, 400, 300, 1), token);
+        await connection.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/page")), token);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        var lines = new List<string>();
+        await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+        {
+            Assert.IsNotType<EngineFault>(message);
+            switch (message)
+            {
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(Page, frame.FrameId), token);
+                    break;
+                case ConsoleMessage { Text: "done" }:
+                    return lines;
+                case ConsoleMessage console:
+                    // A worker's line names the worker's script.
+                    var source = Url.TryParse(console.Source, null, out var url) ? url!.Path : console.Source;
+                    lines.Add(source.EndsWith(".js", StringComparison.Ordinal) ? $"{console.Text} [{source}]" : console.Text);
+                    break;
+            }
+        }
+
+        throw new TimeoutException("The page did not log \"done\".");
+    }
+
+    [Fact]
+    public async Task An_echo_worker_answers_in_order_and_ping_pong_alternates()
+    {
+        var lines = await RunAsync("""
+            const w = new Worker('/echo.js', { name: 'echo' });
+            let pongs = 0;
+            w.onmessage = (e) => {
+              log('page got', e.data, e instanceof MessageEvent);
+              if (e.data.startsWith('pong') && ++pongs < 3) w.postMessage('ping ' + (pongs + 1));
+              if (e.data === 'burst 3') { w.postMessage('ping 1'); }
+              if (pongs === 3) log('done');
+            };
+            w.postMessage('burst 1'); w.postMessage('burst 2'); w.postMessage('burst 3');
+            log('page script end');
+            """, ("/echo.js", """
+            console.log('worker', self.name, typeof window, typeof document, self === globalThis);
+            onmessage = (e) => postMessage(e.data.replace('ping', 'pong'));
+            """));
+
+        Assert.Equal([
+            "page script end",
+            "worker echo undefined undefined true [/echo.js]",
+            "page got burst 1 true", "page got burst 2 true", "page got burst 3 true",
+            "page got pong 1 true", "page got pong 2 true", "page got pong 3 true",
+        ], lines);
+    }
+
+    [Fact]
+    public async Task Messages_clone_every_supported_type_transfer_buffers_and_ports_and_reject_nodes()
+    {
+        var lines = await RunAsync("""
+            const w = new Worker('/clone.js');
+            const value = { n: 1.5, s: 'ä', b: true, nil: null, u: undefined, big: 10n, d: new Date(5), r: /a+/gi,
+              m: new Map([[1, 'one']]), set: new Set([1, 2]), arr: [1, , 3], buf: new Uint8Array([1, 2, 3]).buffer, f64: new Float64Array([1.5]) };
+            value.self = value;
+            const buffer = new ArrayBuffer(8);
+            const channel = new MessageChannel();
+            channel.port1.onmessage = (e) => { log('via port', e.data); log('done'); };
+            w.onmessage = (e) => {
+              if (e.data.kind !== 'clone') { log('worker says', e.data.text); return; }
+              const v = e.data.value;
+              log('round trip', v !== value, v.self === v, v.n, v.s, v.b, String(v.nil), 'u' in v, String(v.big), v.d.getTime(), String(v.r),
+                v.m.get(1), [...v.set].join('+'), v.arr.length, 1 in v.arr, [...new Uint8Array(v.buf)].join('+'), v.f64[0]);
+              w.postMessage(buffer, [buffer]);
+              log('sender byteLength', buffer.byteLength);
+              try { w.postMessage(document.body); } catch (error) { log('node', error.name, error instanceof DOMException); }
+              try { w.postMessage({ f() {} }); } catch (error) { log('function', error.name); }
+              w.postMessage('port', [channel.port2]);
+            };
+            w.postMessage(value);
+            """, ("/clone.js", """
+            onmessage = (e) => {
+              if (e.data instanceof ArrayBuffer) postMessage({ kind: 'text', text: 'got buffer ' + e.data.byteLength });
+              else if (e.data === 'port') e.ports[0].postMessage('hello from the worker');
+              else postMessage({ kind: 'clone', value: e.data });
+            };
+            """));
+
+        Assert.Equal([
+            "round trip true true 1.5 ä true null true 10 5 /a+/gi one 1+2 3 false 1+2+3 1.5",
+            "sender byteLength 0",
+            "node DataCloneError true",
+            "function DataCloneError",
+            "worker says got buffer 8",
+            "via port hello from the worker",
+        ], lines);
+    }
+
+    [Fact]
+    public async Task An_uncaught_error_fires_an_error_event_at_the_worker_and_reaches_the_console_with_the_worker_url()
+    {
+        var lines = await RunAsync("""
+            const w = new Worker('/throw.js');
+            w.onerror = (e) => {
+              log('error event', e instanceof ErrorEvent, e.message, new URL(e.filename).pathname, e.lineno, e.cancelable);
+              log('done');
+            };
+            """, ("/throw.js", "console.warn('about to throw');\nthrow new Error('boom');"));
+
+        Assert.Equal([
+            "about to throw [/throw.js]",
+            "Uncaught Error: boom [/throw.js]",
+            "error event true Uncaught Error: boom /throw.js 2 true",
+        ], lines);
+    }
+
+    [Fact]
+    public async Task ImportScripts_nests_and_module_workers_import()
+    {
+        var lines = await RunAsync("""
+            let answers = 0;
+            const done = () => { if (++answers === 2) log('done'); };
+            new Worker('/classic.js').onmessage = (e) => { log('classic', e.data); done(); };
+            new Worker('/module.js', { type: 'module' }).onmessage = (e) => { log('module', e.data); done(); };
+            """,
+            ("/classic.js", "importScripts('a.js');\npostMessage(A + B + typeof importScripts);"),
+            ("/a.js", "var A = 'a'; importScripts('/b.js');"),
+            ("/b.js", "var B = 'b';"),
+            ("/module.js", "import { value } from './lib.js';\npostMessage(value);"),
+            ("/lib.js", "export const value = 'imported';"));
+
+        Assert.Equal(2, lines.Count);
+        Assert.Contains("classic abfunction", lines);
+        Assert.Contains("module imported", lines);
+    }
+
+    [Fact]
+    public async Task Two_workers_fetch_while_the_page_renders()
+    {
+        var lines = await RunAsync("""
+            let frames = 0;
+            const tick = () => { document.getElementById('out').textContent = String(++frames); requestAnimationFrame(tick); };
+            requestAnimationFrame(tick);
+            const results = [];
+            for (const name of ['a', 'b']) {
+              new Worker('/fetcher.js', { name }).onmessage = (e) => {
+                results.push(e.data);
+                if (results.length === 2) { log(results.sort().join(' | ')); log('done'); }
+              };
+            }
+            """, ("/fetcher.js", """
+            Promise.all([1, 2, 3].map((i) => fetch('/data-' + self.name + i).then((r) => r.text())))
+              .then((texts) => postMessage(self.name + ': ' + texts.join(',')));
+            """));
+
+        Assert.Equal(["a: data-a1,data-a2,data-a3 | b: data-b1,data-b2,data-b3"], lines);
+    }
+
+    [Fact]
+    public async Task Terminate_stops_a_busy_loop_long_before_the_time_limit()
+    {
+        var limits = ScriptLimits.Default with { Timeout = TimeSpan.FromSeconds(30) };
+        var cssParser = new AngleSharpCssParser();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (pagePort, workerPort) = ScriptMessagePort.CreatePair();
+        var worker = new DedicatedWorker("https://example.test/busy.js", new ScriptWorkerOptions(false, string.Empty), pagePort, workerPort,
+            created => new ScriptRunner(new JintScriptEngine(), new Document(Url.TryParse("https://example.test/busy.js", null, out var url) ? url! : throw new InvalidOperationException()), new AngleSharpHtmlParser(),
+                cssParser, new AngleSharpStyleEngine(cssParser), limits, (_, _, _, _) => { }, (_, _) => null, (_, _) => null,
+                (_, _) => Task.FromException<ScriptResponse>(new InvalidOperationException("No network in this test.")),
+                _ => Task.FromResult<ScriptSource?>(null), worker: created),
+            _ =>
+            {
+                started.TrySetResult();
+                return Task.FromResult<ScriptSource?>(new ScriptSource("while (true) {}", "https://example.test/busy.js"));
+            },
+            _ => { }, _ => { });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        worker.Terminate();
+
+        Assert.True(worker.Join(TimeSpan.FromSeconds(5)), "The worker's thread still runs.");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5));
+    }
+}

@@ -562,7 +562,8 @@ public sealed class DomBindingTests
         using var runner = new ScriptRunner(new JintScriptEngine(), document, new AngleSharpHtmlParser(), cssParser, new AngleSharpStyleEngine(cssParser),
             ScriptLimits.Default, (level, text, _, _) => log.Add(level == Host.ConsoleLevel.Log ? text : $"{level}: {text}"),
             (_, _) => null, (_, _) => null,
-            (_, _) => Task.FromException<ScriptResponse>(new InvalidOperationException("No network in this test.")));
+            (_, _) => Task.FromException<ScriptResponse>(new InvalidOperationException("No network in this test.")),
+            _ => Task.FromResult<ScriptSource?>(null));
         runner.Run(new ScriptSource("function log(...args) { console.log(args.map(String).join(' ')); }\n" + script, url.Href));
         return (log, document);
     }
