@@ -178,6 +178,9 @@ public static unsafe class LauncherProgram
         Directory.CreateDirectory(root);
         Mount(null, "/", null, Native.MS_REC | Native.MS_PRIVATE);
         Mount("tmpfs", root, "tmpfs", Native.MS_NOSUID | Native.MS_NODEV, "mode=0755");
+        // The private /tmp first: a session folder below /tmp (no /dev/shm) is mounted into it afterwards, not hidden by it.
+        Directory.CreateDirectory(root + "/tmp");
+        Mount("tmpfs", root + "/tmp", "tmpfs", Native.MS_NOSUID | Native.MS_NODEV, "mode=1777");
         var view = new View(root);
         // Parents before children: a folder inside one already mounted is visible through it.
         foreach (var folder in SystemFolders.Where(Path.Exists).Concat(arguments.ReadOnly.Where(Directory.Exists).OrderBy(f => f.Length)))
@@ -206,8 +209,6 @@ public static unsafe class LauncherProgram
 
         Directory.CreateDirectory(root + "/proc");
         Mount("proc", root + "/proc", "proc", Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC);
-        Directory.CreateDirectory(root + "/tmp");
-        Mount("tmpfs", root + "/tmp", "tmpfs", Native.MS_NOSUID | Native.MS_NODEV, "mode=1777");
         Directory.CreateDirectory(root + "/.old");
         var pivot = NamespaceLauncher.Architecture == Architecture.Arm64 ? 41 : 155;
         var newRoot = Native.Utf8(root);
@@ -230,9 +231,10 @@ public static unsafe class LauncherProgram
         var program = arguments.Program[0];
         var dll = arguments.Program.Skip(1).Take(1).FirstOrDefault(a => a.EndsWith(".dll", StringComparison.Ordinal));
         var runtime = Environment.GetEnvironmentVariable("DOTNET_ROOT");
-        if (!File.Exists(program) || (dll is not null && !File.Exists(dll)) || (runtime is { Length: > 0 } && !Directory.Exists(runtime)))
+        if (!File.Exists(program) || (dll is not null && !File.Exists(dll)) || (runtime is { Length: > 0 } && !Directory.Exists(runtime))
+            || !arguments.Writable.All(Directory.Exists))
         {
-            throw new IOException($"The program or its runtime is not visible in the sandbox's mount view ({program}).");
+            throw new IOException($"The program, its runtime or its session folder is not visible in the sandbox's mount view ({program}).");
         }
 
         if (probe)

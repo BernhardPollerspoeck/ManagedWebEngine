@@ -29,7 +29,8 @@ public sealed class SandboxTests : IDisposable
         await using var connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, ["--no-caret-blink", "--test-hooks"]);
         Assert.NotEqual(SandboxLevel.None, connection.Sandbox);
 
-        // The page comes over the network process, so the brokered connection works under the filter too.
+        // A file: page, read by the renderer itself; its frames come as sealed memfds. (The brokered connection to the network
+        // process is exercised by NetworkProcessTests, whose renderers run sandboxed too.)
         await RenderGreenPageAsync(connection, timeout.Token);
 
         var probe = await connection.ProbeSandboxForTestAsync(timeout.Token);

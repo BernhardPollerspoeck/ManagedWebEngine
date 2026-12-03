@@ -251,6 +251,13 @@ internal sealed class SharedFrameReader : IFrameBuffers, IDisposable
                     continue;
                 }
 
+                if (!DescriptorPassing.IsSealed(descriptor))
+                {
+                    // A segment whose size the renderer could still change is never mapped: its frame fails, the host lives on.
+                    DescriptorPassing.Close(descriptor);
+                    continue;
+                }
+
                 var segment = MappedSegment.FromDescriptor(descriptor, writable: false);
                 lock (_lock)
                 {

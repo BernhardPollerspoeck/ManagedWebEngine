@@ -40,7 +40,9 @@ public static class NamespaceLauncher
                 return available;
             }
 
-            var session = Directory.CreateTempSubdirectory("managedwebengine-probe-").FullName;
+            // Where the real sessions live (IpcEngineConnection): /dev/shm when it exists, else the temporary folder.
+            var session = Path.Combine(Directory.Exists("/dev/shm") ? "/dev/shm" : Path.GetTempPath(), $"managedwebengine-probe-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(session, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             try
             {
                 var probe = new ProcessStartInfo(launcher.FileName) { RedirectStandardError = true, RedirectStandardOutput = true };
@@ -138,10 +140,14 @@ public static class NamespaceLauncher
             folders.Add(Path.GetFullPath(dotnetRoot));
         }
 
-        // …/shared/Microsoft.NETCore.App/<version>: three levels up is the installation.
-        if (Path.GetDirectoryName(typeof(object).Assembly.Location) is { Length: > 0 } runtime)
+        // A framework-dependent host runs on …/shared/Microsoft.NETCore.App/<version>: three levels up is the installation. A
+        // self-contained host has its runtime in its own folder, and nothing above that folder may be mounted.
+        if (Path.GetDirectoryName(typeof(object).Assembly.Location) is { Length: > 0 } runtime
+            && Path.GetDirectoryName(runtime) is { } framework && Path.GetFileName(framework) == "Microsoft.NETCore.App"
+            && Path.GetDirectoryName(framework) is { } shared && Path.GetFileName(shared) == "shared"
+            && Path.GetDirectoryName(shared) is { } installation && Directory.Exists(Path.Combine(installation, "host", "fxr")))
         {
-            folders.Add(Path.GetFullPath(Path.Combine(runtime, "..", "..", "..")));
+            folders.Add(installation);
         }
 
         return [.. folders.Select(f => ResolveLinks(f.TrimEnd('/'))).Where(f => f.Length > 1).Distinct()];

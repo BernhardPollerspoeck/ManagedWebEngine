@@ -114,14 +114,33 @@ public static unsafe class DescriptorPassing
         return (descriptor, *(int*)(data + 1));
     }
 
-    /// <summary>A new anonymous shared memory file (memfd) of <paramref name="length"/> bytes: its descriptor.</summary>
+    private const int FAddSeals = 1033;
+    private const int FGetSeals = 1034;
+    private const int FSealSeal = 1;
+    private const int FSealShrink = 2;
+    private const int FSealGrow = 4;
+
+    /// <summary>
+    /// Whether <paramref name="descriptor"/> is a shared memory file whose size can no longer change (sealed against shrinking
+    /// and growing): only then may the host map it, as a renderer that shrank a mapped file would crash the host (SIGBUS).
+    /// </summary>
+    public static bool IsSealed(int descriptor)
+    {
+        var seals = Native.fcntl(descriptor, FGetSeals, 0);
+        return seals >= 0 && (seals & (FSealShrink | FSealGrow)) == (FSealShrink | FSealGrow);
+    }
+
+    /// <summary>
+    /// A new anonymous shared memory file (memfd) of <paramref name="length"/> bytes, sealed so its size cannot change any more
+    /// (see <see cref="IsSealed"/>): its descriptor.
+    /// </summary>
     public static int CreateSharedMemory(long length)
     {
         var name = "managedwebengine-frame"u8;
         var terminated = stackalloc byte[name.Length + 1];
         name.CopyTo(new Span<byte>(terminated, name.Length));
         terminated[name.Length] = 0;
-        var descriptor = Native.memfd_create(terminated, 1 /* MFD_CLOEXEC */);
+        var descriptor = Native.memfd_create(terminated, 1 /* MFD_CLOEXEC */ | 2 /* MFD_ALLOW_SEALING */);
 
         if (descriptor < 0)
         {
@@ -133,6 +152,13 @@ public static unsafe class DescriptorPassing
             var error = Native.LastError();
             Native.close(descriptor);
             throw new IOException($"The frame's shared memory could not be sized ({error}).");
+        }
+
+        if (Native.fcntl(descriptor, FAddSeals, FSealShrink | FSealGrow | FSealSeal) != 0)
+        {
+            var error = Native.LastError();
+            Native.close(descriptor);
+            throw new IOException($"The frame's shared memory could not be sealed ({error}).");
         }
 
         return descriptor;

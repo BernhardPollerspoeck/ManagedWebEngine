@@ -72,6 +72,9 @@ internal static unsafe partial class Native
     public static partial int ftruncate(int fd, long length);
 
     [LibraryImport("libc", SetLastError = true)]
+    public static partial int fcntl(int fd, int command, int argument);
+
+    [LibraryImport("libc", SetLastError = true)]
     public static partial nint sendmsg(nint socket, MsgHdr* message, int flags);
 
     [LibraryImport("libc", SetLastError = true)]
