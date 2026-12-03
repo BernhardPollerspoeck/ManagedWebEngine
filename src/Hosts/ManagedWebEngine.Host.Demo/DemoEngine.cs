@@ -11,6 +11,7 @@ using ManagedWebEngine.Layout.Flex;
 using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Media.MediaFoundation;
 using ManagedWebEngine.Sandbox.Windows;
 using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Net.Cookies;
@@ -62,6 +63,8 @@ internal static class DemoEngine
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),
+            // The video and audio elements play through Media Foundation on Windows (#1204); elsewhere they show their poster.
+            Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : null,
             UrlCheck = urlCheck,
         });
     }

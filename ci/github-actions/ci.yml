@@ -59,7 +59,9 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
       - run: dotnet build ManagedWebEngine.slnx -c Release
       # Every test project runs here; none is left out on Windows. The renderer sandbox tests (WindowsSandboxTests:
-      # AppContainer and job object) run only here; tests/run-autotest.sh leaves them out by name on Linux.
+      # AppContainer and job object) and the Media Foundation media backend's tests (MediaFoundationBackendContractTests: the
+      # test video written by the sink writer plays, seeks and ends, its frames reach the frame sink) run only here;
+      # tests/run-autotest.sh leaves them out by name on Linux.
       # The html5lib conformance run, the render step
       # of the reference pages and the render comparison against the committed reference images belong to
       # tests/run-autotest.sh and run in the Linux job only. The Windows job skips the comparison: the references are

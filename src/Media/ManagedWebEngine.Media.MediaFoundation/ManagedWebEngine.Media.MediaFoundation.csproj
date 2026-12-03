@@ -5,7 +5,7 @@
     <Description>The Windows media backend of ManagedWebEngine on the Media Foundation Media Engine (IMFMediaEngineEx): hardware decoding and A/V sync by the operating system, fed from the engine's byte source, decoded frames in frame-server mode into a BGRA Direct3D 11 texture read back to the element's external surface (source-generated COM wrappers, no package).</Description>
   </PropertyGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="ManagedWebEngine.Media.MediaFoundation.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Contracts.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />

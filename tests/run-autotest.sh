@@ -23,10 +23,12 @@ mkdir -p "$results/trx" "$results/screenshots"
 # Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
 
-# The renderer's Windows sandbox (AppContainer, job object) is tested in the Windows CI job only: left out here by name.
+# The renderer's Windows sandbox (AppContainer, job object) and the Media Foundation media backend are tested in the
+# Windows CI job only: left out here by name.
 dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress \
   --results-directory "$results/trx" --report-xunit-trx \
-  --filter-not-class "ManagedWebEngine.Host.Headless.Tests.WindowsSandboxTests" 2>&1 | tee "$results/dotnet-test.log"
+  --filter-not-class "ManagedWebEngine.Host.Headless.Tests.WindowsSandboxTests" \
+  --filter-not-class "ManagedWebEngine.Contracts.Tests.Media.MediaFoundationBackendContractTests" 2>&1 | tee "$results/dotnet-test.log"
 status=${PIPESTATUS[0]}
 
 # The html5lib tree-construction suite: its numbers go into report.md, its failures never change the exit code.
@@ -227,6 +229,7 @@ report="$results/report.md"
   if ! command -v unshare > /dev/null 2>&1 || ! unshare --user --map-root-user --net --pid --fork true > /dev/null 2>&1; then
     echo "Left out by name: \`SandboxTests.Full_sandbox_hides_the_home_folder_from_the_renderer\` (skipped): this machine does not allow unprivileged user namespaces (\`unshare\` fails with \"Operation not permitted\" in the agent container), so renderers run with the seccomp filter only and the mount view that hides \`\$HOME\` cannot be tested. The filter tests (socket and execve fail) run."
   fi
+  echo "Left out by name: \`MediaFoundationBackendContractTests\` (Contracts.Tests): the Media Foundation media backend needs Windows (Media Foundation, Direct3D 11, the H.264 sink writer of its test video); it runs in the Windows job of \`ci/github-actions/ci.yml\`."
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
   echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\` and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
   echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."
