@@ -70,6 +70,12 @@ public sealed class GpuTests
         var created = Assert.Single(gpu.Device!.Buffers);
         Assert.Equal((8ul, GpuBufferUsage.CopyDst | GpuBufferUsage.Vertex), (created.Size, created.Usage));
         Assert.Equal(new byte[] { 0, 0, 128, 63, 0, 0, 0, 64 }, gpu.Device.Written);
+        Assert.False(gpu.Device.Disposed);
+
+        // Leaving the page releases its device with its realm.
+        await session.NavigateAsync("data:text/html,<p>next</p>");
+
+        Assert.True(gpu.Device.Disposed);
     }
 
     [Fact]
@@ -151,6 +157,25 @@ public sealed class GpuTests
         }
 
         public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
+
+        /// <summary>Navigates the page and returns once the new document is complete.</summary>
+        public async Task NavigateAsync(string url)
+        {
+            await SendAsync(new Navigate(Page, new NavigationId(2), url));
+            while (await _messages.MoveNextAsync())
+            {
+                switch (_messages.Current)
+                {
+                    case LoadStateChanged { State: LoadState.Complete } changed when changed.Navigation == new NavigationId(2):
+                        return;
+                    case FrameReady frame:
+                        await SendAsync(new FrameAck(Page, frame.FrameId));
+                        break;
+                }
+            }
+
+            throw new InvalidOperationException("The engine ended before the navigation.");
+        }
 
         /// <summary>The JSON of the awaited result of the expression.</summary>
         public async Task<string?> EvaluateAsync(string expression)
@@ -329,9 +354,9 @@ public sealed class GpuTests
         {
         }
 
-        public void Dispose()
-        {
-        }
+        public bool Disposed { get; private set; }
+
+        public void Dispose() => Disposed = true;
     }
 
     private sealed class FakeBuffer(ulong size, uint usage) : IGpuBuffer
