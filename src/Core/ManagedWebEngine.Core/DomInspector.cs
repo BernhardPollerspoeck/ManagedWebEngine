@@ -159,7 +159,7 @@ internal static class InspectorData
     public static readonly Color BorderColor = new(255, 229, 153, 168);
     public static readonly Color MarginColor = new(246, 178, 107, 168);
 
-    private static readonly PropertyInfo[] ComputedProperties = typeof(ComputedStyle)
+    internal static readonly PropertyInfo[] ComputedProperties = typeof(ComputedStyle)
         .GetProperties(BindingFlags.Public | BindingFlags.Instance)
         .Where(p => p.GetIndexParameters().Length == 0 && p.Name != nameof(ComputedStyle.CustomProperties) && p.Name != "EqualityContract")
         .OrderBy(p => Kebab(p.Name), StringComparer.Ordinal)

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Sandbox.Windows</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>The Windows process sandbox of ManagedWebEngine: the renderer in an AppContainer without capabilities (so at low integrity), in a job object (no child processes, UI restrictions, memory limit, ended with the job), with only the handles and folders it needs (P/Invoke, no package).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Sandbox.Abstractions\ManagedWebEngine.Sandbox.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

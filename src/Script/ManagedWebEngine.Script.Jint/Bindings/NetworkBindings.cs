@@ -1,0 +1,1063 @@
+using System.Text;
+using Jint;
+using Jint.Native;
+using Jint.Native.Object;
+using Jint.Runtime;
+using Jint.Runtime.Interop;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Script.Jint.Bindings;
+
+/// <summary>
+/// The network APIs of a realm with a document: fetch with Headers, Request and Response, FormData, URLSearchParams, URL,
+/// Blob and File (in memory), TextEncoder and TextDecoder, ProgressEvent and XMLHttpRequest (asynchronous only). The
+/// interfaces are written in JavaScript (<see cref="Source"/>, on top of the DOM bindings' EventTarget, Event,
+/// AbortController and DOMException); this class gives them the few native operations: sending a request through
+/// <see cref="IScriptHost.Fetch"/>, URL parsing with the engine's own <see cref="Url"/>, and text encoding. Bytes cross
+/// between the two sides as binary strings (one character per byte).
+/// </summary>
+internal sealed class NetworkBindings
+{
+    /// <summary>The script URL of the network interfaces' JavaScript; never a page position.</summary>
+    public const string SourceUrl = "managedwebengine:network-bindings";
+
+    private readonly Engine _engine;
+    private readonly IScriptHost _host;
+    private readonly Url? _documentUrl;
+
+    public NetworkBindings(Engine engine, IScriptHost host, string documentUrl)
+    {
+        _engine = engine;
+        _host = host;
+        Url.TryParse(documentUrl, null, out _documentUrl);
+
+        var native = new JsObject(engine);
+        native.Set("baseUrl", _documentUrl?.Href ?? documentUrl);
+        native.Set("send", Function("send", Send));
+        native.Set("parseUrl", Function("parseUrl", ParseUrl));
+        native.Set("utf8Encode", Function("utf8Encode", (_, args) =>
+            Binary(Encoding.UTF8.GetBytes(ToUsvString(args.Length > 0 ? TypeConverter.ToString(args[0]) : string.Empty)))));
+        native.Set("encodingName", Function("encodingName", (_, args) =>
+            EncodingName(args.Length > 0 ? TypeConverter.ToString(args[0]) : string.Empty) is { } name ? name : JsValue.Null));
+        native.Set("decode", Function("decode", Decode));
+        var install = engine.Evaluate(Prepared);
+        engine.Call(install, native);
+    }
+
+    private ClrFunction Function(string name, Func<JsValue, JsValue[], JsValue> body) => new(_engine, name, body);
+
+    /// <summary>
+    /// send(method, url, headers, body, credentials, done): starts a request and returns its abort function. done runs later,
+    /// in the host's completion task, with ("ok", response), ("abort") or ("error", message).
+    /// </summary>
+    private JsValue Send(JsValue thisValue, JsValue[] args)
+    {
+        var method = TypeConverter.ToString(args[0]);
+        var url = TypeConverter.ToString(args[1]);
+        var headers = new List<KeyValuePair<string, string>>();
+        if (args[2] is ObjectInstance list)
+        {
+            var length = (int)TypeConverter.ToNumber(list.Get("length"));
+            for (var i = 0; i < length; i++)
+            {
+                var pair = (ObjectInstance)list.Get(i);
+                headers.Add(new(TypeConverter.ToString(pair.Get(0)), TypeConverter.ToString(pair.Get(1))));
+            }
+        }
+
+        var body = FromBinary(TypeConverter.ToString(args[3]));
+        var credentials = TypeConverter.ToString(args[4]) switch
+        {
+            "omit" => ScriptCredentials.Omit,
+            "include" => ScriptCredentials.Include,
+            _ => ScriptCredentials.SameOrigin,
+        };
+        var done = args[5];
+        var abort = new CancellationTokenSource();
+        Task<ScriptResponse>? task = null;
+        var completion = new JintRealm.JintCallback(Function("complete", (_, _) =>
+        {
+            abort.Dispose();
+            Complete(task!, done);
+
+            // The promise reactions the outcome queued (fetch's then callbacks) run now, inside this task.
+            _engine.Advanced.ProcessTasks();
+            return JsValue.Undefined;
+        }), [], null);
+        task = _host.Fetch(new ScriptRequest(method, url, headers, body, credentials), completion, abort.Token);
+        return Function("abort", (_, _) =>
+        {
+            try
+            {
+                abort.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already complete: nothing to abort.
+            }
+
+            return JsValue.Undefined;
+        });
+    }
+
+    private void Complete(Task<ScriptResponse> task, JsValue done)
+    {
+        if (task.IsCanceled)
+        {
+            _engine.Call(done, "abort");
+            return;
+        }
+
+        if (task.IsFaulted)
+        {
+            _engine.Call(done, "error", task.Exception.InnerException?.Message ?? "Network error");
+            return;
+        }
+
+        var response = task.Result;
+        var result = new JsObject(_engine);
+        result.Set("status", response.Status);
+        result.Set("statusText", response.StatusText);
+        result.Set("url", response.Url);
+        result.Set("redirected", response.Redirected);
+        var headers = new JsValue[response.Headers.Count];
+        for (var i = 0; i < headers.Length; i++)
+        {
+            headers[i] = new JsArray(_engine, [response.Headers[i].Key, response.Headers[i].Value]);
+        }
+
+        result.Set("headers", new JsArray(_engine, headers));
+        result.Set("body", Binary(response.Body));
+        _engine.Call(done, "ok", result);
+    }
+
+    /// <summary>parseUrl(input, base): the absolute URL (href), or null if it does not parse; base null for the document's URL.</summary>
+    private JsValue ParseUrl(JsValue thisValue, JsValue[] args)
+    {
+        var baseUrl = _documentUrl;
+        if (args.Length > 1 && !args[1].IsNull() && !args[1].IsUndefined())
+        {
+            if (!Url.TryParse(TypeConverter.ToString(args[1]), null, out baseUrl))
+            {
+                return JsValue.Null;
+            }
+        }
+
+        return Url.TryParse(TypeConverter.ToString(args[0]), baseUrl, out var url) ? url!.Href : JsValue.Null;
+    }
+
+    /// <summary>decode(bytes, encoding, fatal, ignoreBOM): the text; a TypeError for invalid data when fatal.</summary>
+    private JsValue Decode(JsValue thisValue, JsValue[] args)
+    {
+        var bytes = FromBinary(TypeConverter.ToString(args[0]));
+        var fatal = TypeConverter.ToBoolean(args[2]);
+        var ignoreBom = TypeConverter.ToBoolean(args[3]);
+        Encoding encoding = TypeConverter.ToString(args[1]) switch
+        {
+            "utf-16le" => new UnicodeEncoding(false, false, fatal),
+            "utf-16be" => new UnicodeEncoding(true, false, fatal),
+            "windows-1252" => Encoding.Latin1,
+            _ => new UTF8Encoding(false, fatal),
+        };
+        var preamble = TypeConverter.ToString(args[1]) switch
+        {
+            "utf-16le" => new byte[] { 0xFF, 0xFE },
+            "utf-16be" => [0xFE, 0xFF],
+            "windows-1252" => [],
+            _ => [0xEF, 0xBB, 0xBF],
+        };
+        var start = !ignoreBom && preamble.Length > 0 && bytes.AsSpan().StartsWith(preamble) ? preamble.Length : 0;
+        try
+        {
+            return encoding.GetString(bytes, start, bytes.Length - start);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw new JavaScriptException(_engine.Intrinsics.TypeError, "Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.");
+        }
+    }
+
+    /// <summary>The encodings TextDecoder knows, by their labels (Encoding standard); null for any other label.</summary>
+    private static string? EncodingName(string label) => label.Trim().ToLowerInvariant() switch
+    {
+        "utf-8" or "utf8" or "unicode-1-1-utf-8" or "unicode11utf8" or "unicode20utf8" or "x-unicode20utf8" => "utf-8",
+        "utf-16le" or "utf-16" or "ucs-2" or "unicode" or "csunicode" or "iso-10646-ucs-2" or "unicodefeff" => "utf-16le",
+        "utf-16be" or "unicodefffe" => "utf-16be",
+        "windows-1252" or "latin1" or "iso-8859-1" or "ascii" or "us-ascii" or "cp1252" or "l1" or "iso8859-1" or "x-cp1252" => "windows-1252",
+        _ => null,
+    };
+
+    /// <summary>A string with lone surrogates replaced by U+FFFD (USVString conversion).</summary>
+    private static string ToUsvString(string text)
+    {
+        StringBuilder? builder = null;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            var valid = !char.IsSurrogate(c) || (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]));
+            if (!valid)
+            {
+                builder ??= new StringBuilder(text, 0, i, text.Length);
+                builder.Append('�');
+                continue;
+            }
+
+            builder?.Append(c);
+            if (char.IsHighSurrogate(c))
+            {
+                i++;
+                builder?.Append(text[i]);
+            }
+        }
+
+        return builder?.ToString() ?? text;
+    }
+
+    private static string Binary(byte[] bytes) => Encoding.Latin1.GetString(bytes);
+
+    private static byte[] FromBinary(string text)
+    {
+        var bytes = new byte[text.Length];
+        for (var i = 0; i < text.Length; i++)
+        {
+            bytes[i] = (byte)text[i];
+        }
+
+        return bytes;
+    }
+
+    // Parsed once per process: every realm with a document (each iframe, each navigation) evaluates the same script.
+    private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
+
+    private const string Source = """
+        (function (native) {
+          'use strict';
+          const g = globalThis;
+          const state = new WeakMap();
+          const blobBytes = new WeakMap();
+          const immutable = new WeakSet();
+          const S = (o) => state.get(o);
+          const define = (name, value) => Object.defineProperty(g, name, { value, writable: true, enumerable: false, configurable: true });
+          const tag = (C, name) => Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
+
+          function binToBytes(bin) {
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            return bytes;
+          }
+          function bytesToBin(bytes) {
+            let text = '';
+            for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+            return text;
+          }
+          const utf8 = (text) => binToBytes(native.utf8Encode(String(text)));
+          const decodeUtf8 = (bytes) => native.decode(bytesToBin(bytes), 'utf-8', false, false);
+          function bufferSource(value) {
+            if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
+            if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+            return null;
+          }
+          function concat(chunks) {
+            let length = 0;
+            for (const chunk of chunks) length += chunk.length;
+            const bytes = new Uint8Array(length);
+            let offset = 0;
+            for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+            return bytes;
+          }
+          function pairsOf(init, what) {
+            const pairs = [];
+            if (init === undefined || init === null) return pairs;
+            if (typeof init === 'object' && typeof init[Symbol.iterator] === 'function') {
+              for (const pair of init) {
+                const items = Array.from(pair);
+                if (items.length !== 2) throw new TypeError(`Failed to construct '${what}': each pair must have exactly two items.`);
+                pairs.push([String(items[0]), String(items[1])]);
+              }
+              return pairs;
+            }
+            if (typeof init === 'object' || typeof init === 'function') {
+              for (const key of Object.keys(init)) pairs.push([key, String(init[key])]);
+              return pairs;
+            }
+            throw new TypeError(`Failed to construct '${what}': the argument is not a sequence or a record.`);
+          }
+          function iterate(list, kind) {
+            let index = 0;
+            return {
+              next() {
+                if (index >= list.length) return { value: undefined, done: true };
+                const [name, value] = list[index++];
+                return { value: kind === 'keys' ? name : kind === 'values' ? value : [name, value], done: false };
+              },
+              [Symbol.iterator]() { return this; },
+            };
+          }
+
+          // TextEncoder, TextDecoder
+          class TextEncoder {
+            get encoding() { return 'utf-8'; }
+            encode(input = '') { return utf8(input); }
+          }
+          class TextDecoder {
+            constructor(label = 'utf-8', options = {}) {
+              const encoding = native.encodingName(String(label));
+              if (encoding === null) throw new RangeError(`Failed to construct 'TextDecoder': The encoding label provided ('${label}') is invalid.`);
+              state.set(this, { encoding, fatal: !!(options && options.fatal), ignoreBOM: !!(options && options.ignoreBOM) });
+            }
+            get encoding() { return S(this).encoding; }
+            get fatal() { return S(this).fatal; }
+            get ignoreBOM() { return S(this).ignoreBOM; }
+            decode(input = undefined) {
+              if (input === undefined || input === null) return '';
+              const bytes = bufferSource(input);
+              if (bytes === null) throw new TypeError("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.");
+              const s = S(this);
+              return native.decode(bytesToBin(bytes), s.encoding, s.fatal, s.ignoreBOM);
+            }
+          }
+
+          // Blob, File
+          function partBytes(part) {
+            if (part instanceof Blob) return blobBytes.get(part);
+            return bufferSource(part) || utf8(part);
+          }
+          class Blob {
+            constructor(parts = [], options = {}) {
+              if (parts === null || typeof parts !== 'object' || typeof parts[Symbol.iterator] !== 'function') {
+                throw new TypeError("Failed to construct 'Blob': The provided value cannot be converted to a sequence.");
+              }
+              const chunks = [];
+              for (const part of parts) chunks.push(partBytes(part));
+              blobBytes.set(this, concat(chunks));
+              const type = options && options.type !== undefined ? String(options.type) : '';
+              state.set(this, { type: /^[\x20-\x7e]*$/.test(type) ? type.toLowerCase() : '' });
+            }
+            get size() { return blobBytes.get(this).length; }
+            get type() { return S(this).type; }
+            slice(start = 0, end = undefined, type = '') {
+              const bytes = blobBytes.get(this);
+              const size = bytes.length;
+              const clamp = (value) => value < 0 ? Math.max(size + value, 0) : Math.min(value, size);
+              const from = clamp(Math.trunc(Number(start)) || 0);
+              const to = end === undefined ? size : clamp(Math.trunc(Number(end)) || 0);
+              return new Blob([bytes.slice(from, Math.max(from, to))], { type });
+            }
+            text() { return Promise.resolve(decodeUtf8(blobBytes.get(this))); }
+            arrayBuffer() { return Promise.resolve(blobBytes.get(this).slice().buffer); }
+            bytes() { return Promise.resolve(blobBytes.get(this).slice()); }
+          }
+          class File extends Blob {
+            constructor(parts, name, options = {}) {
+              if (arguments.length < 2) throw new TypeError("Failed to construct 'File': 2 arguments required.");
+              super(parts, options);
+              const s = S(this);
+              s.name = String(name);
+              s.lastModified = options && options.lastModified !== undefined ? Number(options.lastModified) : Date.now();
+            }
+            get name() { return S(this).name; }
+            get lastModified() { return S(this).lastModified; }
+          }
+
+          // URLSearchParams
+          function formEncode(text) {
+            return encodeURIComponent(String(text).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '�'))
+              .replace(/[!'()~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()).replace(/%20/g, '+');
+          }
+          function formDecode(text) {
+            const bytes = utf8(text.replace(/\+/g, ' '));
+            const out = [];
+            const hex = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+            for (let i = 0; i < bytes.length; i++) {
+              if (bytes[i] === 37 && i + 2 < bytes.length && hex(bytes[i + 1]) && hex(bytes[i + 2])) {
+                out.push(parseInt(String.fromCharCode(bytes[i + 1], bytes[i + 2]), 16));
+                i += 2;
+              } else {
+                out.push(bytes[i]);
+              }
+            }
+            return decodeUtf8(new Uint8Array(out));
+          }
+          function parseQuery(text) {
+            const list = [];
+            for (const part of text.split('&')) {
+              if (part === '') continue;
+              const equals = part.indexOf('=');
+              list.push(equals < 0 ? [formDecode(part), ''] : [formDecode(part.slice(0, equals)), formDecode(part.slice(equals + 1))]);
+            }
+            return list;
+          }
+          class URLSearchParams {
+            constructor(init = '') {
+              let list;
+              if (init instanceof URLSearchParams) list = S(init).list.map((pair) => pair.slice());
+              else if (typeof init === 'object' && init !== null) list = pairsOf(init, 'URLSearchParams');
+              else { const text = String(init); list = parseQuery(text.startsWith('?') ? text.slice(1) : text); }
+              state.set(this, { list, owner: null });
+            }
+            get size() { return S(this).list.length; }
+            append(name, value) { S(this).list.push([String(name), String(value)]); update(this); }
+            delete(name, value = undefined) {
+              const s = S(this);
+              name = String(name);
+              s.list = s.list.filter(([n, v]) => n !== name || (value !== undefined && v !== String(value)));
+              update(this);
+            }
+            get(name) { const pair = S(this).list.find(([n]) => n === String(name)); return pair ? pair[1] : null; }
+            getAll(name) { return S(this).list.filter(([n]) => n === String(name)).map(([, v]) => v); }
+            has(name, value = undefined) { return S(this).list.some(([n, v]) => n === String(name) && (value === undefined || v === String(value))); }
+            set(name, value) {
+              const s = S(this);
+              name = String(name);
+              const index = s.list.findIndex(([n]) => n === name);
+              if (index < 0) s.list.push([name, String(value)]);
+              else { s.list[index][1] = String(value); s.list = s.list.filter(([n], i) => i <= index || n !== name); }
+              update(this);
+            }
+            sort() {
+              const s = S(this);
+              s.list = s.list.map((pair, index) => [pair, index])
+                .sort((a, b) => (a[0][0] < b[0][0] ? -1 : a[0][0] > b[0][0] ? 1 : a[1] - b[1])).map(([pair]) => pair);
+              update(this);
+            }
+            forEach(callback, thisArg = undefined) { for (const [n, v] of S(this).list.slice()) callback.call(thisArg, v, n, this); }
+            entries() { return iterate(S(this).list, 'entries'); }
+            keys() { return iterate(S(this).list, 'keys'); }
+            values() { return iterate(S(this).list, 'values'); }
+            [Symbol.iterator]() { return this.entries(); }
+            toString() { return S(this).list.map(([n, v]) => formEncode(n) + '=' + formEncode(v)).join('&'); }
+          }
+          function update(params) {
+            const owner = S(params).owner;
+            if (owner) {
+              const text = params.toString();
+              setHref(owner, hrefWith(S(owner).parts, { search: text === '' ? '' : '?' + text }), false);
+            }
+          }
+
+          // URL
+          const URL_PARTS = /^([a-zA-Z][a-zA-Z0-9+.-]*:)(?:\/\/(?:([^:@\/?#]*)(?::([^@\/?#]*))?@)?(\[[^\]]*\]|[^:\/?#]*)(?::(\d*))?)?([^?#]*)(\?[^#]*)?(#.*)?$/;
+          const SPECIAL_PORTS = { 'http:': '80', 'https:': '443', 'ws:': '80', 'wss:': '443', 'ftp:': '21' };
+          function split(href) {
+            const m = URL_PARTS.exec(href);
+            return {
+              protocol: m[1].toLowerCase(), username: m[2] || '', password: m[3] || '', hostname: m[4] || '', port: m[5] || '',
+              pathname: m[6] || '', search: m[7] && m[7] !== '?' ? m[7] : '', hash: m[8] && m[8] !== '#' ? m[8] : '',
+              hasAuthority: href.slice(m[1].length).startsWith('//'),
+            };
+          }
+          function hrefWith(parts, changes) {
+            const p = Object.assign({}, parts, changes);
+            let text = p.protocol;
+            if (p.hasAuthority) {
+              text += '//';
+              if (p.username || p.password) text += p.username + (p.password ? ':' + p.password : '') + '@';
+              text += p.hostname + (p.port ? ':' + p.port : '');
+            }
+            return text + p.pathname + p.search + p.hash;
+          }
+          function setHref(url, href, refreshParams) {
+            const parsed = native.parseUrl(href, null);
+            if (parsed === null) return false;
+            const s = S(url);
+            s.href = parsed;
+            s.parts = split(parsed);
+            if (SPECIAL_PORTS[s.parts.protocol] === s.parts.port) s.parts.port = '';
+            if (refreshParams && s.params) S(s.params).list = parseQuery(s.parts.search.slice(1));
+            return true;
+          }
+          class URL {
+            constructor(url, base = undefined) {
+              const href = native.parseUrl(String(url), base === undefined ? undefined : (base instanceof URL ? base.href : String(base)));
+              if (href === null || (base !== undefined && native.parseUrl(String(base), null) === null)) {
+                throw new TypeError(`Failed to construct 'URL': Invalid URL`);
+              }
+              state.set(this, { href: '', parts: null, params: null });
+              setHref(this, href, false);
+            }
+            static canParse(url, base = undefined) { try { new URL(url, base); return true; } catch { return false; } }
+            static parse(url, base = undefined) { try { return new URL(url, base); } catch { return null; } }
+            get href() { return S(this).href; }
+            set href(value) { if (!setHref(this, String(value), true)) throw new TypeError(`Failed to set the 'href' property on 'URL': Invalid URL`); }
+            get origin() {
+              const p = S(this).parts;
+              return SPECIAL_PORTS[p.protocol] !== undefined ? p.protocol + '//' + p.hostname + (p.port ? ':' + p.port : '') : 'null';
+            }
+            get protocol() { return S(this).parts.protocol; }
+            set protocol(value) { const v = String(value).replace(/:.*$/, ''); setHref(this, hrefWith(S(this).parts, { protocol: v + ':' }), false); }
+            get username() { return S(this).parts.username; }
+            set username(value) { setHref(this, hrefWith(S(this).parts, { username: encodeURIComponent(String(value)) }), false); }
+            get password() { return S(this).parts.password; }
+            set password(value) { setHref(this, hrefWith(S(this).parts, { password: encodeURIComponent(String(value)) }), false); }
+            get host() { const p = S(this).parts; return p.hostname + (p.port ? ':' + p.port : ''); }
+            set host(value) {
+              const m = /^([^:\/?#]*)(?::(\d*))?/.exec(String(value));
+              setHref(this, hrefWith(S(this).parts, { hostname: m[1], port: m[2] !== undefined ? m[2] : S(this).parts.port }), false);
+            }
+            get hostname() { return S(this).parts.hostname; }
+            set hostname(value) { setHref(this, hrefWith(S(this).parts, { hostname: String(value).replace(/[:\/?#].*$/, '') }), false); }
+            get port() { return S(this).parts.port; }
+            set port(value) { const m = /^\d*/.exec(String(value)); setHref(this, hrefWith(S(this).parts, { port: m[0] }), false); }
+            get pathname() { return S(this).parts.pathname; }
+            set pathname(value) {
+              let path = String(value).replace(/[?#]/g, (c) => encodeURIComponent(c));
+              if (S(this).parts.hasAuthority && !path.startsWith('/')) path = '/' + path;
+              setHref(this, hrefWith(S(this).parts, { pathname: path }), false);
+            }
+            get search() { return S(this).parts.search; }
+            set search(value) {
+              let text = String(value).replace(/#/g, '%23');
+              if (text.startsWith('?')) text = text.slice(1);
+              setHref(this, hrefWith(S(this).parts, { search: text === '' ? '' : '?' + text }), true);
+            }
+            get searchParams() {
+              const s = S(this);
+              if (!s.params) { s.params = new URLSearchParams(s.parts.search); S(s.params).owner = this; }
+              return s.params;
+            }
+            get hash() { return S(this).parts.hash; }
+            set hash(value) {
+              let text = String(value);
+              if (text.startsWith('#')) text = text.slice(1);
+              setHref(this, hrefWith(S(this).parts, { hash: text === '' ? '' : '#' + text }), false);
+            }
+            toString() { return S(this).href; }
+            toJSON() { return S(this).href; }
+          }
+
+          // FormData
+          function entryValue(value, filename) {
+            if (value instanceof Blob) {
+              if (!(value instanceof File) || filename !== undefined) {
+                return new File([value], filename !== undefined ? String(filename) : value instanceof File ? value.name : 'blob', { type: value.type });
+              }
+              return value;
+            }
+            return String(value);
+          }
+          class FormData {
+            constructor(form = undefined) {
+              const list = [];
+              if (form !== undefined) {
+                if (!form || form.localName !== 'form') throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
+                for (const control of form.querySelectorAll('input, select, textarea')) {
+                  const name = control.getAttribute('name');
+                  const type = (control.getAttribute('type') || '').toLowerCase();
+                  if (!name || control.hasAttribute('disabled') || control.closest('fieldset[disabled]')) continue;
+                  if (['submit', 'button', 'reset', 'image', 'file'].includes(type)) continue;
+                  if ((type === 'checkbox' || type === 'radio') && !control.checked) continue;
+                  if (control.localName === 'select') {
+                    for (const option of control.querySelectorAll('option')) {
+                      if (option.selected) list.push([name, option.hasAttribute('value') ? option.getAttribute('value') : option.textContent]);
+                    }
+                    continue;
+                  }
+                  const value = control.value !== undefined ? control.value : control.getAttribute('value') || '';
+                  list.push([name, (type === 'checkbox' || type === 'radio') && !control.hasAttribute('value') ? 'on' : String(value)]);
+                }
+              }
+              state.set(this, { list });
+            }
+            append(name, value, filename = undefined) { S(this).list.push([String(name), entryValue(value, filename)]); }
+            delete(name) { const s = S(this); s.list = s.list.filter(([n]) => n !== String(name)); }
+            get(name) { const pair = S(this).list.find(([n]) => n === String(name)); return pair ? pair[1] : null; }
+            getAll(name) { return S(this).list.filter(([n]) => n === String(name)).map(([, v]) => v); }
+            has(name) { return S(this).list.some(([n]) => n === String(name)); }
+            set(name, value, filename = undefined) {
+              const s = S(this);
+              name = String(name);
+              const entry = [name, entryValue(value, filename)];
+              const index = s.list.findIndex(([n]) => n === name);
+              if (index < 0) s.list.push(entry);
+              else s.list = s.list.filter(([n], i) => i <= index || n !== name).map((pair, i) => (i === index ? entry : pair));
+            }
+            forEach(callback, thisArg = undefined) { for (const [n, v] of S(this).list.slice()) callback.call(thisArg, v, n, this); }
+            entries() { return iterate(S(this).list, 'entries'); }
+            keys() { return iterate(S(this).list, 'keys'); }
+            values() { return iterate(S(this).list, 'values'); }
+            [Symbol.iterator]() { return this.entries(); }
+          }
+          function multipart(formData) {
+            const boundary = '----ManagedWebEngineFormBoundary' + Math.random().toString(36).slice(2, 14);
+            const escape = (text) => text.replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22');
+            const chunks = [];
+            for (const [name, value] of S(formData).list) {
+              let head = `--${boundary}\r\nContent-Disposition: form-data; name="${escape(name)}"`;
+              if (value instanceof File) {
+                head += `; filename="${escape(value.name)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}`;
+                chunks.push(utf8(head + '\r\n\r\n'), blobBytes.get(value), utf8('\r\n'));
+              } else {
+                chunks.push(utf8(head + '\r\n\r\n' + value.replace(/\r(?!\n)|(?<!\r)\n/g, '\r\n') + '\r\n'));
+              }
+            }
+            chunks.push(utf8(`--${boundary}--\r\n`));
+            return { bytes: concat(chunks), type: 'multipart/form-data; boundary=' + boundary };
+          }
+
+          // Headers
+          const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+          function headerName(name, what) {
+            name = String(name);
+            if (!TOKEN.test(name)) throw new TypeError(`Failed to execute '${what}' on 'Headers': Invalid name`);
+            return name;
+          }
+          function headerValue(value, what) {
+            value = String(value).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+            if (/[\0\r\n]/.test(value)) throw new TypeError(`Failed to execute '${what}' on 'Headers': Invalid value`);
+            return value;
+          }
+          // The Fetch standard's forbidden request headers: a script's request never sets them, the loader does.
+          const FORBIDDEN = ['accept-charset', 'accept-encoding', 'access-control-request-headers', 'access-control-request-method',
+            'connection', 'content-length', 'cookie', 'cookie2', 'date', 'dnt', 'expect', 'host', 'keep-alive', 'origin', 'referer',
+            'set-cookie', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'via'];
+          const forbidden = (name) => { const lower = name.toLowerCase(); return FORBIDDEN.includes(lower) || lower.startsWith('proxy-') || lower.startsWith('sec-'); };
+          const requestGuard = new WeakSet();
+          function mutable(headers, what) {
+            if (immutable.has(headers)) throw new TypeError(`Failed to execute '${what}' on 'Headers': Headers are immutable`);
+          }
+          function sortedHeaders(headers) {
+            const names = [...new Set(S(headers).list.map(([n]) => n.toLowerCase()))].sort();
+            const result = [];
+            for (const name of names) {
+              if (name === 'set-cookie') for (const value of headers.getSetCookie()) result.push([name, value]);
+              else result.push([name, headers.get(name)]);
+            }
+            return result;
+          }
+          class Headers {
+            constructor(init = undefined) {
+              state.set(this, { list: [] });
+              if (init instanceof Headers) for (const [n, v] of S(init).list) this.append(n, v);
+              else for (const [n, v] of pairsOf(init, 'Headers')) this.append(n, v);
+            }
+            append(name, value) {
+              mutable(this, 'append');
+              name = headerName(name, 'append');
+              value = headerValue(value, 'append');
+              if (requestGuard.has(this) && forbidden(name)) return;
+              S(this).list.push([name, value]);
+            }
+            delete(name) {
+              mutable(this, 'delete');
+              const lower = headerName(name, 'delete').toLowerCase();
+              if (requestGuard.has(this) && forbidden(lower)) return;
+              S(this).list = S(this).list.filter(([n]) => n.toLowerCase() !== lower);
+            }
+            get(name) {
+              const lower = headerName(name, 'get').toLowerCase();
+              const values = S(this).list.filter(([n]) => n.toLowerCase() === lower).map(([, v]) => v);
+              return values.length === 0 ? null : values.join(', ');
+            }
+            getSetCookie() { return S(this).list.filter(([n]) => n.toLowerCase() === 'set-cookie').map(([, v]) => v); }
+            has(name) { const lower = headerName(name, 'has').toLowerCase(); return S(this).list.some(([n]) => n.toLowerCase() === lower); }
+            set(name, value) {
+              mutable(this, 'set');
+              name = headerName(name, 'set');
+              value = headerValue(value, 'set');
+              if (requestGuard.has(this) && forbidden(name)) return;
+              const lower = name.toLowerCase();
+              const s = S(this);
+              const index = s.list.findIndex(([n]) => n.toLowerCase() === lower);
+              if (index < 0) s.list.push([name, value]);
+              else { s.list[index] = [s.list[index][0], value]; s.list = s.list.filter(([n], i) => i <= index || n.toLowerCase() !== lower); }
+            }
+            forEach(callback, thisArg = undefined) { for (const [n, v] of sortedHeaders(this)) callback.call(thisArg, v, n, this); }
+            entries() { return iterate(sortedHeaders(this), 'entries'); }
+            keys() { return iterate(sortedHeaders(this), 'keys'); }
+            values() { return iterate(sortedHeaders(this), 'values'); }
+            [Symbol.iterator]() { return this.entries(); }
+          }
+
+          // Bodies of Request and Response
+          function extractBody(body) {
+            if (body === undefined || body === null) return null;
+            if (body instanceof Blob) return { bytes: blobBytes.get(body), type: body.type || null };
+            if (body instanceof URLSearchParams) return { bytes: utf8(body.toString()), type: 'application/x-www-form-urlencoded;charset=UTF-8' };
+            if (body instanceof FormData) return multipart(body);
+            const bytes = bufferSource(body);
+            if (bytes !== null) return { bytes, type: null };
+            return { bytes: utf8(body), type: 'text/plain;charset=UTF-8' };
+          }
+          function consume(object, what) {
+            const s = S(object);
+            if (s.bodyUsed) return Promise.reject(new TypeError(`Failed to execute '${what}' on '${object[Symbol.toStringTag]}': body stream already read`));
+            if (s.body !== null) s.bodyUsed = true;
+            return Promise.resolve(s.body === null ? new Uint8Array(0) : s.body);
+          }
+          class Body {
+            get body() { return null; }
+            get bodyUsed() { return S(this).bodyUsed; }
+            text() { return consume(this, 'text').then(decodeUtf8); }
+            json() { return consume(this, 'json').then((bytes) => JSON.parse(decodeUtf8(bytes))); }
+            arrayBuffer() { return consume(this, 'arrayBuffer').then((bytes) => bytes.slice().buffer); }
+            bytes() { return consume(this, 'bytes').then((bytes) => bytes.slice()); }
+            blob() {
+              return consume(this, 'blob').then((bytes) => new Blob([bytes], { type: S(this).headers.get('content-type') || '' }));
+            }
+          }
+
+          // Request
+          const NORMALIZED_METHODS = ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'POST', 'PUT'];
+          function normalizeMethod(method, what) {
+            method = String(method);
+            if (!TOKEN.test(method)) throw new TypeError(`Failed to execute '${what}': '${method}' is not a valid HTTP method.`);
+            const upper = method.toUpperCase();
+            if (['CONNECT', 'TRACE', 'TRACK'].includes(upper)) throw new TypeError(`Failed to execute '${what}': '${method}' HTTP method is unsupported.`);
+            return NORMALIZED_METHODS.includes(upper) ? upper : method;
+          }
+          class Request extends Body {
+            constructor(input, init = {}) {
+              super();
+              init = init || {};
+              const source = input instanceof Request ? S(input) : null;
+              let url = source ? source.url : native.parseUrl(String(input), undefined);
+              if (url === null) throw new TypeError(`Failed to construct 'Request': Failed to parse URL from ${input}`);
+              const method = init.method !== undefined ? normalizeMethod(init.method, "construct 'Request'") : source ? source.method : 'GET';
+              const headers = new Headers();
+              requestGuard.add(headers);
+              const given = new Headers(init.headers !== undefined ? init.headers : source ? source.headers : undefined);
+              for (const [n, v] of S(given).list) headers.append(n, v);
+              let body = source ? source.body : null;
+              if (init.body !== undefined && init.body !== null) {
+                if (method === 'GET' || method === 'HEAD') throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
+                const extracted = extractBody(init.body);
+                body = extracted.bytes;
+                if (extracted.type !== null && !headers.has('content-type')) headers.append('Content-Type', extracted.type);
+              }
+              if (source && init.body === undefined && source.bodyUsed) throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
+              const credentials = String(init.credentials !== undefined ? init.credentials : source ? source.credentials : 'same-origin');
+              if (!['omit', 'same-origin', 'include'].includes(credentials)) throw new TypeError(`Failed to construct 'Request': The provided value '${credentials}' is not a valid enum value of type RequestCredentials.`);
+              let signal = init.signal !== undefined ? init.signal : source ? source.signal : null;
+              if (signal === null) signal = new AbortController().signal;
+              state.set(this, {
+                url, method, headers, body, bodyUsed: false, credentials, signal,
+                mode: String(init.mode !== undefined ? init.mode : source ? source.mode : 'cors'),
+                cache: String(init.cache !== undefined ? init.cache : source ? source.cache : 'default'),
+                redirect: String(init.redirect !== undefined ? init.redirect : source ? source.redirect : 'follow'),
+              });
+            }
+            get url() { return S(this).url; }
+            get method() { return S(this).method; }
+            get headers() { return S(this).headers; }
+            get credentials() { return S(this).credentials; }
+            get signal() { return S(this).signal; }
+            get mode() { return S(this).mode; }
+            get cache() { return S(this).cache; }
+            get redirect() { return S(this).redirect; }
+            clone() {
+              if (S(this).bodyUsed) throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
+              return new Request(this);
+            }
+          }
+
+          // Response
+          class Response extends Body {
+            constructor(body = null, init = {}) {
+              super();
+              init = init || {};
+              const status = init.status !== undefined ? Number(init.status) : 200;
+              if (!(status >= 200 && status <= 599)) throw new RangeError(`Failed to construct 'Response': The status provided (${status}) is outside the range [200, 599].`);
+              const headers = new Headers(init.headers);
+              let bytes = null;
+              if (body !== null && body !== undefined) {
+                if ([204, 205, 304].includes(status)) throw new TypeError("Failed to construct 'Response': Response with null body status cannot have body");
+                const extracted = extractBody(body);
+                bytes = extracted.bytes;
+                if (extracted.type !== null && !headers.has('content-type')) headers.append('Content-Type', extracted.type);
+              }
+              state.set(this, {
+                status, statusText: init.statusText !== undefined ? String(init.statusText) : '', headers, body: bytes, bodyUsed: false,
+                type: 'default', url: '', redirected: false,
+              });
+            }
+            static error() { const r = new Response(); Object.assign(S(r), { status: 0, type: 'error' }); immutable.add(S(r).headers); return r; }
+            static json(data, init = {}) {
+              const text = JSON.stringify(data);
+              if (text === undefined) throw new TypeError("Failed to execute 'json' on 'Response': The data is not JSON serializable");
+              const headers = new Headers(init && init.headers);
+              if (!headers.has('content-type')) headers.set('Content-Type', 'application/json');
+              return new Response(text, Object.assign({}, init, { headers }));
+            }
+            static redirect(url, status = 302) {
+              const href = native.parseUrl(String(url), undefined);
+              if (href === null) throw new TypeError(`Failed to execute 'redirect' on 'Response': Invalid URL`);
+              if (![301, 302, 303, 307, 308].includes(status)) throw new RangeError("Failed to execute 'redirect' on 'Response': Invalid status code");
+              const r = new Response(null, { status, headers: { Location: href } });
+              immutable.add(S(r).headers);
+              return r;
+            }
+            get ok() { const status = S(this).status; return status >= 200 && status <= 299; }
+            get status() { return S(this).status; }
+            get statusText() { return S(this).statusText; }
+            get headers() { return S(this).headers; }
+            get type() { return S(this).type; }
+            get url() { return S(this).url; }
+            get redirected() { return S(this).redirected; }
+            clone() {
+              const s = S(this);
+              if (s.bodyUsed) throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
+              const r = new Response();
+              Object.assign(S(r), s, { headers: new Headers(s.headers) });
+              if (immutable.has(s.headers)) immutable.add(S(r).headers);
+              return r;
+            }
+          }
+          function networkResponse(data) {
+            const r = new Response();
+            const headers = new Headers();
+            for (const [n, v] of data.headers) {
+              try { headers.append(n, v); } catch { /* a header the Headers rules reject is left out */ }
+            }
+            immutable.add(headers);
+            Object.assign(S(r), {
+              status: data.status, statusText: data.statusText, headers, body: binToBytes(data.body), type: 'basic', url: data.url, redirected: data.redirected,
+            });
+            return r;
+          }
+          const requestHeaders = (headers) => S(headers).list.map((pair) => pair.slice());
+          const abortError = () => new DOMException('The operation was aborted.', 'AbortError');
+
+          // fetch
+          function fetch(input, init = undefined) {
+            return new Promise((resolve, reject) => {
+              const request = new Request(input, init);
+              const s = S(request);
+              const signal = s.signal;
+              if (signal.aborted) { reject(signal.reason); return; }
+              if (s.body !== null) s.bodyUsed = input instanceof Request && (init === undefined || init.body === undefined) ? (S(input).bodyUsed = true) : false;
+              let settled = false;
+              let abort = null;
+              const onAbort = () => {
+                if (settled) return;
+                settled = true;
+                if (abort) abort();
+                reject(signal.reason);
+              };
+              signal.addEventListener('abort', onAbort);
+              abort = native.send(s.method, s.url, requestHeaders(s.headers), s.body === null ? '' : bytesToBin(s.body), s.credentials, (kind, data) => {
+                signal.removeEventListener('abort', onAbort);
+                if (settled) return;
+                settled = true;
+                if (kind === 'ok') resolve(networkResponse(data));
+                else if (kind === 'abort') reject(abortError());
+                else reject(new TypeError('Failed to fetch'));
+              });
+            });
+          }
+
+          // ProgressEvent
+          class ProgressEvent extends Event {
+            constructor(type, init = {}) {
+              super(type, init);
+              init = init || {};
+              state.set(this, { lengthComputable: !!init.lengthComputable, loaded: Number(init.loaded) || 0, total: Number(init.total) || 0 });
+            }
+            get lengthComputable() { return S(this).lengthComputable; }
+            get loaded() { return S(this).loaded; }
+            get total() { return S(this).total; }
+          }
+
+          // XMLHttpRequest
+          const XHR_STATES = { UNSENT: 0, OPENED: 1, HEADERS_RECEIVED: 2, LOADING: 3, DONE: 4 };
+          const XHR_EVENTS = ['readystatechange', 'loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'];
+          class XMLHttpRequestEventTarget extends EventTarget {}
+          class XMLHttpRequestUpload extends XMLHttpRequestEventTarget {}
+          function handlerProperties(C, names) {
+            for (const name of names) {
+              Object.defineProperty(C.prototype, 'on' + name, {
+                get() { const s = S(this); return s.handlers && s.handlers[name] || null; },
+                set(value) {
+                  const s = S(this);
+                  s.handlers = s.handlers || {};
+                  const first = !(name in s.handlers);
+                  s.handlers[name] = typeof value === 'function' ? value : null;
+                  if (first) this.addEventListener(name, (event) => { const h = S(this).handlers[name]; if (h) h.call(this, event); });
+                },
+                enumerable: true, configurable: true,
+              });
+            }
+          }
+          handlerProperties(XMLHttpRequestEventTarget, XHR_EVENTS.filter((name) => name !== 'readystatechange'));
+          function invalidState(what) { return new DOMException(`Failed to execute '${what}' on 'XMLHttpRequest': The object's state must be OPENED.`, 'InvalidStateError'); }
+          function fire(target, type, loaded = 0, total = 0, lengthComputable = false) {
+            target.dispatchEvent(type === 'readystatechange' ? new Event(type) : new ProgressEvent(type, { loaded, total, lengthComputable }));
+          }
+          function changeState(xhr, readyState) {
+            S(xhr).readyState = readyState;
+            fire(xhr, 'readystatechange');
+          }
+          function stopTimer(s) {
+            if (s.timer !== null) { clearTimeout(s.timer); s.timer = null; }
+          }
+          function requestError(xhr, type) {
+            const s = S(xhr);
+            stopTimer(s);
+            s.send = false;
+            s.response = null;
+            s.failed = true;
+            changeState(xhr, XHR_STATES.DONE);
+            fire(xhr, type);
+            fire(xhr, 'loadend');
+          }
+          function charsetOf(contentType) {
+            const m = /;\s*charset\s*=\s*"?([^";]+)/i.exec(contentType || '');
+            return m && native.encodingName(m[1]) || 'utf-8';
+          }
+          class XMLHttpRequest extends XMLHttpRequestEventTarget {
+            constructor() {
+              super();
+              state.set(this, {
+                readyState: 0, method: 'GET', url: null, headers: [], send: false, response: null, failed: false, responseType: '',
+                withCredentials: false, timeout: 0, timer: null, abort: null, upload: new XMLHttpRequestUpload(), handlers: null,
+                mimeType: null, cached: undefined,
+              });
+            }
+            get readyState() { return S(this).readyState; }
+            get status() { const r = S(this).response; return r ? r.status : 0; }
+            get statusText() { const r = S(this).response; return r ? r.statusText : ''; }
+            get responseURL() { const r = S(this).response; return r ? r.url : ''; }
+            get upload() { return S(this).upload; }
+            get withCredentials() { return S(this).withCredentials; }
+            set withCredentials(value) {
+              const s = S(this);
+              if (s.readyState > XHR_STATES.OPENED || s.send) throw new DOMException("Failed to set the 'withCredentials' property on 'XMLHttpRequest': The value may only be set if the object's state is UNSENT or OPENED.", 'InvalidStateError');
+              s.withCredentials = !!value;
+            }
+            get timeout() { return S(this).timeout; }
+            set timeout(value) { S(this).timeout = Math.max(0, Math.trunc(Number(value)) || 0); }
+            get responseType() { return S(this).responseType; }
+            set responseType(value) {
+              const s = S(this);
+              value = String(value);
+              if (!['', 'arraybuffer', 'blob', 'document', 'json', 'text'].includes(value)) return;
+              if (s.readyState >= XHR_STATES.LOADING) throw new DOMException("Failed to set the 'responseType' property on 'XMLHttpRequest': The response type cannot be set if the object's state is LOADING or DONE.", 'InvalidStateError');
+              s.responseType = value;
+            }
+            get responseText() {
+              const s = S(this);
+              if (s.responseType !== '' && s.responseType !== 'text') throw new DOMException(`Failed to read the 'responseText' property from 'XMLHttpRequest': The value is only accessible if the object's 'responseType' is '' or 'text' (was '${s.responseType}').`, 'InvalidStateError');
+              if (s.readyState < XHR_STATES.LOADING || !s.response) return '';
+              return native.decode(s.response.body, charsetOf(s.mimeType || this.getResponseHeader('content-type')), false, false);
+            }
+            get responseXML() { return null; }
+            get response() {
+              const s = S(this);
+              if (s.responseType === '' || s.responseType === 'text') return this.responseText;
+              if (s.readyState !== XHR_STATES.DONE || !s.response) return null;
+              if (s.cached !== undefined) return s.cached;
+              const bytes = binToBytes(s.response.body);
+              if (s.responseType === 'json') { try { s.cached = JSON.parse(decodeUtf8(bytes)); } catch { s.cached = null; } }
+              else if (s.responseType === 'arraybuffer') s.cached = bytes.buffer;
+              else if (s.responseType === 'blob') s.cached = new Blob([bytes], { type: s.mimeType || this.getResponseHeader('content-type') || '' });
+              else s.cached = null;
+              return s.cached;
+            }
+            open(method, url, async = true, username = undefined, password = undefined) {
+              if (arguments.length < 2) throw new TypeError("Failed to execute 'open' on 'XMLHttpRequest': 2 arguments required.");
+              method = normalizeMethod(method, "open' on 'XMLHttpRequest");
+              const href = native.parseUrl(String(url), undefined);
+              if (href === null) throw new DOMException(`Failed to execute 'open' on 'XMLHttpRequest': Invalid URL`, 'SyntaxError');
+              if (!async) throw new DOMException("Failed to execute 'open' on 'XMLHttpRequest': Synchronous requests are not supported.", 'InvalidAccessError');
+              const s = S(this);
+              if (s.abort) { s.abort(); s.abort = null; }
+              stopTimer(s);
+              Object.assign(s, { method, url: href, headers: [], send: false, response: null, failed: false, cached: undefined });
+              if (s.readyState !== XHR_STATES.OPENED) changeState(this, XHR_STATES.OPENED);
+            }
+            setRequestHeader(name, value) {
+              const s = S(this);
+              if (s.readyState !== XHR_STATES.OPENED || s.send) throw invalidState('setRequestHeader');
+              name = String(name);
+              if (!TOKEN.test(name)) throw new DOMException(`Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '${name}' is not a valid HTTP header field name.`, 'SyntaxError');
+              value = String(value).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+              if (forbidden(name)) return;
+              const existing = s.headers.find(([n]) => n.toLowerCase() === name.toLowerCase());
+              if (existing) existing[1] += ', ' + value;
+              else s.headers.push([name, value]);
+            }
+            getResponseHeader(name) {
+              const s = S(this);
+              if (!s.response || s.readyState < XHR_STATES.HEADERS_RECEIVED) return null;
+              const lower = String(name).toLowerCase();
+              const values = s.response.headers.filter(([n]) => n.toLowerCase() === lower).map(([, v]) => v);
+              return values.length === 0 ? null : values.join(', ');
+            }
+            getAllResponseHeaders() {
+              const s = S(this);
+              if (!s.response || s.readyState < XHR_STATES.HEADERS_RECEIVED) return '';
+              const names = [...new Set(s.response.headers.map(([n]) => n.toLowerCase()))].sort();
+              return names.map((name) => name + ': ' + this.getResponseHeader(name) + '\r\n').join('');
+            }
+            overrideMimeType(mime) {
+              const s = S(this);
+              if (s.readyState >= XHR_STATES.LOADING) throw new DOMException("Failed to execute 'overrideMimeType' on 'XMLHttpRequest': MimeType cannot be overridden when the state is LOADING or DONE.", 'InvalidStateError');
+              s.mimeType = String(mime);
+            }
+            send(body = null) {
+              const s = S(this);
+              if (s.readyState !== XHR_STATES.OPENED || s.send) throw invalidState('send');
+              let bytes = '';
+              if (s.method !== 'GET' && s.method !== 'HEAD' && body !== null && body !== undefined) {
+                const extracted = extractBody(body);
+                bytes = bytesToBin(extracted.bytes);
+                if (extracted.type !== null && !s.headers.some(([n]) => n.toLowerCase() === 'content-type')) s.headers.push(['Content-Type', extracted.type]);
+              }
+              s.send = true;
+              fire(this, 'loadstart');
+              if (!s.send) return;
+              if (s.timeout > 0) {
+                s.timer = setTimeout(() => {
+                  s.timer = null;
+                  if (!s.send) return;
+                  if (s.abort) { s.abort(); s.abort = null; }
+                  requestError(this, 'timeout');
+                }, s.timeout);
+              }
+              const abort = native.send(s.method, s.url, s.headers.map((pair) => pair.slice()), bytes, s.withCredentials ? 'include' : 'same-origin', (kind, data) => {
+                if (s.abort !== abort) return;
+                s.abort = null;
+                stopTimer(s);
+                if (kind !== 'ok') { if (kind === 'error') requestError(this, 'error'); return; }
+                s.response = data;
+                const length = data.body.length;
+                changeState(this, XHR_STATES.HEADERS_RECEIVED);
+                if (s.abort !== null || s.readyState !== XHR_STATES.HEADERS_RECEIVED) return;
+                changeState(this, XHR_STATES.LOADING);
+                if (s.readyState !== XHR_STATES.LOADING) return;
+                fire(this, 'progress', length, length, true);
+                s.send = false;
+                changeState(this, XHR_STATES.DONE);
+                fire(this, 'load', length, length, true);
+                fire(this, 'loadend', length, length, true);
+              });
+              s.abort = abort;
+            }
+            abort() {
+              const s = S(this);
+              if (s.abort) { s.abort(); s.abort = null; }
+              if ((s.readyState === XHR_STATES.OPENED && s.send) || s.readyState === XHR_STATES.HEADERS_RECEIVED || s.readyState === XHR_STATES.LOADING) {
+                requestError(this, 'abort');
+              }
+              if (s.readyState === XHR_STATES.DONE) {
+                s.readyState = XHR_STATES.UNSENT;
+                s.response = null;
+              }
+            }
+          }
+          handlerProperties(XMLHttpRequest, ['readystatechange']);
+          for (const [name, value] of Object.entries(XHR_STATES)) {
+            Object.defineProperty(XMLHttpRequest, name, { value, enumerable: true });
+            Object.defineProperty(XMLHttpRequest.prototype, name, { value, enumerable: true });
+          }
+
+          for (const [C, name] of [[TextEncoder, 'TextEncoder'], [TextDecoder, 'TextDecoder'], [Blob, 'Blob'], [File, 'File'],
+            [URLSearchParams, 'URLSearchParams'], [URL, 'URL'], [FormData, 'FormData'], [Headers, 'Headers'], [Request, 'Request'],
+            [Response, 'Response'], [ProgressEvent, 'ProgressEvent'], [XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget'],
+            [XMLHttpRequestUpload, 'XMLHttpRequestUpload'], [XMLHttpRequest, 'XMLHttpRequest']]) {
+            tag(C, name);
+            define(name, C);
+          }
+          define('fetch', fetch);
+        })
+        """;
+}

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Window and layout APIs</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  #box { position: absolute; left: 40px; top: 30px; width: 120px; height: 60px; padding: 10px; border: 5px solid rgb(0, 0, 128);
+         background: rgb(255, 0, 0); color: rgb(0, 100, 0); }
+  table { position: absolute; left: 40px; top: 140px; border-collapse: collapse; }
+  td { border: 1px solid #999; padding: 4px 8px; }
+  td:first-child { font-weight: bold; }
+</style>
+</head>
+<body>
+<!-- A script reads the box's layout, style and the window, writes the values into the table, and turns the box green in an
+     animation frame (before the frame is painted). Every row shows what the engine answered; a wrong value stays visible. -->
+<div id="box">box</div>
+<table id="values"></table>
+<script>
+  const box = document.getElementById('box');
+  const table = document.getElementById('values');
+  const row = (name, value) => {
+    const tr = table.appendChild(document.createElement('tr'));
+    tr.appendChild(document.createElement('td')).textContent = name;
+    tr.appendChild(document.createElement('td')).textContent = value;
+  };
+  const rect = box.getBoundingClientRect();
+  row('getBoundingClientRect()', `x ${rect.x}, y ${rect.y}, width ${rect.width}, height ${rect.height}`);
+  row('offsetLeft/Top/Width/Height', `${box.offsetLeft}, ${box.offsetTop}, ${box.offsetWidth}, ${box.offsetHeight}`);
+  row('clientLeft/Width', `${box.clientLeft}, ${box.clientWidth}`);
+  const style = getComputedStyle(box);
+  row('getComputedStyle color', style.color);
+  box.style.color = 'rgb(255, 255, 255)';
+  row('color after a style change', style.color);
+  row('innerWidth × innerHeight', `${innerWidth} × ${innerHeight}, devicePixelRatio ${devicePixelRatio}`);
+  row("matchMedia('(min-width: 800px)')", String(matchMedia('(min-width: 800px)').matches));
+  row('navigator.onLine', String(navigator.onLine));
+  history.pushState({ step: 2 }, '', '?step=2');
+  row('after pushState', `${location.search}, state.step ${history.state.step}`);
+  requestAnimationFrame(() => {
+    box.style.background = 'rgb(0, 128, 0)';
+    row('requestAnimationFrame', 'ran before the frame (the box is green)');
+  });
+</script>
+</body>
+</html>

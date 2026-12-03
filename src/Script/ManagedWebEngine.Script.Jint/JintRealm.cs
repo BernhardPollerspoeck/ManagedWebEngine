@@ -75,6 +75,7 @@ internal sealed partial class JintRealm : IScriptRealm
         if (options.Document is { } document)
         {
             _bindings = new DomBindings(_engine, _host, document, CallListener, ReportUncaught, QueueMicrotask);
+            _ = new NetworkBindings(_engine, _host, _documentUrl);
         }
     }
 
@@ -137,7 +138,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
     }
 
-    public ScriptResult Invoke(ScriptCallback callback)
+    public ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null)
     {
         if (callback is not JintCallback jint)
         {
@@ -155,7 +156,7 @@ internal sealed partial class JintRealm : IScriptRealm
             }
             else
             {
-                _engine.Invoke(jint.Function, jint.Arguments);
+                _engine.Invoke(jint.Function, arguments is null ? jint.Arguments : arguments.Select(a => ToJs(a, "argument")).ToArray());
             }
 
             return ScriptResult.Success;
@@ -317,7 +318,7 @@ internal sealed partial class JintRealm : IScriptRealm
         foreach (var frame in _engine.Advanced.StackTrace.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var match = FramePosition().Match(frame.Trim());
-            if (match.Success && match.Groups["url"].Value != DomBindings.SourceUrl)
+            if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }

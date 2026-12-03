@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Net.Cookies</RootNamespace>
-    <Description>The in-memory cookie jar of ManagedWebEngine (RFC 6265bis), with a small built-in list of public suffixes.</Description>
+    <Description>The in-memory cookie jar of ManagedWebEngine (RFC 6265bis), on the small built-in list of public suffixes of the network contract.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Net.Cookies.Tests" />

@@ -237,22 +237,30 @@ public sealed class WebView : Control
         SendNavigate(url);
     }
 
-    public void GoBack()
-    {
-        if (_history.GoBack() is { } url)
-        {
-            OnHistoryChanged();
-            SendNavigate(url);
-        }
-    }
+    public void GoBack() => Go(-1);
 
-    public void GoForward()
+    public void GoForward() => Go(1);
+
+    /// <summary>
+    /// Moves through the history: to an entry of the shown document with <see cref="PopState"/> (no load), to any other with a
+    /// navigation. Nothing happens beyond the ends of the history.
+    /// </summary>
+    private void Go(int delta)
     {
-        if (_history.GoForward() is { } url)
+        if (_history.Go(delta) is not { } target)
         {
-            OnHistoryChanged();
-            SendNavigate(url);
+            return;
         }
+
+        OnHistoryChanged();
+        if (target.SameDocument && IsPageCreated && !IsCrashed)
+        {
+            SetSource(target.Entry.Url);
+            Send(new PopState(_page, target.Entry.Url, target.Entry.State));
+            return;
+        }
+
+        SendNavigate(target.Entry.Url);
     }
 
     /// <summary>Navigates to the current URL again; after a crash this starts a new renderer for the page.</summary>
@@ -263,11 +271,17 @@ public sealed class WebView : Control
             return;
         }
 
+        var crashed = IsCrashed;
         HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
         // A crashed page that never navigated comes back empty: no navigation follows, so it does not load.
         IsLoading = _history.Current is not null;
         Send(new Reload(_page, _currentNavigation));
+        if (crashed)
+        {
+            // The reload starts a new renderer whose page knows no history yet.
+            SendHistoryLength();
+        }
     }
 
     /// <summary>Cancels the running navigation and outstanding loads.</summary>
@@ -442,6 +456,36 @@ public sealed class WebView : Control
 
                 break;
 
+            case NavigationRequested requested:
+                // A script set location: a new entry, or with Replace the current one replaced (location.replace, reload).
+                if (requested.Replace)
+                {
+                    _history.Replace(requested.Url);
+                }
+                else
+                {
+                    _history.Push(requested.Url);
+                }
+
+                OnHistoryChanged();
+                SendNavigate(requested.Url);
+                break;
+
+            case HistoryEntryChanged entry:
+                // pushState, replaceState or a fragment navigation: the history and the address follow, nothing loads.
+                _history.PushSameDocument(entry.Url, entry.State, entry.Replace);
+                OnHistoryChanged();
+                SetSource(entry.Url);
+                break;
+
+            case HistoryTraversalRequested traversal when traversal.Delta == 0:
+                Reload();
+                break;
+
+            case HistoryTraversalRequested traversal:
+                Go(traversal.Delta);
+                break;
+
             case FormSubmitted form:
                 // A submitted form: a new history entry, loaded with the form's method and body (the engine resends a POST on reload).
                 _history.Push(form.Url);
@@ -549,6 +593,7 @@ public sealed class WebView : Control
 
         IsPageCreated = true;
         Send(new CreatePage(_page, width, height, viewport.Item3));
+        SendHistoryLength();
         if (_automationPeer is not null)
         {
             RequestAccessibilityTree();
@@ -570,10 +615,16 @@ public sealed class WebView : Control
             return;
         }
 
+        var crashed = IsCrashed;
         HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
         IsLoading = true;
         Send(new Navigate(_page, _currentNavigation, url, method, body, contentType));
+        if (crashed)
+        {
+            // The navigation starts a new renderer whose page knows no history yet.
+            SendHistoryLength();
+        }
     }
 
     private void RequestAccessibilityTree() => Send(new GetAccessibilityTree(_page, ++_nextAccessibilityRequest));
@@ -590,6 +641,19 @@ public sealed class WebView : Control
     {
         CanGoBack = _history.CanGoBack;
         CanGoForward = _history.CanGoForward;
+        SendHistoryLength();
+    }
+
+    /// <summary>
+    /// Tells the engine the history's length (history.length) after every change of the history (the engine counts a pushed
+    /// entry on top until then, which is wrong after going back), and to a page the engine created anew (first or after a crash).
+    /// </summary>
+    private void SendHistoryLength()
+    {
+        if (IsPageCreated)
+        {
+            Send(new SetHistoryLength(_page, Math.Max(1, _history.Count)));
+        }
     }
 
     /// <summary>The scrollbar works in CSS px: the viewport's height in CSS px is its height in DIPs divided by the zoom.</summary>

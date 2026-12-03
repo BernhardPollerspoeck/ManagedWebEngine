@@ -30,9 +30,12 @@ internal static class RendererEngine
     /// Starts the engine with the first implementations of every contract. By default only the embedded fonts are used, as
     /// in the headless host; <paramref name="useSystemFonts"/> adds the system fonts, with the embedded ones as fallback.
     /// Without <paramref name="caretBlinks"/> the caret of a focused field stays on, and <paramref name="animationTime"/> fixes
-    /// the animation time (both for the headless host's screenshots, as its own composition does).
+    /// the animation time (both for the headless host's screenshots, as its own composition does). <paramref name="siteIsolation"/>
+    /// makes cross-site iframes remote frames (the process manager runs them in renderers of their own).
     /// </summary>
-    public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null)
+    /// <param name="filesThroughNetwork">The sandboxed renderer: file: URLs are read by the network process, not here.</param>
+    public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null,
+        bool filesThroughNetwork = false, bool siteIsolation = false)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var block = new BlockFormattingContext();
@@ -42,6 +45,7 @@ internal static class RendererEngine
             Http = network.Http,
             Cookies = network.Cookies,
             HttpCache = network.Cache,
+            LoadFilesThroughHttp = filesThroughNetwork,
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),
@@ -58,6 +62,7 @@ internal static class RendererEngine
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),
             AnimationTime = animationTime,
+            SiteIsolation = siteIsolation,
         };
         return InProcessEngine.Start(caretBlinks ? engine : engine with { CaretBlinkInterval = null });
     }

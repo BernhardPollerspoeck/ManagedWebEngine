@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Sandbox.Linux.Launcher</RootNamespace>
+    <Description>The launcher of ManagedWebEngine's Linux renderer sandbox: starts a renderer in its own user, network, PID, mount and IPC namespaces with a minimal mount view (ManagedWebEngine.Sandbox.Linux). Started by the host's process boundary, never by people.</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Sandbox.Linux\ManagedWebEngine.Sandbox.Linux.csproj" />
+  </ItemGroup>
+</Project>

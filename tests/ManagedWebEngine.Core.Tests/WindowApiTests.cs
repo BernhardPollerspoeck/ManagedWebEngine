@@ -1,0 +1,402 @@
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Layout.Block;
+using ManagedWebEngine.Layout.Inline;
+using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Net;
+using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.Jint;
+using ManagedWebEngine.Text.HarfBuzz;
+using ManagedWebEngine.Text.Unicode;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// The window and layout APIs (#1173) through the real stack: hand-built layouts with known boxes, the values script reads
+/// from them, and the messages location and history send to the host (the test is the host).
+/// </summary>
+public sealed class WindowApiTests
+{
+    private const int Width = 300;
+    private const int Height = 200;
+    private const string PageUrl = "https://window.test/dir/page.html?q=1#top";
+    private static readonly PageId Page = new(1);
+
+    [Fact]
+    public async Task Geometry_and_viewport_come_from_the_layout_and_reads_after_a_change_lay_out_again()
+    {
+        await using var session = await Session.OpenAsync("""
+            <style>body{margin:0}#a{margin:20px;width:100px;height:50px;padding:10px;border:5px solid}
+            #rel{position:relative;left:0;top:0;margin-left:40px;border:3px solid}#child{margin-left:7px;height:10px;width:20px}
+            #scroller{width:100px;height:60px;overflow:auto;border:2px solid}#tall{height:300px}</style>
+            <div id="a"></div><div id="rel"><div id="child"></div></div><div id="scroller"><div id="tall"></div></div>
+            <script>
+              const a = document.getElementById('a');
+              const r = a.getBoundingClientRect();
+              console.log('rect', r.x, r.y, r.width, r.height, r.right, r.bottom, a.getClientRects().length, r instanceof DOMRect);
+              console.log('offset', a.offsetParent.localName, a.offsetLeft, a.offsetTop, a.offsetWidth, a.offsetHeight);
+              console.log('client', a.clientLeft, a.clientTop, a.clientWidth, a.clientHeight);
+              const child = document.getElementById('child');
+              console.log('child', child.offsetParent.id, child.offsetLeft, child.offsetTop);
+              const scroller = document.getElementById('scroller');
+              scroller.scrollTop = 30;
+              console.log('scroll', scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight,
+                document.getElementById('tall').getBoundingClientRect().y);
+              a.style.width = '150px';
+              console.log('changed', a.getBoundingClientRect().width, a.offsetWidth);
+              console.log('window', innerWidth, innerHeight, devicePixelRatio, scrollX, scrollY);
+              console.log('hidden', document.createElement('div').getBoundingClientRect().width);
+            </script>
+            """);
+
+        var console = session.Console();
+
+        Assert.Contains("rect 20 20 130 80 150 100 1 true", console);
+        Assert.Contains("offset body 20 20 130 80", console);
+        Assert.Contains("client 5 5 120 70", console);
+        Assert.Contains("child rel 7 0", console);
+        Assert.Contains("changed 180 180", console);
+        Assert.Contains("window 300 200 1 0 0", console);
+        Assert.Contains("hidden 0", console);
+        // The tall child starts at the scroller's content edge (20 + 80 + 20 + 16 of the boxes above, 2 of its border), moved up by 30.
+        Assert.Contains("scroll 30 300 60 108", console);
+    }
+
+    [Fact]
+    public async Task Computed_style_is_live_and_reads_the_value_after_a_style_change()
+    {
+        await using var session = await Session.OpenAsync("""
+            <style>#a{width:100px;color:rgb(255,0,0);--gap:4px}#a::before{content:'x';color:rgb(0,0,255)}</style>
+            <div id="a"></div><span id="s"></span>
+            <script>
+              const a = document.getElementById('a');
+              const style = getComputedStyle(a);
+              console.log('before', style.color, style.getPropertyValue('color'), style.display, style.width, style.getPropertyValue('--gap'));
+              a.style.color = 'rgb(0, 128, 0)';
+              console.log('after', style.color, getComputedStyle(a).color, style instanceof CSSStyleDeclaration);
+              console.log('pseudo', getComputedStyle(a, '::before').color);
+              console.log('span', getComputedStyle(document.getElementById('s')).display, style.length > 50);
+              try { style.color = 'red'; } catch (e) { console.log('readonly', e.name); }
+            </script>
+            """);
+
+        var console = session.Console();
+
+        Assert.Contains("before rgb(255, 0, 0) rgb(255, 0, 0) block 100px 4px", console);
+        Assert.Contains("after rgb(0, 128, 0) rgb(0, 128, 0) true", console);
+        Assert.Contains("pseudo rgb(0, 0, 255)", console);
+        Assert.Contains("span inline true", console);
+        Assert.Contains("readonly NoModificationAllowedError", console);
+    }
+
+    [Fact]
+    public async Task Animation_frame_callbacks_run_once_per_frame_before_the_frame()
+    {
+        await using var session = await Session.OpenAsync("""
+            <style>body{margin:0}#box{height:200px;background:rgb(255,0,0)}</style><div id="box"></div>
+            <script>
+              let count = 0;
+              const cancelled = requestAnimationFrame(() => console.log('cancelled ran'));
+              cancelAnimationFrame(cancelled);
+              function step(time) {
+                count++;
+                console.log('raf', count, typeof time);
+                document.getElementById('box').style.background = 'rgb(0,0,255)';
+                if (count < 3) requestAnimationFrame(step);
+              }
+              requestAnimationFrame(step);
+            </script>
+            """);
+        var pixels = await session.FramePixelsAsync();
+        await session.FramePixelsAsync();
+        await session.FramePixelsAsync();
+
+        var sequence = session.All
+            .Where(m => m is FrameReady || m is ConsoleMessage { Text: ['r', 'a', 'f', ..] })
+            .Select(m => m is FrameReady ? "frame" : "raf")
+            .ToList();
+        Assert.Equal(3, sequence.Count(s => s == "raf"));
+        for (var i = 0; i < sequence.Count; i++)
+        {
+            if (sequence[i] == "raf")
+            {
+                // Every callback is followed by the frame it ran before, never by another callback.
+                Assert.Equal("frame", sequence[i + 1]);
+            }
+        }
+
+        Assert.DoesNotContain("cancelled ran", session.Console());
+        Assert.Contains("raf 1 number", session.Console());
+        var offset = (10 * Width + 10) * 4;
+        Assert.Equal((0, 0, 255), (pixels[offset + 2], pixels[offset + 1], pixels[offset]));
+    }
+
+    [Fact]
+    public async Task Match_media_and_resize_and_scroll_events_follow_the_viewport()
+    {
+        await using var session = await Session.OpenAsync("""
+            <style>body{margin:0}#tall{height:1000px}</style><div id="tall"></div>
+            <script>
+              const wide = matchMedia('(min-width: 400px)');
+              console.log('media', wide.matches, matchMedia('(min-width: 250px)').matches, wide.media, wide instanceof EventTarget);
+              wide.addEventListener('change', e => console.log('change', e.matches, wide.matches));
+              addEventListener('resize', () => console.log('resize', innerWidth, innerHeight));
+              addEventListener('scroll', () => console.log('scroll', scrollY));
+              console.log('navigator', navigator.userAgent.includes('ManagedWebEngine'), navigator.onLine,
+                navigator.language.length > 0, navigator.platform.length > 0);
+              scrollTo(0, 120);
+              console.log('scrolled', scrollY);
+              scrollBy({ top: 10 });
+            </script>
+            """);
+        Assert.Contains("media false true (min-width: 400px) true", session.Console());
+        Assert.Contains("navigator true true true true", session.Console());
+
+        await session.SendAsync(new Resize(Page, 500, Height, 1));
+        await session.FramePixelsAsync(500);
+
+        var console = session.Console();
+        Assert.Contains("change true true", console);
+        Assert.Contains("resize 500 200", console);
+        Assert.Contains("scrolled 120", console);
+        Assert.Contains("scroll 130", console);
+        Assert.Equal(1, console.Count(line => line.StartsWith("resize", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Location_reads_every_part_and_asks_the_host_to_navigate()
+    {
+        await using var session = await Session.OpenAsync("""
+            <script>
+              console.log('parts', location.href, location.protocol, location.host, location.hostname, location.port,
+                location.pathname, location.search, location.hash, location.origin, String(location));
+              location.assign('other.html');
+              location.replace('/root.html');
+              location.href = 'https://elsewhere.test/';
+              location.search = 'x=2';
+              location.reload();
+            </script>
+            """);
+        Assert.Contains("parts https://window.test/dir/page.html?q=1#top https: window.test window.test  /dir/page.html ?q=1 #top "
+            + "https://window.test https://window.test/dir/page.html?q=1#top", session.Console());
+
+        var requested = session.All.OfType<NavigationRequested>().ToList();
+
+        Assert.Equal(
+        [
+            new NavigationRequested(Page, "https://window.test/dir/other.html", false),
+            new NavigationRequested(Page, "https://window.test/root.html", true),
+            new NavigationRequested(Page, "https://elsewhere.test/", false),
+            new NavigationRequested(Page, "https://window.test/dir/page.html?x=2#top", false),
+            new NavigationRequested(Page, PageUrl, true),
+        ], requested);
+    }
+
+    [Fact]
+    public async Task A_fragment_change_adds_a_history_entry_and_fires_hashchange()
+    {
+        await using var session = await Session.OpenAsync("""
+            <style>body{margin:0}div{height:500px}</style><div></div><p id="end">end</p>
+            <script>
+              addEventListener('hashchange', e => console.log('hashchange', e.oldURL, e.newURL, location.hash, scrollY > 300));
+              location.hash = 'end';
+              location.hash = 'end';
+              console.log('length', history.length);
+            </script>
+            """);
+        var messages = session.All;
+
+        // The second assignment names the URL the document already has: it replaces the entry, the length stays.
+        Assert.Equal(
+        [
+            new HistoryEntryChanged(Page, "https://window.test/dir/page.html?q=1#end", null, false),
+            new HistoryEntryChanged(Page, "https://window.test/dir/page.html?q=1#end", null, true),
+        ], messages.OfType<HistoryEntryChanged>());
+        Assert.Contains("length 2", session.Console());
+        Assert.DoesNotContain(messages, m => m is NavigationRequested);
+        Assert.Contains("hashchange https://window.test/dir/page.html?q=1#top https://window.test/dir/page.html?q=1#end #end true",
+            session.Console());
+    }
+
+    [Fact]
+    public async Task Push_state_and_back_go_through_the_host_and_popstate_brings_the_state_back()
+    {
+        await using var session = await Session.OpenAsync("""
+            <script>
+              addEventListener('popstate', e => console.log('popstate', JSON.stringify(e.state), location.pathname, JSON.stringify(history.state)));
+              addEventListener('hashchange', () => console.log('hashchange', location.hash));
+              addEventListener('load', () => {
+                history.pushState({ n: 1 }, '', '/p1');
+                console.log('pushed', location.href, history.state.n, history.length, history.state === history.state);
+                history.replaceState({ n: 2 }, '');
+                try { history.pushState(null, '', 'https://other.test/'); } catch (e) { console.log('cross', e.name); }
+                history.back();
+                history.go(2);
+              });
+              document.addEventListener('keydown', () => console.log('length', history.length));
+            </script>
+            """);
+        var messages = session.All;
+        Assert.Equal(
+        [
+            new HistoryEntryChanged(Page, "https://window.test/p1", "{\"n\":1}", false),
+            new HistoryEntryChanged(Page, "https://window.test/p1", "{\"n\":2}", true),
+        ], messages.OfType<HistoryEntryChanged>());
+        Assert.Equal([-1, 2], messages.OfType<HistoryTraversalRequested>().Select(m => m.Delta));
+        Assert.Contains("pushed https://window.test/p1 1 2 true", session.Console());
+        Assert.Contains("cross SecurityError", session.Console());
+
+        // The host went back to the first entry (no state), then forward to the pushed one with its state.
+        await session.SendAsync(new SetHistoryLength(Page, 2));
+        await session.SendAsync(new PopState(Page, PageUrl, null));
+        await session.SendAsync(new PopState(Page, "https://window.test/p1", "{\"n\":2}"));
+        await session.SendAsync(new PopState(Page, "https://window.test/p1#x", "{\"n\":3}"));
+        await session.SendAsync(new KeyInput(Page, KeyAction.Down, "a", "KeyA", Modifiers.None, false, 0));
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("popstate null /dir/page.html null", console);
+        Assert.Contains("popstate {\"n\":2} /p1 {\"n\":2}", console);
+        Assert.Contains("popstate {\"n\":3} /p1 {\"n\":3}", console);
+        Assert.Contains("hashchange #x", console);
+        Assert.Contains("length 2", console);
+    }
+
+    /// <summary>A page at <see cref="PageUrl"/> on the real stack; the test acts as the host.</summary>
+    private sealed class Session : IAsyncDisposable
+    {
+        private readonly IEngineConnection _connection;
+        private readonly IAsyncEnumerator<EngineMessage> _messages;
+        private int _nextMarker = 100;
+
+        private Session(IEngineConnection connection)
+        {
+            _connection = connection;
+            _messages = connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
+        }
+
+        /// <summary>Every message of the page so far.</summary>
+        public List<EngineMessage> All { get; } = [];
+
+        public List<string> Console() => All.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+
+        public static async Task<Session> OpenAsync(string html)
+        {
+            var services = Fakes.Services() with
+            {
+                Http = new OnePage("<!DOCTYPE html>" + html),
+                Html = new AngleSharpHtmlParser(),
+                CssParser = new AngleSharpCssParser(),
+                StyleEngine = parser => new AngleSharpStyleEngine(parser),
+                Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
+                Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
+                LineBreaker = new UnicodeLineBreaker(),
+                BidiResolver = new UnicodeBidiResolver(),
+                Layout = layout => new LayoutEngine(layout),
+                FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
+                    new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
+                PaintPhase = new PaintPhase(),
+                Paint = new SkiaPaintBackend(),
+                Script = new JintScriptEngine(),
+            };
+            var session = new Session(InProcessEngine.Start(services));
+            await session.SendAsync(new CreatePage(Page, Width, Height, 1));
+            await session.SendAsync(new Navigate(Page, new NavigationId(1), PageUrl));
+            while (await session.NextAsync() is not LoadStateChanged { State: LoadState.Complete })
+            {
+            }
+
+            await session.FramePixelsAsync();
+            return session;
+        }
+
+        public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
+
+        /// <summary>The pixels (BGRA8) of a frame rendered after every message sent so far.</summary>
+        public async Task<byte[]> FramePixelsAsync(int width = Width)
+        {
+            await SyncAsync();
+            await SendAsync(new Resize(Page, width, Height, 1));
+            while (true)
+            {
+                if (await NextAsync(acknowledgeFrames: false) is FrameReady frame)
+                {
+                    var pixels = _connection.Frames.GetPixels(frame.Buffer).ToArray();
+                    await SendAsync(new FrameAck(Page, frame.FrameId));
+                    return pixels;
+                }
+            }
+        }
+
+        /// <summary>The page's messages until the engine handled every message sent so far (it answers in order).</summary>
+        public async Task<List<EngineMessage>> SyncAsync()
+        {
+            var marker = new PageId(_nextMarker++);
+            await SendAsync(new CreatePage(marker, 1, 1, 1));
+            var seen = new List<EngineMessage>();
+            while (true)
+            {
+                var message = await NextAsync();
+                if (message is PageCreated created && created.Page == marker)
+                {
+                    return seen;
+                }
+
+                seen.Add(message);
+            }
+        }
+
+        private async Task<EngineMessage> NextAsync(bool acknowledgeFrames = true)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var next = _messages.MoveNextAsync().AsTask();
+            await Task.WhenAny(next, Task.Delay(Timeout.Infinite, timeout.Token).ContinueWith(_ => { }, TaskScheduler.Default));
+            if (!next.IsCompleted || !await next)
+            {
+                throw new TimeoutException("No message from the engine.");
+            }
+
+            var message = _messages.Current;
+            Assert.IsNotType<EngineFault>(message);
+            if (message.Page == Page)
+            {
+                All.Add(message);
+            }
+
+            if (acknowledgeFrames && message is FrameReady frame)
+            {
+                await SendAsync(new FrameAck(Page, frame.FrameId));
+            }
+
+            return message;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _messages.DisposeAsync();
+            await _connection.DisposeAsync();
+        }
+    }
+
+    /// <summary>Serves the one page for every URL of https://window.test/.</summary>
+    private sealed class OnePage(string html) : IHttpTransport
+    {
+        public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
+        {
+            var headers = new HeaderList();
+            headers.Add("Content-Type", "text/html; charset=utf-8");
+            return Task.FromResult(new HttpResponse
+            {
+                Url = request.Url,
+                Status = 200,
+                StatusText = "OK",
+                Headers = headers,
+                Protocol = HttpProtocol.Http11,
+                Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)),
+            });
+        }
+    }
+}

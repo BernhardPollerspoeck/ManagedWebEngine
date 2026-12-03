@@ -10,6 +10,7 @@ using ManagedWebEngine.Layout.Flex;
 using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Sandbox.Windows;
 using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.Cache;
@@ -56,8 +57,13 @@ internal static class DemoEngine
     /// <summary>
     /// Starts the engine out of process: a renderer program (next to the demo, with the system fonts like <see cref="Start"/>)
     /// per page, so a crashed page shows its crash page and the others keep running; see <see cref="RendererProcessManager"/>.
+    /// On Windows the renderers run in the AppContainer sandbox unless <paramref name="sandbox"/> is false (to debug them).
     /// Throws <see cref="FileNotFoundException"/> when the renderer program is missing.
     /// </summary>
-    public static RendererProcessManager StartOutOfProcess() =>
-        new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"]);
+    public static RendererProcessManager StartOutOfProcess(bool sandbox = true) =>
+        new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"], new RendererProcessOptions
+        {
+            HeartbeatInterval = TimeSpan.FromSeconds(1),
+            Sandbox = sandbox && OperatingSystem.IsWindowsVersionAtLeast(10) ? new AppContainerSandbox() : null,
+        });
 }

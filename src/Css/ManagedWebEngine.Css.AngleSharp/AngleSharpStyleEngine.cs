@@ -109,6 +109,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     /// <summary>How many elements the last <see cref="UpdateStyles"/> recomputed (for tests of the invalidation).</summary>
     internal int RestyledElements { get; private set; }
 
+    public bool MatchesMedia(MediaQueryList media, in StyleEnvironment environment) => MediaEvaluator.Matches(media, environment);
+
     public bool Matches(SelectorList selectors, Element element)
     {
         ArgumentNullException.ThrowIfNull(selectors);

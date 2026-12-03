@@ -26,8 +26,11 @@ internal sealed class BrowserSession : IAsyncDisposable
     private readonly Lock _lock = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _pump;
-    private readonly List<string> _history = [];
+    // The history: every entry with the state its document gave it and the number of its document (entries a document added
+    // with pushState or a fragment share it, so going between them is a popstate, not a load).
+    private readonly List<HistoryEntry> _history = [];
     private int _historyIndex = -1;
+    private int _lastDocument;
     private long _nextNavigation;
     private long _nextRequest;
 
@@ -52,6 +55,9 @@ internal sealed class BrowserSession : IAsyncDisposable
     private long _scrollFrameId;
     private string? _clickedLink;
     private FormSubmitted? _submittedForm;
+    private NavigationRequested? _requestedNavigation;
+    private int? _requestedTraversal;
+    private bool _historyLengthChanged;
     private PageText? _pageText;
 
     // The accessibility tree of the shown document by node id (the refs of read_tree), kept current by the engine's changes;
@@ -82,8 +88,7 @@ internal sealed class BrowserSession : IAsyncDisposable
                 throw new McpException("There is no previous page in the history.");
             }
 
-            _historyIndex--;
-            return NavigateCoreAsync(_history[_historyIndex], addToHistory: false, cancellationToken);
+            return GoCoreAsync(-1, cancellationToken);
         }, cancellationToken);
 
     public Task<string> ForwardAsync(CancellationToken cancellationToken) =>
@@ -94,8 +99,7 @@ internal sealed class BrowserSession : IAsyncDisposable
                 throw new McpException("There is no next page in the history.");
             }
 
-            _historyIndex++;
-            return NavigateCoreAsync(_history[_historyIndex], addToHistory: false, cancellationToken);
+            return GoCoreAsync(1, cancellationToken);
         }, cancellationToken);
 
     public Task<string> ReloadAsync(CancellationToken cancellationToken) =>
@@ -315,6 +319,11 @@ internal sealed class BrowserSession : IAsyncDisposable
                     + await NavigateCoreAsync(form.Url, addToHistory: true, cancellationToken, form);
             }
 
+            if (clicked is null && await FollowScriptNavigationAsync(cancellationToken) is { } followed)
+            {
+                return $"Clicked at {where}. {followed}";
+            }
+
             if (clicked is null)
             {
                 return link is { } missed
@@ -432,14 +441,111 @@ internal sealed class BrowserSession : IAsyncDisposable
     {
         if (addToHistory)
         {
-            _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
-            _history.Add(url);
-            _historyIndex = _history.Count - 1;
+            lock (_lock)
+            {
+                _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
+                _history.Add(new HistoryEntry(url, null, ++_lastDocument));
+                _historyIndex = _history.Count - 1;
+            }
+
+            await SendHistoryLengthAsync(cancellationToken);
         }
 
         var navigation = StartNavigation();
         await _connection.SendAsync(new Navigate(_page, navigation, url, form?.Method, form?.Body, form?.ContentType), cancellationToken);
         return await AwaitLoadAsync(url, cancellationToken);
+    }
+
+    /// <summary>
+    /// Moves <paramref name="delta"/> entries through the history: to an entry of the shown document with PopState (nothing
+    /// loads), to any other by loading it.
+    /// </summary>
+    private async Task<string> GoCoreAsync(int delta, CancellationToken cancellationToken)
+    {
+        HistoryEntry target;
+        bool sameDocument;
+        lock (_lock)
+        {
+            sameDocument = _history[_historyIndex + delta].Document == _history[_historyIndex].Document;
+            _historyIndex += delta;
+            target = _history[_historyIndex];
+            if (sameDocument)
+            {
+                _url = target.Url;
+            }
+        }
+
+        if (!sameDocument)
+        {
+            return await NavigateCoreAsync(target.Url, addToHistory: false, cancellationToken);
+        }
+
+        await _connection.SendAsync(new PopState(_page, target.Url, target.State), cancellationToken);
+        await RequestPageTextAsync(cancellationToken);
+        return $"Went to {target.Url} in the same document (popstate).";
+    }
+
+    /// <summary>Tells the engine the history's length (history.length).</summary>
+    private Task SendHistoryLengthAsync(CancellationToken cancellationToken)
+    {
+        int count;
+        lock (_lock)
+        {
+            count = _history.Count;
+        }
+
+        return _connection.SendAsync(new SetHistoryLength(_page, count), cancellationToken).AsTask();
+    }
+
+    /// <summary>
+    /// Follows what a script of the page asked for during an action: a navigation (location; with Replace the current entry
+    /// is replaced) or a move through the history (history.back, forward, go). Null if it asked for nothing.
+    /// </summary>
+    private async Task<string?> FollowScriptNavigationAsync(CancellationToken cancellationToken)
+    {
+        NavigationRequested? requested;
+        int? traversal;
+        bool lengthChanged;
+        lock (_lock)
+        {
+            (requested, traversal, lengthChanged) = (_requestedNavigation, _requestedTraversal, _historyLengthChanged);
+            (_requestedNavigation, _requestedTraversal, _historyLengthChanged) = (null, null, false);
+        }
+
+        if (lengthChanged)
+        {
+            await SendHistoryLengthAsync(cancellationToken);
+        }
+
+        if (requested is not null)
+        {
+            if (!requested.Replace || _historyIndex < 0)
+            {
+                return "The page navigated. " + await NavigateCoreAsync(requested.Url, addToHistory: true, cancellationToken);
+            }
+
+            lock (_lock)
+            {
+                _history[_historyIndex] = new HistoryEntry(requested.Url, null, ++_lastDocument);
+            }
+
+            return "The page navigated. " + await NavigateCoreAsync(requested.Url, addToHistory: false, cancellationToken);
+        }
+
+        if (traversal is { } delta)
+        {
+            if (delta == 0)
+            {
+                return "The page reloaded. " + await NavigateCoreAsync(_history[_historyIndex].Url, addToHistory: false, cancellationToken);
+            }
+
+            if (_historyIndex + delta >= 0 && _historyIndex + delta < _history.Count)
+            {
+                return "The page moved through the history. " + await GoCoreAsync(delta, cancellationToken);
+            }
+        }
+
+        return null;
     }
 
     private NavigationId StartNavigation()
@@ -578,6 +684,8 @@ internal sealed class BrowserSession : IAsyncDisposable
         {
             _clickedLink = null;
             _submittedForm = null;
+            _requestedNavigation = null;
+            _requestedTraversal = null;
         }
 
         var time = Environment.TickCount64;
@@ -749,6 +857,32 @@ internal sealed class BrowserSession : IAsyncDisposable
                 _submittedForm = form;
                 break;
 
+            case NavigationRequested requested:
+                _requestedNavigation = requested;
+                break;
+
+            case HistoryTraversalRequested traversal:
+                _requestedTraversal = traversal.Delta;
+                break;
+
+            case HistoryEntryChanged entry when _historyIndex >= 0:
+                // pushState, replaceState or a fragment navigation: the history follows, nothing loads.
+                var document = _history[_historyIndex].Document;
+                if (!entry.Replace)
+                {
+                    _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
+                    _history.Add(new HistoryEntry(entry.Url, entry.State, document));
+                    _historyIndex = _history.Count - 1;
+                    _historyLengthChanged = true;
+                }
+                else
+                {
+                    _history[_historyIndex] = new HistoryEntry(entry.Url, entry.State, document);
+                }
+
+                _url = entry.Url;
+                break;
+
             case PageText text:
                 _pageText = text;
                 break;
@@ -781,3 +915,6 @@ internal sealed class BrowserSession : IAsyncDisposable
     // A path to an existing file becomes a file: URL; everything else is passed on as a URL (like the headless host).
     private static string ToUrl(string url) => File.Exists(url) ? new Uri(Path.GetFullPath(url)).AbsoluteUri : url;
 }
+
+/// <summary>An entry of the session's history: its URL, the state its document gave it (JSON, null for none) and the document's number.</summary>
+internal sealed record HistoryEntry(string Url, string? State, int Document);

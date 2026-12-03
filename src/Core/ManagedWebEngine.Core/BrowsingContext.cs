@@ -44,10 +44,13 @@ internal sealed class BrowsingContext : IDisposable
         Container = container;
         Depth = parent is null ? 0 : parent.Depth + 1;
         var services = page.Services;
-        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache);
+        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp);
         _styleEngine = services.StyleEngine(services.CssParser);
         Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Paint, page.Images, page.Images);
     }
+
+    /// <summary>The page the context belongs to.</summary>
+    public Page Page => _page;
 
     /// <summary>The context of the document that holds this context's iframe; null for the top-level context.</summary>
     public BrowsingContext? Parent { get; }
@@ -116,6 +119,12 @@ internal sealed class BrowsingContext : IDisposable
 
     /// <summary>The context and all its nested contexts are done loading (the top-level Complete waits for this).</summary>
     public bool AllLoaded => LoadsDone && _children.All(child => child.AllLoaded);
+
+    /// <summary>
+    /// The id of the remote frame this nested context stands for (site isolation, #1218): its document runs in another
+    /// process, the context has no document of its own. Null for a context with its own document.
+    /// </summary>
+    public int? RemoteFrame { get; private set; }
 
     /// <summary>The current URL of the context, null before its first navigation.</summary>
     public string? CurrentUrl => _currentUrl;
@@ -200,7 +209,79 @@ internal sealed class BrowsingContext : IDisposable
             url = "about:blank";
         }
 
+        if (IsCrossSite(url))
+        {
+            // Site isolation: the document of another site runs in its own process; this context only keeps its place.
+            Stop();
+            _currentUrl = url;
+            LoadsDone = false;
+            RemoteFrame = _page.AttachRemoteFrame(this);
+            return;
+        }
+
         Navigate(default, url, revalidate: false);
+    }
+
+    /// <summary>
+    /// True if site isolation is on and <paramref name="url"/> (http or https) is of another site than the nearest document
+    /// around this context that has one of its own (an about:srcdoc or about:blank document belongs to the one around it).
+    /// </summary>
+    private bool IsCrossSite(string url)
+    {
+        if (!_page.Services.SiteIsolation || !Url.TryParse(url, null, out var target) || target!.Scheme is not ("http" or "https"))
+        {
+            return false;
+        }
+
+        for (var ancestor = Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor.Document is { } document && document.Url.Scheme != "about")
+            {
+                return PublicSuffixes.Site(document.Url) != PublicSuffixes.Site(target);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The process manager's news about this remote frame: its document loaded, or its process died.</summary>
+    public void RemoteFrameStateChanged(RemoteFrameState state)
+    {
+        if (RemoteFrame is null)
+        {
+            return;
+        }
+
+        if (state == RemoteFrameState.Loaded)
+        {
+            LoadsDone = true;
+            return;
+        }
+
+        // The frame's process is gone: the context shows the crashed frame in the iframe's box, in this process, and the
+        // page around it keeps running.
+        _page.DetachRemoteFrame(this);
+        RemoteFrame = null;
+        Stop();
+        var loading = new CancellationTokenSource();
+        _loading = loading;
+        _ = ShowCrashedAsync(_currentUrl ?? "about:blank", loading.Token);
+    }
+
+    private async Task ShowCrashedAsync(string urlText, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Url.TryParse("about:blank", null, out var blank);
+            var bytes = ErrorPage.Build(urlText, "This frame crashed", "The process of this frame ended. The page around it keeps running.");
+            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(blank!)), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            _page.AddParseTime(parseTime);
+            await ShowDocumentAsync(parsed.Document, null, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
     }
 
     /// <summary>True if a context around this one shows a document at <paramref name="url"/> (fragments ignored).</summary>
@@ -260,6 +341,12 @@ internal sealed class BrowsingContext : IDisposable
     {
         Stop();
         DisposeChildren();
+        if (RemoteFrame is not null)
+        {
+            _page.DetachRemoteFrame(this);
+            RemoteFrame = null;
+        }
+
         _scripts?.Dispose();
         _scripts = null;
         if (Container is { } iframe)
@@ -535,7 +622,8 @@ internal sealed class BrowsingContext : IDisposable
                 _page.Services.ScriptLimits,
                 (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
                 (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),
-                (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken));
+                (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken),
+                (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken), this);
         }
 
         foreach (var element in Elements(document))
@@ -728,6 +816,48 @@ internal sealed class BrowsingContext : IDisposable
 
         return ScriptFromResource(scripts, url!, resource, null, document, module: true);
     }
+
+    /// <summary>
+    /// A script's request (fetch, XMLHttpRequest) through the loader, so the page's proxy, cookies and cache apply. Credentials
+    /// "same-origin" sends and stores cookies only while the request (every hop of its redirect chain so far) stays at the
+    /// document's origin. A file: URL is a network error unless the document is a file: document itself, so a web page
+    /// cannot read local files. No CORS or same-origin restriction yet (epic Security): every other URL the loader can load
+    /// is allowed. The load of the document does not wait for it.
+    /// </summary>
+    private async Task<ScriptResponse> FetchForScriptAsync(ScriptRequest request, Document document, CancellationToken abort,
+        CancellationToken pageCancellation)
+    {
+        if (!Url.TryParse(request.Url, document.Url, out var url))
+        {
+            throw new NetException(NetErrorKind.Other, $"Invalid URL \"{request.Url}\".");
+        }
+
+        if (url!.Scheme == "file" && document.Url.Scheme != "file")
+        {
+            throw new NetException(NetErrorKind.UnsupportedScheme, "A page that is not a file: page cannot fetch file: URLs.");
+        }
+
+        var leftOrigin = false;
+        Func<Url, bool> credentials = request.Credentials switch
+        {
+            ScriptCredentials.Omit => _ => false,
+            ScriptCredentials.Include => _ => true,
+            _ => hop => !(leftOrigin |= !SameOrigin(hop, document.Url)),
+        };
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
+        var resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), linked.Token,
+            new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers, Credentials = credentials });
+        var headers = resource.Headers.All.ToList();
+        if (resource.MimeType is { } mimeType && resource.Headers.Get("Content-Type") is null)
+        {
+            headers.Add(new("Content-Type", resource.Charset is { } charset ? $"{mimeType};charset={charset}" : mimeType));
+        }
+
+        return new ScriptResponse(resource.Status, resource.StatusText, resource.Url.Href, !resource.Url.Equals(url), headers, resource.Body);
+    }
+
+    private static bool SameOrigin(Url a, Url b) =>
+        a.Scheme == b.Scheme && string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase) && a.Port == b.Port;
 
     /// <summary>
     /// An external script. A classic script is decoded with a byte order mark, else the response's charset, else the

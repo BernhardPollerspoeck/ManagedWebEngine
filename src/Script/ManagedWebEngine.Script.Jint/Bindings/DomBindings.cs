@@ -52,6 +52,7 @@ internal sealed partial class DomBindings
         DefineMutationObserver();
 
         DefineEventHandlers();
+        DefineWindow();
         engine.SetValue("document", Wrap(document));
     }
 

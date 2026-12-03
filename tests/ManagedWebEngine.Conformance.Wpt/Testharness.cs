@@ -1,0 +1,128 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+
+namespace ManagedWebEngine.Conformance.Wpt;
+
+/// <summary>
+/// The testharness.js step: runs every vendored testharness.js page (not a reftest) in the headless engine from the local
+/// static server, reads its result line from the console and writes the results and the report section: passed subtests
+/// out of all subtests. Never fails on a failing test.
+/// </summary>
+internal static class Testharness
+{
+    private static readonly string[] TestExtensions = [".html", ".htm", ".xht", ".xhtml"];
+
+    public static async Task<int> RunAsync(string wptFolder, string resultsFolder, string baselineFile, IReadOnlyList<string> directories,
+        int width, int height, TimeSpan pageTimeout)
+    {
+        wptFolder = Path.GetFullPath(wptFolder);
+        Directory.CreateDirectory(resultsFolder);
+        using var server = new StaticFileServer(wptFolder);
+        var stopwatch = Stopwatch.StartNew();
+        var tests = Directory.EnumerateFiles(wptFolder, "*", SearchOption.AllDirectories)
+            .Where(path => TestExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+            .Select(path => Path.GetRelativePath(wptFolder, path).Replace('\\', '/'))
+            .Where(relative => directories.Count == 0 || directories.Any(directory => relative.StartsWith(directory, StringComparison.Ordinal)))
+            .Where(relative => !WptFiles.IsSupportFile(relative) && !WptFiles.IsLeftOut(relative))
+            .Where(relative => IsTestharnessTest(File.ReadAllText(Path.Combine(wptFolder, relative))))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        var workers = System.Threading.Channels.Channel.CreateUnbounded<RenderWorker>();
+        for (var i = 0; i < Environment.ProcessorCount; i++)
+        {
+            workers.Writer.TryWrite(new RenderWorker(string.Empty, pageTimeout, testharness: true));
+        }
+
+        var outcomes = new ConcurrentDictionary<string, TestharnessResult>(StringComparer.Ordinal);
+        var done = 0;
+        await Parallel.ForEachAsync(tests, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (test, _) =>
+        {
+            var worker = await workers.Reader.ReadAsync();
+            try
+            {
+                outcomes[test] = await worker.RunTestharnessAsync(server.BaseUrl + test);
+            }
+            finally
+            {
+                workers.Writer.TryWrite(worker);
+            }
+
+            if (Interlocked.Increment(ref done) % 250 == 0)
+            {
+                Console.WriteLine($"{done} of {tests.Count} testharness pages, {stopwatch.Elapsed.TotalSeconds:0} s");
+            }
+        });
+
+        while (workers.Reader.TryRead(out var worker))
+        {
+            worker.Dispose();
+        }
+
+        var results = new StringBuilder("test\tharness\tpassed\ttotal\tnote\n");
+        var perDirectory = new SortedDictionary<string, (int Pages, int Passed, int Total)>(StringComparer.Ordinal);
+        int passed = 0, total = 0, timedOut = 0, errors = 0;
+        foreach (var test in tests)
+        {
+            var result = outcomes[test];
+            var note = result.Message ?? string.Join("; ", result.Subtests
+                .Where(subtest => subtest.Status != SubtestStatus.Pass)
+                .Take(3)
+                .Select(subtest => $"{subtest.Name}: {subtest.Status}"));
+            results.Append(test).Append('\t').Append(result.Status.ToString().ToUpperInvariant()).Append('\t')
+                .Append(result.Passed).Append('\t').Append(result.Total).Append('\t')
+                .Append(note.ReplaceLineEndings(" ").Replace('\t', ' ')).Append('\n');
+            passed += result.Passed;
+            total += result.Total;
+            timedOut += result.Status == HarnessStatus.Timeout ? 1 : 0;
+            errors += result.Status == HarnessStatus.Error ? 1 : 0;
+            var directory = WptFiles.Area(test);
+            var counts = perDirectory.GetValueOrDefault(directory);
+            perDirectory[directory] = (counts.Pages + 1, counts.Passed + result.Passed, counts.Total + result.Total);
+        }
+
+        var percent = total == 0 ? 0 : 100.0 * passed / total;
+        var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim().Split(" of ")[0], CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
+        var change = baseline switch
+        {
+            null => "no baseline",
+            var value when passed == value => $"no change against the baseline ({value} passed)",
+            var value => $"{passed - value:+#;-#} against the baseline ({value} passed)",
+        };
+
+        var table = new StringBuilder("| Directory | Pages | Subtests passed | Subtests | % |\n|---|---:|---:|---:|---:|\n");
+        foreach (var (directory, counts) in perDirectory)
+        {
+            var share = counts.Total == 0 ? 0 : 100.0 * counts.Passed / counts.Total;
+            table.Append(CultureInfo.InvariantCulture,
+                $"| {directory} | {counts.Pages} | {counts.Passed} | {counts.Total} | {share.ToString("0.0", CultureInfo.InvariantCulture)} |\n");
+        }
+
+        table.Append(CultureInfo.InvariantCulture,
+            $"| **Total** | {tests.Count} | {passed} | {total} | {percent.ToString("0.0", CultureInfo.InvariantCulture)} |\n");
+
+        var seconds = stopwatch.Elapsed.TotalSeconds.ToString("0", CultureInfo.InvariantCulture);
+        var scope = directories.Count == 0 ? "every vendored testharness.js page" : "the testharness.js pages of " + string.Join(", ", directories.Select(d => $"`{d}`"));
+        var section = new StringBuilder()
+            .Append("## WPT testharness\n\n")
+            .Append(CultureInfo.InvariantCulture, $"WPT testharness: {passed} of {total} subtests passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
+            .Append(table)
+            .Append('\n')
+            .Append(CultureInfo.InvariantCulture, $"Ran {scope} ({tests.Count} pages) at {width}x{height} in {seconds} s. ")
+            .Append(CultureInfo.InvariantCulture, $"Pages without a result within {pageTimeout.TotalSeconds:0} s or with a harness timeout: {timedOut}; with a harness error: {errors}. ")
+            .Append("A page whose harness failed before it reported a subtest counts as one failed subtest. ")
+            .Append("Failing conformance tests do not fail the run. Per page: `wpt-testharness/results.tsv`, per directory: `wpt-testharness/per-dir.md`.\n");
+
+        File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
+        File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
+        File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
+        Console.WriteLine($"WPT testharness: {passed} of {total} subtests passed, {tests.Count} pages, {timedOut} timed out, {errors} harness errors, {seconds} s");
+        return 0;
+    }
+
+    /// <summary>A page that loads testharness.js and is not a reftest (a reftest with a script is judged by pixels).</summary>
+    internal static bool IsTestharnessTest(string html) =>
+        html.Contains("testharness.js", StringComparison.Ordinal) && !ReftestPage.Parse(html).IsReftest;
+}

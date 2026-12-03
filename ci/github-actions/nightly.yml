@@ -1,4 +1,5 @@
-# Nightly run of the automated test suite with its conformance numbers (html5lib tree-construction, WPT reftests, test262)
+# Nightly run of the automated test suite with its conformance numbers (html5lib tree-construction, WPT reftests, every
+# WPT testharness.js page, test262)
 # and their curve over time (conformance history, from the git history of the baseline files), kept as a downloadable
 # artifact. No secrets, nothing is published.
 name: Nightly conformance
@@ -32,8 +33,8 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
-      - name: Run tests/run-autotest.sh with test262
-        run: tests/run-autotest.sh --test262 artifacts/autotest
+      - name: Run tests/run-autotest.sh with test262 and every WPT testharness.js page
+        run: tests/run-autotest.sh --test262 --wpt-testharness-all artifacts/autotest
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7

@@ -27,7 +27,11 @@ public sealed class Document : Node
         set { }
     }
 
-    public Url Url { get; }
+    /// <summary>
+    /// The document's URL. It changes without a new document only with the history API (<c>pushState</c>,
+    /// <c>replaceState</c>) and fragment navigations, which the engine sets.
+    /// </summary>
+    public Url Url { get; set; }
 
     /// <summary>
     /// The document's window as an event target (HTML <c>defaultView</c>): the last step of an event's path from a node of

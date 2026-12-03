@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ManagedWebEngine.Host;
 using ManagedWebEngine.Host.Headless;
 
 namespace ManagedWebEngine.Conformance.Wpt;
@@ -9,15 +10,38 @@ internal sealed record Rendering(byte[]? Png, string? Error, bool TimedOut);
 /// <summary>
 /// Renders pages in a child process of this program (<c>--worker</c>), one URL per line on stdin, one result line on
 /// stdout. A page that hangs the engine cannot be cancelled inside the process (layout runs on the engine thread), so on
-/// a timeout the child is killed and the next page starts a new one.
+/// a timeout the child is killed and the next page starts a new one. With <paramref name="testharness"/> the child
+/// (<c>--testharness-worker</c>) runs testharness.js pages instead and answers with their result line.
 /// </summary>
-internal sealed class RenderWorker(string folder, TimeSpan timeout) : IDisposable
+internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testharness = false) : IDisposable
 {
     private Process? _process;
 
     public async Task<Rendering> RenderAsync(string url)
     {
-        _process ??= Start(folder);
+        var (answer, error, timedOut) = await AskAsync(url, "no frame");
+        if (answer is null)
+        {
+            return new Rendering(null, error, timedOut);
+        }
+
+        var png = await File.ReadAllBytesAsync(answer, CancellationToken.None);
+        File.Delete(answer);
+        return new Rendering(png, null, TimedOut: false);
+    }
+
+    /// <summary>Runs a testharness.js page (a worker made with <c>testharness: true</c>) and returns its result.</summary>
+    public async Task<TestharnessResult> RunTestharnessAsync(string url)
+    {
+        var (answer, error, timedOut) = await AskAsync(url, "no result");
+        return timedOut ? TestharnessResult.PageTimeout(timeout)
+            : answer is null ? TestharnessResult.PageError(error!)
+            : TestharnessResult.Parse(answer) ?? TestharnessResult.PageError("no result line");
+    }
+
+    private async Task<(string? Answer, string? Error, bool TimedOut)> AskAsync(string url, string nothing)
+    {
+        _process ??= Start(folder, testharness);
         using var cancel = new CancellationTokenSource(timeout);
         try
         {
@@ -27,30 +51,27 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout) : IDisposabl
             {
                 if (line.StartsWith("ok\t", StringComparison.Ordinal))
                 {
-                    var path = line[3..];
-                    var png = await File.ReadAllBytesAsync(path, CancellationToken.None);
-                    File.Delete(path);
-                    return new Rendering(png, null, TimedOut: false);
+                    return (line[3..], null, false);
                 }
 
                 if (line.StartsWith("error\t", StringComparison.Ordinal))
                 {
-                    return new Rendering(null, line[6..], TimedOut: false);
+                    return (null, line[6..], false);
                 }
             }
 
             Stop();
-            return new Rendering(null, "the render process ended", TimedOut: false);
+            return (null, "the render process ended", false);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
             Stop();
-            return new Rendering(null, $"no frame within {timeout.TotalSeconds:0} s", TimedOut: true);
+            return (null, $"{nothing} within {timeout.TotalSeconds:0} s", true);
         }
         catch (IOException exception)
         {
             Stop();
-            return new Rendering(null, $"the render process failed: {exception.Message}", TimedOut: false);
+            return (null, $"the render process failed: {exception.Message}", false);
         }
     }
 
@@ -85,7 +106,86 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout) : IDisposabl
         return 0;
     }
 
-    private static Process Start(string folder)
+    /// <summary>
+    /// The child side of a testharness worker: loads each URL read from stdin at 800×600 and answers with the page's
+    /// result line (see <see cref="TestharnessResult"/>) once the page writes it to the console.
+    /// </summary>
+    public static async Task<int> RunTestharnessAsync(int width, int height)
+    {
+        var output = Console.Out;
+        Console.SetOut(Console.Error);
+        while (await Console.In.ReadLineAsync() is { } url)
+        {
+            string line;
+            try
+            {
+                line = await RunPageAsync(url, width, height);
+            }
+            catch (Exception exception)
+            {
+                line = $"error\texception: {exception.GetType().Name}: {exception.Message}";
+            }
+
+            await output.WriteLineAsync(line.ReplaceLineEndings(" "));
+            await output.FlushAsync();
+        }
+
+        return 0;
+    }
+
+    private static async Task<string> RunPageAsync(string url, int width, int height)
+    {
+        await using var connection = HeadlessEngine.Start();
+        var page = new PageId(1);
+        var navigation = new NavigationId(1);
+        await connection.SendAsync(new CreatePage(page, width, height, 1f));
+        await connection.SendAsync(new Navigate(page, navigation, url));
+        string? harnessCrash = null;
+        var complete = false;
+        var subtests = new List<string>();
+        await foreach (var message in connection.ReadMessagesAsync())
+        {
+            switch (message)
+            {
+                case ConsoleMessage console when console.Text.StartsWith(TestharnessResult.Marker, StringComparison.Ordinal):
+                    return "ok\t" + console.Text;
+                case ConsoleMessage console when console.Text.StartsWith(TestharnessResult.SubtestMarker, StringComparison.Ordinal):
+                    subtests.Add(console.Text[TestharnessResult.SubtestMarker.Length..]);
+                    break;
+                // An uncaught error inside testharness.js itself: the harness cannot finish, so waiting for its result
+                // would only run into the timeout. It is a harness error, reported once the page has loaded, with the
+                // subtests that finished before it.
+                case ConsoleMessage { Level: ConsoleLevel.Error } console
+                    when console.Source.EndsWith("/resources/testharness.js", StringComparison.Ordinal) && console.Text.StartsWith("Uncaught ", StringComparison.Ordinal):
+                    harnessCrash ??= $"testharness.js failed: {console.Text} (line {console.Line})";
+                    if (complete)
+                    {
+                        return "ok\t" + TestharnessResult.HarnessCrashLine(harnessCrash, subtests);
+                    }
+
+                    break;
+                case LoadStateChanged { State: LoadState.Complete } state when state.Navigation == navigation:
+                    complete = true;
+                    if (harnessCrash is not null)
+                    {
+                        return "ok\t" + TestharnessResult.HarnessCrashLine(harnessCrash, subtests);
+                    }
+
+                    break;
+                case NavigationFailed failed when failed.Navigation == navigation:
+                    return $"error\t{failed.Error}: {failed.Message}";
+                case EngineFault fault:
+                    return $"error\tEngine fault: {fault.Message}";
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(page, frame.FrameId));
+                    break;
+            }
+        }
+
+        return "error\tThe engine closed the connection before the page reported a result.";
+    }
+
+    private static Process Start(string folder, bool testharness)
     {
         var self = Environment.ProcessPath!;
         var start = new ProcessStartInfo(self)
@@ -100,8 +200,15 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout) : IDisposabl
             start.ArgumentList.Add(typeof(RenderWorker).Assembly.Location);
         }
 
-        start.ArgumentList.Add("--worker");
-        start.ArgumentList.Add(folder);
+        if (testharness)
+        {
+            start.ArgumentList.Add("--testharness-worker");
+        }
+        else
+        {
+            start.ArgumentList.Add("--worker");
+            start.ArgumentList.Add(folder);
+        }
         var process = Process.Start(start)!;
         process.ErrorDataReceived += (_, _) => { };
         process.BeginErrorReadLine();

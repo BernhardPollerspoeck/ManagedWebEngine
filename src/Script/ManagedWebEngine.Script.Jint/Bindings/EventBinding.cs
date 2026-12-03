@@ -68,6 +68,8 @@ internal sealed partial class DomBindings
             InputEvent => "InputEvent",
             UIEvent => "UIEvent",
             CustomEvent => "CustomEvent",
+            PopStateEvent => "PopStateEvent",
+            HashChangeEvent => "HashChangeEvent",
             _ => "Event",
         };
         var wrapper = new EventWrapper(this, @event, _prototypes[name]);
@@ -185,6 +187,22 @@ internal sealed partial class DomBindings
             Detail = Member(args, "detail") is { } detail && !detail.IsUndefined() ? detail : JsValue.Null,
         }));
         Accessor(custom, "detail", t => ThisEvent<CustomEvent>(t).Detail as JsValue ?? JsValue.Null);
+
+        var popState = Interface("PopStateEvent", "Event", (prototype, args) => NewEvent(prototype, new PopStateEvent(Text(args, 0, "PopStateEvent"))
+        {
+            Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
+            State = Member(args, "state") is { } state && !state.IsUndefined() && !state.IsNull() ? SerializeState(state) : null,
+        }));
+        Accessor(popState, "state", t => ParseState(ThisEvent<PopStateEvent>(t).State));
+
+        var hashChange = Interface("HashChangeEvent", "Event", (prototype, args) => NewEvent(prototype, new HashChangeEvent(Text(args, 0, "HashChangeEvent"))
+        {
+            Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
+            OldUrl = Member(args, "oldURL") is { } oldUrl && !oldUrl.IsUndefined() ? TypeConverter.ToString(oldUrl) : string.Empty,
+            NewUrl = Member(args, "newURL") is { } newUrl && !newUrl.IsUndefined() ? TypeConverter.ToString(newUrl) : string.Empty,
+        }));
+        Accessor(hashChange, "oldURL", t => ThisEvent<HashChangeEvent>(t).OldUrl);
+        Accessor(hashChange, "newURL", t => ThisEvent<HashChangeEvent>(t).NewUrl);
 
         var ui = Interface("UIEvent", "Event", (prototype, args) => NewEvent(prototype, new UIEvent(Text(args, 0, "UIEvent"))
         {

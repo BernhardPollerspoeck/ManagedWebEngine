@@ -21,6 +21,12 @@ public sealed record EngineServices
     /// <summary>The HTTP cache shared by the engine's pages; without one every request goes to the network.</summary>
     public IHttpCache? HttpCache { get; init; }
 
+    /// <summary>
+    /// file: URLs go to <see cref="Http"/> instead of being read here: a sandboxed renderer sees no user files, and its network
+    /// process reads them for it, only below the folders the host opened (#1217). Default false: read from the file system.
+    /// </summary>
+    public bool LoadFilesThroughHttp { get; init; }
+
     public required IHtmlParser Html { get; init; }
     public required ICssParser CssParser { get; init; }
     public required Func<ICssParser, IStyleEngine> StyleEngine { get; init; }
@@ -62,4 +68,13 @@ public sealed record EngineServices
     /// --animation-time). Null: animations run in real time.
     /// </summary>
     public TimeSpan? AnimationTime { get; init; }
+
+    /// <summary>
+    /// Site isolation (#1218): an iframe whose document is of another site (scheme and registrable domain) than the
+    /// document around it becomes a remote frame: Core loads nothing for it, reports its place with
+    /// <see cref="RemoteFrameChanged"/> and passes its input on with <see cref="RemoteFramePointer"/> and its siblings; the process manager
+    /// runs its document in a renderer process of its own and composites its pixels into the page's frames. Only the
+    /// renderer program behind the process manager turns it on; off, every iframe stays in the process.
+    /// </summary>
+    public bool SiteIsolation { get; init; }
 }

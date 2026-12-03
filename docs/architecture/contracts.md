@@ -1494,14 +1494,17 @@ ManagedWebEngine.Accessibility           → Dom, Css.Abstractions, Layout.Abstr
 
 ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, Accessibility
 
-ManagedWebEngine.Ipc                     → Host.Abstractions, Net.Abstractions (the process boundary; no package)
-ManagedWebEngine.Renderer                → Ipc, Host.Abstractions, Core, all implementations except Net.* (composition root only)
+ManagedWebEngine.Sandbox.Abstractions    (no references; the renderer sandbox's options)
+ManagedWebEngine.Sandbox.Linux           → Sandbox.Abstractions (seccomp filter, descriptor passing, the namespace launcher's logic; no package)
+ManagedWebEngine.Sandbox.Linux.Launcher  → Sandbox.Linux (the launcher program; started by Ipc next to the renderer)
+ManagedWebEngine.Ipc                     → Host.Abstractions, Net.Abstractions, Sandbox.Abstractions, Sandbox.Linux (the process boundary; no package)
+ManagedWebEngine.Renderer                → Ipc, Sandbox.Linux, Host.Abstractions, Core, all implementations except Net.* (composition root only)
 ManagedWebEngine.Network                 → Ipc, Net.Abstractions, Net.HttpClient, Net.Cookies, Net.Cache (composition root only)
 
-ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer, Network
+ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer, Network, Sandbox.Linux.Launcher
 ManagedWebEngine.Host.Avalonia           → Host.Abstractions + Avalonia (the WebView control; no engine)
 ManagedWebEngine.Host.Avalonia.DevTools  → Host.Abstractions + Avalonia (the DevToolsView inspector control; no engine)
-ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer, Network + Host.Avalonia, Host.Avalonia.DevTools, Avalonia
+ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer, Network, Sandbox.Linux.Launcher + Host.Avalonia, Host.Avalonia.DevTools, Avalonia
 ManagedWebEngine.Host.Web                → Host.Abstractions, Host.Headless (its composition root, PNG encoder and full-page renderer) + ASP.NET Core shared framework (the test browser)
 ```
 
@@ -1513,6 +1516,7 @@ Rules (checked by a test in the foundation that reads the project references, or
 4. `Core` references abstractions only (and the `Accessibility` library, which is not swappable and has no contract of its own); which implementation is used is decided by the host through `EngineServices`.
 5. Hosts reference `Core` and the implementations only in their composition root (a few lines building `EngineServices`); the rest of the host code uses `Host.Abstractions` only.
 6. No cycles. `Dom` and `Host.Abstractions` are the two roots.
+7. The one exception to rule 2 (#1217): `Ipc` references `Sandbox.Linux`, because the process boundary starts the renderer in the platform's sandbox. A Windows sandbox joins the same way.
 
 ---
 
@@ -2141,3 +2145,232 @@ The gap of cookies and the HTTP cache per renderer process is closed by the netw
 | 8.1 | — | the HTTP transport, cookie and cache contract suites run once more through the proxies (`Net/NetworkProxyContracts.cs`: the server in the test process on a real endpoint, with the real implementations behind it) | acceptance criterion |
 | — | — | measured with `NetworkBenchmarks` (BenchmarkDotNet short job, agent container, local HTTP server, 50 MB read to the end): in process about 40 to 55 ms (about 1 GB/s), through the network process about 140 to 165 ms (about 300 to 350 MB/s), 2× the allocations (each chunk is copied once into a message and once out of it) | the PR's throughput numbers; enough for pages, shared memory for large bodies can follow when a ticket needs more |
 
+
+### 9.35 Window and layout APIs (#1173)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 2.1 | `Document.Url` read-only | settable: it changes without a new document with `history.pushState`/`replaceState`, fragment navigations and `PopState`, which Core sets | the history API |
+| 2.1 | — | `PopStateEvent` (`State`, the entry's state as JSON) and `HashChangeEvent` (`OldUrl`, `NewUrl`) as Dom event classes; the bindings expose `PopStateEvent.state` (parsed) and `HashChangeEvent.oldURL`/`newURL`, both constructible | popstate and hashchange |
+| 3.3 | `IScriptRealm.Invoke(callback)` | `Invoke(callback, arguments = null)`: arguments replace the callback's own (the animation frame time stamp) | rAF callbacks get the frame's time |
+| 3.3 | — | new `IScriptHost` members, answered by Core (`ScriptRunner.Window.cs`) from the browsing context: `GetComputedStyle` (every `ComputedStyle` property as text by dashed name, as the inspector shows it, `display` as its keyword, custom properties; `::before`/`::after`), `GetElementLayout` (`ElementLayout`: client rects relative to the viewport, offset parent and offset rect, client rect, scroll offset and size), `ScrollElement`, `ScrollIntoView`, `GetViewport` (`ScriptViewport`), `ScrollViewport`, `RequestAnimationFrame`/`CancelAnimationFrame`, `MatchMedia`, `DocumentUrl`, `Navigate`, `Reload`, `PushHistory`, `TraverseHistory`, `HistoryLength`, `HistoryState`. Every member that reads style or layout first styles and lays out the dirty part of the page synchronously (`Page.UpdateLayoutNow`, the same layout as the rendering update, which then paints it) | the ticket: scripts ask for layout and style |
+| 3.2 | — | `IStyleEngine.MatchesMedia(MediaQueryList, StyleEnvironment)` (default: an empty list matches), implemented by the AngleSharp style engine with the evaluator `@media` uses; `matchMedia` parses the query as `@media <query> {}` with the CSS parser | one media evaluation for CSS and script |
+| 3.3 | — | Script.Jint (`Bindings/WindowBinding.cs`): `getComputedStyle` (a live, read-only `CSSStyleDeclaration`; writes throw `NoModificationAllowedError`), `Element.getBoundingClientRect`/`getClientRects` (`DOMRect`, `DOMRectReadOnly`, `DOMRectList`), `clientTop/Left/Width/Height`, `scrollTop/Left` (settable), `scrollWidth/Height`, `scrollTo/scroll/scrollBy`, `scrollIntoView`, `HTMLElement.offsetParent/offsetTop/Left/Width/Height`; on the window `innerWidth/innerHeight` (outer* the same), `devicePixelRatio`, `scrollX/scrollY` (`pageXOffset/pageYOffset`), `scrollTo/scroll/scrollBy`, `requestAnimationFrame`/`cancelAnimationFrame` (own properties of the global object, see 9.31), `matchMedia` (`MediaQueryList`, an `EventTarget` with `matches`, `media`, `onchange`, `addListener`/`removeListener`; `change` fires when a `resize` changed the outcome), `navigator` (userAgent, appName, appVersion, language(s), platform, onLine true, cookieEnabled), `location` (every part, `assign`, `replace`, `reload`, setting `href` or a part) and `history` (`pushState`, `replaceState`, `back`, `forward`, `go`, `length`, `state`, `scrollRestoration`). DOMRect, Location, History, Navigator and MediaQueryList are small JS classes over native functions. The history state is serialized as JSON (the structured clone approximated); a cross-origin `pushState` URL is a `SecurityError` | the ticket's API list |
+| 4.8 | — | the rendering update, before style and layout, per document with scripts: `resize` at the window if its viewport changed since the last frame, `scroll` at the document (bubbles to the window) if the viewport scrolled and at every scroll container that scrolled, then the animation frame callbacks queued before this frame (each once, with the frame's time in ms since the document's realm started; callbacks queued inside run in the next frame), then a microtask checkpoint. A frame still waits for the host's `FrameAck`, so callbacks run once per frame | the ticket: rAF before the frame, once per frame |
+| 4.8 | — | `location` changes that differ from the document's URL only in the fragment are fragment navigations in the engine: the URL changes, the host gets `HistoryEntryChanged`, the viewport scrolls to the element with that id (or the `a` with that name), and `hashchange` fires as its own task; a navigation to the URL the document already has replaces the current entry (HTML) and fires no `hashchange`; every other `location` change goes to the host as `NavigationRequested` (top-level) or navigates the iframe itself | the engine never navigates the page on its own |
+| 5.1 | — | host messages `PopState(Page, Url, State)` (the host went back or forward to an entry of the shown document: the URL and state change, `popstate` fires, `hashchange` when only the fragment changed) and `SetHistoryLength(Page, Length)` (`history.length`; the engine counts a pushed entry on top until the host says the new length) | the host keeps the history |
+| 5.2 | — | engine messages `NavigationRequested(Page, Url, Replace)` (`location.assign`/`replace`/`reload`/`href`; Replace for `replace` and `reload`), `HistoryEntryChanged(Page, Url, State, Replace)` (pushState, replaceState, fragment navigations; State as JSON, null for none) and `HistoryTraversalRequested(Page, Delta)` (`history.back`/`forward`/`go`; 0 reloads). All in the IPC serializer; the message contract tests cover them | the ticket's messages |
+| Hosts | — | `WebView`, the Testbrowser and the MCP server keep, per history entry, its state and the number of its document: a new entry of the same document (`HistoryEntryChanged`) changes only history and address; back/forward (also from `HistoryTraversalRequested`) to an entry of the shown document sends `PopState`, to any other loads it; `NavigationRequested` loads a new entry or replaces the current one; each sends `SetHistoryLength` after every change of its history (also when the count stays the same: after going back, a pushed entry replaces the forward ones while the engine counted it on top), and the web view also right after `CreatePage` and after the `Reload` or `Navigate` that restarts a crashed page. The MCP server follows what a script asked for after a `click`. The CDP server follows `NavigationRequested` like links, takes the URL of `HistoryEntryChanged` for its target and ignores `HistoryTraversalRequested` (it keeps no history) | the ticket: the hosts handle the new messages |
+| — | — | not in this ticket: IntersectionObserver and ResizeObserver (later work), `screen`, `visualViewport`, smooth scrolling (`behavior: smooth` jumps), `scrollIntoView` of inner scroll containers (only the viewport scrolls), used values in `getComputedStyle` (width and height are the computed values, `auto` stays `auto`), transforms in the geometry (rects are the untransformed border boxes), `media` change events from a device pixel ratio change without a resize | scope of #1173 |
+| 8 | — | `WindowApiTests` (Core, real stack) check every API against hand-built layouts and the messages; `WebViewTests` checks pushState, back with popstate and location in the web view's history; the reference page `tests/reference-pages/script-dom/window-apis.html` shows the values a script read | the ticket's acceptance criteria |
+
+### 9.36 fetch, XMLHttpRequest, AbortController (#1174)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 4.x Script | — | `IScriptHost.Fetch(ScriptRequest, ScriptCallback completion, CancellationToken abort)` returning `Task<ScriptResponse>`: `ScriptRequest(Method, Url, Headers, Body, ScriptCredentials)` (`Omit`, `SameOrigin`, `Include`), `ScriptResponse(Status, StatusText, Url, Redirected, Headers, Body)`. The task holds the outcome (faulted: network error, canceled: aborted); once it is complete the host runs `completion` as a task of its own on the engine thread (`IScriptRealm.Invoke`, then a microtask checkpoint), never inside the call that started the request | promise resolution back on the engine thread in a task; the realm never touches threads |
+| 4.8 | — | Core sends through `ResourceLoader` (cookies, HTTP cache, the page's proxy; redirects followed). `DocumentRequest` gets `Headers` (sent on every hop; Content-Type dropped when a redirect turns the request into a GET) and `Credentials` (`Func<Url, bool>`, asked per hop: false sends no Cookie header and stores no Set-Cookie); `LoadedResource` gets the final response's `Headers` and `StatusText` (from the cache too). `SameOrigin` sends and stores cookies only while every hop so far stayed at the document's origin (scheme, host, port): a redirect to another origin ends them for the rest of the chain. **A file: URL is a network error unless the document is a file: document itself** (a web page cannot read local files; Fetch: "when in doubt, return a network error"). **No CORS, same-origin check or CSP connect-src yet: every other URL the loader can load is allowed** (epic Security) | ticket #1174 |
+| 4.8 | — | Load state Complete does not wait for pending fetches or XHRs, as in browsers: requests are not part of the document's loads, and their completions run whenever they arrive | ticket #1174 |
+| 3.3 | — | Script.Jint `Bindings/NetworkBindings.cs`, in realms with a document: fetch, Headers, Request, Response (text, json, arrayBuffer, blob, bytes; `body` is always null, no streams), FormData (also from a form element's controls), URLSearchParams, URL (parsing with the engine's `Url`), Blob and File in memory, TextEncoder, TextDecoder (utf-8, utf-16le/be, windows-1252 as Latin-1), ProgressEvent, XMLHttpRequest (asynchronous only: `open(..., false)` throws `InvalidAccessError`; readystatechange 1-4, loadstart, progress, load/error/abort/timeout, loadend; responseType text, json, arraybuffer, blob; no upload events). Request headers have the Fetch standard's `request` guard: the forbidden request headers (Cookie, Host, Content-Length, Origin, Referer, `Sec-*`, `Proxy-*`, ...) are dropped silently, in `Headers` of a `Request` and in `setRequestHeader`. Written in JavaScript (parsed once per process) on top of the DOM bindings' EventTarget, Event, AbortController and DOMException; bytes cross to C# as binary strings. fetch rejects with the signal's reason (AbortError) at once on abort and with `TypeError: Failed to fetch` on a network error | ticket #1174 |
+| 8 | — | `ScriptEngineContract` (fetch through a recording host, synchronous XHR, URL and text interfaces) and `FetchTests` in Core.Tests against `LocalHttpServer`: GET/POST with JSON, FormData and URLSearchParams, redirects, cookies sent and stored, same-origin credentials ending at a cross-origin redirect, the status text of a cached response, file: refused for an http page, abort, network error, XHR states and events in order, all after Complete | acceptance criteria |
+
+### 9.37 The renderer sandbox on Windows (#1216)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 6 | no sandbox | `src/Process/ManagedWebEngine.Sandbox.Abstractions` (no references, no package): `IProcessSandbox` (`ChannelIdentity`, `Start(SandboxStartInfo)` → `SandboxedProcess(int ProcessId, IDisposable? Confinement)` (only BCL types of the allowed namespaces, as every contract)); `src/Process/ManagedWebEngine.Sandbox.Windows` → Sandbox.Abstractions (P/Invoke, no package): `AppContainerSandbox`; Ipc → Host.Abstractions, Net.Abstractions, Sandbox.Abstractions; the demo references Sandbox.Windows in its composition root (`DemoEngine.cs`) | stage 3 of the process model: an OS sandbox around the renderers, chosen by the host |
+| 5.3 | the renderer opened the host's pipe by name | `RendererProcessOptions.Sandbox` (null: no sandbox, for debugging): with a sandbox on Windows the host connects both ends of the renderer's pipe itself and hands the client end over as an inherited handle (`--endpoint-handle <handle>`, `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, no other handle is inherited); the network process's pipe grants the AppContainer SID (`--allow <sid>` of the network program) read and write and carries the low integrity label; its owner is the token's owner as for .NET's own `CurrentUserOnly` pipes (the Administrators group in an elevated process), because a `CurrentUserOnly` client compares the pipe's owner with its token's owner. The client end handed to the renderer is created not inheritable; the sandbox makes it inheritable only around the renderer's `CreateProcess`, so a process another thread starts meanwhile (the network process's restart) does not inherit it, so a sandboxed renderer can open it by name, also again after a restart of the network process | the renderer may open nothing by name except what grants it access |
+| 5.4 | — | the frames stay memory-mapped files in the connection's session folder: the sandbox gives the AppContainer modify rights and the low integrity label on that folder only (`SandboxStartInfo.WritableFolders`) instead of passing a handle per segment, because the renderer creates a new segment whenever a frame outgrows its slot; the wire format is unchanged | no new frame protocol; the renderer can write nowhere else |
+| — | — | `AppContainerSandbox` (the profile `ManagedWebEngine.Renderer` of the current user, created on first use): `CreateProcess` with `SECURITY_CAPABILITIES` (the AppContainer SID, **no capability**), suspended, put into a job object, then resumed; the AppContainer runs at low integrity by itself, so no separate low integrity token is needed. The job: one active process (no child processes), all UI restrictions (`JOB_OBJECT_UILIMIT_*`: foreign USER handles, clipboard, system parameters, display settings, global atoms, desktops, log off), die on unhandled exception, kill on job close (the job lives as long as the connection), and `MemoryLimitBytes` as its per-process memory limit | Chromium's renderer sandbox (sandbox/win) as reference |
+| — | — | the renderer's program folder and the runtime it runs on (the dotnet host's folder or `DOTNET_ROOT`) get read and execute rights for the AppContainer SID (`SandboxStartInfo.ReadableFolders`); a folder that already lets every AppContainer (ALL APPLICATION PACKAGES, `S-1-15-2-1`) read and run, as Program Files does for the runtime, is left as it is (also when the process could change its ACL, as an administrator), and so is one whose ACL the user may not change. Requirement for an installation: the renderer's folder must be one the user may change the ACL of, or one that grants ALL APPLICATION PACKAGES read and execute | the .NET runtime and the renderer files must be readable from inside |
+| — | — | the renderer's environment gets `DOTNET_EnableDiagnostics=0`: the runtime's diagnostics server would need a named pipe of its own and lets a debugger or profiler in; to debug a renderer, turn the sandbox off | debugging and the sandbox exclude each other |
+| — | — | fonts: the embedded fonts need nothing; the system fonts (`C:\Windows\Fonts`) are readable by every AppContainer, the sandbox test reads one from inside | font access checked, no font data from the host needed |
+| — | — | test hook: a renderer with `--test-hooks` answers the internal control message `ProbeSandboxForTest` with `SandboxProbeResult` (read a user file, start a process, connect to a loopback port, read a system font) | acceptance criterion: proven from inside |
+| 8 | — | `WindowsSandboxTests` (Host.Headless.Tests): a sandboxed renderer renders a page fetched by the network process, and its probe shows that the user file, the process and the socket all fail and the system font is readable; the same probe without the sandbox succeeds; a `CurrentUserOnly` client of the same user connects to the pipe shared with the AppContainer. Windows CI only: `tests/run-autotest.sh` leaves the class out by name with `--filter-not-class` | the ticket: tests in the Windows CI job |
+
+What the sandbox allows, and why:
+
+- reading and running the files of the renderer's folder and of its .NET runtime: the program has to start and load its assemblies and native libraries (SkiaSharp, HarfBuzz);
+- reading the system fonts: `--system-fonts` and font fallback; nothing is written there;
+- creating, writing and deleting files in its own session folder: the frames in shared memory;
+- its inherited pipe to the host: the host messages;
+- opening the engine's network process's pipe: all its requests, cookies and cache go there (the renderer itself has no network, not even loopback);
+- dynamic code (no mitigation policy against it): the .NET JIT and scripts compiled to IL need executable memory it writes itself, which is also why the renderer cannot be Native AOT;
+- memory up to `MemoryLimitBytes`, when the host sets one.
+
+Not allowed: the user's files and every other folder it has no ACL entry for, starting processes, network connections, foreign windows, the clipboard, desktops and global atoms, objects of other processes by name, and debugging (`DOTNET_EnableDiagnostics=0`).
+
+Known limits: a `file:` page outside the renderer's program folder cannot be read by a sandboxed renderer (it reads `file:` URLs itself); the headless host's `--out-of-process` and the Testbrowser start their renderer without a sandbox; Linux has its own sandbox (9.38); site isolation and a GPU process are not part of this stage.
+
+### 9.38 The renderer sandbox on Linux (#1217)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 6 | — | new `ManagedWebEngine.Sandbox.Abstractions` (`SandboxOptions` with `Enabled`, default true, and `Fallback`, `SandboxFallback` Warn (default) or Refuse; `SandboxLevel` None, FilterOnly, Full) `ManagedWebEngine.Sandbox.Linux` (a library) and its program `ManagedWebEngine.Sandbox.Linux.Launcher`; `Ipc` references the first two (rule 7 of section 6), the renderer references `Sandbox.Linux`, the headless host and the demo reference the launcher like the renderer, so it lands next to it (a library referencing a program would build it twice in a Windows publish) | stage 3 of the process model; next to the Windows sandbox's `IProcessSandbox` (9.37) in the same project |
+| 5.3 | a renderer had the user's rights | `RendererProcessOptions.LinuxSandbox` (default on; `RendererProcessOptions.Sandbox` stays the Windows sandbox, 9.37). The memory limit (`MemoryLimitBytes`) is set by the launcher for the renderer before it starts, not on the launcher. On Linux (x86-64, arm64) `IpcEngineConnection.Start` (and so `RendererProcessManager`) starts the renderer through the launcher `ManagedWebEngine.Sandbox.Linux.Launcher` next to it: own user, network, PID, mount and IPC namespaces, a minimal mount view (an empty read-only root with `/usr`, `/lib*`, `/bin`, `/sbin`, `/etc`, the runtime and the renderer's folder read-only, the session folder read-write, `/proc` of the new PID namespace, a private `/tmp`, `/dev` with only null, zero, random and urandom; the home folder is not there, and a folder that exists in the view only as the way to a mounted one, e.g. `$HOME` when the app or the runtime lives below it, has mode 0111: it can be passed through, not listed; the runtime is mounted too when it lives outside `/usr`: `DOTNET_ROOT` and the installation a framework-dependent host runs on, only when its runtime folder really is `…/shared/Microsoft.NETCore.App/<version>`; a self-contained host's runtime is in its own folder, and nothing above it is mounted). The private `/tmp` is mounted before the session folder, so a session below `/tmp` (no `/dev/shm`) stays visible; the probe uses the same place for its session and checks that it is visible, no capabilities (SECBIT_NOROOT), no_new_privs and SIGKILL as parent-death signal. `IpcEngineConnection.Sandbox` says what the renderer got | the ticket: a compromised renderer reaches no network, no user files, no other process |
+| 5.3 | — | the launcher is a normal .NET program (no C, no Native AOT: both need a C toolchain on the build machines, decided in the ticket). A .NET process always has several threads, and only a single-threaded process may unshare a user namespace, so it clones a child into the new namespaces (clone may do that from any process); the child is a copy of the main thread that only waits for its user mapping and executes the launcher again, with no managed allocation, no GC transition and no symbol binding in between (its calls are bound before the clone with `Marshal.PrelinkAll`, a no-GC region is held around it); it dies with the launcher (parent-death signal, and it closes its copy of the pipe's write end, so a launcher that died before it wrote is seen as the pipe's end). That second launcher, PID 1 and root of the new namespaces, builds the mount view and executes the renderer | how to get into the namespaces without a native helper |
+| 5.3 | — | fallback: before it uses the namespaces the host runs the launcher's probe (`--probe` with the arguments of a real start, once per launcher and renderer): it does every step of a start (namespaces, user mapping, the whole mount view, the program, its .dll and its runtime visible in it) except executing the renderer. Where that fails (unprivileged user namespaces disabled, Ubuntu's AppArmor rule `apparmor_restrict_unprivileged_userns` that lets clone through but not the mounts, a container with a masked /proc, a runtime that cannot be mounted), `SandboxFallback.Warn` writes one warning with the reason to standard error and runs renderers with the seccomp filter only; `Refuse` fails the start with an `IOException` (for `RendererProcessManager`: a `PageCrashed` of the page). A missing launcher program is named as such | the ticket: a host option, default warn; a system that allows only part of the sandbox falls back instead of failing every start |
+| 5.3 | — | the renderer connects to its host's message endpoint and to a broker endpoint (`broker.sock` in the session folder), builds its engine, then installs the seccomp filter (no_new_privs, TSYNC for every thread) before it serves. From then on it creates no socket: each connection to the network process comes from the host over the broker, a connected Unix domain socket passed as a file descriptor (SCM_RIGHTS); after a restart of the network process the renderer asks again, so it reconnects as before (9.34) | the ticket: no socket other than the inherited ones, connections passed as descriptors; decided in the ticket: the host hands over the new connection |
+| 5.4 | frames in memory-mapped files of the session folder | a sandboxed renderer creates no frame files: each segment is an anonymous shared memory file (memfd_create, ftruncate, mmap) whose descriptor it passes to the host over a third socket (`frames.sock`, connected before the filter is on) with the segment's buffer index, before the frame that names it; the memfd is sealed against shrinking and growing (a renderer that shrank a mapped segment would crash the host with SIGBUS), the host maps only sealed ones, read-only (it waits up to 5 s for one still on its way). Without the sandbox (Windows, or disabled) the files stay | the ticket: shared memory passed as file descriptors |
+| 4.8, 4.1 | the renderer read file: URLs from the file system itself | a sandboxed renderer (full or filter only) reads no files itself: `EngineServices.LoadFilesThroughHttp` sends its file: requests to the transport, the network process. The network process reads a file only for a connection bound to a renderer token and only when the file's real path (links resolved) lies below a folder granted to that token. The host binds: the broker writes `Bind(token)` as the first message of each connection it hands to the renderer (the renderer never sees its token). The host grants: before it forwards a `Navigate` to a file: URL, `IpcEngineConnection` grants the file's folder (with its subfolders) over its own control connection to the network process (`Control(secret)` first; the secret is the network program's first line on standard input, so no renderer can grant), and waits for the reply. `NetworkProcess` keeps the grants and sends a token's grants again with every new connection the broker hands out, so a restarted network program has them. Without the sandbox file: stays in the renderer | decided in the ticket: the network process loads file://, but only from the folder of the file the host opened, with its subfolders; local pages with their images and style sheets work, other user files stay out of reach |
+| — | — | test hook: a renderer with `--test-hooks` answers the internal control message `SandboxProbeForTest` with `SandboxProbeReply` after it tried to create a TCP socket, to list `$HOME` and to execute `/bin/true` | acceptance criterion: socket, $HOME and execve fail |
+| 8 | — | `SandboxTests` (headless tests): a sandboxed renderer renders a page; a page's image in its own folder is drawn, one in the folder beside it is refused (file: through the network process) (over the brokered network connection) and the hook shows socket and execve fail; the `$HOME` test needs the full sandbox and is skipped where user namespaces are disabled (so in the agent container, named in report.md under "Left out"); with Refuse the start fails there. `SeccompFilterTests` runs the BPF program for x86-64 and arm64 through a small interpreter | the ticket's tests |
+
+The filter (`SeccompFilter`, assembled in C#): another architecture's call ends the process; on x86-64 x32 calls are denied; `clone3` fails with ENOSYS (its flags are in memory, which a filter cannot read; the C library then uses `clone`); the calls below are allowed, every other one fails with EPERM. Denied in particular: socket, socketpair, connect, bind, listen, accept, accept4, execve, execveat, ptrace, process_vm_readv/writev, mount, umount2, pivot_root, chroot, unshare, setns, fork, vfork, wait4, kill, bpf, perf_event_open, keyctl, userfaultfd, io_uring and the module and kexec calls.
+
+| Allowed call | Why the renderer needs it |
+|---|---|
+| `read` | files and the existing sockets and pipes |
+| `write` | files, the existing sockets, pipes and standard error |
+| `readv` | vectored reads of files and sockets |
+| `writev` | vectored writes of files and sockets |
+| `pread64` | positioned reads (assemblies, fonts) |
+| `pwrite64` | positioned writes (frame files) |
+| `preadv` | positioned vectored reads |
+| `pwritev` | positioned vectored writes |
+| `open` | opening files (x86-64 only; the runtime, the app, frame files) |
+| `openat` | opening files: the runtime, the app, the frames' shared memory files |
+| `close` | closing descriptors |
+| `close_range` | closing descriptors |
+| `stat` | file status (x86-64 only) |
+| `lstat` | file status (x86-64 only) |
+| `fstat` | file status |
+| `newfstatat` | file status |
+| `statx` | file status |
+| `statfs` | file system status (the runtime's cgroup and mount checks) |
+| `fstatfs` | file system status |
+| `lseek` | file positions |
+| `access` | file checks (x86-64 only) |
+| `faccessat` | file checks |
+| `faccessat2` | file checks |
+| `readlink` | resolving links (x86-64 only; /proc/self/exe) |
+| `readlinkat` | resolving links |
+| `getcwd` | the current folder |
+| `chdir` | the current folder |
+| `fchdir` | the current folder |
+| `getdents64` | listing folders (probing assemblies) |
+| `mkdirat` | folders in the private /tmp and the session folder |
+| `unlink` | deleting frame files (x86-64 only) |
+| `unlinkat` | deleting frame files |
+| `renameat` | renaming files in writable folders |
+| `renameat2` | renaming files in writable folders |
+| `ftruncate` | sizing the frames' shared memory files |
+| `fallocate` | sizing the frames' shared memory files |
+| `fsync` | flushing files |
+| `fdatasync` | flushing files |
+| `fadvise64` | read-ahead hints |
+| `flock` | file locks |
+| `fchmod` | file modes of new files |
+| `umask` | file modes of new files |
+| `utimensat` | file times |
+| `copy_file_range` | copying files |
+| `sendfile` | copying files |
+| `fcntl` | descriptor flags (close-on-exec, non-blocking) |
+| `dup` | duplicating descriptors |
+| `dup2` | duplicating descriptors (x86-64 only) |
+| `dup3` | duplicating descriptors |
+| `pipe` | the thread pool's wake-up pipes (x86-64 only) |
+| `pipe2` | the thread pool's wake-up pipes |
+| `eventfd2` | wake-up events |
+| `epoll_create` | the socket engine's event port (x86-64 only) |
+| `epoll_create1` | the socket engine's event port |
+| `epoll_ctl` | the socket engine's event port |
+| `epoll_wait` | the socket engine's event port (x86-64 only) |
+| `epoll_pwait` | the socket engine's event port |
+| `epoll_pwait2` | the socket engine's event port |
+| `poll` | waiting for descriptors (x86-64 only) |
+| `ppoll` | waiting for descriptors |
+| `select` | waiting for descriptors (x86-64 only) |
+| `pselect6` | waiting for descriptors |
+| `mmap` | memory: the GC heap, the JIT's code (with exec), mapped files and the frames' shared memory |
+| `munmap` | memory |
+| `mprotect` | memory protection: the JIT writes code and makes it executable |
+| `mremap` | memory |
+| `madvise` | memory hints of the GC |
+| `mincore` | memory residency checks of the runtime |
+| `msync` | flushing mapped frame files |
+| `brk` | the C heap |
+| `memfd_create` | the runtime's double-mapped executable memory (W^X) |
+| `membarrier` | the runtime's process-wide memory barrier (thread suspension) |
+| `get_mempolicy` | the GC's NUMA query |
+| `futex` | locks, waits and thread joins |
+| `futex_waitv` | waits on several futexes |
+| `set_robust_list` | thread start (C library) |
+| `get_robust_list` | thread start (C library) |
+| `set_tid_address` | thread start (C library) |
+| `rseq` | restartable sequences (C library) |
+| `arch_prctl` | thread-local storage (x86-64 only) |
+| `sched_yield` | spinning locks |
+| `sched_getaffinity` | the number of processors |
+| `sched_getparam` | thread priorities |
+| `sched_getscheduler` | thread priorities |
+| `sched_get_priority_max` | thread priorities |
+| `sched_get_priority_min` | thread priorities |
+| `getpriority` | thread priorities |
+| `getcpu` | the current processor (GC heap balancing) |
+| `rt_sigaction` | signal handlers of the runtime |
+| `rt_sigprocmask` | signal masks |
+| `rt_sigreturn` | returning from a signal handler |
+| `rt_sigtimedwait` | the runtime's signal handling thread |
+| `sigaltstack` | the runtime's stack overflow handling |
+| `restart_syscall` | restarting an interrupted call |
+| `nanosleep` | sleeping |
+| `clock_nanosleep` | sleeping |
+| `clock_gettime` | clocks |
+| `clock_getres` | clocks |
+| `gettimeofday` | clocks |
+| `time` | clocks (x86-64 only) |
+| `getrandom` | random numbers (hash seeds, crypto random) |
+| `getpid` | own process id |
+| `getppid` | parent process id |
+| `gettid` | own thread id |
+| `getuid` | own user |
+| `geteuid` | own user |
+| `getgid` | own group |
+| `getegid` | own group |
+| `getresuid` | own user |
+| `getresgid` | own group |
+| `getgroups` | own groups |
+| `getpgrp` | own process group (x86-64 only) |
+| `getpgid` | own process group |
+| `getsid` | own session |
+| `getrlimit` | own resource limits (x86-64 only) |
+| `getrusage` | own resource usage |
+| `times` | own processor times |
+| `sysinfo` | memory size (GC limits) |
+| `uname` | system name and version |
+| `sendto` | writing to the existing sockets |
+| `recvfrom` | reading from the existing sockets |
+| `sendmsg` | writing to the existing sockets |
+| `recvmsg` | reading from the existing sockets, and receiving the network connection's descriptor |
+| `sendmmsg` | writing to the existing sockets |
+| `recvmmsg` | reading from the existing sockets |
+| `shutdown` | closing the existing sockets |
+| `getsockopt` | options of the existing sockets |
+| `setsockopt` | options of the existing sockets |
+| `getsockname` | addresses of the existing sockets |
+| `getpeername` | addresses of the existing sockets |
+| `exit` | ending a thread |
+| `exit_group` | ending the process |
+| `clone` | only with CLONE_THREAD and without namespace flags: new threads, no processes |
+| `ioctl` | only FIONREAD, FIONBIO, FIOCLEX, TCGETS and TIOCGWINSZ: the runtime's descriptor and console queries |
+| `prctl` | only PR_SET_NAME, PR_GET_NAME, PR_SET_VMA, PR_GET_DUMPABLE and PR_SET_DUMPABLE: thread and memory names |
+| `tgkill` | only to threads of the own process: the GC suspends threads with signals |
+| `tkill` | only to threads of the own process |
+| `prlimit64` | only for the own process (pid 0): reading resource limits |
+
+Not covered here: site isolation, a GPU process, Flatpak and snap. The namespace part could not run in the agent container (unshare: Operation not permitted), only the filter part and the frames and network connections passed as descriptors did. A launcher without native code was chosen because the ticket ruled out C, and Native AOT needs a C linker on the build machine as well; bubblewrap (an installed system tool) remains the alternative if the managed clone proves unreliable on some system.
+
+### 9.39 Site isolation (#1218)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 4.1 | the public suffix list was internal to the cookie jar | `PublicSuffixes` moves from `Net.Cookies` to `Net.Abstractions` (public, same list), with `Site(Url)`: scheme + `://` + registrable domain, or the whole host where it has none (an IP address, `localhost`); the cookie jar uses it as before | the ticket: site = scheme + registrable domain from the cookie jar's list; Core may reference only contracts |
+| 4.8 | every iframe gets a nested context in the process | `EngineServices.SiteIsolation` (default off): an iframe whose `src` (http or https) is of another site than the nearest document around it that is not `about:` becomes a remote frame: its nested context loads nothing, keeps `RemoteFrame` (an id per page) and counts as loading until the process manager says it loaded. Same-site iframes, `srcdoc` and `about:blank` stay in the process. Only the renderer program with `--site-isolation` turns it on, and only `RendererProcessManager` starts its renderers with it; the in-process engine, the headless host and `IpcEngineConnection` keep every iframe in the process | stage 4 of the process model |
+| 5.2 | — | new engine messages, sent only with site isolation on and consumed by the process manager (a host never sees them): `RemoteFrameChanged(Page, Frame, Url, X, Y, Width, Height, ClipX, ClipY, ClipWidth, ClipHeight)` after every layout that moved the iframe (its content box and the visible part of it in CSS px of the page's viewport, through the viewports of the iframes around it; transforms are not followed), right before the frame; `RemoteFrameRemoved(Page, Frame)`; the input of the frame as plain data: `RemoteFramePointer`, `RemoteFrameWheel` (coordinates moved into the frame's viewport, device px), `RemoteFrameKey`, `RemoteFrameText(…, Paste)`. New host message `RemoteFrameStateChanged(Page, Frame, RemoteFrameState Loaded \| Crashed)` (byte enum) | messages stay plain data (no nested messages, `MessageSerializabilityTests`) |
+| 4.8, 5.1 | — | input: a pointer or wheel input whose hit test ends on a remote frame's iframe inside its visible box goes to the frame; the page around it only hovers the iframe element and fires none of its own events; the frame the pointer left gets a `Leave`; a press makes the remote frame the focused context, so key, text and paste input go to it until a press elsewhere | input routing with coordinate transforms |
+| 5.2 | — | load states: the top-level Complete waits for remote frames as for nested contexts (`Loaded` arrives when the frame's document is Complete, or failed and shows its error page); `Crashed` counts as loaded | load-state aggregation |
+| 5.3, 5.4 | the manager hands every page's frames through | `RendererProcessManager` starts its renderers with `--site-isolation` and runs each remote frame as an internal frame page (negative `PageId`, never seen by the host) in a renderer process of its own, at the iframe's content box in device px (CSS px × the page's device scale) with the page's scale and proxy, so its viewport is the content box in CSS px as for an iframe in the process; it resizes it when the place or the page's scale changes (a `Resize` of the page with another scale reaches its frame pages and theirs), navigates it when the URL changes and ends it on `RemoteFrameRemoved`, `ClosePage` or a crash of the page. A frame page's followed link (`LinkClicked`) or form (`FormSubmitted`) navigates the frame page in its own process; its console lines and cursor reach the host as the top-level page's; its own navigation messages do not. Composition: frame-level in the manager (no compositor with external surfaces exists): the frames of a page with remote frames are copied out of shared memory and acknowledged by the manager, the last pixels of each frame page are copied over them at the iframe's content box, inside its visible part, and the composite goes to the host as a frame of the manager's own (its `FrameId` and buffer; the host's `FrameAck` releases it). One composite per page waits for the host's `FrameAck` at a time; pixels that arrive meanwhile go out in one composite after it, so a frame that animates does not flood the host. A frame page's composite goes into the page around it the same way, so remote frames nest. `GetFrameProcessIds(page)` (internal) names the frame pages' processes | the ticket's frame tree across processes |
+| 5.2 | — | a frame page whose process dies is no `PageCrashed`: the manager tells the page `Crashed`, the page's context shows a "This frame crashed" document (the engine's error page) in the iframe's box, in the page's own process, and keeps running | the ticket: a crashed frame inside the parent |
+| — | — | not included: process reuse (every remote frame gets a new process, also two iframes of the same site), out-of-process `<embed>`/`<object>` (out of scope), `postMessage` (does not exist yet, #1197), Tab focus traversal into and out of a remote frame (a click gives it the focus), `_top`/`_blank` targets inside a remote frame (they navigate the frame), what the page paints over a remote frame's box (the frame covers it), a remote frame in an iframe added later by script, the inspector and the accessibility tree inside remote frames | |
+| 8 | — | `SiteIsolationTests` (headless tests): one local server as two sites (`127.0.0.1` and `localhost`); a page with a cross-site iframe renders pixel-identical to the same page with a same-site iframe (in the process), at device scale 1 and 2, the cross-site one has its own process and the same-site one none, a click inside it reaches its document, killing its process shows the crashed frame while the page keeps answering and rendering (`screenshots/site-isolation/crashed-frame.png`); `FrameTests` (Core): which iframes become remote frames (another site, the same site, inside a srcdoc document), their place, Complete after `Loaded`, pointer and key routing, the crash; `InMemoryCookieStoreTests`: `PublicSuffixes.Site`. For testers: `tests/reference-pages/site-isolation/frames/cross-site.html` (a same-site srcdoc frame and a cross-site frame of example.com, which needs the internet; in `frames/`, so the render step does not render it) | acceptance criteria |

@@ -77,6 +77,14 @@ internal sealed class Engine : IAsyncDisposable
                 page.Stop();
                 break;
 
+            case PopState popState when _pages.TryGetValue(popState.Page, out var page):
+                page.PopState(popState.Url, popState.State);
+                break;
+
+            case SetHistoryLength history when _pages.TryGetValue(history.Page, out var page):
+                page.SetHistoryLength(history.Length);
+                break;
+
             case ScrollTo scroll when _pages.TryGetValue(scroll.Page, out var page):
                 page.ScrollTo(new Primitives.Point(scroll.X, scroll.Y));
                 break;
@@ -104,6 +112,10 @@ internal sealed class Engine : IAsyncDisposable
             case PointerInput pointer when _pages.TryGetValue(pointer.Page, out var page):
                 page.Pointer(pointer);
                 page.RunMicrotasks();
+                break;
+
+            case RemoteFrameStateChanged state when _pages.TryGetValue(state.Page, out var page):
+                page.RemoteFrameStateChanged(state.Frame, state.State);
                 break;
 
             case GetPageText request when _pages.TryGetValue(request.Page, out var page):

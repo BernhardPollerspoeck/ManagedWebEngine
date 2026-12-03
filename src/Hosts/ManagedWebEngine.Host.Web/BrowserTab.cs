@@ -31,8 +31,11 @@ internal sealed class BrowserTab
     private readonly CancellationTokenSource _stop = new();
 
     // Guarded by _lock.
-    private readonly List<string> _history = [];
+    // Every entry knows its document's number: entries a document added (pushState, fragments) share it, so going between
+    // them is a popstate, not a load.
+    private readonly List<HistoryEntry> _history = [];
     private int _historyIndex = -1;
+    private int _lastDocument;
     private long _navigation;
     private string _url = string.Empty;
     private bool _created;
@@ -280,7 +283,7 @@ internal sealed class BrowserTab
             if (addToHistory)
             {
                 _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
-                _history.Add(url);
+                _history.Add(new HistoryEntry(url, null, ++_lastDocument));
                 _historyIndex = _history.Count - 1;
             }
 
@@ -288,27 +291,118 @@ internal sealed class BrowserTab
             _url = url;
         }
 
+        await SendHistoryLengthAsync(cancellationToken).ConfigureAwait(false);
+
         await _engine.SendAsync(new Navigate(_page, navigation, url, form?.Method, form?.Body, form?.ContentType), cancellationToken)
             .ConfigureAwait(false);
         await SendNavigationAsync(navigation, url, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Back, forward, history.go: an entry of the shown document gets PopState (nothing loads), any other loads.</summary>
     private async Task GoAsync(int step, CancellationToken cancellationToken)
     {
-        string url;
+        HistoryEntry target;
+        bool sameDocument;
         lock (_lock)
         {
             var index = _historyIndex + step;
-            if (index < 0 || index >= _history.Count)
+            if (step == 0 || index < 0 || index >= _history.Count)
             {
                 return;
             }
 
+            sameDocument = _history[index].Document == _history[_historyIndex].Document;
             _historyIndex = index;
-            url = _history[index];
+            target = _history[index];
+            if (sameDocument)
+            {
+                _url = target.Url;
+            }
         }
 
-        await NavigateAsync(url, addToHistory: false, cancellationToken).ConfigureAwait(false);
+        if (!sameDocument)
+        {
+            await NavigateAsync(target.Url, addToHistory: false, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await _engine.SendAsync(new PopState(_page, target.Url, target.State), cancellationToken).ConfigureAwait(false);
+        await SendHistoryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The shown document added (pushState, a fragment) or replaced an entry: the history and the address bar follow, the
+    /// console and timings stay.
+    /// </summary>
+    private async Task ChangeEntryAsync(HistoryEntryChanged entry, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            if (_historyIndex < 0)
+            {
+                return;
+            }
+
+            var document = _history[_historyIndex].Document;
+            if (entry.Replace)
+            {
+                _history[_historyIndex] = new HistoryEntry(entry.Url, entry.State, document);
+            }
+            else
+            {
+                _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
+                _history.Add(new HistoryEntry(entry.Url, entry.State, document));
+                _historyIndex = _history.Count - 1;
+            }
+
+            _url = entry.Url;
+        }
+
+        await SendHistoryLengthAsync(cancellationToken).ConfigureAwait(false);
+        await SendHistoryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>A script asked to load a document: a new entry, or with Replace the current entry replaced.</summary>
+    private async Task FollowNavigationRequestAsync(NavigationRequested requested, CancellationToken cancellationToken)
+    {
+        bool replaced;
+        lock (_lock)
+        {
+            replaced = requested.Replace && _historyIndex >= 0;
+            if (replaced)
+            {
+                _history[_historyIndex] = new HistoryEntry(requested.Url, null, ++_lastDocument);
+            }
+        }
+
+        await NavigateAsync(requested.Url, addToHistory: !replaced, cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task SendHistoryLengthAsync(CancellationToken cancellationToken)
+    {
+        int count;
+        lock (_lock)
+        {
+            count = _history.Count;
+        }
+
+        return _engine.SendAsync(new SetHistoryLength(_page, Math.Max(1, count)), cancellationToken).AsTask();
+    }
+
+    /// <summary>The address and back/forward after a move inside the document (the client keeps its console and timings).</summary>
+    private Task SendHistoryAsync(CancellationToken cancellationToken)
+    {
+        string url;
+        bool canBack, canForward;
+        lock (_lock)
+        {
+            url = _url;
+            canBack = _historyIndex > 0;
+            canForward = _historyIndex < _history.Count - 1;
+        }
+
+        return SendAsync(new JsonObject { ["type"] = "history", ["url"] = url, ["canBack"] = canBack, ["canForward"] = canForward },
+            cancellationToken);
     }
 
     private async Task ReloadAsync(CancellationToken cancellationToken)
@@ -481,6 +575,22 @@ internal sealed class BrowserTab
                     await NavigateAsync(form.Url, addToHistory: true, cancellationToken, form).ConfigureAwait(false);
                     break;
 
+                case NavigationRequested requested:
+                    await FollowNavigationRequestAsync(requested, cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case HistoryEntryChanged entry:
+                    await ChangeEntryAsync(entry, cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case HistoryTraversalRequested { Delta: 0 }:
+                    await ReloadAsync(cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case HistoryTraversalRequested traversal:
+                    await GoAsync(traversal.Delta, cancellationToken).ConfigureAwait(false);
+                    break;
+
                 case CopyToClipboard copy:
                     await SendAsync(new JsonObject { ["type"] = "copy", ["text"] = copy.Text }, cancellationToken).ConfigureAwait(false);
                     break;
@@ -577,3 +687,6 @@ internal sealed class BrowserTab
     /// <summary>The client sends the modifier bits of <see cref="Modifiers"/> (shift 1, control 2, alt 4, meta 8).</summary>
     private static Modifiers ModifiersOf(JsonObject command) => (Modifiers)((int)Number(command, "modifiers") & 15);
 }
+
+/// <summary>An entry of a tab's history: its URL, the state its document gave it (JSON, null for none) and the document's number.</summary>
+internal sealed record HistoryEntry(string Url, string? State, int Document);

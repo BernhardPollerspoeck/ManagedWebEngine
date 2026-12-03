@@ -322,6 +322,22 @@ internal sealed class CdpTarget
                 await StartNavigationAsync(form.Url, form).ConfigureAwait(false);
                 break;
 
+            case NavigationRequested requested:
+                // And with what a script asks for (location); the server keeps no history, so Replace changes nothing here.
+                await StartNavigationAsync(requested.Url).ConfigureAwait(false);
+                break;
+
+            case HistoryEntryChanged entry:
+                // pushState, replaceState or a fragment: the target's URL follows, nothing loads.
+                lock (_browser.Gate)
+                {
+                    _url = entry.Url;
+                }
+
+                break;
+
+            // HistoryTraversalRequested: the server keeps no history (CDP has no back or forward here), so it is ignored.
+
             case DocumentSerialized serialized:
                 TaskCompletionSource<string>? answer;
                 lock (_browser.Gate)

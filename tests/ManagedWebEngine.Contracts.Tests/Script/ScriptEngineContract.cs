@@ -279,6 +279,40 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Window_layout_location_and_history_go_through_the_host()
+    {
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const r = document.body.getBoundingClientRect();
+            console.log(r.x, r.y, r.width, r.height, r.bottom, document.body.offsetWidth, document.body.clientWidth);
+            console.log(getComputedStyle(document.body).color, innerWidth, devicePixelRatio, scrollY, matchMedia('(min-width: 600px)').matches);
+            console.log(location.pathname, location.search, location.hash, history.length);
+            history.pushState({ a: [1, 2] }, '', '?x');
+            console.log(location.href, history.state.a[1]);
+            location.assign('other.html');
+            location.reload();
+            history.go(-2);
+            scrollTo(0, 50);
+            requestAnimationFrame(time => console.log('frame', time));
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("Log 10 20 100 50 70 100 98", host.Console[0][..host.Console[0].IndexOf(" @", StringComparison.Ordinal)]);
+        Assert.StartsWith("Log rgb(0, 128, 0) 800 2 30 true", host.Console[1], StringComparison.Ordinal);
+        Assert.StartsWith("Log /dir/page.html ?q=1 #top 3", host.Console[2], StringComparison.Ordinal);
+        Assert.StartsWith("Log https://example.test/dir/page.html?x 2", host.Console[3], StringComparison.Ordinal);
+        Assert.Equal(
+        [
+            "pushHistory https://example.test/dir/page.html?x {\"a\":[1,2]} False",
+            "navigate https://example.test/dir/other.html False", "reload", "traverse -2", "scrollViewport 0 50",
+        ], host.Window);
+        var frame = Assert.Single(host.AnimationFrames);
+        Assert.True(realm.Invoke(frame, [16.5]).Succeeded);
+        Assert.StartsWith("Log frame 16.5", host.Console[4], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Mutation_records_of_several_changes_arrive_in_one_microtask_queued_with_the_host()
     {
         var (realm, host) = CreateRealm(document: DocumentWithBody());
@@ -495,6 +529,67 @@ public abstract class ScriptEngineContract
         Assert.Equal(["inner BODY outer BODY", "color: red; 10px"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
+    private IScriptRealm CreateDomRealm(out RecordingHost host)
+    {
+        var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
+        document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
+        host = new RecordingHost();
+        return CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host) { Document = document });
+    }
+
+    [Fact]
+    public void Fetch_sends_through_the_host_and_settles_when_the_host_runs_the_completion()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            fetch('/api?x=1', { method: 'POST', headers: { 'X-A': 'b', Cookie: 'c=1', Host: 'evil.test', 'Sec-X': '1' }, body: 'hi', credentials: 'include' })
+              .then(r => r.json().then(j => console.log(r.status, r.ok, r.headers.get('content-type'), j.v)));
+            fetch('/broken').catch(e => console.log(e.name));
+            const controller = new AbortController();
+            fetch('/slow', { signal: controller.signal }).catch(e => console.log(e.name));
+            controller.abort();
+            """, Url));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(3, host.Requests.Count);
+
+        var (request, outcome, completion, _) = host.Requests[0];
+        Assert.Equal(("POST", "https://example.test/api?x=1", ScriptCredentials.Include, "hi"),
+            (request.Method, request.Url, request.Credentials, System.Text.Encoding.UTF8.GetString(request.Body)));
+        // The forbidden request headers are dropped: only the loader sets Cookie, Host and their kin.
+        Assert.Equal(["X-A", "Content-Type"], request.Headers.Select(header => header.Key));
+        Assert.Contains(new KeyValuePair<string, string>("X-A", "b"), request.Headers);
+        Assert.Contains(new KeyValuePair<string, string>("Content-Type", "text/plain;charset=UTF-8"), request.Headers);
+        Assert.Equal(ScriptCredentials.SameOrigin, host.Requests[1].Request.Credentials);
+        Assert.True(host.Requests[2].Abort.IsCancellationRequested);
+
+        outcome.SetResult(new ScriptResponse(200, "OK", "https://example.test/api?x=1", false,
+            [new("Content-Type", "application/json")], "{\"v\":7}"u8.ToArray()));
+        Assert.True(realm.Invoke(completion).Succeeded);
+        host.Requests[1].Outcome.SetException(new InvalidOperationException("refused"));
+        Assert.True(realm.Invoke(host.Requests[1].Completion).Succeeded);
+
+        Assert.Equal(["AbortError", "200 true application/json 7", "TypeError"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void Synchronous_xhr_throws_an_invalid_access_error_and_the_url_and_text_interfaces_need_no_host()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            try { new XMLHttpRequest().open('GET', '/x', false); } catch (e) { console.log(e.name); }
+            const u = new URL('../b?c=1#d', 'https://h.test:8080/a/x');
+            u.searchParams.append('e', 'f g');
+            console.log(u.href, u.origin, u.pathname);
+            console.log(new TextDecoder().decode(new TextEncoder().encode('ä€')), new Headers([['A', '1'], ['a', '2']]).get('a'));
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Empty(host.Requests);
+        Assert.Equal(["InvalidAccessError", "https://h.test:8080/b?c=1&e=f+g#d https://h.test:8080 /b", "ä€ 1, 2"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
     private readonly Dictionary<IScriptRealm, RecordingHost> _hosts = [];
 
     private ScriptCallback Microtask(IScriptRealm realm) => Assert.Single(_hosts[realm].Microtasks);
@@ -590,6 +685,65 @@ public abstract class ScriptEngineContract
         {
             Loaded.Add(url);
             return Modules.TryGetValue(url, out var text) ? new ScriptSource(text, url, BaseUrl: BaseUrls.GetValueOrDefault(url)) : null;
+        }
+
+        // The window and layout members (#1173): fixed values, and what the realm asked for is recorded in Window.
+
+        public List<string> Window { get; } = [];
+
+        public List<ScriptCallback> AnimationFrames { get; } = [];
+
+        public IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement) =>
+            new Dictionary<string, string> { ["color"] = "rgb(0, 128, 0)", ["display"] = "block" };
+
+        public ElementLayout? GetElementLayout(Element element) =>
+            new([new Primitives.Rect(10, 20, 100, 50)], null, new Primitives.Rect(10, 20, 100, 50), new Primitives.Rect(1, 1, 98, 48), 0, 0, 98, 48);
+
+        public void ScrollElement(Element element, double left, double top) => Window.Add($"scrollElement {left} {top}");
+
+        public void ScrollIntoView(Element element, bool alignToTop) => Window.Add($"scrollIntoView {alignToTop}");
+
+        public ScriptViewport GetViewport() => new(800, 600, 2, 0, 30);
+
+        public void ScrollViewport(double x, double y) => Window.Add($"scrollViewport {x} {y}");
+
+        public int RequestAnimationFrame(ScriptCallback callback)
+        {
+            AnimationFrames.Add(callback);
+            return AnimationFrames.Count;
+        }
+
+        public void CancelAnimationFrame(int id) => Window.Add($"cancelAnimationFrame {id}");
+
+        public bool MatchMedia(string query) => query == "(min-width: 600px)";
+
+        public string DocumentUrl { get; set; } = "https://example.test/dir/page.html?q=1#top";
+
+        public void Navigate(string url, bool replace) => Window.Add($"navigate {url} {replace}");
+
+        public void Reload() => Window.Add("reload");
+
+        public void PushHistory(string url, string? state, bool replace)
+        {
+            Window.Add($"pushHistory {url} {state ?? "null"} {replace}");
+            DocumentUrl = url;
+            HistoryState = state;
+        }
+
+        public void TraverseHistory(int delta) => Window.Add($"traverse {delta}");
+
+        public int HistoryLength => 3;
+
+        public string? HistoryState { get; private set; }
+
+        /// <summary>The requests the realm sent: each with its outcome, which the test sets before it runs the completion.</summary>
+        public List<(ScriptRequest Request, TaskCompletionSource<ScriptResponse> Outcome, ScriptCallback Completion, CancellationToken Abort)> Requests { get; } = [];
+
+        public Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort)
+        {
+            var outcome = new TaskCompletionSource<ScriptResponse>();
+            Requests.Add((request, outcome, completion, abort));
+            return outcome.Task;
         }
     }
 }

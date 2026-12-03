@@ -15,20 +15,22 @@ public static class IpcSerializer
     private static readonly Type[] HostMessageTypes =
     [
         typeof(CreatePage), typeof(SetProxy), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
-        typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo),
+        typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
-        typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(Heartbeat), typeof(HangForTest),
+        typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
+        typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
     ];
 
     private static readonly Type[] EngineMessageTypes =
     [
         typeof(PageCreated), typeof(NavigationStarted), typeof(NavigationCommitted), typeof(NavigationFailed), typeof(LoadStateChanged),
         typeof(TitleChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
-        typeof(LinkClicked), typeof(FormSubmitted), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
+        typeof(LinkClicked), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
-        typeof(PageCrashed), typeof(HeartbeatReply),
+        typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
+        typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -84,6 +86,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(TextInput))]
 [JsonSerializable(typeof(PasteText))]
 [JsonSerializable(typeof(ScrollTo))]
+[JsonSerializable(typeof(PopState))]
+[JsonSerializable(typeof(SetHistoryLength))]
 [JsonSerializable(typeof(GetPageText))]
 [JsonSerializable(typeof(FrameAck))]
 [JsonSerializable(typeof(SerializeDocument))]
@@ -98,6 +102,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(SetInspectMode))]
 [JsonSerializable(typeof(Heartbeat))]
 [JsonSerializable(typeof(HangForTest))]
+[JsonSerializable(typeof(ProbeSandboxForTest))]
+[JsonSerializable(typeof(SandboxProbeForTest))]
 [JsonSerializable(typeof(EngineMessage))]
 [JsonSerializable(typeof(PageCreated))]
 [JsonSerializable(typeof(NavigationStarted))]
@@ -110,6 +116,9 @@ public static class IpcSerializer
 [JsonSerializable(typeof(ScrollPositionChanged))]
 [JsonSerializable(typeof(CursorChanged))]
 [JsonSerializable(typeof(LinkClicked))]
+[JsonSerializable(typeof(NavigationRequested))]
+[JsonSerializable(typeof(HistoryEntryChanged))]
+[JsonSerializable(typeof(HistoryTraversalRequested))]
 [JsonSerializable(typeof(PageText))]
 [JsonSerializable(typeof(DocumentSerialized))]
 [JsonSerializable(typeof(CopyToClipboard))]
@@ -125,7 +134,16 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NodeBoxModel))]
 [JsonSerializable(typeof(NodeInspected))]
 [JsonSerializable(typeof(PageCrashed))]
+[JsonSerializable(typeof(RemoteFrameChanged))]
+[JsonSerializable(typeof(RemoteFrameRemoved))]
+[JsonSerializable(typeof(RemoteFramePointer))]
+[JsonSerializable(typeof(RemoteFrameWheel))]
+[JsonSerializable(typeof(RemoteFrameKey))]
+[JsonSerializable(typeof(RemoteFrameText))]
+[JsonSerializable(typeof(RemoteFrameStateChanged))]
 [JsonSerializable(typeof(HeartbeatReply))]
+[JsonSerializable(typeof(SandboxProbeResult))]
+[JsonSerializable(typeof(SandboxProbeReply))]
 internal sealed partial class IpcJsonContext : JsonSerializerContext;
 
 // The control messages of the boundary itself: they never reach the engine or the host.
@@ -141,3 +159,23 @@ internal sealed record HeartbeatReply(long Sequence) : EngineMessage(new PageId(
 /// this message; other renderers ignore it.
 /// </summary>
 internal sealed record HangForTest() : HostMessage(new PageId(0));
+
+/// <summary>
+/// The test hook of the sandbox: a renderer started with --test-hooks tries from inside to read <paramref name="UserFile"/>,
+/// to start a process and to connect to <paramref name="Port"/> on the loopback address, reads a system font file, and
+/// answers with <see cref="SandboxProbeResult"/>; other renderers ignore it.
+/// </summary>
+internal sealed record ProbeSandboxForTest(string UserFile, int Port) : HostMessage(new PageId(0));
+
+/// <summary>What the renderer could do from inside (<see cref="ProbeSandboxForTest"/>), and why not.</summary>
+internal sealed record SandboxProbeResult(bool UserFileRead, bool ProcessStarted, bool SocketConnected, bool SystemFontRead, string Details)
+    : EngineMessage(new PageId(0));
+
+/// <summary>
+/// The Linux sandbox's test hook: a renderer started with --test-hooks tries to create a socket, to list $HOME and to execute a
+/// program, and answers with <see cref="SandboxProbeReply"/>; other renderers ignore it.
+/// </summary>
+internal sealed record SandboxProbeForTest() : HostMessage(new PageId(0));
+
+/// <summary>The renderer's answer to <see cref="SandboxProbeForTest"/>: true for each attempt that failed.</summary>
+internal sealed record SandboxProbeReply(bool SocketBlocked, bool HomeBlocked, bool ExecveBlocked) : EngineMessage(new PageId(0));

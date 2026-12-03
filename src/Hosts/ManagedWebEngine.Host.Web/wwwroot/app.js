@@ -56,6 +56,7 @@
       case 'frame': case 'fullshot': state.pendingBinary = message; break;
       case 'navigation': onNavigation(message); break;
       case 'committed': $('address').value = message.url; break;
+      case 'history': $('address').value = message.url; $('back').disabled = !message.canBack; $('forward').disabled = !message.canForward; break;
       case 'failed': setLoading(false); showError(`Navigation failed (${message.error}): ${message.message} – ${message.url}`); break;
       case 'load': setLoading(message.state !== 'complete'); break;
       case 'title': $('title').textContent = message.title; document.title = (message.title ? message.title + ' – ' : '') + 'Testbrowser'; break;

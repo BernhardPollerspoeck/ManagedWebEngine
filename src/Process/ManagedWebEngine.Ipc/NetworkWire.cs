@@ -18,6 +18,13 @@ internal enum NetworkMessageKind : byte
     CacheConditionalHeaders = 8,
     CacheFreshen = 9,
 
+    // Access to local files (#1217). Bind: the host's first message on a connection it hands to a sandboxed renderer, with the
+    // renderer's token. Control: the host's first message on its own connection, with the secret it gave the network program on
+    // standard input. Grant: on a control connection only, a folder (and its subfolders) the token's renderer may read files from.
+    Bind = 10,
+    Control = 11,
+    Grant = 12,
+
     // Network process to renderer.
     ResponseHead = 20,
     BodyChunk = 21,

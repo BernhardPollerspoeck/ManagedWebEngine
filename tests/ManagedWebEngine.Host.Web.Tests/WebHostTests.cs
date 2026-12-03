@@ -132,6 +132,26 @@ public sealed class WebHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Push_state_follows_in_the_address_and_back_and_forward_send_popstate_without_a_load()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("history.html"));
+        var pushed = await client.WaitAsync(m => m.Type == "history" && m.Message["url"]!.GetValue<string>().EndsWith("?pushed", StringComparison.Ordinal),
+            what: "the address after pushState");
+        Assert.True(pushed.Message["canBack"]!.GetValue<bool>());
+
+        await client.SendAsync("back");
+        var popped = await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "popstate null ",
+            pushed.Index, "popstate of the first entry");
+        await client.SendAsync("forward");
+        await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "popstate {\"n\":1} ?pushed",
+            popped.Index, "popstate of the pushed entry with its state");
+
+        // Neither move loaded the page again.
+        Assert.Equal(1, Enumerable.Range(0, client.Count).Count(i => client.At(i).Type == "navigation"));
+    }
+
+    [Fact]
     public async Task Reload_loads_the_page_again()
     {
         await using var client = await WebHostClient.ConnectAsync(_server.Port);
