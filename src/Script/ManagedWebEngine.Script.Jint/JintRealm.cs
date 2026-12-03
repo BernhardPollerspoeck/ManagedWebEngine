@@ -208,7 +208,12 @@ internal sealed partial class JintRealm : IScriptRealm
         _engine.SetValue(name, ToJs(value, name));
     }
 
-    public void Dispose() => _engine.Dispose();
+    public void Dispose()
+    {
+        FailPendingPromises();
+        _handles.Clear();
+        _engine.Dispose();
+    }
 
     private void DefineStandardGlobals()
     {

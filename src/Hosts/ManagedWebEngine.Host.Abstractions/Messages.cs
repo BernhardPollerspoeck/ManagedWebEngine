@@ -100,6 +100,45 @@ public sealed record PerformAccessibilityAction(PageId Page, int Node, Accessibi
 /// <c>history.state</c> to State (the serialized state of the entry, null for none) and fires <c>popstate</c>, and
 /// <c>hashchange</c> when only the fragment changed. An entry of another document is reached with <see cref="Navigate"/>.
 /// </summary>
+/// <summary>
+/// Evaluates an expression in the page's script realm for a tool (CDP Runtime.evaluate); answered by
+/// <see cref="ScriptEvaluated"/> with the same request id. <paramref name="AwaitPromise"/> waits for a returned promise.
+/// </summary>
+public sealed record EvaluateScript(PageId Page, long RequestId, string Expression, bool ReturnByValue, bool AwaitPromise,
+    string? ObjectGroup) : HostMessage(Page);
+
+/// <summary>
+/// Calls a function, given as its source, with a remote object or value as <c>this</c> and the arguments (CDP
+/// Runtime.callFunctionOn); answered by <see cref="ScriptEvaluated"/> with the same request id.
+/// </summary>
+public sealed record CallScriptFunction(PageId Page, long RequestId, string FunctionDeclaration, RemoteArgument This,
+    RemoteArgument[] Arguments, bool ReturnByValue, bool AwaitPromise, string? ObjectGroup) : HostMessage(Page)
+{
+    public bool Equals(CallScriptFunction? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && FunctionDeclaration == other.FunctionDeclaration
+        && This == other.This && Arguments.AsSpan().SequenceEqual(other.Arguments) && ReturnByValue == other.ReturnByValue
+        && AwaitPromise == other.AwaitPromise && ObjectGroup == other.ObjectGroup;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, FunctionDeclaration, This, Arguments.Length);
+}
+
+/// <summary>The properties of a remote object (CDP Runtime.getProperties); answered by <see cref="RemoteProperties"/>.</summary>
+public sealed record GetRemoteProperties(PageId Page, long RequestId, string ObjectId, bool OwnProperties) : HostMessage(Page);
+
+/// <summary>Releases a remote object (<paramref name="ObjectId"/>) or all of an object group (<paramref name="ObjectGroup"/>).</summary>
+public sealed record ReleaseRemoteObjects(PageId Page, string? ObjectId, string? ObjectGroup) : HostMessage(Page);
+
+/// <summary>
+/// The scripts to run in every new document of the page before its own scripts (CDP
+/// Page.addScriptToEvaluateOnNewDocument); replaces the previous list.
+/// </summary>
+public sealed record SetInitScripts(PageId Page, string[] Sources) : HostMessage(Page)
+{
+    public bool Equals(SetInitScripts? other) => other is not null && base.Equals(other) && Sources.AsSpan().SequenceEqual(other.Sources);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Sources.Length);
+}
+
 public sealed record PopState(PageId Page, string Url, string? State) : HostMessage(Page);
 
 /// <summary>
@@ -219,6 +258,39 @@ public sealed record DocumentSerialized(PageId Page, long RequestId, string Html
 /// The user copied the selection (Ctrl+C); the host puts Text on the system clipboard (the engine owns no clipboard). Text is
 /// the selected text as rendered: white space collapsed, block boundaries and forced line breaks as line feeds.
 /// </summary>
+/// <summary>
+/// The answer to <see cref="EvaluateScript"/> and <see cref="CallScriptFunction"/>: the value, or the exception the script
+/// threw (then <paramref name="Result"/> is null).
+/// </summary>
+public sealed record ScriptEvaluated(PageId Page, long RequestId, RemoteValue? Result, RemoteException? Exception) : EngineMessage(Page);
+
+/// <summary>The answer to <see cref="GetRemoteProperties"/>; <paramref name="Exception"/> for an unknown object.</summary>
+public sealed record RemoteProperties(PageId Page, long RequestId, RemoteProperty[] Properties, RemoteException? Exception)
+    : EngineMessage(Page)
+{
+    public bool Equals(RemoteProperties? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Properties.AsSpan().SequenceEqual(other.Properties)
+        && Exception == other.Exception;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Properties.Length, Exception);
+}
+
+/// <summary>
+/// A script value as CDP's RemoteObject: type, subtype, class name, description, the value as JSON text, a value JSON cannot
+/// hold ("NaN", "-0", "1n", ...) and the id of a remote object the page's realm keeps.
+/// </summary>
+public sealed record RemoteValue(string Type, string? Subtype, string? ClassName, string? Description, string? Json,
+    string? Unserializable, string? ObjectId);
+
+/// <summary>An argument of <see cref="CallScriptFunction"/>: a remote object, a JSON value or an unserializable one; all null is undefined.</summary>
+public readonly record struct RemoteArgument(string? Json, string? Unserializable, string? ObjectId);
+
+/// <summary>A property of a remote object.</summary>
+public sealed record RemoteProperty(string Name, RemoteValue Value, bool IsOwn, bool Enumerable, bool Configurable, bool Writable);
+
+/// <summary>An exception of an evaluation: its text ("Uncaught TypeError: ..."), position (0-based, as CDP) and the thrown value.</summary>
+public sealed record RemoteException(string Text, string Url, int Line, int Column, RemoteValue? Exception);
+
 public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
 
 /// <summary>

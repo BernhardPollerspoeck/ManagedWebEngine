@@ -36,6 +36,8 @@ internal sealed class BrowsingContext : IDisposable
     private string? _currentUrl;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
+    private Action? _createScripts;
+    private ImportMap _importMap = new();
 
     public BrowsingContext(Page page, BrowsingContext? parent, Element? container)
     {
@@ -116,6 +118,44 @@ internal sealed class BrowsingContext : IDisposable
 
     /// <summary>The scripts of the current document; null while it has no realm (no scripts and no event handler attributes).</summary>
     internal ScriptRunner? Scripts => _scripts;
+
+    /// <summary>
+    /// The scripts of the current document, created now if it has no realm yet (a tool evaluates in a page without
+    /// scripts, or the page has init scripts); null without a document, without a script engine or with scripts off.
+    /// </summary>
+    internal ScriptRunner? EnsureScripts()
+    {
+        if (_scripts is null && _createScripts is { } create && _page.Services.Script is not null && !ScriptsDisabled)
+        {
+            create();
+        }
+
+        return _scripts;
+    }
+
+    /// <summary>
+    /// The realm of the current document: created with the document's import map, its module loading and fetch; the
+    /// page's init scripts (<see cref="Page.InitScripts"/>) run in it first.
+    /// </summary>
+    private void CreateScripts(Document document, Url baseUrl, CancellationToken cancellationToken)
+    {
+        var importMap = _importMap;
+        ScriptRunner? created = null;
+        _scripts = created = new ScriptRunner(_page.Services.Script!, document, _page.Services.Html, _page.Services.CssParser,
+            _styleEngine,
+            _page.Services.ScriptLimits,
+            (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
+            (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),
+            (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken),
+            (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken), this);
+        if (IsTop)
+        {
+            foreach (var source in _page.InitScripts)
+            {
+                created.Run(new ScriptSource(source, string.Empty));
+            }
+        }
+    }
 
     /// <summary>The context and all its nested contexts are done loading (the top-level Complete waits for this).</summary>
     public bool AllLoaded => LoadsDone && _children.All(child => child.AllLoaded);
@@ -509,6 +549,8 @@ internal sealed class BrowsingContext : IDisposable
         _scriptsReady = false;
         _scripts?.Dispose();
         _scripts = null;
+        _importMap = new ImportMap();
+        _createScripts = () => CreateScripts(document, baseUrl, cancellationToken);
         DisposeChildren();
         if (IsTop)
         {
@@ -523,6 +565,11 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         _page.DocumentShown(this);
+        if (IsTop && _page.InitScripts.Length > 0)
+        {
+            // The init scripts run before the document's own scripts.
+            EnsureScripts();
+        }
 
         // The computed styles name the background images; the first rendering update runs while the images load.
         var styleStart = Stopwatch.GetTimestamp();
@@ -610,21 +657,11 @@ internal sealed class BrowsingContext : IDisposable
             return Task.CompletedTask;
         }
 
-        var importMap = new ImportMap();
+        var importMap = _importMap;
         var blocking = new List<Task<ScriptSource?>>();
         var deferred = new List<(Task<ScriptSource?> Fetch, bool Module, bool Inline)>();
         var asynchronous = new List<Task>();
-        ScriptRunner Runner()
-        {
-            ScriptRunner? created = null;
-            return _scripts ??= created = new ScriptRunner(engine, document, _page.Services.Html, _page.Services.CssParser,
-                _styleEngine,
-                _page.Services.ScriptLimits,
-                (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
-                (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),
-                (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken),
-                (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken), this);
-        }
+        ScriptRunner Runner() => EnsureScripts()!;
 
         foreach (var element in Elements(document))
         {
