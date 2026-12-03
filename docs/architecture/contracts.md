@@ -1494,8 +1494,10 @@ ManagedWebEngine.Accessibility           → Dom, Css.Abstractions, Layout.Abstr
 
 ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, Accessibility
 
-ManagedWebEngine.Ipc                     → Host.Abstractions, Net.Abstractions (the process boundary; no package)
-ManagedWebEngine.Renderer                → Ipc, Host.Abstractions, Core, all implementations except Net.* (composition root only)
+ManagedWebEngine.Sandbox.Abstractions    (no references; the renderer sandbox's options)
+ManagedWebEngine.Sandbox.Linux           → Sandbox.Abstractions (seccomp filter, descriptor passing, the namespace launcher program; no package)
+ManagedWebEngine.Ipc                     → Host.Abstractions, Net.Abstractions, Sandbox.Abstractions, Sandbox.Linux (the process boundary; no package)
+ManagedWebEngine.Renderer                → Ipc, Sandbox.Linux, Host.Abstractions, Core, all implementations except Net.* (composition root only)
 ManagedWebEngine.Network                 → Ipc, Net.Abstractions, Net.HttpClient, Net.Cookies, Net.Cache (composition root only)
 
 ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer, Network
@@ -1513,6 +1515,7 @@ Rules (checked by a test in the foundation that reads the project references, or
 4. `Core` references abstractions only (and the `Accessibility` library, which is not swappable and has no contract of its own); which implementation is used is decided by the host through `EngineServices`.
 5. Hosts reference `Core` and the implementations only in their composition root (a few lines building `EngineServices`); the rest of the host code uses `Host.Abstractions` only.
 6. No cycles. `Dom` and `Host.Abstractions` are the two roots.
+7. The one exception to rule 2 (#1217): `Ipc` references `Sandbox.Linux`, because the process boundary starts the renderer in the platform's sandbox. A Windows sandbox joins the same way.
 
 ---
 
@@ -2141,3 +2144,160 @@ The gap of cookies and the HTTP cache per renderer process is closed by the netw
 | 8.1 | — | the HTTP transport, cookie and cache contract suites run once more through the proxies (`Net/NetworkProxyContracts.cs`: the server in the test process on a real endpoint, with the real implementations behind it) | acceptance criterion |
 | — | — | measured with `NetworkBenchmarks` (BenchmarkDotNet short job, agent container, local HTTP server, 50 MB read to the end): in process about 40 to 55 ms (about 1 GB/s), through the network process about 140 to 165 ms (about 300 to 350 MB/s), 2× the allocations (each chunk is copied once into a message and once out of it) | the PR's throughput numbers; enough for pages, shared memory for large bodies can follow when a ticket needs more |
 
+### 9.35 The renderer sandbox on Linux (#1217)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 6 | — | new `ManagedWebEngine.Sandbox.Abstractions` (`SandboxOptions` with `Enabled`, default true, and `Fallback`, `SandboxFallback` Warn (default) or Refuse; `SandboxLevel` None, FilterOnly, Full) and `ManagedWebEngine.Sandbox.Linux` (a library and the launcher program); `Ipc` references both (rule 7 of section 6), the renderer references `Sandbox.Linux` | stage 3 of the process model; the Windows sandbox ticket uses the same abstractions and adapts them if it needs more |
+| 5.3 | a renderer had the user's rights | `RendererProcessOptions.Sandbox` (default on). On Linux (x86-64, arm64) `IpcEngineConnection.Start` (and so `RendererProcessManager`) starts the renderer through the launcher `ManagedWebEngine.Sandbox.Linux` next to it: own user, network, PID, mount and IPC namespaces, a minimal mount view (an empty read-only root with `/usr`, `/lib*`, `/bin`, `/sbin`, `/etc`, the runtime and the renderer's folder read-only, the session folder read-write, `/proc` of the new PID namespace, a private `/tmp`, `/dev` with only null, zero, random and urandom; the home folder is not there), no capabilities (SECBIT_NOROOT), no_new_privs and SIGKILL as parent-death signal. `IpcEngineConnection.Sandbox` says what the renderer got | the ticket: a compromised renderer reaches no network, no user files, no other process |
+| 5.3 | — | the launcher is a normal .NET program (no C, no Native AOT: both need a C toolchain on the build machines, decided in the ticket). A .NET process always has several threads, and only a single-threaded process may unshare a user namespace, so it clones a child into the new namespaces (clone may do that from any process); the child is a copy of the main thread that only waits for its user mapping and executes the launcher again, with no managed allocation and no GC transition in between (a no-GC region is held around the clone). That second launcher, PID 1 and root of the new namespaces, builds the mount view and executes the renderer | how to get into the namespaces without a native helper |
+| 5.3 | — | fallback: the host probes once per launcher (`--probe`) whether the namespaces can be created. Where unprivileged user namespaces are disabled (a sysctl, AppArmor, a container's seccomp profile), `SandboxFallback.Warn` writes one warning to standard error and runs renderers with the seccomp filter only; `Refuse` fails the start with an `IOException` (for `RendererProcessManager`: a `PageCrashed` of the page) | the ticket: a host option, default warn |
+| 5.3 | — | the renderer connects to its host's message endpoint and to a broker endpoint (`broker.sock` in the session folder), builds its engine, then installs the seccomp filter (no_new_privs, TSYNC for every thread) before it serves. From then on it creates no socket: each connection to the network process comes from the host over the broker, a connected Unix domain socket passed as a file descriptor (SCM_RIGHTS); after a restart of the network process the renderer asks again, so it reconnects as before (9.34) | the ticket: no socket other than the inherited ones, connections passed as descriptors; decided in the ticket: the host hands over the new connection |
+| 5.4 | — | the frames' shared memory stays memory-mapped files in the session folder (the only writable folder of the mount view); the renderer creates them after the filter is on (openat, ftruncate, mmap are allowed) | passing each frame segment as a descriptor would need the host to create the segments; the session folder is the renderer's alone |
+| — | — | test hook: a renderer with `--test-hooks` answers the internal control message `SandboxProbeForTest` with `SandboxProbeReply` after it tried to create a TCP socket, to list `$HOME` and to execute `/bin/true` | acceptance criterion: socket, $HOME and execve fail |
+| 8 | — | `SandboxTests` (headless tests): a sandboxed renderer renders a page (over the brokered network connection) and the hook shows socket and execve fail; the `$HOME` test needs the full sandbox and is skipped where user namespaces are disabled (so in the agent container, named in report.md under "Left out"); with Refuse the start fails there. `SeccompFilterTests` runs the BPF program for x86-64 and arm64 through a small interpreter | the ticket's tests |
+
+The filter (`SeccompFilter`, assembled in C#): another architecture's call ends the process; on x86-64 x32 calls are denied; `clone3` fails with ENOSYS (its flags are in memory, which a filter cannot read; the C library then uses `clone`); the calls below are allowed, every other one fails with EPERM. Denied in particular: socket, socketpair, connect, bind, listen, accept, accept4, execve, execveat, ptrace, process_vm_readv/writev, mount, umount2, pivot_root, chroot, unshare, setns, fork, vfork, wait4, kill, bpf, perf_event_open, keyctl, userfaultfd, io_uring and the module and kexec calls.
+
+| Allowed call | Why the renderer needs it |
+|---|---|
+| `read` | files and the existing sockets and pipes |
+| `write` | files, the existing sockets, pipes and standard error |
+| `readv` | vectored reads of files and sockets |
+| `writev` | vectored writes of files and sockets |
+| `pread64` | positioned reads (assemblies, fonts) |
+| `pwrite64` | positioned writes (frame files) |
+| `preadv` | positioned vectored reads |
+| `pwritev` | positioned vectored writes |
+| `open` | opening files (x86-64 only; the runtime, the app, frame files) |
+| `openat` | opening files: the runtime, the app, the frames' shared memory files |
+| `close` | closing descriptors |
+| `close_range` | closing descriptors |
+| `stat` | file status (x86-64 only) |
+| `lstat` | file status (x86-64 only) |
+| `fstat` | file status |
+| `newfstatat` | file status |
+| `statx` | file status |
+| `statfs` | file system status (the runtime's cgroup and mount checks) |
+| `fstatfs` | file system status |
+| `lseek` | file positions |
+| `access` | file checks (x86-64 only) |
+| `faccessat` | file checks |
+| `faccessat2` | file checks |
+| `readlink` | resolving links (x86-64 only; /proc/self/exe) |
+| `readlinkat` | resolving links |
+| `getcwd` | the current folder |
+| `chdir` | the current folder |
+| `fchdir` | the current folder |
+| `getdents64` | listing folders (probing assemblies) |
+| `mkdirat` | folders in the private /tmp and the session folder |
+| `unlink` | deleting frame files (x86-64 only) |
+| `unlinkat` | deleting frame files |
+| `renameat` | renaming files in writable folders |
+| `renameat2` | renaming files in writable folders |
+| `ftruncate` | sizing the frames' shared memory files |
+| `fallocate` | sizing the frames' shared memory files |
+| `fsync` | flushing files |
+| `fdatasync` | flushing files |
+| `fadvise64` | read-ahead hints |
+| `flock` | file locks |
+| `fchmod` | file modes of new files |
+| `umask` | file modes of new files |
+| `utimensat` | file times |
+| `copy_file_range` | copying files |
+| `sendfile` | copying files |
+| `fcntl` | descriptor flags (close-on-exec, non-blocking) |
+| `dup` | duplicating descriptors |
+| `dup2` | duplicating descriptors (x86-64 only) |
+| `dup3` | duplicating descriptors |
+| `pipe` | the thread pool's wake-up pipes (x86-64 only) |
+| `pipe2` | the thread pool's wake-up pipes |
+| `eventfd2` | wake-up events |
+| `epoll_create` | the socket engine's event port (x86-64 only) |
+| `epoll_create1` | the socket engine's event port |
+| `epoll_ctl` | the socket engine's event port |
+| `epoll_wait` | the socket engine's event port (x86-64 only) |
+| `epoll_pwait` | the socket engine's event port |
+| `epoll_pwait2` | the socket engine's event port |
+| `poll` | waiting for descriptors (x86-64 only) |
+| `ppoll` | waiting for descriptors |
+| `select` | waiting for descriptors (x86-64 only) |
+| `pselect6` | waiting for descriptors |
+| `mmap` | memory: the GC heap, the JIT's code (with exec), mapped files and the frames' shared memory |
+| `munmap` | memory |
+| `mprotect` | memory protection: the JIT writes code and makes it executable |
+| `mremap` | memory |
+| `madvise` | memory hints of the GC |
+| `mincore` | memory residency checks of the runtime |
+| `msync` | flushing mapped frame files |
+| `brk` | the C heap |
+| `memfd_create` | the runtime's double-mapped executable memory (W^X) |
+| `membarrier` | the runtime's process-wide memory barrier (thread suspension) |
+| `get_mempolicy` | the GC's NUMA query |
+| `futex` | locks, waits and thread joins |
+| `futex_waitv` | waits on several futexes |
+| `set_robust_list` | thread start (C library) |
+| `get_robust_list` | thread start (C library) |
+| `set_tid_address` | thread start (C library) |
+| `rseq` | restartable sequences (C library) |
+| `arch_prctl` | thread-local storage (x86-64 only) |
+| `sched_yield` | spinning locks |
+| `sched_getaffinity` | the number of processors |
+| `sched_getparam` | thread priorities |
+| `sched_getscheduler` | thread priorities |
+| `sched_get_priority_max` | thread priorities |
+| `sched_get_priority_min` | thread priorities |
+| `getpriority` | thread priorities |
+| `getcpu` | the current processor (GC heap balancing) |
+| `rt_sigaction` | signal handlers of the runtime |
+| `rt_sigprocmask` | signal masks |
+| `rt_sigreturn` | returning from a signal handler |
+| `rt_sigtimedwait` | the runtime's signal handling thread |
+| `sigaltstack` | the runtime's stack overflow handling |
+| `restart_syscall` | restarting an interrupted call |
+| `nanosleep` | sleeping |
+| `clock_nanosleep` | sleeping |
+| `clock_gettime` | clocks |
+| `clock_getres` | clocks |
+| `gettimeofday` | clocks |
+| `time` | clocks (x86-64 only) |
+| `getrandom` | random numbers (hash seeds, crypto random) |
+| `getpid` | own process id |
+| `getppid` | parent process id |
+| `gettid` | own thread id |
+| `getuid` | own user |
+| `geteuid` | own user |
+| `getgid` | own group |
+| `getegid` | own group |
+| `getresuid` | own user |
+| `getresgid` | own group |
+| `getgroups` | own groups |
+| `getpgrp` | own process group (x86-64 only) |
+| `getpgid` | own process group |
+| `getsid` | own session |
+| `getrlimit` | own resource limits (x86-64 only) |
+| `getrusage` | own resource usage |
+| `times` | own processor times |
+| `sysinfo` | memory size (GC limits) |
+| `uname` | system name and version |
+| `sendto` | writing to the existing sockets |
+| `recvfrom` | reading from the existing sockets |
+| `sendmsg` | writing to the existing sockets |
+| `recvmsg` | reading from the existing sockets, and receiving the network connection's descriptor |
+| `sendmmsg` | writing to the existing sockets |
+| `recvmmsg` | reading from the existing sockets |
+| `shutdown` | closing the existing sockets |
+| `getsockopt` | options of the existing sockets |
+| `setsockopt` | options of the existing sockets |
+| `getsockname` | addresses of the existing sockets |
+| `getpeername` | addresses of the existing sockets |
+| `exit` | ending a thread |
+| `exit_group` | ending the process |
+| `clone` | only with CLONE_THREAD and without namespace flags: new threads, no processes |
+| `ioctl` | only FIONREAD, FIONBIO, FIOCLEX, TCGETS and TIOCGWINSZ: the runtime's descriptor and console queries |
+| `prctl` | only PR_SET_NAME, PR_GET_NAME, PR_SET_VMA, PR_GET_DUMPABLE and PR_SET_DUMPABLE: thread and memory names |
+| `tgkill` | only to threads of the own process: the GC suspends threads with signals |
+| `tkill` | only to threads of the own process |
+| `prlimit64` | only for the own process (pid 0): reading resource limits |
+
+Not covered here: site isolation, a GPU process, Flatpak and snap. The namespace part could not run in the agent container (unshare: Operation not permitted), only the filter part did.
