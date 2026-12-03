@@ -113,6 +113,12 @@ public sealed partial class DevToolsView : UserControl
                 {
                     Send(new SetBreakpoint(Page, url, line, 0));
                 }
+
+                // Closing turned pausing on exceptions off in the engine: the view's choice holds again.
+                if (_exceptionMode.SelectedIndex > 0)
+                {
+                    Send(new SetPauseOnExceptions(Page, (PauseOnExceptions)_exceptionMode.SelectedIndex));
+                }
             }
             else
             {

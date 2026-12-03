@@ -43,6 +43,8 @@ internal sealed partial class JintRealm
         private ScriptResumeAction? _step;
         private int _stepDepth;
         private volatile bool _pauseRequested;
+        // Guards the subscription to Skip: RequestPause runs on any thread, UpdateListening on the realm's.
+        private readonly Lock _listenLock = new();
         private bool _listening;
         private int _lastScript;
         private ScriptExceptionPause _pauseOnExceptions;
@@ -91,12 +93,15 @@ internal sealed partial class JintRealm
 
         public void RequestPause()
         {
-            _pauseRequested = true;
-            if (!_listening)
+            lock (_listenLock)
             {
-                // Event subscription is thread-safe; Jint reads the handler before every statement.
-                _listening = true;
-                _realm._engine.Debugger.Skip += OnSkip;
+                _pauseRequested = true;
+                if (!_listening)
+                {
+                    // Jint reads the handler before every statement.
+                    _listening = true;
+                    _realm._engine.Debugger.Skip += OnSkip;
+                }
             }
         }
 
@@ -176,20 +181,23 @@ internal sealed partial class JintRealm
 
         private void UpdateListening()
         {
-            var listen = _resolved.Count > 0 || _step is not null || _pauseRequested || _pauseOnExceptions != ScriptExceptionPause.None;
-            if (listen == _listening)
+            lock (_listenLock)
             {
-                return;
-            }
+                var listen = _resolved.Count > 0 || _step is not null || _pauseRequested || _pauseOnExceptions != ScriptExceptionPause.None;
+                if (listen == _listening)
+                {
+                    return;
+                }
 
-            _listening = listen;
-            if (listen)
-            {
-                _realm._engine.Debugger.Skip += OnSkip;
-            }
-            else
-            {
-                _realm._engine.Debugger.Skip -= OnSkip;
+                _listening = listen;
+                if (listen)
+                {
+                    _realm._engine.Debugger.Skip += OnSkip;
+                }
+                else
+                {
+                    _realm._engine.Debugger.Skip -= OnSkip;
+                }
             }
         }
 
@@ -345,6 +353,9 @@ internal sealed partial class JintRealm
                 var group = options.ObjectGroup ?? PauseGroup;
                 try
                 {
+                    // Jint's time limit counts from the start of the paused script and kept running during the pause: each
+                    // evaluation gets the full budget, as the realm's other evaluations do.
+                    realm._engine.Constraints.Reset();
                     JsValue value;
                     if (frameIndex == 0)
                     {

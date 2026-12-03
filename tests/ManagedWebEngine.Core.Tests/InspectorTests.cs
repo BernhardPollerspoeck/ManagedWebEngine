@@ -41,6 +41,9 @@ public sealed class InspectorTests : IAsyncDisposable
     private IAsyncEnumerator<EngineMessage>? _messages;
     private long _requestId;
 
+    // The page file of a test with scripts (file: URL), deleted at the end.
+    private string? _pageFile;
+
     [Fact]
     public async Task Dom_children_come_one_level_at_a_time_with_node_ids_and_attributes()
     {
@@ -239,6 +242,11 @@ public sealed class InspectorTests : IAsyncDisposable
         {
             await _connection.DisposeAsync();
         }
+
+        if (_pageFile is not null)
+        {
+            File.Delete(_pageFile);
+        }
     }
 
     [Fact]
@@ -306,9 +314,9 @@ public sealed class InspectorTests : IAsyncDisposable
         var url = "data:text/html," + Uri.EscapeDataString(html);
         if (scripts)
         {
-            var file = Path.Combine(Path.GetTempPath(), $"mwe-inspector-{Guid.NewGuid():N}.html");
-            File.WriteAllText(file, html);
-            url = new Uri(file).AbsoluteUri;
+            _pageFile = Path.Combine(Path.GetTempPath(), $"mwe-inspector-{Guid.NewGuid():N}.html");
+            File.WriteAllText(_pageFile, html);
+            url = new Uri(_pageFile).AbsoluteUri;
         }
 
         await SendAsync(new Navigate(Page, new NavigationId(1), url));

@@ -60,6 +60,8 @@ public sealed partial class DevToolsView
 
     internal TextBlock NoScriptsHint => _noScripts;
 
+    internal ComboBox ExceptionMode => _exceptionMode;
+
     internal TreeView Scopes => _scopes;
 
     internal IReadOnlyCollection<(string Url, int Line)> Breakpoints => _breakpoints;
@@ -87,7 +89,6 @@ public sealed partial class DevToolsView
         };
         AddHandler(KeyDownEvent, OnDebuggerKeyDown, RoutingStrategies.Tunnel);
 
-        _pausedBanner.Child = new TextBlock { Text = "Paused in debugger" };
         var banner = new StackPanel { Orientation = Orientation.Horizontal, Children = { _pausedText } };
         _pausedBanner.Child = banner;
         var toolbar = new WrapPanel { Children = { _resume, _stepOver, _stepInto, _stepOut, _exceptionMode } };

@@ -101,6 +101,26 @@ public abstract class ScriptDebuggerContract
     }
 
     [Fact]
+    public void Evaluate_on_a_frame_works_after_a_pause_longer_than_the_time_limit()
+    {
+        var limit = TimeSpan.FromMilliseconds(200);
+        var (realm, debugHost, _) = CreateRealm(new ScriptLimits { Timeout = limit });
+        realm.Debugger!.SetBreakpoint(Url, 3);
+        debugHost.OnPause = pause =>
+        {
+            // The person looks at the paused page for a while before evaluating: the time passing is the point here.
+            Thread.Sleep(limit * 3);
+            debugHost.Evaluations.Add(Describe(pause.EvaluateOnFrame(0, "a + b", new ScriptValueOptions(ReturnByValue: true))));
+            debugHost.Evaluations.Add(Describe(pause.EvaluateOnFrame(1, "x", new ScriptValueOptions(ReturnByValue: true))));
+        };
+
+        var result = realm.Evaluate(new ScriptSource(Program, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["3", "1"], debugHost.Evaluations);
+    }
+
+    [Fact]
     public void A_debugger_statement_pauses()
     {
         var (realm, debugHost, _) = CreateRealm();
@@ -155,11 +175,11 @@ public abstract class ScriptDebuggerContract
     private static string Describe(ScriptEvaluation evaluation) =>
         evaluation.Exception is { } error ? $"error {error.Name}" : evaluation.Value!.Json ?? evaluation.Value.Description ?? "?";
 
-    private (IScriptRealm Realm, RecordingDebugHost DebugHost, ScriptEngineContract.RecordingHost Host) CreateRealm()
+    private (IScriptRealm Realm, RecordingDebugHost DebugHost, ScriptEngineContract.RecordingHost Host) CreateRealm(ScriptLimits? limits = null)
     {
         var host = new ScriptEngineContract.RecordingHost();
         var debugHost = new RecordingDebugHost();
-        var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host) { Debugger = debugHost });
+        var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host) { Debugger = debugHost, Limits = limits ?? ScriptLimits.Default });
         debugHost.Realm = realm;
         return (realm, debugHost, host);
     }

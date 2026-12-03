@@ -385,6 +385,19 @@ public sealed class DevToolsViewTests
 
         view.ToggleBreakpoint(2);
         Assert.Equal(new RemoveBreakpoint(Page, Url, 2, 0), engine.Sent[^1]);
+
+        // Closing turns the engine's debugger off; reopening sends the breakpoints and the exception choice again.
+        view.ToggleBreakpoint(3);
+        view.ExceptionMode.SelectedIndex = 2;
+        Assert.Equal(new SetPauseOnExceptions(Page, PauseOnExceptions.All), engine.Sent[^1]);
+        view.IsInspectorOpen = false;
+        Assert.Contains(new SetDebuggerEnabled(Page, false), engine.Sent);
+        var before = engine.Sent.Count;
+        view.IsInspectorOpen = true;
+        var reopened = engine.Sent.Skip(before).ToList();
+        Assert.Contains(new SetDebuggerEnabled(Page, true), reopened);
+        Assert.Contains(new SetBreakpoint(Page, Url, 3, 0), reopened);
+        Assert.Contains(new SetPauseOnExceptions(Page, PauseOnExceptions.All), reopened);
     });
 
     private static async Task Run(Action<DevToolsView, ScriptedEngineConnection> test)
