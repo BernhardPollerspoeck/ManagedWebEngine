@@ -794,9 +794,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         // A frame asked for only by drawn canvases keeps the last layout: their new pixels go to the image cache under the
-        // same ids, so the last fragments paint them (#1200).
-        var reuseLayout = !requested && !_needsFrame && !DocumentsNeedUpdate();
-        Canvases.Flush();
+        // same ids, so the last fragments paint them (#1200). A canvas that got (or lost) its id since then is not in those
+        // fragments: then the frame lays out again.
+        var idsChanged = Canvases.Flush(_top.Descendants().Select(context => context.Document).OfType<Document>().ToHashSet());
+        var reuseLayout = !requested && !_needsFrame && !idsChanged && !DocumentsNeedUpdate();
         LayOut(_top, Viewport, reuseLayout);
         var fragments = _top.Fragments!;
         var stride = Width * 4;

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Paint;
@@ -9,11 +10,13 @@ namespace ManagedWebEngine.Core;
 /// The bitmaps of a page's &lt;canvas&gt; elements (#1200): created by the 2D canvas backend on getContext('2d'), sized by
 /// the canvas's width and height attributes (300×150 by default) and created anew, cleared, when they change. A drawn
 /// canvas is dirty until the next frame, which hands its pixels to the image cache under the element (the display list draws
-/// it as an image) without a new layout. Engine thread only.
+/// it as an image), without a new layout as long as the canvas already had its id there. Only canvases shown in a document
+/// of the page keep a bitmap in the image cache; a surface lives as long as its element (a canvas that is never inserted
+/// stays a drawImage source while the script holds it, and goes with the garbage collector). Engine thread only.
 /// </summary>
 internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backend, IFontSystem fonts, ITextShaper shaper) : IDisposable
 {
-    private readonly Dictionary<Element, ICanvas2DSurface> _surfaces = [];
+    private readonly ConditionalWeakTable<Element, ICanvas2DSurface> _surfaces = new();
     private readonly HashSet<Element> _dirty = [];
 
     /// <summary>True if a canvas was drawn on since the last frame.</summary>
@@ -39,7 +42,7 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
         }
 
         surface = backend.CreateSurface(width, height, fonts, shaper);
-        _surfaces[canvas] = surface;
+        _surfaces.AddOrUpdate(canvas, surface);
         _dirty.Add(canvas);
         return surface;
     }
@@ -47,7 +50,7 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
     /// <summary>The script drew on the canvas.</summary>
     public void Drawn(Element canvas)
     {
-        if (_surfaces.ContainsKey(canvas))
+        if (_surfaces.TryGetValue(canvas, out _))
         {
             _dirty.Add(canvas);
         }
@@ -57,35 +60,50 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
     public Bitmap? Snapshot(Element canvas) => GetExisting(canvas)?.Snapshot();
 
     /// <summary>
-    /// Before a frame: a canvas whose size attributes changed gets its new, empty bitmap, and every drawn canvas's pixels go
-    /// to the image cache.
+    /// Before a frame: a canvas whose size attributes changed gets its new, empty bitmap; every drawn canvas shown in one of
+    /// <paramref name="documents"/> hands its pixels to the image cache, and a canvas no longer shown leaves it. Returns true
+    /// if a canvas got or lost its id in the image cache: the last layout's boxes do not know that, so the frame lays out again.
     /// </summary>
-    public void Flush()
+    public bool Flush(IReadOnlySet<Document> documents)
     {
-        foreach (var canvas in _surfaces.Keys.ToList())
+        var idsChanged = false;
+        foreach (var (canvas, surface) in _surfaces.ToList())
         {
+            if (!canvas.IsConnected || canvas.OwnerDocument is not { } document || !documents.Contains(document))
+            {
+                idsChanged |= images.RemoveElementImage(canvas);
+                continue;
+            }
+
             var (width, height) = SizeOf(canvas);
-            if (_surfaces[canvas].Width != width || _surfaces[canvas].Height != height)
+            if (surface.Width != width || surface.Height != height)
             {
                 GetOrCreate(canvas);
+            }
+            else if (!images.HasElementImage(canvas))
+            {
+                // Inserted (again) since the last frame.
+                _dirty.Add(canvas);
             }
         }
 
         foreach (var canvas in _dirty)
         {
-            if (_surfaces.TryGetValue(canvas, out var surface))
+            if (canvas.IsConnected && canvas.OwnerDocument is { } document && documents.Contains(document)
+                && _surfaces.TryGetValue(canvas, out var surface))
             {
-                images.SetElementImage(canvas, surface.Snapshot());
+                idsChanged |= images.SetElementImage(canvas, surface.Snapshot());
             }
         }
 
         _dirty.Clear();
+        return idsChanged;
     }
 
     /// <summary>A new top-level document: every canvas of the old one goes (the image cache is cleared with it).</summary>
     public void Clear()
     {
-        foreach (var surface in _surfaces.Values)
+        foreach (var (_, surface) in _surfaces)
         {
             surface.Dispose();
         }
@@ -128,11 +146,6 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
 
     private ICanvas2DSurface? GetExisting(Element canvas)
     {
-        if (!_surfaces.ContainsKey(canvas))
-        {
-            return null;
-        }
-
-        return GetOrCreate(canvas);
+        return _surfaces.TryGetValue(canvas, out _) ? GetOrCreate(canvas) : null;
     }
 }

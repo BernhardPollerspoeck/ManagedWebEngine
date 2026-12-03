@@ -59,28 +59,40 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
 
     /// <summary>
     /// Registers (or replaces) the bitmap of a canvas element under the element itself, so layout and paint find it like
-    /// the image of an &lt;img&gt; and the id stays the same while the script draws. An empty bitmap removes it.
+    /// the image of an &lt;img&gt; and the id stays the same while the script draws. An empty bitmap removes it. Returns true
+    /// if the element got or lost its id: the boxes of the last layout do not know it, so the next frame must lay out again.
     /// </summary>
-    public void SetElementImage(Element element, Bitmap bitmap)
+    public bool SetElementImage(Element element, Bitmap bitmap)
     {
         if (bitmap.Width == 0 || bitmap.Height == 0)
         {
-            if (_byElement.Remove(element, out var removed))
-            {
-                _bitmaps[removed.Value] = null;
-            }
-
-            return;
+            return RemoveElementImage(element);
         }
 
         if (_byElement.TryGetValue(element, out var id))
         {
             _bitmaps[id.Value] = bitmap;
-            return;
+            return false;
         }
 
         _byElement[element] = new ImageId(_bitmaps.Count);
         _bitmaps.Add(bitmap);
+        return true;
+    }
+
+    /// <summary>Whether a canvas element has its bitmap here.</summary>
+    public bool HasElementImage(Element element) => _byElement.ContainsKey(element);
+
+    /// <summary>Forgets the bitmap of a canvas element (no longer shown); true if it had one.</summary>
+    public bool RemoveElementImage(Element element)
+    {
+        if (!_byElement.Remove(element, out var removed))
+        {
+            return false;
+        }
+
+        _bitmaps[removed.Value] = null;
+        return true;
     }
 
     public void Clear()
