@@ -17,43 +17,69 @@ public static class NamespaceLauncher
     public const string FileName = "ManagedWebEngine.Sandbox.Linux.Launcher.dll";
 
     /// <summary>
-    /// Whether the launcher at <paramref name="launcher"/> can create the namespaces here: false where unprivileged user
-    /// namespaces are disabled (a system setting, an AppArmor rule or a container's seccomp profile). Asked once per launcher.
+    /// Whether the launcher <paramref name="launcher"/> can start <paramref name="renderer"/> in the sandbox here: it runs the
+    /// launcher's probe, which does every step of a start (namespaces, user mapping, the whole mount view, the program and its
+    /// runtime visible in it) except executing the program. False where unprivileged user namespaces are disabled (a system
+    /// setting, Ubuntu's AppArmor rule, a container's seccomp profile or masked /proc) or the view cannot be built. Asked
+    /// once per launcher and renderer.
     /// </summary>
-    public static bool IsAvailable(ProcessStartInfo launcher)
+    public static bool IsAvailable(ProcessStartInfo launcher, ProcessStartInfo renderer)
     {
         ArgumentNullException.ThrowIfNull(launcher);
+        ArgumentNullException.ThrowIfNull(renderer);
         if (!OperatingSystem.IsLinux())
         {
             return false;
         }
 
-        var key = string.Join('\0', [launcher.FileName, .. launcher.ArgumentList]);
+        var key = string.Join('\0', [launcher.FileName, .. launcher.ArgumentList, renderer.FileName, .. ReadOnlyFolders(renderer)]);
         lock (ProbeLock)
         {
-            if (!Probes.TryGetValue(key, out var available))
+            if (Probes.TryGetValue(key, out var available))
+            {
+                return available;
+            }
+
+            var session = Directory.CreateTempSubdirectory("managedwebengine-probe-").FullName;
+            try
             {
                 var probe = new ProcessStartInfo(launcher.FileName) { RedirectStandardError = true, RedirectStandardOutput = true };
-                foreach (var argument in (string[])[.. launcher.ArgumentList, "--probe"])
+                foreach (var argument in launcher.ArgumentList.Append("--probe"))
                 {
                     probe.ArgumentList.Add(argument);
                 }
 
+                foreach (var (name, value) in launcher.Environment.Concat(renderer.Environment).Where(e => e.Key == "DOTNET_ROOT"))
+                {
+                    probe.Environment[name] = value;
+                }
+
+                AddRenderer(probe, renderer, [session], memoryLimitBytes: null);
+                using var process = Process.Start(probe)!;
+                var output = process.StandardOutput.ReadToEndAsync();
+                var error = process.StandardError.ReadToEndAsync();
+                available = process.WaitForExit(TimeSpan.FromSeconds(30)) && process.ExitCode == 0;
+                if (!available && !process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                available = false;
+            }
+            finally
+            {
                 try
                 {
-                    using var process = Process.Start(probe)!;
-                    process.StandardOutput.ReadToEnd();
-                    process.StandardError.ReadToEnd();
-                    available = process.WaitForExit(TimeSpan.FromSeconds(30)) && process.ExitCode == 0;
+                    Directory.Delete(session, recursive: true);
                 }
-                catch (Exception exception) when (exception is IOException or System.ComponentModel.Win32Exception)
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    available = false;
                 }
-
-                Probes[key] = available;
             }
 
+            Probes[key] = available;
             return available;
         }
     }
@@ -68,16 +94,14 @@ public static class NamespaceLauncher
         ArgumentNullException.ThrowIfNull(launcher);
         ArgumentNullException.ThrowIfNull(renderer);
         var program = Path.GetFullPath(renderer.FileName);
-        List<string> readOnly = [Path.GetDirectoryName(ResolveLinks(program))!, Path.GetDirectoryName(program)!];
-        // The renderer's .dll (when it runs on the dotnet host): its folder too.
-        readOnly.AddRange(renderer.ArgumentList.Take(1).Where(a => a.EndsWith(".dll", StringComparison.Ordinal)).Select(a => Path.GetDirectoryName(Path.GetFullPath(a))!));
+        var readOnly = ReadOnlyFolders(renderer);
         foreach (var folder in writable)
         {
             launcher.ArgumentList.Add("--writable");
             launcher.ArgumentList.Add(Path.GetFullPath(folder));
         }
 
-        foreach (var folder in readOnly.Distinct())
+        foreach (var folder in readOnly)
         {
             launcher.ArgumentList.Add("--read-only");
             launcher.ArgumentList.Add(folder);
@@ -95,6 +119,32 @@ public static class NamespaceLauncher
         {
             launcher.ArgumentList.Add(argument);
         }
+    }
+
+    // What the renderer needs to see read-only besides the system folders: the program's folder (and the real one behind a
+    // link), the .dll's folder when it runs on the dotnet host, and the runtime: DOTNET_ROOT when set (an apphost finds its
+    // runtime there) and the installation this process runs on (e.g. ~/.dotnet or /opt/dotnet, outside /usr).
+    private static List<string> ReadOnlyFolders(ProcessStartInfo renderer)
+    {
+        var program = Path.GetFullPath(renderer.FileName);
+        List<string> folders = [Path.GetDirectoryName(ResolveLinks(program))!, Path.GetDirectoryName(program)!];
+        folders.AddRange(renderer.ArgumentList.Take(1).Where(a => a.EndsWith(".dll", StringComparison.Ordinal))
+            .Select(a => Path.GetDirectoryName(Path.GetFullPath(a))!));
+        var dotnetRoot = renderer.Environment.TryGetValue("DOTNET_ROOT", out var root) && !string.IsNullOrEmpty(root)
+            ? root
+            : Environment.GetEnvironmentVariable("DOTNET_ROOT");
+        if (!string.IsNullOrEmpty(dotnetRoot))
+        {
+            folders.Add(Path.GetFullPath(dotnetRoot));
+        }
+
+        // …/shared/Microsoft.NETCore.App/<version>: three levels up is the installation.
+        if (Path.GetDirectoryName(typeof(object).Assembly.Location) is { Length: > 0 } runtime)
+        {
+            folders.Add(Path.GetFullPath(Path.Combine(runtime, "..", "..", "..")));
+        }
+
+        return [.. folders.Select(f => ResolveLinks(f.TrimEnd('/'))).Where(f => f.Length > 1).Distinct()];
     }
 
     private static string ResolveLinks(string path)

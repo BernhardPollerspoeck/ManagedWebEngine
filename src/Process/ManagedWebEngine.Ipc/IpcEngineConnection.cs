@@ -107,7 +107,7 @@ public sealed class IpcEngineConnection : IEngineConnection
         SandboxLevel sandbox;
         try
         {
-            sandbox = ChooseSandbox(rendererPath, options?.Sandbox ?? new SandboxOptions());
+            sandbox = ChooseSandbox(rendererPath, start, options?.Sandbox ?? new SandboxOptions());
         }
         catch
         {
@@ -147,7 +147,8 @@ public sealed class IpcEngineConnection : IEngineConnection
             var stream = ConnectAsync(endpoint, start, p =>
             {
                 process = p;
-                if (options?.MemoryLimitBytes is { } bytes)
+                // In the full sandbox the launcher sets the limit for the renderer itself; here it would hit the launcher.
+                if (options?.MemoryLimitBytes is { } bytes && sandbox != SandboxLevel.Full)
                 {
                     limits = RendererLimits.Apply(p, bytes);
                 }
@@ -488,7 +489,7 @@ public sealed class IpcEngineConnection : IEngineConnection
     }
 
     // The sandbox this renderer gets: the full one where the system allows it, else the fallback the host chose.
-    private static SandboxLevel ChooseSandbox(string rendererPath, SandboxOptions options)
+    private static SandboxLevel ChooseSandbox(string rendererPath, ProcessStartInfo renderer, SandboxOptions options)
     {
         if (!options.Enabled || !SeccompFilter.IsSupported)
         {
@@ -496,20 +497,28 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
 
         var launcher = LauncherPath(rendererPath);
-        if (File.Exists(launcher) && NamespaceLauncher.IsAvailable(RendererStartInfo(launcher)))
+        string reason;
+        if (!File.Exists(launcher))
+        {
+            reason = $"the sandbox launcher {NamespaceLauncher.FileName} is missing next to the renderer";
+        }
+        else if (NamespaceLauncher.IsAvailable(RendererStartInfo(launcher), renderer))
         {
             return SandboxLevel.Full;
         }
+        else
+        {
+            reason = "this system does not allow the renderer its own user namespace and mount view (unprivileged user namespaces disabled or restricted)";
+        }
 
-        const string Reason = "unprivileged user namespaces are disabled on this system";
         if (options.Fallback == SandboxFallback.Refuse)
         {
-            throw new IOException($"The renderer's sandbox is not available ({Reason}), and the host refuses to run renderers without it.");
+            throw new IOException($"The renderer's sandbox is not available ({reason}), and the host refuses to run renderers without it.");
         }
 
         if (Interlocked.Exchange(ref _warned, 1) == 0)
         {
-            Console.Error.WriteLine($"ManagedWebEngine warning: the renderer's namespace sandbox is not available ({Reason}); renderers run with the seccomp filter only.");
+            Console.Error.WriteLine($"ManagedWebEngine warning: the renderer's namespace sandbox is not available ({reason}); renderers run with the seccomp filter only.");
         }
 
         return SandboxLevel.FilterOnly;

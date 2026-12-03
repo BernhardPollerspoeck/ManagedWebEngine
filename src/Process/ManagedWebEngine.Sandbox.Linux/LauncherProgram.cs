@@ -14,13 +14,17 @@ namespace ManagedWebEngine.Sandbox.Linux;
 /// root of the new user namespace (mapped to the user, no privilege outside), builds the mount view and executes the renderer.
 /// </summary>
 /// <remarks>
-/// ManagedWebEngine.Sandbox.Linux.Launcher --probe
-///   exits with 0 when the namespaces can be created here, 3 when not.
+/// ManagedWebEngine.Sandbox.Linux.Launcher --probe [the arguments of a start]
+///   does everything a start does (namespaces, user mapping, the whole mount view, the program and its runtime visible in
+///   it) except executing the program, and exits with 0 when all of it worked. The host asks this before it uses the sandbox,
+///   so a system that allows the namespaces but not the mounts (Ubuntu's AppArmor rule for unprivileged user namespaces, a
+///   container with a masked /proc) falls back instead of failing every start.
 /// ManagedWebEngine.Sandbox.Linux.Launcher [--writable folder]... [--read-only folder]... [--memory-limit bytes] -- program [args]...
 ///   runs program in the sandbox and exits with its exit code (128 + signal when it was killed).
 /// The mount view: an empty, read-only root (tmpfs) with the system folders (/usr, /lib*, /bin, /sbin, /etc) and the given
 /// folders read-only, the writable folders read-write, /proc of the new PID namespace, a private /tmp, and /dev with only null,
-/// zero, random and urandom. The user's home and every other folder are not there. The renderer then starts with
+/// zero, random and urandom. The user's home and every other folder are not there; a folder that only exists in the view as
+/// the way to a mounted one (e.g. $HOME when the app lives below it) can be passed through but not listed (mode 0111). The renderer then starts with
 /// no_new_privs, without capabilities (SECBIT_NOROOT) and with SIGKILL as its parent-death signal.
 /// </remarks>
 public static unsafe class LauncherProgram
@@ -45,9 +49,10 @@ public static unsafe class LauncherProgram
         {
             return args switch
             {
-                ["--probe"] => Clone(null) is > 0 and var child ? Wait(child) : 3,
-                ["--inside", .. var rest] => Inside(Parse(rest)),
-                _ => Outside(args),
+                ["--probe", .. var rest] => Outside(rest, probe: true),
+                ["--inside", "--probe", .. var rest] => Inside(Parse(rest), probe: true),
+                ["--inside", .. var rest] => Inside(Parse(rest), probe: false),
+                _ => Outside(args, probe: false),
             };
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
@@ -57,11 +62,11 @@ public static unsafe class LauncherProgram
         }
     }
 
-    private static int Outside(string[] args)
+    private static int Outside(string[] args, bool probe)
     {
         _ = Parse(args);
         string[] self = [Environment.ProcessPath!, .. IsDotnetHost() ? [System.Reflection.Assembly.GetEntryAssembly()!.Location] : Array.Empty<string>()];
-        var child = Clone([.. self, "--inside", .. args]);
+        var child = Clone([.. self, "--inside", .. probe ? ["--probe"] : Array.Empty<string>(), .. args]);
         if (child <= 0)
         {
             throw new InvalidOperationException("The namespaces could not be created (unprivileged user namespaces are disabled).");
@@ -70,19 +75,13 @@ public static unsafe class LauncherProgram
         return Wait(child);
     }
 
-    // Clones a child into the new namespaces, maps the user to root in it and lets it go on. With argv the child executes it,
-    // without (the probe) it exits at once. Returns the child's id, or a value below 1 when the clone failed.
-    private static int Clone(string[]? argv)
+    // Clones a child into the new namespaces, maps the user to root in it and lets it execute argv. Returns the child's id,
+    // or a value below 1 when the clone failed.
+    private static int Clone(string[] argv)
     {
-        byte** arguments = null;
-        byte** environment = null;
-        byte* path = null;
-        if (argv is not null)
-        {
-            path = Native.Utf8(argv[0]);
-            arguments = Strings(argv);
-            environment = Strings([.. Environment.GetEnvironmentVariables().Cast<DictionaryEntry>().Select(e => $"{e.Key}={e.Value}")]);
-        }
+        var path = Native.Utf8(argv[0]);
+        var arguments = Strings(argv);
+        var environment = Strings([.. Environment.GetEnvironmentVariables().Cast<DictionaryEntry>().Select(e => $"{e.Key}={e.Value}")]);
 
         var pipe = stackalloc int[2];
         if (Native.pipe(pipe) != 0)
@@ -93,7 +92,9 @@ public static unsafe class LauncherProgram
         var go = stackalloc byte[1];
         var uid = Native.getuid();
         var gid = Native.getgid();
-        // Everything the child touches is prepared; no GC may be in progress when the thread is copied.
+        // Everything the child touches is prepared: its calls are bound now (the child must not resolve a symbol, which takes
+        // the loader's locks another thread may have held at the clone), and no GC may be in progress when the thread is copied.
+        Marshal.PrelinkAll(typeof(ChildCalls));
         GC.TryStartNoGCRegion(1 << 20);
         long pid;
         try
@@ -101,14 +102,15 @@ public static unsafe class LauncherProgram
             pid = ChildCalls.Clone(Native.CloneSyscall, NamespaceFlags | Native.SIGCHLD, 0, 0);
             if (pid == 0)
             {
-                ChildCalls.Read(pipe[0], go, 1);
+                // Dies with the launcher; without the write end, a launcher that died before it wrote makes read see the end.
                 ChildCalls.Prctl(Native.PR_SET_PDEATHSIG, Native.SIGKILL, 0, 0, 0);
-                if (path != null && *go == 1)
+                ChildCalls.Close(pipe[1]);
+                if (ChildCalls.Read(pipe[0], go, 1) == 1 && *go == 1)
                 {
                     ChildCalls.Execve(path, arguments, environment);
                 }
 
-                ChildCalls.Exit(*go == 1 && path != null ? 127 : 0);
+                ChildCalls.Exit(127);
             }
         }
         finally
@@ -168,26 +170,31 @@ public static unsafe class LauncherProgram
     }
 
     // Root of the new namespaces: builds the mount view, drops what the renderer must not have and executes it.
-    private static int Inside(Arguments arguments)
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    private static int Inside(Arguments arguments, bool probe)
     {
         var session = arguments.Writable.FirstOrDefault() ?? throw new ArgumentException("A writable folder is needed for the mount view.");
         var root = Path.Combine(session, "sandbox-root");
         Directory.CreateDirectory(root);
         Mount(null, "/", null, Native.MS_REC | Native.MS_PRIVATE);
         Mount("tmpfs", root, "tmpfs", Native.MS_NOSUID | Native.MS_NODEV, "mode=0755");
-        foreach (var folder in SystemFolders.Where(Path.Exists))
+        var view = new View(root);
+        // Parents before children: a folder inside one already mounted is visible through it.
+        foreach (var folder in SystemFolders.Where(Path.Exists).Concat(arguments.ReadOnly.Where(Directory.Exists).OrderBy(f => f.Length)))
         {
-            Bind(root, folder, readOnly: true);
-        }
-
-        foreach (var folder in arguments.ReadOnly)
-        {
-            Bind(root, folder, readOnly: true);
+            Bind(view, folder, readOnly: true);
         }
 
         foreach (var folder in arguments.Writable)
         {
-            Bind(root, folder, readOnly: false);
+            Bind(view, folder, readOnly: false);
+        }
+
+        // The folders created only as the way to a mounted one ($HOME when the app or runtime lives below it) can be passed
+        // through but not listed. Mount targets keep their mode: changing it would change the host's folder.
+        foreach (var folder in view.Scaffolding.Where(f => !view.Targets.Contains(f)))
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
         }
 
         Directory.CreateDirectory(root + "/dev");
@@ -219,6 +226,19 @@ public static unsafe class LauncherProgram
 
         Directory.Delete("/.old");
         Mount(null, "/", null, Native.MS_REMOUNT | Native.MS_BIND | Native.MS_RDONLY | Native.MS_NOSUID | Native.MS_NODEV);
+        // The program, its .dll and its runtime must be visible in the view.
+        var program = arguments.Program[0];
+        var dll = arguments.Program.Skip(1).Take(1).FirstOrDefault(a => a.EndsWith(".dll", StringComparison.Ordinal));
+        var runtime = Environment.GetEnvironmentVariable("DOTNET_ROOT");
+        if (!File.Exists(program) || (dll is not null && !File.Exists(dll)) || (runtime is { Length: > 0 } && !Directory.Exists(runtime)))
+        {
+            throw new IOException($"The program or its runtime is not visible in the sandbox's mount view ({program}).");
+        }
+
+        if (probe)
+        {
+            return 0;
+        }
 
         if (arguments.MemoryLimit is { } bytes)
         {
@@ -231,7 +251,7 @@ public static unsafe class LauncherProgram
         }
 
         // The same thread executes the renderer: these settings belong to it.
-        var program = Native.Utf8(arguments.Program[0]);
+        var programPath = Native.Utf8(program);
         var argv = Strings(arguments.Program);
         var environment = Strings([.. Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
             .Where(e => (string)e.Key is not ("TMPDIR" or "DOTNET_EnableDiagnostics"))
@@ -243,14 +263,14 @@ public static unsafe class LauncherProgram
             throw new IOException($"The renderer's privileges could not be dropped ({Native.LastError()}).");
         }
 
-        Native.execve(program, argv, environment);
+        Native.execve(programPath, argv, environment);
         throw new IOException($"The renderer could not be started ({Native.LastError()}).");
     }
 
     // Mirrors a folder of the host at the same path in the new root; a symbolic link (/lib -> usr/lib) stays a link.
-    private static void Bind(string root, string folder, bool readOnly)
+    private static void Bind(View view, string folder, bool readOnly)
     {
-        var target = root + folder;
+        var target = view.Root + folder;
         if (new DirectoryInfo(folder).LinkTarget is { } link && folder.Count(c => c == '/') == 1)
         {
             if (!Path.Exists(target))
@@ -261,18 +281,26 @@ public static unsafe class LauncherProgram
             return;
         }
 
-        if (Path.Exists(target) && Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
+        if (readOnly && view.Mounted.Any(m => folder.StartsWith(m + "/", StringComparison.Ordinal) || folder == m))
         {
-            // Already visible through an earlier folder (the runtime inside /usr).
-            if (!readOnly)
-            {
-                Mount(folder, target, null, Native.MS_BIND | Native.MS_REC);
-            }
-
+            // Already visible through an earlier folder (the runtime inside /usr, the app inside the runtime's folder).
             return;
         }
 
-        Directory.CreateDirectory(target);
+        if (!Directory.Exists(target))
+        {
+            // Record the folders created only on the way to the target.
+            for (var parent = Path.GetDirectoryName(target); parent is not null && parent.Length > view.Root.Length && !Directory.Exists(parent);
+                parent = Path.GetDirectoryName(parent))
+            {
+                view.Scaffolding.Add(parent);
+            }
+
+            Directory.CreateDirectory(target);
+        }
+
+        view.Targets.Add(target);
+        view.Mounted.Add(folder);
         Mount(folder, target, null, Native.MS_BIND | Native.MS_REC);
         if (readOnly)
         {
@@ -287,6 +315,18 @@ public static unsafe class LauncherProgram
 
             Mount(null, target, null, flags);
         }
+    }
+
+    /// <summary>The mount view under construction: its root, the folders mounted into it, and the folders created on the way.</summary>
+    private sealed class View(string root)
+    {
+        public string Root { get; } = root;
+
+        public List<string> Mounted { get; } = [];
+
+        public HashSet<string> Targets { get; } = [];
+
+        public HashSet<string> Scaffolding { get; } = [];
     }
 
     private static void Mount(string? source, string target, string? type, ulong flags, string? data = null)

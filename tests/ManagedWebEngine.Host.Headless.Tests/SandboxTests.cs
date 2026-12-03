@@ -69,7 +69,7 @@ public sealed class SandboxTests : IDisposable
         }
 
         var options = new RendererProcessOptions { Sandbox = new SandboxOptions { Fallback = SandboxFallback.Refuse } };
-        if (NamespaceLauncher.IsAvailable(LauncherStartInfo()))
+        if (NamespaceLauncher.IsAvailable(LauncherStartInfo(), RendererStartInfo()))
         {
             Assert.Skip("Unprivileged user namespaces are available here, so the fallback is not used.");
         }
@@ -82,6 +82,13 @@ public sealed class SandboxTests : IDisposable
     {
         var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!);
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, NamespaceLauncher.FileName));
+        return start;
+    }
+
+    private static System.Diagnostics.ProcessStartInfo RendererStartInfo()
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!);
+        start.ArgumentList.Add(HeadlessEngine.RendererPath);
         return start;
     }
 

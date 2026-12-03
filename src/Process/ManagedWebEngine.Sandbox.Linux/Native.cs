@@ -157,7 +157,7 @@ internal static unsafe partial class Native
 }
 
 /// <summary>
-/// The calls the launcher's child makes between clone and execve. They run without the runtime's GC transition: the child is a
+/// The calls the launcher's child makes between clone and execve. They run without the runtime's GC transition and are bound before the clone (Marshal.PrelinkAll): the child is a
 /// copy of one thread of a .NET process, so it must not meet the runtime (no allocation, no GC poll) until execve replaces it.
 /// </summary>
 internal static unsafe class ChildCalls
@@ -165,6 +165,10 @@ internal static unsafe class ChildCalls
     [DllImport("libc", EntryPoint = "syscall")]
     [SuppressGCTransition]
     public static extern long Clone(long number, ulong flags, nint stack, nint parentTid);
+
+    [DllImport("libc", EntryPoint = "close")]
+    [SuppressGCTransition]
+    public static extern int Close(int fd);
 
     [DllImport("libc", EntryPoint = "read")]
     [SuppressGCTransition]
