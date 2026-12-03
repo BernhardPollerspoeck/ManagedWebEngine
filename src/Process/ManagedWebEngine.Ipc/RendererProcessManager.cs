@@ -46,7 +46,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _rendererPath = rendererPath;
         _rendererArguments = [.. rendererArguments ?? []];
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };
-        _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"));
+        _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"),
+            allowedIdentity: _options.Sandbox?.ChannelIdentity);
     }
 
     public IFrameBuffers Frames => this;

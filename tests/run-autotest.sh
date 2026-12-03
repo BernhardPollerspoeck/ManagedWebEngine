@@ -18,8 +18,10 @@ mkdir -p "$results/trx" "$results/screenshots"
 # Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
 
+# The renderer's Windows sandbox (AppContainer, job object) is tested in the Windows CI job only: left out here by name.
 dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress \
-  --results-directory "$results/trx" --report-xunit-trx 2>&1 | tee "$results/dotnet-test.log"
+  --results-directory "$results/trx" --report-xunit-trx \
+  --filter-not-class "ManagedWebEngine.Host.Headless.Tests.WindowsSandboxTests" 2>&1 | tee "$results/dotnet-test.log"
 status=${PIPESTATUS[0]}
 
 # The html5lib tree-construction suite: its numbers go into report.md, its failures never change the exit code.

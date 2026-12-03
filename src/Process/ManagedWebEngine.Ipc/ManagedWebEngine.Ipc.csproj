@@ -12,5 +12,7 @@
     <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <!-- The network contract: the network process serves it, the renderer's proxies implement it. -->
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
+    <!-- The sandbox contract: the host's composition root passes an implementation in (RendererProcessOptions.Sandbox). -->
+    <ProjectReference Include="..\ManagedWebEngine.Sandbox.Abstractions\ManagedWebEngine.Sandbox.Abstractions.csproj" />
   </ItemGroup>
 </Project>

@@ -1,3 +1,5 @@
+using ManagedWebEngine.Sandbox;
+
 namespace ManagedWebEngine.Ipc;
 
 /// <summary>How a renderer process is watched and limited (see <see cref="IpcEngineConnection.Start"/> and <see cref="RendererProcessManager"/>).</summary>
@@ -17,4 +19,12 @@ public sealed record RendererProcessOptions
     /// RLIMIT_DATA on Linux. A renderer that needs more fails its allocation and ends, which the host sees as a crash.
     /// </summary>
     public long? MemoryLimitBytes { get; init; }
+
+    /// <summary>
+    /// The operating system sandbox the renderer runs in, or null for none (to debug a renderer, or where no sandbox exists).
+    /// With a sandbox the memory limit is the sandbox's (its job object on Windows), and the renderer can reach only its
+    /// connection to the host (an inherited handle on Windows), its session folder (the frames), its program and runtime
+    /// folders and the network process's pipe; a <c>file:</c> page outside the program folder cannot be read.
+    /// </summary>
+    public IProcessSandbox? Sandbox { get; init; }
 }

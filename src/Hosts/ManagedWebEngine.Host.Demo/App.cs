@@ -12,14 +12,15 @@ internal sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            // ManagedWebEngine.Host.Demo [--out-of-process] [url-or-file]
+            // ManagedWebEngine.Host.Demo [--out-of-process [--no-sandbox]] [url-or-file]
             var args = desktop.Args ?? [];
             var outOfProcess = args.Contains("--out-of-process");
+            var sandbox = !args.Contains("--no-sandbox");
             string? startError = null;
             IEngineConnection connection;
             try
             {
-                connection = outOfProcess ? DemoEngine.StartOutOfProcess() : DemoEngine.Start();
+                connection = outOfProcess ? DemoEngine.StartOutOfProcess(sandbox) : DemoEngine.Start();
             }
             catch (IOException exception) when (outOfProcess)
             {
@@ -29,7 +30,7 @@ internal sealed class App : Application
                 connection = DemoEngine.Start();
             }
 
-            var startUrl = args.FirstOrDefault(a => a.Length > 0 && a != "--out-of-process") ?? Program.StartPageUrl;
+            var startUrl = args.FirstOrDefault(a => a.Length > 0 && a is not ("--out-of-process" or "--no-sandbox")) ?? Program.StartPageUrl;
             var window = new MainWindow(connection, startUrl);
             if (startError is not null)
             {

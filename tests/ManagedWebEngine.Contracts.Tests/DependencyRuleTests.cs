@@ -23,6 +23,7 @@ public sealed class DependencyRuleTests
         ],
         ["ManagedWebEngine.Script.Abstractions"] = ["ManagedWebEngine.Dom"],
         ["ManagedWebEngine.Host.Abstractions"] = [],
+        ["ManagedWebEngine.Sandbox.Abstractions"] = [],
     };
 
     // Section 6: the accessibility tree is a library of the engine (no contract of its own), used by Core.
@@ -73,12 +74,13 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
-    public void Ipc_references_only_the_host_and_net_contracts_and_no_package_and_the_renderer_is_a_composition_root()
+    public void Ipc_references_only_the_host_net_and_sandbox_contracts_and_no_package_and_the_renderer_is_a_composition_root()
     {
         var ipc = Projects["ManagedWebEngine.Ipc"];
         var renderer = Projects["ManagedWebEngine.Renderer"];
 
-        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Net.Abstractions"], ipc.ProjectReferences.Order());
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions"],
+            ipc.ProjectReferences.Order());
         Assert.Empty(ipc.PackageReferences);
         Assert.False(ipc.IsHost);
         Assert.True(renderer.IsHost);

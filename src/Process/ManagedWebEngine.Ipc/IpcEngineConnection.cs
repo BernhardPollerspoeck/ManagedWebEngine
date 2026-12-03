@@ -1,8 +1,11 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.IO.Pipes;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Sandbox;
 
 namespace ManagedWebEngine.Ipc;
 
@@ -86,12 +89,25 @@ public sealed class IpcEngineConnection : IEngineConnection
     {
         ArgumentException.ThrowIfNullOrEmpty(rendererPath);
         var start = RendererStartInfo(rendererPath);
+        var sandbox = options?.Sandbox;
         var ownedNetwork = network is null
-            ? NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"), connectTimeout)
+            ? NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"), connectTimeout,
+                sandbox?.ChannelIdentity)
             : null;
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);
-        foreach (var argument in (string[])["--endpoint", endpoint, "--frames", sessionDirectory,
+        // A sandboxed renderer on Windows may not open the host's pipe by name: it inherits the connected client end instead.
+        NamedPipeServerStream? handedServer = null;
+        NamedPipeClientStream? handedClient = null;
+        if (sandbox is not null && OperatingSystem.IsWindows())
+        {
+            (handedServer, handedClient) = IpcTransport.CreateInheritablePair(endpoint);
+        }
+
+        string[] channel = handedClient is null
+            ? ["--endpoint", endpoint]
+            : ["--endpoint-handle", handedClient.SafePipeHandle.DangerousGetHandle().ToString(CultureInfo.InvariantCulture)];
+        foreach (var argument in (string[])[.. channel, "--frames", sessionDirectory,
             "--network", (network ?? ownedNetwork)!.Endpoint, .. rendererArguments ?? []])
         {
             start.ArgumentList.Add(argument);
@@ -99,21 +115,48 @@ public sealed class IpcEngineConnection : IEngineConnection
 
         Process? process = null;
         IDisposable? limits = null;
+        Process Launch()
+        {
+            if (sandbox is null)
+            {
+                var started = Process.Start(start) ?? throw new IOException("The renderer could not be started.");
+                process = started;
+                if (options?.MemoryLimitBytes is { } bytes)
+                {
+                    limits = RendererLimits.Apply(started, bytes);
+                }
+
+                return started;
+            }
+
+            var sandboxed = sandbox.Start(SandboxStart(start, rendererPath, sessionDirectory, handedClient, options!.MemoryLimitBytes));
+            process = sandboxed.Process;
+            limits = sandboxed.Confinement;
+            // The renderer has its own copy of the client end now.
+            handedClient?.Dispose();
+            return sandboxed.Process;
+        }
+
         try
         {
             using var timeout = new CancellationTokenSource(connectTimeout ?? TimeSpan.FromSeconds(30));
-            var stream = ConnectAsync(endpoint, start, p =>
+            Stream stream;
+            if (handedServer is not null)
             {
-                process = p;
-                if (options?.MemoryLimitBytes is { } bytes)
-                {
-                    limits = RendererLimits.Apply(p, bytes);
-                }
-            }, timeout.Token).GetAwaiter().GetResult();
+                Launch();
+                stream = handedServer;
+            }
+            else
+            {
+                stream = ConnectAsync(endpoint, Launch, timeout.Token).GetAwaiter().GetResult();
+            }
+
             return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork);
         }
         catch (Exception exception)
         {
+            handedClient?.Dispose();
+            handedServer?.Dispose();
             limits?.Dispose();
             ownedNetwork?.DisposeAsync().AsTask().GetAwaiter().GetResult();
             var exited = process is { HasExited: true } ? $" (exit code {process.ExitCode})" : "";
@@ -126,6 +169,58 @@ public sealed class IpcEngineConnection : IEngineConnection
             TryDelete(sessionDirectory);
             throw exception is IOException ? exception : new IOException($"The renderer did not connect{exited}: {exception.Message}", exception);
         }
+    }
+
+    // What a sandboxed renderer gets: its program with the same arguments and environment (without the runtime's diagnostics
+    // server, which would need a pipe of its own and lets a debugger in), the inherited pipe, its program folder and the
+    // runtime it runs on to read, and its session folder (the frames) to write.
+    private static SandboxStartInfo SandboxStart(ProcessStartInfo start, string rendererPath, string sessionDirectory,
+        NamedPipeClientStream? handedClient, long? memoryLimitBytes)
+    {
+        var programFolder = Path.GetDirectoryName(Path.GetFullPath(rendererPath))!;
+        var fileName = Path.IsPathRooted(start.FileName) ? start.FileName : ResolveOnPath(start.FileName);
+        var readable = new List<string> { programFolder };
+        if (Path.GetDirectoryName(fileName) is { } hostFolder && !string.Equals(hostFolder, programFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            readable.Add(hostFolder);
+        }
+
+        if (start.Environment.TryGetValue("DOTNET_ROOT", out var root) && root is { Length: > 0 } && Directory.Exists(root))
+        {
+            readable.Add(root);
+        }
+
+        var environment = new Dictionary<string, string?>(start.Environment, StringComparer.OrdinalIgnoreCase)
+        {
+            ["DOTNET_EnableDiagnostics"] = "0",
+        };
+        return new SandboxStartInfo
+        {
+            FileName = fileName,
+            Arguments = [.. start.ArgumentList],
+            Environment = environment,
+            WorkingDirectory = programFolder,
+            InheritedHandles = handedClient is null ? [] : [handedClient.SafePipeHandle.DangerousGetHandle()],
+            ReadableFolders = readable,
+            WritableFolders = [sessionDirectory],
+            MemoryLimitBytes = memoryLimitBytes,
+        };
+    }
+
+    // "dotnet" without a path: the first one on PATH, as Process.Start would find it.
+    private static string ResolveOnPath(string program)
+    {
+        var name = OperatingSystem.IsWindows() && !program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? program + ".exe" : program;
+        foreach (var folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(folder, name);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        throw new FileNotFoundException($"\"{program}\" was not found on the PATH.", program);
     }
 
     public async ValueTask SendAsync(HostMessage message, CancellationToken cancellationToken = default)
@@ -242,6 +337,12 @@ public sealed class IpcEngineConnection : IEngineConnection
                     _serving = true;
                 }
 
+                if (message is SandboxProbeResult probe)
+                {
+                    _probe?.TrySetResult(probe);
+                    continue;
+                }
+
                 if (message is HeartbeatReply)
                 {
                     Interlocked.Exchange(ref _lastReply, Stopwatch.GetTimestamp());
@@ -288,6 +389,17 @@ public sealed class IpcEngineConnection : IEngineConnection
 
     /// <summary>The test hook of a hung renderer: a renderer started with --test-hooks stops reading and answering.</summary>
     internal ValueTask HangForTestAsync(CancellationToken cancellationToken = default) => WriteControlAsync(new HangForTest(), cancellationToken);
+
+    private TaskCompletionSource<SandboxProbeResult>? _probe;
+
+    /// <summary>The test hook of the sandbox (the renderer must run with --test-hooks): what the renderer can do from inside.</summary>
+    internal async Task<SandboxProbeResult> ProbeSandboxForTestAsync(string userFile, int port, CancellationToken cancellationToken = default)
+    {
+        var probe = new TaskCompletionSource<SandboxProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _probe = probe;
+        await WriteControlAsync(new ProbeSandboxForTest(userFile, port), cancellationToken).ConfigureAwait(false);
+        return await probe.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     private async ValueTask WriteControlAsync(HostMessage message, CancellationToken cancellationToken)
     {
@@ -393,16 +505,11 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
     }
 
-    private static async Task<Stream> ConnectAsync(string endpoint, ProcessStartInfo start, Action<Process> started,
-        CancellationToken cancellationToken)
+    private static async Task<Stream> ConnectAsync(string endpoint, Func<Process> launch, CancellationToken cancellationToken)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Process? process = null;
-        var accept = IpcTransport.AcceptOneAsync(endpoint, () =>
-        {
-            process = Process.Start(start) ?? throw new IOException("The renderer could not be started.");
-            started(process);
-        }, stop.Token);
+        var accept = IpcTransport.AcceptOneAsync(endpoint, () => process = launch(), stop.Token);
         // The accept above starts the process once it listens; a renderer that ends before it connects fails the start.
         if (process is null)
         {

@@ -19,6 +19,8 @@
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
+    <!-- The renderers' sandbox on Windows: used only by the composition root (DemoEngine.cs). -->
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Sandbox.Windows\ManagedWebEngine.Sandbox.Windows.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations: used only by the composition root (DemoEngine.cs). -->

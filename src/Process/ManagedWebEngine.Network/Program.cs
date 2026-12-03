@@ -3,16 +3,24 @@ using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.HttpClient;
 
-// ManagedWebEngine.Network --endpoint <pipe-name-or-socket-path>
+// ManagedWebEngine.Network --endpoint <pipe-name-or-socket-path> [--allow <sid>]
 // Started by the host (NetworkProcess.Start), not by people, and the composition root of the network process: one HTTP
 // transport, cookie jar and HTTP cache for every renderer of the engine. Prints "listening" once renderers can connect and
-// ends when its standard input closes (the host disposed it or ended).
+// ends when its standard input closes (the host disposed it or ended). With --allow the renderers' sandbox identity (their
+// AppContainer SID on Windows) may connect to the pipe too.
 string? endpoint = null;
+string? allowed = null;
 for (var i = 0; i < args.Length; i++)
 {
     if (args[i] == "--endpoint" && i + 1 < args.Length)
     {
         endpoint = args[++i];
+        continue;
+    }
+
+    if (args[i] == "--allow" && i + 1 < args.Length)
+    {
+        allowed = args[++i];
         continue;
     }
 
@@ -22,7 +30,7 @@ for (var i = 0; i < args.Length; i++)
 
 if (endpoint is null)
 {
-    Console.Error.WriteLine("Usage: ManagedWebEngine.Network --endpoint <name>");
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Network --endpoint <name> [--allow <sid>]");
     return 2;
 }
 
@@ -32,7 +40,7 @@ var serve = NetworkServer.ServeAsync(http, new InMemoryCookieStore(), new Memory
 {
     Console.Out.WriteLine("listening");
     Console.Out.Flush();
-}, stop.Token);
+}, stop.Token, allowed);
 
 // The host's end of standard input closes when it disposes the network process or ends in any way.
 var hostGone = Task.Run(async () =>

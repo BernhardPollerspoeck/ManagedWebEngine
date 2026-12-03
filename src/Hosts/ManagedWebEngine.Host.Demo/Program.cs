@@ -4,8 +4,9 @@ using Avalonia.Threading;
 namespace ManagedWebEngine.Host.Demo;
 
 /// <summary>
-/// The demo window: <c>ManagedWebEngine.Host.Demo [--out-of-process] [url-or-file]</c>; without a URL the built-in start page
-/// opens, with --out-of-process the engine runs in its own process (the renderer program).
+/// The demo window: <c>ManagedWebEngine.Host.Demo [--out-of-process [--no-sandbox]] [url-or-file]</c>; without a URL the built-in
+/// start page opens, with --out-of-process the engine runs in its own process (the renderer program), on Windows in the
+/// AppContainer sandbox unless --no-sandbox turns it off (to debug the renderer).
 /// </summary>
 internal static class Program
 {
