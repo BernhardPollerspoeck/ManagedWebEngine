@@ -12,7 +12,6 @@ internal sealed class CdpBrowser : IAsyncDisposable
 {
     public const string Product = "ManagedWebEngine/0.1";
     public const string ProtocolVersion = "1.3";
-    public const string UserAgent = "Mozilla/5.0 (compatible) ManagedWebEngine/0.1";
 
     private readonly Dictionary<string, CdpTarget> _targets = [];
     private readonly Dictionary<PageId, CdpTarget> _pages = [];
@@ -25,14 +24,18 @@ internal sealed class CdpBrowser : IAsyncDisposable
     private long _nextId;
     private Task _pump = Task.CompletedTask;
 
-    public CdpBrowser(IEngineConnection engine, int width, int height)
+    public CdpBrowser(IEngineConnection engine, int width, int height, string userAgent)
     {
         Engine = engine;
+        UserAgent = userAgent;
         _width = width;
         _height = height;
     }
 
     public IEngineConnection Engine { get; }
+
+    /// <summary>The user agent Browser.getVersion and /json/version report (<see cref="CdpServerOptions.UserAgent"/>).</summary>
+    public string UserAgent { get; }
 
     public string Id { get; } = NewId();
 
@@ -76,6 +79,13 @@ internal sealed class CdpBrowser : IAsyncDisposable
 
         await Engine.SendAsync(new CreatePage(target.Page, target.DeviceWidth, target.DeviceHeight, 1)).ConfigureAwait(false);
         BroadcastToDiscovering("Target.targetCreated", new JsonObject { ["targetInfo"] = target.InfoJson() });
+        List<CdpClient> attaching;
+        lock (Gate)
+        {
+            attaching = [.. _clients.Where(c => c.AutoAttaches)];
+        }
+
+        attaching.ForEach(client => client.AttachSession(target));
         await target.StartNavigationAsync(url).ConfigureAwait(false);
         return target;
     }

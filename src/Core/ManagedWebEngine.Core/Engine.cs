@@ -126,6 +126,26 @@ internal sealed class Engine : IAsyncDisposable
                 _connection.Publish(new DocumentSerialized(serialize.Page, serialize.RequestId, page.SerializeDocument()));
                 break;
 
+            case EvaluateScript evaluate when _pages.TryGetValue(evaluate.Page, out var page):
+                page.Evaluate(evaluate);
+                break;
+
+            case CallScriptFunction call when _pages.TryGetValue(call.Page, out var page):
+                page.CallFunction(call);
+                break;
+
+            case GetRemoteProperties request when _pages.TryGetValue(request.Page, out var page):
+                page.GetRemoteProperties(request);
+                break;
+
+            case ReleaseRemoteObjects release when _pages.TryGetValue(release.Page, out var page):
+                page.ReleaseRemoteObjects(release);
+                break;
+
+            case SetInitScripts scripts when _pages.TryGetValue(scripts.Page, out var page):
+                page.InitScripts = [.. scripts.Scripts.Select(script => script.Source)];
+                break;
+
             case GetAccessibilityTree request when _pages.TryGetValue(request.Page, out var page):
                 page.PublishAccessibilityTree(request.RequestId);
                 break;

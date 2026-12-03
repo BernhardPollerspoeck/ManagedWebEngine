@@ -20,6 +20,7 @@ public static class IpcSerializer
         typeof(PerformAccessibilityAction), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
+        typeof(EvaluateScript), typeof(CallScriptFunction), typeof(GetRemoteProperties), typeof(ReleaseRemoteObjects), typeof(SetInitScripts),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -31,6 +32,7 @@ public static class IpcSerializer
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
         typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
         typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
+        typeof(ScriptEvaluated), typeof(RemoteProperties),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -91,6 +93,11 @@ public static class IpcSerializer
 [JsonSerializable(typeof(GetPageText))]
 [JsonSerializable(typeof(FrameAck))]
 [JsonSerializable(typeof(SerializeDocument))]
+[JsonSerializable(typeof(EvaluateScript))]
+[JsonSerializable(typeof(CallScriptFunction))]
+[JsonSerializable(typeof(GetRemoteProperties))]
+[JsonSerializable(typeof(ReleaseRemoteObjects))]
+[JsonSerializable(typeof(SetInitScripts))]
 [JsonSerializable(typeof(GetAccessibilityTree))]
 [JsonSerializable(typeof(PerformAccessibilityAction))]
 [JsonSerializable(typeof(SetInspectorEnabled))]
@@ -121,6 +128,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(HistoryTraversalRequested))]
 [JsonSerializable(typeof(PageText))]
 [JsonSerializable(typeof(DocumentSerialized))]
+[JsonSerializable(typeof(ScriptEvaluated))]
+[JsonSerializable(typeof(RemoteProperties))]
 [JsonSerializable(typeof(CopyToClipboard))]
 [JsonSerializable(typeof(AccessibilityTree))]
 [JsonSerializable(typeof(AccessibilityTreeChanged))]

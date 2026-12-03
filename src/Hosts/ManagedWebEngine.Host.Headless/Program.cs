@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using ManagedWebEngine.Cdp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Host.Headless;
+using ManagedWebEngine.Net.HttpClient;
 
 // render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process]
 // serve --cdp-port <port> [--width 1024] [--height 768] [--out-of-process]
@@ -194,7 +195,12 @@ static async Task<int> ServeAsync(string[] args)
     CdpServer server;
     try
     {
-        server = await CdpServer.StartAsync(engine, new CdpServerOptions { Port = port.Value, Width = width, Height = height }, stop.Token);
+        server = await CdpServer.StartAsync(engine, new CdpServerOptions
+        {
+            Port = port.Value, Width = width, Height = height,
+            // One user agent: Browser.getVersion reports the one the HTTP transport sends.
+            UserAgent = HttpClientTransport.UserAgent,
+        }, stop.Token);
     }
     catch (IOException exception)
     {

@@ -1,0 +1,62 @@
+using ManagedWebEngine.Host.Headless;
+using ManagedWebEngine.Host.Headless.Tests;
+using Microsoft.Playwright;
+
+namespace ManagedWebEngine.Cdp.Tests;
+
+/// <summary>
+/// Playwright for .NET against the CDP server with <c>connectOverCDP</c>: no browser download, the package's driver (with
+/// its own Node) talks to the server like to Chrome.
+/// </summary>
+public sealed class PlaywrightTests : IAsyncLifetime
+{
+    private const string ButtonPage = """
+        <!DOCTYPE html>
+        <html><head><title>Playwright page</title></head>
+        <body style="margin:0;background-color:#ffffff">
+        <p id="status" style="font-size:24px">Waiting</p>
+        <button id="go" style="width:160px;height:40px" onclick="document.getElementById('status').textContent = 'Clicked'; console.log('clicked')">Go</button>
+        </body></html>
+        """;
+
+    private readonly string _folder = Directory.CreateTempSubdirectory("mwe-playwright-").FullName;
+    private Host.IEngineConnection _engine = null!;
+    private CdpServer _server = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_folder, "button.html"), ButtonPage);
+        _engine = HeadlessEngine.Start();
+        _server = await CdpServer.StartAsync(_engine, new CdpServerOptions { Port = 0, Width = 320, Height = 240 });
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _server.DisposeAsync();
+        await _engine.DisposeAsync();
+        Directory.Delete(_folder, recursive: true);
+    }
+
+    [Fact]
+    public async Task Playwright_connects_navigates_clicks_evaluates_and_takes_a_screenshot()
+    {
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{_server.Port}");
+        var context = Assert.Single(browser.Contexts);
+        var page = await context.NewPageAsync();
+        var messages = new List<string>();
+        page.Console += (_, message) => messages.Add(message.Text);
+
+        await page.GotoAsync(new Uri(Path.Combine(_folder, "button.html")).AbsoluteUri);
+        Assert.Equal("Playwright page", await page.TitleAsync());
+        Assert.Equal("Waiting", await page.EvaluateAsync<string>("() => document.getElementById('status').textContent"));
+
+        await page.ClickAsync("#go");
+
+        Assert.Equal("Clicked", await page.EvaluateAsync<string>("() => document.getElementById('status').textContent"));
+        Assert.Contains("clicked", messages);
+        var screenshot = await page.ScreenshotAsync();
+        var png = PngReader.Read(screenshot);
+        Assert.Equal((320, 240), (png.Width, png.Height));
+    }
+}

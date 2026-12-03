@@ -134,6 +134,7 @@ Used by the test projects and the benchmark program only; they are not part of a
 | `Microsoft.Diagnostics.Runtime` | 3.1.512801 | MIT | https://github.com/Microsoft/clrmd | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Diagnostics.Tracing.TraceEvent` | 3.1.21 | MIT | https://github.com/Microsoft/perfview | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.DotNet.PlatformAbstractions` | 3.1.6 | MIT | https://github.com/dotnet/core-setup | © Microsoft Corporation. All rights reserved. |
+| `Microsoft.Playwright` | 1.64.1 | Apache-2.0 | https://github.com/microsoft/playwright-dotnet | Copyright (c) Microsoft Corporation |
 | `Microsoft.Testing.Extensions.Telemetry` | 2.5.1 | MIT | https://github.com/microsoft/testfx | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Testing.Extensions.TrxReport.Abstractions` | 2.5.1 | MIT | https://github.com/microsoft/testfx | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Testing.Platform` | 2.5.1 | MIT | https://github.com/microsoft/testfx | © Microsoft Corporation. All rights reserved. |

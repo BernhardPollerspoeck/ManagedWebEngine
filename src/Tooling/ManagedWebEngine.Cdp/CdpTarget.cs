@@ -21,6 +21,18 @@ internal sealed class CdpTarget
     private readonly Dictionary<long, string> _loaders = [];
     private readonly Dictionary<long, TaskCompletionSource<string?>> _navigations = [];
     private readonly Dictionary<long, TaskCompletionSource<string>> _serializations = [];
+    private readonly Dictionary<long, TaskCompletionSource<ScriptEvaluated>> _evaluations = [];
+    private readonly Dictionary<long, TaskCompletionSource<RemoteProperties>> _properties = [];
+
+    // The execution contexts of the current document: the main world ("") and the isolated worlds by name, each with its id.
+    private readonly Dictionary<string, int> _contexts = new(StringComparer.Ordinal) { [string.Empty] = 0 };
+    private readonly Dictionary<string, (string Source, string? WorldName)> _initScripts = new(StringComparer.Ordinal);
+
+    // DOM node ids of the DOM domain: each stands for a remote object of the current document.
+    private readonly Dictionary<int, string> _nodes = [];
+    // Node id 1 is the document (DOM.getDocument); the ids handed out for other nodes start after it.
+    private const int DocumentNode = 1;
+    private int _lastNode = DocumentNode;
     private readonly List<(Func<CdpFrame, bool> Match, TaskCompletionSource<CdpFrame> Waiter)> _frameWaiters = [];
     private long _currentNavigation;
     private string _url = "about:blank";
@@ -42,11 +54,15 @@ internal sealed class CdpTarget
         Page = page;
         Width = width;
         Height = height;
+        _contexts[string.Empty] = (int)browser.NextId();
     }
 
     public string Id { get; } = CdpBrowser.NewId();
 
     public PageId Page { get; }
+
+    /// <summary>The browser's lock, which guards the state of targets and sessions.</summary>
+    public Lock Gate => _browser.Gate;
 
     /// <summary>The viewport in CSS px.</summary>
     public int Width { get; private set; }
@@ -83,6 +99,164 @@ internal sealed class CdpTarget
             ["canAccessOpener"] = false,
             ["browserContextId"] = _browser.Id,
         };
+    }
+
+    /// <summary>The execution contexts of the current document as Runtime.executionContextCreated describes them.</summary>
+    public List<JsonObject> ContextsJson()
+    {
+        lock (_browser.Gate)
+        {
+            return [.. _contexts.Select(c => new JsonObject
+            {
+                ["id"] = c.Value,
+                ["origin"] = Origin(_url),
+                ["name"] = c.Key,
+                ["uniqueId"] = $"{Id}.{c.Value}",
+                ["auxData"] = new JsonObject
+                {
+                    ["isDefault"] = c.Key.Length == 0,
+                    ["type"] = c.Key.Length == 0 ? "default" : "isolated",
+                    ["frameId"] = Id,
+                },
+            })];
+        }
+    }
+
+    /// <summary>True if the context id belongs to the current document (0, no id, is the main world).</summary>
+    public bool HasContext(int? contextId)
+    {
+        lock (_browser.Gate)
+        {
+            return contextId is null || _contexts.ContainsValue(contextId.Value);
+        }
+    }
+
+    /// <summary>Adds an isolated world to the current and every later document; returns its context id.</summary>
+    public int AddWorld(string name)
+    {
+        int id;
+        bool created;
+        lock (_browser.Gate)
+        {
+            created = !_contexts.TryGetValue(name, out id);
+            if (created)
+            {
+                id = _contexts[name] = (int)_browser.NextId();
+            }
+        }
+
+        if (created)
+        {
+            EmitContext(name);
+        }
+
+        return id;
+    }
+
+    public async Task<string> AddInitScriptAsync(string source, string? worldName)
+    {
+        var identifier = _browser.NextId().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        lock (_browser.Gate)
+        {
+            _initScripts[identifier] = (source, worldName);
+        }
+
+        if (!string.IsNullOrEmpty(worldName))
+        {
+            AddWorld(worldName);
+        }
+
+        await SendInitScriptsAsync().ConfigureAwait(false);
+        return identifier;
+    }
+
+    public async Task RemoveInitScriptAsync(string identifier)
+    {
+        lock (_browser.Gate)
+        {
+            _initScripts.Remove(identifier);
+        }
+
+        await SendInitScriptsAsync().ConfigureAwait(false);
+    }
+
+    public Task<ScriptEvaluated> EvaluateAsync(string expression, bool returnByValue, bool awaitPromise, string? objectGroup) =>
+        Request(_evaluations, request => new EvaluateScript(Page, request, expression, returnByValue, awaitPromise, objectGroup));
+
+    public Task<ScriptEvaluated> CallFunctionAsync(string declaration, RemoteArgument self, RemoteArgument[] arguments, bool returnByValue,
+        bool awaitPromise, string? objectGroup) =>
+        Request(_evaluations, request => new CallScriptFunction(Page, request, declaration, self, arguments, returnByValue, awaitPromise,
+            objectGroup));
+
+    public Task<RemoteProperties> GetPropertiesAsync(string objectId, bool ownProperties) =>
+        Request(_properties, request => new GetRemoteProperties(Page, request, objectId, ownProperties));
+
+    public Task ReleaseAsync(string? objectId, string? objectGroup) =>
+        Engine.SendAsync(new ReleaseRemoteObjects(Page, objectId, objectGroup)).AsTask();
+
+    /// <summary>The DOM node id of a remote object (a new id for every object handed in).</summary>
+    public int AddNode(string objectId)
+    {
+        lock (_browser.Gate)
+        {
+            _nodes[++_lastNode] = objectId;
+            return _lastNode;
+        }
+    }
+
+    /// <summary>The remote object of a DOM node id; null for an unknown id.</summary>
+    public string? NodeObject(int nodeId)
+    {
+        lock (_browser.Gate)
+        {
+            return _nodes.GetValueOrDefault(nodeId);
+        }
+    }
+
+    private async Task SendInitScriptsAsync()
+    {
+        InitScript[] sources;
+        lock (_browser.Gate)
+        {
+            sources = [.. _initScripts.Values.Where(s => s.Source.Length > 0).Select(s => new InitScript(s.Source))];
+        }
+
+        await Engine.SendAsync(new SetInitScripts(Page, sources)).ConfigureAwait(false);
+    }
+
+    private async Task<T> Request<T>(Dictionary<long, TaskCompletionSource<T>> pending, Func<long, HostMessage> create)
+    {
+        var request = _browser.NextId();
+        var answer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_browser.Gate)
+        {
+            if (_closed)
+            {
+                throw new CdpException(-32000, "Target closed.");
+            }
+
+            pending[request] = answer;
+        }
+
+        await Engine.SendAsync(create(request)).ConfigureAwait(false);
+        return await answer.Task.ConfigureAwait(false);
+    }
+
+    private void EmitContext(string name)
+    {
+        var context = ContextsJson().First(c => c["name"]!.GetValue<string>() == name);
+        _browser.EmitPageEvent(this, "Runtime.executionContextCreated", new JsonObject { ["context"] = context });
+    }
+
+    private void Resolve<T>(Dictionary<long, TaskCompletionSource<T>> pending, long request, T answer)
+    {
+        TaskCompletionSource<T>? waiter;
+        lock (_browser.Gate)
+        {
+            pending.Remove(request, out waiter);
+        }
+
+        waiter?.TrySetResult(answer);
     }
 
     public JsonObject FrameJson()
@@ -233,6 +407,14 @@ internal sealed class CdpTarget
                     superseded = committed.Navigation.Value != _currentNavigation;
                     if (!superseded)
                     {
+                        // A new document: new execution contexts for the main world and every isolated world, no node ids.
+                        foreach (var world in _contexts.Keys.ToList())
+                        {
+                            _contexts[world] = (int)_browser.NextId();
+                        }
+
+                        _nodes.Clear();
+                        _lastNode = DocumentNode;
                         _url = committed.Url;
                         _loaderId = _loaders.GetValueOrDefault(committed.Navigation.Value) ?? CdpBrowser.NewId();
                         _scrollX = _scrollY = 0;
@@ -249,8 +431,15 @@ internal sealed class CdpTarget
                     break;
                 }
 
+                _browser.EmitPageEvent(this, "Runtime.executionContextsCleared", []);
                 _browser.EmitPageEvent(this, "Page.frameNavigated", new JsonObject { ["frame"] = FrameJson(), ["type"] = "Navigation" });
+                foreach (var context in ContextsJson())
+                {
+                    _browser.EmitPageEvent(this, "Runtime.executionContextCreated", new JsonObject { ["context"] = context });
+                }
+
                 EmitLifecycle("init");
+                EmitLifecycle("commit");
                 _browser.BroadcastToDiscovering("Target.targetInfoChanged", new JsonObject { ["targetInfo"] = InfoJson() });
                 Complete(committed.Navigation, null);
                 break;
@@ -277,6 +466,23 @@ internal sealed class CdpTarget
 
                 _browser.EmitPageEvent(this, "Page.loadEventFired", new JsonObject { ["timestamp"] = Timestamp() });
                 EmitLifecycle("load");
+                _browser.EmitPageEvent(this, "Page.frameStoppedLoading", new JsonObject { ["frameId"] = Id });
+                break;
+
+            case NavigationStarted started when IsCurrent(started.Navigation):
+                _browser.EmitPageEvent(this, "Page.frameStartedLoading", new JsonObject { ["frameId"] = Id });
+                break;
+
+            case ScriptEvaluated evaluated:
+                Resolve(_evaluations, evaluated.RequestId, evaluated);
+                break;
+
+            case RemoteProperties properties:
+                Resolve(_properties, properties.RequestId, properties);
+                break;
+
+            case ConsoleMessage console:
+                EmitConsole(console);
                 break;
 
             case TitleChanged title:
@@ -357,6 +563,7 @@ internal sealed class CdpTarget
                 }
 
                 pending.ForEach(navigation => navigation.TrySetResult($"Engine fault: {fault.Message}"));
+                FailRequests(new CdpException(-32000, $"Engine fault: {fault.Message}"));
                 break;
         }
     }
@@ -380,6 +587,89 @@ internal sealed class CdpTarget
         }
 
         fail.ForEach(action => action());
+        FailRequests(new CdpException(-32000, "Target closed."));
+    }
+
+    private void FailRequests(Exception exception)
+    {
+        List<TaskCompletionSource<ScriptEvaluated>> evaluations;
+        List<TaskCompletionSource<RemoteProperties>> properties;
+        lock (_browser.Gate)
+        {
+            evaluations = [.. _evaluations.Values];
+            properties = [.. _properties.Values];
+            _evaluations.Clear();
+            _properties.Clear();
+        }
+
+        evaluations.ForEach(t => t.TrySetException(exception));
+        properties.ForEach(t => t.TrySetException(exception));
+    }
+
+    /// <summary>
+    /// A console line of the page as Runtime.consoleAPICalled, an uncaught error as Runtime.exceptionThrown; the message
+    /// carries the text only, so it arrives as one string argument.
+    /// </summary>
+    private void EmitConsole(ConsoleMessage console)
+    {
+        int context;
+        lock (_browser.Gate)
+        {
+            context = _contexts[string.Empty];
+        }
+
+        var line = Math.Max(0, console.Line - 1);
+        if (console.Level == ConsoleLevel.Error && console.Text.StartsWith("Uncaught ", StringComparison.Ordinal))
+        {
+            var description = console.Text["Uncaught ".Length..];
+            _browser.EmitPageEvent(this, "Runtime.exceptionThrown", new JsonObject
+            {
+                ["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                ["exceptionDetails"] = new JsonObject
+                {
+                    ["exceptionId"] = _browser.NextId(),
+                    ["text"] = "Uncaught",
+                    ["lineNumber"] = line,
+                    ["columnNumber"] = 0,
+                    ["url"] = console.Source,
+                    ["executionContextId"] = context,
+                    ["exception"] = new JsonObject
+                    {
+                        ["type"] = "object",
+                        ["subtype"] = "error",
+                        ["className"] = description.Split(':')[0],
+                        ["description"] = description,
+                    },
+                },
+            });
+            return;
+        }
+
+        _browser.EmitPageEvent(this, "Runtime.consoleAPICalled", new JsonObject
+        {
+            ["type"] = console.Level switch
+            {
+                ConsoleLevel.Info => "info",
+                ConsoleLevel.Warn => "warning",
+                ConsoleLevel.Error => "error",
+                ConsoleLevel.Debug => "debug",
+                _ => "log",
+            },
+            ["args"] = new JsonArray(new JsonObject { ["type"] = "string", ["value"] = console.Text }),
+            ["executionContextId"] = context,
+            ["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            ["stackTrace"] = new JsonObject
+            {
+                ["callFrames"] = new JsonArray(new JsonObject
+                {
+                    ["functionName"] = string.Empty,
+                    ["scriptId"] = "0",
+                    ["url"] = console.Source,
+                    ["lineNumber"] = line,
+                    ["columnNumber"] = 0,
+                }),
+            },
+        });
     }
 
     private Task<CdpFrame> NextFrameAsync(Func<CdpFrame, bool> matchSize, CancellationToken cancellationToken)

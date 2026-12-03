@@ -37,6 +37,37 @@ public sealed class ServeCommandTests
         await AssertExitsWithZeroAsync(process);
     }
 
+    [Fact]
+    public async Task Browser_get_version_reports_the_user_agent_of_the_http_requests()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        var request = listener.GetContextAsync();
+
+        var (process, browserUrl) = await StartServeAsync();
+        using var _ = process;
+        await using (var client = await CdpTestClient.ConnectAsync(browserUrl, ct))
+        {
+            var version = await client.SendAsync("Browser.getVersion");
+            await client.SendAsync("Target.createTarget", new System.Text.Json.Nodes.JsonObject { ["url"] = $"http://127.0.0.1:{port}/" });
+            var context = await request.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            var userAgent = context.Request.UserAgent;
+            context.Response.Close();
+
+            Assert.Equal(userAgent, version["userAgent"]!.GetValue<string>());
+            Assert.Contains("Chrome/", userAgent, StringComparison.Ordinal);
+            await client.SendAsync("Browser.close");
+        }
+
+        await AssertExitsWithZeroAsync(process);
+    }
+
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static extern int Kill(int pid, int signal);
 

@@ -159,6 +159,10 @@ internal sealed partial class JintRealm : IScriptRealm
                 _engine.Invoke(jint.Function, arguments is null ? jint.Arguments : arguments.Select(a => ToJs(a, "argument")).ToArray());
             }
 
+            // The promise jobs the callback queued (a timer that resolves a promise): Jint runs them after a script, not
+            // after a call.
+            _engine.Advanced.ProcessTasks();
+
             return ScriptResult.Success;
         }
         catch (Exception exception) when (ToError(exception, _documentUrl) is { } error)
@@ -208,7 +212,12 @@ internal sealed partial class JintRealm : IScriptRealm
         _engine.SetValue(name, ToJs(value, name));
     }
 
-    public void Dispose() => _engine.Dispose();
+    public void Dispose()
+    {
+        FailPendingPromises();
+        _handles.Clear();
+        _engine.Dispose();
+    }
 
     private void DefineStandardGlobals()
     {
@@ -232,6 +241,16 @@ internal sealed partial class JintRealm : IScriptRealm
         }
 
         _engine.SetValue("console", console);
+
+        // performance.now() (High Resolution Time): milliseconds since the realm was created, its time origin. Playwright's
+        // stable check measures animation frames with it.
+        var origin = System.Diagnostics.Stopwatch.GetTimestamp();
+        var performance = new JsObject(_engine);
+        performance.FastSetProperty("now", Method("now", (_, _) =>
+            System.Diagnostics.Stopwatch.GetElapsedTime(origin).TotalMilliseconds));
+        performance.DefineOwnProperty("timeOrigin", new PropertyDescriptor(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), writable: false,
+            enumerable: true, configurable: false));
+        _engine.SetValue("performance", performance);
 
         _engine.SetValue("setTimeout", Function("setTimeout", (_, args) => SetTimer(args, repeat: false)));
         _engine.SetValue("setInterval", Function("setInterval", (_, args) => SetTimer(args, repeat: true)));
