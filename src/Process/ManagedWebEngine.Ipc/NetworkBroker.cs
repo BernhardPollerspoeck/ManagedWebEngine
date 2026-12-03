@@ -47,9 +47,14 @@ public static class NetworkBroker
         }
     }
 
-    /// <summary>The renderer's side: a new connection to the network process from the host, over <paramref name="broker"/>.</summary>
-    public static async Task<Stream> ConnectAsync(Socket broker, CancellationToken cancellationToken)
+    /// <summary>
+    /// The renderer's side: a new connection to the network process from the host, over <paramref name="brokerStream"/> (the
+    /// stream <see cref="IpcTransport.ConnectAsync"/> returned for the broker endpoint, a Unix domain socket).
+    /// </summary>
+    public static async Task<Stream> ConnectAsync(Stream brokerStream, CancellationToken cancellationToken)
     {
+        var broker = (brokerStream as NetworkStream)?.Socket
+            ?? throw new ArgumentException("The broker is a Unix domain socket's stream.", nameof(brokerStream));
         await broker.SendAsync(new byte[] { 1 }, cancellationToken).ConfigureAwait(false);
         var descriptor = await Task.Run(() => DescriptorPassing.Receive(broker), CancellationToken.None).ConfigureAwait(false);
         if (descriptor < 0)

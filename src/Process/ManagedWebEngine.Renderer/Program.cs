@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net.Sockets;
 using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Renderer;
 
@@ -85,8 +84,8 @@ catch (Exception exception) when (exception is IOException or OperationCanceledE
 await using (stream)
 await using (brokerStream)
 {
-    await using var networkClient = brokerStream is NetworkStream { Socket: var brokerSocket }
-        ? new NetworkClient(cancellationToken => NetworkBroker.ConnectAsync(brokerSocket, cancellationToken))
+    await using var networkClient = brokerStream is not null
+        ? new NetworkClient(cancellationToken => NetworkBroker.ConnectAsync(brokerStream, cancellationToken))
         : new NetworkClient(network);
     await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime);
     if (sandbox is not null)
