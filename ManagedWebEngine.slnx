@@ -39,6 +39,10 @@
     <Project Path="src/Security/ManagedWebEngine.Security/ManagedWebEngine.Security.csproj" />
     <Project Path="src/Security/ManagedWebEngine.UrlCheck.Abstractions/ManagedWebEngine.UrlCheck.Abstractions.csproj" />
   </Folder>
+  <Folder Name="/src/Gpu/">
+    <Project Path="src/Gpu/ManagedWebEngine.Gpu.Abstractions/ManagedWebEngine.Gpu.Abstractions.csproj" />
+    <Project Path="src/Gpu/ManagedWebEngine.Gpu.WebGpu/ManagedWebEngine.Gpu.WebGpu.csproj" />
+  </Folder>
   <Folder Name="/src/Accessibility/">
     <Project Path="src/Accessibility/ManagedWebEngine.Accessibility/ManagedWebEngine.Accessibility.csproj" />
   </Folder>

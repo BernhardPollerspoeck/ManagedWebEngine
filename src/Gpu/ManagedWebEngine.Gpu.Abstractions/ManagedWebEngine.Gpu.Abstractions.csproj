@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Gpu</RootNamespace>
+    <Description>The WebGPU contract of ManagedWebEngine: adapter and device, buffers, textures, samplers, WGSL shader modules, bind groups, render and compute pipelines, command encoders, the queue and a canvas context that presents into an offscreen texture.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+    <!-- The canvas context's presented frame is an image bitmap (BGRA8 premultiplied), as the 2D canvas's. -->
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
+  </ItemGroup>
+</Project>
