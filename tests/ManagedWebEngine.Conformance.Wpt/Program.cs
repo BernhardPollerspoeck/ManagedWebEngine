@@ -4,13 +4,25 @@ using System.Globalization;
 using System.Text;
 using ManagedWebEngine.Conformance.Wpt;
 
-// Runs every vendored WPT reftest through the headless host and writes the results; never fails on a failing test.
+// Runs every vendored WPT reftest (with or without scripts) through the headless host and writes the results; never
+// fails on a failing test.
 // Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file>
+//    or: ManagedWebEngine.Conformance.Wpt --testharness <wpt folder> <results folder> <baseline file> [directory prefix...]
 //    or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder>
 const int Width = 800, Height = 600;
 if (args is ["--worker", var workerFolder])
 {
     return await RenderWorker.RunAsync(workerFolder, Width, Height);
+}
+
+if (args is ["--testharness-worker"])
+{
+    return await RenderWorker.RunTestharnessAsync(Width, Height);
+}
+
+if (args is ["--testharness", var harnessFolder, var harnessResults, var harnessBaseline, .. var directories])
+{
+    return await Testharness.RunAsync(harnessFolder, harnessResults, harnessBaseline, directories, Width, Height, TimeSpan.FromSeconds(10));
 }
 
 if (args is ["--acid2", var acid2Folder, var acid2Results, var acid2Screenshots])
@@ -21,6 +33,7 @@ if (args is ["--acid2", var acid2Folder, var acid2Results, var acid2Screenshots]
 if (args.Length != 3)
 {
     Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file>");
+    Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --testharness <wpt folder> <results folder> <baseline file> [directory prefix...]");
     Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder>");
     return 2;
 }
@@ -42,14 +55,19 @@ for (var i = 0; i < Environment.ProcessorCount; i++)
 var pages = new ConcurrentDictionary<string, ReftestPage>(StringComparer.Ordinal);
 var renders = new ConcurrentDictionary<string, Lazy<Task<Rendering>>>(StringComparer.Ordinal);
 
-var tests = Directory.EnumerateFiles(Path.Combine(wptFolder, "css"), "*", SearchOption.AllDirectories)
+// The vendored test directories (README): css/ and the JavaScript directories, whose reftests run here too.
+string[] testDirectories = ["css", "dom/nodes", "dom/events", "html/dom"];
+var tests = testDirectories
+    .Select(directory => Path.Combine(wptFolder, directory))
+    .Where(Directory.Exists)
+    .SelectMany(directory => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
     .Where(path => testExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
     .Select(path => Path.GetRelativePath(wptFolder, path).Replace('\\', '/'))
-    .Where(relative => !IsSupportFile(relative) && !IsLeftOut(relative))
-    .Where(relative => Load(server.BaseUrl + relative) is { IsReftest: true, NeedsJavaScript: false })
+    .Where(relative => !WptFiles.IsSupportFile(relative) && !WptFiles.IsLeftOut(relative))
+    .Where(relative => Load(server.BaseUrl + relative) is { IsReftest: true })
     .Order(StringComparer.Ordinal)
     .ToList();
-var needsJavaScript = File.Exists(Path.Combine(wptFolder, "needs-javascript.txt"))
+var leftOutJavaScript = File.Exists(Path.Combine(wptFolder, "needs-javascript.txt"))
     ? File.ReadLines(Path.Combine(wptFolder, "needs-javascript.txt")).Count(line => line.Length > 0)
     : 0;
 
@@ -107,7 +125,7 @@ foreach (var test in tests)
 {
     var (result, note) = outcomes[test];
     results.Append(test).Append('\t').Append(result).Append('\t').Append(note.ReplaceLineEndings(" ").Replace('\t', ' ')).Append('\n');
-    var directory = Area(test);
+    var directory = WptFiles.Area(test);
     var counts = perDirectory.GetValueOrDefault(directory);
     if (result == "pass")
     {
@@ -150,13 +168,13 @@ var section = new StringBuilder()
     .Append('\n')
     .Append(CultureInfo.InvariantCulture, $"Rendered at {Width}x{Height}, scale 1, embedded fonts, in {seconds} s. ")
     .Append(CultureInfo.InvariantCulture, $"Timed out (more than {renderTimeout.TotalSeconds:0} s per page, counted as failed): {timedOut}. ")
-    .Append(CultureInfo.InvariantCulture, $"Needs JavaScript (not vendored, not counted above): {needsJavaScript}. ")
+    .Append(CultureInfo.InvariantCulture, $"JavaScript tests still left out (`needs-javascript.txt`, not counted here or in the testharness numbers): {leftOutJavaScript}. ")
     .Append("Failing conformance tests do not fail the run. Per test: `wpt/results.tsv`, per directory: `wpt/per-dir.md`.\n");
 
 File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
-Console.WriteLine($"WPT reftests: {passed} of {run} passed, {timedOut} timed out, {needsJavaScript} need JavaScript, {seconds} s");
+Console.WriteLine($"WPT reftests: {passed} of {run} passed, {timedOut} timed out, {leftOutJavaScript} JavaScript tests left out, {seconds} s");
 return 0;
 
 ReftestPage Load(string url) => pages.GetOrAdd(url, key =>
@@ -202,25 +220,4 @@ async Task<Rendering> RenderNow(string url)
     {
         workers.Writer.TryWrite(worker);
     }
-}
-
-// As in the WPT manifest: files in support, reference and resources folders and *-ref / *-notref files are never tests.
-static bool IsSupportFile(string relative)
-{
-    var parts = relative.Split('/');
-    var name = Path.GetFileNameWithoutExtension(parts[^1]);
-    return parts[..^1].Any(part => part is "support" or "reference" or "references" or "resources")
-        || name.EndsWith("-ref", StringComparison.Ordinal) || name.EndsWith("-notref", StringComparison.Ordinal);
-}
-
-// Never run, even if vendored: .sub. pages need the WPT server's template substitution ({{host}}, ?pipe=...), which
-// the static server does not do, and tentative tests check behaviour that is not specified yet.
-static bool IsLeftOut(string relative) =>
-    relative.Contains(".sub.", StringComparison.Ordinal) || relative.Contains("tentative", StringComparison.Ordinal);
-
-// css/CSS2/<chapter> for CSS 2, css/<spec> for the other specs.
-static string Area(string test)
-{
-    var parts = test.Split('/');
-    return string.Join('/', parts.Take(parts.Length > 3 && parts[1] == "CSS2" ? 3 : 2));
 }
