@@ -17,6 +17,7 @@ using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
+using ManagedWebEngine.WebApi.Storage;
 
 namespace ManagedWebEngine.Renderer;
 
@@ -48,6 +49,8 @@ internal static class RendererEngine
             WebSockets = network.WebSockets,
             Cookies = network.Cookies,
             HttpCache = network.Cache,
+            // The Cache API in the renderer's memory: the sandbox gives it no folder to write to.
+            CacheStore = new MemoryCacheStore(),
             LoadFilesThroughHttp = filesThroughNetwork,
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),

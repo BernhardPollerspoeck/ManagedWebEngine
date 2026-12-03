@@ -20,6 +20,7 @@ using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
+using ManagedWebEngine.WebApi.Storage;
 using ManagedWebEngine.UrlCheck;
 
 namespace ManagedWebEngine.Host.Demo;
@@ -43,6 +44,7 @@ internal static class DemoEngine
             WebSockets = new ClientWebSocketTransport(),
             Cookies = new InMemoryCookieStore(),
             HttpCache = new MemoryHttpCache(),
+            CacheStore = new MemoryCacheStore(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),
