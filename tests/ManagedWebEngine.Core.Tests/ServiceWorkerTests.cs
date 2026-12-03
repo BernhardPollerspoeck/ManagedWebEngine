@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 using ManagedWebEngine.Contracts.Tests.Net;
+using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Net;
@@ -20,8 +22,9 @@ public sealed class ServiceWorkerTests
 {
     private static readonly PageId Page = new(1);
 
+    // {port} is the site's port: the style sheet comes from another origin (localhost instead of 127.0.0.1), without CORS headers.
     private const string PageHtml = """
-        <!DOCTYPE html><body><script>
+        <!DOCTYPE html><link rel=stylesheet href="http://localhost:{port}/style.css"><body><script>
         const log = (...a) => console.log(a.join(' '));
         const text = async (url) => (await fetch(url)).text();
         const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -58,6 +61,8 @@ public sealed class ServiceWorkerTests
                 log('controlled', container.controller.state);
                 log('cached', await text('/data.txt'));
                 log('passed through', await text('/other.txt'));
+                for (let i = 0; i < 100 && getComputedStyle(document.body).color !== 'rgb(1, 2, 3)'; i++) await sleep(20);
+                log('foreign style', getComputedStyle(document.body).color);
                 try { log('live', await text('/live')); } catch (e) { log('live failed'); }
                 return;
               }
@@ -84,7 +89,9 @@ public sealed class ServiceWorkerTests
 
         var online = await session.NavigateAsync(site.Url("/page"));
 
-        Assert.Equal(["controlled activated", "cached data", "passed through other", "live live-2"], online);
+        // The worker passes every request on with fetch(e.request), also the foreign style sheet without CORS headers: it still
+        // loads, as it does without a service worker.
+        Assert.Equal(["controlled activated", "cached data", "passed through other", "foreign style rgb(1, 2, 3)", "live live-2"], online);
         Assert.Equal(1, site.Count("/data.txt"));
         Assert.Equal(1, site.Count("/other.txt"));
 
@@ -212,6 +219,8 @@ public sealed class ServiceWorkerTests
     {
         Http = http,
         Html = new AngleSharpHtmlParser(),
+        CssParser = new AngleSharpCssParser(),
+        StyleEngine = parser => new AngleSharpStyleEngine(parser),
         Script = new JintScriptEngine(),
         CacheStore = new MemoryCacheStore(),
     };
@@ -231,7 +240,9 @@ public sealed class ServiceWorkerTests
                 _counts.AddOrUpdate(path, 1, (_, n) => n + 1);
                 var response = path switch
                 {
-                    "/page" => LocalHttpServer.Response("HTTP/1.1 200 OK", PageHtml, ("Content-Type", "text/html; charset=utf-8")),
+                    "/page" => LocalHttpServer.Response("HTTP/1.1 200 OK", PageHtml.Replace("{port}", Port.ToString(CultureInfo.InvariantCulture)),
+                        ("Content-Type", "text/html; charset=utf-8")),
+                    "/style.css" => LocalHttpServer.Response("HTTP/1.1 200 OK", "body { color: rgb(1, 2, 3); }", ("Content-Type", "text/css")),
                     "/data.txt" => LocalHttpServer.Response("HTTP/1.1 200 OK", "data", ("Content-Type", "text/plain")),
                     "/other.txt" => LocalHttpServer.Response("HTTP/1.1 200 OK", "other", ("Content-Type", "text/plain")),
                     "/live" => LocalHttpServer.Response("HTTP/1.1 200 OK", $"live-{Interlocked.Increment(ref _live)}",
@@ -307,7 +318,7 @@ public sealed class ServiceWorkerTests
             var token = TestContext.Current.CancellationToken;
             await foreach (var message in connection.ReadMessagesAsync(timeout))
             {
-                Assert.IsNotType<EngineFault>(message);
+                Assert.False(message is EngineFault, $"The engine faulted: {message}");
                 switch (message)
                 {
                     case FrameReady frame:

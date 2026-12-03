@@ -1875,7 +1875,15 @@ internal sealed class BrowsingContext : IDisposable
     private Task<LoadedResource?> InterceptAsync(Url url, RequestDestination destination, DocumentRequest? request,
         CancellationToken cancellationToken)
     {
-        if (_serviceWorkerClient?.Controller is not { State: not ServiceWorkerState.Redundant } controller)
+        if (_serviceWorkerClient is not { Controller: { State: not ServiceWorkerState.Redundant } controller } client)
+        {
+            return Task.FromResult<LoadedResource?>(null);
+        }
+
+        // A cross-origin resource of an element (image, style sheet, font: a no-cors request with credentials) stays with the
+        // network: the worker's fetch() sends cors requests only, so passing it on (fetch(e.request)) would fail where the
+        // page loads it fine without a service worker.
+        if (request is null && !url.Origin.IsSameOrigin(client.Url.Origin))
         {
             return Task.FromResult<LoadedResource?>(null);
         }
