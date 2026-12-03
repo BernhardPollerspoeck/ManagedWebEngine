@@ -493,6 +493,174 @@ public abstract class ScriptEngineContract
         Assert.Equal(["https://example.test/new/entry.js", "https://example.test/old/lib.js", "https://example.test/new/dep.js"], host.Loaded);
     }
 
+    /// <summary>The value of <paramref name="expression"/> in <paramref name="from"/>, cloned into a new realm (#1197).</summary>
+    private (IScriptRealm Realm, ScriptValue Value) CloneIntoNewRealm(IScriptRealm from, string expression)
+    {
+        var source = from.EvaluateValue(expression, new ScriptValueOptions(ObjectGroup: "clone")).Settled().Value!;
+        var data = from.Serialize(new ScriptArgument(ObjectId: source.ObjectId));
+        var (to, _) = CreateRealm();
+        return (to, to.Deserialize(data, new ScriptValueOptions(ObjectGroup: "clone")));
+    }
+
+    private static string Check(IScriptRealm realm, ScriptValue value, string function) =>
+        realm.CallFunction(function, ScriptArgument.Undefined, [new ScriptArgument(ObjectId: value.ObjectId)],
+            new ScriptValueOptions(ReturnByValue: true)).Settled().Value!.Json!;
+
+    [Fact]
+    public void Structured_clone_round_trips_every_supported_type_into_another_realm()
+    {
+        var (from, _) = CreateRealm();
+        var (to, clone) = CloneIntoNewRealm(from, """
+            ({ n: -1.5, nan: NaN, s: 'ä', t: true, f: false, nil: null, u: undefined, big: 12345678901234567890n,
+               d: new Date(86400000), r: /a+b/gi, m: new Map([[1, 'one'], ['k', { x: 1 }]]), set: new Set(['a', 2]),
+               arr: [1, , 'x'], buf: new Uint8Array([1, 2, 255]).buffer, f64: new Float64Array([0.5, -2]),
+               view: new Int16Array(new Int16Array([1, 2, 3, 4]).buffer, 2, 2), nested: { deep: [{ v: 'w' }] } })
+            """);
+
+        var json = Check(to, clone, """
+            (v) => [
+              v.n, Number.isNaN(v.nan), v.s, v.t, v.f, v.nil, 'u' in v && v.u === undefined, typeof v.big, String(v.big),
+              v.d instanceof Date, v.d.getTime(), v.r instanceof RegExp, v.r.source, v.r.flags,
+              v.m instanceof Map, [...v.m.keys()], v.m.get('k').x, v.set instanceof Set, [...v.set],
+              Array.isArray(v.arr), v.arr.length, 1 in v.arr, v.arr[2],
+              v.buf instanceof ArrayBuffer, [...new Uint8Array(v.buf)], v.f64 instanceof Float64Array, [...v.f64],
+              v.view instanceof Int16Array, v.view.byteOffset, [...v.view], v.view.buffer.byteLength, v.nested.deep[0].v]
+            """);
+
+        Assert.Equal("[-1.5,true,\"ä\",true,false,null,true,\"bigint\",\"12345678901234567890\",true,86400000,true,\"a+b\",\"gi\","
+            + "true,[1,\"k\"],1,true,[\"a\",2],true,3,false,\"x\",true,[1,2,255],true,[0.5,-2],true,2,[2,3],8,\"w\"]", json);
+    }
+
+    [Fact]
+    public void Structured_clone_keeps_cycles_and_shared_references()
+    {
+        var (from, _) = CreateRealm();
+        var (to, clone) = CloneIntoNewRealm(from,
+            "(() => { const o = { name: 'o' }; const shared = [1]; o.self = o; o.a = shared; o.b = shared; o.m = new Map([[o, o]]); return o; })()");
+
+        Assert.Equal("[true,true,true,\"o\"]", Check(to, clone,
+            "(v) => [v.self === v, v.a === v.b, v.m.get(v) === v, v.self.self.name]"));
+    }
+
+    [Fact]
+    public void Transferring_an_array_buffer_detaches_it_in_the_sender()
+    {
+        var (from, _) = CreateRealm();
+        var buffer = from.EvaluateValue("globalThis.buf = new Uint8Array([7, 8]).buffer", new ScriptValueOptions(ObjectGroup: "g")).Settled().Value!;
+        var argument = new ScriptArgument(ObjectId: buffer.ObjectId);
+
+        var data = from.Serialize(argument, [argument]);
+
+        Assert.Equal("[0,true]", from.EvaluateValue("[buf.byteLength, buf.detached]", new ScriptValueOptions(true)).Settled().Value!.Json);
+        var (to, _) = CreateRealm();
+        var clone = to.Deserialize(data, new ScriptValueOptions(ObjectGroup: "g"));
+        Assert.Equal("[7,8]", Check(to, clone, "(v) => [...new Uint8Array(v)]"));
+        var again = Assert.Throws<DomException>(() => from.Serialize(argument));
+        Assert.Equal("DataCloneError", again.Name);
+    }
+
+    [Theory]
+    [InlineData("(() => function () {})")]
+    [InlineData("({ s: Symbol('s') })")]
+    [InlineData("({ ok: 1, bad: new WeakMap() })")]
+    [InlineData("document.body")]
+    public void Values_that_cannot_be_cloned_throw_a_data_clone_error(string expression)
+    {
+        var (realm, _) = CreateRealm(document: DocumentWithBody());
+        var value = realm.EvaluateValue(expression, new ScriptValueOptions(ObjectGroup: "g")).Settled().Value!;
+        var argument = value.ObjectId is { } id ? new ScriptArgument(ObjectId: id) : new ScriptArgument(Unserializable: value.Unserializable);
+
+        var error = Assert.Throws<DomException>(() => realm.Serialize(argument));
+
+        Assert.Equal("DataCloneError", error.Name);
+    }
+
+    [Fact]
+    public void A_canceled_token_stops_the_running_script_and_every_later_one_as_a_limit()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var host = new RecordingHost();
+        using var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host)
+        {
+            Limits = ScriptLimits.Default with { Timeout = TimeSpan.FromSeconds(30) },
+            Cancellation = cancellation.Token,
+        });
+        realm.DefineGlobal("cancel", new ScriptFunction(_ =>
+        {
+            cancellation.Cancel();
+            return null;
+        }));
+
+        var running = realm.Evaluate(new ScriptSource("cancel(); while (true) {}", "https://example.test/busy.js"));
+        var later = realm.Evaluate(new ScriptSource("1 + 1", "https://example.test/later.js"));
+
+        Assert.Equal((ScriptErrorKind.Limit, "The script was terminated."), (running.Error?.Kind, running.Error?.Message));
+        Assert.Equal(ScriptErrorKind.Limit, later.Error?.Kind);
+    }
+
+    [Fact]
+    public void A_worker_scope_has_self_name_postMessage_onmessage_close_and_importScripts_but_no_window_or_document()
+    {
+        var host = new RecordingHost();
+        var port = new RecordingPort();
+        host.Imports["https://example.test/lib.js"] = "var fromLib = 'lib';";
+        using var realm = CreateEngine().CreateRealm(new ScriptRealmOptions("https://example.test/worker.js", host)
+        {
+            Worker = new ScriptWorkerScope(port, "w1"),
+        });
+
+        var result = realm.Evaluate(new ScriptSource("""
+            console.log(typeof window, typeof document, self === globalThis, name, typeof postMessage, typeof close, typeof fetch, String(self));
+            importScripts('lib.js');
+            onmessage = (e) => console.log('got', e.data.x, e instanceof MessageEvent);
+            postMessage({ from: fromLib });
+            """, "https://example.test/worker.js"));
+        Assert.True(result.Succeeded, result.Error?.Message);
+
+        // The scope's own port is started at once; a message on it becomes a message event at the global object.
+        var (startedPort, onMessage) = Assert.Single(host.StartedPorts);
+        Assert.Same(port, startedPort);
+        var incoming = new ClonedObject();
+        incoming.Properties.Add(new KeyValuePair<string, object?>("x", 7.0));
+        Assert.True(realm.Invoke(onMessage!, [new StructuredData(incoming, [])]).Succeeded);
+        realm.Evaluate(new ScriptSource("close();", "https://example.test/worker.js"));
+
+        Assert.Equal([
+            "Log undefined undefined true w1 function function function [object DedicatedWorkerGlobalScope] @https://example.test/worker.js:1",
+            "Log got 7 true @https://example.test/worker.js:3",
+        ], host.Console);
+        var sent = Assert.IsType<ClonedObject>(Assert.Single(port.Sent).Value);
+        Assert.Equal([new KeyValuePair<string, object?>("from", "lib")], sent.Properties);
+        Assert.True(host.WorkerClosed);
+    }
+
+    [Fact]
+    public void An_uncaught_error_of_a_listener_is_reported_to_the_host()
+    {
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource(
+            "document.body.addEventListener('x', () => { throw new TypeError('boom'); });\ndocument.body.dispatchEvent(new Event('x'));\nconsole.log('after');",
+            "https://example.test/app.js"));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var error = Assert.Single(host.Errors);
+        Assert.Equal(("TypeError: boom", "https://example.test/app.js", 1), (error.Message, error.Url, error.Line));
+        Assert.Equal("Log after @https://example.test/app.js:3", host.Console[^1]);
+    }
+
+    /// <summary>A message port that records what is posted on it.</summary>
+    private sealed class RecordingPort : IScriptMessagePort
+    {
+        public List<StructuredData> Sent { get; } = [];
+
+        public void PostMessage(StructuredData message) => Sent.Add(message);
+
+        public void Close()
+        {
+        }
+    }
+
     private const string PageUrl = "https://example.test/dom.html";
 
     private (IScriptRealm Realm, RecordingHost Host) CreateRealm(ScriptLimits? limits = null, Document? document = null)
@@ -569,6 +737,85 @@ public abstract class ScriptEngineContract
         Assert.True(realm.Invoke(host.Requests[1].Completion).Succeeded);
 
         Assert.Equal(["AbortError", "200 true application/json 7", "TypeError"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void WebSocket_reports_open_messages_and_close_in_order_and_sends_through_the_host()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const ws = new WebSocket('wss://chat.test/live', ['chat', 'v2']);
+            ws.binaryType = 'arraybuffer';
+            ws.binaryType = 'nonsense';
+            const log = (...a) => console.log(a.join(' '));
+            log('created', ws.readyState, ws.url, ws.binaryType);
+            ws.onopen = () => {
+              log('open', ws.readyState, ws.protocol);
+              ws.send('hé');
+              ws.send(new Uint8Array([1, 2]));
+              log('buffered', ws.bufferedAmount);
+            };
+            ws.addEventListener('message', (e) => log('message', e instanceof MessageEvent,
+              typeof e.data === 'string' ? e.data : new Uint8Array(e.data).join(','), e.origin));
+            ws.addEventListener('error', () => log('error'));
+            ws.onclose = (e) => log('close', e instanceof CloseEvent, e.code, e.reason, e.wasClean, ws.readyState);
+            globalThis.ws = ws;
+            """, Url));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var (url, protocols, onEvent, socket) = Assert.Single(host.WebSockets);
+        Assert.Equal("wss://chat.test/live", url);
+        Assert.Equal(["chat", "v2"], protocols);
+
+        Assert.True(realm.Invoke(onEvent, ["open", "chat", ""]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["message", "text", "hi"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["message", "binary", "\u0001\u00ff"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["sent", 3d]).Succeeded);
+        Assert.True(realm.Evaluate(new ScriptSource("console.log('after sent', ws.bufferedAmount); ws.close(1000, 'done'); console.log('closing', ws.readyState); ws.send('late'); ws.close();", Url)).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["message", "text", "dropped while closing"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["close", 1000d, "done", true]).Succeeded);
+
+        Assert.Equal(["send text 68C3A9", "send binary 0102", "close 1000 done"], socket.Calls);
+        Assert.Equal(
+            [
+                "created 0 wss://chat.test/live arraybuffer", "open 1 chat", "buffered 5", "message true hi wss://chat.test",
+                "message true 1,255 wss://chat.test", "after sent 2", "closing 2", "close true 1000 done true 3",
+            ],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void WebSocket_throws_for_bad_arguments_and_reports_a_failed_connection_as_error_then_close()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const attempt = (f) => { try { f(); console.log('ok'); } catch (e) { console.log(e.name); } };
+            attempt(() => new WebSocket('ftp://chat.test/'));
+            attempt(() => new WebSocket('ws://chat.test/#part'));
+            attempt(() => new WebSocket('ws://chat.test/', ['a', 'a']));
+            attempt(() => new WebSocket('ws://chat.test/', 'bad protocol'));
+            const ws = new WebSocket('/socket');
+            console.log(ws.url);
+            attempt(() => ws.send('too early'));
+            attempt(() => ws.close(1001));
+            attempt(() => ws.close(1000, 'x'.repeat(124)));
+            ws.onerror = () => console.log('error', ws.readyState);
+            ws.onclose = (e) => console.log('close', e.code, e.wasClean);
+            ws.close();
+            console.log('closing', ws.readyState);
+            """, Url));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var (_, _, onEvent, socket) = Assert.Single(host.WebSockets);
+        Assert.Equal(["close none "], socket.Calls);
+
+        Assert.True(realm.Invoke(onEvent, ["error", "WebSocket connection failed."]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["close", 1006d, "", false]).Succeeded);
+
+        Assert.Equal(
+            [
+                "SyntaxError", "SyntaxError", "SyntaxError", "SyntaxError", "wss://example.test/socket", "InvalidStateError",
+                "InvalidAccessError", "SyntaxError", "closing 2", "error 3", "close 1006 false",
+            ],
             host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
@@ -752,6 +999,27 @@ public abstract class ScriptEngineContract
 
         void IScriptHost.Console(ScriptConsoleLevel level, string text, string url, int line) => Console.Add($"{level} {text} @{url}:{line}");
 
+        /// <summary>The errors the realm reported (ReportError), also written to <see cref="Console"/> as the default does.</summary>
+        public List<ScriptError> Errors { get; } = [];
+
+        public void ReportError(ScriptError error)
+        {
+            Errors.Add(error);
+            Console.Add($"Error Uncaught {error.Message} @{error.Url}:{error.Line}");
+        }
+
+        public List<(IScriptMessagePort Port, ScriptCallback? Callback)> StartedPorts { get; } = [];
+
+        public void StartPort(IScriptMessagePort port, ScriptCallback? onMessage) => StartedPorts.Add((port, onMessage));
+
+        public Dictionary<string, string> Imports { get; } = [];
+
+        public ScriptSource? ImportScript(string url) => Imports.TryGetValue(url, out var text) ? new ScriptSource(text, url) : null;
+
+        public bool WorkerClosed { get; private set; }
+
+        public void CloseWorker() => WorkerClosed = true;
+
         public int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat)
         {
             Timers.Add((Timers.Count + 1, callback, delayMilliseconds, repeat));
@@ -900,6 +1168,24 @@ public abstract class ScriptEngineContract
             Requests.Add((request, outcome, completion, abort));
             return outcome.Task;
         }
+
+        public List<(string Url, IReadOnlyList<string> Protocols, ScriptCallback OnEvent, RecordedWebSocket Socket)> WebSockets { get; } = [];
+
+        public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent)
+        {
+            var socket = new RecordedWebSocket();
+            WebSockets.Add((url, protocols, onEvent, socket));
+            return socket;
+        }
+    }
+
+    private sealed class RecordedWebSocket : IScriptWebSocket
+    {
+        public List<string> Calls { get; } = [];
+
+        public void Send(bool text, byte[] data) => Calls.Add($"send {(text ? "text" : "binary")} {Convert.ToHexString(data)}");
+
+        public void Close(int? code, string reason) => Calls.Add($"close {code?.ToString() ?? "none"} {reason}");
     }
 }
 

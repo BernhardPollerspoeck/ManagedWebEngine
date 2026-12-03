@@ -49,7 +49,7 @@ internal sealed partial class Page
                 FocusTopElement(element, visible: false);
                 if (_top.BaseUrl is { } baseUrl && ResolveLink(element, baseUrl) is { } link)
                 {
-                    Publish(new LinkClicked(_id, link));
+                    FollowLink(_top, element, link);
                 }
 
                 break;

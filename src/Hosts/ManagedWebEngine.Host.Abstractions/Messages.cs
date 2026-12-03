@@ -40,6 +40,14 @@ public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Navigation, Url, Method, Body?.Length, ContentType);
 }
 
+/// <summary>
+/// The host's answer to <see cref="UnsafeUrlContinueRequested"/>: the person goes on to Url although the host's URL check
+/// (EngineServices.UrlCheck) flagged it. The engine loads Url, without asking the check again, in every frame of the page that
+/// shows its warning page for Url; for the top-level frame under the navigation that was blocked, so the host's history
+/// entry stays. Without such a warning page nothing happens.
+/// </summary>
+public sealed record ContinueToUnsafeUrl(PageId Page, string Url) : HostMessage(Page);
+
 /// <summary>Navigates to the current URL again; a document loaded by a POST is posted again with the same body.</summary>
 public sealed record Reload(PageId Page, NavigationId Navigation) : HostMessage(Page);
 
@@ -171,7 +179,26 @@ public sealed record TitleChanged(PageId Page, string Title) : EngineMessage(Pag
 
 /// <summary>A new frame; pixels via <see cref="IFrameBuffers.GetPixels"/>.</summary>
 public sealed record FrameReady(PageId Page, long FrameId, int Width, int Height, float DeviceScale, FrameBufferHandle Buffer)
-    : EngineMessage(Page);
+    : EngineMessage(Page)
+{
+    /// <summary>
+    /// The places of protected surfaces that never reach the engine (#1201): the host shows the operating system's surface
+    /// over each of them; the frame's own pixels there are the page beneath it. Empty for almost every frame.
+    /// </summary>
+    public FrameHole[] Holes { get; init; } = [];
+
+    public bool Equals(FrameReady? other) =>
+        other is not null && base.Equals(other) && FrameId == other.FrameId && Width == other.Width && Height == other.Height
+        && DeviceScale.Equals(other.DeviceScale) && Buffer.Equals(other.Buffer) && Holes.AsSpan().SequenceEqual(other.Holes);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), FrameId, Width, Height, DeviceScale, Buffer, Holes.Length);
+}
+
+/// <summary>
+/// A hole of a frame (#1201): the protected surface <paramref name="Surface"/> (the engine's surface id) covers this
+/// rectangle in frame pixels; the host composites the surface there.
+/// </summary>
+public readonly record struct FrameHole(long Surface, int X, int Y, int Width, int Height);
 
 /// <summary>
 /// The document's scrollable size in CSS px changed; sent before the frame that shows it. A host that renders the whole page
@@ -208,6 +235,22 @@ public sealed record FormSubmitted(PageId Page, string Url, string Method, byte[
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Url, Method, Body?.Length, ContentType);
 }
+
+/// <summary>
+/// "Continue anyway" was clicked on the engine's warning page for a URL the host's URL check flagged (Threat). The engine
+/// does not load it on its own: the host decides and answers with <see cref="ContinueToUnsafeUrl"/>, or does nothing.
+/// </summary>
+public sealed record UnsafeUrlContinueRequested(PageId Page, string Url, UrlThreat Threat) : EngineMessage(Page);
+
+/// <summary>
+/// "Back to safety" was clicked on the engine's warning page in the top-level frame (Url is the flagged URL). The host, which
+/// knows where in its history the page is, leaves it: back to the previous entry if there is one, otherwise for example to
+/// about:blank in place of the current entry. In an iframe the engine shows about:blank in the frame itself and sends nothing.
+/// </summary>
+public sealed record UnsafeUrlBackRequested(PageId Page, string Url) : EngineMessage(Page);
+
+/// <summary>What the host's URL check found at a URL the engine blocked.</summary>
+public enum UrlThreat : byte { Malware, Phishing, UnwantedSoftware }
 
 /// <summary>
 /// A script asked to load another document (<c>location.assign</c>, <c>location.replace</c>, <c>location.reload</c>, setting
@@ -447,7 +490,11 @@ public enum WheelDeltaMode : byte { Pixel, Line, Page }
 
 public enum KeyAction : byte { Down, Up }
 
-public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other }
+/// <summary>
+/// Why a navigation failed. UnsafeUrl: the host's URL check flagged the URL; the engine shows its warning page instead of the
+/// document (see <see cref="UnsafeUrlContinueRequested"/>).
+/// </summary>
+public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other, UnsafeUrl }
 
 public enum LoadState : byte { Loading, Interactive, Complete }
 

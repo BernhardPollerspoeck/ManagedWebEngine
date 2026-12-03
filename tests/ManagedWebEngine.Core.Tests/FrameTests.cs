@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using System.Collections.Concurrent;
 using System.Text;
 using ManagedWebEngine.Css.AngleSharp;
@@ -280,6 +281,7 @@ public sealed class FrameTests : IAsyncDisposable
                 new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
+            Compositor = new LayerCompositor(new SkiaPaintBackend()),
             Script = new JintScriptEngine(),
             SiteIsolation = siteIsolation,
         };

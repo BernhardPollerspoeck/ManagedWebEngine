@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
@@ -27,7 +28,7 @@ public sealed class AnimationFrameTests
         var page = new TimelinePage($"@keyframes k {{ to {{ {target} }} }} #box {{ width: 100px; animation: k 1s linear }}");
         var log = new List<string>();
         var pipeline = new RenderingPipeline(page.StyleEngine, new Fakes.LayoutEngine(log), new Fakes.PaintPhase(log),
-            new Fakes.PaintBackend(log), new Fakes.Resources());
+            new LayerCompositor(new Fakes.PaintBackend(log)), new Fakes.Resources());
         var surface = new Fakes.Surface(new PixelSize(100, 50), log);
         var pixels = new byte[100 * 4 * 50];
 
@@ -97,6 +98,7 @@ public sealed class AnimationFrameTests
                     new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
                 PaintPhase = new PaintPhase(),
                 Paint = new SkiaPaintBackend(),
+                Compositor = new LayerCompositor(new SkiaPaintBackend()),
             };
             var session = new FrameSession(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, 200, 100, 1));

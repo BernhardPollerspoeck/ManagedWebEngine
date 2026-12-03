@@ -7,6 +7,7 @@ using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Script;
 using ManagedWebEngine.Text;
+using ManagedWebEngine.UrlCheck;
 
 namespace ManagedWebEngine.Core;
 
@@ -17,6 +18,12 @@ public sealed record EngineServices
 
     /// <summary>The cookie jar, shared by all pages of the engine; a host can supply its own (e.g. a persistent one).</summary>
     public required ICookieStore Cookies { get; init; }
+
+    /// <summary>
+    /// The WebSocket transport of the pages' scripts (<c>new WebSocket</c>); without one every connection fails (an error
+    /// event, then close with 1006).
+    /// </summary>
+    public IWebSocketTransport? WebSockets { get; init; }
 
     /// <summary>The HTTP cache shared by the engine's pages; without one every request goes to the network.</summary>
     public IHttpCache? HttpCache { get; init; }
@@ -39,10 +46,25 @@ public sealed record EngineServices
     public required FormattingContextSet FormattingContexts { get; init; }
     public required IPaintPhase PaintPhase { get; init; }
     public required IPaintBackend Paint { get; init; }
+
+    /// <summary>Composes the frames from the display list's layers and external surfaces, rasterized by <see cref="Paint"/> (#1201).</summary>
+    public required ICompositor Compositor { get; init; }
     public required IImageDecoder Images { get; init; }
+
+    /// <summary>The 2D canvas backend (#1200); without it, getContext('2d') returns null and a canvas stays transparent.</summary>
+    public ICanvas2DBackend? Canvas { get; init; }
 
     /// <summary>SVG images; without it, an SVG image stays broken.</summary>
     public IVectorImageDecoder? VectorImages { get; init; }
+
+    /// <summary>
+    /// Optional: the host's URL check (#1194, e.g. Safe Browsing). Before the engine requests the document of a top-level or an
+    /// iframe navigation to an http or https URL, and of each of its redirect targets, it waits for the check's verdict, at most two seconds (then it loads the
+    /// document anyway: fail open, as for Unknown and for a check that throws). A dangerous verdict commits the engine's warning
+    /// page instead of the document, with "Back to safety" and "Continue anyway" (<see cref="Host.UnsafeUrlContinueRequested"/>).
+    /// Null: no check and no delay.
+    /// </summary>
+    public IUrlCheck? UrlCheck { get; init; }
 
     /// <summary>The script engine; without one the page's scripts do not run.</summary>
     public IScriptEngine? Script { get; init; }

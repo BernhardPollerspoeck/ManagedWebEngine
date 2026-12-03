@@ -56,6 +56,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private TimeSpan _styleTime;
     private TimeSpan _layoutTime;
     private TimeSpan _paintTime;
+    private int _compositedFrames;
     private TimeSpan _rasterTime;
 
     public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
@@ -71,17 +72,25 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _fonts = services.Fonts.CreatePageFonts();
         _shaper = services.Shaper(_fonts);
         Images = new ImageCache(_fonts);
+        Canvases = new CanvasElements(Images, services.Canvas, _fonts, _shaper);
         LayoutEngine = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, Images,
             services.FormattingContexts) { BidiResolver = services.BidiResolver, Frames = this });
+        Network = new NetworkLog(id, connection.Publish);
         _top = new BrowsingContext(this, null, null) { Viewport = Viewport };
     }
 
     public PageId Id => _id;
 
+    /// <summary>The network events of the page's requests (<see cref="SetNetworkEnabled"/>), shared by all its browsing contexts.</summary>
+    internal NetworkLog Network { get; }
+
     public EngineServices Services { get; }
 
     /// <summary>The page's images, shared by all its browsing contexts (one paint backend resolves them).</summary>
     public ImageCache Images { get; }
+
+    /// <summary>The bitmaps of the canvas elements of all the page's documents (#1200).</summary>
+    internal CanvasElements Canvases { get; }
 
     /// <summary>The page's fonts with the web fonts of all its documents.</summary>
     public IPageFontSystem Fonts => _fonts;
@@ -547,6 +556,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     private void FollowLink(BrowsingContext context, Node node, string url)
     {
+        if (context.UrlWarning is { } warning && UrlWarningPage.IsAction(url))
+        {
+            WarningPageAction(context, warning.Url, warning.Threat, url);
+            return;
+        }
+
         var target = LinkElement(node)?.GetAttribute("target")?.Trim().ToLowerInvariant();
         var destination = context.IsTop ? null : target switch
         {
@@ -731,11 +746,49 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _navigation = navigation;
         _navigationStarted = Stopwatch.GetTimestamp();
         _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
+        _compositedFrames = 0;
         _top.Navigate(navigation, url, revalidate, request);
     }
 
     /// <summary>Cancels the running navigation and its outstanding loads, also those of the iframes.</summary>
     public void Stop() => _top.Stop();
+
+    /// <summary>
+    /// The buttons of the URL check's warning page (#1194). "Continue anyway" asks the host (<see cref="UnsafeUrlContinueRequested"/>),
+    /// which answers with <see cref="ContinueToUnsafeUrl"/>. "Back to safety" in the top-level frame asks the host to leave the
+    /// page (<see cref="UnsafeUrlBackRequested"/>; only it knows whether its history has an entry before this one); in an iframe
+    /// the frame shows about:blank itself.
+    /// </summary>
+    private void WarningPageAction(BrowsingContext context, string url, UrlThreat threat, string action)
+    {
+        if (action == UrlWarningPage.ContinueAction)
+        {
+            Publish(new UnsafeUrlContinueRequested(_id, url, threat));
+        }
+        else if (!context.IsTop)
+        {
+            context.Navigate(default, "about:blank", revalidate: false);
+        }
+        else
+        {
+            Publish(new UnsafeUrlBackRequested(_id, url));
+        }
+    }
+
+    /// <summary>The host lets the person go on to <paramref name="url"/>: every frame that shows its warning page loads it unchecked.</summary>
+    public void ContinueToUnsafeUrl(string url)
+    {
+        foreach (var context in _top.Descendants().Where(c => c.UrlWarning?.Url == url).ToList())
+        {
+            if (context.IsTop)
+            {
+                _navigationStarted = Stopwatch.GetTimestamp();
+                _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
+            }
+
+            context.ContinueToUnsafeUrl();
+        }
+    }
 
     /// <summary>The shown top-level document as HTML; empty before the first document.</summary>
     public string SerializeDocument() => _top.Document is { } document ? HtmlSerializer.Serialize(document) : string.Empty;
@@ -763,12 +816,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
         // Only documents that are laid out can ask for a frame: the document of an iframe without a content box (display:
         // none, 0×0) keeps its dirty flags until its iframe gets a size.
-        if (!_needsFrame && !_top.Descendants().Any(context => context.Document is { } document && context.IsLaidOut
-                && RenderingPipeline.NeedsUpdate(document)))
+        if (!_needsFrame && !Canvases.HasDrawn && !DocumentsNeedUpdate())
         {
             return;
         }
 
+        var requested = _needsFrame;
         _needsFrame = false;
         RunRenderingSteps();
         if (_top.Document is null || _unackedFrame is not null)
@@ -789,12 +842,19 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             _surface = Services.Paint.CreateSurface(size);
         }
 
-        LayOut(_top, Viewport);
+        // A frame asked for only by drawn canvases keeps the last layout: their new pixels go to the image cache under the
+        // same ids, so the last fragments paint them (#1200). A canvas that got (or lost) its id since then is not in those
+        // fragments: then the frame lays out again.
+        var idsChanged = Canvases.Flush(_top.Descendants().Select(context => context.Document).OfType<Document>().ToHashSet());
+        var reuseLayout = !requested && !_needsFrame && !idsChanged && !DocumentsNeedUpdate();
+        LayOut(_top, Viewport, reuseLayout);
         var fragments = _top.Fragments!;
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
-        var (paint, raster) = _top.Pipeline.Paint(fragments, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride,
-            _top.Scroll, _top.Selection.Range, _top.ElementScroll, _highlight);
+        // The nested documents are painted into the page's display list, so only a page without them composites alone.
+        var (paint, raster, composited, holes) = _top.Pipeline.PaintFrame(fragments, _surface, DeviceScale,
+            _connection.FrameBuffers.GetBuffer(handle), stride, _top.Scroll, _top.Selection.Range, _top.ElementScroll, _highlight,
+            allowCompositing: _top.Children.Count == 0);
         AnimatesAfterLastFrame = false;
         foreach (var context in _top.Descendants())
         {
@@ -809,6 +869,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
         _paintTime += paint;
         _rasterTime += raster;
+        _compositedFrames += composited ? 1 : 0;
         var documentSize = fragments.DocumentSize;
         if (documentSize != _publishedDocumentSize)
         {
@@ -823,11 +884,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         Services.Timings?.Invoke(_id, new RenderTimings(_parseTime, _styleTime, _layoutTime, _paintTime, _rasterTime,
-            Stopwatch.GetElapsedTime(_navigationStarted)));
+            Stopwatch.GetElapsedTime(_navigationStarted)) { CompositedFrames = _compositedFrames });
         PublishRemoteFrames();
         _frameId++;
         _unackedFrame = handle;
-        Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle));
+        Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle) { Holes = FrameHoles(holes) });
         UpdateAccessibilityTree(_top.Document);
 
         // Interactive follows the script phases: the parser-blocking and the deferred scripts have run.
@@ -840,24 +901,48 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
     }
 
+    // The protected surfaces' places in frame pixels (#1201), rounded outwards and kept inside the frame.
+    private FrameHole[] FrameHoles(IReadOnlyList<SurfaceHole> holes)
+    {
+        if (holes.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new List<FrameHole>(holes.Count);
+        foreach (var hole in holes)
+        {
+            var left = Math.Clamp((int)MathF.Floor(hole.Rect.X * DeviceScale), 0, Width);
+            var top = Math.Clamp((int)MathF.Floor(hole.Rect.Y * DeviceScale), 0, Height);
+            var right = Math.Clamp((int)MathF.Ceiling((hole.Rect.X + hole.Rect.Width) * DeviceScale), left, Width);
+            var bottom = Math.Clamp((int)MathF.Ceiling((hole.Rect.Y + hole.Rect.Height) * DeviceScale), top, Height);
+            if (right > left && bottom > top)
+            {
+                result.Add(new FrameHole(hole.Surface.Value, left, top, right - left, bottom - top));
+            }
+        }
+
+        return [.. result];
+    }
+
     /// <summary>
     /// Lays out a context and the nested contexts of its iframes: the nested documents first, at their iframe's size of the
     /// last layout (the iframe's box hands their fragments to this layout through <see cref="IFrameLookup"/>), then the
     /// document; if that moved an iframe's content box to another size, its document is laid out at the new size and the
     /// document once more (an iframe's size never depends on its document, so this settles).
     /// </summary>
-    private void LayOut(BrowsingContext context, Size viewport)
+    private void LayOut(BrowsingContext context, Size viewport, bool reuseLayout = false)
     {
         context.Viewport = viewport;
         foreach (var child in context.Children)
         {
             if (child.Document is not null && child.Viewport is { Width: > 0, Height: > 0 })
             {
-                LayOut(child, child.Viewport);
+                LayOut(child, child.Viewport, reuseLayout);
             }
         }
 
-        LayOutDocument(context);
+        LayOutDocument(context, reuseLayout);
         var resized = false;
         foreach (var child in context.Children)
         {
@@ -883,9 +968,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
     }
 
-    private void LayOutDocument(BrowsingContext context)
+    private void LayOutDocument(BrowsingContext context, bool reuseLayout = false)
     {
-        var laidOut = context.Pipeline.LayOut(context.Document!, context.Viewport, DeviceScale, context.ElementScroll, context.Animations);
+        var laidOut = context.Pipeline.LayOut(context.Document!, context.Viewport, DeviceScale, context.ElementScroll, context.Animations,
+            reuseLayout);
+        LayoutsSkipped += laidOut.LaidOut ? 0 : 1;
         _styleTime += laidOut.Style;
         _layoutTime += laidOut.Layout;
         context.Fragments = laidOut.Fragments;
@@ -993,6 +1080,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     internal void RequestFrame() => _needsFrame = true;
 
+    /// <summary>How many document layouts a frame skipped because only paint-only values or canvases changed (tests).</summary>
+    internal int LayoutsSkipped { get; private set; }
+
+    // Only documents that are laid out can ask for a frame: the document of an iframe without a content box (display: none,
+    // 0×0) keeps its dirty flags until its iframe gets a size.
+    private bool DocumentsNeedUpdate() =>
+        _top.Descendants().Any(context => context.Document is { } document && context.IsLaidOut && RenderingPipeline.NeedsUpdate(document));
+
     internal void AddParseTime(TimeSpan time) => _parseTime += time;
 
     internal void AddStyleTime(TimeSpan time) => _styleTime += time;
@@ -1000,6 +1095,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     public void Dispose()
     {
         _top.Dispose();
+        Canvases.Dispose();
         StopCaret();
         _surface?.Dispose();
         _surface = null;

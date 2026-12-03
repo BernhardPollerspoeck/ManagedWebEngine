@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Canvas images</title>
+<style>
+  body { margin: 0; padding: 20px; font: 16px sans-serif; }
+  canvas { border: 1px solid #ccc; }
+  p { margin: 4px 0 12px; }
+</style>
+</head>
+<body>
+<!-- drawImage from an img (whole, scaled, cropped) and from another canvas; a pattern of the image;
+     getImageData and putImageData inverting the colours of the right half; a canvas sized by CSS draws its 100×50 bitmap
+     stretched to 300×100. drawImage from an ImageBitmap is tested in Core (CanvasTests): createImageBitmap answers in a promise,
+     after the frame of this render. -->
+<img id="photo" src="landscape-200x120.png" alt="" style="display:none">
+<canvas id="draw" width="640" height="260"></canvas>
+<p>Above: img whole, scaled down, cropped and zoomed, from a canvas; a pattern below.</p>
+<canvas id="pixels" width="400" height="120"></canvas>
+<canvas id="stretched" width="100" height="50" style="width: 300px; height: 100px"></canvas>
+<script>
+  window.addEventListener('load', () => {
+    const photo = document.getElementById('photo');
+    const ctx = document.getElementById('draw').getContext('2d');
+    ctx.drawImage(photo, 10, 10);
+    ctx.drawImage(photo, 220, 10, 100, 60);
+    ctx.drawImage(photo, 50, 30, 60, 40, 330, 10, 120, 80);
+
+    const scratch = document.createElement('canvas');
+    scratch.width = 80;
+    scratch.height = 80;
+    const s = scratch.getContext('2d');
+    s.fillStyle = 'orange';
+    s.beginPath();
+    s.arc(40, 40, 36, 0, Math.PI * 2);
+    s.fill();
+    ctx.drawImage(scratch, 460, 10);
+
+    ctx.fillStyle = ctx.createPattern(photo, 'repeat');
+    ctx.save();
+    ctx.translate(10, 150);
+    ctx.scale(0.25, 0.25);
+    ctx.fillRect(0, 0, 2480, 400);
+    ctx.restore();
+
+    const pixels = document.getElementById('pixels').getContext('2d');
+    pixels.drawImage(photo, 0, 0, 400, 120);
+    const data = pixels.getImageData(200, 0, 200, 120);
+    for (let i = 0; i < data.data.length; i += 4) {
+      data.data[i] = 255 - data.data[i];
+      data.data[i + 1] = 255 - data.data[i + 1];
+      data.data[i + 2] = 255 - data.data[i + 2];
+    }
+    pixels.putImageData(data, 200, 0);
+
+    const stretched = document.getElementById('stretched').getContext('2d');
+    stretched.fillStyle = 'teal';
+    stretched.fillRect(0, 0, 100, 50);
+    stretched.fillStyle = 'white';
+    stretched.fillRect(10, 10, 30, 30);
+  });
+</script>
+</body>
+</html>

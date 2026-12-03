@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Input.Platform;
+using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using ManagedWebEngine.Host.Avalonia;
@@ -10,7 +11,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
-/// selected (screenshots/demo/selection.png), and with its renderer killed (screenshots/demo/crashed.png, the crash page).
+/// selected (screenshots/demo/selection.png), the inspector's Console and Network tabs (inspector-console.png,
+/// inspector-network.png), and with its renderer killed (screenshots/demo/crashed.png, the crash page).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -149,6 +151,60 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    [Fact]
+    public async Task The_console_tab_evaluates_with_an_object_preview_and_the_network_tab_lists_the_requests_of_a_reload()
+    {
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            var devTools = window.DevTools;
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+            window.ToggleDevTools();
+            RunUntil(window, () => IsDone(view, 1));
+
+            // Console: a primitive and an object, expanded into its properties.
+            devTools.Tabs.SelectedIndex = 1;
+            devTools.ConsoleInput.Text = "document.title";
+            devTools.SubmitConsoleInput();
+            RunUntil(window, () => devTools.ConsoleLines.GetLogicalDescendants().OfType<global::Avalonia.Controls.TextBlock>().Any(t => t.Text == "\"Start\""));
+            devTools.ConsoleInput.Text = "({ engine: 'ManagedWebEngine', tabs: 3, ready: true })";
+            devTools.SubmitConsoleInput();
+            global::Avalonia.Controls.TreeViewItem? item = null;
+            RunUntil(window, () => (item = devTools.ConsoleLines.GetLogicalDescendants().OfType<global::Avalonia.Controls.TreeViewItem>()
+                .FirstOrDefault(i => i.Header is "Object")) is not null);
+            item!.IsExpanded = true;
+            RunUntil(window, () => item.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Any(i => i.Header is string text && text.StartsWith("engine", StringComparison.Ordinal)));
+            var console = Save(window, "inspector-console.png");
+
+            // Network: the reload's requests, the document selected with its response.
+            devTools.Tabs.SelectedIndex = 2;
+            view.Reload();
+            RunUntil(window, () => IsDone(view, 1) && devTools.Requests.Items.Count > 0);
+            devTools.Requests.SelectedIndex = 0;
+            RunUntil(window, () => devTools.RequestDetail.Children.OfType<global::Avalonia.Controls.TextBlock>().Any(t => t.Text == "Response"));
+            var network = Save(window, "inspector-network.png");
+            window.Close();
+            return (Files: new[] { console, network }, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
+    }
+
+    private static string Save(global::Avalonia.Controls.Window window, string name)
+    {
+        var frame = window.CaptureRenderedFrame();
+        Assert.NotNull(frame);
+        var file = Path.Combine(ScreenshotFolder(), "demo", name);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        frame.Save(file, new PngBitmapEncoderOptions());
+        return file;
     }
 
     [Fact]

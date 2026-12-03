@@ -1,0 +1,226 @@
+using ManagedWebEngine.Compositor;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Layout.Block;
+using ManagedWebEngine.Layout.Inline;
+using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.Jint;
+using ManagedWebEngine.Text.HarfBuzz;
+using ManagedWebEngine.Text.Unicode;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>The canvas element through the real stack (#1200): its bitmap painted as an image, and frames without layout.</summary>
+public sealed class CanvasTests
+{
+    private const int Width = 200;
+    private const int Height = 100;
+    private static readonly PageId Page = new(1);
+
+    // Canvas a is drawn while the page parses; canvas b gets its context only when the test asks, after the page's last layout.
+    private const string Html = """
+        <!DOCTYPE html><style>body{margin:0}canvas{display:block}</style>
+        <canvas id="a" width="100" height="50">fallback text</canvas><canvas id="b" width="100" height="50"></canvas>
+        <script>
+          const a = document.getElementById('a').getContext('2d');
+          a.fillStyle = 'red';
+          a.fillRect(0, 0, 100, 50);
+        </script>
+        """;
+
+    [Fact]
+    public async Task A_canvas_whose_context_comes_after_the_layout_shows_and_its_timer_animation_renders_without_layout()
+    {
+        var layout = new CountingLayout();
+        await using var session = await Session.OpenAsync(layout);
+
+        // The first drawing of canvas b, after the last layout, then an animation step from a timer.
+        await session.SendAsync(new EvaluateScript(Page, 1, """
+            const b = document.getElementById('b').getContext('2d');
+            b.fillStyle = 'lime';
+            b.fillRect(0, 0, 100, 50);
+            setTimeout(() => { b.fillStyle = 'blue'; b.fillRect(0, 0, 100, 50); }, 0);
+            """, true, false, null));
+        // BGRA: lime, then blue in canvas b; canvas a keeps its red, scaled 1:1, and no fallback content shows.
+        var (lime, layoutsAtLime) = await session.FrameAsync(pixels => Pixel(pixels, 50, 75) is [0, 255, 0, 255]);
+        var (blue, layoutsAtBlue) = await session.FrameAsync(pixels => Pixel(pixels, 50, 75) is [255, 0, 0, 255]);
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(lime, 50, 25));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(lime, 150, 25));
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(blue, 50, 25));
+        Assert.Equal(layoutsAtLime, layoutsAtBlue);
+    }
+
+    [Fact]
+    public async Task An_image_bitmap_of_a_canvas_draws_its_pixels()
+    {
+        await using var session = await Session.OpenAsync(new CountingLayout());
+
+        await session.SendAsync(new EvaluateScript(Page, 1, """
+            createImageBitmap(document.getElementById('a'), 10, 10, 4, 4).then((bitmap) => {
+              const c = document.createElement('canvas');
+              c.width = 8;
+              c.height = 8;
+              const ctx = c.getContext('2d');
+              ctx.drawImage(bitmap, 2, 2);
+              return [bitmap.width, Array.from(ctx.getImageData(3, 3, 1, 1).data).join(','), Array.from(ctx.getImageData(7, 7, 1, 1).data).join(',')].join(' ');
+            })
+            """, true, true, null));
+        var answer = await session.AnswerAsync(1);
+
+        Assert.Null(answer.Exception);
+        Assert.Equal("\"4 255,0,0,255 0,0,0,0\"", answer.Result?.Json);
+    }
+
+    private sealed class Session : IAsyncDisposable
+    {
+        private readonly IEngineConnection _connection;
+        private readonly IAsyncEnumerator<EngineMessage> _messages;
+        private readonly CountingLayout _layout;
+
+        // A frame or answer that never comes fails the test instead of hanging it.
+        private readonly CancellationTokenSource _timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        private Session(IEngineConnection connection, CountingLayout layout)
+        {
+            _connection = connection;
+            _layout = layout;
+            _timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            _messages = connection.ReadMessagesAsync(_timeout.Token).GetAsyncEnumerator(_timeout.Token);
+        }
+
+        /// <summary>The page loaded, its frame after load state Complete received and acknowledged: from here on the page is idle.</summary>
+        public static async Task<Session> OpenAsync(CountingLayout layout)
+        {
+            var session = new Session(InProcessEngine.Start(Services(layout)), layout);
+            await session.SendAsync(new CreatePage(Page, Width, Height, 1));
+            await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(Html)));
+            var complete = false;
+            while (await session._messages.MoveNextAsync())
+            {
+                switch (session._messages.Current)
+                {
+                    case LoadStateChanged { State: LoadState.Complete }:
+                        complete = true;
+                        break;
+                    case FrameReady frame:
+                        await session.SendAsync(new FrameAck(Page, frame.FrameId));
+                        if (complete)
+                        {
+                            return session;
+                        }
+
+                        break;
+                }
+            }
+
+            throw new InvalidOperationException("The engine ended before the page loaded.");
+        }
+
+        public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
+
+        /// <summary>The pixels of the next frame that matches, and the layouts counted when it arrived; every frame is acknowledged.</summary>
+        public async Task<(byte[] Pixels, int Layouts)> FrameAsync(Func<byte[], bool> matches)
+        {
+            while (await _messages.MoveNextAsync())
+            {
+                if (_messages.Current is FrameReady frame)
+                {
+                    var layouts = _layout.Count;
+                    var pixels = _connection.Frames.GetPixels(frame.Buffer).ToArray();
+                    await SendAsync(new FrameAck(Page, frame.FrameId));
+                    if (matches(pixels))
+                    {
+                        return (pixels, layouts);
+                    }
+                }
+            }
+
+            throw new InvalidOperationException("The engine ended before the frame.");
+        }
+
+        public async Task<ScriptEvaluated> AnswerAsync(long requestId)
+        {
+            while (await _messages.MoveNextAsync())
+            {
+                switch (_messages.Current)
+                {
+                    case ScriptEvaluated answer when answer.RequestId == requestId:
+                        return answer;
+                    case FrameReady frame:
+                        await SendAsync(new FrameAck(Page, frame.FrameId));
+                        break;
+                }
+            }
+
+            throw new InvalidOperationException("The engine ended before the answer.");
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _messages.DisposeAsync();
+            await _connection.DisposeAsync();
+            _timeout.Dispose();
+        }
+    }
+
+    private static byte[] Pixel(byte[] bgra, int x, int y) => bgra.AsSpan((y * Width + x) * 4, 4).ToArray();
+
+    private static EngineServices Services(CountingLayout layout)
+    {
+        var paint = new SkiaPaintBackend();
+        return Fakes.Services() with
+        {
+            Html = new AngleSharpHtmlParser(),
+            CssParser = new AngleSharpCssParser(),
+            StyleEngine = parser => new AngleSharpStyleEngine(parser),
+            Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
+            Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
+            LineBreaker = new UnicodeLineBreaker(),
+            BidiResolver = new UnicodeBidiResolver(),
+            Layout = services => layout.Wrap(new LayoutEngine(services)),
+            FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
+                new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
+            PaintPhase = new PaintPhase(),
+            Paint = paint,
+            Compositor = new LayerCompositor(paint),
+            Canvas = new SkiaCanvas2DBackend(),
+            Script = new JintScriptEngine(),
+        };
+    }
+
+    // Counts the layouts of the page's documents (the engine thread writes, the test reads after a message of that thread).
+    internal sealed class CountingLayout
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public ILayoutEngine Wrap(ILayoutEngine inner) => new Counting(this, inner);
+
+        private sealed class Counting(CountingLayout owner, ILayoutEngine inner) : ILayoutEngine
+        {
+            public FragmentTree Layout(Document document, in LayoutEnvironment environment)
+            {
+                Interlocked.Increment(ref owner._count);
+                return inner.Layout(document, environment);
+            }
+
+            public Node? HitTest(FragmentTree fragments, Point pointCssPx) => inner.HitTest(fragments, pointCssPx);
+
+            public Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scrollCssPx) => inner.HitTest(fragments, pointCssPx, scrollCssPx);
+
+            public Node? HitTest(FragmentTree fragments, Point pointCssPx, Point scrollCssPx, IReadOnlyDictionary<Node, Point>? scrollOffsets) =>
+                inner.HitTest(fragments, pointCssPx, scrollCssPx, scrollOffsets);
+
+            public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx) => inner.HitTestText(fragments, pointCssPx);
+
+            public IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range) => inner.GetSelectionRects(fragments, range);
+        }
+    }
+}

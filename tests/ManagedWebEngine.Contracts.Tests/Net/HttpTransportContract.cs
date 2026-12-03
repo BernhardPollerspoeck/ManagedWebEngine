@@ -34,6 +34,31 @@ public abstract class HttpTransportContract
     }
 
     [Fact]
+    public async Task Origin_and_referrer_of_the_request_go_out_as_its_origin_and_referer_headers_and_none_without_them()
+    {
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", "ok"));
+        Url.TryParse(server.Url("/cors"), null, out var url);
+        var transport = CreateTransport();
+
+        await using (await transport.SendAsync(new HttpRequest(url!, "GET", new HeaderList())
+        {
+            Mode = RequestMode.Cors, Credentials = RequestCredentials.Omit, Origin = "http://a.test:8080",
+            Referrer = "http://a.test:8080/page",
+        }, Token))
+        {
+        }
+
+        await using (await transport.SendAsync(new HttpRequest(url!, "GET", new HeaderList()), Token))
+        {
+        }
+
+        Assert.Equal("http://a.test:8080", server.Received[0].Header("Origin"));
+        Assert.Equal("http://a.test:8080/page", server.Received[0].Header("Referer"));
+        Assert.Null(server.Received[1].Header("Origin"));
+        Assert.Null(server.Received[1].Header("Referer"));
+    }
+
+    [Fact]
     public async Task Http10_response_reports_http10()
     {
         await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.0 200 OK", "old"));

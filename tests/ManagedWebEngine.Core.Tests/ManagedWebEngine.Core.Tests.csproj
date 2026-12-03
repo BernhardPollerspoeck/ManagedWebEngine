@@ -8,9 +8,15 @@
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
     <!-- The real HTTP transport against the local echo server of the form submission tests (FormSubmissionTests.cs). -->
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
+    <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Security\ManagedWebEngine.Security.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
+    <!-- The Kestrel WebSocket echo server of the WebSocket tests (WebSocketTests.cs). -->
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalWebSocketServer.cs" Link="LocalWebSocketServer.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations for the selection tests, which render real text (TextSelectionTests.cs), and for the script
@@ -21,6 +27,7 @@
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
+    <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Compositor\ManagedWebEngine.Compositor.csproj" />
     <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
   </ItemGroup>
 </Project>

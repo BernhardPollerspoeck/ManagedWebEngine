@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Html.AngleSharp;
@@ -19,6 +20,7 @@ using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
+using ManagedWebEngine.UrlCheck;
 
 namespace ManagedWebEngine.Host.Demo;
 
@@ -27,13 +29,18 @@ namespace ManagedWebEngine.Host.Demo;
 /// </summary>
 internal static class DemoEngine
 {
-    /// <summary>Starts an in-process engine with the first implementations of every contract and the system fonts.</summary>
-    public static IEngineConnection Start()
+    /// <summary>
+    /// Starts an in-process engine with the first implementations of every contract and the system fonts. <paramref name="urlCheck"/>
+    /// is the host's URL check (a web view's <c>UrlCheck</c>); the repository has none, so the demo starts without one.
+    /// </summary>
+    public static IEngineConnection Start(IUrlCheck? urlCheck = null)
     {
         var fonts = new HarfBuzzFontSystem();
+        var paint = new SkiaPaintBackend();
         return InProcessEngine.Start(new EngineServices
         {
             Http = new HttpClientTransport(),
+            WebSockets = new ClientWebSocketTransport(),
             Cookies = new InMemoryCookieStore(),
             HttpCache = new MemoryHttpCache(),
             Html = new AngleSharpHtmlParser(),
@@ -47,10 +54,13 @@ internal static class DemoEngine
             FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
                 new FlexFormattingContext(), new TableFormattingContext(), new GridFormattingContext()),
             PaintPhase = new PaintPhase(),
-            Paint = new SkiaPaintBackend(),
+            Paint = paint,
+            Compositor = new LayerCompositor(paint),
+            Canvas = new SkiaCanvas2DBackend(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),
+            UrlCheck = urlCheck,
         });
     }
 

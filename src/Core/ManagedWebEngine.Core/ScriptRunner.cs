@@ -3,6 +3,7 @@ using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html;
+using ManagedWebEngine.Net;
 using ManagedWebEngine.Script;
 
 namespace ManagedWebEngine.Core;
@@ -19,7 +20,11 @@ namespace ManagedWebEngine.Core;
 internal sealed partial class ScriptRunner : IScriptHost, IDisposable
 {
     private readonly IScriptRealm _realm;
+    private readonly IScriptEngine _engine;
     private readonly BrowsingContext? _context;
+    private readonly Func<string, Task<ScriptSource?>> _loadScript;
+    private readonly DedicatedWorker? _worker;
+    private readonly List<DedicatedWorker> _workers = [];
     private readonly Document _document;
     private readonly IHtmlParser _htmlParser;
     private readonly ICssParser _cssParser;
@@ -29,6 +34,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     private readonly Func<string, string, string?> _resolveModule;
     private readonly Func<string, TimeSpan?, ScriptSource?> _loadModule;
     private readonly Func<ScriptRequest, CancellationToken, Task<ScriptResponse>> _fetch;
+    private readonly Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? _connectWebSocket;
     private readonly Queue<ScriptCallback> _microtasks = new();
     private readonly Dictionary<int, ScriptTimer> _timers = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -49,15 +55,30 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     /// script's time limit; null for no limit); null if it failed to load or did not arrive in time.
     /// </param>
     /// <param name="fetch">A script's request (fetch, XMLHttpRequest) through the page's loader; faults for a network error.</param>
+    /// <param name="loadScript">
+    /// A worker's script (its main script, the modules it imports, importScripts) through the page's loader, started on the
+    /// engine thread; null if it failed to load (the page's console says why).
+    /// </param>
+    /// <param name="worker">Set: the runner of this dedicated worker's global scope, on the worker's thread (no DOM).</param>
+    /// <param name="connectWebSocket">
+    /// A script's WebSocket connection (URL, subprotocols) through the page's proxy with its cookies; faults for a failed
+    /// connection. Null: every connection fails.
+    /// </param>
     public ScriptRunner(IScriptEngine engine, Document document, IHtmlParser htmlParser, ICssParser cssParser, IStyleEngine styleEngine,
         ScriptLimits limits,
         Action<ConsoleLevel, string, string, int> console,
         Func<string, string, string?> resolveModule, Func<string, TimeSpan?, ScriptSource?> loadModule,
         Func<ScriptRequest, CancellationToken, Task<ScriptResponse>> fetch,
-        BrowsingContext? context = null)
+        Func<string, Task<ScriptSource?>> loadScript,
+        BrowsingContext? context = null, DedicatedWorker? worker = null,
+        Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null)
     {
+        _engine = engine;
+        _loadScript = loadScript;
+        _worker = worker;
         _context = context;
         _fetch = fetch;
+        _connectWebSocket = connectWebSocket;
         _limits = limits;
         _console = console;
         _document = document;
@@ -66,7 +87,13 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         _styleEngine = styleEngine;
         _resolveModule = resolveModule;
         _loadModule = loadModule;
-        _realm = engine.CreateRealm(new ScriptRealmOptions(document.Url.Href, this) { Limits = limits, Document = document });
+        _realm = engine.CreateRealm(new ScriptRealmOptions(document.Url.Href, this)
+        {
+            Limits = limits,
+            Document = worker is null ? document : null,
+            Worker = worker is null ? null : new ScriptWorkerScope(worker.WorkerPort, worker.Name),
+            Cancellation = worker?.Cancellation ?? default,
+        });
     }
 
     /// <summary>Runs a classic script, reports an error to the console, then performs a microtask checkpoint.</summary>
@@ -384,11 +411,18 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         }
 
         _disposed = true;
+        foreach (var started in _workers)
+        {
+            started.Terminate();
+        }
+
+        _workers.Clear();
         _wake?.Cancel();
         _wake?.Dispose();
         _wake = null;
         _timers.Clear();
         _microtasks.Clear();
+        CloseWebSockets();
         _realm.Dispose();
     }
 
@@ -470,6 +504,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         {
             var text = error.Kind == ScriptErrorKind.Limit ? error.Message : $"Uncaught {error.Message}";
             _console(ConsoleLevel.Error, text, error.Url, error.Line);
+            _worker?.ReportError(error with { Message = text });
         }
     }
 

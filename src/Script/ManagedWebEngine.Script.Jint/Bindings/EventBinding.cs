@@ -77,7 +77,7 @@ internal sealed partial class DomBindings
         return wrapper;
     }
 
-    private void DefineEvents()
+    private void DefineEvents(string globalInterface)
     {
         var target = Interface("EventTarget", null, (prototype, _) => new TargetWrapper(this, new EventTarget(), prototype));
         Method(target, "addEventListener", 2, (t, args) =>
@@ -118,7 +118,7 @@ internal sealed partial class DomBindings
         });
 
         // The window: the global object inherits from Window.prototype and so from EventTarget.prototype.
-        var window = Interface("Window", "EventTarget");
+        var window = Interface(globalInterface, "EventTarget");
         Engine.Global.Prototype = window;
 
         // Bare calls (addEventListener(...)) resolve on the global object itself: Jint's global scope does not look

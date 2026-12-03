@@ -192,7 +192,7 @@ internal sealed class TimelinePage
     private static readonly StyleEnvironment Environment = new(new Size(800, 600), 1);
     private readonly AngleSharpStyleEngine _engine;
 
-    public TimelinePage(string css, double? fixedTime = null)
+    public TimelinePage(string css, double? fixedTime = null, string boxTag = "div")
     {
         var parser = new AngleSharpCssParser();
         _engine = new AngleSharpStyleEngine(parser);
@@ -202,7 +202,7 @@ internal sealed class TimelinePage
         Document.AppendChild(html);
         html.AppendChild(Document.CreateElement("head"));
         html.AppendChild(body);
-        Box = Document.CreateElement("div");
+        Box = Document.CreateElement(boxTag);
         Box.SetAttribute("id", "box");
         body.AppendChild(Box);
         _engine.SetStyleSheets(Document, [parser.ParseStyleSheet(css, new CssParseOptions(Document.Url, CssOrigin.Author))]);

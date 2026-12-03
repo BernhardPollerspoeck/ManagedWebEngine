@@ -18,10 +18,17 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   reftests and all their non-test files (support pages and scripts the tests load from script). With them the files the
   pages, references and style sheets name in `src`, `href`, `data`, `url()` and `@import`, recursively, also outside the
   directories (e.g. `/common/`, `/resources/`), and `resources/testharness.js`.
+- Canvas (#1200), at the same commit: the testharness.js tests and reftests of `html/canvas/element/` in `compositing`,
+  `conformance-requirements`, `drawing-images-to-the-canvas`, `drawing-rectangles-to-the-canvas`,
+  `fill-and-stroke-styles`, `line-styles`, `path-objects`, `pixel-manipulation`, `shadows`, `text`, `the-canvas-state`
+  and `transformations` (only these: the other folders test WebGL, filters, layers, video, wide gamut or HDR, out of
+  scope), with `html/canvas/resources/` and the files they name, recursively (images in `/images/`, fonts in `/fonts/`).
+  Left out as above: tentative, `.sub.`, `-manual` and the `.worker.js` tests. Their testharness.js pages run in the
+  nightly run of every page (`--wpt-testharness-all`), not in the default one.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
-- The runner's reftest run takes the reftests of `css/` and of the JavaScript directories; its testharness run takes
+- The runner's reftest run takes the reftests of `css/`, of the JavaScript directories and of `html/canvas/`; its testharness run takes
   every testharness.js page that is no reftest.
 - Left out: the `.any.js`, `.window.js` and `.worker.js` tests of the JavaScript directories (they need the WPT
   server's generated wrapper pages; listed in `needs-javascript.txt`, counted in the report); `-print`, `-manual` and `-crash` tests and paged-media

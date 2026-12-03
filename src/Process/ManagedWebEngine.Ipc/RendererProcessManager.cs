@@ -130,6 +130,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 case SetInspectMode mode:
                     page.InspectMode = mode.Enabled;
                     break;
+                case SetNetworkEnabled network:
+                    page.NetworkEnabled = network.Enabled;
+                    break;
                 case ClosePage:
                     _pages.Remove(message.Page);
                     EndFrames(page);
@@ -249,7 +252,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     }
 
     // Called under _lock: a new renderer process for the page, which gets CreatePage first and then the queued messages. After
-    // a crash the new engine also gets the inspector state of the old one; the host's inspector hears that the old document
+    // a crash the new engine also gets the inspector and network state of the old one; the host's inspector hears that the old document
     // (and every node id of it) is gone, so it asks again.
     private void Start(PageState page, HostMessage[] first)
     {
@@ -262,6 +265,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         [
             .. page.InspectorEnabled ? [new SetInspectorEnabled(id, true)] : Array.Empty<HostMessage>(),
             .. page.InspectMode ? [new SetInspectMode(id, true)] : Array.Empty<HostMessage>(),
+            .. page.NetworkEnabled ? [new SetNetworkEnabled(id, true)] : Array.Empty<HostMessage>(),
             .. page.InitScripts is { } initScripts ? [initScripts] : Array.Empty<HostMessage>(),
         ];
         foreach (var message in (HostMessage[])[page.Create, .. restore, .. first])
@@ -650,6 +654,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         public bool InspectorEnabled { get; set; }
 
         public bool InspectMode { get; set; }
+
+        /// <summary>The host asked for the network events (<see cref="SetNetworkEnabled"/>).</summary>
+        public bool NetworkEnabled { get; set; }
 
         /// <summary>The host's scripts for every new document (<see cref="SetInitScripts"/>).</summary>
         public SetInitScripts? InitScripts { get; set; }

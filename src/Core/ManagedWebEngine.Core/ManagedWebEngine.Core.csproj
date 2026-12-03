@@ -17,7 +17,10 @@
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout.Abstractions\ManagedWebEngine.Layout.Abstractions.csproj" />
     <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />
     <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />
     <!-- The accessibility tree: a library of the engine without a contract of its own (design section 6). -->
     <ProjectReference Include="..\..\Accessibility\ManagedWebEngine.Accessibility\ManagedWebEngine.Accessibility.csproj" />
+    <!-- The same-origin, referrer and CORS logic: a library of the engine without a contract of its own (design section 6). -->
+    <ProjectReference Include="..\..\Security\ManagedWebEngine.Security\ManagedWebEngine.Security.csproj" />
   </ItemGroup>
 </Project>

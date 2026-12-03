@@ -34,6 +34,19 @@ public sealed class Document : Node
     public Url Url { get; set; }
 
     /// <summary>
+    /// The document's origin: the origin of its URL unless the engine set another (about:blank and about:srcdoc inherit the
+    /// origin of the document that created them). Kept for the document's lifetime, so an opaque origin stays same origin
+    /// with itself.
+    /// </summary>
+    public Origin Origin
+    {
+        get => _origin ??= Url.Origin;
+        set => _origin = value;
+    }
+
+    private Origin? _origin;
+
+    /// <summary>
     /// The document's window as an event target (HTML <c>defaultView</c>): the last step of an event's path from a node of
     /// this document, except for <c>load</c>. Null for a document without a browsing context; the script realm of a
     /// document sets it.

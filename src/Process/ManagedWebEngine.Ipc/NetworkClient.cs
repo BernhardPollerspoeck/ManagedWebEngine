@@ -33,6 +33,7 @@ public sealed class NetworkClient : IAsyncDisposable
         _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10);
         Http = new Transport(this);
         Cookies = new CookieStore(this);
+        WebSockets = new WebSocketTransport(this);
         Cache = new HttpCache(this);
     }
 
@@ -47,12 +48,16 @@ public sealed class NetworkClient : IAsyncDisposable
         _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10);
         Http = new Transport(this);
         Cookies = new CookieStore(this);
+        WebSockets = new WebSocketTransport(this);
         Cache = new HttpCache(this);
     }
 
     public IHttpTransport Http { get; }
 
     public ICookieStore Cookies { get; }
+
+    /// <summary>The WebSocket connections of the renderer's pages, opened by the network process.</summary>
+    public IWebSocketTransport WebSockets { get; }
 
     public IHttpCache Cache { get; }
 
@@ -159,6 +164,26 @@ public sealed class NetworkClient : IAsyncDisposable
         await connection.WriteAsync(NetworkWire.Message(NetworkMessageKind.Send, id, w => w.WriteRequest(request)), cancellationToken)
             .ConfigureAwait(false);
         return await pending.Head.Task.ConfigureAwait(false);
+    }
+
+    private async Task<IWebSocketConnection> ConnectWebSocketAsync(WebSocketRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        var connection = await ConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var id = Interlocked.Increment(ref _nextId);
+        var socket = new PendingWebSocket(connection, id);
+        connection.Add(id, socket);
+        await using var registration = cancellationToken.Register(() =>
+        {
+            if (socket.Opened.TrySetCanceled(cancellationToken))
+            {
+                connection.Cancel(id);
+            }
+        }).ConfigureAwait(false);
+        await connection.WriteAsync(NetworkWire.Message(NetworkMessageKind.WebSocketConnect, id, w => w.WriteWebSocketRequest(request)),
+            cancellationToken).ConfigureAwait(false);
+        return await socket.Opened.Task.ConfigureAwait(false);
     }
 
     private static NetException Lost() => new(NetErrorKind.ConnectionReset, "The connection to the network process broke.");
@@ -311,6 +336,113 @@ public sealed class NetworkClient : IAsyncDisposable
         }
 
         public override void Fail(Exception exception) => Result.TrySetException(exception);
+    }
+
+    private sealed class WebSocketTransport(NetworkClient client) : IWebSocketTransport
+    {
+        public Task<IWebSocketConnection> ConnectAsync(WebSocketRequest request, CancellationToken cancellationToken) =>
+            client.ConnectWebSocketAsync(request, cancellationToken);
+    }
+
+    /// <summary>
+    /// A WebSocket connection in the network process: opened, then its messages (up to the close message) in a channel;
+    /// sends and the closing handshake go out as messages in order; disposing aborts it there.
+    /// </summary>
+    private sealed class PendingWebSocket(Connection connection, int id) : Pending, IWebSocketConnection
+    {
+        private readonly Channel<WebSocketMessage> _messages = Channel.CreateUnbounded<WebSocketMessage>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+
+        public TaskCompletionSource<IWebSocketConnection> Opened { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string Subprotocol { get; private set; } = string.Empty;
+
+        public string Extensions { get; private set; } = string.Empty;
+
+        public HeaderList ResponseHeaders { get; private set; } = new();
+
+        public override bool Receive(NetworkMessageKind kind, ArraySegment<byte> payload)
+        {
+            switch (kind)
+            {
+                case NetworkMessageKind.WebSocketOpened:
+                    using (var reader = NetworkWire.Reader(payload))
+                    {
+                        Subprotocol = reader.ReadString();
+                        Extensions = reader.ReadString();
+                        ResponseHeaders = reader.ReadHeaders();
+                    }
+
+                    Opened.TrySetResult(this);
+                    return false;
+                case NetworkMessageKind.WebSocketMessage:
+                    WebSocketMessage message;
+                    using (var reader = NetworkWire.Reader(payload))
+                    {
+                        message = reader.ReadWebSocketMessage();
+                    }
+
+                    _messages.Writer.TryWrite(message);
+                    if (message.Type != WebSocketMessageType.Close)
+                    {
+                        return false;
+                    }
+
+                    _messages.Writer.TryComplete();
+                    return true;
+                case NetworkMessageKind.Failed:
+                    Fail(Failure(payload));
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public override void Fail(Exception exception)
+        {
+            if (!Opened.TrySetException(exception))
+            {
+                _messages.Writer.TryComplete(exception);
+            }
+        }
+
+        public Task SendAsync(WebSocketMessageType type, ReadOnlyMemory<byte> data, CancellationToken cancellationToken) =>
+            connection.WriteAsync(NetworkWire.Message(NetworkMessageKind.WebSocketSend, id, w =>
+            {
+                w.Write((byte)type);
+                w.WriteBytes(data.Span);
+            }), cancellationToken);
+
+        public async Task<WebSocketMessage> ReceiveAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await _messages.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (ChannelClosedException closed)
+            {
+                throw closed.InnerException as NetException ?? new NetException(NetErrorKind.ConnectionReset, "The WebSocket connection is closed.");
+            }
+        }
+
+        public Task CloseAsync(int? code, string reason, CancellationToken cancellationToken) =>
+            connection.WriteAsync(NetworkWire.Message(NetworkMessageKind.WebSocketClose, id, w =>
+            {
+                w.Write(code is not null);
+                if (code is { } value)
+                {
+                    w.Write(value);
+                }
+
+                w.Write(reason);
+            }), cancellationToken);
+
+        public ValueTask DisposeAsync()
+        {
+            connection.Cancel(id);
+            _messages.Writer.TryComplete();
+            return ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>A request: its head, then its body as chunks in <see cref="BodyStream"/>.</summary>

@@ -81,6 +81,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.PopState(popState.Url, popState.State);
                 break;
 
+            case ContinueToUnsafeUrl proceed when _pages.TryGetValue(proceed.Page, out var page):
+                page.ContinueToUnsafeUrl(proceed.Url);
+                break;
+
             case SetHistoryLength history when _pages.TryGetValue(history.Page, out var page):
                 page.SetHistoryLength(history.Length);
                 break;
@@ -152,6 +156,14 @@ internal sealed class Engine : IAsyncDisposable
 
             case PerformAccessibilityAction action when _pages.TryGetValue(action.Page, out var page):
                 page.PerformAccessibilityAction(action.Node, action.Action);
+                break;
+
+            case SetNetworkEnabled network when _pages.TryGetValue(network.Page, out var page):
+                page.Network.Enabled = network.Enabled;
+                break;
+
+            case GetResponseBody request when _pages.TryGetValue(request.Page, out var page):
+                _connection.Publish(page.Network.Body(request.RequestId, request.NetworkRequestId));
                 break;
 
             case SetInspectorEnabled inspector when _pages.TryGetValue(inspector.Page, out var page):
