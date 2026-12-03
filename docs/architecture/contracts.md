@@ -1350,6 +1350,7 @@ public sealed record EngineServices                  // composition root input; 
     public required IPaintBackend Paint { get; init; }
     public required IImageDecoder Images { get; init; }
     public Action<PageId, RenderTimings>? Timings { get; init; }   // optional: phase timings before each frame, on the engine thread (#1166)
+    public IUrlCheck? UrlCheck { get; init; }      // optional: the host's URL check before every document load (#1194, section 9.42)
 }
 
 // Phase durations of a page's navigation, summed over its frames; Total is wall time from the navigation's start (#1166).
@@ -1483,6 +1484,7 @@ ManagedWebEngine.Images.Abstractions     → Dom
 ManagedWebEngine.Paint.Abstractions      → Dom, Text.Abstractions, Images.Abstractions
 ManagedWebEngine.Layout.Abstractions     → Dom, Css.Abstractions, Text.Abstractions, Images.Abstractions, Paint.Abstractions
 ManagedWebEngine.Host.Abstractions       (no references)
+ManagedWebEngine.UrlCheck.Abstractions   (no references; the host's URL check, #1194)
 
 ManagedWebEngine.Net.HttpClient          → Net.Abstractions, Dom
 ManagedWebEngine.Net.Cookies             → Net.Abstractions, Dom
@@ -1500,7 +1502,7 @@ ManagedWebEngine.Accessibility           → Dom, Css.Abstractions, Layout.Abstr
 
 ManagedWebEngine.Security                → Dom, Net.Abstractions   (origin, same-site, referrer policy and CORS logic; a library of the engine, no contract of its own)
 
-ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, Accessibility, Security
+ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, UrlCheck.Abstractions, Accessibility, Security
 
 ManagedWebEngine.Sandbox.Abstractions    (no references; the renderer sandbox's options)
 ManagedWebEngine.Sandbox.Linux           → Sandbox.Abstractions (seccomp filter, descriptor passing, the namespace launcher's logic; no package)
@@ -1510,7 +1512,7 @@ ManagedWebEngine.Renderer                → Ipc, Sandbox.Linux, Host.Abstractio
 ManagedWebEngine.Network                 → Ipc, Net.Abstractions, Net.HttpClient, Net.Cookies, Net.Cache (composition root only)
 
 ManagedWebEngine.Host.Headless           → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer, Network, Sandbox.Linux.Launcher
-ManagedWebEngine.Host.Avalonia           → Host.Abstractions + Avalonia (the WebView control; no engine)
+ManagedWebEngine.Host.Avalonia           → Host.Abstractions, UrlCheck.Abstractions + Avalonia (the WebView control; no engine; its UrlCheck property hands the host's check to the composition root, #1194)
 ManagedWebEngine.Host.Avalonia.DevTools  → Host.Abstractions + Avalonia (the DevToolsView inspector control; no engine)
 ManagedWebEngine.Host.Demo               → Host.Abstractions, Core, all implementations (composition root only), Ipc, Renderer, Network, Sandbox.Linux.Launcher + Host.Avalonia, Host.Avalonia.DevTools, Avalonia
 ManagedWebEngine.Host.Web                → Host.Abstractions, Host.Headless (its composition root, PNG encoder and full-page renderer) + ASP.NET Core shared framework (the test browser)
@@ -2410,3 +2412,17 @@ Not covered here: site isolation, a GPU process, Flatpak and snap. The namespace
 | 4.8 | — | about:blank and about:srcdoc documents of a nested context inherit the origin and the referrer policy of their parent's document | ticket #1191 |
 | — | — | not done: `mode: 'no-cors'` of fetch (the script request carries no mode, so every fetch is cors: stricter, never more open), opaque origins of sandboxed iframes (#1185 not merged), SecurityError on cross-origin `contentWindow`/`contentDocument` (#1185 and #1170 not merged), Origin and Referer of form submissions and iframe navigations, the vendored WPT `fetch/api/cors` subset (its pages need wptserve's Python handlers and a second host, which the static WPT runner does not serve) | follow-up |
 | 8 | — | `tests/ManagedWebEngine.Security.Tests` (origins, same-site, every referrer policy, CORS logic, preflight cache) and `CorsTests` in Core.Tests (the loader against two local servers: allowed, denied, preflight and its cache, credentials, exposed headers, a redirect to another origin with the tainted origin, no-cors and same-origin modes); `FetchTests` reads an allowed and a denied cross-origin response from a page; `EndToEndTests` renders a page with a web font and an `<img crossorigin>` from a second server, each once allowed and once refused (screenshot `security/cors-fonts-and-images.png`) | ticket #1191 |
+
+### 9.42 The host's URL check (#1194)
+
+The engine ships only the contract; the host fills it in (Vandle: Google Safe Browsing, closed source, its keys and terms of use) or leaves it empty. The repository has no implementation, only the test double `ScriptedUrlCheck` (`tests/ManagedWebEngine.TestDoubles`), which runs the contract tests (`Contracts.Tests/Security/UrlCheckContract.cs`).
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 6 | — | new contract `src/Security/ManagedWebEngine.UrlCheck.Abstractions` (namespace `ManagedWebEngine.UrlCheck`, no references, no package): `IUrlCheck.CheckAsync(string url, CancellationToken) → ValueTask<UrlVerdict>`, `UrlVerdict { Safe, Malware, Phishing, UnwantedSoftware, Unknown }` | own types only; the URL as an absolute string so the Avalonia control can name the contract without the DOM assembly |
+| 4.8 Core | — | `EngineServices.UrlCheck` (optional). Before the document request of every top-level and iframe navigation to an `http`/`https` URL, the navigation waits for the verdict, at most **2 s** (`BrowsingContext.UrlCheckTimeout`). Timeout, `Unknown`, `Safe` and a check that throws load the document (**fail open**); a timeout or exception also writes a warning console line. Other schemes (`file:`, `about:`, `data:`, srcdoc) are not checked. Every redirect target of the document request is checked the same way before it is requested (`ResourceLoader.LoadAsync`'s `beforeRedirect`), so a short link or an open redirect to a flagged URL shows the warning page for the target. Without a check nothing waits | the ticket; a check before each request, not in parallel with it, so a flagged site is never contacted |
+| 4.8 Core | — | a dangerous verdict reports `NavigationFailed` with the new `NavigationError.UnsafeUrl` (top level) and commits the engine's warning page (`UrlWarningPage.cs`, red, with the threat, the URL, "Back to safety" and "Continue anyway") instead of the document; the URL is not requested | like the error page, so hosts keep their history entry and address |
+| 5 | — | the buttons are links to `about:unsafe-url-back` and `about:unsafe-url-continue`, acted on only while the frame shows its warning page. "Continue anyway" → engine message `UnsafeUrlContinueRequested(Page, Url, UrlThreat)`; the host decides and answers with host message `ContinueToUnsafeUrl(Page, Url)`: every frame showing the warning for that URL loads it without asking the check again, the top level under the blocked navigation's id (a flagged redirect target with GET). "Back to safety" in the top-level frame → engine message `UnsafeUrlBackRequested(Page, Url)`: the host leaves the page (the web view goes back, or replaces the entry with about:blank when there is none before it); in an iframe the frame shows about:blank itself | the ticket: continuing goes through the host; only the host knows its position in its history (`SetHistoryLength` gives the length only) |
+| 5 | — | new enum `UrlThreat { Malware, Phishing, UnwantedSoftware }` in Host.Abstractions | Host.Abstractions references nothing, so it cannot use `UrlVerdict` |
+| Host.Avalonia | — | `WebView.UrlCheck` (an `IUrlCheck` the host's composition root passes as `EngineServices.UrlCheck`; the view holds no engine) and the event `UnsafeUrlContinueRequested` (Handled: the host decides; otherwise the view sends `ContinueToUnsafeUrl`) | the ticket |
+| — | — | open: out of process (renderer program) and in site-isolated remote frames the host's check does not reach the engine, as `IUrlCheck` is not carried over the process boundary; only an in-process engine (the demo's `DemoEngine.Start(urlCheck)`) uses it | the ticket names the composition root only |

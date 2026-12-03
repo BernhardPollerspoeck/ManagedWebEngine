@@ -81,6 +81,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.PopState(popState.Url, popState.State);
                 break;
 
+            case ContinueToUnsafeUrl proceed when _pages.TryGetValue(proceed.Page, out var page):
+                page.ContinueToUnsafeUrl(proceed.Url);
+                break;
+
             case SetHistoryLength history when _pages.TryGetValue(history.Page, out var page):
                 page.SetHistoryLength(history.Length);
                 break;

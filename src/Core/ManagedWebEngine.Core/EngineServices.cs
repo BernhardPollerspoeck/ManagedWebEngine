@@ -7,6 +7,7 @@ using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Script;
 using ManagedWebEngine.Text;
+using ManagedWebEngine.UrlCheck;
 
 namespace ManagedWebEngine.Core;
 
@@ -43,6 +44,15 @@ public sealed record EngineServices
 
     /// <summary>SVG images; without it, an SVG image stays broken.</summary>
     public IVectorImageDecoder? VectorImages { get; init; }
+
+    /// <summary>
+    /// Optional: the host's URL check (#1194, e.g. Safe Browsing). Before the engine requests the document of a top-level or an
+    /// iframe navigation to an http or https URL, and of each of its redirect targets, it waits for the check's verdict, at most two seconds (then it loads the
+    /// document anyway: fail open, as for Unknown and for a check that throws). A dangerous verdict commits the engine's warning
+    /// page instead of the document, with "Back to safety" and "Continue anyway" (<see cref="Host.UnsafeUrlContinueRequested"/>).
+    /// Null: no check and no delay.
+    /// </summary>
+    public IUrlCheck? UrlCheck { get; init; }
 
     /// <summary>The script engine; without one the page's scripts do not run.</summary>
     public IScriptEngine? Script { get; init; }

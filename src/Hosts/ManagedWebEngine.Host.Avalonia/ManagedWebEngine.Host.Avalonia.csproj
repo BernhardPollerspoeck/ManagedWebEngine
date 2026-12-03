@@ -16,6 +16,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <!-- The URL check contract: WebView.UrlCheck hands the host's check to its composition root (#1194). -->
+    <ProjectReference Include="..\..\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" />

@@ -36,6 +36,7 @@
   </Folder>
   <Folder Name="/src/Security/">
     <Project Path="src/Security/ManagedWebEngine.Security/ManagedWebEngine.Security.csproj" />
+    <Project Path="src/Security/ManagedWebEngine.UrlCheck.Abstractions/ManagedWebEngine.UrlCheck.Abstractions.csproj" />
   </Folder>
   <Folder Name="/src/Accessibility/">
     <Project Path="src/Accessibility/ManagedWebEngine.Accessibility/ManagedWebEngine.Accessibility.csproj" />

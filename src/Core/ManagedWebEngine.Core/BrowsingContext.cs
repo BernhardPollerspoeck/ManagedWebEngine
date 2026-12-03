@@ -11,6 +11,7 @@ using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
 using ManagedWebEngine.Script;
 using ManagedWebEngine.Security;
+using ManagedWebEngine.UrlCheck;
 
 namespace ManagedWebEngine.Core;
 
@@ -26,6 +27,9 @@ internal sealed class BrowsingContext : IDisposable
     internal const int MaxDepth = 8;
 
     private const int MaxImportDepth = 5;
+
+    /// <summary>How long a navigation waits for the host's URL check before it loads the document anyway (fail open).</summary>
+    internal static readonly TimeSpan UrlCheckTimeout = TimeSpan.FromSeconds(2);
 
     private readonly Page _page;
     private readonly ResourceLoader _loader;
@@ -214,7 +218,23 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>The method and body of the current document's navigation (null for GET); a reload sends them again.</summary>
     public DocumentRequest? CurrentRequest { get; private set; }
 
-    public void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request = null)
+    private (string Url, UrlThreat Threat, Document Document)? _urlWarning;
+
+    /// <summary>The URL and threat of the URL check's warning page while the context shows it; null otherwise.</summary>
+    public (string Url, UrlThreat Threat)? UrlWarning =>
+        _urlWarning is { } warning && Document == warning.Document ? (warning.Url, warning.Threat) : null;
+
+    /// <summary>Loads the URL of the shown warning page after all, without asking the URL check again, under the same navigation.</summary>
+    public void ContinueToUnsafeUrl()
+    {
+        if (UrlWarning is { } warning)
+        {
+            // A flagged redirect target is loaded with GET; the method and body belong to the navigation's first URL.
+            Navigate(_navigation, warning.Url, revalidate: false, warning.Url == _currentUrl ? CurrentRequest : null, skipUrlCheck: true);
+        }
+    }
+
+    public void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request = null, bool skipUrlCheck = false)
     {
         Stop();
         CurrentRequest = request;
@@ -225,7 +245,7 @@ internal sealed class BrowsingContext : IDisposable
         _loading = loading;
         _navigation = navigation;
         _currentUrl = url;
-        _ = NavigateAsync(navigation, url, null, loading.Token, request);
+        _ = NavigateAsync(navigation, url, null, loading.Token, request, skipUrlCheck);
     }
 
     /// <summary>Loads the document of a nested context's iframe: its srcdoc, else its src, else about:blank.</summary>
@@ -426,8 +446,9 @@ internal sealed class BrowsingContext : IDisposable
     }
 
     private async Task NavigateAsync(NavigationId navigation, string urlText, (string Html, Url Base)? srcdoc,
-        CancellationToken cancellationToken, DocumentRequest? request = null)
+        CancellationToken cancellationToken, DocumentRequest? request = null, bool skipUrlCheck = false)
     {
+        _urlWarning = null;
         try
         {
             Publish(new NavigationStarted(_page.Id, navigation, urlText));
@@ -454,10 +475,23 @@ internal sealed class BrowsingContext : IDisposable
                 return;
             }
 
+            if (!skipUrlCheck && await CheckUrlAsync(url!, cancellationToken) is { } threat)
+            {
+                await ShowUrlWarningAsync(navigation, urlText, url!, threat, cancellationToken);
+                return;
+            }
+
             LoadedResource resource;
             try
             {
-                resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request);
+                // Every redirect target is checked too, before it is requested (skipUrlCheck covers only the first URL).
+                resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
+                    beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync);
+            }
+            catch (UnsafeRedirectException blocked)
+            {
+                await ShowUrlWarningAsync(navigation, blocked.Url.Href, blocked.Url, blocked.Threat, cancellationToken);
+                return;
             }
             catch (NetException exception)
             {
@@ -497,6 +531,73 @@ internal sealed class BrowsingContext : IDisposable
             LoadsDone = !IsTop;
             _page.Publish(new EngineFault(_page.Id, $"Navigation to {urlText} failed: {exception.Message}"));
         }
+    }
+
+    /// <summary>
+    /// Asks the host's URL check about an http or https URL before its document is requested. Null (load it) without a
+    /// check, for other schemes, for Safe and Unknown, when the check throws and when it has not answered within
+    /// <see cref="UrlCheckTimeout"/> (fail open); otherwise the threat to warn about.
+    /// </summary>
+    private async Task<UrlThreat?> CheckUrlAsync(Url url, CancellationToken cancellationToken)
+    {
+        if (_page.Services.UrlCheck is not { } check || url.Scheme is not ("http" or "https"))
+        {
+            return null;
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(UrlCheckTimeout);
+        try
+        {
+            // WaitAsync: a check that ignores its token still cannot hold the navigation past the timeout.
+            var verdict = await check.CheckAsync(url.Href, timeout.Token).AsTask().WaitAsync(timeout.Token);
+            return verdict switch
+            {
+                UrlVerdict.Malware => UrlThreat.Malware,
+                UrlVerdict.Phishing => UrlThreat.Phishing,
+                UrlVerdict.UnwantedSoftware => UrlThreat.UnwantedSoftware,
+                _ => null,
+            };
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Timed out or broken: the page loads (fail open), and the page's console says why.
+            var reason = exception is OperationCanceledException
+                ? $"did not answer within {UrlCheckTimeout.TotalSeconds:0} s"
+                : $"failed ({exception.Message})";
+            _page.Publish(new ConsoleMessage(_page.Id, ConsoleLevel.Warn, $"The URL check {reason}; {url.Href} loads unchecked.", url.Href, 0));
+            return null;
+        }
+    }
+
+    /// <summary>The URL check of a redirect target: throws <see cref="UnsafeRedirectException"/> when it is flagged.</summary>
+    private async Task CheckRedirectAsync(Url target, CancellationToken cancellationToken)
+    {
+        if (await CheckUrlAsync(target, cancellationToken) is { } threat)
+        {
+            throw new UnsafeRedirectException(target, threat);
+        }
+    }
+
+    /// <summary>A redirect of a document navigation led to a URL the URL check flagged; it was not requested.</summary>
+    private sealed class UnsafeRedirectException(Url url, UrlThreat threat) : Exception($"The redirect target {url.Href} was flagged.")
+    {
+        public Url Url { get; } = url;
+
+        public UrlThreat Threat { get; } = threat;
+    }
+
+    /// <summary>Reports the blocked navigation and shows the engine's warning page for the URL check's verdict in place of the document.</summary>
+    private async Task ShowUrlWarningAsync(NavigationId navigation, string urlText, Url url, UrlThreat threat, CancellationToken cancellationToken)
+    {
+        var (title, message) = UrlWarningPage.TextOf(threat);
+        Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.UnsafeUrl, message));
+        var bytes = UrlWarningPage.Build(url.Href, title, message);
+        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        _page.AddParseTime(parseTime);
+        _urlWarning = (url.Href, threat, parsed.Document);
+        await ShowDocumentAsync(parsed.Document, null, cancellationToken);
     }
 
     /// <summary>Parses the document and measures how long it took (runs on the thread pool).</summary>

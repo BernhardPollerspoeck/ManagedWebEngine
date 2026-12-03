@@ -32,6 +32,20 @@ public sealed class WebViewLinkClickedEventArgs(string url) : EventArgs
     public bool Handled { get; set; }
 }
 
+/// <summary>
+/// "Continue anyway" was clicked on the engine's warning page for <see cref="Url"/>, which the URL check flagged with
+/// <see cref="Threat"/>. Unless a handler sets <see cref="Handled"/>, the view lets the person go on (sends
+/// <see cref="ContinueToUnsafeUrl"/>); a handler that sets it decides itself (e.g. asks first, or never allows phishing).
+/// </summary>
+public sealed class WebViewUnsafeUrlContinueRequestedEventArgs(string url, UrlThreat threat) : EventArgs
+{
+    public string Url { get; } = url;
+
+    public UrlThreat Threat { get; } = threat;
+
+    public bool Handled { get; set; }
+}
+
 /// <summary>The engine reported a fault, or talking to the engine failed unexpectedly.</summary>
 public sealed class WebViewErrorEventArgs(string message, Exception? exception) : EventArgs
 {

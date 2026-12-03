@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.UrlCheck</RootNamespace>
+    <Description>The URL check contract of ManagedWebEngine: the host plugs in a check (for example a Safe Browsing lookup) that the engine asks before it loads a document, and the engine shows a warning page for a dangerous URL.</Description>
+  </PropertyGroup>
+</Project>

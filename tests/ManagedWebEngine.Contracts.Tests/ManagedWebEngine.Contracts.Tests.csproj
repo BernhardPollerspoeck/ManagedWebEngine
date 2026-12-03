@@ -14,6 +14,7 @@
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout.Abstractions\ManagedWebEngine.Layout.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />
     <!-- The wire format of the process boundary, for the message round trips. -->
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
     <ProjectReference Include="..\..\src\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />

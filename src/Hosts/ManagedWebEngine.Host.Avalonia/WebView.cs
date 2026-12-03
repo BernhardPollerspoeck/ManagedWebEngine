@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ManagedWebEngine.UrlCheck;
 
 namespace ManagedWebEngine.Host.Avalonia;
 
@@ -117,6 +118,12 @@ public sealed class WebView : Control
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
 
+    /// <summary>
+    /// "Continue anyway" was clicked on the engine's warning page for a URL the URL check flagged; unless a handler sets
+    /// Handled, the view lets the person go on to it.
+    /// </summary>
+    public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
+
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
 
@@ -134,6 +141,14 @@ public sealed class WebView : Control
 
     /// <summary>The engine's end of the channel; set it before the view is shown. The host owns and disposes it.</summary>
     public IEngineConnection? Connection { get; set; }
+
+    /// <summary>
+    /// The host's URL check (#1194, e.g. Safe Browsing), or null for none. The view holds no engine, so the check reaches it
+    /// only through the host's composition root: the code that builds the engine for this view passes it as
+    /// EngineServices.UrlCheck (ManagedWebEngine.Core). The view itself handles the warning page's "Continue anyway"
+    /// (<see cref="UnsafeUrlContinueRequested"/>).
+    /// </summary>
+    public IUrlCheck? UrlCheck { get; set; }
 
     /// <summary>The id of the view's page on the connection (default 1); set it before the view is shown.</summary>
     public PageId Page
@@ -452,6 +467,32 @@ public sealed class WebView : Control
                 {
                     // Already an absolute URL (resolved by the engine).
                     Navigate(link.Url);
+                }
+
+                break;
+
+            case Host.UnsafeUrlContinueRequested proceed:
+                var proceedArgs = new WebViewUnsafeUrlContinueRequestedEventArgs(proceed.Url, proceed.Threat);
+                UnsafeUrlContinueRequested?.Invoke(this, proceedArgs);
+                if (!proceedArgs.Handled)
+                {
+                    // The warning page already holds the URL's history entry: the engine loads the document in its place.
+                    Send(new ContinueToUnsafeUrl(_page, proceed.Url));
+                }
+
+                break;
+
+            case UnsafeUrlBackRequested:
+                // "Back to safety": the previous entry, or about:blank in place of the flagged one when there is none.
+                if (CanGoBack)
+                {
+                    GoBack();
+                }
+                else
+                {
+                    _history.Replace("about:blank");
+                    OnHistoryChanged();
+                    SendNavigate("about:blank");
                 }
 
                 break;

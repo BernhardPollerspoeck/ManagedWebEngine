@@ -45,10 +45,11 @@ src/Process/ManagedWebEngine.Sandbox.Linux   the Linux renderer sandbox (contrac
 src/Process/ManagedWebEngine.Network   the network program: the engine's HTTP transport, cookie jar and HTTP cache in their own process (Program.cs is its composition root), serving every renderer of an engine; started by NetworkProcess (IpcEngineConnection starts one per connection unless the host passes a shared one), never by people; prints "listening" when ready and ends when its standard input closes. Hosts that reference it get it copied next to them, like the renderer
 src/Tooling/ManagedWebEngine.Mcp   the MCP server for agents (stdio): one page driven through the host messages, history kept by the server; it uses the headless host's composition root
 src/Security/ManagedWebEngine.Security   origin, same-site, referrer policy and CORS logic (preflight cache, exposed headers); a library Core uses, no contract of its own (references Dom and Net.Abstractions)
+src/Security/ManagedWebEngine.UrlCheck.Abstractions   the URL check contract (no reference, no package; contracts.md 9.42): IUrlCheck (e.g. Safe Browsing, filled in by the host, no implementation in the repo except the test double ScriptedUrlCheck), set as EngineServices.UrlCheck; Core waits for it at most 2 s before a top-level or iframe document load (fail open) and shows its warning page for a flagged URL
 src/Accessibility/ManagedWebEngine.Accessibility   the accessibility tree (roles from HTML-AAM and ARIA, accname 1.2 names, states, bounds from the fragments); a library Core uses, no contract of its own
 src/Rendering/ManagedWebEngine.Layout   own layout: box tree builder, dispatcher (atoms), Block/, Inline/, Flex/, Table/ and Grid/ formatting contexts, Positioned/ (absolute and fixed boxes, and the sticky offset the paint phase and hit testing apply without relayout); its Paint folder holds the paint phase (fragments to display list)
 tests/ManagedWebEngine.Dom.Tests      unit tests of the DOM
-tests/ManagedWebEngine.Core.Tests     unit tests of Core
+tests/ManagedWebEngine.Core.Tests     unit tests of Core; UrlCheckTests writes the screenshot `screenshots/url-check/warning-page.png` (the URL check's warning page)
 tests/ManagedWebEngine.Security.Tests   unit tests of the Security library (origins, same-site, referrer policies, CORS logic)
 tests/ManagedWebEngine.Net.HttpClient.Tests   unit tests of the HttpClient transport (test handler, no network)
 tests/ManagedWebEngine.Net.Cookies.Tests   unit tests of the cookie jar (Set-Cookie parsing, cookie dates, eviction, suffix list)
