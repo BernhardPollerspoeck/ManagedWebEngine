@@ -531,7 +531,7 @@ internal sealed class BrowsingContext : IDisposable
                 // An iframe's document is checked for mixed content against the document around it.
                 resource = (controller is null
                                ? null
-                               : await controller.FetchAsync(url!, "GET", [], "navigate", "document", cancellationToken))
+                               : await controller.FetchAsync(url!, "GET", [], "navigate", "document", null, "include", cancellationToken))
                            ?? await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
                                beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync, client: Parent?.Document?.Origin);
             }
@@ -573,7 +573,10 @@ internal sealed class BrowsingContext : IDisposable
             }
 
             Publish(new NavigationCommitted(_page.Id, navigation, resource.Url.Href, resource.Status));
-            AddServiceWorkerClient(resource.Url, controller);
+            // The navigation may have been redirected (or answered with a response of another URL): the document keeps the
+            // worker only if its own URL is still in that worker's registration; else it has no controller.
+            AddServiceWorkerClient(resource.Url,
+                controller is not null && _page.ServiceWorkers!.Match(resource.Url) == controller.Registration ? controller : null);
             _responseReferrerPolicy = Referrers.ParseHeader(resource.Headers.Get("Referrer-Policy"));
             _responseCsp = responseCsp;
             await ShowDocumentAsync(parsed.Document, null, cancellationToken);
@@ -1881,7 +1884,7 @@ internal sealed class BrowsingContext : IDisposable
 
     /// <summary>A request of the document goes to its controlling service worker first (#1199); null: to the network.</summary>
     private Task<LoadedResource?> InterceptAsync(Url url, RequestDestination destination, DocumentRequest? request,
-        CancellationToken cancellationToken)
+        RequestPolicy? policy, CancellationToken cancellationToken)
     {
         if (_serviceWorkerClient is not { Controller: { State: not ServiceWorkerState.Redundant } controller } client)
         {
@@ -1903,7 +1906,21 @@ internal sealed class BrowsingContext : IDisposable
             RequestDestination.Font => "font",
             _ => string.Empty,
         };
-        return controller.FetchAsync(url, request?.Method.ToUpperInvariant() ?? "GET", request?.Headers ?? [],
-            request is null ? "no-cors" : "cors", name, cancellationToken);
+        // The fetch event gets the whole request, so a worker that passes it on (fetch(e.request)) sends what the page sent:
+        // the body and its Content-Type (kept apart from the headers in a DocumentRequest) and the credentials mode.
+        var headers = request?.Headers.ToList() ?? [];
+        if (request?.ContentType is { } contentType && !headers.Any(h => h.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)))
+        {
+            headers.Add(new("Content-Type", contentType));
+        }
+
+        var credentials = policy?.Credentials switch
+        {
+            RequestCredentials.Omit => "omit",
+            RequestCredentials.SameOrigin => "same-origin",
+            _ => "include",
+        };
+        return controller.FetchAsync(url, request?.Method.ToUpperInvariant() ?? "GET", headers, request is null ? "no-cors" : "cors", name,
+            request?.Body, credentials, cancellationToken);
     }
 }

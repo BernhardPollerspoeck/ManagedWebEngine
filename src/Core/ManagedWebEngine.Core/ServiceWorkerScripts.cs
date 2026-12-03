@@ -214,7 +214,13 @@ internal static class ServiceWorkerScripts
           Object.defineProperty(globalThis, '__swDispatch', { value: (type, id, json) => {
             if (type === 'fetch') {
               const data = JSON.parse(json);
-              const request = new Request(data.url, { method: data.method, headers: data.headers });
+              const init = { method: data.method, headers: data.headers, credentials: data.credentials };
+              if (data.body !== null && data.method !== 'GET' && data.method !== 'HEAD') {
+                const bytes = new Uint8Array(data.body.length);
+                for (let i = 0; i < data.body.length; i++) bytes[i] = data.body.charCodeAt(i);
+                init.body = bytes;
+              }
+              const request = new Request(data.url, init);
               Object.defineProperty(request, 'mode', { value: data.mode });
               Object.defineProperty(request, 'destination', { value: data.destination });
               const event = new Event('fetch', { cancelable: true });

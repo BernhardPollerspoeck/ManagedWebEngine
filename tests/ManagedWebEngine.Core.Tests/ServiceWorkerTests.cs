@@ -64,6 +64,9 @@ public sealed class ServiceWorkerTests
                 log('passed through', await text('/other.txt'));
                 for (let i = 0; i < 100 && getComputedStyle(document.body).color !== 'rgb(1, 2, 3)'; i++) await sleep(20);
                 log('foreign style', getComputedStyle(document.body).color);
+                const posted = await fetch('/echo', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'hello' });
+                const echo = await posted.text();
+                log('posted', echo);
                 try { log('live', await text('/live')); } catch (e) { log('live failed'); }
                 return;
               }
@@ -90,9 +93,10 @@ public sealed class ServiceWorkerTests
 
         var online = await session.NavigateAsync(site.Url("/page"));
 
-        // The worker passes every request on with fetch(e.request), also the foreign style sheet without CORS headers: it still
-        // loads, as it does without a service worker.
-        Assert.Equal(["controlled activated", "cached data", "passed through other", "foreign style rgb(1, 2, 3)", "live live-2"], online);
+        // The worker passes every request on with fetch(e.request): the foreign style sheet without CORS headers still loads, as
+        // it does without a service worker, and a POST reaches the server with its body and Content-Type.
+        Assert.Equal(["controlled activated", "cached data", "passed through other", "foreign style rgb(1, 2, 3)", "posted text/plain|hello",
+            "live live-2"], online);
         Assert.Equal(1, site.Count("/data.txt"));
         Assert.Equal(1, site.Count("/other.txt"));
 
@@ -112,6 +116,11 @@ public sealed class ServiceWorkerTests
         site.Files["/page.js"] = """
             window.run = async () => {
               const container = navigator.serviceWorker;
+              if (location.hostname === 'localhost') {
+                const version = await fetch('/version');
+                log('landing', String(container.controller), 'version', version.status);
+                return;
+              }
               const registration = container.controller ? await container.getRegistration() : await container.register('/sw.js');
               const wanted = new URL(location.href).search.slice(1);
               if (!container.controller) await new Promise((resolve) => container.addEventListener('controllerchange', resolve));
@@ -139,6 +148,10 @@ public sealed class ServiceWorkerTests
         // With skipWaiting the new version takes over the page at once.
         site.Files["/sw.js"] = Versioned("v3", skipWaiting: true);
         Assert.Equal(["answers v3 active true"], await session.NavigateAsync(site.Url("/page?v3")));
+
+        // The worker lets /go through and the server redirects it to another origin (localhost instead of 127.0.0.1): the
+        // document there is not controlled by the worker, which therefore never sees its requests.
+        Assert.Equal(["landing null version 404"], await session.NavigateAsync(site.Url("/go")));
     }
 
     [Fact]
@@ -176,15 +189,15 @@ public sealed class ServiceWorkerTests
         }
 
         var active = workers.Workers(registration).Active!;
-        var first = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, token).WaitAsync(token);
-        var second = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, token).WaitAsync(token);
+        var first = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, null, "same-origin", token).WaitAsync(token);
+        var second = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, null, "same-origin", token).WaitAsync(token);
         while (active.IsRunning)
         {
             token.ThrowIfCancellationRequested();
             await Task.Delay(10, token);
         }
 
-        var afterRestart = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, token).WaitAsync(token);
+        var afterRestart = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, null, "same-origin", token).WaitAsync(token);
 
         Assert.Equal("fresh 1", Encoding.UTF8.GetString(first!.Body));
         Assert.Equal("fresh 2", Encoding.UTF8.GetString(second!.Body));
@@ -244,6 +257,10 @@ public sealed class ServiceWorkerTests
                 {
                     "/page" => LocalHttpServer.Response("HTTP/1.1 200 OK", PageHtml.Replace("{port}", Port.ToString(CultureInfo.InvariantCulture)),
                         ("Content-Type", "text/html; charset=utf-8")),
+                    "/go" => LocalHttpServer.Response("HTTP/1.1 302 Found", "",
+                        ("Location", $"http://localhost:{Port.ToString(CultureInfo.InvariantCulture)}/page?landing")),
+                    "/echo" => LocalHttpServer.Response("HTTP/1.1 200 OK", $"{request.Header("Content-Type")}|{Encoding.UTF8.GetString(request.Body)}",
+                        ("Content-Type", "text/plain")),
                     "/style.css" => LocalHttpServer.Response("HTTP/1.1 200 OK", "body { color: rgb(1, 2, 3); }", ("Content-Type", "text/css")),
                     "/data.txt" => LocalHttpServer.Response("HTTP/1.1 200 OK", "data", ("Content-Type", "text/plain")),
                     "/other.txt" => LocalHttpServer.Response("HTTP/1.1 200 OK", "other", ("Content-Type", "text/plain")),

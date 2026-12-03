@@ -92,7 +92,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// The service worker that controls the document (#1199): asked first for every http and https request but the document's
     /// own; a null result (no respondWith) sends the request to the network.
     /// </summary>
-    public Func<Url, RequestDestination, DocumentRequest?, CancellationToken, Task<LoadedResource?>>? Intercept { get; set; }
+    public Func<Url, RequestDestination, DocumentRequest?, RequestPolicy?, CancellationToken, Task<LoadedResource?>>? Intercept { get; set; }
 
     /// <summary>True during a reload: requests carry <c>Cache-Control: max-age=0</c>, so cached responses are revalidated.</summary>
     public bool Revalidate { get; set; }
@@ -159,7 +159,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 // A controlling service worker answers first; a URL that is no secure context (mixed content) is never
                 // handed to it, so the mixed content check below still applies.
                 if (destination != RequestDestination.Document && Intercept is { } intercept && ServiceWorkers.IsSecure(url)
-                    && await intercept(url, destination, request, cancellationToken) is { } handled)
+                    && await intercept(url, destination, request, policy, cancellationToken) is { } handled)
                 {
                     return handled;
                 }

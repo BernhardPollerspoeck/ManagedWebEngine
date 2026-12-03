@@ -103,8 +103,10 @@ internal sealed class ServiceWorkerVersion
     /// <c>respondWith</c>, or null if the worker did not respond (the request then goes to the network). A promise given to
     /// <c>respondWith</c> that rejects, or a value that is no Response, is a network error.
     /// </summary>
+    /// <param name="body">The request body (a POST of fetch or XHR), null for none.</param>
+    /// <param name="credentials">The credentials mode of the request: "omit", "same-origin" or "include".</param>
     public async Task<LoadedResource?> FetchAsync(Url url, string method, IReadOnlyList<KeyValuePair<string, string>> headers, string mode,
-        string destination, CancellationToken cancellationToken)
+        string destination, byte[]? body, string credentials, CancellationToken cancellationToken)
     {
         if (State == ServiceWorkerState.Redundant)
         {
@@ -114,8 +116,10 @@ internal sealed class ServiceWorkerVersion
 
         var request = JsonSerializer.Serialize(new Dictionary<string, object>
         {
-            ["url"] = url.Href, ["method"] = method, ["mode"] = mode, ["destination"] = destination,
+            ["url"] = url.Href, ["method"] = method, ["mode"] = mode, ["destination"] = destination, ["credentials"] = credentials,
             ["headers"] = headers.Select(h => new[] { h.Key, h.Value }).ToArray(),
+            // The body as a binary string (one character per byte), as the worker's scripts build the Request from it.
+            ["body"] = body is { Length: > 0 } ? Encoding.Latin1.GetString(body) : null!,
         });
         var outcome = await DispatchAsync("fetch", request, cancellationToken).ConfigureAwait(false);
         switch (outcome.Kind)
@@ -134,8 +138,8 @@ internal sealed class ServiceWorkerVersion
                 var responseUrl = meta.GetProperty("url").GetString() is { Length: > 0 } href && Url.TryParse(href, null, out var parsed)
                     ? parsed!
                     : url;
-                var body = Encoding.Latin1.GetBytes(outcome.Body ?? string.Empty);
-                return new LoadedResource(responseUrl, meta.GetProperty("status").GetInt32(), mimeType, charset, body)
+                var responseBody = Encoding.Latin1.GetBytes(outcome.Body ?? string.Empty);
+                return new LoadedResource(responseUrl, meta.GetProperty("status").GetInt32(), mimeType, charset, responseBody)
                 {
                     Headers = responseHeaders, StatusText = meta.GetProperty("statusText").GetString() ?? string.Empty,
                 };
