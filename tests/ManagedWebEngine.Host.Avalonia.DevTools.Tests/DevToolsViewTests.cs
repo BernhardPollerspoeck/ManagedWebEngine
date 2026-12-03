@@ -238,6 +238,89 @@ public sealed class DevToolsViewTests
         view.HandleMessage(new DomChildren(Page, engine.Sent.OfType<GetDomChildren>().Last().RequestId, Body.NodeId, [Paragraph], []));
     }
 
+    [Fact]
+    public Task Console_shows_page_lines_by_level_and_evaluate_shows_the_result_and_expands_objects() => Run((view, engine) =>
+    {
+        Assert.Contains(new SetNetworkEnabled(Page, true), engine.Sent);
+        view.HandleMessage(new ConsoleMessage(Page, ConsoleLevel.Log, "hello", "https://site.test/js/app.js", 3));
+        view.HandleMessage(new ConsoleMessage(Page, ConsoleLevel.Error, "broken", "https://site.test/js/app.js", 7));
+        Assert.Contains("hello", Texts(view.ConsoleLines));
+        Assert.Contains("app.js:7", Texts(view.ConsoleLines));
+
+        view.LevelFilter.SelectedIndex = 1; // errors only
+        Assert.Equal([false, true], view.ConsoleLines.Children.Select(c => c.IsVisible));
+        view.LevelFilter.SelectedIndex = 0;
+
+        view.ConsoleInput.Text = "1 + 1";
+        view.SubmitConsoleInput();
+        var evaluate = Assert.IsType<EvaluateScript>(engine.Sent[^1]);
+        Assert.Equal("1 + 1", evaluate.Expression);
+        Assert.Equal("", view.ConsoleInput.Text);
+        view.HandleMessage(new ScriptEvaluated(Page, evaluate.RequestId, new RemoteValue("number", null, null, "2", "2", null, null), null));
+        Assert.Equal("2", Texts(view.ConsoleLines)[^1]);
+
+        // An object: a tree whose item asks for the properties when expanded.
+        view.ConsoleInput.Text = "({ a: 1 })";
+        view.SubmitConsoleInput();
+        var second = Assert.IsType<EvaluateScript>(engine.Sent[^1]);
+        view.HandleMessage(new ScriptEvaluated(Page, second.RequestId, new RemoteValue("object", null, "Object", "Object", null, null, "obj-1"), null));
+        var item = view.ConsoleLines.GetLogicalDescendants().OfType<TreeViewItem>().Single(i => (string?)i.Header == "Object");
+        item.IsExpanded = true;
+        var properties = Assert.IsType<GetRemoteProperties>(engine.Sent[^1]);
+        Assert.Equal("obj-1", properties.ObjectId);
+        view.HandleMessage(new RemoteProperties(Page, properties.RequestId,
+            [new RemoteProperty("a", new RemoteValue("number", null, null, "1", "1", null, null), true, true, true, true)], null));
+        Assert.Equal(["a: 1"], item.Items.OfType<TreeViewItem>().Select(i => (string?)i.Header));
+
+        // The history: Up brings the last expression back.
+        view.StepHistory(-1);
+        Assert.Equal("({ a: 1 })", view.ConsoleInput.Text);
+        view.StepHistory(-1);
+        Assert.Equal("1 + 1", view.ConsoleInput.Text);
+    });
+
+    [Fact]
+    public Task Network_rows_appear_in_order_and_the_detail_shows_headers_and_the_response() => Run((view, engine) =>
+    {
+        view.HandleMessage(new NetworkRequestStarted(Page, 1, "GET", "https://site.test/", NetworkResourceType.Document, "", 0));
+        view.HandleMessage(new NetworkRequestStarted(Page, 2, "GET", "https://site.test/css/site.css", NetworkResourceType.Stylesheet,
+            "https://site.test/", 0));
+        view.HandleMessage(new NetworkRequestStarted(Page, 3, "GET", "https://site.test/missing.png", NetworkResourceType.Image,
+            "https://site.test/", 0));
+        view.HandleMessage(new NetworkResponseReceived(Page, 2, "https://site.test/css/site.css", 200, "OK", "text/css",
+            [new NetworkHeader("Content-Type", "text/css")]));
+        view.HandleMessage(new NetworkRequestFinished(Page, 2, 1500, 4, 6));
+        view.HandleMessage(new NetworkRequestFailed(Page, 3, "Connection refused", false, 2));
+
+        var rows = view.Requests.Items.Cast<ListBoxItem>().ToList();
+        Assert.Equal([1L, 2L, 3L], rows.Select(r => (long)r.Tag!));
+        Assert.Equal(["site.css", "GET", "200", "stylesheet", "1.5 kB", "6 ms"], Texts(rows[1]));
+        Assert.Equal("(pending)", Texts(rows[0])[2]);
+        Assert.Equal("(failed)", Texts(rows[2])[2]);
+
+        view.TypeFilter.SelectedIndex = 1 + (int)NetworkResourceType.Image;
+        Assert.Equal([false, false, true], rows.Select(r => r.IsVisible));
+        view.TypeFilter.SelectedIndex = 0;
+
+        view.Requests.SelectedItem = rows[1];
+        var body = Assert.IsType<GetResponseBody>(engine.Sent[^1]);
+        Assert.Equal(2, body.NetworkRequestId);
+        view.HandleMessage(new ResponseBody(Page, body.RequestId, 2, true, "text/css", "p { color: red }"u8.ToArray()));
+        var detail = string.Join("\n", view.RequestDetail.Children.OfType<TextBlock>().Select(t =>
+            t.Inlines is { Count: > 0 } inlines ? string.Concat(inlines.OfType<global::Avalonia.Controls.Documents.Run>().Select(r => r.Text)) : t.Text));
+        Assert.Contains("Request URL: https://site.test/css/site.css", detail);
+        Assert.Contains("Content-Type: text/css", detail);
+        Assert.Contains("p { color: red }", detail);
+
+        // A navigation clears the log unless it is preserved.
+        view.PreserveLog.IsChecked = true;
+        view.HandleMessage(new NavigationStarted(Page, new NavigationId(2), "https://site.test/next"));
+        Assert.Equal(3, view.Requests.Items.Count);
+        view.PreserveLog.IsChecked = false;
+        view.HandleMessage(new NavigationStarted(Page, new NavigationId(3), "https://site.test/next"));
+        Assert.Empty(view.Requests.Items);
+    });
+
     private static string HeaderText(TreeViewItem item)
     {
         var block = Assert.IsType<TextBlock>(Assert.IsType<Border>(item.Header).Child);
