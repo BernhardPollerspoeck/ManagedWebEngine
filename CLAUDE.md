@@ -23,7 +23,7 @@ src/Core/ManagedWebEngine.Dom         own DOM (namespace ManagedWebEngine.Dom) a
 src/Core/ManagedWebEngine.Core        pipeline, event loop and wiring; references only Dom and the Abstractions
 src/<Area>/ManagedWebEngine.<Module>.Abstractions   the contract of a module (Net, Html, Css, Text, Images, Paint, Layout, Host)
 src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementations (Images.Skia, Paint.Skia, ...)
-src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed)
+src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed); IWebSocketTransport on ClientWebSocket (ws and wss, the page's proxy)
 src/Net/ManagedWebEngine.Net.Cookies      ICookieStore: in-memory cookie jar (RFC 6265bis) with a small built-in public suffix list
 src/Net/ManagedWebEngine.Net.Cache    IHttpCache in memory: size-limited LRU, shared by an engine's pages (RFC 9111 subset)
 src/Rendering/ManagedWebEngine.Images.Svg     IVectorImageDecoder: SVG images with Svg.Skia, rasterised at the drawn size (Core's image cache asks per frame)
