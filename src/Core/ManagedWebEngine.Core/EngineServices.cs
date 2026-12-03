@@ -42,6 +42,12 @@ public sealed record EngineServices
     public IHttpCache? HttpCache { get; init; }
 
     /// <summary>
+    /// The storage of the Cache API (<c>caches</c>, #1199), shared by the engine's pages and service workers; without one the
+    /// <c>caches</c> global is missing.
+    /// </summary>
+    public ICacheStore? CacheStore { get; init; }
+
+    /// <summary>
     /// file: URLs go to <see cref="Http"/> instead of being read here: a sandboxed renderer sees no user files, and its network
     /// process reads them for it, only below the folders the host opened (#1217). Default false: read from the file system.
     /// </summary>

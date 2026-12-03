@@ -168,6 +168,19 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void An_async_function_resumed_by_a_callback_can_call_a_function_whose_default_parameter_names_a_binding()
+    {
+        var (realm, host) = CreateRealm();
+        realm.Evaluate(new ScriptSource(
+            "const EMPTY = {}; function g(a, b = EMPTY) { return a + (b === EMPTY ? 1 : 0); }" +
+            "(async () => { await new Promise(function (resolve) { setTimeout(resolve, 0); }); console.log('resumed', g(1)); })();", Url));
+
+        Assert.True(realm.Invoke(host.Timers[0].Callback).Succeeded);
+
+        Assert.Equal([$"Log resumed 2 @{Url}:1"], host.Console);
+    }
+
+    [Fact]
     public void A_throwing_callback_is_reported_by_invoke()
     {
         var (realm, _) = CreateRealm();

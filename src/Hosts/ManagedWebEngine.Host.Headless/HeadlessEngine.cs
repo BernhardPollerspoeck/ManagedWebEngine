@@ -52,6 +52,7 @@ public static class HeadlessEngine
             Storage = new MemoryStorageBackend(),
             IndexedDb = new MemoryIndexedDbBackend(),
             HttpCache = new MemoryHttpCache(),
+            CacheStore = new MemoryCacheStore(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),

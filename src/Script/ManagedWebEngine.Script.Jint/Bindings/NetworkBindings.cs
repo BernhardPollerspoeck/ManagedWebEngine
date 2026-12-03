@@ -83,7 +83,7 @@ internal sealed class NetworkBindings
             Complete(task!, done);
 
             // The promise reactions the outcome queued (fetch's then callbacks) run now, inside this task.
-            _engine.Advanced.ProcessTasks();
+            JintRealm.RunPromiseJobs(_engine);
             return JsValue.Undefined;
         }), [], null);
         task = _host.Fetch(new ScriptRequest(method, url, headers, body, credentials), completion, abort.Token);

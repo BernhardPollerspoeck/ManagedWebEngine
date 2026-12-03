@@ -70,6 +70,18 @@ internal sealed class DedicatedWorker : IScriptWorker
     /// <summary><c>close()</c> in the worker: it ends after the running task, without stopping it.</summary>
     public void Close() => End();
 
+    /// <summary>
+    /// Runs <paramref name="action"/> with the worker's script runner as a task on the worker's thread, after the tasks before
+    /// it (the main script first); dropped once the worker ended. Service workers dispatch their events this way.
+    /// </summary>
+    public void Post(Action<ScriptRunner> action) => _thread.Post(() =>
+    {
+        if (!Ended && _runner is { } runner)
+        {
+            action(runner);
+        }
+    });
+
     /// <summary>Waits until the worker's thread ended (after <see cref="Terminate"/> or <see cref="Close"/>).</summary>
     public bool Join(TimeSpan timeout) => _thread.Join(timeout);
 

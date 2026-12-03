@@ -46,6 +46,7 @@ internal static class DemoEngine
             Storage = new FileStorageBackend(StorageFolder),
             IndexedDb = new FileIndexedDbBackend(IndexedDbFolder),
             HttpCache = new MemoryHttpCache(),
+            CacheStore = new MemoryCacheStore(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),

@@ -52,6 +52,8 @@ internal static class RendererEngine
             Storage = new MemoryStorageBackend(),
             IndexedDb = new MemoryIndexedDbBackend(),
             HttpCache = network.Cache,
+            // The Cache API in the renderer's memory: the sandbox gives it no folder to write to.
+            CacheStore = new MemoryCacheStore(),
             LoadFilesThroughHttp = filesThroughNetwork,
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),

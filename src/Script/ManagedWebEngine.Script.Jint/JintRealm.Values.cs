@@ -118,7 +118,7 @@ internal sealed partial class JintRealm
             value = evaluate();
 
             // Jint runs promise jobs after a script but not after a call (callFunctionOn of an async function).
-            _engine.Advanced.ProcessTasks();
+            RunPromiseJobs(_engine);
         }
         catch (Exception exception) when (ToError(exception, _documentUrl) is { } error)
         {
@@ -160,7 +160,7 @@ internal sealed partial class JintRealm
         {
             _engine.Constraints.Reset();
             _engine.Invoke(value.AsObject().Get("then"), value, [onFulfilled, onRejected]);
-            _engine.Advanced.ProcessTasks();
+            RunPromiseJobs(_engine);
         }
         finally
         {
