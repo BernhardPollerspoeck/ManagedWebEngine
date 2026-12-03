@@ -194,7 +194,7 @@ report="$results/report.md"
   echo
   echo "## Left out"
   echo
-  echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
+  echo "Every test project runs in the agent container (no Docker, no network services, no secrets)."
   # The renderer sandbox's namespace test (#1217) needs unprivileged user namespaces; it is skipped where they are disabled.
   if ! command -v unshare > /dev/null 2>&1 || ! unshare --user --map-root-user --net --pid --fork true > /dev/null 2>&1; then
     echo "Left out by name: \`SandboxTests.Full_sandbox_hides_the_home_folder_from_the_renderer\` (skipped): this machine does not allow unprivileged user namespaces (\`unshare\` fails with \"Operation not permitted\" in the agent container), so renderers run with the seccomp filter only and the mount view that hides \`\$HOME\` cannot be tested. The filter tests (socket and execve fail) run."
