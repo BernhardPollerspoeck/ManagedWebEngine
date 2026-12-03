@@ -65,6 +65,35 @@ public sealed class WindowsSandboxTests : IDisposable
         Assert.True(probe.SystemFontRead, probe.Details);
     }
 
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public async Task The_network_pipe_shared_with_the_sandbox_accepts_a_current_user_only_client_of_this_user()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindowsVersionAtLeast(10), "The pipe shared with the AppContainer exists on Windows only.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        using var stop = new CancellationTokenSource();
+        var endpoint = $"managedwebengine-test-{Guid.NewGuid():N}";
+        var listening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var accepted = new TaskCompletionSource<Stream>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var serve = IpcTransport.AcceptManyAsync(endpoint, () => listening.TrySetResult(), stream => accepted.TrySetResult(stream), stop.Token,
+            new AppContainerSandbox().ChannelIdentity);
+        await listening.Task.WaitAsync(timeout.Token);
+
+        // The client checks with CurrentUserOnly that this user's token owns the pipe (also in an elevated process).
+        await using (var client = await IpcTransport.ConnectAsync(endpoint, timeout.Token))
+        await using (var server = await accepted.Task.WaitAsync(timeout.Token))
+        {
+            await client.WriteAsync(new byte[] { 42 }, timeout.Token);
+            var received = new byte[1];
+            await server.ReadExactlyAsync(received, timeout.Token);
+            Assert.Equal(42, received[0]);
+        }
+
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => serve);
+    }
+
     // The color in the middle of the page's first frame after its navigation committed (BGRA as hex).
     private static async Task<string> FirstFrameColorAsync(IpcEngineConnection connection, CancellationToken cancellationToken)
     {

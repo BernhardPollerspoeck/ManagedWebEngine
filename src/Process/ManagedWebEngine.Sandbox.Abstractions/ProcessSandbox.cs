@@ -33,7 +33,10 @@ public sealed record SandboxStartInfo
     /// <summary>The working folder; it should be one of <see cref="ReadableFolders"/>.</summary>
     public string? WorkingDirectory { get; init; }
 
-    /// <summary>The handles the process inherits, and no others (the value of each handle stays the same in the process).</summary>
+    /// <summary>
+    /// The handles the process inherits, and no others (the value of each handle stays the same in the process). They need not
+    /// be inheritable: the sandbox makes them so only while it starts the process.
+    /// </summary>
     public IReadOnlyList<nint> InheritedHandles { get; init; } = [];
 
     /// <summary>Folders the process may read and run files from (its program, its runtime).</summary>

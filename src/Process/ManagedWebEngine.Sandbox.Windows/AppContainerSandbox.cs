@@ -45,6 +45,8 @@ public sealed unsafe partial class AppContainerSandbox : IProcessSandbox
     // Low integrity, inherited by files and folders, no write up.
     private const string LowLabelSddl = "S:(ML;OICI;NW;;;LW)";
 
+    private static readonly SecurityIdentifier AllApplicationPackages = new("S-1-15-2-1");
+
     private readonly byte[] _sid;
 
     /// <summary>
@@ -118,17 +120,20 @@ public sealed unsafe partial class AppContainerSandbox : IProcessSandbox
     }
 
     // Gives the AppContainer the rights on the folder and everything in it, unless it has them already (also inherited). A
-    // folder whose ACL this user may not change (the runtime under Program Files) is left as it is: Program Files lets every
-    // AppContainer read and run its files already.
+    // readable folder that lets every AppContainer (ALL APPLICATION PACKAGES) read and run its files already (the runtime under
+    // Program Files) is left as it is, and so is one whose ACL this user may not change.
     private void Grant(string folder, FileSystemRights rights, bool lowLabel)
     {
         var directory = new DirectoryInfo(folder);
         var security = directory.GetAccessControl(AccessControlSections.Access);
-        var granted = security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+        var rules = security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
             .Cast<FileSystemAccessRule>()
-            .Any(rule => rule.IdentityReference == Identity && rule.AccessControlType == AccessControlType.Allow
-                && (rule.FileSystemRights & rights) == rights
-                && rule.InheritanceFlags == (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit));
+            .ToList();
+        bool Has(SecurityIdentifier sid) => rules.Any(rule => rule.IdentityReference == sid
+            && rule.AccessControlType == AccessControlType.Allow
+            && (rule.FileSystemRights & rights) == rights
+            && rule.InheritanceFlags == (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit));
+        var granted = Has(Identity) || (!lowLabel && Has(AllApplicationPackages));
         if (!granted)
         {
             security.AddAccessRule(new FileSystemAccessRule(Identity, rights,
@@ -208,8 +213,8 @@ public sealed unsafe partial class AppContainerSandbox : IProcessSandbox
         return job;
     }
 
-    // CreateProcess with the AppContainer's security capabilities and the explicit handle list, suspended, so the process is
-    // in its job before it runs a single instruction.
+    // Makes the handles inheritable for the start only, then CreateProcess with the AppContainer's security capabilities and
+    // the explicit handle list, suspended, so the process is in its job before it runs a single instruction.
     private int CreateConfined(SandboxStartInfo start, Job job)
     {
         var handles = start.InheritedHandles.ToArray();
@@ -221,6 +226,22 @@ public sealed unsafe partial class AppContainerSandbox : IProcessSandbox
             }
         }
 
+        try
+        {
+            return CreateConfined(start, job, handles);
+        }
+        finally
+        {
+            // Inheritable only for this start: a process another thread starts later must not inherit the renderer's handles.
+            foreach (var handle in handles)
+            {
+                SetHandleInformation(handle, HandleFlagInherit, 0);
+            }
+        }
+    }
+
+    private int CreateConfined(SandboxStartInfo start, Job job, nint[] handles)
+    {
         var commandLine = new StringBuilder(Quote(start.FileName));
         foreach (var argument in start.Arguments)
         {

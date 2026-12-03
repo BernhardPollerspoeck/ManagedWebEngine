@@ -48,8 +48,10 @@ public static partial class IpcTransport
 
     /// <summary>
     /// The channel of a sandboxed renderer on Windows, which may not open the host's pipe by name: a pipe on
-    /// <paramref name="endpoint"/> connected in this process, the server end for the host and the client end, inheritable, to
-    /// hand over to the renderer as a handle (its <c>--endpoint-handle</c>); the host closes its copy once the renderer started.
+    /// <paramref name="endpoint"/> connected in this process, the server end for the host and the client end to hand over to
+    /// the renderer as a handle (its <c>--endpoint-handle</c>); the host closes its copy once the renderer started. The client
+    /// end is not inheritable: the sandbox makes it inheritable only for the renderer's start, so no other process started
+    /// meanwhile inherits it (which would keep the pipe open after the renderer died).
     /// </summary>
     [SupportedOSPlatform("windows")]
     internal static (NamedPipeServerStream Server, NamedPipeClientStream Client) CreateInheritablePair(string endpoint)
@@ -60,7 +62,7 @@ public static partial class IpcTransport
         {
             var connected = server.WaitForConnectionAsync();
             var client = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,
-                TokenImpersonationLevel.None, HandleInheritability.Inheritable);
+                TokenImpersonationLevel.None, HandleInheritability.None);
             try
             {
                 client.Connect(TimeSpan.FromSeconds(10));
@@ -175,16 +177,20 @@ public static partial class IpcTransport
     private const uint PipeRejectRemoteClients = 0x8;
     private const uint PipeUnlimitedInstances = 255;
 
-    // A pipe instance with an explicit security descriptor: this user owns it and has full access, the allowed identity may
-    // read and write (FILE_GENERIC_READ | FILE_GENERIC_WRITE), and the low label lets a low integrity process write to it.
+    // A pipe instance with an explicit security descriptor: the token's owner (as for .NET's own CurrentUserOnly pipes: the
+    // user, or the Administrators group in an elevated process) owns it, owner and user have full access, the allowed identity
+    // may read and write (FILE_GENERIC_READ | FILE_GENERIC_WRITE), and the low label lets a low integrity process write to it.
+    // A client with CurrentUserOnly compares the pipe's owner with its own token's owner, so the owner must be that one.
     // The descriptor is built from SDDL with the system's own parser, not with PipeSecurity, which cannot carry the label.
     [SupportedOSPlatform("windows")]
     private static unsafe NamedPipeServerStream CreateSharedPipe(string endpoint, string allowedIdentity)
     {
         using var identity = WindowsIdentity.GetCurrent();
         var user = identity.User!.Value;
+        var owner = identity.Owner!.Value;
         var sid = new SecurityIdentifier(allowedIdentity).Value;
-        var sddl = $"O:{user}D:P(A;;FA;;;{user})(A;;0x12019f;;;{sid})S:(ML;;NW;;;LW)";
+        var userAce = owner == user ? "" : $"(A;;FA;;;{user})";
+        var sddl = $"O:{owner}D:P(A;;FA;;;{owner}){userAce}(A;;0x12019f;;;{sid})S:(ML;;NW;;;LW)";
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out var descriptor, 0))
         {
             throw new IOException($"The network pipe's security descriptor could not be built (error {Marshal.GetLastPInvokeError()}).");
