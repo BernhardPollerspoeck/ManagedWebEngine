@@ -148,6 +148,9 @@ public sealed class ReplacedBox : Box
     /// <summary>The nested document of an iframe, placed into its content box as a <see cref="FrameFragment"/>; null otherwise.</summary>
     public FrameContent? Frame { get; init; }
 
+    /// <summary>The media of a &lt;video&gt; or &lt;audio&gt; element (#1202), laid out into a <see cref="MediaFragment"/>; null otherwise.</summary>
+    public MediaBoxContent? Media { get; init; }
+
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Atom;
 }
 

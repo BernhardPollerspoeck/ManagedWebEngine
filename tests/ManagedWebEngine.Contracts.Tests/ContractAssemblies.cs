@@ -20,6 +20,8 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Sandbox.IProcessSandbox).Assembly,
         typeof(ManagedWebEngine.UrlCheck.IUrlCheck).Assembly,
         typeof(ManagedWebEngine.Gpu.IGpu).Assembly,
+        typeof(ManagedWebEngine.WebApi.IStorageBackend).Assembly,
+        typeof(ManagedWebEngine.Media.IMediaBackend).Assembly,
     ];
 
     /// <summary>The implementations: their public surface follows the same rule (no third-party type).</summary>
@@ -32,6 +34,7 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Script.Jint.JintScriptEngine).Assembly,
         typeof(ManagedWebEngine.Ipc.IpcEngineConnection).Assembly,
         typeof(ManagedWebEngine.Gpu.WebGpu.WgpuGpu).Assembly,
+        typeof(ManagedWebEngine.WebApi.Storage.MemoryStorageBackend).Assembly,
     ];
 
     public static string RepositoryRoot()

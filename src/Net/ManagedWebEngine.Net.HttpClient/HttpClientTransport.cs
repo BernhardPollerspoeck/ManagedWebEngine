@@ -36,6 +36,20 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
     // For unit tests that replace the network with a test handler (requests without a proxy).
     internal HttpClientTransport(HttpMessageHandler handler) => _client = CreateClient(handler);
 
+    // The test hook of tests against local TLS servers: adjusts the direct connections' handler, e.g. to trust a self-signed
+    // test certificate or to connect host names to a loopback server.
+    internal HttpClientTransport(Action<SocketsHttpHandler> configure)
+        : this(Configured(configure))
+    {
+    }
+
+    private static SocketsHttpHandler Configured(Action<SocketsHttpHandler> configure)
+    {
+        var handler = CreateHandler(null);
+        configure(handler);
+        return handler;
+    }
+
     private static System.Net.Http.HttpClient CreateClient(HttpMessageHandler handler) => new(handler)
     {
         // Timeouts are per request (HttpRequest.Timeout), see SendAsync.

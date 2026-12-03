@@ -717,6 +717,14 @@ internal sealed class TableModel
             },
             ImageFragment image => new ImageFragment(offset, image.Size, image.Node, image.Style, image.Image, image.ContentRect),
             FrameFragment frame => new FrameFragment(offset, frame.Size, frame.Node, frame.Style, frame.Content),
+            MediaFragment media => new MediaFragment(offset, media.Size, media.Node, media.Style, media.Content, media.VideoRect)
+            {
+                IsVideo = media.IsVideo,
+                ShowsVideo = media.ShowsVideo,
+                HasControls = media.HasControls,
+                TimeLabel = media.TimeLabel,
+                TimeLabelAscent = media.TimeLabelAscent,
+            },
             _ => throw new InvalidOperationException($"Unknown fragment type {fragment.GetType().Name}."),
         };
     }
