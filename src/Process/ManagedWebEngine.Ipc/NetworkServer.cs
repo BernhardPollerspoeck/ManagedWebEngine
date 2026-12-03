@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Threading.Channels;
 using ManagedWebEngine.Net;
 
 namespace ManagedWebEngine.Ipc;
@@ -19,9 +20,10 @@ public static class NetworkServer
     /// The secret of the host's control connection (it grants sandboxed renderers their folders for file: requests); without
     /// one no connection can grant, and no renderer reads files through this process.
     /// </param>
+    /// <param name="webSockets">The WebSocket transport of the renderers' pages; without one every WebSocket connection fails.</param>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
         Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null,
-        string? controlSecret = null)
+        string? controlSecret = null, IWebSocketTransport? webSockets = null)
     {
         var grants = new FileGrants();
         ArgumentNullException.ThrowIfNull(http);
@@ -37,7 +39,7 @@ public static class NetworkServer
                 lock (connections)
                 {
                     connections.RemoveAll(c => c.IsCompleted);
-                    connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, stream, grants, controlSecret, cancellationToken), CancellationToken.None));
+                    connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, stream, grants, controlSecret, webSockets, cancellationToken), CancellationToken.None));
                 }
             }, cancellationToken, allowedIdentity).ConfigureAwait(false);
         }
@@ -55,7 +57,7 @@ public static class NetworkServer
     }
 
     private static async Task ServeConnectionAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, Stream stream,
-        FileGrants grants, string? controlSecret, CancellationToken cancellationToken)
+        FileGrants grants, string? controlSecret, IWebSocketTransport? webSockets, CancellationToken cancellationToken)
     {
         // Set by the connection's first message only: the host's, before it hands the connection to a renderer or uses it itself.
         string? token = null;
@@ -64,6 +66,7 @@ public static class NetworkServer
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var writeLock = new SemaphoreSlim(1, 1);
         var requests = new ConcurrentDictionary<int, CancellationTokenSource>();
+        var sockets = new ConcurrentDictionary<int, Channel<(NetworkMessageKind Kind, ArraySegment<byte> Payload)>>();
         var running = new List<Task>();
 
         async Task Write(byte[] message)
@@ -140,6 +143,30 @@ public static class NetworkServer
                         continue;
                     }
 
+                    if (kind == NetworkMessageKind.WebSocketConnect)
+                    {
+                        var socketStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                        requests[id] = socketStop;
+                        var commands = Channel.CreateUnbounded<(NetworkMessageKind, ArraySegment<byte>)>(
+                            new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+                        sockets[id] = commands;
+                        running.Add(Task.Run(() => WebSocketAsync(webSockets, id, payload, commands, Write, socketStop, requests, sockets),
+                            CancellationToken.None));
+                        running.RemoveAll(t => t.IsCompleted);
+                        continue;
+                    }
+
+                    if (kind is NetworkMessageKind.WebSocketSend or NetworkMessageKind.WebSocketClose)
+                    {
+                        // In order, to the connection's own loop; a connection that is gone takes nothing.
+                        if (sockets.TryGetValue(id, out var commands))
+                        {
+                            commands.Writer.TryWrite((kind, payload));
+                        }
+
+                        continue;
+                    }
+
                     // Cookie and cache calls are short and in memory: answered in order, on this loop.
                     byte[] reply;
                     try
@@ -211,6 +238,95 @@ public static class NetworkServer
         {
             requests.TryRemove(id, out _);
             requestStop.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// One WebSocket connection of a renderer: opened, reported (opened, then every message up to the close message, or a
+    /// failure), with its sends and closing handshake taken from <paramref name="commands"/> in order. Cancel aborts it.
+    /// </summary>
+    private static async Task WebSocketAsync(IWebSocketTransport? webSockets, int id, ArraySegment<byte> payload,
+        Channel<(NetworkMessageKind Kind, ArraySegment<byte> Payload)> commands, Func<byte[], Task> write, CancellationTokenSource socketStop,
+        ConcurrentDictionary<int, CancellationTokenSource> requests,
+        ConcurrentDictionary<int, Channel<(NetworkMessageKind Kind, ArraySegment<byte> Payload)>> sockets)
+    {
+        var token = socketStop.Token;
+        Task? sending = null;
+        try
+        {
+            if (webSockets is null)
+            {
+                throw new NetException(NetErrorKind.Other, "The network process has no WebSocket transport.");
+            }
+
+            WebSocketRequest request;
+            using (var reader = NetworkWire.Reader(payload))
+            {
+                request = reader.ReadWebSocketRequest();
+            }
+
+            await using var connection = await webSockets.ConnectAsync(request, token).ConfigureAwait(false);
+            await write(NetworkWire.Message(NetworkMessageKind.WebSocketOpened, id, w =>
+            {
+                w.Write(connection.Subprotocol);
+                w.Write(connection.Extensions);
+                w.WriteHeaders(connection.ResponseHeaders);
+            })).ConfigureAwait(false);
+            sending = SendCommandsAsync(connection, commands.Reader, token);
+            while (true)
+            {
+                var message = await connection.ReceiveAsync(token).ConfigureAwait(false);
+                await write(NetworkWire.Message(NetworkMessageKind.WebSocketMessage, id, w => w.WriteWebSocketMessage(message))).ConfigureAwait(false);
+                if (message.Type == WebSocketMessageType.Close)
+                {
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // The renderer aborted the connection, or it is gone: nobody waits for an answer.
+        }
+        catch (NetException exception)
+        {
+            await TryWrite(write, Failure(id, exception.Kind, exception.Message)).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException
+            or InvalidOperationException or OperationCanceledException)
+        {
+            await TryWrite(write, Failure(id, NetErrorKind.Other, exception.Message)).ConfigureAwait(false);
+        }
+        finally
+        {
+            requests.TryRemove(id, out _);
+            sockets.TryRemove(id, out _);
+            commands.Writer.TryComplete();
+            await socketStop.CancelAsync().ConfigureAwait(false);
+            if (sending is not null)
+            {
+                await sending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+
+            socketStop.Dispose();
+        }
+    }
+
+    private static async Task SendCommandsAsync(IWebSocketConnection connection,
+        ChannelReader<(NetworkMessageKind Kind, ArraySegment<byte> Payload)> commands, CancellationToken token)
+    {
+        await foreach (var (kind, payload) in commands.ReadAllAsync(token).ConfigureAwait(false))
+        {
+            using var reader = NetworkWire.Reader(payload);
+            if (kind == NetworkMessageKind.WebSocketSend)
+            {
+                var type = (WebSocketMessageType)reader.ReadByte();
+                await connection.SendAsync(type, reader.ReadBytes(), token).ConfigureAwait(false);
+            }
+            else
+            {
+                int? code = reader.ReadBoolean() ? reader.ReadInt32() : null;
+                await connection.CloseAsync(code, reader.ReadString(), token).ConfigureAwait(false);
+            }
         }
     }
 

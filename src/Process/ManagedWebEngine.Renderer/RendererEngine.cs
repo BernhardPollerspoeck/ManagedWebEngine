@@ -43,6 +43,7 @@ internal static class RendererEngine
         var engine = new EngineServices
         {
             Http = network.Http,
+            WebSockets = network.WebSockets,
             Cookies = network.Cookies,
             HttpCache = network.Cache,
             LoadFilesThroughHttp = filesThroughNetwork,

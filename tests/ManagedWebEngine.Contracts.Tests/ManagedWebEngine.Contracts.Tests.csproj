@@ -31,6 +31,10 @@
     <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Kestrel and its WebSockets, the local echo server of the WebSocket transport contract (Net/LocalWebSocketServer.cs). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
     <None Include="Images\Fixtures\*" CopyToOutputDirectory="PreserveNewest" LinkBase="Images\Fixtures" />
   </ItemGroup>
 </Project>

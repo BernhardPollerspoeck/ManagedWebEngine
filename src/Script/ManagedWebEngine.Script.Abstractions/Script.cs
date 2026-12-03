@@ -438,6 +438,30 @@ public interface IScriptHost
     void CloseWorker()
     {
     }
+
+    /// <summary>
+    /// <c>new WebSocket(url, protocols)</c>: opens a connection to <paramref name="url"/> (absolute ws: or wss:, checked by the
+    /// realm) offering <paramref name="protocols"/>, through the page's proxy with the page's cookies, and returns at once. The
+    /// host reports what happens by invoking <paramref name="onEvent"/>, each time as a task of its own on the engine thread
+    /// followed by a microtask checkpoint, never inside the call that opened the connection, in this order:
+    /// ("open", subprotocol, extensions), then ("message", "text" or "binary", data) per message (binary data as a binary
+    /// string, one character per byte) and ("sent", byte count) per message sent, and at the end ("error", text) when the
+    /// connection failed or was lost, then ("close", code, reason, wasClean) once. Nothing is invoked when the realm is gone.
+    /// </summary>
+    IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent);
+}
+
+/// <summary>A WebSocket connection of <see cref="IScriptHost.OpenWebSocket"/>, used on the engine thread.</summary>
+public interface IScriptWebSocket
+{
+    /// <summary>Queues one message (UTF-8 text or binary) after the ones queued before; only once "open" was reported.</summary>
+    void Send(bool text, byte[] data);
+
+    /// <summary>
+    /// Starts the closing handshake with <paramref name="code"/> (null: none) and <paramref name="reason"/> after the queued
+    /// messages; before "open" it fails the connection instead ("error", then "close" 1006).
+    /// </summary>
+    void Close(int? code, string reason);
 }
 
 /// <summary>

@@ -25,12 +25,20 @@ internal enum NetworkMessageKind : byte
     Control = 11,
     Grant = 12,
 
+    // WebSockets (#1198): Connect opens one (its id names it from then on), Send and Close travel in order to the open
+    // connection, Cancel aborts it.
+    WebSocketConnect = 13,
+    WebSocketSend = 14,
+    WebSocketClose = 15,
+
     // Network process to renderer.
     ResponseHead = 20,
     BodyChunk = 21,
     BodyEnd = 22,
     Failed = 23,
     Reply = 24,
+    WebSocketOpened = 25,
+    WebSocketMessage = 26,
 }
 
 /// <summary>
@@ -155,8 +163,17 @@ internal static class NetworkWire
         }
 
         writer.Write((byte)request.Destination);
-        writer.Write(request.Proxy is not null);
-        if (request.Proxy is { } proxy)
+        writer.WriteProxy(request.Proxy);
+        writer.Write((byte)request.Mode);
+        writer.Write((byte)request.Credentials);
+        writer.WriteNullableString(request.Origin);
+        writer.WriteNullableString(request.Referrer);
+    }
+
+    private static void WriteProxy(this BinaryWriter writer, ProxyRoute? route)
+    {
+        writer.Write(route is not null);
+        if (route is { } proxy)
         {
             writer.Write((byte)proxy.Scheme);
             writer.Write(proxy.Host);
@@ -169,11 +186,6 @@ internal static class NetworkWire
                 writer.Write(pattern);
             }
         }
-
-        writer.Write((byte)request.Mode);
-        writer.Write((byte)request.Credentials);
-        writer.WriteNullableString(request.Origin);
-        writer.WriteNullableString(request.Referrer);
     }
 
     public static HttpRequest ReadRequest(this BinaryReader reader)
@@ -184,6 +196,20 @@ internal static class NetworkWire
         var body = reader.ReadBytes();
         TimeSpan? timeout = reader.ReadBoolean() ? TimeSpan.FromTicks(reader.ReadInt64()) : null;
         var destination = (RequestDestination)reader.ReadByte();
+        var proxy = reader.ReadProxy();
+        var mode = (RequestMode)reader.ReadByte();
+        var credentials = (RequestCredentials)reader.ReadByte();
+        var origin = reader.ReadNullableString();
+        var referrer = reader.ReadNullableString();
+        return new HttpRequest(url, method, headers)
+        {
+            Body = body, Timeout = timeout, Destination = destination, Proxy = proxy, Mode = mode, Credentials = credentials,
+            Origin = origin, Referrer = referrer,
+        };
+    }
+
+    private static ProxyRoute? ReadProxy(this BinaryReader reader)
+    {
         ProxyRoute? proxy = null;
         if (reader.ReadBoolean())
         {
@@ -201,15 +227,53 @@ internal static class NetworkWire
             proxy = new ProxyRoute(scheme, host, port) { User = user, Password = password, Bypass = bypass };
         }
 
-        var mode = (RequestMode)reader.ReadByte();
-        var credentials = (RequestCredentials)reader.ReadByte();
-        var origin = reader.ReadNullableString();
-        var referrer = reader.ReadNullableString();
-        return new HttpRequest(url, method, headers)
+        return proxy;
+    }
+
+    public static void WriteWebSocketRequest(this BinaryWriter writer, WebSocketRequest request)
+    {
+        writer.WriteUrl(request.Url);
+        writer.Write(request.Subprotocols.Count);
+        foreach (var protocol in request.Subprotocols)
         {
-            Body = body, Timeout = timeout, Destination = destination, Proxy = proxy, Mode = mode, Credentials = credentials,
-            Origin = origin, Referrer = referrer,
-        };
+            writer.Write(protocol);
+        }
+
+        writer.WriteHeaders(request.Headers);
+        writer.WriteProxy(request.Proxy);
+    }
+
+    public static WebSocketRequest ReadWebSocketRequest(this BinaryReader reader)
+    {
+        var url = reader.ReadUrl();
+        var protocols = new string[reader.ReadInt32()];
+        for (var i = 0; i < protocols.Length; i++)
+        {
+            protocols[i] = reader.ReadString();
+        }
+
+        return new WebSocketRequest(url) { Subprotocols = protocols, Headers = reader.ReadHeaders(), Proxy = reader.ReadProxy() };
+    }
+
+    public static void WriteWebSocketMessage(this BinaryWriter writer, WebSocketMessage message)
+    {
+        writer.Write((byte)message.Type);
+        writer.WriteBytes(message.Data.Span);
+        writer.Write(message.CloseCode is not null);
+        if (message.CloseCode is { } code)
+        {
+            writer.Write(code);
+        }
+
+        writer.Write(message.CloseReason);
+    }
+
+    public static WebSocketMessage ReadWebSocketMessage(this BinaryReader reader)
+    {
+        var type = (WebSocketMessageType)reader.ReadByte();
+        var data = reader.ReadBytes();
+        int? code = reader.ReadBoolean() ? reader.ReadInt32() : null;
+        return new WebSocketMessage(type, data) { CloseCode = code, CloseReason = reader.ReadString() };
     }
 
     /// <summary>A response without its body (the head that travels before the body chunks, and the cache's responses).</summary>

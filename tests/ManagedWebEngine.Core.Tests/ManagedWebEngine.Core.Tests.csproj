@@ -12,6 +12,11 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
+    <!-- The Kestrel WebSocket echo server of the WebSocket tests (WebSocketTests.cs). -->
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalWebSocketServer.cs" Link="LocalWebSocketServer.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations for the selection tests, which render real text (TextSelectionTests.cs), and for the script

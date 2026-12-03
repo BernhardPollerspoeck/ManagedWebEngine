@@ -43,7 +43,7 @@ var serve = NetworkServer.ServeAsync(http, new InMemoryCookieStore(), new Memory
 {
     Console.Out.WriteLine("listening");
     Console.Out.Flush();
-}, stop.Token, allowed, controlSecret is { Length: > 0 } ? controlSecret : null);
+}, stop.Token, allowed, controlSecret is { Length: > 0 } ? controlSecret : null, new ClientWebSocketTransport());
 
 // The host's end of standard input closes when it disposes the network process or ends in any way.
 var hostGone = Task.Run(async () =>
