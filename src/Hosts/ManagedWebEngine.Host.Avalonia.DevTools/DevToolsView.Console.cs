@@ -34,7 +34,7 @@ public sealed partial class DevToolsView
 
     /// <summary>
     /// The source link of a console line was clicked: the script's URL and 1-based line. The host opens the source where it
-    /// shows sources (the inspector has no Sources tab).
+    /// shows sources.
     /// </summary>
     public event EventHandler<DevToolsSourceEventArgs>? SourceLinkClicked;
 
@@ -102,7 +102,9 @@ public sealed partial class DevToolsView
         AddConsoleLine(null, new TextBlock { Text = "› " + expression, FontFamily = Monospace, Foreground = MutedBrush, TextWrapping = TextWrapping.Wrap });
         var request = ++_nextRequest;
         _evaluations.Add(request);
-        Send(new EvaluateScript(Page, request, expression, ReturnByValue: false, AwaitPromise: true, ConsoleObjectGroup));
+        Send(_paused is null
+            ? new EvaluateScript(Page, request, expression, ReturnByValue: false, AwaitPromise: true, ConsoleObjectGroup)
+            : new EvaluateOnCallFrame(Page, request, _selectedFrame, expression, ConsoleObjectGroup));
     }
 
     /// <summary>Up (-1) and Down (+1) walk the history; past its end the input line is empty again.</summary>
