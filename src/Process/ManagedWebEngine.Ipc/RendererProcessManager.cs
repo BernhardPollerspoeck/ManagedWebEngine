@@ -329,12 +329,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         }
 
                         continue;
-                    case RemoteFrameInput input:
-                        if (page.Frames.TryGetValue(input.Frame, out var target) && !target.Child.Crashed)
-                        {
-                            target.Child.Current.Outgoing.Writer.TryWrite(input.Input with { Page = target.Child.Create.Page });
-                        }
-
+                    case RemoteFramePointer or RemoteFrameWheel or RemoteFrameKey or RemoteFrameText:
+                        FrameInput(page, message);
                         continue;
                     case FrameReady frame when page.Composited || page.Owner is not null || page.Frames.Count > 0:
                         // A page with remote frames: the manager keeps its pixels, acknowledges the frame and sends the host
@@ -437,6 +433,34 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
 
         Compose(page);
+    }
+
+    // Called under _lock: input the page hands to one of its remote frames goes to the frame page's renderer.
+    private static void FrameInput(PageState page, EngineMessage message)
+    {
+        var frame = message switch
+        {
+            RemoteFramePointer p => p.Frame,
+            RemoteFrameWheel w => w.Frame,
+            RemoteFrameKey k => k.Frame,
+            RemoteFrameText t => t.Frame,
+            _ => throw new ArgumentException($"{message.GetType().Name} is no frame input.", nameof(message)),
+        };
+        if (!page.Frames.TryGetValue(frame, out var target))
+        {
+            return;
+        }
+
+        var id = target.Child.Create.Page;
+        Send(target.Child, message switch
+        {
+            RemoteFramePointer p => new PointerInput(id, p.Action, p.X, p.Y, p.Button, p.Buttons, p.Modifiers, p.TimestampMs),
+            RemoteFrameWheel w => new WheelInput(id, w.X, w.Y, w.DeltaX, w.DeltaY, w.Mode, w.Modifiers, w.TimestampMs),
+            RemoteFrameKey k => new KeyInput(id, k.Action, k.Key, k.Code, k.Modifiers, k.Repeat, k.TimestampMs),
+            RemoteFrameText { Paste: true } t => new PasteText(id, t.Text),
+            RemoteFrameText t => new TextInput(id, t.Text),
+            _ => throw new ArgumentException($"{message.GetType().Name} is no frame input.", nameof(message)),
+        });
     }
 
     // Called under _lock: what a frame page's renderer says. Its load reaches the page around it (whose Complete waits for it);

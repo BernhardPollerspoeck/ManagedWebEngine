@@ -29,7 +29,8 @@ public static class IpcSerializer
         typeof(LinkClicked), typeof(FormSubmitted), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
-        typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFrameInput), typeof(HeartbeatReply),
+        typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
+        typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -128,7 +129,10 @@ public static class IpcSerializer
 [JsonSerializable(typeof(PageCrashed))]
 [JsonSerializable(typeof(RemoteFrameChanged))]
 [JsonSerializable(typeof(RemoteFrameRemoved))]
-[JsonSerializable(typeof(RemoteFrameInput))]
+[JsonSerializable(typeof(RemoteFramePointer))]
+[JsonSerializable(typeof(RemoteFrameWheel))]
+[JsonSerializable(typeof(RemoteFrameKey))]
+[JsonSerializable(typeof(RemoteFrameText))]
 [JsonSerializable(typeof(RemoteFrameStateChanged))]
 [JsonSerializable(typeof(HeartbeatReply))]
 internal sealed partial class IpcJsonContext : JsonSerializerContext;

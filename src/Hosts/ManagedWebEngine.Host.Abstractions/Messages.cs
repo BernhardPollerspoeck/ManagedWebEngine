@@ -273,11 +273,20 @@ public sealed record RemoteFrameChanged(PageId Page, int Frame, string Url, floa
 /// <summary>The remote frame is gone (its iframe or its document was removed).</summary>
 public sealed record RemoteFrameRemoved(PageId Page, int Frame) : EngineMessage(Page);
 
-/// <summary>
-/// Input that belongs to the remote frame: a pointer or wheel input over its content box (coordinates moved into the
-/// frame's viewport, device px), or a key or text input while the frame has the focus. Input.Page is the page's.
-/// </summary>
-public sealed record RemoteFrameInput(PageId Page, int Frame, HostMessage Input) : EngineMessage(Page);
+/// <summary>A <see cref="PointerInput"/> over the remote frame's content box, X and Y moved into the frame's viewport (device px).</summary>
+public sealed record RemoteFramePointer(PageId Page, int Frame, PointerAction Action, float X, float Y, MouseButton Button,
+    MouseButtons Buttons, Modifiers Modifiers, long TimestampMs) : EngineMessage(Page);
+
+/// <summary>A <see cref="WheelInput"/> over the remote frame's content box, X and Y moved into the frame's viewport (device px).</summary>
+public sealed record RemoteFrameWheel(PageId Page, int Frame, float X, float Y, float DeltaX, float DeltaY, WheelDeltaMode Mode,
+    Modifiers Modifiers, long TimestampMs) : EngineMessage(Page);
+
+/// <summary>A <see cref="KeyInput"/> while the remote frame has the focus (it was clicked last).</summary>
+public sealed record RemoteFrameKey(PageId Page, int Frame, KeyAction Action, string Key, string Code, Modifiers Modifiers, bool Repeat,
+    long TimestampMs) : EngineMessage(Page);
+
+/// <summary>A <see cref="TextInput"/> (Paste false) or <see cref="PasteText"/> (Paste true) while the remote frame has the focus.</summary>
+public sealed record RemoteFrameText(PageId Page, int Frame, string Text, bool Paste) : EngineMessage(Page);
 
 /// <summary>The process manager's answer about a remote frame: its document finished loading, or its process is gone.</summary>
 public sealed record RemoteFrameStateChanged(PageId Page, int Frame, RemoteFrameState State) : HostMessage(Page);

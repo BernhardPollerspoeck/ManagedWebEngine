@@ -7,7 +7,7 @@ namespace ManagedWebEngine.Core;
 /// <summary>
 /// Site isolation (#1218): the remote frames of the page. A cross-site iframe's context has no document here; the page
 /// reports the iframe's place to the process manager after every layout (<see cref="RemoteFrameChanged"/>), passes the
-/// input that belongs to the frame on (<see cref="RemoteFrameInput"/>) and hears when the frame's document loaded or its
+/// input that belongs to the frame on (<see cref="RemoteFramePointer"/> and its siblings) and hears when the frame's document loaded or its
 /// process died (<see cref="RemoteFrameStateChanged"/>).
 /// </summary>
 internal sealed partial class Page
@@ -144,7 +144,7 @@ internal sealed partial class Page
         if (_pointerRemoteFrame is { } previous && previous != remote?.Frame)
         {
             _pointerRemoteFrame = null;
-            Publish(new RemoteFrameInput(_id, previous, pointer with { Action = PointerAction.Leave }));
+            PublishRemoteInput(previous, pointer with { Action = PointerAction.Leave });
         }
 
         if (remote is not { } target)
@@ -164,7 +164,7 @@ internal sealed partial class Page
             UpdateCaret();
         }
 
-        Publish(new RemoteFrameInput(_id, target.Frame, pointer with { X = target.X, Y = target.Y }));
+        PublishRemoteInput(target.Frame, pointer with { X = target.X, Y = target.Y });
         return true;
     }
 
@@ -176,7 +176,7 @@ internal sealed partial class Page
             return false;
         }
 
-        Publish(new RemoteFrameInput(_id, target.Frame, wheel with { X = target.X, Y = target.Y }));
+        PublishRemoteInput(target.Frame, wheel with { X = target.X, Y = target.Y });
         return true;
     }
 
@@ -188,7 +188,17 @@ internal sealed partial class Page
             return false;
         }
 
-        Publish(new RemoteFrameInput(_id, frame, input));
+        PublishRemoteInput(frame, input);
         return true;
     }
+
+    private void PublishRemoteInput(int frame, HostMessage input) => Publish(input switch
+    {
+        PointerInput p => new RemoteFramePointer(_id, frame, p.Action, p.X, p.Y, p.Button, p.Buttons, p.Modifiers, p.TimestampMs),
+        WheelInput w => new RemoteFrameWheel(_id, frame, w.X, w.Y, w.DeltaX, w.DeltaY, w.Mode, w.Modifiers, w.TimestampMs),
+        KeyInput k => new RemoteFrameKey(_id, frame, k.Action, k.Key, k.Code, k.Modifiers, k.Repeat, k.TimestampMs),
+        TextInput t => new RemoteFrameText(_id, frame, t.Text, Paste: false),
+        PasteText t => new RemoteFrameText(_id, frame, t.Text, Paste: true),
+        _ => throw new ArgumentException($"{input.GetType().Name} is no input.", nameof(input)),
+    });
 }
