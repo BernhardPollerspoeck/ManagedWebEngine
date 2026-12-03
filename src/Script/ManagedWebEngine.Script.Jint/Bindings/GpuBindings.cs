@@ -174,8 +174,11 @@ internal sealed partial class GpuBindings
         Do("unconfigure", args => Get<IGpuCanvasContext>(args[0]).Unconfigure());
         Set("currentTexture", args =>
         {
-            var texture = Get<IGpuCanvasContext>(args[1]).GetCurrentTexture();
-            _host.GpuCanvasDrawn(Canvas(args[0]));
+            // Through the host, which gives the context the canvas's current size first (width or height may have changed).
+            var canvas = Canvas(args[0]);
+            var context = _host.GetGpuCanvas(canvas) ?? Get<IGpuCanvasContext>(args[1]);
+            var texture = context.GetCurrentTexture();
+            _host.GpuCanvasDrawn(canvas);
             return Handle(texture);
         });
 

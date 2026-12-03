@@ -73,9 +73,10 @@ public sealed class GpuTests
     }
 
     [Fact]
-    public async Task A_canvas_with_a_webgpu_context_shows_its_presented_frame_and_has_no_2d_context()
+    public async Task A_canvas_with_a_webgpu_context_shows_its_presented_frame_follows_its_size_and_has_no_2d_context()
     {
-        await using var session = await Session.OpenAsync(new FakeGpu(hasAdapter: true));
+        var gpu = new FakeGpu(hasAdapter: true);
+        await using var session = await Session.OpenAsync(gpu);
 
         var answer = await session.EvaluateAsync("""
             (async () => {
@@ -88,10 +89,21 @@ public sealed class GpuTests
               return [context === canvas.getContext('webgpu'), canvas.getContext('2d'), texture.width, texture.height].join('|');
             })()
             """);
+        // Resized after the context was made: the next current texture has the new size.
+        var resized = await session.EvaluateAsync("""
+            (() => {
+              const canvas = document.getElementById('c');
+              canvas.width = 80;
+              canvas.getContext('webgpu').getCurrentTexture();
+              return 'ok';
+            })()
+            """);
         Assert.Equal("\"true||100|50\"", answer);
-        // The fake presents lime (BGRA 0, 255, 0, 255) at the canvas's place.
-        var frame = await session.FrameAsync(pixels => Pixel(pixels, 50, 25) is [0, 255, 0, 255]);
-        Assert.Equal((byte[])[0, 255, 0, 255], Pixel(frame, 99, 49));
+        Assert.Equal("\"ok\"", resized);
+        Assert.Equal((80, 50), (gpu.Context!.Width, gpu.Context.Height));
+        // The fake presents lime (BGRA 0, 255, 0, 255) of the canvas's size at its place: 80 pixels wide after the resize.
+        var frame = await session.FrameAsync(pixels => Pixel(pixels, 79, 49) is [0, 255, 0, 255] && Pixel(pixels, 90, 25) is not [0, 255, 0, 255]);
+        Assert.Equal((byte[])[0, 255, 0, 255], Pixel(frame, 0, 0));
     }
 
     private static byte[] Pixel(byte[] bgra, int x, int y) => bgra.AsSpan((y * Width + x) * 4, 4).ToArray();
@@ -223,6 +235,8 @@ public sealed class GpuTests
     {
         public FakeDevice? Device { get; private set; }
 
+        public FakeCanvasContext? Context { get; private set; }
+
         public string PreferredCanvasFormat => "bgra8unorm";
 
         public GpuAdapterInfo Info => new("Fake", "", "Fake GPU", "");
@@ -233,7 +247,7 @@ public sealed class GpuTests
 
         public IGpuAdapter? RequestAdapter(GpuRequestAdapterOptions options) => hasAdapter ? this : null;
 
-        public IGpuCanvasContext CreateCanvasContext(int width, int height) => new FakeCanvasContext(width, height);
+        public IGpuCanvasContext CreateCanvasContext(int width, int height) => Context = new FakeCanvasContext(width, height);
 
         public IGpuDevice RequestDevice(string? label = null) => Device = new FakeDevice();
 
@@ -384,12 +398,14 @@ public sealed class GpuTests
     {
         private FakeTexture? _current;
 
-        public int Width => width;
+        public int Width { get; private set; } = width;
 
-        public int Height => height;
+        public int Height { get; private set; } = height;
 
         public void Resize(int width, int height)
         {
+            (Width, Height) = (width, height);
+            _current = null;
         }
 
         public void Configure(IGpuDevice device, string format, uint usage, string alphaMode)
@@ -400,7 +416,7 @@ public sealed class GpuTests
         {
         }
 
-        public IGpuTexture GetCurrentTexture() => _current ??= new FakeTexture(new GpuExtent3D((uint)width, (uint)height));
+        public IGpuTexture GetCurrentTexture() => _current ??= new FakeTexture(new GpuExtent3D((uint)Width, (uint)Height));
 
         public Bitmap? Present()
         {
@@ -410,6 +426,7 @@ public sealed class GpuTests
             }
 
             _current = null;
+            var (width, height) = (Width, Height);
             var pixels = new byte[width * height * 4];
             for (var i = 0; i < pixels.Length; i += 4)
             {
