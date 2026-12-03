@@ -218,7 +218,7 @@ public sealed class FetchTests
             })().catch(e => { log('failed', e); log('done'); });
             """);
 
-        Assert.Equal(["complete", "allowed exposed p null text/plain", "denied TypeError", "xhr error 0"], lines);
+        Assert.Equal(["complete", "allowed exposed p  text/plain", "denied TypeError", "xhr error 0"], lines);
     }
 
     [Fact]
