@@ -104,6 +104,36 @@ public sealed class FrameTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task With_site_isolation_an_http_iframe_of_an_https_page_is_blocked_as_mixed_content_and_not_a_remote_frame()
+    {
+        // An http iframe is of another site than the https page (the schemes differ); it must not escape the mixed content
+        // check by going to a process of its own, which would load it like a top-level navigation.
+        _site["index.html"] = Html("<iframe src=\"http://plain.test/insecure.html\"></iframe>"
+            + "<iframe src=\"https://other.test/frame.html\"></iframe>");
+        var remote = new List<RemoteFrameChanged>();
+        ConsoleMessage? error = null;
+
+        await OpenAsync(until: m =>
+        {
+            if (m is RemoteFrameChanged changed)
+            {
+                remote.Add(changed);
+            }
+
+            if (m is ConsoleMessage { Level: ConsoleLevel.Error } console && console.Text.Contains("Mixed Content", StringComparison.Ordinal))
+            {
+                error = console;
+            }
+
+            return remote.Count > 0 && error is not null;
+        }, siteIsolation: true);
+
+        Assert.Equal(["https://other.test/frame.html"], remote.Select(r => r.Url).Distinct());
+        Assert.Contains("http://plain.test/insecure.html", error!.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(_site.Served, path => path.Contains("insecure", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_link_in_an_iframe_navigates_the_iframe_and_a_link_with_target_top_reaches_the_host()
     {
         _site["index.html"] = Html(FramedIndex);

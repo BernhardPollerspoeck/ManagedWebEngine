@@ -8,6 +8,7 @@ using ManagedWebEngine.Paint;
 using ManagedWebEngine.Script;
 using ManagedWebEngine.Text;
 using ManagedWebEngine.UrlCheck;
+using ManagedWebEngine.WebApi;
 
 namespace ManagedWebEngine.Core;
 
@@ -24,6 +25,12 @@ public sealed record EngineServices
     /// event, then close with 1006).
     /// </summary>
     public IWebSocketTransport? WebSockets { get; init; }
+
+    /// <summary>
+    /// The <c>localStorage</c> of the engine's pages, one area per origin (#1195): in memory, a folder, or the host's own
+    /// persistence. Null: <c>localStorage</c> throws a SecurityError. <c>sessionStorage</c> always lives in memory, per page.
+    /// </summary>
+    public IStorageBackend? Storage { get; init; }
 
     /// <summary>The HTTP cache shared by the engine's pages; without one every request goes to the network.</summary>
     public IHttpCache? HttpCache { get; init; }
@@ -53,6 +60,12 @@ public sealed record EngineServices
 
     /// <summary>The 2D canvas backend (#1200); without it, getContext('2d') returns null and a canvas stays transparent.</summary>
     public ICanvas2DBackend? Canvas { get; init; }
+
+    /// <summary>
+    /// The media backend of the video and audio elements (#1202, the operating system's player); without it every media
+    /// element fails with "source not supported" and shows its poster and controls.
+    /// </summary>
+    public ManagedWebEngine.Media.IMediaBackend? Media { get; init; }
 
     /// <summary>SVG images; without it, an SVG image stays broken.</summary>
     public IVectorImageDecoder? VectorImages { get; init; }

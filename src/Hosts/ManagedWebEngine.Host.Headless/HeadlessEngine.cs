@@ -21,6 +21,7 @@ using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
+using ManagedWebEngine.WebApi.Storage;
 
 namespace ManagedWebEngine.Host.Headless;
 
@@ -48,6 +49,7 @@ public static class HeadlessEngine
             Http = new HttpClientTransport(),
             WebSockets = new ClientWebSocketTransport(),
             Cookies = new InMemoryCookieStore(),
+            Storage = new MemoryStorageBackend(),
             HttpCache = new MemoryHttpCache(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),

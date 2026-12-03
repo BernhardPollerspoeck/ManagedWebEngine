@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'nonce-ok'; script-src 'nonce-ok'">
+<title>Security: Content Security Policy</title>
+<style nonce="ok">
+  body { margin: 0; padding: 20px; font: 16px sans-serif; }
+  code { background: rgb(235, 235, 235); padding: 2px 4px; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; margin: 16px 0; }
+  .probe { width: 170px; height: 90px; color: white; display: flex; align-items: center; justify-content: center; text-align: center;
+           background: rgb(0, 128, 0); }
+  .probe.pending { background: rgb(128, 128, 128); }
+  .probe.wrong { background: rgb(255, 0, 0); }
+  .frame { width: 170px; height: 110px; border: 2px solid rgb(51, 51, 51); display: flex; flex-direction: column; align-items: center;
+           justify-content: space-around; }
+  .frame img { width: 60px; height: 60px; }
+</style>
+<!-- No nonce: refused, so the second probe stays green. -->
+<style>
+  #style-element { background: rgb(255, 0, 0); }
+</style>
+</head>
+<body>
+<!-- The meta policy above allows only the style and script elements with nonce="ok" and images of the page itself. Every probe
+     is green when the policy works: the allowed content turns its grey probe green, refused content would turn its probe
+     red. The console (F12) shows one Chrome-worded error per refusal. -->
+<p>Policy: <code>default-src 'none'; img-src 'self' file:; style-src 'nonce-ok'; script-src 'nonce-ok'</code></p>
+<div class="row">
+  <div class="probe">style with nonce applies</div>
+  <div class="probe" id="style-element">style without nonce refused</div>
+  <div class="probe" style="background: rgb(255, 0, 0)">style attribute refused</div>
+  <div class="probe pending" id="nonce-script">script with nonce runs</div>
+  <div class="probe" id="inline-script">script without nonce refused</div>
+  <div class="probe" id="handler" onclick="this.className = 'probe wrong'; this.textContent = 'handler ran'">inline onclick refused</div>
+  <div class="probe pending" id="eval">eval refused</div>
+</div>
+<div class="row">
+  <div class="frame"><img src="../basics/tile-20x20.png" alt=""><span>own image loads</span></div>
+  <div class="frame"><img src="https://refused.invalid/photo.png" alt=""><span>other origin refused</span></div>
+</div>
+<script nonce="ok">
+  var probe = document.getElementById('nonce-script');
+  probe.className = 'probe';
+  document.getElementById('handler').dispatchEvent(new Event('click'));
+  try {
+    eval('1');
+    document.getElementById('eval').textContent = 'eval ran';
+    document.getElementById('eval').className = 'probe wrong';
+  } catch (e) {
+    document.getElementById('eval').className = 'probe';
+  }
+</script>
+<script>
+  var refused = document.getElementById('inline-script');
+  refused.textContent = 'script ran';
+  refused.className = 'probe wrong';
+</script>
+</body>
+</html>
