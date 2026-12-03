@@ -12,7 +12,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console and Network tabs (inspector-console.png,
-/// inspector-network.png), and with its renderer killed (screenshots/demo/crashed.png, the crash page).
+/// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
+/// the start page links (screenshots/demo/webgpu-sample.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -195,6 +196,46 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
+    }
+
+    [Fact]
+    public async Task The_webgpu_sample_of_the_start_page_draws_its_cube_and_shows_the_compute_result()
+    {
+        // The start page links the sample, which the demo's build puts next to it (#1219).
+        Assert.Contains("href=\"WebGpuSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "WebGpuSample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 900 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+
+            // With an adapter (a driver of the machine, or the SwiftShader tests/webgpu-probe.sh sets up) the sample logs its
+            // compute result, then "drawn" after three frames of the cube; without one it says so and stops.
+            RunUntil(window, () => lines.Contains("webgpu-sample: no adapter") || lines.Contains("webgpu-sample: drawn"));
+            var drawnFrame = view.LastFrame;
+            if (lines.Contains("webgpu-sample: drawn"))
+            {
+                // A frame after the third one shows the cube.
+                RunUntil(window, () => view.LastFrame is { } last && !ReferenceEquals(last, drawnFrame) && !view.IsLoading);
+            }
+
+            var file = Save(window, "webgpu-sample.png");
+            window.Close();
+            return (File: file, Lines: lines, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.True(result.Lines.Contains("webgpu-sample: no adapter")
+            || (result.Lines.Contains("webgpu-sample: compute 1, 2, 5, 10, 17, 26, 37, 50, 65, 82, 101, 122, 145, 170, 197, 226")
+                && result.Lines.Contains("webgpu-sample: drawn")),
+            string.Join("\n", result.Lines));
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)

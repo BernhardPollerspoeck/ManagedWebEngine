@@ -34,6 +34,7 @@ code { font-size: 14px; }
   if (!adapter) {
     adapterLine.textContent = 'No WebGPU adapter on this machine: requestAdapter() resolved to null. WebGPU needs a Vulkan driver, or GL as fallback.';
     document.getElementById('compute').textContent = 'Not run: no adapter.';
+    console.log('webgpu-sample: no adapter');
     return;
   }
   adapterLine.textContent = 'Adapter: ' + (adapter.info.device || 'unnamed') + (adapter.isFallbackAdapter ? ' (software)' : '') + '.';
@@ -56,8 +57,10 @@ code { font-size: 14px; }
   computeEncoder.copyBufferToBuffer(storage, 0, readback, 0, 64);
   device.queue.submit([computeEncoder.finish()]);
   await readback.mapAsync(GPUMapMode.READ);
-  document.getElementById('compute').textContent = Array.from(new Uint32Array(readback.getMappedRange())).join(', ');
+  const computed = Array.from(new Uint32Array(readback.getMappedRange())).join(', ');
+  document.getElementById('compute').textContent = computed;
   readback.unmap();
+  console.log('webgpu-sample: compute ' + computed);
 
   // ---- the rotating cube ----
   const canvas = document.getElementById('cube');
@@ -135,8 +138,11 @@ code { font-size: 14px; }
     pass.draw(36);
     pass.end();
     device.queue.submit([encoder.finish()]);
+    if (++frames === 3) console.log('webgpu-sample: drawn');
     requestAnimationFrame(frame);
   }
+  // The console lines say how far the sample got (the demo window's test waits for them).
+  let frames = 0;
   requestAnimationFrame(frame);
 })();
 </script>

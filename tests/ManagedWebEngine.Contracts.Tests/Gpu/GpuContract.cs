@@ -241,6 +241,8 @@ public abstract class GpuContract : IDisposable
 
         Assert.ThrowsAny<InvalidOperationException>(() => device.CreateBuffer(new GpuBufferDescriptor(16, GpuBufferUsage.CopyDst)));
         Assert.ThrowsAny<InvalidOperationException>(() => device.CreateCommandEncoder());
+        using var buffer = Device.CreateBuffer(new GpuBufferDescriptor(16, GpuBufferUsage.CopyDst));
+        Assert.ThrowsAny<InvalidOperationException>(() => device.Queue.WriteBuffer(buffer, 0, [1, 2, 3, 4]));
     }
 
     public void Dispose()

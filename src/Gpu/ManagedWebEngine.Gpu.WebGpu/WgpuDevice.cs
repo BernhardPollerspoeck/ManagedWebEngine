@@ -443,6 +443,8 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
         if (Handle is not null)
         {
             Destroy();
+            // wgpuDeviceGetQueue gave a reference of its own (webgpu.h: getters that return objects add one).
+            ((WgpuQueue)Queue).Release();
             Api.DeviceRelease(Handle);
             Handle = null;
             // Only now: wgpu may call them up to the release.
@@ -567,6 +569,19 @@ internal sealed unsafe class WgpuComputePipeline(WgpuDevice device, ComputePipel
 
 internal sealed unsafe class WgpuQueue(WgpuDevice device, Queue* queue) : IGpuQueue
 {
+    // The queue of a device that is not released; a call after that is refused instead of passing null on.
+    private Queue* Live => queue is not null ? queue : throw new ObjectDisposedException(nameof(IGpuQueue), "The device was released.");
+
+    /// <summary>Releases the queue's reference; called once by its device's Dispose.</summary>
+    public void Release()
+    {
+        if (queue is not null)
+        {
+            device.Api.QueueRelease(queue);
+            queue = null;
+        }
+    }
+
     public void Submit(IReadOnlyList<IGpuCommandBuffer> commandBuffers)
     {
         ArgumentNullException.ThrowIfNull(commandBuffers);
@@ -576,7 +591,7 @@ internal sealed unsafe class WgpuQueue(WgpuDevice device, Queue* queue) : IGpuQu
             handles[i] = WgpuObject.Of(commandBuffers[i]);
         }
 
-        device.Api.QueueSubmit(queue, (nuint)commandBuffers.Count, (CommandBuffer**)handles);
+        device.Api.QueueSubmit(Live, (nuint)commandBuffers.Count, (CommandBuffer**)handles);
         foreach (var buffer in commandBuffers)
         {
             // A submitted command buffer can never be used again.
@@ -588,7 +603,7 @@ internal sealed unsafe class WgpuQueue(WgpuDevice device, Queue* queue) : IGpuQu
     {
         fixed (byte* bytes = data)
         {
-            device.Api.QueueWriteBuffer(queue, WgpuBuffer.Of(buffer), bufferOffset, bytes, (nuint)data.Length);
+            device.Api.QueueWriteBuffer(Live, WgpuBuffer.Of(buffer), bufferOffset, bytes, (nuint)data.Length);
         }
     }
 
@@ -599,7 +614,7 @@ internal sealed unsafe class WgpuQueue(WgpuDevice device, Queue* queue) : IGpuQu
         var extent = new Extent3D(size.Width, size.Height, size.DepthOrArrayLayers);
         fixed (byte* bytes = data)
         {
-            device.Api.QueueWriteTexture(queue, &copy, bytes, (nuint)data.Length, &native, &extent);
+            device.Api.QueueWriteTexture(Live, &copy, bytes, (nuint)data.Length, &native, &extent);
         }
     }
 
