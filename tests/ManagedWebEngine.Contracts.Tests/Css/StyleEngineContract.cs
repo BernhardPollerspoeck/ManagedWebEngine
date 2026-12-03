@@ -437,6 +437,32 @@ public abstract class StyleEngineContract
         Assert.Empty(CreateEngine(CreateParser()).GetMatchedRules(p));
     }
 
+    [Fact]
+    public void A_style_attribute_filter_decides_which_style_attributes_apply()
+    {
+        var (document, body) = Page();
+        var allowed = Add(document, body, "p", ("style", "color: red"));
+        var refused = Add(document, body, "p", ("style", "color: blue"));
+        var engine = Engine(document, "p { color: green }");
+        var asked = new List<string>();
+
+        engine.SetStyleAttributeFilter(document, (element, text) =>
+        {
+            asked.Add(text);
+            return element == allowed;
+        });
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), Style(allowed).Color);
+        Assert.Equal(new Color(0, 128, 0, 255), Style(refused).Color);
+        Assert.Contains("color: blue", asked);
+
+        engine.SetStyleAttributeFilter(document, null);
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(0, 0, 255, 255), Style(refused).Color);
+    }
+
     private void Update(Document document, string css) => Engine(document, css).UpdateStyles(document, Environment);
 
     private IStyleEngine Engine(Document document, string css)

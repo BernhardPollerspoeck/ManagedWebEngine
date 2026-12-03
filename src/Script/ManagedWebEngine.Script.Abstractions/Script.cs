@@ -239,6 +239,20 @@ public interface IScriptHost
     /// <summary>A console call: the arguments formatted to one text, and the script position of the call (0 if unknown).</summary>
     void Console(ScriptConsoleLevel level, string text, string url, int line);
 
+    /// <summary>
+    /// <c>eval</c>, <c>new Function</c> and the other ways of compiling a string to code ask first (the document's Content
+    /// Security Policy, 'unsafe-eval'): null allows it, else the message of the <c>EvalError</c> the call throws. The host
+    /// reports the refusal itself.
+    /// </summary>
+    string? CheckStringCompilation() => null;
+
+    /// <summary>
+    /// An event handler attribute (<c>onclick="..."</c>) of <paramref name="element"/> is about to be compiled from
+    /// <paramref name="source"/>: false blocks it (the document's Content Security Policy), the handler stays null. The host
+    /// reports the refusal itself.
+    /// </summary>
+    bool AllowsEventHandlerAttribute(Element element, string source) => true;
+
     /// <summary><c>setTimeout</c> (<paramref name="repeat"/> false) and <c>setInterval</c>; returns the timer id (above 0).</summary>
     int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat);
 

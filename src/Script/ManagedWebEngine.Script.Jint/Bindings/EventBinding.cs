@@ -614,6 +614,12 @@ internal sealed partial class DomBindings
         }
 
         handler.Body = null;
+        if (!Host.AllowsEventHandlerAttribute(owner, body))
+        {
+            handler.Function = null;
+            return null;
+        }
+
         try
         {
             // The body must be a function body on its own: spliced into a function, it must leave exactly that function, so

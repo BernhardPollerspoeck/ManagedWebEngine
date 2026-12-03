@@ -359,6 +359,45 @@ public abstract class ScriptEngineContract
         Assert.Equal([$"Log second 1 @{PageUrl}:3", $"Log second 2 @{PageUrl}:3"], host.Console);
     }
 
+    [Fact]
+    public void Eval_and_the_Function_constructor_throw_an_EvalError_when_the_host_refuses_to_compile_strings()
+    {
+        var (realm, host) = CreateRealm();
+        Assert.True(realm.Evaluate(new ScriptSource("console.log(eval('1 + 1'), new Function('return 3')());", Url)).Succeeded);
+
+        host.CompilationRefusal = "Refused to evaluate a string as JavaScript.";
+        var result = realm.Evaluate(new ScriptSource(
+            "for (const code of [() => eval('1'), () => new Function('return 1'), () => Function('return 1')]) {" +
+            " try { code(); console.log('ran'); } catch (e) { console.log(e instanceof EvalError, e.message); } }", Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(
+        [
+            $"Log 2 3 @{Url}:1",
+            $"Log true Refused to evaluate a string as JavaScript. @{Url}:1",
+            $"Log true Refused to evaluate a string as JavaScript. @{Url}:1",
+            $"Log true Refused to evaluate a string as JavaScript. @{Url}:1",
+        ], host.Console);
+    }
+
+    [Fact]
+    public void An_event_handler_attribute_the_host_refuses_stays_null_and_never_runs()
+    {
+        var document = DocumentWithBody();
+        var body = (Element)document.DocumentElement!.LastChild!;
+        var button = (Element)body.AppendChild(document.CreateElement("button"));
+        button.SetAttribute("onclick", "console.log('clicked')");
+        var (realm, host) = CreateRealm(document: document);
+        host.AllowHandlers = false;
+
+        var result = realm.Evaluate(new ScriptSource(
+            "const b = document.body.firstChild; console.log(b.onclick); b.dispatchEvent(new Event('click'));", PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["button console.log('clicked')"], host.HandlerChecks);
+        Assert.Equal([$"Log null @{PageUrl}:1"], host.Console);
+    }
+
     private static Document DocumentWithBody()
     {
         var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
@@ -990,6 +1029,23 @@ public abstract class ScriptEngineContract
     private sealed class RecordingHost : IScriptHost
     {
         public List<string> Console { get; } = [];
+
+        /// <summary>Set: the realm must refuse to compile strings with this message (CheckStringCompilation).</summary>
+        public string? CompilationRefusal { get; set; }
+
+        /// <summary>False: every event handler attribute is refused; the asked sources are kept in <see cref="HandlerChecks"/>.</summary>
+        public bool AllowHandlers { get; set; } = true;
+
+        public List<string> HandlerChecks { get; } = [];
+
+        public string? CheckStringCompilation() => CompilationRefusal;
+
+        public bool AllowsEventHandlerAttribute(Element element, string source)
+        {
+            HandlerChecks.Add($"{element.LocalName} {source}");
+            return AllowHandlers;
+        }
+
         public List<(int Id, ScriptCallback Callback, double Delay, bool Repeat)> Timers { get; } = [];
         public List<int> Cleared { get; } = [];
         public List<ScriptCallback> Microtasks { get; } = [];
