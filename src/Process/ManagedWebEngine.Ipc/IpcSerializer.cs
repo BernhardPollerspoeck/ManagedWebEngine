@@ -19,6 +19,7 @@ public static class IpcSerializer
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(Heartbeat), typeof(HangForTest),
+        typeof(SandboxProbeForTest),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -28,7 +29,7 @@ public static class IpcSerializer
         typeof(LinkClicked), typeof(FormSubmitted), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
-        typeof(PageCrashed), typeof(HeartbeatReply),
+        typeof(PageCrashed), typeof(HeartbeatReply), typeof(SandboxProbeReply),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -98,6 +99,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(SetInspectMode))]
 [JsonSerializable(typeof(Heartbeat))]
 [JsonSerializable(typeof(HangForTest))]
+[JsonSerializable(typeof(SandboxProbeForTest))]
 [JsonSerializable(typeof(EngineMessage))]
 [JsonSerializable(typeof(PageCreated))]
 [JsonSerializable(typeof(NavigationStarted))]
@@ -126,6 +128,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NodeInspected))]
 [JsonSerializable(typeof(PageCrashed))]
 [JsonSerializable(typeof(HeartbeatReply))]
+[JsonSerializable(typeof(SandboxProbeReply))]
 internal sealed partial class IpcJsonContext : JsonSerializerContext;
 
 // The control messages of the boundary itself: they never reach the engine or the host.
@@ -141,3 +144,12 @@ internal sealed record HeartbeatReply(long Sequence) : EngineMessage(new PageId(
 /// this message; other renderers ignore it.
 /// </summary>
 internal sealed record HangForTest() : HostMessage(new PageId(0));
+
+/// <summary>
+/// The sandbox's test hook: a renderer started with --test-hooks tries to create a socket, to list $HOME and to execute a
+/// program, and answers with <see cref="SandboxProbeReply"/>; other renderers ignore it.
+/// </summary>
+internal sealed record SandboxProbeForTest() : HostMessage(new PageId(0));
+
+/// <summary>The renderer's answer to <see cref="SandboxProbeForTest"/>: true for each attempt that failed.</summary>
+internal sealed record SandboxProbeReply(bool SocketBlocked, bool HomeBlocked, bool ExecveBlocked) : EngineMessage(new PageId(0));

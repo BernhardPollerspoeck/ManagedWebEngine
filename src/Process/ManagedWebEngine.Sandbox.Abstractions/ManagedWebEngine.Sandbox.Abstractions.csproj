@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Sandbox</RootNamespace>
+    <Description>The sandbox options of ManagedWebEngine's renderer processes, shared by the platform sandboxes (Linux: namespaces and seccomp-bpf).</Description>
+  </PropertyGroup>
+</Project>

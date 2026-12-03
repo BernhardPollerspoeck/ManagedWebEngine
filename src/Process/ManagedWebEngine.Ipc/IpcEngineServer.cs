@@ -12,7 +12,7 @@ public static class IpcEngineServer
 {
     /// <summary>
     /// Runs until the host closes the connection (or the process on the other side ends). With <paramref name="testHooks"/>
-    /// the renderer obeys the host's test hook of a hung renderer (it stops reading and answering).
+    /// the renderer obeys the host's test hooks: a hung renderer (it stops reading and answering) and the sandbox probe.
     /// </summary>
     public static async Task ServeAsync(IEngineConnection engine, Stream stream, string framesDirectory,
         CancellationToken cancellationToken = default, bool testHooks = false)
@@ -43,6 +43,18 @@ public static class IpcEngineServer
                     {
                         // A hung renderer: nothing is read or answered any more until the host ends the process.
                         await Task.Delay(Timeout.Infinite, stop.Token).ConfigureAwait(false);
+                    }
+
+                    continue;
+                }
+
+                if (message is SandboxProbeForTest)
+                {
+                    if (testHooks && OperatingSystem.IsLinux())
+                    {
+                        var (socket, home, execve) = ManagedWebEngine.Sandbox.Linux.SandboxProbe.Run();
+                        await WriteAsync(stream, writeLock, IpcSerializer.Serialize(new SandboxProbeReply(socket, home, execve)), stop.Token)
+                            .ConfigureAwait(false);
                     }
 
                     continue;

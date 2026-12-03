@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- A library (the seccomp filter, passing file descriptors) and the small launcher program that starts a renderer in its own namespaces. -->
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>ManagedWebEngine.Sandbox.Linux</RootNamespace>
+    <Description>The Linux sandbox of ManagedWebEngine's renderer processes: user, network, PID, mount and IPC namespaces with a minimal mount view (the launcher program), no_new_privs and a seccomp-bpf allow-list assembled in C#, and file descriptors passed over Unix domain sockets.</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Headless.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Contracts.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Sandbox.Abstractions\ManagedWebEngine.Sandbox.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

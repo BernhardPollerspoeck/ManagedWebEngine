@@ -1,8 +1,11 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Sandbox;
+using ManagedWebEngine.Sandbox.Linux;
 
 namespace ManagedWebEngine.Ipc;
 
@@ -30,14 +33,20 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly Task _reader;
     private readonly Task _heartbeat;
     private readonly IDisposable? _limits;
+    private readonly Stream? _broker;
+    private readonly Task _brokering;
+    private static int _warned;
     private long _lastReply = Stopwatch.GetTimestamp();
     private volatile bool _serving;
     private string? _lost;
     private bool _disposed;
 
     private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory, RendererProcessOptions? options,
-        IDisposable? limits, NetworkProcess? ownedNetwork)
+        IDisposable? limits, NetworkProcess? ownedNetwork, SandboxLevel sandbox, NetworkStream? broker, string networkEndpoint)
     {
+        Sandbox = sandbox;
+        _broker = broker;
+        _brokering = broker is null ? Task.CompletedTask : Task.Run(() => NetworkBroker.ServeAsync(broker, networkEndpoint, _stop.Token));
         _stream = stream;
         _process = process;
         _sessionDirectory = sessionDirectory;
@@ -61,6 +70,9 @@ public sealed class IpcEngineConnection : IEngineConnection
             }
         }
     }
+
+    /// <summary>How far the renderer is sandboxed (see <see cref="RendererProcessOptions.Sandbox"/>).</summary>
+    public SandboxLevel Sandbox { get; }
 
     /// <summary>The renderer was ended because it did not answer its heartbeat in time.</summary>
     public bool IsUnresponsive { get; private set; }
@@ -91,10 +103,38 @@ public sealed class IpcEngineConnection : IEngineConnection
             : null;
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);
-        foreach (var argument in (string[])["--endpoint", endpoint, "--frames", sessionDirectory,
-            "--network", (network ?? ownedNetwork)!.Endpoint, .. rendererArguments ?? []])
+        var networkEndpoint = (network ?? ownedNetwork)!.Endpoint;
+        SandboxLevel sandbox;
+        try
+        {
+            sandbox = ChooseSandbox(rendererPath, options?.Sandbox ?? new SandboxOptions());
+        }
+        catch
+        {
+            ownedNetwork?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            TryDelete(sessionDirectory);
+            throw;
+        }
+
+        var brokerEndpoint = sandbox == SandboxLevel.None ? null : IpcTransport.NewEndpoint(sessionDirectory, "broker.sock");
+        foreach (var argument in (string[])["--endpoint", endpoint, "--frames", sessionDirectory, "--network", networkEndpoint,
+            .. brokerEndpoint is null ? [] : (string[])["--broker", brokerEndpoint, "--sandbox", sandbox == SandboxLevel.Full ? "full" : "filter"],
+            .. rendererArguments ?? []])
         {
             start.ArgumentList.Add(argument);
+        }
+
+        if (sandbox == SandboxLevel.Full)
+        {
+            // The launcher starts the renderer in its namespaces; it sets the memory limit itself, before the renderer runs.
+            var launcher = RendererStartInfo(LauncherPath(rendererPath));
+            NamespaceLauncher.AddRenderer(launcher, start, [sessionDirectory], options?.MemoryLimitBytes);
+            foreach (var (name, value) in start.Environment.Where(e => e.Key == "DOTNET_ROOT"))
+            {
+                launcher.Environment[name] = value;
+            }
+
+            start = launcher;
         }
 
         Process? process = null;
@@ -102,6 +142,8 @@ public sealed class IpcEngineConnection : IEngineConnection
         try
         {
             using var timeout = new CancellationTokenSource(connectTimeout ?? TimeSpan.FromSeconds(30));
+            // The broker listens first: the renderer connects to it right after its message endpoint.
+            var brokerAccept = brokerEndpoint is null ? null : IpcTransport.AcceptOneAsync(brokerEndpoint, () => { }, timeout.Token);
             var stream = ConnectAsync(endpoint, start, p =>
             {
                 process = p;
@@ -110,7 +152,8 @@ public sealed class IpcEngineConnection : IEngineConnection
                     limits = RendererLimits.Apply(p, bytes);
                 }
             }, timeout.Token).GetAwaiter().GetResult();
-            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork);
+            var broker = brokerAccept is null ? null : (NetworkStream)brokerAccept.GetAwaiter().GetResult();
+            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork, sandbox, broker, networkEndpoint);
         }
         catch (Exception exception)
         {
@@ -198,8 +241,14 @@ public sealed class IpcEngineConnection : IEngineConnection
         // Closing the stream ends the renderer: it sees the end of its stream and exits. It also ends a write that a hung
         // renderer blocks.
         await _stream.DisposeAsync().ConfigureAwait(false);
+        if (_broker is not null)
+        {
+            await _broker.DisposeAsync().ConfigureAwait(false);
+        }
+
         await _heartbeat.ConfigureAwait(false);
         await _reader.ConfigureAwait(false);
+        await _brokering.ConfigureAwait(false);
         if (_process is not null)
         {
             using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -240,6 +289,12 @@ public sealed class IpcEngineConnection : IEngineConnection
                     // Serving from now on: the heartbeat timeout counts from here, not from the start of the process.
                     Interlocked.Exchange(ref _lastReply, Stopwatch.GetTimestamp());
                     _serving = true;
+                }
+
+                if (message is SandboxProbeReply reply)
+                {
+                    _probe?.TrySetResult(reply);
+                    continue;
                 }
 
                 if (message is HeartbeatReply)
@@ -288,6 +343,17 @@ public sealed class IpcEngineConnection : IEngineConnection
 
     /// <summary>The test hook of a hung renderer: a renderer started with --test-hooks stops reading and answering.</summary>
     internal ValueTask HangForTestAsync(CancellationToken cancellationToken = default) => WriteControlAsync(new HangForTest(), cancellationToken);
+
+    private TaskCompletionSource<SandboxProbeReply>? _probe;
+
+    /// <summary>The sandbox's test hook: the renderer (started with --test-hooks) tries a socket, $HOME and execve and reports what failed.</summary>
+    internal async Task<SandboxProbeReply> ProbeSandboxForTestAsync(CancellationToken cancellationToken = default)
+    {
+        var probe = new TaskCompletionSource<SandboxProbeReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _probe = probe;
+        await WriteControlAsync(new SandboxProbeForTest(), cancellationToken).ConfigureAwait(false);
+        return await probe.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     private async ValueTask WriteControlAsync(HostMessage message, CancellationToken cancellationToken)
     {
@@ -420,6 +486,37 @@ public sealed class IpcEngineConnection : IEngineConnection
         await exited.ConfigureAwait(false);
         throw new IOException($"The renderer ended before it connected (exit code {process.ExitCode}).");
     }
+
+    // The sandbox this renderer gets: the full one where the system allows it, else the fallback the host chose.
+    private static SandboxLevel ChooseSandbox(string rendererPath, SandboxOptions options)
+    {
+        if (!options.Enabled || !SeccompFilter.IsSupported)
+        {
+            return SandboxLevel.None;
+        }
+
+        var launcher = LauncherPath(rendererPath);
+        if (File.Exists(launcher) && NamespaceLauncher.IsAvailable(RendererStartInfo(launcher)))
+        {
+            return SandboxLevel.Full;
+        }
+
+        const string Reason = "unprivileged user namespaces are disabled on this system";
+        if (options.Fallback == SandboxFallback.Refuse)
+        {
+            throw new IOException($"The renderer's sandbox is not available ({Reason}), and the host refuses to run renderers without it.");
+        }
+
+        if (Interlocked.Exchange(ref _warned, 1) == 0)
+        {
+            Console.Error.WriteLine($"ManagedWebEngine warning: the renderer's namespace sandbox is not available ({Reason}); renderers run with the seccomp filter only.");
+        }
+
+        return SandboxLevel.FilterOnly;
+    }
+
+    private static string LauncherPath(string rendererPath) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, NamespaceLauncher.FileName);
 
     /// <summary>How to start the renderer (or the network program): its executable or its .dll on a dotnet host (see <see cref="Start"/>).</summary>
     internal static ProcessStartInfo RendererStartInfo(string rendererPath)

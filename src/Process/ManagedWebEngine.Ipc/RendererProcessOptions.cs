@@ -1,3 +1,5 @@
+using ManagedWebEngine.Sandbox;
+
 namespace ManagedWebEngine.Ipc;
 
 /// <summary>How a renderer process is watched and limited (see <see cref="IpcEngineConnection.Start"/> and <see cref="RendererProcessManager"/>).</summary>
@@ -17,4 +19,11 @@ public sealed record RendererProcessOptions
     /// RLIMIT_DATA on Linux. A renderer that needs more fails its allocation and ends, which the host sees as a crash.
     /// </summary>
     public long? MemoryLimitBytes { get; init; }
+
+    /// <summary>
+    /// The renderer's sandbox (default: on, with a warning when the full sandbox is not available). On Linux the renderer runs
+    /// in its own user, network, PID, mount and IPC namespaces with a seccomp filter; where unprivileged user namespaces are
+    /// disabled, <see cref="SandboxOptions.Fallback"/> decides: run with the filter only (warn) or do not start (refuse).
+    /// </summary>
+    public SandboxOptions Sandbox { get; init; } = new();
 }
