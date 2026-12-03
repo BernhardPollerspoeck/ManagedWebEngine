@@ -190,7 +190,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
             // The promise jobs the callback queued (a timer that resolves a promise): Jint runs them after a script, not
             // after a call.
-            _engine.Advanced.ProcessTasks();
+            RunPromiseJobs(_engine);
 
             return ScriptResult.Success;
         }
@@ -233,6 +233,16 @@ internal sealed partial class JintRealm : IScriptRealm
             _depth--;
         }
     }
+
+    private static readonly Prepared<global::Acornima.Ast.Script> PromiseJobsScript = Engine.PrepareScript("void 0", "about:promise-jobs");
+
+    /// <summary>
+    /// Runs the queued promise jobs (Jint's event loop). Not with <c>Advanced.ProcessTasks()</c>: outside a running script it
+    /// runs them without an execution context, and a resumed async function that then calls a function with a default
+    /// parameter naming a binding (<c>init = EMPTY</c>, as the network bindings do) fails with a NullReferenceException
+    /// inside Jint (#1199). An empty script runs the same jobs at its end, inside its own context.
+    /// </summary>
+    internal static void RunPromiseJobs(Engine engine) => engine.Execute(PromiseJobsScript);
 
     public void DefineGlobal(string name, object? value)
     {

@@ -13,8 +13,6 @@ namespace ManagedWebEngine.Core;
 /// </summary>
 internal sealed partial class ScriptRunner
 {
-    private ScriptCallback? _serviceWorkerFlush;
-
     /// <summary>Fires an event in a service worker's global scope: its dispatcher, called as a script of its own.</summary>
     internal void DispatchServiceWorkerEvent(string type, int id, string json) =>
         RunHidden($"__swDispatch({JsonSerializer.Serialize(type)}, {id}, {JsonSerializer.Serialize(json)});");
@@ -24,31 +22,10 @@ internal sealed partial class ScriptRunner
         RunHidden($"__swSettle({id}, {JsonSerializer.Serialize(error)}, {JsonSerializer.Serialize(value)});");
 
     /// <summary>
-    /// Calls a hidden global of the service worker scripts as a script of its own (then a microtask checkpoint). The host
-    /// calls them by name, as the script engine contract hands no script function to call back with arguments.
+    /// Calls a hidden global of the service worker scripts by name, as a script of its own (its promise jobs run at its end,
+    /// then a microtask checkpoint).
     /// </summary>
-    private void RunHidden(string call)
-    {
-        Run(new ScriptSource(call, _document.Url.Href));
-        // A script leaves the promise jobs it queued (a resumed async function of the page) to the next callback the realm
-        // runs; the scripts hand over an empty function, whose call runs them now.
-        if (_serviceWorkerFlush is { } flush && !_disposed)
-        {
-            Report(Timed(() => _realm.Invoke(flush)));
-            PerformMicrotaskCheckpoint();
-        }
-    }
-
-    /// <summary>Defines <c>__swFlush(function)</c>, with which the service worker scripts hand over the empty function of <see cref="RunHidden"/>.</summary>
-    private void DefineFlushGlobal() => _realm.DefineGlobal("__swFlush", (ScriptFunction)(args =>
-    {
-        if (args is [ScriptCallback flush, ..])
-        {
-            _serviceWorkerFlush = flush;
-        }
-
-        return null;
-    }));
+    private void RunHidden(string call) => Run(new ScriptSource(call, _document.Url.Href));
 
     /// <summary>
     /// <c>navigator.serviceWorker</c> and <c>caches</c> for the top-level document of <paramref name="client"/>, on the
@@ -127,7 +104,6 @@ internal sealed partial class ScriptRunner
             client.StateChanged = () => RunHidden("__swNotify(\"statechange\");");
             return null;
         }));
-        DefineFlushGlobal();
         Run(new ScriptSource(ServiceWorkerScripts.Cache, documentUrl.Href));
         Run(new ScriptSource(ServiceWorkerScripts.Page, documentUrl.Href));
     }
@@ -161,7 +137,6 @@ internal sealed partial class ScriptRunner
             workers.Claim(version);
             return null;
         }));
-        DefineFlushGlobal();
         Run(new ScriptSource(ServiceWorkerScripts.Cache, version.ScriptUrl.Href));
         Run(new ScriptSource(ServiceWorkerScripts.Worker, version.ScriptUrl.Href));
     }

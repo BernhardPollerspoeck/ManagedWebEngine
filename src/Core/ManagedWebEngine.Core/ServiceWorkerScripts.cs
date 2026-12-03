@@ -89,8 +89,7 @@ internal static class ServiceWorkerScripts
             register: globalThis.__swRegister, registration: globalThis.__swRegistration, controller: globalThis.__swController,
             update: globalThis.__swUpdate, unregister: globalThis.__swUnregister, events: globalThis.__swEvents,
           };
-          globalThis.__swFlush(() => {});
-          for (const name of ['__swRegister', '__swRegistration', '__swController', '__swUpdate', '__swUnregister', '__swEvents', '__swFlush']) delete globalThis[name];
+          for (const name of ['__swRegister', '__swRegistration', '__swController', '__swUpdate', '__swUnregister', '__swEvents']) delete globalThis[name];
           const workers = new Map();
           const registrations = new Map();
           const pending = new Map();
@@ -184,8 +183,7 @@ internal static class ServiceWorkerScripts
         (() => {
           const done = globalThis.__swDone, ready = globalThis.__swReady, skipWaiting = globalThis.__swSkipWaiting;
           const claim = globalThis.__swClaim, scope = globalThis.__swScope;
-          globalThis.__swFlush(() => {});
-          for (const name of ['__swDone', '__swReady', '__swSkipWaiting', '__swClaim', '__swScope', '__swFlush']) delete globalThis[name];
+          for (const name of ['__swDone', '__swReady', '__swSkipWaiting', '__swClaim', '__swScope']) delete globalThis[name];
           const toBinary = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); return s; };
           const reason = (e) => String(e && e.message !== undefined ? e.message : e);
           class ExtendableEvent extends Event {
