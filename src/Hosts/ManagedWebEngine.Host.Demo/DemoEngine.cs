@@ -48,6 +48,7 @@ internal static class DemoEngine
                 new FlexFormattingContext(), new TableFormattingContext(), new GridFormattingContext()),
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
+            Canvas = new SkiaCanvas2DBackend(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),

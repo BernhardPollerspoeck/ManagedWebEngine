@@ -23,6 +23,9 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
 
     private readonly Dictionary<Url, ImageId> _byUrl = [];
 
+    // The bitmaps of canvas elements (#1200), one id per element, its bitmap replaced whenever the script drew.
+    private readonly Dictionary<Element, ImageId> _byElement = [];
+
     // Indexed by ImageId; null at the id of a vector image, which is drawn only through its rasters.
     private readonly List<Bitmap?> _bitmaps = [];
     private readonly Dictionary<ImageId, IVectorImage> _vectors = [];
@@ -54,9 +57,36 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
         _vectors[id] = image;
     }
 
+    /// <summary>
+    /// Registers (or replaces) the bitmap of a canvas element under the element itself, so layout and paint find it like
+    /// the image of an &lt;img&gt; and the id stays the same while the script draws. An empty bitmap removes it.
+    /// </summary>
+    public void SetElementImage(Element element, Bitmap bitmap)
+    {
+        if (bitmap.Width == 0 || bitmap.Height == 0)
+        {
+            if (_byElement.Remove(element, out var removed))
+            {
+                _bitmaps[removed.Value] = null;
+            }
+
+            return;
+        }
+
+        if (_byElement.TryGetValue(element, out var id))
+        {
+            _bitmaps[id.Value] = bitmap;
+            return;
+        }
+
+        _byElement[element] = new ImageId(_bitmaps.Count);
+        _bitmaps.Add(bitmap);
+    }
+
     public void Clear()
     {
         _byUrl.Clear();
+        _byElement.Clear();
         _bitmaps.Clear();
         _vectors.Clear();
         _rasters.Clear();
@@ -65,6 +95,13 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
 
     public bool TryGetImage(Element element, out Size naturalSize, out ImageId image)
     {
+        if (_byElement.TryGetValue(element, out image))
+        {
+            var bitmap = _bitmaps[image.Value]!;
+            naturalSize = new Size(bitmap.Width, bitmap.Height);
+            return true;
+        }
+
         var baseUrl = element.OwnerDocument is { } document && _documentBases.TryGetValue(document, out var own) ? own : BaseUrl;
         if (ResolveSource(element, baseUrl) is { } url)
         {
@@ -94,6 +131,25 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
         var bitmap = _bitmaps[image.Value]!;
         naturalSize = new Size(bitmap.Width, bitmap.Height);
         return true;
+    }
+
+    /// <summary>
+    /// The pixels of an &lt;img&gt; or a canvas element for the canvas API's drawImage (a vector image rasterised at its natural
+    /// size); null while it is loading or broken.
+    /// </summary>
+    public Bitmap? GetElementBitmap(Element element)
+    {
+        if (!TryGetImage(element, out var naturalSize, out var image))
+        {
+            return null;
+        }
+
+        if (_vectors.ContainsKey(image))
+        {
+            return Raster(image, new Rect(0, 0, naturalSize.Width, naturalSize.Height), 1) is { } raster ? _bitmaps[raster.Value] : null;
+        }
+
+        return _bitmaps[image.Value];
     }
 
     public float? GetNaturalRatio(ImageId image) =>

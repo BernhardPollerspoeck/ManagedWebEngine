@@ -1,4 +1,7 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Images;
+using ManagedWebEngine.Paint;
+using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Script;
 
@@ -300,6 +303,27 @@ public interface IScriptHost
     /// before its first layout (document.elementFromPoint).
     /// </summary>
     Element? ElementFromPoint(double x, double y) => null;
+
+    /// <summary>
+    /// <c>canvas.getContext('2d')</c>: the bitmap of a &lt;canvas&gt; element, created by the host at the canvas's width and
+    /// height on the first call and kept with the element; the host paints it where the canvas is. Null where the host has
+    /// no canvas backend (then getContext returns null).
+    /// </summary>
+    ICanvas2DSurface? GetCanvas2D(Element canvas) => null;
+
+    /// <summary>The script drew on the canvas's bitmap: the next frame shows it, without a new layout.</summary>
+    void CanvasDrawn(Element canvas)
+    {
+    }
+
+    /// <summary>
+    /// The pixels of an image source for <c>drawImage</c>, <c>createPattern</c> and <c>createImageBitmap</c>: a decoded
+    /// &lt;img&gt;, or a &lt;canvas&gt; (its current bitmap). Null while the image is loading or broken, or for other elements.
+    /// </summary>
+    Bitmap? GetCanvasImageSource(Element element) => null;
+
+    /// <summary>A CSS colour as the color property takes it (fillStyle, strokeStyle, shadowColor); null if it does not parse.</summary>
+    Color? ParseCanvasColor(string text) => null;
 
     /// <summary><c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm): clamped by the engine.</summary>
     void ScrollViewport(double x, double y);

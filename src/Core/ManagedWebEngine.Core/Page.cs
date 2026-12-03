@@ -71,6 +71,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _fonts = services.Fonts.CreatePageFonts();
         _shaper = services.Shaper(_fonts);
         Images = new ImageCache(_fonts);
+        Canvases = new CanvasElements(Images, services.Canvas, _fonts, _shaper);
         LayoutEngine = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, Images,
             services.FormattingContexts) { BidiResolver = services.BidiResolver, Frames = this });
         _top = new BrowsingContext(this, null, null) { Viewport = Viewport };
@@ -82,6 +83,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     /// <summary>The page's images, shared by all its browsing contexts (one paint backend resolves them).</summary>
     public ImageCache Images { get; }
+
+    /// <summary>The bitmaps of the canvas elements of all the page's documents (#1200).</summary>
+    internal CanvasElements Canvases { get; }
 
     /// <summary>The page's fonts with the web fonts of all its documents.</summary>
     public IPageFontSystem Fonts => _fonts;
@@ -763,12 +767,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
         // Only documents that are laid out can ask for a frame: the document of an iframe without a content box (display:
         // none, 0×0) keeps its dirty flags until its iframe gets a size.
-        if (!_needsFrame && !_top.Descendants().Any(context => context.Document is { } document && context.IsLaidOut
-                && RenderingPipeline.NeedsUpdate(document)))
+        if (!_needsFrame && !Canvases.HasDrawn && !DocumentsNeedUpdate())
         {
             return;
         }
 
+        var requested = _needsFrame;
         _needsFrame = false;
         RunRenderingSteps();
         if (_top.Document is null || _unackedFrame is not null)
@@ -789,7 +793,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             _surface = Services.Paint.CreateSurface(size);
         }
 
-        LayOut(_top, Viewport);
+        // A frame asked for only by drawn canvases keeps the last layout: their new pixels go to the image cache under the
+        // same ids, so the last fragments paint them (#1200).
+        var reuseLayout = !requested && !_needsFrame && !DocumentsNeedUpdate();
+        Canvases.Flush();
+        LayOut(_top, Viewport, reuseLayout);
         var fragments = _top.Fragments!;
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
@@ -846,18 +854,18 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// document; if that moved an iframe's content box to another size, its document is laid out at the new size and the
     /// document once more (an iframe's size never depends on its document, so this settles).
     /// </summary>
-    private void LayOut(BrowsingContext context, Size viewport)
+    private void LayOut(BrowsingContext context, Size viewport, bool reuseLayout = false)
     {
         context.Viewport = viewport;
         foreach (var child in context.Children)
         {
             if (child.Document is not null && child.Viewport is { Width: > 0, Height: > 0 })
             {
-                LayOut(child, child.Viewport);
+                LayOut(child, child.Viewport, reuseLayout);
             }
         }
 
-        LayOutDocument(context);
+        LayOutDocument(context, reuseLayout);
         var resized = false;
         foreach (var child in context.Children)
         {
@@ -883,9 +891,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
     }
 
-    private void LayOutDocument(BrowsingContext context)
+    private void LayOutDocument(BrowsingContext context, bool reuseLayout = false)
     {
-        var laidOut = context.Pipeline.LayOut(context.Document!, context.Viewport, DeviceScale, context.ElementScroll, context.Animations);
+        var laidOut = context.Pipeline.LayOut(context.Document!, context.Viewport, DeviceScale, context.ElementScroll, context.Animations,
+            reuseLayout);
+        LayoutsSkipped += laidOut.LaidOut ? 0 : 1;
         _styleTime += laidOut.Style;
         _layoutTime += laidOut.Layout;
         context.Fragments = laidOut.Fragments;
@@ -993,6 +1003,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     internal void RequestFrame() => _needsFrame = true;
 
+    /// <summary>How many document layouts a frame skipped because only paint-only values or canvases changed (tests).</summary>
+    internal int LayoutsSkipped { get; private set; }
+
+    // Only documents that are laid out can ask for a frame: the document of an iframe without a content box (display: none,
+    // 0×0) keeps its dirty flags until its iframe gets a size.
+    private bool DocumentsNeedUpdate() =>
+        _top.Descendants().Any(context => context.Document is { } document && context.IsLaidOut && RenderingPipeline.NeedsUpdate(document));
+
     internal void AddParseTime(TimeSpan time) => _parseTime += time;
 
     internal void AddStyleTime(TimeSpan time) => _styleTime += time;
@@ -1000,6 +1018,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     public void Dispose()
     {
         _top.Dispose();
+        Canvases.Dispose();
         StopCaret();
         _surface?.Dispose();
         _surface = null;

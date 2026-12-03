@@ -53,8 +53,12 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     /// <paramref name="scrollOffsets"/> to the scroll containers of the new fragments. Returns the fragments, the scroll
     /// containers, how long style and layout took, and whether layout ran (false: only paint-only values changed).
     /// </summary>
+    /// <remarks>
+    /// <paramref name="reuseLayout"/>: the frame was asked for only by drawn canvases (#1200), so a document that is not dirty
+    /// keeps its last fragments, which paint the canvases' new pixels.
+    /// </remarks>
     public LaidOutDocument LayOut(Document document, Size viewport, float devicePixelRatio, Dictionary<Node, Point> scrollOffsets,
-        AnimationTimeline? animations = null)
+        AnimationTimeline? animations = null, bool reuseLayout = false)
     {
         var start = Stopwatch.GetTimestamp();
         var dirty = NeedsUpdate(document);
@@ -76,7 +80,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
         var styled = Stopwatch.GetTimestamp();
         FragmentTree fragments;
-        var laidOutAgain = dirty || !animated.Changed || animated.NeedsLayout || _lastFragments is null || _lastDocument != document || _lastViewport != viewport;
+        var laidOutAgain = dirty || (!animated.Changed && !reuseLayout) || animated.NeedsLayout || _lastFragments is null || _lastDocument != document || _lastViewport != viewport;
         if (laidOutAgain)
         {
             fragments = layoutEngine.Layout(document, new LayoutEnvironment(viewport, devicePixelRatio));

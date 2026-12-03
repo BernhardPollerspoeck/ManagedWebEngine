@@ -63,6 +63,24 @@ public sealed partial class BoxTreeBuilder
         }
     }
 
+    // A canvas's width or height attribute by the rules for parsing non-negative integers, the default where it does not parse.
+    private static int CanvasDimension(string? value, int fallback)
+    {
+        var text = (value ?? string.Empty).AsSpan().TrimStart(" \t\n\f\r");
+        if (text.StartsWith("+"))
+        {
+            text = text[1..];
+        }
+
+        var digits = 0;
+        while (digits < text.Length && char.IsAsciiDigit(text[digits]))
+        {
+            digits++;
+        }
+
+        return digits > 0 && int.TryParse(text[..digits], out var parsed) ? parsed : fallback;
+    }
+
     private void BuildElement(Element element, ComputedStyle parentStyle, List<Box> output, bool isRoot)
     {
         // An element without computed style (the style engine did not run for it) inherits and is inline.
@@ -86,6 +104,16 @@ public sealed partial class BoxTreeBuilder
             var complete = naturalSize is { Width: > 0, Height: > 0 };
             output.Add(new ReplacedBox(element, style, found ? image : null, found && complete ? naturalSize : null, background,
                 found && !complete ? _images.GetNaturalRatio(image) : null));
+            return;
+        }
+
+        if (element.IsHtml && element.LocalName == HtmlNames.Canvas)
+        {
+            // A replaced element (#1200): the natural size is its bitmap's, from the width and height attributes (300×150 by
+            // default); the bitmap is in the image cache under the element once a script drew on it. Fallback content is never rendered.
+            var drawn = _images.TryGetImage(element, out _, out var bitmap);
+            var size = new Primitives.Size(CanvasDimension(element.GetAttribute("width"), 300), CanvasDimension(element.GetAttribute("height"), 150));
+            output.Add(new ReplacedBox(element, style, drawn ? bitmap : null, size, background));
             return;
         }
 

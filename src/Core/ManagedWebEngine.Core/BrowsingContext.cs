@@ -556,6 +556,7 @@ internal sealed class BrowsingContext : IDisposable
         {
             // The top-level document owns the page's images and web fonts; nested documents add theirs.
             _page.Images.Clear();
+            _page.Canvases.Clear();
             _page.Images.BaseUrl = baseUrl;
             _page.Fonts.Clear();
         }

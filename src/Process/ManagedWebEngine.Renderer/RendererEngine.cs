@@ -58,6 +58,7 @@ internal static class RendererEngine
                 new GridFormattingContext()),
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
+            Canvas = new SkiaCanvas2DBackend(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),
