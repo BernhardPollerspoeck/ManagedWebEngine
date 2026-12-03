@@ -46,9 +46,10 @@
     gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
   }
 
+  // null: no context; otherwise the GL error after drawing (0 when the drawing succeeded).
   function triangle() {
     const gl = document.getElementById('triangle').getContext('webgl');
-    if (gl === null) return false;
+    if (gl === null) return null;
     const p = program(gl,
       'attribute vec2 position; attribute vec3 color; varying vec3 v; void main() { v = color; gl_Position = vec4(position, 0.0, 1.0); }',
       'precision mediump float; varying vec3 v; void main() { gl_FragColor = vec4(v, 1.0); }');
@@ -57,7 +58,7 @@
     gl.clearColor(0.95, 0.95, 0.95, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    return gl.getError() === gl.NO_ERROR;
+    return gl.getError();
   }
 
   function multiply(a, b) {
@@ -68,7 +69,7 @@
 
   function cube() {
     const gl = document.getElementById('cube').getContext('webgl');
-    if (gl === null) return false;
+    if (gl === null) return null;
     const p = program(gl,
       'attribute vec3 position; attribute vec2 uv; uniform mat4 matrix; varying vec2 t; void main() { t = uv; gl_Position = matrix * vec4(position, 1.0); }',
       'precision mediump float; uniform sampler2D image; varying vec2 t; void main() { gl_FragColor = texture2D(image, t); }');
@@ -99,14 +100,18 @@
     gl.clearColor(0.95, 0.95, 0.95, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLES, 0, 36);
-    return gl.getError() === gl.NO_ERROR;
+    return gl.getError();
   }
 
   try {
-    const drawn = [triangle(), cube()];
-    status.textContent = drawn.every((d) => d)
-      ? 'WebGL is on: both canvases are drawn by the GL of this machine.'
-      : 'WebGL is not available on this machine: getContext(\'webgl\') returned null, so both canvases stay empty.';
+    const results = [triangle(), cube()];
+    if (results.every((r) => r === null)) {
+      status.textContent = 'WebGL is not available on this machine: getContext(\'webgl\') returned null, so both canvases stay empty.';
+    } else if (results.every((r) => r === 0)) {
+      status.textContent = 'WebGL is on: both canvases are drawn by the GL of this machine.';
+    } else {
+      status.textContent = 'WebGL error after drawing: getError() returned ' + results.map((r) => r === null ? 'no context' : '0x' + r.toString(16)).join(' and ') + '.';
+    }
   } catch (e) {
     status.textContent = 'WebGL error: ' + e.message;
   }

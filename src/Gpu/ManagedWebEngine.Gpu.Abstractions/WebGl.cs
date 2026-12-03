@@ -99,6 +99,8 @@ public interface IWebGlContext : IDisposable
     /// <summary>Console warnings, as Chrome words them ("WebGL: INVALID_ENUM: bindBuffer: invalid target").</summary>
     Action<string>? Warning { get; set; }
 
+    /// <summary>True after <see cref="LoseContext"/> until <see cref="RestoreContext"/>, and for good after Dispose (the host
+    /// disposes the oldest context when a page has too many).</summary>
     bool IsContextLost { get; }
 
     /// <summary>The canvas's width or height changed: a new, cleared drawing buffer of that size.</summary>

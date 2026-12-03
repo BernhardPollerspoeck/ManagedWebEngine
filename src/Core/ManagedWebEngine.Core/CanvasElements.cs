@@ -22,6 +22,11 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
 
     // The WebGL contexts (#1220): a canvas has a 2D surface or a WebGL context, never both.
     private readonly ConditionalWeakTable<Element, IWebGlContext> _webGl = new();
+
+    // The page's live WebGL contexts, oldest first: at most MaxWebGlContexts hold a native context, as in Chrome, so a
+    // script that drops canvases (feature detection) does not pile up GL contexts until the page closes.
+    private const int MaxWebGlContexts = 16;
+    private readonly List<WeakReference<IWebGlContext>> _webGlOrder = [];
     private readonly HashSet<Element> _dirty = [];
 
     /// <summary>True if a canvas was drawn on since the last frame.</summary>
@@ -75,9 +80,22 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
             return context;
         }
 
+        _webGlOrder.RemoveAll(entry => !entry.TryGetTarget(out _));
+        while (_webGlOrder.Count >= MaxWebGlContexts)
+        {
+            if (_webGlOrder[0].TryGetTarget(out var oldest))
+            {
+                oldest.Warning?.Invoke("WARNING: Too many active WebGL contexts. Oldest context will be lost.");
+                oldest.Dispose();
+            }
+
+            _webGlOrder.RemoveAt(0);
+        }
+
         context = webGl.CreateContext(width, height, attributes);
         if (context is not null)
         {
+            _webGlOrder.Add(new WeakReference<IWebGlContext>(context));
             _webGl.AddOrUpdate(canvas, context);
             _dirty.Add(canvas);
         }
@@ -184,6 +202,7 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
 
         _surfaces.Clear();
         _webGl.Clear();
+        _webGlOrder.Clear();
         _dirty.Clear();
     }
 

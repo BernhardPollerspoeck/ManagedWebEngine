@@ -138,7 +138,7 @@ public sealed class ValidationTests
         gl.DrawArrays(Triangles, 0, 3);
 
         Assert.Equal(0, gl.GetError());
-        Assert.DoesNotContain("clear", _gl.Calls);
+        Assert.DoesNotContain($"clear:{ColorBufferBit}", _gl.Calls);
         Assert.Single(_gl.Calls, "drawArrays");
     }
 
@@ -321,6 +321,109 @@ public sealed class ValidationTests
 
         Assert.Equal(33, _warnings.Count);
         Assert.Equal("WebGL: too many errors, no more errors will be reported to the console for this context.", _warnings[^1]);
+    }
+
+    [Fact]
+    public void A_texture_defined_without_pixels_starts_as_zeros()
+    {
+        var gl = NewContext();
+        gl.BindTexture(Texture2D, gl.CreateTexture());
+
+        gl.TexImage2D(Texture2D, 0, Rgb, 3, 2, 0, Rgb, UnsignedByte, [], false, WebGlArrayType.None);
+
+        // Rows of 9 bytes padded to UNPACK_ALIGNMENT 4: 12 + 9.
+        Assert.Equal(new byte[21], _gl.LastTexImage);
+        Assert.Equal(0, gl.GetError());
+    }
+
+    [Fact]
+    public void New_renderbuffer_storage_is_cleared_before_its_first_use_only()
+    {
+        var gl = NewContext();
+        ProgramWithTriangle(gl);
+        gl.BindFramebuffer(Framebuffer, gl.CreateFramebuffer());
+        var color = gl.CreateRenderbuffer();
+        gl.BindRenderbuffer(Renderbuffer, color);
+        gl.RenderbufferStorage(Renderbuffer, Rgba4, 8, 8);
+        gl.FramebufferRenderbuffer(Framebuffer, ColorAttachment0, Renderbuffer, color);
+        var depth = gl.CreateRenderbuffer();
+        gl.BindRenderbuffer(Renderbuffer, depth);
+        gl.RenderbufferStorage(Renderbuffer, DepthComponent16, 8, 8);
+        gl.FramebufferRenderbuffer(Framebuffer, DepthAttachment, Renderbuffer, depth);
+
+        gl.DrawArrays(Triangles, 0, 3);
+        gl.DrawArrays(Triangles, 0, 3);
+        gl.BindRenderbuffer(Renderbuffer, color);
+        gl.RenderbufferStorage(Renderbuffer, Rgba4, 8, 8);
+        var pixel = new byte[4];
+        gl.ReadPixels(0, 0, 1, 1, Rgba, UnsignedByte, pixel, WebGlArrayType.Uint8);
+
+        Assert.Equal([$"clear:{ColorBufferBit | 0x100}", "drawArrays", "drawArrays", $"clear:{ColorBufferBit}"],
+            _gl.Calls.Where(c => c.StartsWith("clear", StringComparison.Ordinal) || c == "drawArrays"));
+        Assert.Equal(0, gl.GetError());
+    }
+
+    [Fact]
+    public void BufferData_by_size_checks_first_writes_zeros_and_reports_a_huge_size_as_OUT_OF_MEMORY()
+    {
+        var gl = NewContext();
+
+        gl.BufferData(ArrayBuffer, 64, StaticDraw);
+        Assert.Equal(InvalidOperation, gl.GetError());
+        gl.BindBuffer(ArrayBuffer, gl.CreateBuffer());
+        gl.BufferData(ArrayBuffer, 3_000_000_000, StaticDraw);
+        Assert.Equal(0x0505, gl.GetError());
+        gl.BufferData(ArrayBuffer, 3_000_000_000, 0x1234);
+        Assert.Equal(InvalidEnum, gl.GetError());
+        Assert.Empty(_gl.BufferDataSizes);
+
+        gl.BufferData(ArrayBuffer, 3_000_000, StaticDraw);
+
+        Assert.Equal(0, gl.GetError());
+        Assert.Equal([3_000_000L], _gl.BufferDataSizes);
+        Assert.Equal(3_000_000, _gl.BufferSubDataBytes);
+        Assert.True(_gl.BufferSubDataAllZero);
+        Assert.Equal(3_000_000, gl.GetBufferParameter(ArrayBuffer, 0x8764));
+    }
+
+    [Fact]
+    public void Copying_from_outside_the_framebuffer_gives_zero_texels()
+    {
+        var gl = NewContext();
+        gl.BindTexture(Texture2D, gl.CreateTexture());
+
+        gl.CopyTexImage2D(Texture2D, 0, Rgba, 12, -2, 8, 8, 0);
+        Assert.Equal(new byte[8 * 8 * 4], _gl.LastTexImage);
+        gl.CopyTexSubImage2D(Texture2D, 0, 0, 0, -4, 0, 8, 8);
+        gl.CopyTexImage2D(Texture2D, 0, Rgba, 0, 0, 16, 16, 0);
+
+        // The drawing buffer is 16×16: the copies take only the part inside it.
+        Assert.Equal(["copyTexSubImage2D:0,2,12,0,4,6", "copyTexSubImage2D:4,0,0,0,4,8", "copyTexImage2D:0,0,16,16"],
+            _gl.Calls.Where(c => c.StartsWith("copyTex", StringComparison.Ordinal)));
+        Assert.Equal(0, gl.GetError());
+    }
+
+    [Fact]
+    public void A_cleared_drawing_buffer_without_alpha_is_opaque_black()
+    {
+        var context = new WebGlContext(_gl, 4, 4, new WebGlContextAttributes { Alpha = false }, () => { }, () => { });
+
+        context.Present();
+        var cleared = context.Snapshot();
+
+        Assert.NotNull(cleared);
+        Assert.Equal((byte[])[0, 0, 0, 255], cleared.Pixels.Span[..4].ToArray());
+    }
+
+    [Fact]
+    public void A_disposed_context_is_lost()
+    {
+        var gl = NewContext();
+
+        gl.Dispose();
+
+        Assert.True(gl.IsContextLost);
+        Assert.Null(gl.CreateBuffer());
     }
 
     private static byte[] Shorts(params ushort[] values) => [.. values.SelectMany(BitConverter.GetBytes)];

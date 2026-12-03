@@ -199,6 +199,14 @@ internal sealed partial class WebGlContext : IWebGlContext
     // Clears the default framebuffer with the initial clear values, whatever the page set (masks, scissor, clear values).
     private void ClearDrawingBuffer()
     {
+        ClearWithDefaults(_fbo, Gl.ColorBufferBit | Gl.DepthBufferBit | Gl.StencilBufferBit);
+        _clearBeforeDraw = false;
+    }
+
+    // Clears the buffers of <paramref name="mask"/> of a framebuffer to zero colour, depth 1 and stencil 0, and restores the
+    // page's clear state, masks, scissor test and framebuffer binding.
+    private void ClearWithDefaults(uint framebuffer, int mask)
+    {
         Span<float> color = stackalloc float[4];
         Span<byte> colorMask = stackalloc byte[4];
         Span<float> depth = stackalloc float[1];
@@ -212,7 +220,7 @@ internal sealed partial class WebGlContext : IWebGlContext
         _gl.GetIntegerv(Gl.StencilWritemask, stencil.Slice(1, 1));
         _gl.GetIntegerv(Gl.StencilBackWritemask, stencil.Slice(2, 1));
         var scissor = _gl.IsEnabled(Gl.ScissorTest);
-        _gl.BindFramebuffer(Gl.Framebuffer, _fbo);
+        _gl.BindFramebuffer(Gl.Framebuffer, framebuffer);
         _gl.Disable(Gl.ScissorTest);
         _gl.ClearColor(0, 0, 0, 0);
         _gl.ColorMask(true, true, true, true);
@@ -220,7 +228,7 @@ internal sealed partial class WebGlContext : IWebGlContext
         _gl.DepthMask(true);
         _gl.ClearStencil(0);
         _gl.StencilMask(0xFFFFFFFF);
-        _gl.Clear(Gl.ColorBufferBit | Gl.DepthBufferBit | Gl.StencilBufferBit);
+        _gl.Clear(mask);
         _gl.ClearColor(color[0], color[1], color[2], color[3]);
         _gl.ColorMask(colorMask[0] != 0, colorMask[1] != 0, colorMask[2] != 0, colorMask[3] != 0);
         _gl.ClearDepthf(depth[0]);
@@ -234,7 +242,6 @@ internal sealed partial class WebGlContext : IWebGlContext
         }
 
         _gl.BindFramebuffer(Gl.Framebuffer, _framebuffer?.Name ?? _fbo);
-        _clearBeforeDraw = false;
     }
 
     // Before a call that draws into the default framebuffer: the buffer the last frame showed is cleared first, unless
@@ -271,7 +278,17 @@ internal sealed partial class WebGlContext : IWebGlContext
         _makeCurrent();
         if (_clearBeforeDraw)
         {
-            return new Bitmap(Width, Height, Width * 4, new byte[Width * Height * 4]);
+            // The buffer is cleared before the next drawing call: transparent, or opaque black without alpha.
+            var cleared = new byte[Width * Height * 4];
+            if (!Attributes.Alpha)
+            {
+                for (var i = 3; i < cleared.Length; i += 4)
+                {
+                    cleared[i] = 255;
+                }
+            }
+
+            return new Bitmap(Width, Height, Width * 4, cleared);
         }
 
         var rgba = new byte[Width * Height * 4];
@@ -448,6 +465,7 @@ internal sealed partial class WebGlContext : IWebGlContext
         }
 
         _disposed = true;
+        _lost = true;
         _destroy();
     }
 }

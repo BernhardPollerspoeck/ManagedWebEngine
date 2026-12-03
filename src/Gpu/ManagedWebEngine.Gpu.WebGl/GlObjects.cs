@@ -52,6 +52,9 @@ internal sealed class GlRenderbuffer(WebGlContext owner, int generation, uint na
     public int Height { get; set; }
 
     public int InternalFormat { get; set; } = Gl.Rgba4;
+
+    /// <summary>False from renderbufferStorage until the first use clears it.</summary>
+    public bool Initialized { get; set; } = true;
 }
 
 /// <summary>What is attached at one attachment point of a framebuffer.</summary>

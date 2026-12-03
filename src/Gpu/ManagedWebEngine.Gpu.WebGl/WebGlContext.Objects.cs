@@ -206,14 +206,57 @@ internal sealed partial class WebGlContext
             return;
         }
 
+        var buffer = BoundBuffer(target, "bufferData", out var valid);
+        if (!valid || buffer is null || !CheckUsage(usage))
+        {
+            return;
+        }
+
         if (size < 0)
         {
             Fail(Gl.InvalidValue, "bufferData", "size < 0");
             return;
         }
 
-        BufferData(target, new byte[size], usage);
+        if (size > MaxBufferSize)
+        {
+            Fail(Gl.OutOfMemory, "bufferData", "cannot allocate buffer");
+            return;
+        }
+
+        byte[]? shadow = null;
+        if (target == Gl.ElementArrayBuffer)
+        {
+            try
+            {
+                shadow = new byte[size];
+            }
+            catch (OutOfMemoryException)
+            {
+                Fail(Gl.OutOfMemory, "bufferData", "cannot allocate buffer");
+                return;
+            }
+        }
+
+        // The driver's storage starts undefined: it is written with zeros in chunks, so nothing of the driver's memory shows.
+        _gl.BufferData(target, (nint)size, [], usage);
+        var zeros = new byte[(int)Math.Min(size, ZeroChunk)];
+        for (long offset = 0; offset < size; offset += zeros.Length)
+        {
+            _gl.BufferSubData(target, (nint)offset, zeros.AsSpan(0, (int)Math.Min(zeros.Length, size - offset)));
+        }
+
+        buffer.Size = size;
+        buffer.Usage = usage;
+        buffer.Shadow = shadow;
     }
+
+    // The largest buffer a page may ask for (Chrome refuses larger ones too), and the size of the zero writes.
+    private const long MaxBufferSize = int.MaxValue;
+    private const int ZeroChunk = 1 << 20;
+
+    private bool CheckUsage(int usage) =>
+        usage is Gl.StreamDraw or Gl.StaticDraw or Gl.DynamicDraw || Fail(Gl.InvalidEnum, "bufferData", "invalid usage");
 
     public void BufferData(int target, ReadOnlySpan<byte> data, int usage)
     {
@@ -228,9 +271,8 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (usage is not (Gl.StreamDraw or Gl.StaticDraw or Gl.DynamicDraw))
+        if (!CheckUsage(usage))
         {
-            Fail(Gl.InvalidEnum, "bufferData", "invalid usage");
             return;
         }
 
@@ -374,6 +416,7 @@ internal sealed partial class WebGlContext
         _renderbuffer.Width = width;
         _renderbuffer.Height = height;
         _renderbuffer.InternalFormat = internalformat;
+        _renderbuffer.Initialized = false;
     }
 
     public object? GetRenderbufferParameter(int target, int pname)
@@ -607,7 +650,41 @@ internal sealed partial class WebGlContext
         return _gl.CheckFramebufferStatus(Gl.Framebuffer) is var driver and not 0 ? driver : Gl.FramebufferComplete;
     }
 
-    // Draws, clears, reads and copies need a complete framebuffer.
-    private bool CheckFramebuffer(string function) =>
-        FramebufferStatus() == Gl.FramebufferComplete || Fail(Gl.InvalidFramebufferOperation, function, "framebuffer incomplete");
+    // Draws, clears, reads and copies need a complete framebuffer; its renderbuffers whose storage was never written are
+    // cleared first, so no page reads what the driver's memory held (WebGL 1.0, section 4.1).
+    private bool CheckFramebuffer(string function)
+    {
+        if (FramebufferStatus() != Gl.FramebufferComplete)
+        {
+            return Fail(Gl.InvalidFramebufferOperation, function, "framebuffer incomplete");
+        }
+
+        if (_framebuffer is null)
+        {
+            return true;
+        }
+
+        var mask = 0;
+        foreach (var (point, attachment) in _framebuffer.Attachments)
+        {
+            if (attachment.Object is GlRenderbuffer { Initialized: false } renderbuffer)
+            {
+                mask |= point switch
+                {
+                    Gl.ColorAttachment0 => Gl.ColorBufferBit,
+                    Gl.DepthAttachment => Gl.DepthBufferBit,
+                    Gl.StencilAttachment => Gl.StencilBufferBit,
+                    _ => Gl.DepthBufferBit | Gl.StencilBufferBit,
+                };
+                renderbuffer.Initialized = true;
+            }
+        }
+
+        if (mask != 0)
+        {
+            ClearWithDefaults(_framebuffer.Name, mask);
+        }
+
+        return true;
+    }
 }

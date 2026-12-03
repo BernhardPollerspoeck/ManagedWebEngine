@@ -129,6 +129,23 @@ public sealed class CanvasTests
         Assert.Equal("\"true true true 300 true 4 5126 true false true 0 true true true 24 false [object WEBGL_lose_context]\"", answer.Result?.Json);
     }
 
+    [Fact]
+    public async Task A_page_keeps_at_most_16_WebGL_contexts_and_the_oldest_is_lost()
+    {
+        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend());
+
+        // Feature detection on throwaway canvases, as libraries do it.
+        await session.SendAsync(new EvaluateScript(Page, 1, """
+            const contexts = [];
+            for (let i = 0; i < 17; i++) contexts.push(document.createElement('canvas').getContext('webgl'));
+            [contexts[0].isContextLost(), contexts[0].createBuffer(), contexts[1].isContextLost(), contexts[16].isContextLost()].join(' ')
+            """, true, false, null));
+        var answer = await session.AnswerAsync(1);
+
+        Assert.Null(answer.Exception);
+        Assert.Equal("\"true  false false\"", answer.Result?.Json);
+    }
+
     // The real validation layer over the fake GL of the WebGL tests: no driver, but every check and binding runs.
     private sealed class FakeWebGlBackend : IWebGlBackend
     {

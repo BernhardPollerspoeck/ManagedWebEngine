@@ -196,6 +196,11 @@ internal sealed partial class WebGlContext
 
             data = Unpack(pixels, width, height, format, type);
         }
+        else
+        {
+            // No pixels: the image starts as zeros, not as whatever the driver's memory held (WebGL 1.0, section 4.1).
+            data = new byte[ImageSize(width, height, format, type, _unpackAlignment)];
+        }
 
         _gl.TexImage2D(target, level, internalformat, width, height, 0, format, type, data);
         texture.Levels[(target, level)] = (width, height, format, type);
@@ -447,7 +452,25 @@ internal sealed partial class WebGlContext
         }
 
         BeforeDraw();
-        _gl.CopyTexImage2D(target, level, internalformat, x, y, width, height, 0);
+        var (inside, source, offset) = InsideFramebuffer(x, y, width, height);
+        if (inside)
+        {
+            _gl.CopyTexImage2D(target, level, internalformat, x, y, width, height, 0);
+        }
+        else
+        {
+            // Texels whose source lies outside the framebuffer are zero (WebGL 1.0, section 5.14.12): a zero image, then
+            // the part inside copied into it.
+            _gl.PixelStorei(Gl.UnpackAlignment, 1);
+            _gl.TexImage2D(target, level, internalformat, width, height, 0, internalformat, Gl.UnsignedByte,
+                new byte[(long)width * height * Components(internalformat)]);
+            _gl.PixelStorei(Gl.UnpackAlignment, _unpackAlignment);
+            if (source.Width > 0 && source.Height > 0)
+            {
+                _gl.CopyTexSubImage2D(target, level, offset.X, offset.Y, source.X, source.Y, source.Width, source.Height);
+            }
+        }
+
         texture.Levels[(target, level)] = (width, height, internalformat, Gl.UnsignedByte);
     }
 
@@ -472,7 +495,23 @@ internal sealed partial class WebGlContext
         }
 
         BeforeDraw();
-        _gl.CopyTexSubImage2D(target, level, xoffset, yoffset, x, y, width, height);
+
+        // Only the part of the source inside the framebuffer is copied; the texels of the rest keep their (defined) values.
+        var (_, source, offset) = InsideFramebuffer(x, y, width, height);
+        if (source.Width > 0 && source.Height > 0)
+        {
+            _gl.CopyTexSubImage2D(target, level, xoffset + offset.X, yoffset + offset.Y, source.X, source.Y, source.Width, source.Height);
+        }
+    }
+
+    // The part of a source rectangle inside the bound framebuffer, and where it starts relative to the rectangle.
+    private (bool Inside, (int X, int Y, int Width, int Height) Source, (int X, int Y) Offset) InsideFramebuffer(int x, int y, int width, int height)
+    {
+        var (fbWidth, fbHeight) = FramebufferSize();
+        int x0 = Math.Max(x, 0), y0 = Math.Max(y, 0);
+        int x1 = (int)Math.Min((long)x + width, fbWidth), y1 = (int)Math.Min((long)y + height, fbHeight);
+        var inside = x0 == x && y0 == y && x1 == (long)x + width && y1 == (long)y + height;
+        return (inside, (x0, y0, Math.Max(x1 - x0, 0), Math.Max(y1 - y0, 0)), (x0 - x, y0 - y));
     }
 
     public void GenerateMipmap(int target)

@@ -69,14 +69,42 @@ internal sealed class FakeGles : Gles
 
     public override void DrawElements(int mode, int count, int type, nint offset) => Calls.Add("drawElements");
 
-    public override void Clear(int mask) => Calls.Add("clear");
+    public override void Clear(int mask) => Calls.Add($"clear:{mask}");
+
+    /// <summary>The pixels of the last texImage2D that reached the driver.</summary>
+    public byte[]? LastTexImage { get; private set; }
+
+    /// <summary>The sizes of the bufferData calls and the bytes written by bufferSubData, with whether they were all zero.</summary>
+    public List<long> BufferDataSizes { get; } = [];
+
+    public long BufferSubDataBytes { get; private set; }
+
+    public bool BufferSubDataAllZero { get; private set; } = true;
+
+    public override void BufferData(int target, nint size, ReadOnlySpan<byte> data, int usage) => BufferDataSizes.Add(size);
+
+    public override void BufferSubData(int target, nint offset, ReadOnlySpan<byte> data)
+    {
+        BufferSubDataBytes += data.Length;
+        BufferSubDataAllZero &= !data.ContainsAnyExcept((byte)0);
+    }
+
+    public override void CopyTexImage2D(int target, int level, int internalformat, int x, int y, int width, int height, int border) =>
+        Calls.Add($"copyTexImage2D:{x},{y},{width},{height}");
+
+    public override void CopyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) =>
+        Calls.Add($"copyTexSubImage2D:{xoffset},{yoffset},{x},{y},{width},{height}");
 
     public override void BindBuffer(int target, uint buffer) => Calls.Add("bindBuffer");
 
     public override void BindTexture(int target, uint texture) => Calls.Add("bindTexture");
 
     public override void TexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type,
-        ReadOnlySpan<byte> pixels) => Calls.Add("texImage2D");
+        ReadOnlySpan<byte> pixels)
+    {
+        Calls.Add("texImage2D");
+        LastTexImage = pixels.ToArray();
+    }
 
     public override void Uniform4fv(int location, int count, ReadOnlySpan<float> value) => Calls.Add("uniform4fv");
 }
