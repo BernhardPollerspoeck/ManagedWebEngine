@@ -16,9 +16,10 @@ namespace ManagedWebEngine.Core;
 /// HTML parser's fragment algorithm and serialize with <see cref="HtmlSerializer"/>; element.style parses its declarations
 /// with the CSS parser's style attribute parsing, the one the cascade uses.
 /// </summary>
-internal sealed class ScriptRunner : IScriptHost, IDisposable
+internal sealed partial class ScriptRunner : IScriptHost, IDisposable
 {
     private readonly IScriptRealm _realm;
+    private readonly BrowsingContext? _context;
     private readonly Document _document;
     private readonly IHtmlParser _htmlParser;
     private readonly ICssParser _cssParser;
@@ -40,6 +41,7 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     private string? _lastSelectorText;
     private SelectorList? _lastSelectors;
 
+    /// <param name="context">The browsing context of the document: its page, viewport and fragments for the window and layout APIs.</param>
     /// <param name="resolveModule">A module specifier and the referrer's URL to the module's URL (null if it names none).</param>
     /// <param name="loadModule">
     /// The module script at a URL, fetched while the engine thread waits at most the given time (the time left of the running
@@ -48,8 +50,10 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     public ScriptRunner(IScriptEngine engine, Document document, IHtmlParser htmlParser, ICssParser cssParser, IStyleEngine styleEngine,
         ScriptLimits limits,
         Action<ConsoleLevel, string, string, int> console,
-        Func<string, string, string?> resolveModule, Func<string, TimeSpan?, ScriptSource?> loadModule)
+        Func<string, string, string?> resolveModule, Func<string, TimeSpan?, ScriptSource?> loadModule,
+        BrowsingContext? context = null)
     {
+        _context = context;
         _limits = limits;
         _console = console;
         _document = document;

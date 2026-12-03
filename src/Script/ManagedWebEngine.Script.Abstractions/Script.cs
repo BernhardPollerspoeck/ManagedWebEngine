@@ -39,8 +39,12 @@ public interface IScriptRealm : IDisposable
     /// </summary>
     ScriptResult EvaluateModule(ScriptSource source, bool inline = false);
 
-    /// <summary>Calls a callback the script handed to the host (a timer or microtask callback) under the same limits.</summary>
-    ScriptResult Invoke(ScriptCallback callback);
+    /// <summary>
+    /// Calls a callback the script handed to the host (a timer, microtask or animation frame callback) under the same limits.
+    /// <paramref name="arguments"/>, if given, are passed instead of the callback's own (an animation frame's time stamp); they
+    /// follow the types of <see cref="DefineGlobal"/>.
+    /// </summary>
+    ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null);
 
     /// <summary>
     /// The registration point for host-defined globals (the later DOM bindings): defines <paramref name="name"/> on the
@@ -205,7 +209,107 @@ public interface IScriptHost
     /// engine thread while a module graph is evaluated, and blocks it until the module is there or the time is up.
     /// </summary>
     ScriptSource? LoadModule(string url);
+
+    // Window and layout (#1173). Every query that needs style or layout first brings the dirty part of the document up to
+    // date synchronously (style, then layout); lengths are CSS px.
+
+    /// <summary>
+    /// <c>getComputedStyle(element, pseudoElement)</c>: the computed value of every property as text (lengths in px, colours as
+    /// <c>rgb()</c>/<c>rgba()</c>, keywords in CSS spelling), keyed by the property name in lower case with hyphens, and the
+    /// custom properties as declared. <paramref name="pseudoElement"/> is null, <c>::before</c> or <c>::after</c>. Empty for an
+    /// element without a computed style (not in the document, or display: none above it).
+    /// </summary>
+    IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement);
+
+    /// <summary>The layout of an element (<c>getClientRects</c>, <c>offset*</c>, <c>client*</c>, <c>scroll*</c>); null if it has no box.</summary>
+    ElementLayout? GetElementLayout(Element element);
+
+    /// <summary>
+    /// Sets the scroll offset of an element's scroll container (<c>scrollTop</c>/<c>scrollLeft</c>, <c>element.scrollTo</c>),
+    /// clamped; for the document's root element (and the body in quirks mode) it scrolls the viewport. Ignored for an element
+    /// that is no scroll container.
+    /// </summary>
+    void ScrollElement(Element element, double left, double top);
+
+    /// <summary><c>element.scrollIntoView</c>: scrolls the viewport so the element's border box starts at the top (or ends at the bottom).</summary>
+    void ScrollIntoView(Element element, bool alignToTop);
+
+    /// <summary>The viewport: <c>innerWidth</c>, <c>innerHeight</c>, <c>devicePixelRatio</c>, <c>scrollX</c> and <c>scrollY</c>.</summary>
+    ScriptViewport GetViewport();
+
+    /// <summary><c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm): clamped by the engine.</summary>
+    void ScrollViewport(double x, double y);
+
+    /// <summary>
+    /// <c>requestAnimationFrame</c>: the callback runs once, in the next rendering update before the frame is painted, with
+    /// the frame's time stamp (ms since the document's time origin) as its argument. Returns the id (above 0).
+    /// </summary>
+    int RequestAnimationFrame(ScriptCallback callback);
+
+    /// <summary><c>cancelAnimationFrame</c>; unknown ids are ignored.</summary>
+    void CancelAnimationFrame(int id);
+
+    /// <summary>
+    /// <c>matchMedia(query).matches</c>: true if the media query list matches the viewport now, evaluated as the cascade
+    /// evaluates <c>@media</c>; a query that does not parse is <c>not all</c> (false).
+    /// </summary>
+    bool MatchMedia(string query);
+
+    /// <summary>
+    /// The URL of the document as script sees it in <c>location</c> and <c>document.URL</c>; it changes with
+    /// <c>history.pushState</c> and fragment navigations.
+    /// </summary>
+    string DocumentUrl { get; }
+
+    /// <summary><c>location.reload</c>: asks the host to load the document's URL again, replacing the current history entry.</summary>
+    void Reload();
+
+    /// <summary>
+    /// <c>location.assign</c>, <c>replace</c> and setting <c>location.href</c> (already resolved against the
+    /// document's URL). A URL that differs from the document's only in its fragment is a fragment navigation in the document
+    /// (a new history entry, or the current one replaced, scrolled to the fragment, <c>hashchange</c> fired); anything else asks
+    /// the host to load it (the engine never navigates the page on its own).
+    /// </summary>
+    void Navigate(string url, bool replace);
+
+    /// <summary>
+    /// <c>history.pushState</c> (<paramref name="replace"/> false) and <c>replaceState</c>: <paramref name="url"/> (resolved
+    /// and same-origin, checked by the realm) becomes the document's URL and the host adds or replaces the history entry with
+    /// <paramref name="state"/>, the state serialized as JSON (null for none).
+    /// </summary>
+    void PushHistory(string url, string? state, bool replace);
+
+    /// <summary><c>history.go(delta)</c>, <c>back</c> (-1) and <c>forward</c> (1): the host moves through its history.</summary>
+    void TraverseHistory(int delta);
+
+    /// <summary><c>history.length</c>: the number of entries in the host's session history (1 until the host tells otherwise).</summary>
+    int HistoryLength { get; }
+
+    /// <summary><c>history.state</c> serialized as JSON, null for none.</summary>
+    string? HistoryState { get; }
 }
+
+/// <summary>
+/// The layout of an element for script, CSS px. ClientRects are the border boxes of its fragments relative to the viewport
+/// (<c>getClientRects</c>; <c>getBoundingClientRect</c> is their union). OffsetParent is the nearest positioned ancestor (or the
+/// body, or a table cell); Offset is the border box relative to the offset parent's padding edge (<c>offsetLeft</c>,
+/// <c>offsetTop</c>, <c>offsetWidth</c>, <c>offsetHeight</c>). Client is the padding box without scrollbars relative to the
+/// border box (<c>clientLeft</c>, <c>clientTop</c> are the border widths). ScrollLeft and ScrollTop are the scroll offset,
+/// ScrollWidth and ScrollHeight the size of the scrollable overflow (at least the client size).
+/// </summary>
+public sealed record ElementLayout(Primitives.Rect[] ClientRects, Element? OffsetParent, Primitives.Rect Offset, Primitives.Rect Client,
+    double ScrollLeft, double ScrollTop, double ScrollWidth, double ScrollHeight)
+{
+    public bool Equals(ElementLayout? other) =>
+        other is not null && ClientRects.AsSpan().SequenceEqual(other.ClientRects) && OffsetParent == other.OffsetParent
+        && Offset == other.Offset && Client == other.Client && ScrollLeft == other.ScrollLeft && ScrollTop == other.ScrollTop
+        && ScrollWidth == other.ScrollWidth && ScrollHeight == other.ScrollHeight;
+
+    public override int GetHashCode() => HashCode.Combine(ClientRects.Length, OffsetParent, Offset, Client, ScrollLeft, ScrollTop);
+}
+
+/// <summary>The viewport for script, CSS px: its size, the device pixel ratio and the scroll position.</summary>
+public readonly record struct ScriptViewport(double InnerWidth, double InnerHeight, double DevicePixelRatio, double ScrollX, double ScrollY);
 
 /// <summary>
 /// One declaration of a declaration block: the property name (lower case; a custom property <c>--*</c> as written), the

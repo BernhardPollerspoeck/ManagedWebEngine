@@ -1,28 +1,70 @@
 namespace ManagedWebEngine.Host.Avalonia;
 
-/// <summary>The back/forward list of a web view: the entries and the current position.</summary>
+/// <summary>
+/// The back/forward list of a web view: the entries and the current position. Every entry knows the document it belongs to:
+/// entries a document added itself (history.pushState, fragment navigations) share their document's number, so going to
+/// one of them from the same document is a popstate, not a load.
+/// </summary>
 internal sealed class NavigationHistory
 {
-    private readonly List<string> _entries = [];
+    private readonly List<HistoryEntry> _entries = [];
     private int _index = -1;
+    private int _lastDocument;
 
-    public string? Current => _index >= 0 ? _entries[_index] : null;
+    public string? Current => _index >= 0 ? _entries[_index].Url : null;
 
     public bool CanGoBack => _index > 0;
 
     public bool CanGoForward => _index < _entries.Count - 1;
 
-    public IReadOnlyList<string> Entries => _entries;
+    public IReadOnlyList<string> Entries => _entries.Select(entry => entry.Url).ToList();
 
-    /// <summary>A new navigation: drops the forward entries and appends the URL (not twice in a row).</summary>
+    public int Count => _entries.Count;
+
+    /// <summary>A new navigation: drops the forward entries and appends the URL (not twice in a row) for a new document.</summary>
     public void Push(string url)
     {
         _entries.RemoveRange(_index + 1, _entries.Count - _index - 1);
         if (Current != url)
         {
-            _entries.Add(url);
+            _entries.Add(new HistoryEntry(url, null, ++_lastDocument));
             _index = _entries.Count - 1;
         }
+    }
+
+    /// <summary>
+    /// The shown document added an entry (<paramref name="replace"/> false: drops the forward entries) or replaced the current
+    /// one, with its serialized state.
+    /// </summary>
+    public void PushSameDocument(string url, string? state, bool replace)
+    {
+        if (_index < 0)
+        {
+            return;
+        }
+
+        var document = _entries[_index].Document;
+        if (replace)
+        {
+            _entries[_index] = new HistoryEntry(url, state, document);
+            return;
+        }
+
+        _entries.RemoveRange(_index + 1, _entries.Count - _index - 1);
+        _entries.Add(new HistoryEntry(url, state, document));
+        _index = _entries.Count - 1;
+    }
+
+    /// <summary>A new document replaces the current entry (location.replace); a list without entries gets its first.</summary>
+    public void Replace(string url)
+    {
+        if (_index < 0)
+        {
+            Push(url);
+            return;
+        }
+
+        _entries[_index] = new HistoryEntry(url, null, ++_lastDocument);
     }
 
     /// <summary>The engine committed the current entry under another URL (redirects).</summary>
@@ -30,11 +72,31 @@ internal sealed class NavigationHistory
     {
         if (_index >= 0)
         {
-            _entries[_index] = url;
+            _entries[_index] = _entries[_index] with { Url = url };
         }
     }
 
-    public string? GoBack() => CanGoBack ? _entries[--_index] : null;
+    public string? GoBack() => Go(-1)?.Entry.Url;
 
-    public string? GoForward() => CanGoForward ? _entries[++_index] : null;
+    public string? GoForward() => Go(1)?.Entry.Url;
+
+    /// <summary>
+    /// Moves <paramref name="delta"/> entries back (negative) or forward; null if that is outside the list. SameDocument: the
+    /// entry belongs to the document of the entry before the move.
+    /// </summary>
+    public (HistoryEntry Entry, bool SameDocument)? Go(int delta)
+    {
+        var target = _index + delta;
+        if (delta == 0 || _index < 0 || target < 0 || target >= _entries.Count)
+        {
+            return null;
+        }
+
+        var sameDocument = _entries[target].Document == _entries[_index].Document;
+        _index = target;
+        return (_entries[target], sameDocument);
+    }
 }
+
+/// <summary>An entry of the history: its URL, the state its document gave it (JSON, null for none) and the document's number.</summary>
+internal sealed record HistoryEntry(string Url, string? State, int Document);

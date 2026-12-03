@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>History</title>
+</head>
+<body>
+<p>pushState on load; popstate goes to the console.</p>
+<script>
+  addEventListener('popstate', e => console.log('popstate ' + JSON.stringify(e.state) + ' ' + location.search));
+  addEventListener('load', () => history.pushState({ n: 1 }, '', '?pushed'));
+</script>
+</body>
+</html>

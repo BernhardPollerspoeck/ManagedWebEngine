@@ -279,6 +279,40 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Window_layout_location_and_history_go_through_the_host()
+    {
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const r = document.body.getBoundingClientRect();
+            console.log(r.x, r.y, r.width, r.height, r.bottom, document.body.offsetWidth, document.body.clientWidth);
+            console.log(getComputedStyle(document.body).color, innerWidth, devicePixelRatio, scrollY, matchMedia('(min-width: 600px)').matches);
+            console.log(location.pathname, location.search, location.hash, history.length);
+            history.pushState({ a: [1, 2] }, '', '?x');
+            console.log(location.href, history.state.a[1]);
+            location.assign('other.html');
+            location.reload();
+            history.go(-2);
+            scrollTo(0, 50);
+            requestAnimationFrame(time => console.log('frame', time));
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("Log 10 20 100 50 70 100 98", host.Console[0][..host.Console[0].IndexOf(" @", StringComparison.Ordinal)]);
+        Assert.StartsWith("Log rgb(0, 128, 0) 800 2 30 true", host.Console[1], StringComparison.Ordinal);
+        Assert.StartsWith("Log /dir/page.html ?q=1 #top 3", host.Console[2], StringComparison.Ordinal);
+        Assert.StartsWith("Log https://example.test/dir/page.html?x 2", host.Console[3], StringComparison.Ordinal);
+        Assert.Equal(
+        [
+            "pushHistory https://example.test/dir/page.html?x {\"a\":[1,2]} False",
+            "navigate https://example.test/dir/other.html False", "reload", "traverse -2", "scrollViewport 0 50",
+        ], host.Window);
+        var frame = Assert.Single(host.AnimationFrames);
+        Assert.True(realm.Invoke(frame, [16.5]).Succeeded);
+        Assert.StartsWith("Log frame 16.5", host.Console[4], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Mutation_records_of_several_changes_arrive_in_one_microtask_queued_with_the_host()
     {
         var (realm, host) = CreateRealm(document: DocumentWithBody());
@@ -591,6 +625,55 @@ public abstract class ScriptEngineContract
             Loaded.Add(url);
             return Modules.TryGetValue(url, out var text) ? new ScriptSource(text, url, BaseUrl: BaseUrls.GetValueOrDefault(url)) : null;
         }
+
+        // The window and layout members (#1173): fixed values, and what the realm asked for is recorded in Window.
+
+        public List<string> Window { get; } = [];
+
+        public List<ScriptCallback> AnimationFrames { get; } = [];
+
+        public IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement) =>
+            new Dictionary<string, string> { ["color"] = "rgb(0, 128, 0)", ["display"] = "block" };
+
+        public ElementLayout? GetElementLayout(Element element) =>
+            new([new Primitives.Rect(10, 20, 100, 50)], null, new Primitives.Rect(10, 20, 100, 50), new Primitives.Rect(1, 1, 98, 48), 0, 0, 98, 48);
+
+        public void ScrollElement(Element element, double left, double top) => Window.Add($"scrollElement {left} {top}");
+
+        public void ScrollIntoView(Element element, bool alignToTop) => Window.Add($"scrollIntoView {alignToTop}");
+
+        public ScriptViewport GetViewport() => new(800, 600, 2, 0, 30);
+
+        public void ScrollViewport(double x, double y) => Window.Add($"scrollViewport {x} {y}");
+
+        public int RequestAnimationFrame(ScriptCallback callback)
+        {
+            AnimationFrames.Add(callback);
+            return AnimationFrames.Count;
+        }
+
+        public void CancelAnimationFrame(int id) => Window.Add($"cancelAnimationFrame {id}");
+
+        public bool MatchMedia(string query) => query == "(min-width: 600px)";
+
+        public string DocumentUrl { get; set; } = "https://example.test/dir/page.html?q=1#top";
+
+        public void Navigate(string url, bool replace) => Window.Add($"navigate {url} {replace}");
+
+        public void Reload() => Window.Add("reload");
+
+        public void PushHistory(string url, string? state, bool replace)
+        {
+            Window.Add($"pushHistory {url} {state ?? "null"} {replace}");
+            DocumentUrl = url;
+            HistoryState = state;
+        }
+
+        public void TraverseHistory(int delta) => Window.Add($"traverse {delta}");
+
+        public int HistoryLength => 3;
+
+        public string? HistoryState { get; private set; }
     }
 }
 

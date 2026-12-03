@@ -755,6 +755,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         _needsFrame = false;
+        RunRenderingSteps();
+        if (_top.Document is null || _unackedFrame is not null)
+        {
+            return;
+        }
+
         if (_top.AllLoaded && _interactiveSent && !_completeSent)
         {
             _completeSent = true;
