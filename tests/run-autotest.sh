@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # Builds the solution, runs every test project and writes a Markdown summary.
-# Usage: tests/run-autotest.sh [--test262] [results-folder]   (default: artifacts/autotest)
-#   --test262  also runs the test262 suite against the script engine (long; the nightly workflow uses it).
+# Usage: tests/run-autotest.sh [--test262] [--wpt-testharness-all] [results-folder]   (default: artifacts/autotest)
+#   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it).
+#   --wpt-testharness-all  runs every vendored WPT testharness.js page instead of the dom/events subset (long; nightly).
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
 run_test262=0
-if [ "${1:-}" = "--test262" ]; then
-  run_test262=1
-  shift
-fi
+testharness_all=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --test262) run_test262=1; shift ;;
+    --wpt-testharness-all) testharness_all=1; shift ;;
+    *) break ;;
+  esac
+done
 results="${1:-artifacts/autotest}"
 rm -rf "$results"
 mkdir -p "$results/trx" "$results/screenshots"
@@ -28,11 +33,24 @@ dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release -- \
   2>&1 | tee "$results/html5lib.log"
 html5lib_status=${PIPESTATUS[0]}
 
-# The WPT reftests (no JavaScript): rendered by the headless host, numbers into report.md, never the exit code.
+# The WPT reftests (with and without scripts): rendered by the headless host, numbers into report.md, never the exit code.
 dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
   tests/data/wpt "$results/wpt" tests/ManagedWebEngine.Conformance.Wpt/baseline.txt \
   2>&1 | tee "$results/wpt.log"
 wpt_status=${PIPESTATUS[0]}
+
+# The WPT testharness.js pages: run in the headless engine, their results read from the console, passed subtests out of
+# all subtests into report.md, never the exit code. The default run takes dom/events/ (a few minutes on two cores) with
+# its baseline; --wpt-testharness-all (nightly) runs every vendored testharness.js page against the baseline of all.
+if [ "$testharness_all" -eq 1 ]; then
+  testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all.txt)
+else
+  testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness.txt dom/events/)
+fi
+dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
+  --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
+  2>&1 | tee "$results/wpt-testharness.log"
+testharness_status=${PIPESTATUS[0]}
 
 # test262 against IScriptEngine (Jint), only with --test262: numbers into report.md, never the exit code.
 test262_status=0
@@ -166,6 +184,14 @@ report="$results/report.md"
     echo "The WPT reftests did not run (exit code $wpt_status). See \`wpt.log\`."
   fi
   echo
+  if [ "$testharness_status" -eq 0 ] && [ -f "$results/wpt-testharness/report-section.md" ]; then
+    cat "$results/wpt-testharness/report-section.md"
+  else
+    echo "## WPT testharness"
+    echo
+    echo "The WPT testharness.js pages did not run (exit code $testharness_status). See \`wpt-testharness.log\`."
+  fi
+  echo
   if [ "$run_test262" -eq 1 ]; then
     if [ "$test262_status" -eq 0 ] && [ -f "$results/test262/report-section.md" ]; then
       cat "$results/test262/report-section.md"
@@ -196,7 +222,7 @@ report="$results/report.md"
   echo
   echo "None: every test project runs in the agent container (no Docker, no network services, no secrets)."
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
-  echo "Of the conformance suites html5lib tree-construction, the WPT reftests without JavaScript and Acid2 run here; test262 runs only with \`--test262\` (nightly), Acid3 (needs JavaScript) comes in its own ticket."
+  echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\` and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
   echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."
   echo
   echo "## Rendered reference pages"
