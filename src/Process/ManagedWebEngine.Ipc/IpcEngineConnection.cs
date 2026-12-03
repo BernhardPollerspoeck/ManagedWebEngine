@@ -35,6 +35,9 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly IDisposable? _limits;
     private readonly Stream? _broker;
     private readonly Stream? _frameDescriptors;
+    private readonly NetworkProcess _network;
+    // The sandboxed renderer's token at the network process: the folders of the files the host opens are granted to it.
+    private readonly string? _token;
     private readonly Task _brokering;
     private static int _warned;
     private long _lastReply = Stopwatch.GetTimestamp();
@@ -43,13 +46,15 @@ public sealed class IpcEngineConnection : IEngineConnection
     private bool _disposed;
 
     private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory, RendererProcessOptions? options,
-        IDisposable? limits, NetworkProcess? ownedNetwork, SandboxLevel sandbox, NetworkStream? broker, string networkEndpoint,
+        IDisposable? limits, NetworkProcess? ownedNetwork, SandboxLevel sandbox, NetworkStream? broker, NetworkProcess network,
         NetworkStream? frameDescriptors)
     {
+        _network = network;
+        _token = broker is null ? null : Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
         _frameDescriptors = frameDescriptors;
         Sandbox = sandbox;
         _broker = broker;
-        _brokering = broker is null ? Task.CompletedTask : Task.Run(() => NetworkBroker.ServeAsync(broker, networkEndpoint, _stop.Token));
+        _brokering = broker is null ? Task.CompletedTask : Task.Run(() => NetworkBroker.ServeAsync(broker, network, _token!, _stop.Token));
         _stream = stream;
         _process = process;
         _sessionDirectory = sessionDirectory;
@@ -161,8 +166,8 @@ public sealed class IpcEngineConnection : IEngineConnection
             }, timeout.Token).GetAwaiter().GetResult();
             var broker = brokerAccept is null ? null : (NetworkStream)brokerAccept.GetAwaiter().GetResult();
             var frameDescriptors = framesAccept is null ? null : (NetworkStream)framesAccept.GetAwaiter().GetResult();
-            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork, sandbox, broker, networkEndpoint,
-                frameDescriptors);
+            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork, sandbox, broker,
+                (network ?? ownedNetwork)!, frameDescriptors);
         }
         catch (Exception exception)
         {
@@ -200,6 +205,21 @@ public sealed class IpcEngineConnection : IEngineConnection
             {
                 FaultAfterLoss(message);
                 return;
+            }
+        }
+
+        // A sandboxed renderer reads local files only through the network process, below the folders of the files the host
+        // opened: the folder is granted before the renderer hears of the navigation.
+        if (_token is not null && message is Navigate { Url: var url } && url.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            && Uri.TryCreate(url, UriKind.Absolute, out var file) && Path.GetDirectoryName(file.LocalPath) is { Length: > 0 } folder)
+        {
+            try
+            {
+                await _network.GrantAsync(_token, folder, cancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException)
+            {
+                // The network process is gone for now: the page fails to load like any other request then.
             }
         }
 

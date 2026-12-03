@@ -16,10 +16,18 @@ public sealed class NetworkProcess : IAsyncDisposable
     private readonly Lock _lock = new();
     private readonly CancellationTokenSource _stop = new();
     private Process _process;
+    // The control connection's secret (the program's first input line) and the folders granted per renderer token (#1217);
+    // kept here, so a restarted network program gets them again.
+    private readonly string _secret;
+    private readonly Dictionary<string, HashSet<string>> _grants = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _controlLock = new(1, 1);
+    private Stream? _control;
+    private int _nextControlId;
     private bool _disposed;
 
-    private NetworkProcess(string programPath, string sessionDirectory, string endpoint, TimeSpan startTimeout, Process process)
+    private NetworkProcess(string programPath, string sessionDirectory, string endpoint, TimeSpan startTimeout, Process process, string secret)
     {
+        _secret = secret;
         _programPath = programPath;
         _sessionDirectory = sessionDirectory;
         Endpoint = endpoint;
@@ -64,8 +72,9 @@ public sealed class NetworkProcess : IAsyncDisposable
         var timeout = startTimeout ?? TimeSpan.FromSeconds(30);
         try
         {
-            var process = StartProgram(programPath, endpoint, timeout);
-            return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, process);
+            var secret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            var process = StartProgram(programPath, endpoint, timeout, secret);
+            return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, process, secret);
         }
         catch
         {
@@ -125,7 +134,7 @@ public sealed class NetworkProcess : IAsyncDisposable
         {
             try
             {
-                var next = StartProgram(_programPath, Endpoint, _startTimeout);
+                var next = StartProgram(_programPath, Endpoint, _startTimeout, _secret);
                 lock (_lock)
                 {
                     if (_disposed)
@@ -161,7 +170,98 @@ public sealed class NetworkProcess : IAsyncDisposable
 
     // The program says "listening" on its standard output once it accepts connections; its standard input stays open until
     // the host disposes it (or ends), so the network program never outlives the host.
-    private static Process StartProgram(string programPath, string endpoint, TimeSpan timeout)
+    /// <summary>
+    /// Lets the sandboxed renderer of <paramref name="token"/> read files below <paramref name="folder"/> through this network
+    /// process (the folder of a file the host opened). Waits until the network program has it.
+    /// </summary>
+    internal async Task GrantAsync(string token, string folder, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            if (!_grants.TryGetValue(token, out var folders))
+            {
+                _grants[token] = folders = new HashSet<string>(StringComparer.Ordinal);
+            }
+
+            folders.Add(folder);
+        }
+
+        await SendGrantsAsync(token, [folder], cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Sends every folder granted to <paramref name="token"/> again (to a network program that was restarted).</summary>
+    internal async Task ResendGrantsAsync(string token, CancellationToken cancellationToken)
+    {
+        string[] folders;
+        lock (_lock)
+        {
+            folders = _grants.TryGetValue(token, out var granted) ? [.. granted] : [];
+        }
+
+        if (folders.Length > 0)
+        {
+            await SendGrantsAsync(token, folders, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // Over the host's own control connection; a broken one (the program was restarted) is connected again once.
+    private async Task SendGrantsAsync(string token, string[] folders, CancellationToken cancellationToken)
+    {
+        await _controlLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    if (_control is null)
+                    {
+                        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        timeout.CancelAfter(_startTimeout);
+                        _control = await IpcTransport.ConnectAsync(Endpoint, timeout.Token).ConfigureAwait(false);
+                        await _control.WriteAsync(NetworkWire.Message(NetworkMessageKind.Control, 0, w => w.Write(_secret)), cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+
+                    foreach (var folder in folders)
+                    {
+                        var id = ++_nextControlId;
+                        await _control.WriteAsync(NetworkWire.Message(NetworkMessageKind.Grant, id, w =>
+                        {
+                            w.Write(token);
+                            w.Write(folder);
+                        }), cancellationToken).ConfigureAwait(false);
+                        if (await NetworkWire.ReadAsync(_control, cancellationToken).ConfigureAwait(false) is not (NetworkMessageKind.Reply, _, _))
+                        {
+                            throw new IOException("The network process refused the grant.");
+                        }
+                    }
+
+                    return;
+                }
+                catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or ObjectDisposedException
+                    or InvalidDataException)
+                {
+                    if (_control is not null)
+                    {
+                        await _control.DisposeAsync().ConfigureAwait(false);
+                        _control = null;
+                    }
+
+                    if (attempt > 0)
+                    {
+                        throw new IOException($"The folder could not be granted: {exception.Message}", exception);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            _controlLock.Release();
+        }
+    }
+
+    private static Process StartProgram(string programPath, string endpoint, TimeSpan timeout, string secret)
     {
         var start = IpcEngineConnection.RendererStartInfo(programPath);
         start.ArgumentList.Add("--endpoint");
@@ -171,6 +271,8 @@ public sealed class NetworkProcess : IAsyncDisposable
         var process = Process.Start(start) ?? throw new IOException("The network process could not be started.");
         try
         {
+            process.StandardInput.WriteLine(secret);
+            process.StandardInput.Flush();
             var line = process.StandardOutput.ReadLineAsync();
             if (!line.Wait(timeout) || line.Result != "listening")
             {

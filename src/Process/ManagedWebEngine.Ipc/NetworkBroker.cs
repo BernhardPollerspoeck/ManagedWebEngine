@@ -10,8 +10,12 @@ namespace ManagedWebEngine.Ipc;
 /// </summary>
 public static class NetworkBroker
 {
-    /// <summary>The host's side: answers each request of the renderer with a new connection to <paramref name="networkEndpoint"/>, until the broker connection closes.</summary>
-    internal static async Task ServeAsync(NetworkStream broker, string networkEndpoint, CancellationToken cancellationToken)
+    /// <summary>The host's side: answers each request of the renderer with a new connection to <paramref name="network"/>, until the broker connection closes.</summary>
+    /// <remarks>
+    /// Each connection is bound to the renderer's <paramref name="token"/> first (its first message, written by the host), so
+    /// the network process reads files for it only below the folders granted to that token, which are sent again here.
+    /// </remarks>
+    internal static async Task ServeAsync(NetworkStream broker, NetworkProcess network, string token, CancellationToken cancellationToken)
     {
         var request = new byte[1];
         try
@@ -24,7 +28,17 @@ public static class NetworkBroker
                 var connection = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
                 try
                 {
-                    connection.Connect(new UnixDomainSocketEndPoint(networkEndpoint));
+                    connection.Connect(new UnixDomainSocketEndPoint(network.Endpoint));
+                    connection.Send(NetworkWire.Message(NetworkMessageKind.Bind, 0, w => w.Write(token)));
+                    try
+                    {
+                        await network.ResendGrantsAsync(token, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (IOException)
+                    {
+                        // Its file requests fail until the next grant; other requests work.
+                    }
+
                     var descriptor = (int)connection.SafeHandle.DangerousGetHandle();
                     DescriptorPassing.Send(broker.Socket, descriptor);
                     connection.SafeHandle.SetHandleAsInvalid();

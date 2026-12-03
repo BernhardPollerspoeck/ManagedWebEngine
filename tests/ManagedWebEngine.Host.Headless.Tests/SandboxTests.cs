@@ -88,13 +88,52 @@ public sealed class SandboxTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Sandboxed_renderer_reads_files_only_below_the_folder_of_the_page_the_host_opened()
+    {
+        if (!SeccompFilter.IsSupported)
+        {
+            Assert.Skip("The renderer sandbox exists on Linux (x86-64, arm64) only.");
+        }
+
+        // The page's folder holds a red image, so does a folder beside it; only the first may be read.
+        const string Red = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"50\"><rect width=\"200\" height=\"50\" fill=\"#ff0000\"/></svg>";
+        var page = Directory.CreateDirectory(Path.Combine(_folder, "page")).FullName;
+        var beside = Directory.CreateDirectory(Path.Combine(_folder, "beside")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(page, "red.svg"), Red, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(beside, "red.svg"), Red, TestContext.Current.CancellationToken);
+        var html = Path.Combine(page, "index.html");
+        await File.WriteAllTextAsync(html, "<html><body style=\"margin:0;background:#00ff00\">"
+            + "<img src=\"red.svg\" style=\"display:block;width:200px;height:50px\">"
+            + "<img src=\"../beside/red.svg\" style=\"display:block;width:200px;height:50px\"></body></html>",
+            TestContext.Current.CancellationToken);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        await using var connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        Assert.NotEqual(SandboxLevel.None, connection.Sandbox);
+        var (pixels, stride) = await RenderAsync(connection, new Uri(html).AbsoluteUri, timeout.Token);
+
+        // BGRA: the image of the page's folder is drawn, the one beside it is refused (the green background shows).
+        Assert.Equal("0000FFFF", Convert.ToHexString(pixels.AsSpan((25 * stride) + (100 * 4), 4)));
+        Assert.Equal("00FF00FF", Convert.ToHexString(pixels.AsSpan((75 * stride) + (100 * 4), 4)));
+    }
+
     private async Task RenderGreenPageAsync(IpcEngineConnection connection, CancellationToken cancellationToken)
     {
         var path = Path.Combine(_folder, "green.html");
         await File.WriteAllTextAsync(path, "<html><body style=\"margin:0;height:2000px;background:#00ff00\"></body></html>", cancellationToken);
+        var (pixels, stride) = await RenderAsync(connection, new Uri(path).AbsoluteUri, cancellationToken);
+        var middle = (50 * stride) + (100 * 4);
+        Assert.Equal("00FF00FF", Convert.ToHexString(pixels.AsSpan(middle, 4)));
+    }
+
+    // Renders url in a 200x100 page and returns the first frame after the page loaded completely.
+    private static async Task<(byte[] Pixels, int Stride)> RenderAsync(IpcEngineConnection connection, string url, CancellationToken cancellationToken)
+    {
         var page = new PageId(1);
         await connection.SendAsync(new CreatePage(page, 200, 100, 1), cancellationToken);
-        await connection.SendAsync(new Navigate(page, new NavigationId(1), new Uri(path).AbsoluteUri), cancellationToken);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), url), cancellationToken);
         var complete = false;
         await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
         {
@@ -104,20 +143,18 @@ public sealed class SandboxTests : IDisposable
             }
 
             complete |= message is LoadStateChanged { State: LoadState.Complete };
-            if (complete && message is FrameReady frame)
+            if (message is FrameReady frame)
             {
-                var pixels = connection.Frames.GetPixels(frame.Buffer);
-                var middle = (frame.Height / 2 * frame.Buffer.Stride) + (frame.Width / 2 * 4);
-                Assert.True(pixels.Slice(middle, 4).SequenceEqual(new byte[] { 0, 255, 0, 255 }), Convert.ToHexString(pixels.Slice(middle, 4)));
+                var pixels = connection.Frames.GetPixels(frame.Buffer).ToArray();
                 await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
-                return;
-            }
-
-            if (message is FrameReady other)
-            {
-                await connection.SendAsync(new FrameAck(page, other.FrameId), cancellationToken);
+                if (complete)
+                {
+                    return (pixels, frame.Buffer.Stride);
+                }
             }
         }
+
+        throw new InvalidOperationException("The connection ended before the page was rendered.");
     }
 }
 

@@ -95,7 +95,7 @@ await using (framesStream)
     await using var networkClient = brokerStream is not null
         ? new NetworkClient(cancellationToken => NetworkBroker.ConnectAsync(brokerStream, cancellationToken))
         : new NetworkClient(network);
-    await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime);
+    await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime, filesThroughNetwork: sandbox is not null);
     if (sandbox is not null)
     {
         // From here on: no new socket, no program, no ptrace, no mount (and in the full sandbox no network, no other files).

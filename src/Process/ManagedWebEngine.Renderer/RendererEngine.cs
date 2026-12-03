@@ -32,7 +32,9 @@ internal static class RendererEngine
     /// Without <paramref name="caretBlinks"/> the caret of a focused field stays on, and <paramref name="animationTime"/> fixes
     /// the animation time (both for the headless host's screenshots, as its own composition does).
     /// </summary>
-    public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null)
+    /// <param name="filesThroughNetwork">The sandboxed renderer: file: URLs are read by the network process, not here.</param>
+    public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null,
+        bool filesThroughNetwork = false)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var block = new BlockFormattingContext();
@@ -42,6 +44,7 @@ internal static class RendererEngine
             Http = network.Http,
             Cookies = network.Cookies,
             HttpCache = network.Cache,
+            LoadFilesThroughHttp = filesThroughNetwork,
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),
