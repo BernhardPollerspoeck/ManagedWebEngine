@@ -1,0 +1,720 @@
+using System.Runtime.CompilerServices;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Images;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Media;
+using ManagedWebEngine.Paint;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Core;
+
+/// <summary>
+/// The &lt;video&gt; and &lt;audio&gt; elements of a page (#1202): one <see cref="MediaElement"/> per element, created when the
+/// document loads or a script touches it; layout reads their state (<see cref="IMediaLookup"/>), the compositor their frames
+/// (<see cref="ISurfaceProvider"/>). Engine thread, except <see cref="GetSurface"/> and the frames a backend presents.
+/// </summary>
+internal sealed class MediaElements(Page page, IMediaBackend? backend) : IMediaLookup, ISurfaceProvider
+{
+    private readonly ConditionalWeakTable<Element, MediaElement> _elements = new();
+    private readonly Dictionary<long, WeakReference<MediaElement>> _bySurface = [];
+    private long _nextSurface;
+    private volatile bool _newFrame;
+
+    public Page Page => page;
+
+    public IMediaBackend? Backend => backend;
+
+    /// <summary>True if a backend presented a frame since the last frame of the page.</summary>
+    public bool HasNewFrame => _newFrame;
+
+    /// <summary>The state of a media element, created on the first call.</summary>
+    public MediaElement Get(Element element, BrowsingContext context)
+    {
+        if (!_elements.TryGetValue(element, out var media))
+        {
+            var id = new SurfaceId(Interlocked.Increment(ref _nextSurface));
+            media = new MediaElement(this, element, context, id);
+            _elements.Add(element, media);
+            lock (_bySurface)
+            {
+                _bySurface[id.Value] = new WeakReference<MediaElement>(media);
+            }
+        }
+
+        return media;
+    }
+
+    public bool TryGet(Element element, out MediaElement media) => _elements.TryGetValue(element, out media!);
+
+    /// <summary>The document loaded: every media element in it starts its resource selection (HTML, "media element load algorithm").</summary>
+    public void Discover(BrowsingContext context, Document document)
+    {
+        foreach (var element in Elements(document))
+        {
+            Get(element, context).Load();
+        }
+    }
+
+    /// <summary>"probably", "maybe" or "" for a MIME type, as the backend answers; "" without a backend.</summary>
+    public string CanPlayType(string type) => backend?.CanPlayType(type) switch
+    {
+        MediaSupport.Probably => "probably",
+        MediaSupport.Maybe => "maybe",
+        _ => string.Empty,
+    };
+
+    /// <summary>
+    /// Before a frame: an element whose document its browsing context no longer shows (a replaced iframe document) stops its
+    /// player and goes; an element removed from its document pauses.
+    /// </summary>
+    public void Sweep()
+    {
+        foreach (var (element, media) in _elements.ToList())
+        {
+            if (!media.DocumentIsCurrent)
+            {
+                media.Dispose();
+                _elements.Remove(element);
+            }
+            else
+            {
+                media.CheckConnected(element.IsConnected);
+            }
+        }
+
+        lock (_bySurface)
+        {
+            foreach (var id in _bySurface.Where(entry => !entry.Value.TryGetTarget(out var media) || !_elements.TryGetValue(media.Element, out _))
+                         .Select(entry => entry.Key).ToList())
+            {
+                _bySurface.Remove(id);
+            }
+        }
+    }
+
+    /// <summary>Before a frame: the frames presented so far are taken.</summary>
+    public void TakeNewFrames() => _newFrame = false;
+
+    internal void FramePresented() => _newFrame = true;
+
+    public bool TryGetMedia(Element element, out MediaContent content)
+    {
+        if (!_elements.TryGetValue(element, out var media))
+        {
+            content = null!;
+            return false;
+        }
+
+        content = media.Content();
+        return true;
+    }
+
+    public Bitmap? GetSurface(SurfaceId id)
+    {
+        lock (_bySurface)
+        {
+            return _bySurface.TryGetValue(id.Value, out var weak) && weak.TryGetTarget(out var media) ? media.Frame : null;
+        }
+    }
+
+    /// <summary>A new top-level document: every player of the old one stops.</summary>
+    public void Clear()
+    {
+        foreach (var (_, media) in _elements)
+        {
+            media.Dispose();
+        }
+
+        _elements.Clear();
+        lock (_bySurface)
+        {
+            _bySurface.Clear();
+        }
+    }
+
+    private static IEnumerable<Element> Elements(Node root)
+    {
+        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Element element)
+            {
+                if (element.IsHtml && element.LocalName is HtmlNames.Video or HtmlNames.Audio)
+                {
+                    yield return element;
+                }
+
+                foreach (var descendant in Elements(element))
+                {
+                    yield return descendant;
+                }
+            }
+        }
+    }
+}
+
+/// <summary>
+/// One media element (HTML, §4.8.11): its network and ready state, playback state and the player of its backend. The state
+/// changes at once; the events are queued as tasks of the engine thread in the standard's order. The player's events arrive
+/// on its threads and are marshalled to the engine thread; a player of an earlier load is ignored.
+/// </summary>
+internal sealed class MediaElement : IVideoFrameSink, IDisposable
+{
+    public const int NetworkEmpty = 0, NetworkIdle = 1, NetworkLoading = 2, NetworkNoSource = 3;
+    public const int HaveNothing = 0, HaveMetadata = 1, HaveCurrentData = 2, HaveFutureData = 3, HaveEnoughData = 4;
+
+    private readonly MediaElements _owner;
+    private readonly Element _element;
+    private readonly BrowsingContext _context;
+    private readonly SurfaceId _surface;
+    private readonly SynchronizationContext? _sync = SynchronizationContext.Current;
+    private readonly Lock _frameLock = new();
+    private IMediaPlayer? _player;
+    private int _generation;
+    private Bitmap? _frame;
+    private bool _protected;
+    private bool _deferred;
+    private bool _autoplaying = true;
+    private double _seekTarget;
+    private double _startTime;
+    private (Url Url, string? Type)? _selected;
+
+    // Cancels the reads of the current load's byte source (a new load, removal of its document, the page's end).
+    private CancellationTokenSource _reads = new();
+
+    public MediaElement(MediaElements owner, Element element, BrowsingContext context, SurfaceId surface)
+    {
+        _owner = owner;
+        _element = element;
+        _context = context;
+        _surface = surface;
+        Muted = element.HasAttribute("muted");
+        _connected = element.IsConnected;
+    }
+
+    public int NetworkState { get; private set; }
+
+    public int ReadyState { get; private set; }
+
+    public bool Paused { get; private set; } = true;
+
+    public bool Ended { get; private set; }
+
+    public bool Seeking { get; private set; }
+
+    public string CurrentSrc { get; private set; } = string.Empty;
+
+    /// <summary>MediaError's code (1 aborted, 2 network, 3 decode, 4 source not supported); null without an error.</summary>
+    public int? ErrorCode { get; private set; }
+
+    public string ErrorMessage { get; private set; } = string.Empty;
+
+    public double Duration { get; private set; } = double.NaN;
+
+    public MediaSize VideoSize { get; private set; }
+
+    public double PlaybackRate { get; private set; } = 1;
+
+    public double DefaultPlaybackRate { get; private set; } = 1;
+
+    public double Volume { get; private set; } = 1;
+
+    public bool Muted { get; private set; }
+
+    /// <summary>Whether the fullscreen button last asked the host for fullscreen.</summary>
+    public bool Fullscreen { get; set; }
+
+    public double CurrentTime => Seeking ? _seekTarget : _player is { } player && ReadyState >= HaveMetadata ? player.CurrentTime : _startTime;
+
+    public IReadOnlyList<MediaTimeRange> Buffered => _player?.Buffered ?? [];
+
+    public bool IsVideo => _element.LocalName == HtmlNames.Video;
+
+    public Bitmap? Frame
+    {
+        get
+        {
+            lock (_frameLock)
+            {
+                return _frame;
+            }
+        }
+    }
+
+    public MediaContent Content()
+    {
+        var size = VideoSize;
+        bool hasFrame;
+        lock (_frameLock)
+        {
+            hasFrame = _frame is not null || _protected;
+        }
+
+        return new MediaContent(hasFrame ? _surface : null, size.Width > 0 && size.Height > 0 ? new Size(size.Width, size.Height) : null)
+        {
+            Protected = _protected,
+            Controls = new MediaControlsState(Paused, CurrentTime, Duration, [.. Buffered.Select(r => (r.Start, r.End))], Muted, Volume),
+        };
+    }
+
+    /// <summary>The media element load algorithm: <c>load()</c>, and the document's load for elements in it.</summary>
+    public void Load()
+    {
+        _generation++;
+        _player?.Dispose();
+        _player = null;
+        CancelReads();
+        _deferred = false;
+        lock (_frameLock)
+        {
+            _frame = null;
+            _protected = false;
+        }
+
+        if (NetworkState is NetworkLoading or NetworkIdle)
+        {
+            Fire("abort");
+        }
+
+        if (NetworkState != NetworkEmpty)
+        {
+            Fire("emptied");
+            NetworkState = NetworkEmpty;
+            ReadyState = HaveNothing;
+            Paused = true;
+            Seeking = false;
+            Ended = false;
+            _startTime = 0;
+            if (!double.IsNaN(Duration))
+            {
+                Duration = double.NaN;
+                Fire("durationchange");
+            }
+
+            VideoSize = default;
+        }
+
+        PlaybackRate = DefaultPlaybackRate;
+        ErrorCode = null;
+        _autoplaying = true;
+        Invalidate();
+        SelectResource();
+    }
+
+    /// <summary>play(): with error 4 (no supported source) nothing changes and the promise rejects (HTML §4.8.11.8).</summary>
+    public void Play()
+    {
+        if (ErrorCode == 4)
+        {
+            return;
+        }
+
+        if (NetworkState == NetworkEmpty)
+        {
+            Load();
+            if (ErrorCode == 4)
+            {
+                return;
+            }
+        }
+
+        if (_deferred && _selected is { } selected)
+        {
+            _deferred = false;
+            NetworkState = NetworkLoading;
+            StartPlayer(selected.Url, selected.Type);
+        }
+
+        if (Ended)
+        {
+            SeekTo(0);
+        }
+
+        if (Paused)
+        {
+            Paused = false;
+            Fire("play");
+            Fire(ReadyState <= HaveCurrentData ? "waiting" : "playing");
+        }
+
+        _autoplaying = false;
+        _player?.Play();
+        Invalidate();
+    }
+
+    public void Pause()
+    {
+        if (NetworkState == NetworkEmpty)
+        {
+            Load();
+        }
+
+        _autoplaying = false;
+        if (!Paused)
+        {
+            Paused = true;
+            Fire("timeupdate");
+            Fire("pause");
+        }
+
+        _player?.Pause();
+        Invalidate();
+    }
+
+    /// <summary>Setting currentTime: before the metadata the position waits for them; otherwise seeking, then seeked.</summary>
+    public void SeekTo(double seconds)
+    {
+        if (ReadyState == HaveNothing || _player is null)
+        {
+            _startTime = Math.Max(0, seconds);
+            return;
+        }
+
+        var target = Math.Clamp(seconds, 0, double.IsNaN(Duration) || double.IsInfinity(Duration) ? Math.Max(0, seconds) : Duration);
+        Seeking = true;
+        Ended = false;
+        _seekTarget = target;
+        Fire("seeking");
+        _player.Seek(target);
+        Invalidate();
+    }
+
+    public void SetVolume(double volume)
+    {
+        if (volume == Volume)
+        {
+            return;
+        }
+
+        Volume = volume;
+        if (_player is { } player)
+        {
+            player.Volume = volume;
+        }
+
+        Fire("volumechange");
+        Invalidate();
+    }
+
+    public void SetMuted(bool muted)
+    {
+        if (muted == Muted)
+        {
+            return;
+        }
+
+        Muted = muted;
+        if (_player is { } player)
+        {
+            player.Muted = muted;
+        }
+
+        Fire("volumechange");
+        Invalidate();
+    }
+
+    public void SetPlaybackRate(double rate)
+    {
+        if (rate == PlaybackRate)
+        {
+            return;
+        }
+
+        PlaybackRate = rate;
+        if (_player is { } player)
+        {
+            player.Rate = rate;
+        }
+
+        Fire("ratechange");
+    }
+
+    public void SetDefaultPlaybackRate(double rate)
+    {
+        if (rate == DefaultPlaybackRate)
+        {
+            return;
+        }
+
+        DefaultPlaybackRate = rate;
+        Fire("ratechange");
+    }
+
+    public void Present(VideoFrame frame)
+    {
+        var stride = frame.Width * 4;
+        var pixels = new byte[stride * frame.Height];
+        for (var row = 0; row < frame.Height; row++)
+        {
+            frame.Pixels.Span.Slice(row * frame.Stride, stride).CopyTo(pixels.AsSpan(row * stride, stride));
+        }
+
+        bool first;
+        lock (_frameLock)
+        {
+            first = _frame is null;
+            _frame = new Bitmap(frame.Width, frame.Height, stride, pixels);
+        }
+
+        _owner.FramePresented();
+        // The first frame replaces the poster (a new layout); later ones only need a new composition.
+        Post(first ? Invalidate : static () => { });
+    }
+
+    public void PresentSurface(MediaSurfaceHandle surface)
+    {
+        lock (_frameLock)
+        {
+            _protected = true;
+        }
+
+        Post(() =>
+        {
+            VideoSize = surface.Size;
+            Invalidate();
+        });
+    }
+
+    public void Dispose()
+    {
+        _generation++;
+        _player?.Dispose();
+        _player = null;
+        CancelReads();
+    }
+
+    private bool _connected = true;
+
+    /// <summary>
+    /// An element that was in its document and left it pauses (HTML, "media element removal steps"); one that was never
+    /// inserted (new Audio()) plays on.
+    /// </summary>
+    public void CheckConnected(bool connected)
+    {
+        if (_connected && !connected && !Paused)
+        {
+            Pause();
+        }
+
+        _connected = connected;
+    }
+
+    /// <summary>True while the element's browsing context still shows the element's document.</summary>
+    public bool DocumentIsCurrent => _element.OwnerDocument is { } document && _context.Document == document;
+
+    public Element Element => _element;
+
+    private void CancelReads()
+    {
+        _reads.Cancel();
+        _reads.Dispose();
+        _reads = new CancellationTokenSource();
+    }
+
+    // The resource selection algorithm: the src attribute, else the first <source> child whose type the backend may play.
+    private void SelectResource()
+    {
+        var baseUrl = _context.BaseUrl ?? _element.OwnerDocument?.Url;
+        _selected = null;
+        if (_element.GetAttribute("src") is { } src)
+        {
+            if (src.Length > 0 && Url.TryParse(src, baseUrl, out var url))
+            {
+                _selected = (url!, null);
+            }
+        }
+        else
+        {
+            var hasSource = false;
+            for (var child = _element.FirstChild; child is not null; child = child.NextSibling)
+            {
+                if (child is not Element { IsHtml: true, LocalName: HtmlNames.Source } source)
+                {
+                    continue;
+                }
+
+                hasSource = true;
+                var type = source.GetAttribute("type");
+                if (source.GetAttribute("src") is { Length: > 0 } sourceSrc && Url.TryParse(sourceSrc, baseUrl, out var sourceUrl)
+                    && (string.IsNullOrWhiteSpace(type) || _owner.CanPlayType(type) != string.Empty))
+                {
+                    _selected = (sourceUrl!, string.IsNullOrWhiteSpace(type) ? null : type);
+                    break;
+                }
+            }
+
+            if (!hasSource)
+            {
+                // Neither src nor source children: the element waits (networkState empty).
+                return;
+            }
+        }
+
+        NetworkState = NetworkLoading;
+        Fire("loadstart");
+        if (_selected is not { } selected)
+        {
+            Fail(4, "MEDIA_ELEMENT_ERROR: No supported source was found.");
+            return;
+        }
+
+        CurrentSrc = selected.Url.Href;
+        var autoplay = _element.HasAttribute("autoplay") && Muted;
+        if (string.Equals(_element.GetAttribute("preload")?.Trim(), "none", StringComparison.OrdinalIgnoreCase) && !autoplay)
+        {
+            // preload=none: nothing is fetched until play().
+            _deferred = true;
+            NetworkState = NetworkIdle;
+            Fire("suspend");
+            return;
+        }
+
+        StartPlayer(selected.Url, selected.Type);
+    }
+
+    private void StartPlayer(Url url, string? type)
+    {
+        if (_owner.Backend is not { } backend || _element.OwnerDocument is not { } document)
+        {
+            Fail(4, "MEDIA_ELEMENT_ERROR: No media backend.");
+            return;
+        }
+
+        var generation = _generation;
+        var source = _context.CreateMediaSource(document, _element, url, type, _reads.Token);
+        var player = backend.CreatePlayer(source, this);
+        _player = player;
+        player.Volume = Volume;
+        player.Muted = Muted;
+        player.Rate = PlaybackRate;
+        player.EventRaised += (_, @event) => Post(() =>
+        {
+            if (generation == _generation)
+            {
+                OnPlayerEvent(player, @event);
+            }
+        });
+        player.Load();
+    }
+
+    private void OnPlayerEvent(IMediaPlayer player, MediaPlayerEvent @event)
+    {
+        switch (@event.Kind)
+        {
+            case MediaPlayerEventKind.DurationChanged:
+                if (!player.Duration.Equals(Duration))
+                {
+                    Duration = player.Duration;
+                    Fire("durationchange");
+                }
+
+                break;
+            case MediaPlayerEventKind.MetadataLoaded:
+                if (!player.Duration.Equals(Duration))
+                {
+                    Duration = player.Duration;
+                    Fire("durationchange");
+                }
+
+                VideoSize = player.VideoSize;
+                ReadyState = Math.Max(ReadyState, HaveMetadata);
+                Fire("loadedmetadata");
+                if (_startTime > 0)
+                {
+                    SeekTo(_startTime);
+                }
+
+                break;
+            case MediaPlayerEventKind.FirstFrameLoaded when ReadyState < HaveCurrentData:
+                ReadyState = HaveCurrentData;
+                Fire("loadeddata");
+                break;
+            case MediaPlayerEventKind.CanPlay when ReadyState < HaveFutureData:
+                ReadyState = HaveFutureData;
+                Fire("canplay");
+                if (!Paused)
+                {
+                    Fire("playing");
+                }
+
+                // Autoplay only while muted.
+                if (_autoplaying && Paused && _element.HasAttribute("autoplay") && Muted)
+                {
+                    Paused = false;
+                    Fire("play");
+                    Fire("playing");
+                    player.Play();
+                }
+
+                break;
+            case MediaPlayerEventKind.CanPlayThrough when ReadyState < HaveEnoughData:
+                ReadyState = HaveEnoughData;
+                Fire("canplaythrough");
+                break;
+            case MediaPlayerEventKind.Progress:
+                Fire("progress");
+                break;
+            case MediaPlayerEventKind.Waiting:
+                Fire("waiting");
+                break;
+            case MediaPlayerEventKind.TimeUpdate:
+                Fire("timeupdate");
+                break;
+            case MediaPlayerEventKind.SeekCompleted when Seeking:
+                Seeking = false;
+                Fire("timeupdate");
+                Fire("seeked");
+                break;
+            case MediaPlayerEventKind.Ended when _element.HasAttribute("loop"):
+                SeekTo(0);
+                player.Play();
+                break;
+            case MediaPlayerEventKind.Ended:
+                Ended = true;
+                Fire("timeupdate");
+                if (!Paused)
+                {
+                    Paused = true;
+                    Fire("pause");
+                }
+
+                Fire("ended");
+                break;
+            case MediaPlayerEventKind.Error:
+                Fail(@event.ErrorKind == MediaErrorKind.None ? 3 : (int)@event.ErrorKind, @event.Message ?? string.Empty);
+                break;
+        }
+
+        Invalidate();
+    }
+
+    private void Fail(int code, string message)
+    {
+        ErrorCode = code;
+        ErrorMessage = message;
+        NetworkState = code == 4 ? NetworkNoSource : NetworkIdle;
+        Fire("error");
+        Invalidate();
+    }
+
+    // Queues a media element task that fires a simple event at the element.
+    private void Fire(string type) => Post(() => _context.FireMediaEvent(_element, type));
+
+    private void Post(Action action)
+    {
+        if (_sync is { } sync)
+        {
+            sync.Post(static state => ((Action)state!)(), action);
+        }
+        else
+        {
+            action();
+        }
+    }
+
+    // The controls and the box depend on the state: the next frame lays out again.
+    private void Invalidate()
+    {
+        _element.OwnerDocument?.MarkLayoutDirty();
+        _owner.Page.RequestFrame();
+    }
+}

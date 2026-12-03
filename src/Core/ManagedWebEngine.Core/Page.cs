@@ -77,8 +77,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _shaper = services.Shaper(_fonts);
         Images = new ImageCache(_fonts);
         Canvases = new CanvasElements(Images, services.Canvas, _fonts, _shaper);
+        Media = new MediaElements(this, services.Media);
         LayoutEngine = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, Images,
-            services.FormattingContexts) { BidiResolver = services.BidiResolver, Frames = this });
+            services.FormattingContexts) { BidiResolver = services.BidiResolver, Frames = this, Media = Media });
         Network = new NetworkLog(id, connection.Publish);
         _top = new BrowsingContext(this, null, null) { Viewport = Viewport };
     }
@@ -104,6 +105,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     /// <summary>The bitmaps of the canvas elements of all the page's documents (#1200).</summary>
     internal CanvasElements Canvases { get; }
+
+    /// <summary>The video and audio elements of the page's documents (#1202).</summary>
+    internal MediaElements Media { get; }
 
     /// <summary>The page's fonts with the web fonts of all its documents.</summary>
     public IPageFontSystem Fonts => _fonts;
@@ -558,6 +562,67 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         if (clickNotCanceled)
         {
             FormPointer(pointer, context, target);
+            MediaPointer(pointer, path);
+        }
+    }
+
+    /// <summary>
+    /// A click on the engine-drawn controls of a media element (#1202): the hit test found the element, the controls'
+    /// geometry the part under the point: play/pause, a seek on the timeline, mute, the volume, fullscreen (a host message).
+    /// </summary>
+    private void MediaPointer(PointerInput pointer, List<(BrowsingContext Context, Node? Node)> path)
+    {
+        if (pointer.Action != PointerAction.Up || pointer.Button != MouseButton.Left || path.Count == 0
+            || path[^1] is not (var context, Element { IsHtml: true, LocalName: HtmlNames.Video or HtmlNames.Audio } element)
+            || !element.HasAttribute("controls") || context.Fragments is not { } fragments || FrameRect(fragments, element) is not { } box)
+        {
+            return;
+        }
+
+        // The point in the document of the innermost context, as Route found it.
+        var point = new Point(pointer.X / DeviceScale + _top.Scroll.X, pointer.Y / DeviceScale + _top.Scroll.Y);
+        for (var i = 0; i < path.Count - 1; i++)
+        {
+            if (path[i].Context.Fragments is not { } outer || path[i].Node is not Element iframe || FrameRect(outer, iframe) is not { } rect)
+            {
+                return;
+            }
+
+            point = new Point(point.X - rect.X + path[i + 1].Context.Scroll.X, point.Y - rect.Y + path[i + 1].Context.Scroll.Y);
+        }
+
+        var size = new Size(box.Width, box.Height);
+        var local = new Point(point.X - box.X, point.Y - box.Y);
+        var video = element.LocalName == HtmlNames.Video;
+        if (MediaControlsLayout.HitTest(size, video, local) is not { } part)
+        {
+            return;
+        }
+
+        var partRect = MediaControlsLayout.Parts(size, video).First(each => each.Part == part).Rect;
+        var media = Media.Get(element, context);
+        switch (part)
+        {
+            case MediaControlPart.PlayPause when media.Paused || media.Ended:
+                media.Play();
+                break;
+            case MediaControlPart.PlayPause:
+                media.Pause();
+                break;
+            case MediaControlPart.Timeline when media.Duration > 0 && !double.IsInfinity(media.Duration):
+                media.SeekTo(MediaControlsLayout.Fraction(partRect, local) * media.Duration);
+                break;
+            case MediaControlPart.Mute:
+                media.SetMuted(!media.Muted);
+                break;
+            case MediaControlPart.Volume:
+                media.SetVolume(MediaControlsLayout.Fraction(partRect, local));
+                media.SetMuted(false);
+                break;
+            case MediaControlPart.Fullscreen:
+                media.Fullscreen = !media.Fullscreen;
+                Publish(new MediaFullscreenRequested(_id, media.Fullscreen));
+                break;
         }
     }
 
@@ -829,7 +894,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
         // Only documents that are laid out can ask for a frame: the document of an iframe without a content box (display:
         // none, 0×0) keeps its dirty flags until its iframe gets a size.
-        if (!_needsFrame && !Canvases.HasDrawn && !DocumentsNeedUpdate())
+        if (!_needsFrame && !Canvases.HasDrawn && !Media.HasNewFrame && !DocumentsNeedUpdate())
         {
             return;
         }
@@ -858,6 +923,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         // A frame asked for only by drawn canvases keeps the last layout: their new pixels go to the image cache under the
         // same ids, so the last fragments paint them (#1200). A canvas that got (or lost) its id since then is not in those
         // fragments: then the frame lays out again.
+        // New video frames are drawn from their surfaces by the compositor: no new layout for them (#1202).
+        Media.Sweep();
+        Media.TakeNewFrames();
         var idsChanged = Canvases.Flush(_top.Descendants().Select(context => context.Document).OfType<Document>().ToHashSet());
         var reuseLayout = !requested && !_needsFrame && !idsChanged && !DocumentsNeedUpdate();
         LayOut(_top, Viewport, reuseLayout);
@@ -867,7 +935,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         // The nested documents are painted into the page's display list, so only a page without them composites alone.
         var (paint, raster, composited, holes) = _top.Pipeline.PaintFrame(fragments, _surface, DeviceScale,
             _connection.FrameBuffers.GetBuffer(handle), stride, _top.Scroll, _top.Selection.Range, _top.ElementScroll, _highlight,
-            allowCompositing: _top.Children.Count == 0);
+            allowCompositing: _top.Children.Count == 0, surfaces: Media);
         AnimatesAfterLastFrame = false;
         foreach (var context in _top.Descendants())
         {
@@ -1110,6 +1178,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         Storage.Remove(this);
         _top.Dispose();
         Canvases.Dispose();
+        Media.Clear();
         StopCaret();
         _surface?.Dispose();
         _surface = null;

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Media</RootNamespace>
+    <Description>The media backend contract of ManagedWebEngine: the operating system's player (Media Foundation, GStreamer) behind one interface, fed with bytes the engine fetches, handing back state, events and decoded frames for the video and audio elements.</Description>
+  </PropertyGroup>
+</Project>

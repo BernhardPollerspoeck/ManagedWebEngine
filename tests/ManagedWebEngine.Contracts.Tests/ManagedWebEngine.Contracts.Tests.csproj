@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Media\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />

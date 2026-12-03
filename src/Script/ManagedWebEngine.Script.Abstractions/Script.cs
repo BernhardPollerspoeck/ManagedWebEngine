@@ -370,6 +370,23 @@ public interface IScriptHost
     /// <summary>A CSS colour as the color property takes it (fillStyle, strokeStyle, shadowColor); null if it does not parse.</summary>
     Color? ParseCanvasColor(string text) => null;
 
+    /// <summary>
+    /// The state of a &lt;video&gt; or &lt;audio&gt; element for HTMLMediaElement's attributes (#1202); null where the host
+    /// has no media elements (then the attributes show the initial state).
+    /// </summary>
+    ScriptMediaState? GetMediaState(Element media) => null;
+
+    /// <summary>
+    /// A method or attribute setter of HTMLMediaElement: load, play, pause, a seek, volume, muted or a playback rate. The
+    /// host changes the state at once and queues the events.
+    /// </summary>
+    void MediaCommand(Element media, ScriptMediaCommand command, double value)
+    {
+    }
+
+    /// <summary><c>canPlayType</c>: "probably", "maybe" or "" as the media backend answers; "" without one.</summary>
+    string CanPlayMediaType(string type) => string.Empty;
+
     /// <summary><c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm): clamped by the engine.</summary>
     void ScrollViewport(double x, double y);
 
@@ -616,3 +633,11 @@ public enum ScriptConsoleLevel
     Error,
     Debug,
 }
+
+/// <summary>The state of a media element as HTMLMediaElement reports it (#1202). Times in seconds.</summary>
+public sealed record ScriptMediaState(int NetworkState, int ReadyState, bool Paused, bool Ended, bool Seeking, string CurrentSrc,
+    double CurrentTime, double Duration, double PlaybackRate, double DefaultPlaybackRate, double Volume, bool Muted,
+    int ErrorCode, string ErrorMessage, int VideoWidth, int VideoHeight, IReadOnlyList<double> Buffered);
+
+/// <summary>The methods and setters of HTMLMediaElement that reach the host.</summary>
+public enum ScriptMediaCommand : byte { Load, Play, Pause, Seek, Volume, Muted, PlaybackRate, DefaultPlaybackRate }

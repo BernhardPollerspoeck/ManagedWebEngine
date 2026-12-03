@@ -216,6 +216,13 @@ public sealed record ScrollPositionChanged(PageId Page, float X, float Y) : Engi
 public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessage(Page);
 
 /// <summary>
+/// The fullscreen button of a media element's engine-drawn controls was pressed (#1202): Fullscreen true asks the host to
+/// show the page (and the video) in fullscreen, false to leave it. The engine does not change its viewport by itself; the
+/// host resizes the page with <see cref="Resize"/> as it shows it.
+/// </summary>
+public sealed record MediaFullscreenRequested(PageId Page, bool Fullscreen) : EngineMessage(Page);
+
+/// <summary>
 /// A link was clicked; Url is the link's href resolved against the document's base URL. The engine does not navigate:
 /// the host decides (its history and address bar) and sends Navigate.
 /// </summary>

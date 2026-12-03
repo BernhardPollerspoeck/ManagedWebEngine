@@ -733,6 +733,7 @@ internal sealed class BrowsingContext : IDisposable
             // The top-level document owns the page's images and web fonts; nested documents add theirs.
             _page.Images.Clear();
             _page.Canvases.Clear();
+            _page.Media.Clear();
             _page.Images.BaseUrl = baseUrl;
             _page.Fonts.Clear();
         }
@@ -765,6 +766,10 @@ internal sealed class BrowsingContext : IDisposable
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _scriptsReady = true;
+
+        // The media elements of the parsed document start their resource selection, so the listeners its scripts added hear
+        // every event; their loads do not delay the load event (#1202).
+        _page.Media.Discover(this, document);
         FireLoadEvent(document, new Event("DOMContentLoaded") { Bubbles = true, IsTrusted = true });
         _page.RequestFrame();
 
@@ -778,6 +783,24 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         _page.RequestFrame();
+    }
+
+    /// <summary>The bytes of a media resource for the backend: Range requests through this context's loader (#1202).</summary>
+    internal ManagedWebEngine.Media.IMediaByteSource CreateMediaSource(Document document, Element element, Url url, string? type,
+        CancellationToken cancellationToken) =>
+        new MediaByteSource(_loader, url, SubresourceCookies(document), PolicyFor(document, element), document.Url.Href, type,
+            cancellationToken);
+
+    /// <summary>A media element task: fires the simple event <paramref name="type"/> at the element, then runs the microtasks.</summary>
+    internal void FireMediaEvent(Element element, string type)
+    {
+        if (element.OwnerDocument != Document)
+        {
+            return;
+        }
+
+        element.DispatchEvent(new Event(type) { IsTrusted = true });
+        _scripts?.RunMicrotasks();
     }
 
     /// <summary>
@@ -1578,6 +1601,12 @@ internal sealed class BrowsingContext : IDisposable
             if (element.LocalName == HtmlNames.Img && ImageCache.ResolveSource(element, baseUrl) is { } source)
             {
                 urls.TryAdd(source, element);
+            }
+
+            // A video's poster is fetched no-cors with credentials (HTML §4.8.12): the video's crossorigin does not apply.
+            if (element.LocalName == HtmlNames.Video && ImageCache.ResolveSource(element, baseUrl) is { } poster)
+            {
+                urls.TryAdd(poster, null);
             }
 
             if (ElementStyle.Of(element)?.Style is { } style)

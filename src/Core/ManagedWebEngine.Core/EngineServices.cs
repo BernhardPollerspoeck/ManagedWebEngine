@@ -61,6 +61,12 @@ public sealed record EngineServices
     /// <summary>The 2D canvas backend (#1200); without it, getContext('2d') returns null and a canvas stays transparent.</summary>
     public ICanvas2DBackend? Canvas { get; init; }
 
+    /// <summary>
+    /// The media backend of the video and audio elements (#1202, the operating system's player); without it every media
+    /// element fails with "source not supported" and shows its poster and controls.
+    /// </summary>
+    public ManagedWebEngine.Media.IMediaBackend? Media { get; init; }
+
     /// <summary>SVG images; without it, an SVG image stays broken.</summary>
     public IVectorImageDecoder? VectorImages { get; init; }
 

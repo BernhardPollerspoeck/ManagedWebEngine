@@ -43,6 +43,9 @@
     <Project Path="src/WebApi/ManagedWebEngine.WebApi.Abstractions/ManagedWebEngine.WebApi.Abstractions.csproj" />
     <Project Path="src/WebApi/ManagedWebEngine.WebApi.Storage/ManagedWebEngine.WebApi.Storage.csproj" />
   </Folder>
+  <Folder Name="/src/Media/">
+    <Project Path="src/Media/ManagedWebEngine.Media.Abstractions/ManagedWebEngine.Media.Abstractions.csproj" />
+  </Folder>
   <Folder Name="/src/Accessibility/">
     <Project Path="src/Accessibility/ManagedWebEngine.Accessibility/ManagedWebEngine.Accessibility.csproj" />
   </Folder>
