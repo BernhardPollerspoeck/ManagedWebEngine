@@ -342,6 +342,13 @@ public interface IScriptHost
     /// </summary>
     ICanvas2DSurface? GetCanvas2D(Element canvas) => null;
 
+    /// <summary>
+    /// <c>canvas.getContext('webgl')</c> (#1220): the WebGL context of a &lt;canvas&gt; element, created by the host with
+    /// <paramref name="attributes"/> on the first call (later calls get the same context, resized to the canvas's current
+    /// width and height). Null where the host has no WebGL backend, the platform has no GL, or the canvas has a 2D context.
+    /// </summary>
+    Gpu.IWebGlContext? GetWebGl(Element canvas, Gpu.WebGlContextAttributes attributes) => null;
+
     /// <summary>The script drew on the canvas's bitmap: the next frame shows it, without a new layout.</summary>
     void CanvasDrawn(Element canvas)
     {

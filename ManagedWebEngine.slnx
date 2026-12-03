@@ -71,6 +71,7 @@
     <Project Path="tests/ManagedWebEngine.TestDoubles/ManagedWebEngine.TestDoubles.csproj" />
     <Project Path="tests/ManagedWebEngine.Dom.Tests/ManagedWebEngine.Dom.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Core.Tests/ManagedWebEngine.Core.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Gpu.WebGl.Tests/ManagedWebEngine.Gpu.WebGl.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Accessibility.Tests/ManagedWebEngine.Accessibility.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Security.Tests/ManagedWebEngine.Security.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Contracts.Tests/ManagedWebEngine.Contracts.Tests.csproj" />

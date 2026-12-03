@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Gpu;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Text;
@@ -14,9 +15,13 @@ namespace ManagedWebEngine.Core;
 /// of the page keep a bitmap in the image cache; a surface lives as long as its element (a canvas that is never inserted
 /// stays a drawImage source while the script holds it, and goes with the garbage collector). Engine thread only.
 /// </summary>
-internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backend, IFontSystem fonts, ITextShaper shaper) : IDisposable
+internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backend, IWebGlBackend? webGl, IFontSystem fonts, ITextShaper shaper)
+    : IDisposable
 {
     private readonly ConditionalWeakTable<Element, ICanvas2DSurface> _surfaces = new();
+
+    // The WebGL contexts (#1220): a canvas has a 2D surface or a WebGL context, never both.
+    private readonly ConditionalWeakTable<Element, IWebGlContext> _webGl = new();
     private readonly HashSet<Element> _dirty = [];
 
     /// <summary>True if a canvas was drawn on since the last frame.</summary>
@@ -25,7 +30,7 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
     /// <summary>The canvas's bitmap, created on the first call; a new, empty one when its size attributes changed. Null without a backend.</summary>
     public ICanvas2DSurface? GetOrCreate(Element canvas)
     {
-        if (backend is null)
+        if (backend is null || _webGl.TryGetValue(canvas, out _))
         {
             return null;
         }
@@ -47,17 +52,51 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
         return surface;
     }
 
+    /// <summary>
+    /// The canvas's WebGL context, created with <paramref name="attributes"/> on the first call; resized when its size
+    /// attributes changed. Null without a backend, when the platform made no context, or for a canvas with a 2D surface.
+    /// </summary>
+    public IWebGlContext? GetOrCreateWebGl(Element canvas, WebGlContextAttributes attributes)
+    {
+        if (webGl is null || _surfaces.TryGetValue(canvas, out _))
+        {
+            return null;
+        }
+
+        var (width, height) = SizeOf(canvas);
+        if (_webGl.TryGetValue(canvas, out var context))
+        {
+            if (context.Width != Math.Max(width, 1) || context.Height != Math.Max(height, 1))
+            {
+                context.Resize(width, height);
+                _dirty.Add(canvas);
+            }
+
+            return context;
+        }
+
+        context = webGl.CreateContext(width, height, attributes);
+        if (context is not null)
+        {
+            _webGl.AddOrUpdate(canvas, context);
+            _dirty.Add(canvas);
+        }
+
+        return context;
+    }
+
     /// <summary>The script drew on the canvas.</summary>
     public void Drawn(Element canvas)
     {
-        if (_surfaces.TryGetValue(canvas, out _))
+        if (_surfaces.TryGetValue(canvas, out _) || _webGl.TryGetValue(canvas, out _))
         {
             _dirty.Add(canvas);
         }
     }
 
     /// <summary>The current pixels of a canvas that has a bitmap; null otherwise.</summary>
-    public Bitmap? Snapshot(Element canvas) => GetExisting(canvas)?.Snapshot();
+    public Bitmap? Snapshot(Element canvas) =>
+        _webGl.TryGetValue(canvas, out var context) ? context.Snapshot() : GetExisting(canvas)?.Snapshot();
 
     /// <summary>
     /// Before a frame: a canvas whose size attributes changed gets its new, empty bitmap; every drawn canvas shown in one of
@@ -87,12 +126,42 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
             }
         }
 
+        foreach (var (canvas, context) in _webGl.ToList())
+        {
+            if (!canvas.IsConnected || canvas.OwnerDocument is not { } document || !documents.Contains(document))
+            {
+                idsChanged |= images.RemoveElementImage(canvas);
+                continue;
+            }
+
+            var (width, height) = SizeOf(canvas);
+            if (context.Width != Math.Max(width, 1) || context.Height != Math.Max(height, 1))
+            {
+                context.Resize(width, height);
+                _dirty.Add(canvas);
+            }
+            else if (!images.HasElementImage(canvas))
+            {
+                _dirty.Add(canvas);
+            }
+        }
+
         foreach (var canvas in _dirty)
         {
-            if (canvas.IsConnected && canvas.OwnerDocument is { } document && documents.Contains(document)
-                && _surfaces.TryGetValue(canvas, out var surface))
+            if (!canvas.IsConnected || canvas.OwnerDocument is not { } document || !documents.Contains(document))
+            {
+                continue;
+            }
+
+            if (_surfaces.TryGetValue(canvas, out var surface))
             {
                 idsChanged |= images.SetElementImage(canvas, surface.Snapshot());
+            }
+            else if (_webGl.TryGetValue(canvas, out var context) && context.Present() is { } pixels)
+            {
+                // The drawing buffer read back after the task that drew; without preserveDrawingBuffer it is cleared
+                // before the next drawing call.
+                idsChanged |= images.SetElementImage(canvas, pixels);
             }
         }
 
@@ -108,7 +177,13 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
             surface.Dispose();
         }
 
+        foreach (var (_, context) in _webGl)
+        {
+            context.Dispose();
+        }
+
         _surfaces.Clear();
+        _webGl.Clear();
         _dirty.Clear();
     }
 

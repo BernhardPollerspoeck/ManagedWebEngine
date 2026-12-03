@@ -77,6 +77,22 @@ public sealed class CanvasTests
         Assert.Equal("\"4 255,0,0,255 0,0,0,0\"", answer.Result?.Json);
     }
 
+    [Fact]
+    public async Task Without_a_WebGL_backend_getContext_webgl_returns_null_and_the_canvas_keeps_its_2D_context()
+    {
+        // The services of this session have no WebGL backend, as on a machine without EGL and GLES (#1220).
+        await using var session = await Session.OpenAsync(new CountingLayout());
+
+        await session.SendAsync(new EvaluateScript(Page, 1, """
+            const c = document.createElement('canvas');
+            [String(c.getContext('webgl')), String(c.getContext('experimental-webgl')), typeof WebGLRenderingContext, c.getContext('2d') !== null].join(' ')
+            """, true, false, null));
+        var answer = await session.AnswerAsync(1);
+
+        Assert.Null(answer.Exception);
+        Assert.Equal("\"null null function true\"", answer.Result?.Json);
+    }
+
     private sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
