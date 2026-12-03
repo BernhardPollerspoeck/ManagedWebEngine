@@ -71,8 +71,15 @@ internal sealed record DocumentRequest(string Method, byte[] Body, string? Conte
 /// </summary>
 /// <remarks>With <c>filesThroughHttp</c> file: URLs go to the transport too (a sandboxed renderer's network process reads them).</remarks>
 /// <remarks>Every load is reported to the page's <see cref="NetworkLog"/> (if there is one) as one request, redirects included.</remarks>
+/// <remarks>
+/// Before every http hop (redirects included, Fetch, main fetch): the mixed content check of the requesting document (an
+/// https page's insecure image is upgraded to https, its other insecure requests fail with a console error, #1193), then HSTS
+/// (an http URL of a known HSTS host of <paramref name="hsts"/> becomes https, top-level navigations too). Every https
+/// response's <c>Strict-Transport-Security</c> header goes into the store.
+/// </remarks>
+/// <param name="console">Receives the mixed content messages (level, text, URL); null drops them.</param>
 internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, IHttpCache? cache = null, bool filesThroughHttp = false,
-    NetworkLog? network = null)
+    NetworkLog? network = null, HstsStore? hsts = null, Action<ConsoleLevel, string, string>? console = null)
 {
     private const int MaxRedirects = 20;
 
@@ -93,19 +100,26 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// <param name="type">The kind of resource the network log reports; null derives it from the destination (Other with a
     /// request body or headers is a script's fetch).</param>
     /// <param name="initiator">The URL of the document that asked for the resource, for the network log; empty for a navigation.</param>
+    /// <param name="client">
+    /// The origin of the document that makes the request, for the mixed content check; null takes the origin of
+    /// <paramref name="policy"/>, and without either (a top-level navigation) there is no mixed content check.
+    /// </param>
     public async Task<LoadedResource> LoadAsync(Url url, RequestDestination destination, CookieContext cookieContext,
         CancellationToken cancellationToken, DocumentRequest? request = null, RequestPolicy? policy = null,
-        Func<Url, CancellationToken, Task>? beforeRedirect = null, NetworkResourceType? type = null, string initiator = "")
+        Func<Url, CancellationToken, Task>? beforeRedirect = null, NetworkResourceType? type = null, string initiator = "",
+        Origin? client = null)
     {
-        var entry = network?.Start(request?.Method.ToUpperInvariant() ?? "GET", url, type ?? TypeOf(destination, request), initiator);
+        var resourceType = type ?? TypeOf(destination, request);
+        var mixed = new MixedContentClient(client ?? policy?.Origin, resourceType);
+        var entry = network?.Start(request?.Method.ToUpperInvariant() ?? "GET", url, resourceType, initiator);
         if (entry is null)
         {
-            return await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, null, cancellationToken);
+            return await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, mixed, null, cancellationToken);
         }
 
         try
         {
-            var resource = await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, entry, cancellationToken);
+            var resource = await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, mixed, entry, cancellationToken);
             entry.Finish(resource);
             return resource;
         }
@@ -125,15 +139,18 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         _ => request is null ? NetworkResourceType.Other : NetworkResourceType.Fetch,
     };
 
+    /// <summary>The requesting document's origin for the mixed content check, and the kind of resource its messages name.</summary>
+    private sealed record MixedContentClient(Origin? Origin, NetworkResourceType Type);
+
     private async Task<LoadedResource> LoadCoreAsync(Url url, RequestDestination destination, CookieContext cookieContext,
-        DocumentRequest? request, RequestPolicy? policy, Func<Url, CancellationToken, Task>? beforeRedirect, NetworkLog.Entry? entry,
-        CancellationToken cancellationToken)
+        DocumentRequest? request, RequestPolicy? policy, Func<Url, CancellationToken, Task>? beforeRedirect, MixedContentClient mixed,
+        NetworkLog.Entry? entry, CancellationToken cancellationToken)
     {
         switch (url.Scheme)
         {
             case "http":
             case "https":
-                return await LoadHttpAsync(url, destination, cookieContext, request, policy, beforeRedirect, entry, cancellationToken);
+                return await LoadHttpAsync(url, destination, cookieContext, request, policy, beforeRedirect, mixed, entry, cancellationToken);
             case "file" when filesThroughHttp:
                 return await LoadFileThroughHttpAsync(url, destination, cancellationToken);
             case "file":
@@ -148,8 +165,8 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     }
 
     private async Task<LoadedResource> LoadHttpAsync(Url url, RequestDestination destination, CookieContext cookieContext,
-        DocumentRequest? document, RequestPolicy? policy, Func<Url, CancellationToken, Task>? beforeRedirect, NetworkLog.Entry? entry,
-        CancellationToken cancellationToken)
+        DocumentRequest? document, RequestPolicy? policy, Func<Url, CancellationToken, Task>? beforeRedirect, MixedContentClient mixed,
+        NetworkLog.Entry? entry, CancellationToken cancellationToken)
     {
         var method = document?.Method.ToUpperInvariant() ?? "GET";
         var body = document?.Body ?? [];
@@ -159,6 +176,9 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         var taintedOrigin = false;
         for (var redirects = 0; ; redirects++)
         {
+            // Fetch, main fetch: the mixed content check first, then HSTS (so an https page's http script stays blocked even
+            // when its host is a known HSTS host, as in browsers).
+            url = SecureUrl(url, destination, mixed);
             var credentials = true;
             string? origin = null;
             string? referrer = null;
@@ -227,6 +247,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 Referrer = referrer,
             };
             var (status, statusText, responseHeaders, responseBody) = await FetchAsync(request, cookieContext, credentials, entry, cancellationToken);
+            hsts?.Note(url, responseHeaders);
             if (cors && !Cors.Check(responseHeaders, origin!, policy!.Credentials == RequestCredentials.Include))
             {
                 throw new NetException(NetErrorKind.Other,
@@ -277,6 +298,42 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             };
         }
     }
+
+    /// <summary>
+    /// The URL a hop really requests: an insecure image of an https page upgraded to https (a console warning), an insecure
+    /// request of another kind of an https page a network error (a console error), and an http URL of a known HSTS host
+    /// rewritten to https.
+    /// </summary>
+    private Url SecureUrl(Url url, RequestDestination destination, MixedContentClient mixed)
+    {
+        switch (MixedContent.Check(mixed.Origin, url, destination))
+        {
+            case MixedContent.Verdict.Upgraded:
+                var upgraded = MixedContent.UpgradeToHttps(url);
+                console?.Invoke(ConsoleLevel.Warn, $"Mixed Content: the page of origin {mixed.Origin} requested an insecure {What(mixed.Type)} "
+                    + $"{url.Href}. The request was automatically upgraded to {upgraded.Href}.", url.Href);
+                url = upgraded;
+                break;
+            case MixedContent.Verdict.Blocked:
+                var message = $"Mixed Content: the page of origin {mixed.Origin} requested an insecure {What(mixed.Type)} {url.Href}. "
+                    + "The request has been blocked; the content must be served over HTTPS.";
+                console?.Invoke(ConsoleLevel.Error, message, url.Href);
+                throw new NetException(NetErrorKind.Other, message);
+        }
+
+        return hsts?.Applies(url) == true ? MixedContent.UpgradeToHttps(url) : url;
+    }
+
+    private static string What(NetworkResourceType type) => type switch
+    {
+        NetworkResourceType.Document => "frame",
+        NetworkResourceType.Stylesheet => "style sheet",
+        NetworkResourceType.Script => "script",
+        NetworkResourceType.Image => "image",
+        NetworkResourceType.Font => "font",
+        NetworkResourceType.Fetch => "resource (fetch)",
+        _ => "resource",
+    };
 
     /// <summary>
     /// Fetch, CORS-preflight fetch: a cors request whose method or headers are not safelisted asks first with OPTIONS (no

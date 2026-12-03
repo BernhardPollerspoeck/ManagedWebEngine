@@ -6,6 +6,7 @@ using ManagedWebEngine.Layout;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Security;
 using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Core;
@@ -60,8 +61,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private TimeSpan _rasterTime;
 
     public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
-        InProcessConnection connection)
+        InProcessConnection connection, HstsStore hsts)
     {
+        Hsts = hsts;
         _id = id;
         Proxy = ToProxyRoute(proxy);
         Services = services;
@@ -83,6 +85,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     /// <summary>The network events of the page's requests (<see cref="SetNetworkEnabled"/>), shared by all its browsing contexts.</summary>
     internal NetworkLog Network { get; }
+
+    /// <summary>The engine's known HSTS hosts, shared by its pages (#1193).</summary>
+    internal HstsStore Hsts { get; }
 
     public EngineServices Services { get; }
 

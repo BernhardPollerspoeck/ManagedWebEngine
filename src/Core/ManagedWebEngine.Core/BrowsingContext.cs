@@ -63,7 +63,8 @@ internal sealed class BrowsingContext : IDisposable
         Container = container;
         Depth = parent is null ? 0 : parent.Depth + 1;
         var services = page.Services;
-        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp, page.Network);
+        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp, page.Network,
+            page.Hsts, (level, text, url) => page.Publish(new ConsoleMessage(page.Id, level, text, url, 0)));
         _styleEngine = services.StyleEngine(services.CssParser);
         Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images);
     }
@@ -292,7 +293,9 @@ internal sealed class BrowsingContext : IDisposable
             url = "about:blank";
         }
 
-        if (IsCrossSite(url))
+        // An iframe that mixed content blocks never goes to a process of its own: it navigates here, where the loader blocks
+        // it with the document around it as the client (an http iframe of an https page is always cross-site).
+        if (IsCrossSite(url) && !IsBlockedMixedContent(url))
         {
             // Site isolation: the document of another site runs in its own process; this context only keeps its place.
             Stop();
@@ -326,6 +329,11 @@ internal sealed class BrowsingContext : IDisposable
 
         return false;
     }
+
+    /// <summary>True if <paramref name="url"/> as this iframe's document is mixed content of the document around it, which blocks it.</summary>
+    private bool IsBlockedMixedContent(string url) =>
+        Parent?.Document?.Origin is { } client && Url.TryParse(url, null, out var target)
+        && MixedContent.Check(client, target!, RequestDestination.Document) == MixedContent.Verdict.Blocked;
 
     /// <summary>The process manager's news about this remote frame: its document loaded, or its process died.</summary>
     public void RemoteFrameStateChanged(RemoteFrameState state)
@@ -503,8 +511,9 @@ internal sealed class BrowsingContext : IDisposable
             try
             {
                 // Every redirect target is checked too, before it is requested (skipUrlCheck covers only the first URL).
+                // An iframe's document is checked for mixed content against the document around it.
                 resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
-                    beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync);
+                    beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync, client: Parent?.Document?.Origin);
             }
             catch (UnsafeRedirectException blocked)
             {
@@ -1071,7 +1080,8 @@ internal sealed class BrowsingContext : IDisposable
         LoadedResource resource;
         try
         {
-            resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken);
+            resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken,
+                type: NetworkResourceType.Script, client: document.Origin);
         }
         catch (NetException exception)
         {
