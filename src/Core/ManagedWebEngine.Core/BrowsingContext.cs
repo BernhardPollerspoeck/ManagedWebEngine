@@ -10,6 +10,7 @@ using ManagedWebEngine.Net;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
 using ManagedWebEngine.Script;
+using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
 
@@ -38,6 +39,11 @@ internal sealed class BrowsingContext : IDisposable
     private ScriptRunner? _scripts;
     private Action? _createScripts;
     private ImportMap _importMap = new();
+
+    // The referrer policy of the shown document (meta name=referrer, else the Referrer-Policy header of its response, else
+    // its parent's for about: documents), and the header's policy of the response that is being shown.
+    private ReferrerPolicy _referrerPolicy;
+    private ReferrerPolicy? _responseReferrerPolicy;
 
     public BrowsingContext(Page page, BrowsingContext? parent, Element? container)
     {
@@ -436,6 +442,7 @@ internal sealed class BrowsingContext : IDisposable
                     new HtmlParseOptions(srcdocUrl!) { TransportEncoding = "utf-8" }), cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 _page.AddParseTime(inlineTime);
+                _responseReferrerPolicy = null;
                 await ShowDocumentAsync(inlineParsed.Document, inline.Base, cancellationToken);
                 return;
             }
@@ -477,6 +484,7 @@ internal sealed class BrowsingContext : IDisposable
             }
 
             Publish(new NavigationCommitted(_page.Id, navigation, resource.Url.Href, resource.Status));
+            _responseReferrerPolicy = Referrers.ParseHeader(resource.Headers.Get("Referrer-Policy"));
             await ShowDocumentAsync(parsed.Document, null, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -520,6 +528,16 @@ internal sealed class BrowsingContext : IDisposable
     /// </summary>
     private async Task ShowDocumentAsync(Document document, Url? fallbackBase, CancellationToken cancellationToken)
     {
+        // HTML: an about:blank or about:srcdoc document of a nested context inherits the origin and the referrer policy of
+        // the document around it; a top-level about:blank and every other document get the origin of their URL.
+        var parentDocument = document.Url.Scheme == "about" ? Parent?.Document : null;
+        if (parentDocument is not null)
+        {
+            document.Origin = parentDocument.Origin;
+        }
+
+        _referrerPolicy = MetaReferrerPolicy(document) ?? _responseReferrerPolicy
+            ?? (parentDocument is not null ? Parent!._referrerPolicy : ReferrerPolicy.StrictOriginWhenCrossOrigin);
         var baseUrl = BaseUrlOf(document, fallbackBase);
         Publish(new TitleChanged(_page.Id, document.Title));
 
@@ -577,7 +595,7 @@ internal sealed class BrowsingContext : IDisposable
         _page.AddStyleTime(Stopwatch.GetElapsedTime(styleStart));
         _page.Autofocus(this, document);
         var imageUrls = CollectImageUrls(document, baseUrl);
-        var images = Task.WhenAll(imageUrls.Select(url => LoadImageAsync(document, url, cancellationToken))
+        var images = Task.WhenAll(imageUrls.Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken))
             .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken))));
 
         // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them.
@@ -718,7 +736,7 @@ internal sealed class BrowsingContext : IDisposable
             }
             else
             {
-                fetch = FetchScriptAsync(scripts, url!, element.GetAttribute("charset"), document, module, cancellationToken);
+                fetch = FetchScriptAsync(scripts, url!, element, document, module, cancellationToken);
             }
 
             // Module scripts are deferred unless async; for classic scripts, defer counts only with src.
@@ -812,7 +830,9 @@ internal sealed class BrowsingContext : IDisposable
 
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var cookies = SubresourceCookies(document);
-        var fetch = Task.Run(() => _loader.LoadAsync(url!, RequestDestination.Other, cookies, limit.Token), limit.Token);
+        // An imported module is a cors request with the credentials of a module script without crossorigin (HTML).
+        var policy = PolicyFor(document, null, corsByDefault: true);
+        var fetch = Task.Run(() => _loader.LoadAsync(url!, RequestDestination.Other, cookies, limit.Token, policy: policy), limit.Token);
         bool arrived;
         try
         {
@@ -858,8 +878,9 @@ internal sealed class BrowsingContext : IDisposable
     /// A script's request (fetch, XMLHttpRequest) through the loader, so the page's proxy, cookies and cache apply. Credentials
     /// "same-origin" sends and stores cookies only while the request (every hop of its redirect chain so far) stays at the
     /// document's origin. A file: URL is a network error unless the document is a file: document itself, so a web page
-    /// cannot read local files. No CORS or same-origin restriction yet (epic Security): every other URL the loader can load
-    /// is allowed. The load of the document does not wait for it.
+    /// cannot read local files. Every request is a cors request from the document's origin (Fetch): a cross-origin response
+    /// the server does not allow is a network error, and of an allowed one the script sees only the exposed headers. The
+    /// load of the document does not wait for it.
     /// </summary>
     private async Task<ScriptResponse> FetchForScriptAsync(ScriptRequest request, Document document, CancellationToken abort,
         CancellationToken pageCancellation)
@@ -874,17 +895,22 @@ internal sealed class BrowsingContext : IDisposable
             throw new NetException(NetErrorKind.UnsupportedScheme, "A page that is not a file: page cannot fetch file: URLs.");
         }
 
-        var leftOrigin = false;
-        Func<Url, bool> credentials = request.Credentials switch
+        var credentials = request.Credentials switch
         {
-            ScriptCredentials.Omit => _ => false,
-            ScriptCredentials.Include => _ => true,
-            _ => hop => !(leftOrigin |= !SameOrigin(hop, document.Url)),
+            ScriptCredentials.Omit => RequestCredentials.Omit,
+            ScriptCredentials.Include => RequestCredentials.Include,
+            _ => RequestCredentials.SameOrigin,
+        };
+        var policy = new RequestPolicy(document.Origin, RequestMode.Cors, credentials)
+        {
+            Referrer = document.Url, ReferrerPolicy = _referrerPolicy,
         };
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
         var resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), linked.Token,
-            new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers, Credentials = credentials });
-        var headers = resource.Headers.All.ToList();
+            new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers }, policy);
+        var headers = resource.Tainting == ResponseTainting.Cors
+            ? Cors.ExposedHeaders(resource.Headers, credentials == RequestCredentials.Include).ToList()
+            : resource.Headers.All.ToList();
         if (resource.MimeType is { } mimeType && resource.Headers.Get("Content-Type") is null)
         {
             headers.Add(new("Content-Type", resource.Charset is { } charset ? $"{mimeType};charset={charset}" : mimeType));
@@ -893,21 +919,57 @@ internal sealed class BrowsingContext : IDisposable
         return new ScriptResponse(resource.Status, resource.StatusText, resource.Url.Href, !resource.Url.Equals(url), headers, resource.Body);
     }
 
-    private static bool SameOrigin(Url a, Url b) =>
-        a.Scheme == b.Scheme && string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase) && a.Port == b.Port;
+    /// <summary>
+    /// The policy of a subresource request of <paramref name="document"/> (HTML, "CORS settings attribute"): an element without
+    /// crossorigin is no-cors with credentials (cors with same-origin credentials where <paramref name="corsByDefault"/>, as
+    /// module scripts), crossorigin="use-credentials" is cors with credentials, every other value cors with same-origin
+    /// credentials. The element's referrerpolicy attribute wins over the document's referrer policy.
+    /// </summary>
+    private RequestPolicy PolicyFor(Document document, Element? element, bool corsByDefault = false)
+    {
+        var crossOrigin = element?.GetAttribute("crossorigin");
+        var (mode, credentials) = crossOrigin is null
+            ? corsByDefault ? (RequestMode.Cors, RequestCredentials.SameOrigin) : (RequestMode.NoCors, RequestCredentials.Include)
+            : crossOrigin.Trim().Equals("use-credentials", StringComparison.OrdinalIgnoreCase)
+                ? (RequestMode.Cors, RequestCredentials.Include)
+                : (RequestMode.Cors, RequestCredentials.SameOrigin);
+        return new RequestPolicy(document.Origin, mode, credentials)
+        {
+            Referrer = document.Url,
+            ReferrerPolicy = Referrers.ParseToken(element?.GetAttribute("referrerpolicy")) ?? _referrerPolicy,
+        };
+    }
+
+    /// <summary>The policy of the document's first &lt;meta name=referrer&gt; with a known content; null without one.</summary>
+    private static ReferrerPolicy? MetaReferrerPolicy(Document document)
+    {
+        foreach (var element in Elements(document))
+        {
+            if (element.LocalName == HtmlNames.Meta
+                && string.Equals(element.GetAttribute("name")?.Trim(), "referrer", StringComparison.OrdinalIgnoreCase)
+                && Referrers.ParseToken(element.GetAttribute("content")) is { } policy)
+            {
+                return policy;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// An external script. A classic script is decoded with a byte order mark, else the response's charset, else the
     /// element's charset attribute, else the document's encoding; a module script always as UTF-8. A failed load is reported
     /// to the console and gives null.
     /// </summary>
-    private async Task<ScriptSource?> FetchScriptAsync(ScriptRunner scripts, Url url, string? charsetAttribute, Document document, bool module,
+    private async Task<ScriptSource?> FetchScriptAsync(ScriptRunner scripts, Url url, Element element, Document document, bool module,
         CancellationToken cancellationToken)
     {
+        var charsetAttribute = element.GetAttribute("charset");
         LoadedResource resource;
         try
         {
-            resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken);
+            resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken,
+                policy: PolicyFor(document, element, corsByDefault: module));
         }
         catch (NetException exception)
         {
@@ -988,7 +1050,7 @@ internal sealed class BrowsingContext : IDisposable
             else if (element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)
                 && element.GetAttribute("href") is { Length: > 0 } href && Url.TryParse(href, baseUrl, out var url))
             {
-                pending.Add(LoadSheetAsync(url!, document, 0, cancellationToken));
+                pending.Add(LoadSheetAsync(url!, document, element, 0, cancellationToken));
             }
         }
 
@@ -1001,13 +1063,14 @@ internal sealed class BrowsingContext : IDisposable
         return sheets;
     }
 
-    /// <summary>A linked or imported sheet with its imports before it; empty if it cannot be loaded.</summary>
-    private async Task<List<StyleSheet>> LoadSheetAsync(Url url, Document document, int depth, CancellationToken cancellationToken)
+    /// <summary>A linked (<paramref name="link"/>) or imported (null: no-cors) sheet with its imports before it; empty if it cannot be loaded.</summary>
+    private async Task<List<StyleSheet>> LoadSheetAsync(Url url, Document document, Element? link, int depth, CancellationToken cancellationToken)
     {
         LoadedResource resource;
         try
         {
-            resource = await _loader.LoadAsync(url, RequestDestination.Style, SubresourceCookies(document), cancellationToken);
+            resource = await _loader.LoadAsync(url, RequestDestination.Style, SubresourceCookies(document), cancellationToken,
+                policy: PolicyFor(document, link));
         }
         catch (NetException)
         {
@@ -1029,7 +1092,7 @@ internal sealed class BrowsingContext : IDisposable
         if (depth < MaxImportDepth)
         {
             var rules = sheet.Rules.OfType<ImportRule>().ToList();
-            var imports = rules.Select(rule => LoadSheetAsync(rule.Url, document, depth + 1, cancellationToken)).ToList();
+            var imports = rules.Select(rule => LoadSheetAsync(rule.Url, document, null, depth + 1, cancellationToken)).ToList();
 
             // The @layer statements before the imports declare the layer order first (`@layer theme, base; @import ...
             // layer(base)`), so they go ahead of the imported sheets; the sheet keeps them too, declaring a layer twice is harmless.
@@ -1063,11 +1126,13 @@ internal sealed class BrowsingContext : IDisposable
     private StyleSheet ParseSheet(string text, Url baseUrl, DocumentMode mode, int firstLine = 1) =>
         _page.Services.CssParser.ParseStyleSheet(text, new CssParseOptions(baseUrl, CssOrigin.Author) { Mode = mode, FirstLine = firstLine });
 
-    private async Task LoadImageAsync(Document document, Url url, CancellationToken cancellationToken)
+    /// <summary>An image of an img element (its crossorigin and referrerpolicy apply) or of a background (null: no-cors).</summary>
+    private async Task LoadImageAsync(Document document, Url url, Element? img, CancellationToken cancellationToken)
     {
         try
         {
-            var resource = await _loader.LoadAsync(url, RequestDestination.Image, SubresourceCookies(document), cancellationToken);
+            var resource = await _loader.LoadAsync(url, RequestDestination.Image, SubresourceCookies(document), cancellationToken,
+                policy: PolicyFor(document, img));
             if (resource.Status is < 200 or >= 300)
             {
                 return;
@@ -1135,7 +1200,10 @@ internal sealed class BrowsingContext : IDisposable
             {
                 try
                 {
-                    var resource = await _loader.LoadAsync(url, RequestDestination.Font, SubresourceCookies(document), cancellationToken);
+                    // Fonts are cors requests with same-origin credentials (CSS Fonts, "font fetching requirements"): a
+                    // cross-origin font needs Access-Control-Allow-Origin, as in browsers.
+                    var resource = await _loader.LoadAsync(url, RequestDestination.Font, SubresourceCookies(document), cancellationToken,
+                        policy: PolicyFor(document, null, corsByDefault: true));
                     if (resource.Status is >= 200 and < 300)
                     {
                         data = resource.Body;
@@ -1173,14 +1241,15 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>TrueType, OpenType and WOFF 1.0; a source without format() is tried. WOFF2 is not supported yet.</summary>
     private static bool IsSupportedFontFormat(string? format) => format is null or "truetype" or "opentype" or "woff";
 
-    private static List<Url> CollectImageUrls(Document document, Url baseUrl)
+    /// <summary>The image URLs of the document, each with the first img element that shows it (null for a background only).</summary>
+    private static Dictionary<Url, Element?> CollectImageUrls(Document document, Url baseUrl)
     {
-        var urls = new List<Url>();
+        var urls = new Dictionary<Url, Element?>();
         foreach (var element in Elements(document))
         {
             if (element.LocalName == HtmlNames.Img && ImageCache.ResolveSource(element, baseUrl) is { } source)
             {
-                urls.Add(source);
+                urls.TryAdd(source, element);
             }
 
             if (ElementStyle.Of(element)?.Style is { } style)
@@ -1189,13 +1258,13 @@ internal sealed class BrowsingContext : IDisposable
                 {
                     if (layer.Image is UrlImage { Url: var background })
                     {
-                        urls.Add(background);
+                        urls.TryAdd(background, null);
                     }
                 }
             }
         }
 
-        return urls.Distinct().ToList();
+        return urls;
     }
 
     private static Url BaseUrlOf(Document document, Url? fallback)

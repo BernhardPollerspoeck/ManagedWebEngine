@@ -8,6 +8,7 @@
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
     <!-- The real HTTP transport against the local echo server of the form submission tests (FormSubmissionTests.cs). -->
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
+    <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Security\ManagedWebEngine.Security.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />

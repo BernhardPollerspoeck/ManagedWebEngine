@@ -34,6 +34,9 @@
     <Project Path="src/Rendering/ManagedWebEngine.Paint.Skia/ManagedWebEngine.Paint.Skia.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Layout/ManagedWebEngine.Layout.csproj" />
   </Folder>
+  <Folder Name="/src/Security/">
+    <Project Path="src/Security/ManagedWebEngine.Security/ManagedWebEngine.Security.csproj" />
+  </Folder>
   <Folder Name="/src/Accessibility/">
     <Project Path="src/Accessibility/ManagedWebEngine.Accessibility/ManagedWebEngine.Accessibility.csproj" />
   </Folder>
@@ -63,6 +66,7 @@
     <Project Path="tests/ManagedWebEngine.Dom.Tests/ManagedWebEngine.Dom.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Core.Tests/ManagedWebEngine.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Accessibility.Tests/ManagedWebEngine.Accessibility.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Security.Tests/ManagedWebEngine.Security.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Contracts.Tests/ManagedWebEngine.Contracts.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Net.HttpClient.Tests/ManagedWebEngine.Net.HttpClient.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Net.Cookies.Tests/ManagedWebEngine.Net.Cookies.Tests.csproj" />

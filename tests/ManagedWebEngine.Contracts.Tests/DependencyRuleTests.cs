@@ -29,6 +29,9 @@ public sealed class DependencyRuleTests
     // Section 6: the accessibility tree is a library of the engine (no contract of its own), used by Core.
     private const string Accessibility = "ManagedWebEngine.Accessibility";
 
+    // Section 6 (#1191): the origin, same-site, referrer and CORS logic is a library of the engine too, used by Core.
+    private const string Security = "ManagedWebEngine.Security";
+
     private static readonly Dictionary<string, Project> Projects = LoadProjects();
 
     [Fact]
@@ -53,12 +56,22 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
-    public void Core_references_only_dom_abstractions_and_the_accessibility_library()
+    public void Core_references_only_dom_abstractions_and_the_accessibility_and_security_libraries()
     {
         var core = Projects["ManagedWebEngine.Core"];
 
         Assert.Empty(core.PackageReferences);
-        Assert.All(core.ProjectReferences, name => Assert.True(IsContract(name) || name == Accessibility, name));
+        Assert.All(core.ProjectReferences, name => Assert.True(IsContract(name) || name == Accessibility || name == Security, name));
+        Assert.Contains(Security, core.ProjectReferences);
+    }
+
+    [Fact]
+    public void Security_references_exactly_dom_and_the_net_contract_and_no_package()
+    {
+        var security = Projects[Security];
+
+        Assert.Empty(security.PackageReferences);
+        Assert.Equal(["ManagedWebEngine.Dom", "ManagedWebEngine.Net.Abstractions"], security.ProjectReferences.Order());
     }
 
     [Fact]
