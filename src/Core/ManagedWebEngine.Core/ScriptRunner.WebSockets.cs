@@ -32,7 +32,7 @@ internal sealed partial class ScriptRunner
 
     private void CloseWebSockets()
     {
-        foreach (var socket in _webSockets)
+        foreach (var socket in _webSockets.ToArray())
         {
             socket.Abort();
         }
@@ -87,6 +87,18 @@ internal sealed partial class ScriptRunner
         }
 
         public async Task RunAsync(Task<IWebSocketConnection> connecting)
+        {
+            try
+            {
+                await ReportAsync(connecting);
+            }
+            finally
+            {
+                runner._webSockets.Remove(this);
+            }
+        }
+
+        private async Task ReportAsync(Task<IWebSocketConnection> connecting)
         {
             // Never inline: the first event comes after the script that opened the connection.
             await Task.Yield();
