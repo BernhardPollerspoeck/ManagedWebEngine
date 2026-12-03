@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipes;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Sandbox;
+using ManagedWebEngine.Sandbox.Linux;
 
 namespace ManagedWebEngine.Ipc;
 
@@ -33,20 +35,34 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly Task _reader;
     private readonly Task _heartbeat;
     private readonly IDisposable? _limits;
+    private readonly Stream? _broker;
+    private readonly Stream? _frameDescriptors;
+    private readonly NetworkProcess _network;
+    // The sandboxed renderer's token at the network process: the folders of the files the host opens are granted to it.
+    private readonly string? _token;
+    private readonly Task _brokering;
+    private static int _warned;
     private long _lastReply = Stopwatch.GetTimestamp();
     private volatile bool _serving;
     private string? _lost;
     private bool _disposed;
 
     private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory, RendererProcessOptions? options,
-        IDisposable? limits, NetworkProcess? ownedNetwork)
+        IDisposable? limits, NetworkProcess? ownedNetwork, SandboxLevel sandbox, NetworkStream? broker, NetworkProcess network,
+        NetworkStream? frameDescriptors)
     {
+        _network = network;
+        _token = broker is null ? null : Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+        _frameDescriptors = frameDescriptors;
+        Sandbox = sandbox;
+        _broker = broker;
+        _brokering = broker is null ? Task.CompletedTask : Task.Run(() => NetworkBroker.ServeAsync(broker, network, _token!, _stop.Token));
         _stream = stream;
         _process = process;
         _sessionDirectory = sessionDirectory;
         _limits = limits;
         _ownedNetwork = ownedNetwork;
-        _frames = new SharedFrameReader(sessionDirectory);
+        _frames = new SharedFrameReader(sessionDirectory, frameDescriptors?.Socket);
         _reader = Task.Run(ReadLoopAsync);
         _heartbeat = options?.HeartbeatInterval is { } interval
             ? Task.Run(() => HeartbeatLoopAsync(interval, options.HeartbeatTimeout))
@@ -64,6 +80,9 @@ public sealed class IpcEngineConnection : IEngineConnection
             }
         }
     }
+
+    /// <summary>How far the renderer is sandboxed (on Linux; see <see cref="RendererProcessOptions.LinuxSandbox"/>).</summary>
+    public SandboxLevel Sandbox { get; }
 
     /// <summary>The renderer was ended because it did not answer its heartbeat in time.</summary>
     public bool IsUnresponsive { get; private set; }
@@ -89,39 +108,72 @@ public sealed class IpcEngineConnection : IEngineConnection
     {
         ArgumentException.ThrowIfNullOrEmpty(rendererPath);
         var start = RendererStartInfo(rendererPath);
-        var sandbox = options?.Sandbox;
+        var processSandbox = options?.Sandbox;
         var ownedNetwork = network is null
             ? NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"), connectTimeout,
-                sandbox?.ChannelIdentity)
+                processSandbox?.ChannelIdentity)
             : null;
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);
         // A sandboxed renderer on Windows may not open the host's pipe by name: it inherits the connected client end instead.
         NamedPipeServerStream? handedServer = null;
         NamedPipeClientStream? handedClient = null;
-        if (sandbox is not null && OperatingSystem.IsWindows())
+        if (processSandbox is not null && OperatingSystem.IsWindows())
         {
             (handedServer, handedClient) = IpcTransport.CreateInheritablePair(endpoint);
         }
 
+        var networkEndpoint = (network ?? ownedNetwork)!.Endpoint;
+        SandboxLevel sandbox;
+        try
+        {
+            sandbox = ChooseSandbox(rendererPath, start, options?.LinuxSandbox ?? new SandboxOptions());
+        }
+        catch
+        {
+            handedClient?.Dispose();
+            handedServer?.Dispose();
+            ownedNetwork?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            TryDelete(sessionDirectory);
+            throw;
+        }
+
+        var brokerEndpoint = sandbox == SandboxLevel.None ? null : IpcTransport.NewEndpoint(sessionDirectory, "broker.sock");
+        var framesEndpoint = sandbox == SandboxLevel.None ? null : IpcTransport.NewEndpoint(sessionDirectory, "frames.sock");
         string[] channel = handedClient is null
             ? ["--endpoint", endpoint]
             : ["--endpoint-handle", handedClient.SafePipeHandle.DangerousGetHandle().ToString(CultureInfo.InvariantCulture)];
-        foreach (var argument in (string[])[.. channel, "--frames", sessionDirectory,
-            "--network", (network ?? ownedNetwork)!.Endpoint, .. rendererArguments ?? []])
+        foreach (var argument in (string[])[.. channel, "--frames", sessionDirectory, "--network", networkEndpoint,
+            .. brokerEndpoint is null ? [] : (string[])["--broker", brokerEndpoint, "--frames-socket", framesEndpoint!,
+                "--sandbox", sandbox == SandboxLevel.Full ? "full" : "filter"],
+            .. rendererArguments ?? []])
         {
             start.ArgumentList.Add(argument);
+        }
+
+        if (sandbox == SandboxLevel.Full)
+        {
+            // The launcher starts the renderer in its namespaces; it sets the memory limit itself, before the renderer runs.
+            var launcher = RendererStartInfo(LauncherPath(rendererPath));
+            NamespaceLauncher.AddRenderer(launcher, start, [sessionDirectory], options?.MemoryLimitBytes);
+            foreach (var (name, value) in start.Environment.Where(e => e.Key == "DOTNET_ROOT"))
+            {
+                launcher.Environment[name] = value;
+            }
+
+            start = launcher;
         }
 
         Process? process = null;
         IDisposable? limits = null;
         Process Launch()
         {
-            if (sandbox is null)
+            if (processSandbox is null)
             {
                 var started = Process.Start(start) ?? throw new IOException("The renderer could not be started.");
                 process = started;
-                if (options?.MemoryLimitBytes is { } bytes)
+                // In the full Linux sandbox the launcher sets the limit for the renderer itself; here it would hit the launcher.
+                if (options?.MemoryLimitBytes is { } bytes && sandbox != SandboxLevel.Full)
                 {
                     limits = RendererLimits.Apply(started, bytes);
                 }
@@ -129,7 +181,7 @@ public sealed class IpcEngineConnection : IEngineConnection
                 return started;
             }
 
-            var sandboxed = sandbox.Start(SandboxStart(start, rendererPath, sessionDirectory, handedClient, options!.MemoryLimitBytes));
+            var sandboxed = processSandbox.Start(SandboxStart(start, rendererPath, sessionDirectory, handedClient, options!.MemoryLimitBytes));
             limits = sandboxed.Confinement;
             // The renderer has its own copy of the client end now.
             handedClient?.Dispose();
@@ -148,6 +200,9 @@ public sealed class IpcEngineConnection : IEngineConnection
         try
         {
             using var timeout = new CancellationTokenSource(connectTimeout ?? TimeSpan.FromSeconds(30));
+            // The broker listens first: the renderer connects to it right after its message endpoint.
+            var brokerAccept = brokerEndpoint is null ? null : IpcTransport.AcceptOneAsync(brokerEndpoint, () => { }, timeout.Token);
+            var framesAccept = framesEndpoint is null ? null : IpcTransport.AcceptOneAsync(framesEndpoint, () => { }, timeout.Token);
             Stream stream;
             if (handedServer is not null)
             {
@@ -159,7 +214,10 @@ public sealed class IpcEngineConnection : IEngineConnection
                 stream = ConnectAsync(endpoint, Launch, timeout.Token).GetAwaiter().GetResult();
             }
 
-            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork);
+            var broker = brokerAccept is null ? null : (NetworkStream)brokerAccept.GetAwaiter().GetResult();
+            var frameDescriptors = framesAccept is null ? null : (NetworkStream)framesAccept.GetAwaiter().GetResult();
+            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork, sandbox, broker,
+                (network ?? ownedNetwork)!, frameDescriptors);
         }
         catch (Exception exception)
         {
@@ -254,6 +312,21 @@ public sealed class IpcEngineConnection : IEngineConnection
             }
         }
 
+        // A sandboxed renderer reads local files only through the network process, below the folders of the files the host
+        // opened: the folder is granted before the renderer hears of the navigation.
+        if (_token is not null && message is Navigate { Url: var url } && url.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            && Uri.TryCreate(url, UriKind.Absolute, out var file) && Path.GetDirectoryName(file.LocalPath) is { Length: > 0 } folder)
+        {
+            try
+            {
+                await _network.GrantAsync(_token, folder, cancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException)
+            {
+                // The network process is gone for now: the page fails to load like any other request then.
+            }
+        }
+
         var json = IpcSerializer.Serialize(message);
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -301,8 +374,14 @@ public sealed class IpcEngineConnection : IEngineConnection
         // Closing the stream ends the renderer: it sees the end of its stream and exits. It also ends a write that a hung
         // renderer blocks.
         await _stream.DisposeAsync().ConfigureAwait(false);
+        if (_broker is not null)
+        {
+            await _broker.DisposeAsync().ConfigureAwait(false);
+        }
+
         await _heartbeat.ConfigureAwait(false);
         await _reader.ConfigureAwait(false);
+        await _brokering.ConfigureAwait(false);
         if (_process is not null)
         {
             using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -320,6 +399,11 @@ public sealed class IpcEngineConnection : IEngineConnection
 
         _limits?.Dispose();
         _frames.Dispose();
+        if (_frameDescriptors is not null)
+        {
+            await _frameDescriptors.DisposeAsync().ConfigureAwait(false);
+        }
+
         _stop.Dispose();
         TryDelete(_sessionDirectory);
         if (_ownedNetwork is not null)
@@ -348,6 +432,12 @@ public sealed class IpcEngineConnection : IEngineConnection
                 if (message is SandboxProbeResult probe)
                 {
                     _probe?.TrySetResult(probe);
+                    continue;
+                }
+
+                if (message is SandboxProbeReply reply)
+                {
+                    _linuxProbe?.TrySetResult(reply);
                     continue;
                 }
 
@@ -406,6 +496,17 @@ public sealed class IpcEngineConnection : IEngineConnection
         var probe = new TaskCompletionSource<SandboxProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _probe = probe;
         await WriteControlAsync(new ProbeSandboxForTest(userFile, port), cancellationToken).ConfigureAwait(false);
+        return await probe.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private TaskCompletionSource<SandboxProbeReply>? _linuxProbe;
+
+    /// <summary>The sandbox's test hook: the renderer (started with --test-hooks) tries a socket, $HOME and execve and reports what failed.</summary>
+    internal async Task<SandboxProbeReply> ProbeSandboxForTestAsync(CancellationToken cancellationToken = default)
+    {
+        var probe = new TaskCompletionSource<SandboxProbeReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _linuxProbe = probe;
+        await WriteControlAsync(new SandboxProbeForTest(), cancellationToken).ConfigureAwait(false);
         return await probe.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -535,6 +636,45 @@ public sealed class IpcEngineConnection : IEngineConnection
         await exited.ConfigureAwait(false);
         throw new IOException($"The renderer ended before it connected (exit code {process.ExitCode}).");
     }
+
+    // The sandbox this renderer gets: the full one where the system allows it, else the fallback the host chose.
+    private static SandboxLevel ChooseSandbox(string rendererPath, ProcessStartInfo renderer, SandboxOptions options)
+    {
+        if (!options.Enabled || !SeccompFilter.IsSupported)
+        {
+            return SandboxLevel.None;
+        }
+
+        var launcher = LauncherPath(rendererPath);
+        string reason;
+        if (!File.Exists(launcher))
+        {
+            reason = $"the sandbox launcher {NamespaceLauncher.FileName} is missing next to the renderer";
+        }
+        else if (NamespaceLauncher.IsAvailable(RendererStartInfo(launcher), renderer))
+        {
+            return SandboxLevel.Full;
+        }
+        else
+        {
+            reason = "this system does not allow the renderer its own user namespace and mount view (unprivileged user namespaces disabled or restricted)";
+        }
+
+        if (options.Fallback == SandboxFallback.Refuse)
+        {
+            throw new IOException($"The renderer's sandbox is not available ({reason}), and the host refuses to run renderers without it.");
+        }
+
+        if (Interlocked.Exchange(ref _warned, 1) == 0)
+        {
+            Console.Error.WriteLine($"ManagedWebEngine warning: the renderer's namespace sandbox is not available ({reason}); renderers run with the seccomp filter only.");
+        }
+
+        return SandboxLevel.FilterOnly;
+    }
+
+    private static string LauncherPath(string rendererPath) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, NamespaceLauncher.FileName);
 
     /// <summary>How to start the renderer (or the network program): its executable or its .dll on a dotnet host (see <see cref="Start"/>).</summary>
     internal static ProcessStartInfo RendererStartInfo(string rendererPath)

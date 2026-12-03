@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Sandbox.Linux\ManagedWebEngine.Sandbox.Linux.csproj" />
     <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
   </ItemGroup>

@@ -14,14 +14,18 @@ public static class IpcEngineServer
     /// Runs until the host closes the connection (or the process on the other side ends). With <paramref name="testHooks"/>
     /// the renderer obeys the host's test hooks: a hung renderer (it stops reading and answering) and the sandbox probe.
     /// </summary>
+    /// <param name="frameDescriptors">
+    /// A sandboxed renderer's frames channel (Linux): the frames' shared memory becomes memfds passed to the host over it,
+    /// instead of files in <paramref name="framesDirectory"/>.
+    /// </param>
     public static async Task ServeAsync(IEngineConnection engine, Stream stream, string framesDirectory,
-        CancellationToken cancellationToken = default, bool testHooks = false)
+        CancellationToken cancellationToken = default, bool testHooks = false, Stream? frameDescriptors = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentException.ThrowIfNullOrEmpty(framesDirectory);
 
-        using var frames = new SharedFrameWriter(framesDirectory);
+        using var frames = new SharedFrameWriter(framesDirectory, (frameDescriptors as System.Net.Sockets.NetworkStream)?.Socket);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var writeLock = new SemaphoreSlim(1, 1);
         var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, writeLock, stop), CancellationToken.None);
@@ -54,6 +58,18 @@ public static class IpcEngineServer
                     {
                         var result = await Task.Run(() => SandboxProbe.Run(probe), stop.Token).ConfigureAwait(false);
                         await WriteAsync(stream, writeLock, IpcSerializer.Serialize(result), stop.Token).ConfigureAwait(false);
+                    }
+
+                    continue;
+                }
+
+                if (message is SandboxProbeForTest)
+                {
+                    if (testHooks && OperatingSystem.IsLinux())
+                    {
+                        var (socket, home, execve) = ManagedWebEngine.Sandbox.Linux.SandboxProbe.Run();
+                        await WriteAsync(stream, writeLock, IpcSerializer.Serialize(new SandboxProbeReply(socket, home, execve)), stop.Token)
+                            .ConfigureAwait(false);
                     }
 
                     continue;

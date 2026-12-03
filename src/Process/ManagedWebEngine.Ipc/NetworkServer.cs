@@ -15,9 +15,15 @@ public static class NetworkServer
     /// until <paramref name="cancellationToken"/> is cancelled. <paramref name="listening"/> is called once it accepts connections.
     /// On Windows the sandboxed renderers' identity <paramref name="allowedIdentity"/> (their AppContainer SID) may connect too.
     /// </summary>
+    /// <param name="controlSecret">
+    /// The secret of the host's control connection (it grants sandboxed renderers their folders for file: requests); without
+    /// one no connection can grant, and no renderer reads files through this process.
+    /// </param>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
-        Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null)
+        Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null,
+        string? controlSecret = null)
     {
+        var grants = new FileGrants();
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(cookies);
         ArgumentNullException.ThrowIfNull(cache);
@@ -31,7 +37,7 @@ public static class NetworkServer
                 lock (connections)
                 {
                     connections.RemoveAll(c => c.IsCompleted);
-                    connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, stream, cancellationToken), CancellationToken.None));
+                    connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, stream, grants, controlSecret, cancellationToken), CancellationToken.None));
                 }
             }, cancellationToken, allowedIdentity).ConfigureAwait(false);
         }
@@ -49,8 +55,12 @@ public static class NetworkServer
     }
 
     private static async Task ServeConnectionAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, Stream stream,
-        CancellationToken cancellationToken)
+        FileGrants grants, string? controlSecret, CancellationToken cancellationToken)
     {
+        // Set by the connection's first message only: the host's, before it hands the connection to a renderer or uses it itself.
+        string? token = null;
+        var control = false;
+        var first = true;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var writeLock = new SemaphoreSlim(1, 1);
         var requests = new ConcurrentDictionary<int, CancellationTokenSource>();
@@ -76,6 +86,40 @@ public static class NetworkServer
             {
                 while (await NetworkWire.ReadAsync(stream, stop.Token).ConfigureAwait(false) is var (kind, id, payload))
                 {
+                    var isFirst = first;
+                    first = false;
+                    if (kind is NetworkMessageKind.Bind or NetworkMessageKind.Control)
+                    {
+                        using var reader = NetworkWire.Reader(payload);
+                        var value = reader.ReadString();
+                        if (isFirst && kind == NetworkMessageKind.Bind)
+                        {
+                            token = value;
+                        }
+                        else if (isFirst && controlSecret is not null && value == controlSecret)
+                        {
+                            control = true;
+                        }
+
+                        continue;
+                    }
+
+                    if (kind == NetworkMessageKind.Grant)
+                    {
+                        if (control)
+                        {
+                            using var reader = NetworkWire.Reader(payload);
+                            grants.Grant(reader.ReadString(), reader.ReadString());
+                            await Write(NetworkWire.Message(NetworkMessageKind.Reply, id)).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await Write(Failure(id, NetErrorKind.Other, "Only the host grants folders.")).ConfigureAwait(false);
+                        }
+
+                        continue;
+                    }
+
                     if (kind == NetworkMessageKind.Cancel)
                     {
                         if (requests.TryRemove(id, out var cancel))
@@ -90,7 +134,8 @@ public static class NetworkServer
                     {
                         var requestStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                         requests[id] = requestStop;
-                        running.Add(Task.Run(() => SendAsync(http, id, payload, Write, requestStop, requests), CancellationToken.None));
+                        var bound = token;
+                        running.Add(Task.Run(() => SendAsync(http, grants, bound, id, payload, Write, requestStop, requests), CancellationToken.None));
                         running.RemoveAll(t => t.IsCompleted);
                         continue;
                     }
@@ -122,7 +167,7 @@ public static class NetworkServer
         }
     }
 
-    private static async Task SendAsync(IHttpTransport http, int id, ArraySegment<byte> payload, Func<byte[], Task> write,
+    private static async Task SendAsync(IHttpTransport http, FileGrants grants, string? renderer, int id, ArraySegment<byte> payload, Func<byte[], Task> write,
         CancellationTokenSource requestStop, ConcurrentDictionary<int, CancellationTokenSource> requests)
     {
         var token = requestStop.Token;
@@ -134,7 +179,11 @@ public static class NetworkServer
                 request = reader.ReadRequest();
             }
 
-            await using var response = await http.SendAsync(request, token).ConfigureAwait(false);
+            // file: only for a connection bound to a sandboxed renderer, and below its granted folders; everything else, file:
+            // of an unbound connection too, goes to the transport (which supports only http and https).
+            await using var response = request.Url.Scheme == "file" && renderer is not null
+                ? grants.Open(renderer, request.Url)
+                : await http.SendAsync(request, token).ConfigureAwait(false);
             await write(NetworkWire.Message(NetworkMessageKind.ResponseHead, id, w => w.WriteResponseHead(response))).ConfigureAwait(false);
             var buffer = new byte[NetworkWire.ChunkSize];
             int read;

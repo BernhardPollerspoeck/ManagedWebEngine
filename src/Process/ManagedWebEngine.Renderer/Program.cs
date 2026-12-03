@@ -3,15 +3,21 @@ using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Renderer;
 
 // ManagedWebEngine.Renderer (--endpoint <pipe-name-or-socket-path> | --endpoint-handle <handle>) --frames <directory>
-//   --network <pipe-name-or-socket-path> [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--test-hooks]
+//   --network <pipe-name-or-socket-path> [--broker <socket-path> --frames-socket <socket-path> --sandbox full|filter]
+//   [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--test-hooks]
 // Started by the host (IpcEngineConnection.Start), not by people: connects to the host's endpoint, serves one connection
 // and ends when the host closes it. It has no network of its own: requests, cookies and cache go to the engine's network
 // process at --network. In the Windows sandbox it may not open the host's pipe by name: it inherits the connected pipe and
-// gets its handle with --endpoint-handle instead.
+// gets its handle with --endpoint-handle instead. Sandboxed on Linux (--sandbox): it connects to the host and its broker first,
+// then installs its seccomp filter and creates no socket after that; each connection to the network process comes from the
+// host over the broker, and the frames' shared memory goes to the host as descriptors over the frames socket.
 string? endpoint = null;
 long? endpointHandle = null;
 string? frames = null;
 string? network = null;
+string? broker = null;
+string? framesSocket = null;
+string? sandbox = null;
 var systemFonts = false;
 var caretBlinks = true;
 TimeSpan? animationTime = null;
@@ -34,6 +40,15 @@ for (var i = 0; i < args.Length; i++)
         case "--network" when hasValue:
             network = args[++i];
             break;
+        case "--broker" when hasValue:
+            broker = args[++i];
+            break;
+        case "--frames-socket" when hasValue:
+            framesSocket = args[++i];
+            break;
+        case "--sandbox" when hasValue && args[i + 1] is "full" or "filter":
+            sandbox = args[++i];
+            break;
         case "--system-fonts":
             systemFonts = true;
             break;
@@ -55,19 +70,27 @@ for (var i = 0; i < args.Length; i++)
     }
 }
 
-if ((endpoint is null && endpointHandle is null) || frames is null || network is null || !Directory.Exists(frames))
+if ((endpoint is null && endpointHandle is null) || frames is null || network is null || !Directory.Exists(frames)
+    || (sandbox is null) != (broker is null) || (broker is null) != (framesSocket is null))
 {
-    Console.Error.WriteLine("Usage: ManagedWebEngine.Renderer (--endpoint <name> | --endpoint-handle <handle>) --frames <directory> --network <name> [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--test-hooks]");
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Renderer (--endpoint <name> | --endpoint-handle <handle>) --frames <directory> --network <name> [--broker <path> --frames-socket <path> --sandbox full|filter] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--test-hooks]");
     return 2;
 }
 
 Stream stream;
+Stream? brokerStream = null;
+Stream? framesStream = null;
 try
 {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     stream = endpointHandle is { } inherited && OperatingSystem.IsWindows()
         ? IpcTransport.FromInheritedHandle((nint)inherited)
         : await IpcTransport.ConnectAsync(endpoint!, timeout.Token);
+    if (broker is not null)
+    {
+        brokerStream = await IpcTransport.ConnectAsync(broker, timeout.Token);
+        framesStream = await IpcTransport.ConnectAsync(framesSocket!, timeout.Token);
+    }
 }
 catch (Exception exception) when (exception is IOException or OperationCanceledException or System.Net.Sockets.SocketException)
 {
@@ -76,10 +99,20 @@ catch (Exception exception) when (exception is IOException or OperationCanceledE
 }
 
 await using (stream)
+await using (brokerStream)
+await using (framesStream)
 {
-    await using var networkClient = new NetworkClient(network);
-    await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime);
-    await IpcEngineServer.ServeAsync(engine, stream, frames, testHooks: testHooks);
+    await using var networkClient = brokerStream is not null
+        ? new NetworkClient(cancellationToken => NetworkBroker.ConnectAsync(brokerStream, cancellationToken))
+        : new NetworkClient(network);
+    await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime, filesThroughNetwork: sandbox is not null);
+    if (sandbox is not null)
+    {
+        // From here on: no new socket, no program, no ptrace, no mount (and in the full sandbox no network, no other files).
+        ManagedWebEngine.Sandbox.Linux.SeccompFilter.Install();
+    }
+
+    await IpcEngineServer.ServeAsync(engine, stream, frames, testHooks: testHooks, frameDescriptors: framesStream);
 }
 
 return 0;

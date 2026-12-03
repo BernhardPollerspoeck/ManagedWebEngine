@@ -12,7 +12,10 @@
     <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <!-- The network contract: the network process serves it, the renderer's proxies implement it. -->
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
-    <!-- The sandbox contract: the host's composition root passes an implementation in (RendererProcessOptions.Sandbox). -->
+    <!-- The sandbox contract: the host's composition root passes an implementation in (RendererProcessOptions.Sandbox), and
+         the Linux sandbox's options. -->
     <ProjectReference Include="..\ManagedWebEngine.Sandbox.Abstractions\ManagedWebEngine.Sandbox.Abstractions.csproj" />
+    <!-- The renderer's sandbox on Linux: the launcher, the seccomp filter and passing descriptors (#1217). -->
+    <ProjectReference Include="..\ManagedWebEngine.Sandbox.Linux\ManagedWebEngine.Sandbox.Linux.csproj" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>ManagedWebEngine.Sandbox.Linux</RootNamespace>
+    <Description>The Linux sandbox of ManagedWebEngine's renderer processes: user, network, PID, mount and IPC namespaces with a minimal mount view (the launcher's logic; its program is ManagedWebEngine.Sandbox.Linux.Launcher), no_new_privs and a seccomp-bpf allow-list assembled in C#, and file descriptors passed over Unix domain sockets.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Headless.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Contracts.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Sandbox.Abstractions\ManagedWebEngine.Sandbox.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

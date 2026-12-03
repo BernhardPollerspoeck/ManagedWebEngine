@@ -47,7 +47,8 @@ internal sealed record DocumentRequest(string Method, byte[] Body, string? Conte
 /// fetch, for POST; 303 for every method but HEAD), 307 and 308 keep the method and the body. Requests other than GET skip the
 /// HTTP cache.
 /// </summary>
-internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, IHttpCache? cache = null)
+/// <remarks>With <c>filesThroughHttp</c> file: URLs go to the transport too (a sandboxed renderer's network process reads them).</remarks>
+internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, IHttpCache? cache = null, bool filesThroughHttp = false)
 {
     private const int MaxRedirects = 20;
 
@@ -67,6 +68,8 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             case "http":
             case "https":
                 return await LoadHttpAsync(url, destination, cookieContext, request, cancellationToken);
+            case "file" when filesThroughHttp:
+                return await LoadFileThroughHttpAsync(url, destination, cancellationToken);
             case "file":
                 return await LoadFileAsync(url, cancellationToken);
             case "data":
@@ -189,6 +192,21 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         }
 
         return (response.Status, response.StatusText, response.Headers, body);
+    }
+
+    // A plain GET without cookies, cache or redirects: the transport (the network process) reads the file or refuses it.
+    private async Task<LoadedResource> LoadFileThroughHttpAsync(Url url, RequestDestination destination, CancellationToken cancellationToken)
+    {
+        var request = new HttpRequest(url, "GET", new HeaderList()) { Destination = destination };
+        await using var response = await http.SendAsync(request, cancellationToken);
+        using var body = new MemoryStream();
+        await response.Body.CopyToAsync(body, cancellationToken);
+        if (response.Status != 200)
+        {
+            throw new NetException(NetErrorKind.Other, $"The file \"{new Uri(url.Href).LocalPath}\" cannot be read: {response.StatusText}");
+        }
+
+        return new LoadedResource(url, 200, MimeTypeOfFile(new Uri(url.Href).LocalPath), null, body.ToArray());
     }
 
     private static async Task<LoadedResource> LoadFileAsync(Url url, CancellationToken cancellationToken)

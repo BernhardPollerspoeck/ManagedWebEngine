@@ -19,7 +19,7 @@ public static class IpcSerializer
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(Heartbeat), typeof(HangForTest),
-        typeof(ProbeSandboxForTest),
+        typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -29,7 +29,7 @@ public static class IpcSerializer
         typeof(LinkClicked), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
-        typeof(PageCrashed), typeof(HeartbeatReply), typeof(SandboxProbeResult),
+        typeof(PageCrashed), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -102,6 +102,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(Heartbeat))]
 [JsonSerializable(typeof(HangForTest))]
 [JsonSerializable(typeof(ProbeSandboxForTest))]
+[JsonSerializable(typeof(SandboxProbeForTest))]
 [JsonSerializable(typeof(EngineMessage))]
 [JsonSerializable(typeof(PageCreated))]
 [JsonSerializable(typeof(NavigationStarted))]
@@ -134,6 +135,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(PageCrashed))]
 [JsonSerializable(typeof(HeartbeatReply))]
 [JsonSerializable(typeof(SandboxProbeResult))]
+[JsonSerializable(typeof(SandboxProbeReply))]
 internal sealed partial class IpcJsonContext : JsonSerializerContext;
 
 // The control messages of the boundary itself: they never reach the engine or the host.
@@ -160,3 +162,12 @@ internal sealed record ProbeSandboxForTest(string UserFile, int Port) : HostMess
 /// <summary>What the renderer could do from inside (<see cref="ProbeSandboxForTest"/>), and why not.</summary>
 internal sealed record SandboxProbeResult(bool UserFileRead, bool ProcessStarted, bool SocketConnected, bool SystemFontRead, string Details)
     : EngineMessage(new PageId(0));
+
+/// <summary>
+/// The Linux sandbox's test hook: a renderer started with --test-hooks tries to create a socket, to list $HOME and to execute a
+/// program, and answers with <see cref="SandboxProbeReply"/>; other renderers ignore it.
+/// </summary>
+internal sealed record SandboxProbeForTest() : HostMessage(new PageId(0));
+
+/// <summary>The renderer's answer to <see cref="SandboxProbeForTest"/>: true for each attempt that failed.</summary>
+internal sealed record SandboxProbeReply(bool SocketBlocked, bool HomeBlocked, bool ExecveBlocked) : EngineMessage(new PageId(0));

@@ -74,12 +74,14 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
-    public void Ipc_references_only_the_host_net_and_sandbox_contracts_and_no_package_and_the_renderer_is_a_composition_root()
+    public void Ipc_references_only_the_host_net_and_sandbox_contracts_the_linux_sandbox_and_no_package_and_the_renderer_is_a_composition_root()
     {
         var ipc = Projects["ManagedWebEngine.Ipc"];
         var renderer = Projects["ManagedWebEngine.Renderer"];
 
-        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions"],
+        Assert.Equal(
+            ["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions",
+                "ManagedWebEngine.Sandbox.Linux"],
             ipc.ProjectReferences.Order());
         Assert.Empty(ipc.PackageReferences);
         Assert.False(ipc.IsHost);
@@ -110,7 +112,7 @@ public sealed class DependencyRuleTests
         var implementations = Projects.Values.Where(p => !IsContract(p.Name) && p.Name != "ManagedWebEngine.Core" && !p.IsHost);
 
         Assert.All(implementations, project =>
-            Assert.All(project.ProjectReferences, name => Assert.True(IsContract(name), $"{project.Name} -> {name}")));
+            Assert.All(project.ProjectReferences, name => Assert.True(IsContract(name) || IsSandboxOfIpc(project.Name, name), $"{project.Name} -> {name}")));
     }
 
     [Fact]
@@ -135,6 +137,19 @@ public sealed class DependencyRuleTests
         Assert.Equal(["Avalonia"], project.PackageReferences);
     }
 
+    // Section 6 (#1217): the process boundary starts the renderer in the platform's sandbox, so Ipc names it.
+    private static bool IsSandboxOfIpc(string project, string reference) =>
+        project == "ManagedWebEngine.Ipc" && reference == "ManagedWebEngine.Sandbox.Linux";
+
+    [Fact]
+    public void The_linux_sandbox_references_only_the_sandbox_contract_and_no_package()
+    {
+        var sandbox = Projects["ManagedWebEngine.Sandbox.Linux"];
+
+        Assert.Equal(["ManagedWebEngine.Sandbox.Abstractions"], sandbox.ProjectReferences);
+        Assert.Empty(sandbox.PackageReferences);
+    }
+
     private static bool IsContract(string name) =>
         name == "ManagedWebEngine.Dom" || name.EndsWith(".Abstractions", StringComparison.Ordinal);
 
@@ -157,7 +172,8 @@ public sealed class DependencyRuleTests
             var packageReferences = xml.Descendants("PackageReference").Select(e => e.Attribute("Include")!.Value).ToList();
             // Hosts, tools (the MCP server), the renderer and the network program are composition roots: they may name implementations.
             var isHost = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) is "Hosts" or "Tooling"
-                || Path.GetFileNameWithoutExtension(path) is "ManagedWebEngine.Renderer" or "ManagedWebEngine.Network";
+                || Path.GetFileNameWithoutExtension(path) is "ManagedWebEngine.Renderer" or "ManagedWebEngine.Network"
+                    or "ManagedWebEngine.Sandbox.Linux.Launcher";
             return new Project(Path.GetFileNameWithoutExtension(path), isHost, projectReferences, packageReferences);
         }
     }

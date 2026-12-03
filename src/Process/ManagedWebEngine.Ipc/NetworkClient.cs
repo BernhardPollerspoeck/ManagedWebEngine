@@ -15,7 +15,7 @@ namespace ManagedWebEngine.Ipc;
 /// </summary>
 public sealed class NetworkClient : IAsyncDisposable
 {
-    private readonly string _endpoint;
+    private readonly Func<CancellationToken, Task<Stream>> _connect;
     private readonly TimeSpan _connectTimeout;
     private readonly SemaphoreSlim _connectLock = new(1, 1);
     private Connection? _connection;
@@ -29,7 +29,21 @@ public sealed class NetworkClient : IAsyncDisposable
     public NetworkClient(string endpoint, TimeSpan? connectTimeout = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(endpoint);
-        _endpoint = endpoint;
+        _connect = cancellationToken => IpcTransport.ConnectAsync(endpoint, cancellationToken);
+        _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10);
+        Http = new Transport(this);
+        Cookies = new CookieStore(this);
+        Cache = new HttpCache(this);
+    }
+
+    /// <summary>
+    /// A client that gets each connection from <paramref name="connect"/> instead of connecting itself: a sandboxed renderer,
+    /// which may not create sockets, gets them from its host (Linux, passed as file descriptors).
+    /// </summary>
+    public NetworkClient(Func<CancellationToken, Task<Stream>> connect, TimeSpan? connectTimeout = null)
+    {
+        ArgumentNullException.ThrowIfNull(connect);
+        _connect = connect;
         _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10);
         Http = new Transport(this);
         Cookies = new CookieStore(this);
@@ -85,7 +99,7 @@ public sealed class NetworkClient : IAsyncDisposable
             {
                 try
                 {
-                    var stream = await IpcTransport.ConnectAsync(_endpoint, timeout.Token).ConfigureAwait(false);
+                    var stream = await _connect(timeout.Token).ConfigureAwait(false);
                     _connection = new Connection(stream);
                     return _connection;
                 }
