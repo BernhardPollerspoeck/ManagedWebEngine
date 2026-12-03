@@ -248,6 +248,20 @@ public interface IScriptHost
     /// <summary>A console call: the arguments formatted to one text, and the script position of the call (0 if unknown).</summary>
     void Console(ScriptConsoleLevel level, string text, string url, int line);
 
+    /// <summary>
+    /// <c>eval</c>, <c>new Function</c> and the other ways of compiling a string to code ask first (the document's Content
+    /// Security Policy, 'unsafe-eval'): null allows it, else the message of the <c>EvalError</c> the call throws. The host
+    /// reports the refusal itself.
+    /// </summary>
+    string? CheckStringCompilation() => null;
+
+    /// <summary>
+    /// An event handler attribute (<c>onclick="..."</c>) of <paramref name="element"/> is about to be compiled from
+    /// <paramref name="source"/>: false blocks it (the document's Content Security Policy), the handler stays null. The host
+    /// reports the refusal itself.
+    /// </summary>
+    bool AllowsEventHandlerAttribute(Element element, string source) => true;
+
     /// <summary><c>setTimeout</c> (<paramref name="repeat"/> false) and <c>setInterval</c>; returns the timer id (above 0).</summary>
     int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat);
 
@@ -364,6 +378,23 @@ public interface IScriptHost
 
     /// <summary>A CSS colour as the color property takes it (fillStyle, strokeStyle, shadowColor); null if it does not parse.</summary>
     Color? ParseCanvasColor(string text) => null;
+
+    /// <summary>
+    /// The state of a &lt;video&gt; or &lt;audio&gt; element for HTMLMediaElement's attributes (#1202); null where the host
+    /// has no media elements (then the attributes show the initial state).
+    /// </summary>
+    ScriptMediaState? GetMediaState(Element media) => null;
+
+    /// <summary>
+    /// A method or attribute setter of HTMLMediaElement: load, play, pause, a seek, volume, muted or a playback rate. The
+    /// host changes the state at once and queues the events.
+    /// </summary>
+    void MediaCommand(Element media, ScriptMediaCommand command, double value)
+    {
+    }
+
+    /// <summary><c>canPlayType</c>: "probably", "maybe" or "" as the media backend answers; "" without one.</summary>
+    string CanPlayMediaType(string type) => string.Empty;
 
     /// <summary><c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm): clamped by the engine.</summary>
     void ScrollViewport(double x, double y);
@@ -482,6 +513,59 @@ public interface IScriptHost
     /// connection failed or was lost, then ("close", code, reason, wasClean) once. Nothing is invoked when the realm is gone.
     /// </summary>
     IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent);
+
+    // Web storage and cookies (#1195).
+
+    /// <summary>
+    /// <c>localStorage</c> (<paramref name="session"/> false) or <c>sessionStorage</c> (true) of the document's origin; null
+    /// when the document may not have one (an opaque origin other than a file: document, or an engine without storage), so
+    /// the realm throws a SecurityError.
+    /// </summary>
+    IScriptStorage? GetStorage(bool session) => null;
+
+    /// <summary>
+    /// The realm's handler of storage events: the host invokes <paramref name="onStorage"/> as a task of its own on the engine
+    /// thread, followed by a microtask checkpoint, when a script of another document of the same origin changed a storage area
+    /// this document sees, with ("local" or "session", key, old value, new value, URL of the changing document); key, old
+    /// and new value are null for <c>clear()</c>, the old value for a new item, the new value for a removed one.
+    /// </summary>
+    void SetStorageListener(ScriptCallback onStorage)
+    {
+    }
+
+    /// <summary>
+    /// <c>document.cookie</c>: the cookies of the document's URL a script may see (no HttpOnly ones) as "name=value" pairs
+    /// joined with "; "; empty for a document without cookies (not http or https).
+    /// </summary>
+    string GetCookie() => string.Empty;
+
+    /// <summary>
+    /// <c>document.cookie = text</c>: stores <paramref name="text"/> like one Set-Cookie header of the document's URL, as a
+    /// script (a cookie with HttpOnly, or one replacing an HttpOnly cookie, is ignored).
+    /// </summary>
+    void SetCookie(string text)
+    {
+    }
+}
+
+/// <summary>
+/// A storage area of <see cref="IScriptHost.GetStorage"/>, used on the engine thread. Its changes reach the other documents
+/// of the same origin as storage events.
+/// </summary>
+public interface IScriptStorage
+{
+    /// <summary>The keys in their order.</summary>
+    IReadOnlyList<string> Keys { get; }
+
+    /// <summary>The value of <paramref name="key"/>; null if there is none.</summary>
+    string? GetItem(string key);
+
+    /// <summary>Sets an item; false if the origin's quota does not allow it (nothing changes; the realm throws QuotaExceededError).</summary>
+    bool SetItem(string key, string value);
+
+    void RemoveItem(string key);
+
+    void Clear();
 }
 
 /// <summary>A WebSocket connection of <see cref="IScriptHost.OpenWebSocket"/>, used on the engine thread.</summary>
@@ -558,3 +642,11 @@ public enum ScriptConsoleLevel
     Error,
     Debug,
 }
+
+/// <summary>The state of a media element as HTMLMediaElement reports it (#1202). Times in seconds.</summary>
+public sealed record ScriptMediaState(int NetworkState, int ReadyState, bool Paused, bool Ended, bool Seeking, string CurrentSrc,
+    double CurrentTime, double Duration, double PlaybackRate, double DefaultPlaybackRate, double Volume, bool Muted,
+    int ErrorCode, string ErrorMessage, int VideoWidth, int VideoHeight, IReadOnlyList<double> Buffered);
+
+/// <summary>The methods and setters of HTMLMediaElement that reach the host.</summary>
+public enum ScriptMediaCommand : byte { Load, Play, Pause, Seek, Volume, Muted, PlaybackRate, DefaultPlaybackRate }

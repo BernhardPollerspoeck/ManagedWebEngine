@@ -151,7 +151,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     /// </summary>
     public PaintedFrame PaintFrame(FragmentTree fragments, IRenderSurface surface, float devicePixelRatio,
         Span<byte> destination, int stride, Point scroll, TextRange? selection, IReadOnlyDictionary<Node, Point>? scrollOffsets,
-        Node? highlight, bool allowCompositing = true)
+        Node? highlight, bool allowCompositing = true, ISurfaceProvider? surfaces = null)
     {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
@@ -186,7 +186,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
             displayList = images.RasterizeVectorImages(displayList, devicePixelRatio);
         }
 
-        var frame = compositor.Composite(displayList, surface, devicePixelRatio, resources);
+        var frame = compositor.Composite(displayList, surface, devicePixelRatio, resources, surfaces);
         surface.ReadPixels(destination, stride);
         return new PaintedFrame(composited ? TimeSpan.Zero : Stopwatch.GetElapsedTime(start, painted), Stopwatch.GetElapsedTime(painted),
             composited, frame.Holes);

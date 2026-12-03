@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Net.HttpClient.Tests" />
+    <!-- The TLS test hook of the mixed content and HSTS tests (#1193). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Core.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />

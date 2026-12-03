@@ -121,6 +121,25 @@ public abstract class ScriptDebuggerContract
     }
 
     [Fact]
+    public void Evaluate_on_a_frame_works_where_the_page_may_not_compile_strings()
+    {
+        // A Content Security Policy without 'unsafe-eval' blocks eval for the page's scripts, not for the person debugging.
+        var (realm, debugHost, host) = CreateRealm();
+        host.CompilationRefusal = "Evaluating a string as JavaScript violates the Content Security Policy.";
+        realm.Debugger!.SetBreakpoint(Url, 3);
+        debugHost.OnPause = pause =>
+        {
+            debugHost.Evaluations.Add(Describe(pause.EvaluateOnFrame(0, "a + b", new ScriptValueOptions(ReturnByValue: true))));
+            debugHost.Evaluations.Add(Describe(pause.EvaluateOnFrame(1, "x + 1", new ScriptValueOptions(ReturnByValue: true))));
+        };
+
+        var result = realm.Evaluate(new ScriptSource(Program, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["3", "2"], debugHost.Evaluations);
+    }
+
+    [Fact]
     public void A_debugger_statement_pauses()
     {
         var (realm, debugHost, _) = CreateRealm();

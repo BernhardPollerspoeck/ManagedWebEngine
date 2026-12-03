@@ -5,6 +5,7 @@ using ManagedWebEngine.Host;
 using ManagedWebEngine.Html;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Script;
+using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
 
@@ -188,6 +189,26 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
 
     private ScriptEvaluation Destroyed() =>
         new(null, new ScriptError(ScriptErrorKind.Runtime, "Execution context was destroyed.", null, _document.Url.Href, 0, 0));
+
+    /// <summary>
+    /// CSP 'unsafe-eval' of the document: eval and new Function are refused (an EvalError with Chrome's message) while an
+    /// enforced policy forbids it; every violation goes to the console. A worker's realm is not checked.
+    /// </summary>
+    public string? CheckStringCompilation()
+    {
+        if (_context is null || _worker is not null)
+        {
+            return null;
+        }
+
+        var result = BrowsingContext.CspOf(_document).CheckEval();
+        return _context.Refused(result, _document) ? result.Messages.First(message => !message.StartsWith('[')) : null;
+    }
+
+    /// <summary>CSP script-src-attr of the document for an inline event handler attribute; every violation goes to the console.</summary>
+    public bool AllowsEventHandlerAttribute(Element element, string source) =>
+        _context is null || _worker is not null
+        || !_context.Refused(BrowsingContext.CspOf(_document).CheckInline(CspInline.ScriptAttribute, source), _document);
 
     /// <summary>A console line from the engine itself (a script that failed to load or was skipped).</summary>
     public void Log(ConsoleLevel level, string text, string source, int line = 0) => _console(level, text, source, line);

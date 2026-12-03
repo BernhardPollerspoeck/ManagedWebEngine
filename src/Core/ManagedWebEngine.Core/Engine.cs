@@ -1,4 +1,5 @@
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
 
@@ -11,6 +12,10 @@ internal sealed class Engine : IAsyncDisposable
     private readonly InProcessConnection _connection;
     private readonly EngineThread _thread;
     private readonly Dictionary<PageId, Page> _pages = [];
+    private readonly WebStorage _storage;
+
+    // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
+    private readonly HstsStore _hsts = new();
 
     // The debugger side of every page, reached from the host's thread while a page is paused (Page.Debugger.cs).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, Page.DebugHost> _debugHosts = [];
@@ -19,6 +24,7 @@ internal sealed class Engine : IAsyncDisposable
     {
         Services = services;
         _connection = connection;
+        _storage = new WebStorage(services.Storage);
         _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: RenderPages, onError: ReportFault);
     }
 
@@ -65,7 +71,7 @@ internal sealed class Engine : IAsyncDisposable
         {
             case CreatePage create:
                 var created = _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy,
-                    Services, _connection);
+                    Services, _connection, _hsts, _storage);
                 _debugHosts[create.Page] = created.Debugging;
                 _connection.Publish(new PageCreated(create.Page));
                 break;

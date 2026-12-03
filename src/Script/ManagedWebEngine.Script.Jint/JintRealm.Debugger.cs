@@ -28,6 +28,9 @@ internal sealed partial class JintRealm
     {
         private const string PauseGroup = "debugger-paused";
 
+        // The global the variables of an outer frame are under while an expression is evaluated on it.
+        private const string FrameScopeName = "__managedWebEngineDebuggerFrame";
+
         private readonly JintRealm _realm;
         private readonly IScriptDebugHost _host;
         private readonly List<ScriptInfo> _scripts = [];
@@ -363,7 +366,9 @@ internal sealed partial class JintRealm
                     }
                     else
                     {
-                        // An outer frame: its variables (the innermost scope wins) as the scope of a sloppy-mode eval.
+                        // An outer frame: its variables (the innermost scope wins) as the object of a with statement around the
+                        // expression, in a script the host prepares, not through eval: a page's Content Security Policy that
+                        // blocks eval (the host's string compilation check) is for the page's scripts, not for the debugger.
                         var variables = new JsObject(realm._engine);
                         foreach (var scope in _info.CallStack[frameIndex].ScopeChain.Reverse())
                         {
@@ -378,9 +383,16 @@ internal sealed partial class JintRealm
                             }
                         }
 
-                        var evaluate = realm._engine.Evaluate(
-                            "(function (__scope, __expression) { with (__scope) { return eval(__expression); } })");
-                        value = realm._engine.Invoke(evaluate, variables, expression);
+                        var global = realm._engine.Global;
+                        global.Set(FrameScopeName, variables);
+                        try
+                        {
+                            value = realm._engine.Evaluate(Engine.PrepareScript($"with ({FrameScopeName}) {{\n{expression}\n}}", string.Empty));
+                        }
+                        finally
+                        {
+                            global.Delete(FrameScopeName);
+                        }
                     }
 
                     return new ScriptEvaluation(realm.Describe(value, options.ReturnByValue, group));

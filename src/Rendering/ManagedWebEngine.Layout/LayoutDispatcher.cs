@@ -263,7 +263,7 @@ public sealed class LayoutDispatcher : ILayoutContext
         {
             // The content height: as if height, min-height and max-height were auto.
             var sizing = box.Style with { Height = default, MinHeight = default, MaxHeight = new MaxSize(0, LengthKind.None) };
-            box = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize, box.Background, box.NaturalRatio) { Frame = box.Frame };
+            box = new ReplacedBox(box.Node, sizing, box.Image, box.NaturalSize, box.Background, box.NaturalRatio) { Frame = box.Frame, Media = box.Media };
         }
 
         var style = box.Style;
@@ -320,7 +320,9 @@ public sealed class LayoutDispatcher : ILayoutContext
 
         var content = new Rect(edges.Border.Left + edges.Padding.Left, edges.Border.Top + edges.Padding.Top,
             Math.Max(0, borderWidth - extrasW), Math.Max(0, borderHeight - extrasH));
-        IReadOnlyList<Fragment> children = box.Image is { } image
+        IReadOnlyList<Fragment> children = box.Media is { } media
+            ? MediaChildren(box, media, style, natural, content)
+            : box.Image is { } image
             ? [new ImageFragment(new Point(content.X, content.Y), new Size(content.Width, content.Height), box.Node, style, image,
                 ObjectFit(style, natural, content.Width, content.Height))]
             : box.Frame is { } frame
@@ -329,6 +331,24 @@ public sealed class LayoutDispatcher : ILayoutContext
         var fragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
             children, LayoutHelpers.ClipsOverflow(style), box.Background);
         return new LayoutResult(fragment) { FirstBaseline = borderHeight, LastBaseline = borderHeight };
+    }
+
+    // A media element (#1202): the poster (while no frame shows) and the media fragment over the content box, which draws
+    // the video's surface into the object-fit rectangle and the controls.
+    private static IReadOnlyList<Fragment> MediaChildren(ReplacedBox box, MediaBoxContent media, ComputedStyle style, Size? natural, Rect content)
+    {
+        var origin = new Point(content.X, content.Y);
+        var size = new Size(content.Width, content.Height);
+        var fit = ObjectFit(style, natural, content.Width, content.Height);
+        var fragment = new MediaFragment(origin, size, box.Node, style, media.Content, fit)
+        {
+            IsVideo = media.IsVideo,
+            ShowsVideo = media.ShowsVideo,
+            HasControls = media.HasControls,
+            TimeLabel = media.TimeLabel,
+            TimeLabelAscent = media.TimeLabelAscent,
+        };
+        return box.Image is { } poster ? [new ImageFragment(origin, size, box.Node, style, poster, fit), fragment] : [fragment];
     }
 
     // CSS 2.2 §10.3.2: a ratio but no natural size makes width the containing block's width less margins (as for a

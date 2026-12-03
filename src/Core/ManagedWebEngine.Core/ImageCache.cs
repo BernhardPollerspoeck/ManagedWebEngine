@@ -278,7 +278,9 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
         return data[..Math.Min(data.Length, SvgSniffLength)].IndexOf("<svg"u8) >= 0;
     }
 
-    /// <summary>The absolute URL of an &lt;img src&gt;, null if the element has none or it does not parse.</summary>
+    /// <summary>
+    /// The absolute URL of an &lt;img src&gt; or a &lt;video poster&gt; (#1202), null if the element has none or it does not parse.
+    /// </summary>
     public static Url? ResolveSource(Element element, Url? baseUrl) =>
-        element.GetAttribute("src") is { Length: > 0 } src && Url.TryParse(src, baseUrl, out var url) ? url : null;
+        element.GetAttribute(element.LocalName == HtmlNames.Video ? "poster" : "src") is { Length: > 0 } src && Url.TryParse(src, baseUrl, out var url) ? url : null;
 }
