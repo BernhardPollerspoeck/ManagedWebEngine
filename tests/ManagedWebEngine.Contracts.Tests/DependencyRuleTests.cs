@@ -21,7 +21,10 @@ public sealed class DependencyRuleTests
             "ManagedWebEngine.Dom", "ManagedWebEngine.Css.Abstractions", "ManagedWebEngine.Text.Abstractions",
             "ManagedWebEngine.Images.Abstractions", "ManagedWebEngine.Paint.Abstractions",
         ],
-        ["ManagedWebEngine.Script.Abstractions"] = ["ManagedWebEngine.Dom", "ManagedWebEngine.Paint.Abstractions"],
+        ["ManagedWebEngine.Script.Abstractions"] =
+            ["ManagedWebEngine.Dom", "ManagedWebEngine.Paint.Abstractions", "ManagedWebEngine.Gpu.Abstractions"],
+        // #1219: the WebGPU contract; the canvas context presents into an image bitmap.
+        ["ManagedWebEngine.Gpu.Abstractions"] = ["ManagedWebEngine.Dom", "ManagedWebEngine.Images.Abstractions"],
         ["ManagedWebEngine.Host.Abstractions"] = [],
         ["ManagedWebEngine.Sandbox.Abstractions"] = [],
         ["ManagedWebEngine.UrlCheck.Abstractions"] = [],
@@ -127,6 +130,15 @@ public sealed class DependencyRuleTests
 
         Assert.All(implementations, project =>
             Assert.All(project.ProjectReferences, name => Assert.True(IsContract(name) || IsSandboxOfIpc(project.Name, name), $"{project.Name} -> {name}")));
+    }
+
+    [Fact]
+    public void The_webgpu_implementation_references_the_gpu_and_image_contracts_and_only_the_silk_net_webgpu_packages()
+    {
+        var webGpu = Projects["ManagedWebEngine.Gpu.WebGpu"];
+
+        Assert.Equal(["ManagedWebEngine.Gpu.Abstractions", "ManagedWebEngine.Images.Abstractions"], webGpu.ProjectReferences.Order());
+        Assert.Equal(["Silk.NET.WebGPU", "Silk.NET.WebGPU.Extensions.WGPU", "Silk.NET.WebGPU.Native.WGPU"], webGpu.PackageReferences.Order());
     }
 
     [Fact]
