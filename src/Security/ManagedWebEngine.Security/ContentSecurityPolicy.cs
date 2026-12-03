@@ -268,7 +268,7 @@ public sealed class CspList
 
     /// <summary>
     /// A request for <paramref name="url"/> from a document at <paramref name="self"/>. <paramref name="nonce"/> is the nonce
-    /// attribute of the element that asks (a script or style element); <paramref name="parserInserted"/> is false for a script
+    /// attribute of the element that asks (a script element or a linked style sheet); <paramref name="parserInserted"/> is false for a script
     /// a script inserted (only then 'strict-dynamic' lets it load); <paramref name="redirected"/> is true after a redirect
     /// (paths of source expressions are no longer compared).
     /// </summary>
@@ -286,12 +286,14 @@ public sealed class CspList
             }
 
             var values = directive.Values;
-            var script = fetch is CspFetch.Script or CspFetch.Worker
-                && directive.Name is "script-src" or "script-src-elem" or "default-src";
-            if (script && fetch == CspFetch.Script && !string.IsNullOrEmpty(nonce) && HasNonce(values, nonce))
+            // CSP 3, "does nonce match source list": a request with nonce metadata (a script or a linked style sheet) matches.
+            if (!string.IsNullOrEmpty(nonce) && HasNonce(values, nonce))
             {
                 return null;
             }
+
+            var script = fetch is CspFetch.Script or CspFetch.Worker
+                && directive.Name is "script-src" or "script-src-elem" or "default-src";
 
             if (script && fetch == CspFetch.Script && Has(values, "'strict-dynamic'"))
             {

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Security</RootNamespace>
-    <Description>The security logic of ManagedWebEngine that Core applies: same-site checks on registrable domains, referrer policies the CORS protocol (simple requests, preflights and their cache, credentials, exposed headers) and the Content Security Policy (CSP Level 3 parsing and matching).</Description>
+    <Description>The security logic of ManagedWebEngine that Core applies: same-site checks on registrable domains, referrer policies, the CORS protocol (simple requests, preflights and their cache, credentials, exposed headers) and the Content Security Policy (CSP Level 3 parsing and matching).</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Security.Tests" />

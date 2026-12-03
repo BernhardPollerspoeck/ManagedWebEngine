@@ -674,12 +674,11 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         // CSP 3: a document's policies come from its response's headers and its <meta> elements; an about:srcdoc or
-        // about:blank document of a nested context inherits the policies of the document around it.
+        // about:blank document of a nested context inherits the policies of the document around it and adds its own meta ones.
         var headerCsp = _responseCsp;
         _responseCsp = [];
         DocumentPolicies.AddOrUpdate(document, enginePage ? CspList.Empty
-            : parentDocument is not null ? CspOf(parentDocument)
-            : new CspList(headerCsp).With(MetaPolicies(document)));
+            : (parentDocument is not null ? CspOf(parentDocument) : new CspList(headerCsp)).With(MetaPolicies(document)));
         var documentCsp = CspOf(document);
         _styleEngine.SetStyleAttributeFilter(document, documentCsp.Policies.Count == 0 ? null : StyleAttributeFilter(document, documentCsp));
 
@@ -1373,7 +1372,7 @@ internal sealed class BrowsingContext : IDisposable
             return [];
         }
 
-        if (resource.Status is < 200 or >= 300 || RefusedAfterRedirect(CspFetch.Style, url, resource, document))
+        if (resource.Status is < 200 or >= 300 || RefusedAfterRedirect(CspFetch.Style, url, resource, document, link?.GetAttribute("nonce")))
         {
             return [];
         }

@@ -151,9 +151,9 @@ public sealed class CspTests : IAsyncDisposable
         {
             [Origin + "index.html"] = Page("""
                 <base href="https://other.test/">
+                <img src="pic.png">
                 <script nonce="n">
                 fetch('https://other.test/data').then(() => console.log('fetched'), () => console.log('fetch failed'));
-                console.log(document.baseURI);
                 </script>
                 """, ("Content-Security-Policy", "script-src 'nonce-n'; connect-src 'self'; base-uri 'self'")),
             [Other + "data"] = new([1], "text/plain"),
@@ -168,6 +168,31 @@ public sealed class CspTests : IAsyncDisposable
             + "directive: \"connect-src 'self'\".", texts);
         Assert.Contains("fetch failed", texts);
         Assert.DoesNotContain(Other + "data", site.Requests);
+        // The refused base element is ignored: the relative image URL resolves against the document's URL.
+        Assert.Contains(Origin + "pic.png", site.Requests);
+        Assert.DoesNotContain(Other + "pic.png", site.Requests);
+    }
+
+    [Fact]
+    public async Task A_srcdoc_frame_inherits_the_parents_policies_and_adds_its_own_meta_policy()
+    {
+        var site = new Site
+        {
+            [Origin + "index.html"] = Page("""
+                <iframe srcdoc="<head><meta http-equiv='Content-Security-Policy' content=&quot;img-src 'none'&quot;></head><body><img src='in-frame.png'><script>console.log('frame script ran')</script></body>"></iframe>
+                <img src="in-page.png">
+                """, ("Content-Security-Policy", "script-src 'self'")),
+        };
+
+        var console = await LoadAsync(site);
+
+        var texts = console.Select(m => m.Text).ToList();
+        Assert.DoesNotContain("frame script ran", texts);
+        Assert.Contains(texts, t => t.StartsWith("Refused to execute inline script because", StringComparison.Ordinal));
+        Assert.Contains("Refused to load the image 'https://csp.test/in-frame.png' because it violates the following Content Security Policy "
+            + "directive: \"img-src 'none'\".", texts);
+        Assert.DoesNotContain(Origin + "in-frame.png", site.Requests);
+        Assert.Contains(Origin + "in-page.png", site.Requests);
     }
 
     private IEngineConnection? _connection;

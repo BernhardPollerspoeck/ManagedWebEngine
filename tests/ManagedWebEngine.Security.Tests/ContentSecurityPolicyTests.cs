@@ -164,6 +164,16 @@ public sealed class ContentSecurityPolicyTests
     }
 
     [Fact]
+    public void A_nonce_lets_a_linked_style_sheet_load()
+    {
+        var csp = Header("style-src 'nonce-n'");
+
+        Assert.False(csp.CheckFetch(CspFetch.Style, Url("https://cdn.test/a.css"), Self, nonce: "n").Blocked);
+        Assert.True(csp.CheckFetch(CspFetch.Style, Url("https://cdn.test/a.css"), Self).Blocked);
+        Assert.True(Header("img-src 'nonce-n'").CheckFetch(CspFetch.Image, Url("https://cdn.test/a.png"), Self).Blocked);
+    }
+
+    [Fact]
     public void Strict_dynamic_ignores_host_sources_but_trusts_scripts_inserted_by_scripts()
     {
         var csp = Header("script-src 'nonce-n' 'strict-dynamic' https://a.test 'unsafe-inline'");
