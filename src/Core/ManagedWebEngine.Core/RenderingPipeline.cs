@@ -15,13 +15,16 @@ namespace ManagedWebEngine.Core;
 internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine layoutEngine, IPaintPhase paintPhase,
     ICompositor compositor, IPaintResources resources, ImageCache? images = null)
 {
-    // The compositor layers (#1201): the elements whose transform or opacity alone changed in the last rendering update get
-    // a layer of their own in the next paint, so the following updates that change only these values composite the last
-    // display list with new layer properties instead of painting again.
+    // The compositor layers (#1201): the elements whose transform or opacity alone changed since the last frame get a layer
+    // of their own in the next paint, so the following frames that change only these values composite the last display list
+    // with new layer properties instead of painting again. What the layouts since the last frame changed is collected over
+    // all of them (a script that reads layout lays out between two frames): one change that is not a layer property blocks
+    // compositing until the next frame is painted.
     private Dictionary<Node, LayerId> _layerIds = [];
     private int _nextLayerId;
-    private Dictionary<Node, LayerId> _wantedLayers = [];
-    private Dictionary<LayerId, ComputedStyle>? _layerStyles;
+    private readonly Dictionary<Node, LayerId> _wantedLayers = [];
+    private readonly Dictionary<LayerId, ComputedStyle> _layerStyles = [];
+    private bool _paintNeeded = true;
 
     // The last painted display list (before vector images were rasterised) and what it was painted for.
     private DisplayList? _lastList;
@@ -151,15 +154,14 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var start = Stopwatch.GetTimestamp();
         var inputs = new PaintInputs(viewport, devicePixelRatio, scroll, selection, highlight, Snapshot(scrollOffsets));
         // The inspector's overlay follows the highlighted box, so a frame with it always paints.
-        var displayList = allowCompositing && highlight is null && _layerStyles is { } styles && _lastList is { } last
+        var displayList = allowCompositing && highlight is null && !_paintNeeded && _layerStyles.Count > 0 && _lastList is { } last
             && inputs.SameFrameAs(_lastInputs)
-            ? paintPhase.UpdateLayers(last, styles)
+            ? paintPhase.UpdateLayers(last, _layerStyles)
             : null;
-        _layerStyles = null;
         var composited = displayList is not null;
         if (displayList is null)
         {
-            _layerIds = _wantedLayers;
+            _layerIds = new Dictionary<Node, LayerId>(_wantedLayers);
             displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height),
                 selection, scrollOffsets, _layerIds);
             if (highlight is not null)
@@ -171,6 +173,9 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
         _lastList = displayList.Layers.Count > 0 ? displayList : null;
         _lastInputs = inputs;
+        _wantedLayers.Clear();
+        _layerStyles.Clear();
+        _paintNeeded = false;
         var painted = Stopwatch.GetTimestamp();
         if (images is not null)
         {
@@ -183,36 +188,32 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
             composited, frame.Holes);
     }
 
-    // Which elements get a layer in the next paint, and whether the next frame can be composited: when layout was skipped and
-    // every paint-only change touched only the transform or opacity of an element that already has a layer.
+    // Which elements get a layer in the next paint, and whether the next frame can be composited: when no layout since the
+    // last frame ran (it was skipped each time) and every paint-only change touched only the transform or opacity of an
+    // element that already has a layer. The new styles of the layers add up over the layouts, the latest wins.
     private void NoteLayerChanges(TimelineUpdate animated, bool laidOutAgain)
     {
-        var wanted = new Dictionary<Node, LayerId>();
-        var styles = new Dictionary<LayerId, ComputedStyle>();
-        var compositable = !laidOutAgain;
+        _paintNeeded |= laidOutAgain;
         foreach (var (element, (old, now)) in animated.PaintChanged)
         {
             if (!LayerPropertiesOnly(old, now))
             {
-                compositable = false;
+                _paintNeeded = true;
                 continue;
             }
 
             if (_layerIds.TryGetValue(element, out var id))
             {
-                styles[id] = now;
+                _layerStyles[id] = now;
             }
-            else
+            else if (!_wantedLayers.TryGetValue(element, out id))
             {
                 id = new LayerId(++_nextLayerId);
-                compositable = false;
+                _paintNeeded = true;
             }
 
-            wanted[element] = id;
+            _wantedLayers[element] = id;
         }
-
-        _wantedLayers = wanted;
-        _layerStyles = compositable && styles.Count > 0 ? styles : null;
     }
 
     // True if the two styles differ at most in the values a layer's properties come from.

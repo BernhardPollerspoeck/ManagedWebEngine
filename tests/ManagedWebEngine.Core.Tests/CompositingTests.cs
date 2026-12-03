@@ -1,6 +1,9 @@
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core.Tests.Animations;
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
@@ -12,6 +15,8 @@ using ManagedWebEngine.Paint;
 using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.TestDoubles;
+using ManagedWebEngine.Text.HarfBuzz;
+using ManagedWebEngine.Text.Unicode;
 
 namespace ManagedWebEngine.Core.Tests;
 
@@ -22,6 +27,7 @@ public sealed class CompositingTests
         @keyframes k { from { opacity: 0.8; transform: translateX(0px) } to { opacity: 0.2; transform: translateX(100px) } }
         body { margin: 0 }
         #box { width: 100px; height: 50px; background-color: rgb(0, 128, 255); animation: k 1s linear }
+        #extra { width: 50px; height: 20px; background-color: rgb(200, 0, 0) }
         """;
 
     private static readonly double[] Times = [0, 100, 200, 300, 400];
@@ -58,6 +64,114 @@ public sealed class CompositingTests
         // The box moved: at 400 ms it is 40 px to the right, so its first column is the page's (transparent) background.
         Assert.Equal(0, pixels[(10 * 300 + 20) * 4 + 3]);
         Assert.NotEqual(0, pixels[(10 * 300 + 60) * 4 + 3]);
+    }
+
+    [Fact]
+    public void A_layout_between_two_frames_that_changes_the_document_makes_the_next_frame_paint()
+    {
+        var page = new TimelinePage(Css);
+        var pipeline = Pipeline(page.StyleEngine, new Layout.Paint.PaintPhase());
+        var reference = new TimelinePage(Css);
+        var referencePipeline = Pipeline(reference.StyleEngine, new NoLayersPaintPhase(new Layout.Paint.PaintPhase()));
+        using var surface = new SkiaPaintBackend().CreateSurface(new PixelSize(300, 100));
+        using var referenceSurface = new SkiaPaintBackend().CreateSurface(new PixelSize(300, 100));
+        var pixels = new byte[300 * 4 * 100];
+        var referencePixels = new byte[300 * 4 * 100];
+        RenderedFrame Frame(double now)
+        {
+            page.Now = reference.Now = now;
+            referencePipeline.Update(reference.Document, referenceSurface, 1, referencePixels, 300 * 4, animations: reference.Timeline);
+            return pipeline.Update(page.Document, surface, 1, pixels, 300 * 4, animations: page.Timeline);
+        }
+
+        Frame(0);
+        Frame(100);
+        Assert.True(Frame(200).Composited);
+
+        // A script adds an element and reads layout (UpdateLayoutNow): the document is laid out without a frame.
+        foreach (var each in (TimelinePage[])[page, reference])
+        {
+            var extra = each.Document.CreateElement("div");
+            extra.SetAttribute("id", "extra");
+            each.Box.ParentNode!.AppendChild(extra);
+        }
+
+        pipeline.LayOut(page.Document, new Size(300, 100), 1, [], page.Timeline);
+
+        // The next tick changes only the layer's opacity and transform, but the element added since the last frame must show.
+        var next = Frame(300);
+        Assert.False(next.Composited);
+        Assert.Equal(referencePixels, pixels);
+        Assert.Equal(200, pixels[(60 * 300 + 10) * 4 + 2]);
+        // Then the ticks composite again.
+        Assert.True(Frame(400).Composited);
+        Assert.Equal(referencePixels, pixels);
+    }
+
+    [Fact]
+    public async Task A_page_counts_its_composited_frames_in_the_render_timings()
+    {
+        var timings = await RenderFramesAsync("<div id=box></div>");
+
+        Assert.True(timings.CompositedFrames > 0, $"{timings.CompositedFrames} composited frames");
+    }
+
+    [Fact]
+    public async Task A_page_with_an_iframe_paints_every_frame()
+    {
+        var timings = await RenderFramesAsync("<div id=box></div><iframe srcdoc=\"<p>Inside</p>\"></iframe>");
+
+        Assert.Equal(0, timings.CompositedFrames);
+    }
+
+    // Opens the page with a running opacity and transform animation in a real engine, acknowledges ten frames after the load
+    // and returns the timings sent with the last one.
+    private static async Task<RenderTimings> RenderFramesAsync(string body)
+    {
+        RenderTimings? last = null;
+        var services = Fakes.Services() with
+        {
+            Html = new AngleSharpHtmlParser(),
+            CssParser = new AngleSharpCssParser(),
+            StyleEngine = parser => new AngleSharpStyleEngine(parser),
+            Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
+            Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
+            LineBreaker = new UnicodeLineBreaker(),
+            Layout = layout => new LayoutEngine(layout),
+            FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
+                new FlexFormattingContext(), new TableFormattingContext(), new GridFormattingContext()),
+            PaintPhase = new Layout.Paint.PaintPhase(),
+            Paint = new SkiaPaintBackend(),
+            Compositor = new LayerCompositor(new SkiaPaintBackend()),
+            Timings = (_, timings) => Volatile.Write(ref last, timings),
+        };
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var connection = InProcessEngine.Start(services);
+        var page = new PageId(1);
+        var html = "<style>@keyframes k { from { opacity: 0.8; transform: translateX(0px) } to { opacity: 0.2; transform: translateX(100px) } }"
+            + " #box { width: 50px; height: 50px; background-color: blue; animation: k 60s linear infinite }</style>" + body;
+        await connection.SendAsync(new CreatePage(page, 300, 200, 1), cancellation);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(html)), cancellation);
+        var complete = false;
+        var framesAfterComplete = 0;
+        await foreach (var message in connection.ReadMessagesAsync(cancellation))
+        {
+            if (message is LoadStateChanged { State: LoadState.Complete })
+            {
+                complete = true;
+            }
+            else if (message is FrameReady frame)
+            {
+                if (complete && ++framesAfterComplete == 10)
+                {
+                    break;
+                }
+
+                await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellation);
+            }
+        }
+
+        return Volatile.Read(ref last) ?? throw new InvalidOperationException("No timings.");
     }
 
     [Fact]
