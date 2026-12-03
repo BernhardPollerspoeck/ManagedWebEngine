@@ -3,6 +3,7 @@ using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html;
+using ManagedWebEngine.Net;
 using ManagedWebEngine.Script;
 
 namespace ManagedWebEngine.Core;
@@ -29,6 +30,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     private readonly Func<string, string, string?> _resolveModule;
     private readonly Func<string, TimeSpan?, ScriptSource?> _loadModule;
     private readonly Func<ScriptRequest, CancellationToken, Task<ScriptResponse>> _fetch;
+    private readonly Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? _connectWebSocket;
     private readonly Queue<ScriptCallback> _microtasks = new();
     private readonly Dictionary<int, ScriptTimer> _timers = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -49,15 +51,21 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     /// script's time limit; null for no limit); null if it failed to load or did not arrive in time.
     /// </param>
     /// <param name="fetch">A script's request (fetch, XMLHttpRequest) through the page's loader; faults for a network error.</param>
+    /// <param name="connectWebSocket">
+    /// A script's WebSocket connection (URL, subprotocols) through the page's proxy with its cookies; faults for a failed
+    /// connection. Null: every connection fails.
+    /// </param>
     public ScriptRunner(IScriptEngine engine, Document document, IHtmlParser htmlParser, ICssParser cssParser, IStyleEngine styleEngine,
         ScriptLimits limits,
         Action<ConsoleLevel, string, string, int> console,
         Func<string, string, string?> resolveModule, Func<string, TimeSpan?, ScriptSource?> loadModule,
         Func<ScriptRequest, CancellationToken, Task<ScriptResponse>> fetch,
-        BrowsingContext? context = null)
+        BrowsingContext? context = null,
+        Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null)
     {
         _context = context;
         _fetch = fetch;
+        _connectWebSocket = connectWebSocket;
         _limits = limits;
         _console = console;
         _document = document;
@@ -389,6 +397,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         _wake = null;
         _timers.Clear();
         _microtasks.Clear();
+        CloseWebSockets();
         _realm.Dispose();
     }
 

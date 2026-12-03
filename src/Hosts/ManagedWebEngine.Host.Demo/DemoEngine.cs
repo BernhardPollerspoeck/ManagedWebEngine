@@ -34,6 +34,7 @@ internal static class DemoEngine
         return InProcessEngine.Start(new EngineServices
         {
             Http = new HttpClientTransport(),
+            WebSockets = new ClientWebSocketTransport(),
             Cookies = new InMemoryCookieStore(),
             HttpCache = new MemoryHttpCache(),
             Html = new AngleSharpHtmlParser(),

@@ -147,7 +147,8 @@ internal sealed class BrowsingContext : IDisposable
             (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
             (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),
             (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken),
-            (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken), this);
+            (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken), this,
+            (url, protocols, abort) => ConnectWebSocketForScriptAsync(url, protocols, document, abort, cancellationToken));
         if (IsTop)
         {
             foreach (var source in _page.InitScripts)
@@ -891,6 +892,45 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         return new ScriptResponse(resource.Status, resource.StatusText, resource.Url.Href, !resource.Url.Equals(url), headers, resource.Body);
+    }
+
+    /// <summary>
+    /// A script's WebSocket connection (contracts.md 9.41): through the proxy of the page's navigation, with the Origin of the
+    /// document and the cookies of the URL's http(s) equivalent (as a subresource of the document); the handshake response's
+    /// Set-Cookie headers are stored. Without a WebSocket transport the connection fails. No same-origin restriction (the
+    /// realm checked the scheme and the fragment).
+    /// </summary>
+    private async Task<IWebSocketConnection> ConnectWebSocketForScriptAsync(string href, IReadOnlyList<string> protocols, Document document,
+        CancellationToken abort, CancellationToken pageCancellation)
+    {
+        if (_page.Services.WebSockets is not { } transport)
+        {
+            throw new NetException(NetErrorKind.Other, "WebSockets are not available.");
+        }
+
+        if (!Url.TryParse(href, document.Url, out var url) || url!.Scheme is not ("ws" or "wss")
+            || !Url.TryParse((url.Scheme == "wss" ? "https" : "http") + href[href.IndexOf(':')..], null, out var httpUrl))
+        {
+            throw new NetException(NetErrorKind.UnsupportedScheme, $"\"{href}\" is no WebSocket URL.");
+        }
+
+        var headers = new HeaderList();
+        var origin = document.Url;
+        headers.Add("Origin", origin.Scheme is "http" or "https"
+            ? $"{origin.Scheme}://{origin.Host}{(origin.Port is { } port ? ":" + port : string.Empty)}"
+            : "null");
+        var cookieContext = SubresourceCookies(document);
+        var cookies = _page.Services.Cookies.GetCookies(httpUrl!, cookieContext);
+        if (cookies.Count > 0)
+        {
+            headers.Add("Cookie", string.Join("; ", cookies.Select(c => c.Name.Length == 0 ? c.Value : c.Name + "=" + c.Value)));
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
+        var connection = await transport.ConnectAsync(
+            new WebSocketRequest(url) { Subprotocols = protocols, Headers = headers, Proxy = _loader.Proxy }, linked.Token);
+        _page.Services.Cookies.SetCookies(httpUrl!, connection.ResponseHeaders, cookieContext);
+        return connection;
     }
 
     private static bool SameOrigin(Url a, Url b) =>

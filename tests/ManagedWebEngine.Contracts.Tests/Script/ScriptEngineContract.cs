@@ -573,6 +573,85 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void WebSocket_reports_open_messages_and_close_in_order_and_sends_through_the_host()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const ws = new WebSocket('wss://chat.test/live', ['chat', 'v2']);
+            ws.binaryType = 'arraybuffer';
+            ws.binaryType = 'nonsense';
+            const log = (...a) => console.log(a.join(' '));
+            log('created', ws.readyState, ws.url, ws.binaryType);
+            ws.onopen = () => {
+              log('open', ws.readyState, ws.protocol);
+              ws.send('hé');
+              ws.send(new Uint8Array([1, 2]));
+              log('buffered', ws.bufferedAmount);
+            };
+            ws.addEventListener('message', (e) => log('message', e instanceof MessageEvent,
+              typeof e.data === 'string' ? e.data : new Uint8Array(e.data).join(','), e.origin));
+            ws.addEventListener('error', () => log('error'));
+            ws.onclose = (e) => log('close', e instanceof CloseEvent, e.code, e.reason, e.wasClean, ws.readyState);
+            globalThis.ws = ws;
+            """, Url));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var (url, protocols, onEvent, socket) = Assert.Single(host.WebSockets);
+        Assert.Equal("wss://chat.test/live", url);
+        Assert.Equal(["chat", "v2"], protocols);
+
+        Assert.True(realm.Invoke(onEvent, ["open", "chat", ""]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["message", "text", "hi"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["message", "binary", "\u0001\u00ff"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["sent", 3d]).Succeeded);
+        Assert.True(realm.Evaluate(new ScriptSource("console.log('after sent', ws.bufferedAmount); ws.close(1000, 'done'); console.log('closing', ws.readyState); ws.send('late'); ws.close();", Url)).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["message", "text", "dropped while closing"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["close", 1000d, "done", true]).Succeeded);
+
+        Assert.Equal(["send text 68C3A9", "send binary 0102", "close 1000 done"], socket.Calls);
+        Assert.Equal(
+            [
+                "created 0 wss://chat.test/live arraybuffer", "open 1 chat", "buffered 5", "message true hi wss://chat.test",
+                "message true 1,255 wss://chat.test", "after sent 2", "closing 2", "close true 1000 done true 3",
+            ],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void WebSocket_throws_for_bad_arguments_and_reports_a_failed_connection_as_error_then_close()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const attempt = (f) => { try { f(); console.log('ok'); } catch (e) { console.log(e.name); } };
+            attempt(() => new WebSocket('ftp://chat.test/'));
+            attempt(() => new WebSocket('ws://chat.test/#part'));
+            attempt(() => new WebSocket('ws://chat.test/', ['a', 'a']));
+            attempt(() => new WebSocket('ws://chat.test/', 'bad protocol'));
+            const ws = new WebSocket('/socket');
+            console.log(ws.url);
+            attempt(() => ws.send('too early'));
+            attempt(() => ws.close(1001));
+            attempt(() => ws.close(1000, 'x'.repeat(124)));
+            ws.onerror = () => console.log('error', ws.readyState);
+            ws.onclose = (e) => console.log('close', e.code, e.wasClean);
+            ws.close();
+            console.log('closing', ws.readyState);
+            """, Url));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var (_, _, onEvent, socket) = Assert.Single(host.WebSockets);
+        Assert.Equal(["close none "], socket.Calls);
+
+        Assert.True(realm.Invoke(onEvent, ["error", "WebSocket connection failed."]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["close", 1006d, "", false]).Succeeded);
+
+        Assert.Equal(
+            [
+                "SyntaxError", "SyntaxError", "SyntaxError", "SyntaxError", "wss://example.test/socket", "InvalidStateError",
+                "InvalidAccessError", "SyntaxError", "closing 2", "error 3", "close 1006 false",
+            ],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
     public void Synchronous_xhr_throws_an_invalid_access_error_and_the_url_and_text_interfaces_need_no_host()
     {
         using var realm = CreateDomRealm(out var host);
@@ -900,6 +979,24 @@ public abstract class ScriptEngineContract
             Requests.Add((request, outcome, completion, abort));
             return outcome.Task;
         }
+
+        public List<(string Url, IReadOnlyList<string> Protocols, ScriptCallback OnEvent, RecordedWebSocket Socket)> WebSockets { get; } = [];
+
+        public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent)
+        {
+            var socket = new RecordedWebSocket();
+            WebSockets.Add((url, protocols, onEvent, socket));
+            return socket;
+        }
+    }
+
+    private sealed class RecordedWebSocket : IScriptWebSocket
+    {
+        public List<string> Calls { get; } = [];
+
+        public void Send(bool text, byte[] data) => Calls.Add($"send {(text ? "text" : "binary")} {Convert.ToHexString(data)}");
+
+        public void Close(int? code, string reason) => Calls.Add($"close {code?.ToString() ?? "none"} {reason}");
     }
 }
 

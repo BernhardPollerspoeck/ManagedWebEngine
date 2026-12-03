@@ -52,6 +52,10 @@ internal sealed class RunnerHost : IScriptHost
     public Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort) =>
         Task.FromException<ScriptResponse>(new NotSupportedException("The test262 runner has no network."));
 
+    // Like fetch: WebSocket lives in realms with a document only.
+    public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent) =>
+        throw new NotSupportedException("The test262 runner has no network.");
+
     // test262 realms have no document: the DOM bindings, and so these, are never called.
     public bool MatchesSelector(Element element, string selectors) => throw new NotSupportedException("No DOM in test262 realms.");
 

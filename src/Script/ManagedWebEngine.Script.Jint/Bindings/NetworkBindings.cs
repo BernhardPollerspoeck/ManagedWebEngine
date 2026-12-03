@@ -10,10 +10,11 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 
 /// <summary>
 /// The network APIs of a realm with a document: fetch with Headers, Request and Response, FormData, URLSearchParams, URL,
-/// Blob and File (in memory), TextEncoder and TextDecoder, ProgressEvent and XMLHttpRequest (asynchronous only). The
+/// Blob and File (in memory), TextEncoder and TextDecoder, ProgressEvent, XMLHttpRequest (asynchronous only) and WebSocket
+/// with MessageEvent and CloseEvent. The
 /// interfaces are written in JavaScript (<see cref="Source"/>, on top of the DOM bindings' EventTarget, Event,
 /// AbortController and DOMException); this class gives them the few native operations: sending a request through
-/// <see cref="IScriptHost.Fetch"/>, URL parsing with the engine's own <see cref="Url"/>, and text encoding. Bytes cross
+/// <see cref="IScriptHost.Fetch"/>, opening a WebSocket through <see cref="IScriptHost.OpenWebSocket"/>, URL parsing with the engine's own <see cref="Url"/>, and text encoding. Bytes cross
 /// between the two sides as binary strings (one character per byte).
 /// </summary>
 internal sealed class NetworkBindings
@@ -40,6 +41,7 @@ internal sealed class NetworkBindings
         native.Set("encodingName", Function("encodingName", (_, args) =>
             EncodingName(args.Length > 0 ? TypeConverter.ToString(args[0]) : string.Empty) is { } name ? name : JsValue.Null));
         native.Set("decode", Function("decode", Decode));
+        native.Set("openWebSocket", Function("openWebSocket", OpenWebSocket));
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
     }
@@ -129,6 +131,38 @@ internal sealed class NetworkBindings
         result.Set("headers", new JsArray(_engine, headers));
         result.Set("body", Binary(response.Body));
         _engine.Call(done, "ok", result);
+    }
+
+    /// <summary>
+    /// openWebSocket(url, protocols, onEvent): opens a connection through <see cref="IScriptHost.OpenWebSocket"/> and returns
+    /// { send(isText, bytes), close(code, reason) }; onEvent runs later, in the host's tasks, with the host's event arguments.
+    /// </summary>
+    private JsValue OpenWebSocket(JsValue thisValue, JsValue[] args)
+    {
+        var url = TypeConverter.ToString(args[0]);
+        var protocols = new List<string>();
+        if (args[1] is ObjectInstance list)
+        {
+            var length = (int)TypeConverter.ToNumber(list.Get("length"));
+            for (var i = 0; i < length; i++)
+            {
+                protocols.Add(TypeConverter.ToString(list.Get(i)));
+            }
+        }
+
+        var socket = _host.OpenWebSocket(url, protocols, new JintRealm.JintCallback(args[2], [], null));
+        var result = new JsObject(_engine);
+        result.Set("send", Function("send", (_, a) =>
+        {
+            socket.Send(TypeConverter.ToBoolean(a[0]), FromBinary(TypeConverter.ToString(a[1])));
+            return JsValue.Undefined;
+        }));
+        result.Set("close", Function("close", (_, a) =>
+        {
+            socket.Close(a[0].IsNull() || a[0].IsUndefined() ? null : (int)TypeConverter.ToNumber(a[0]), TypeConverter.ToString(a[1]));
+            return JsValue.Undefined;
+        }));
+        return result;
     }
 
     /// <summary>parseUrl(input, base): the absolute URL (href), or null if it does not parse; base null for the document's URL.</summary>
@@ -1050,10 +1084,143 @@ internal sealed class NetworkBindings
             Object.defineProperty(XMLHttpRequest.prototype, name, { value, enumerable: true });
           }
 
+          // WebSocket, MessageEvent, CloseEvent
+          class MessageEvent extends Event {
+            constructor(type, init = {}) {
+              super(type, init);
+              init = init || {};
+              state.set(this, {
+                data: init.data === undefined ? null : init.data, origin: init.origin === undefined ? '' : String(init.origin),
+                lastEventId: init.lastEventId === undefined ? '' : String(init.lastEventId), source: init.source || null,
+                ports: init.ports ? Array.from(init.ports) : [],
+              });
+            }
+            get data() { return S(this).data; }
+            get origin() { return S(this).origin; }
+            get lastEventId() { return S(this).lastEventId; }
+            get source() { return S(this).source; }
+            get ports() { return S(this).ports.slice(); }
+          }
+          class CloseEvent extends Event {
+            constructor(type, init = {}) {
+              super(type, init);
+              init = init || {};
+              state.set(this, { wasClean: !!init.wasClean, code: (Number(init.code) || 0) & 0xFFFF, reason: init.reason === undefined ? '' : String(init.reason) });
+            }
+            get wasClean() { return S(this).wasClean; }
+            get code() { return S(this).code; }
+            get reason() { return S(this).reason; }
+          }
+          const WS_STATES = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 };
+          function webSocketEvent(ws, kind, a, b, c) {
+            const s = S(ws);
+            switch (kind) {
+              case 'open':
+                if (s.readyState !== WS_STATES.CONNECTING) return;
+                s.readyState = WS_STATES.OPEN;
+                s.protocol = a;
+                s.extensions = b;
+                ws.dispatchEvent(new Event('open'));
+                return;
+              case 'message': {
+                if (s.readyState !== WS_STATES.OPEN) return;
+                const data = a === 'text' ? b : s.binaryType === 'arraybuffer' ? binToBytes(b).buffer : new Blob([binToBytes(b)]);
+                ws.dispatchEvent(new MessageEvent('message', { data, origin: /^wss?:\/\/[^/?#]*/.exec(s.url)[0] }));
+                return;
+              }
+              case 'sent':
+                s.buffered = Math.max(0, s.buffered - a);
+                return;
+              case 'error':
+                s.readyState = WS_STATES.CLOSED;
+                ws.dispatchEvent(new Event('error'));
+                return;
+              case 'close':
+                s.readyState = WS_STATES.CLOSED;
+                ws.dispatchEvent(new CloseEvent('close', { wasClean: c, code: a, reason: b }));
+                return;
+            }
+          }
+          class WebSocket extends EventTarget {
+            constructor(url, protocols = []) {
+              super();
+              if (arguments.length === 0) throw new TypeError("Failed to construct 'WebSocket': 1 argument required, but only 0 present.");
+              let href = native.parseUrl(String(url), null);
+              if (href === null) throw new DOMException(`Failed to construct 'WebSocket': The URL '${url}' is invalid.`, 'SyntaxError');
+              if (href.startsWith('http:')) href = 'ws:' + href.slice(5);
+              else if (href.startsWith('https:')) href = 'wss:' + href.slice(6);
+              const scheme = href.slice(0, href.indexOf(':'));
+              if (scheme !== 'ws' && scheme !== 'wss') {
+                throw new DOMException(`Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '${scheme}' is not allowed.`, 'SyntaxError');
+              }
+              const hash = href.indexOf('#');
+              if (hash >= 0) {
+                throw new DOMException(`Failed to construct 'WebSocket': The URL contains a fragment identifier ('${href.slice(hash + 1)}'). Fragment identifiers are not allowed in WebSocket URLs.`, 'SyntaxError');
+              }
+              const list = typeof protocols === 'string' ? [protocols] : Array.from(protocols, String);
+              for (let i = 0; i < list.length; i++) {
+                if (!TOKEN.test(list[i])) throw new DOMException(`Failed to construct 'WebSocket': The subprotocol '${list[i]}' is invalid.`, 'SyntaxError');
+                if (list.indexOf(list[i]) !== i) throw new DOMException(`Failed to construct 'WebSocket': The subprotocol '${list[i]}' is duplicated.`, 'SyntaxError');
+              }
+              state.set(this, { url: href, readyState: WS_STATES.CONNECTING, protocol: '', extensions: '', binaryType: 'blob', buffered: 0, socket: null });
+              const ws = this;
+              S(this).socket = native.openWebSocket(href, list, (kind, a, b, c) => webSocketEvent(ws, kind, a, b, c));
+            }
+            get url() { return S(this).url; }
+            get readyState() { return S(this).readyState; }
+            get bufferedAmount() { return S(this).buffered; }
+            get protocol() { return S(this).protocol; }
+            get extensions() { return S(this).extensions; }
+            get binaryType() { return S(this).binaryType; }
+            set binaryType(value) {
+              // An enumeration attribute: other values are ignored.
+              if (value === 'blob' || value === 'arraybuffer') S(this).binaryType = value;
+            }
+            send(data) {
+              if (arguments.length === 0) throw new TypeError("Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.");
+              const s = S(this);
+              if (s.readyState === WS_STATES.CONNECTING) throw new DOMException("Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.", 'InvalidStateError');
+              let text = false;
+              let bin;
+              if (data instanceof Blob) bin = bytesToBin(blobBytes.get(data));
+              else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) bin = bytesToBin(bufferSource(data));
+              else {
+                text = true;
+                bin = native.utf8Encode(String(data));
+              }
+              // After close() the data only counts towards bufferedAmount, as in browsers.
+              s.buffered += bin.length;
+              if (s.readyState === WS_STATES.OPEN) s.socket.send(text, bin);
+            }
+            close(code, reason) {
+              if (code !== undefined) {
+                code = Math.trunc(Number(code)) & 0xFFFF;
+                if (code !== 1000 && (code < 3000 || code > 4999)) {
+                  throw new DOMException(`Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. ${code} is neither.`, 'InvalidAccessError');
+                }
+              }
+              reason = reason === undefined ? '' : String(reason);
+              if (native.utf8Encode(reason).length > 123) {
+                throw new DOMException("Failed to execute 'close' on 'WebSocket': The message must not be greater than 123 bytes.", 'SyntaxError');
+              }
+              const s = S(this);
+              if (s.readyState >= WS_STATES.CLOSING) return;
+              s.readyState = WS_STATES.CLOSING;
+              // A reason needs a code: 1000 when only the reason is given.
+              s.socket.close(code === undefined ? (reason === '' ? null : 1000) : code, reason);
+            }
+          }
+          handlerProperties(WebSocket, ['open', 'message', 'error', 'close']);
+          for (const [name, value] of Object.entries(WS_STATES)) {
+            Object.defineProperty(WebSocket, name, { value, enumerable: true });
+            Object.defineProperty(WebSocket.prototype, name, { value, enumerable: true });
+          }
+
           for (const [C, name] of [[TextEncoder, 'TextEncoder'], [TextDecoder, 'TextDecoder'], [Blob, 'Blob'], [File, 'File'],
             [URLSearchParams, 'URLSearchParams'], [URL, 'URL'], [FormData, 'FormData'], [Headers, 'Headers'], [Request, 'Request'],
             [Response, 'Response'], [ProgressEvent, 'ProgressEvent'], [XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget'],
-            [XMLHttpRequestUpload, 'XMLHttpRequestUpload'], [XMLHttpRequest, 'XMLHttpRequest']]) {
+            [XMLHttpRequestUpload, 'XMLHttpRequestUpload'], [XMLHttpRequest, 'XMLHttpRequest'], [MessageEvent, 'MessageEvent'],
+            [CloseEvent, 'CloseEvent'], [WebSocket, 'WebSocket']]) {
             tag(C, name);
             define(name, C);
           }

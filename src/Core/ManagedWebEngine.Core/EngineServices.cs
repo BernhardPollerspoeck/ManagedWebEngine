@@ -18,6 +18,12 @@ public sealed record EngineServices
     /// <summary>The cookie jar, shared by all pages of the engine; a host can supply its own (e.g. a persistent one).</summary>
     public required ICookieStore Cookies { get; init; }
 
+    /// <summary>
+    /// The WebSocket transport of the pages' scripts (<c>new WebSocket</c>); without one every connection fails (an error
+    /// event, then close with 1006).
+    /// </summary>
+    public IWebSocketTransport? WebSockets { get; init; }
+
     /// <summary>The HTTP cache shared by the engine's pages; without one every request goes to the network.</summary>
     public IHttpCache? HttpCache { get; init; }
 
