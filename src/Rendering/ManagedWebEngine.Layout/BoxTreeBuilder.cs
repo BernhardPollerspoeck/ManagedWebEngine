@@ -104,7 +104,27 @@ public sealed partial class BoxTreeBuilder
             ascent = LayoutHelpers.MetricsOf(labelStyle, _fonts).Ascent;
         }
 
-        var media = new MediaBoxContent(content, video, showsVideo, controls) { TimeLabel = label, TimeLabelAscent = ascent };
+        // A notice (#1203: "Media not available", a missing plugin and its installation page) in the same 12 px font.
+        var notice = new List<ShapedText>();
+        if (content?.Notice is { } text)
+        {
+            var noticeStyle = ComputedStyle.InheritFrom(style) with { FontSize = 12 };
+            var options = LayoutHelpers.ShapeOptionsOf(noticeStyle);
+            notice.Add(_shaper.Shape(text.Message, options));
+            if (text.Link is { } link)
+            {
+                notice.Add(_shaper.Shape(link, options));
+            }
+
+            ascent = LayoutHelpers.MetricsOf(noticeStyle, _fonts).Ascent;
+        }
+
+        var media = new MediaBoxContent(content, video, showsVideo, controls)
+        {
+            TimeLabel = label,
+            TimeLabelAscent = ascent,
+            NoticeLines = notice,
+        };
         if (!video)
         {
             return new ReplacedBox(element, style, null, new Primitives.Size(300, 54), background) { Media = media };

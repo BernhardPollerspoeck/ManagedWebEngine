@@ -162,6 +162,9 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     public const int NetworkEmpty = 0, NetworkIdle = 1, NetworkLoading = 2, NetworkNoSource = 3;
     public const int HaveNothing = 0, HaveMetadata = 1, HaveCurrentData = 2, HaveFutureData = 3, HaveEnoughData = 4;
 
+    /// <summary>The notice of a media element that has a source but no backend to play it (#1203).</summary>
+    public const string NotAvailable = "Media not available";
+
     private readonly MediaElements _owner;
     private readonly Element _element;
     private readonly BrowsingContext _context;
@@ -177,6 +180,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private double _seekTarget;
     private double _startTime;
     private (Url Url, string? Type)? _selected;
+    private MediaNotice? _notice;
 
     // Cancels the reads of the current load's byte source (a new load, removal of its document, the page's end).
     private CancellationTokenSource _reads = new();
@@ -207,6 +211,12 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     public int? ErrorCode { get; private set; }
 
     public string ErrorMessage { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// The notice drawn over the element (#1203): "Media not available" without a backend, or the missing codec plugin and
+    /// the link to its installation page; null otherwise.
+    /// </summary>
+    public MediaNotice? Notice => _notice;
 
     public double Duration { get; private set; } = double.NaN;
 
@@ -252,6 +262,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         return new MediaContent(hasFrame ? _surface : null, size.Width > 0 && size.Height > 0 ? new Size(size.Width, size.Height) : null)
         {
             Protected = _protected,
+            Notice = _notice,
             Controls = new MediaControlsState(Paused, CurrentTime, Duration, [.. Buffered.Select(r => (r.Start, r.End))], Muted, Volume),
         };
     }
@@ -295,6 +306,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
 
         PlaybackRate = DefaultPlaybackRate;
         ErrorCode = null;
+        _notice = null;
         _autoplaying = true;
         Invalidate();
         SelectResource();
@@ -575,6 +587,8 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     {
         if (_owner.Backend is not { } backend || _element.OwnerDocument is not { } document)
         {
+            // Without a backend (#1203: GStreamer missing) the element says so instead of staying a black box.
+            _notice = new MediaNotice(NotAvailable);
             Fail(4, "MEDIA_ELEMENT_ERROR: No media backend.");
             return;
         }
@@ -680,6 +694,11 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
                 Fire("ended");
                 break;
             case MediaPlayerEventKind.Error:
+                if (@event.MissingPlugin is { } missing)
+                {
+                    _notice = new MediaNotice($"Missing codec plugin: {missing.Description}", missing.InstallPage);
+                }
+
                 Fail(@event.ErrorKind == MediaErrorKind.None ? 3 : (int)@event.ErrorKind, @event.Message ?? string.Empty);
                 break;
         }
