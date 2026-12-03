@@ -382,6 +382,30 @@ internal sealed partial class ScriptRunner
 
     string IScriptHost.DocumentUrl => _document.Url.Href;
 
+    void IScriptHost.Reload()
+    {
+        if (_disposed || _context is null)
+        {
+            return;
+        }
+
+        if (_context.IsTop)
+        {
+            _context.Page.Publish(new NavigationRequested(_context.Page.Id, _document.Url.Href, true));
+            return;
+        }
+
+        var context = _context;
+        var url = _document.Url.Href;
+        _ = ReloadLaterAsync();
+
+        async Task ReloadLaterAsync()
+        {
+            await Task.Yield();
+            context.Navigate(default, url, revalidate: true);
+        }
+    }
+
     void IScriptHost.Navigate(string url, bool replace)
     {
         if (_disposed || _context is null || !Url.TryParse(url, _document.Url, out var target))

@@ -86,6 +86,8 @@ internal sealed class RunnerHost : IScriptHost
 
     public void Navigate(string url, bool replace) => throw new NotSupportedException("No window in test262 realms.");
 
+    public void Reload() => throw new NotSupportedException("No window in test262 realms.");
+
     public void PushHistory(string url, string? state, bool replace) => throw new NotSupportedException("No window in test262 realms.");
 
     public void TraverseHistory(int delta) => throw new NotSupportedException("No window in test262 realms.");

@@ -60,6 +60,11 @@ internal sealed partial class DomBindings
             Host.Navigate(TypeConverter.ToString(args[0]), TypeConverter.ToBoolean(args[1]));
             return JsValue.Undefined;
         });
+        NativeFunction(native, "reload", _ =>
+        {
+            Host.Reload();
+            return JsValue.Undefined;
+        });
         NativeFunction(native, "push", args =>
         {
             Host.PushHistory(TypeConverter.ToString(args[0]), args[1].IsNull() ? null : TypeConverter.ToString(args[1]),
@@ -145,7 +150,8 @@ internal sealed partial class DomBindings
 
     private void DefineViewport()
     {
-        var window = _prototypes["Window"];
+        // Own properties of the global object: Jint's global scope does not look through its prototype chain for bare names.
+        var window = Engine.Global;
         Accessor(window, "innerWidth", _ => Host.GetViewport().InnerWidth);
         Accessor(window, "innerHeight", _ => Host.GetViewport().InnerHeight);
         Accessor(window, "outerWidth", _ => Host.GetViewport().InnerWidth);
@@ -387,7 +393,7 @@ internal sealed partial class DomBindings
             get ancestorOrigins() { return []; }
             assign(url) { native.navigate(native.resolve(String(url)), false); }
             replace(url) { native.navigate(native.resolve(String(url)), true); }
-            reload() { native.navigate(native.url(), true); }
+            reload() { native.reload(); }
             toString() { return native.url(); }
             valueOf() { return this; }
           }

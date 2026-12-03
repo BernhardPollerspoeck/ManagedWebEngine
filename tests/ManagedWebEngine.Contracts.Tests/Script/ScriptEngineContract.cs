@@ -626,6 +626,8 @@ public abstract class ScriptEngineContract
 
         public void Navigate(string url, bool replace) => Window.Add($"navigate {url} {replace}");
 
+        public void Reload() => Window.Add("reload");
+
         public void PushHistory(string url, string? state, bool replace)
         {
             Window.Add($"pushHistory {url} {state ?? "null"} {replace}");

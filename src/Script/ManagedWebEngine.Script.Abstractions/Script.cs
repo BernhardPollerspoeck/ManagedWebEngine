@@ -261,8 +261,11 @@ public interface IScriptHost
     /// </summary>
     string DocumentUrl { get; }
 
+    /// <summary><c>location.reload</c>: asks the host to load the document's URL again, replacing the current history entry.</summary>
+    void Reload();
+
     /// <summary>
-    /// <c>location.assign</c>, <c>replace</c>, <c>reload</c> and setting <c>location.href</c> (already resolved against the
+    /// <c>location.assign</c>, <c>replace</c> and setting <c>location.href</c> (already resolved against the
     /// document's URL). A URL that differs from the document's only in its fragment is a fragment navigation in the document
     /// (a new history entry, or the current one replaced, scrolled to the fragment, <c>hashchange</c> fired); anything else asks
     /// the host to load it (the engine never navigates the page on its own).
