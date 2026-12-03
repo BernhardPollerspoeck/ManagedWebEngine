@@ -74,6 +74,9 @@ public sealed record EngineServices
     /// <summary>The 2D canvas backend (#1200); without it, getContext('2d') returns null and a canvas stays transparent.</summary>
     public ICanvas2DBackend? Canvas { get; init; }
 
+    /// <summary>The WebGL 1 backend (#1220); without it (no EGL or GLES on the machine), getContext('webgl') returns null.</summary>
+    public Gpu.IWebGlBackend? WebGl { get; init; }
+
     /// <summary>
     /// The WebGPU backend (#1219); without it, navigator.gpu.requestAdapter() resolves to null and getContext('webgpu')
     /// returns null. Shared by every page of the engine.

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Gpu.WebGl</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>WebGL 1 of ManagedWebEngine: OpenGL ES 2 through EGL (Mesa on Linux, surfaceless; ANGLE on Windows) with own P/Invoke, a context per canvas rendering into a framebuffer object, and WebGL's own validation layer (WebGL 1.0, section 6) in front of the driver.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Gpu.WebGl.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Core.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- ANGLE (BSD-3-Clause) of Avalonia's package: av_libglesv2.dll, the GLES and EGL of the Windows path. -->
+    <PackageReference Include="Avalonia.Angle.Windows.Natives" />
+  </ItemGroup>
+</Project>

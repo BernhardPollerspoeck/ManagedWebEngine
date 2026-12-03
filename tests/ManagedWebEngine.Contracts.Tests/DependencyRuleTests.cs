@@ -23,7 +23,7 @@ public sealed class DependencyRuleTests
         ],
         ["ManagedWebEngine.Script.Abstractions"] =
             ["ManagedWebEngine.Dom", "ManagedWebEngine.Paint.Abstractions", "ManagedWebEngine.WebApi.Abstractions", "ManagedWebEngine.Gpu.Abstractions"],
-        // #1219: the WebGPU contract; the canvas context presents into an image bitmap.
+        // #1219, #1220: the GPU contracts (WebGPU, WebGL); the canvas contexts present into an image bitmap.
         ["ManagedWebEngine.Gpu.Abstractions"] = ["ManagedWebEngine.Dom", "ManagedWebEngine.Images.Abstractions"],
         ["ManagedWebEngine.Host.Abstractions"] = [],
         ["ManagedWebEngine.Sandbox.Abstractions"] = [],

@@ -2,6 +2,7 @@ using System.Globalization;
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Gpu.WebGl;
 using ManagedWebEngine.Gpu.WebGpu;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
@@ -72,6 +73,7 @@ public static class HeadlessEngine
             // WebGPU on wgpu-native (#1219): the wgpu instance starts with the first requestAdapter(); without a Vulkan or GL
             // driver requestAdapter() resolves to null.
             Gpu = new WgpuGpu(),
+            WebGl = WebGlBackend.TryCreate(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             // GStreamer on Linux where it is installed (#1203); otherwise none, and the media elements say "Media not available".

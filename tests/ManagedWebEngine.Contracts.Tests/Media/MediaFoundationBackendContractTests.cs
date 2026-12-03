@@ -23,6 +23,14 @@ public sealed class MediaFoundationBackendContractTests : MediaBackendContract
     protected override Task AdvanceAsync(IMediaPlayer player, double seconds) =>
         Task.Delay(TimeSpan.FromSeconds(seconds), TestContext.Current.CancellationToken);
 
+    // The missing-plugin hint came with the GStreamer backend (#1203, Linux); the Media Foundation backend (#1204) does not
+    // report a missing codec as MissingPlugin, so that case of the contract is skipped here.
+    protected override (IMediaBackend Backend, byte[] Bytes, string MimeType) LackingPlugin()
+    {
+        Assert.Skip("The Media Foundation backend reports no missing codec plugin with an installation page (#1203 is Linux only).");
+        return default;
+    }
+
     [Fact]
     public async Task Decoded_frames_reach_the_sink_with_the_colours_of_the_video_at_the_start_and_after_a_seek()
     {

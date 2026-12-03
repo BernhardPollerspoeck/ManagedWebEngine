@@ -9,7 +9,7 @@
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Paint.Abstractions\ManagedWebEngine.Paint.Abstractions.csproj" />
     <!-- The IndexedDB backend (#1196): the IndexedDB bindings work on the databases the host keeps per origin. -->
     <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
-    <!-- The WebGPU contract (#1219): navigator.gpu and getContext('webgpu') pass through to the backend the host keeps. -->
+    <!-- The GPU contracts: navigator.gpu and getContext('webgpu') pass through to the WebGPU backend the host keeps (#1219); the WebGL bindings call the context the host keeps per canvas element (#1220). -->
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
   </ItemGroup>
 </Project>

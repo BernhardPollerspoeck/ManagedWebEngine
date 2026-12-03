@@ -94,6 +94,8 @@ Notes on single rows:
   to Apache-2.0; contributions without relicensing consent stay MIT. Both licences are on the allowed list.
 - `Avalonia.Angle.Windows.Natives`: the package carries ANGLE's BSD-3-Clause text in its `LICENSE` file (the nuspec
   only points at that file; GitHub does not detect an SPDX id for it).
+  Since #1220 `ManagedWebEngine.Gpu.WebGl` references it directly: its `av_libglesv2.dll` is the EGL and GLES of
+  WebGL on Windows (same version as Avalonia.Desktop's dependency).
 - `Microsoft.Extensions.*` and `System.Diagnostics.EventLog` are built from the `dotnet/dotnet` repository
   (MIT, `LICENSE.TXT`); their packages carry their own `THIRD-PARTY-NOTICES.TXT`.
 
@@ -104,6 +106,7 @@ Notes on single rows:
 | Noto Sans (Regular, Bold), Noto Sans Mono (Regular), Noto Sans Hebrew, Noto Sans Arabic: embedded fonts of `ManagedWebEngine.Text.HarfBuzz` | OFL-1.1 | https://github.com/notofonts/latin-greek-cyrillic, https://github.com/notofonts/hebrew, https://github.com/notofonts/arabic | Copyright 2015-2020 Google LLC; Copyright 2022-2024 The Noto Project Authors. The Latin faces are subsets. Licence text: `src/Rendering/ManagedWebEngine.Text.HarfBuzz/Fonts/OFL.txt`, packed into the package under `fonts/`. |
 | Unicode Character Database 16.0.0 data (bidi classes and brackets) in `BidiData.Generated.cs` of `ManagedWebEngine.Text.Unicode` | Unicode-3.0 | https://www.unicode.org/Public/16.0.0/ucd/ | Copyright 1991-2024 Unicode, Inc. https://www.unicode.org/license.txt |
 | wgpu-native (`libwgpu_native.so`, `wgpu_native.dll`) inside `Silk.NET.WebGPU.Native.WGPU`, the WebGPU implementation of `ManagedWebEngine.Gpu.WebGpu` (#1219) | MIT OR Apache-2.0 | https://github.com/gfx-rs/wgpu-native | Copyright (c) 2021 The gfx-rs developers; dual licensed (LICENSE.MIT, LICENSE.APACHE), used under MIT. It is built from wgpu and naga (MIT OR Apache-2.0, https://github.com/gfx-rs/wgpu). |
+| Mesa's EGL and GLES (`libEGL.so.1`, `libGLESv2.so.2`, llvmpipe) for WebGL on Linux (#1220) | MIT | https://gitlab.freedesktop.org/mesa/mesa | Not shipped: the system's libraries, loaded at run time by `ManagedWebEngine.Gpu.WebGl` through own P/Invoke where the machine has them; nothing of Mesa is in the repository or the packages. |
 | Public suffix list of `ManagedWebEngine.Net.Cookies` | none | none | Own small hand-written list of common suffixes. It is not a copy of the Public Suffix List (MPL-2.0), so no notice is needed. |
 
 ### System libraries used but not shipped

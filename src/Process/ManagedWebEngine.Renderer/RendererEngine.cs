@@ -1,6 +1,7 @@
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Gpu.WebGl;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
@@ -69,6 +70,7 @@ internal static class RendererEngine
             Paint = paint,
             Compositor = new LayerCompositor(paint),
             Canvas = new SkiaCanvas2DBackend(),
+            WebGl = WebGlBackend.TryCreate(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),

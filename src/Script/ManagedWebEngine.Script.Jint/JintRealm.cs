@@ -104,6 +104,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
             _ = new CanvasBindings(_engine, _host);
             _gpu = new GpuBindings(_engine, _host);
+            _ = new WebGlBindings(_engine, _host);
             _ = new StorageBindings(_engine, _host);
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
@@ -397,7 +398,8 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
-                or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or StorageBindings.SourceUrl or MediaBindings.SourceUrl))
+                or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl
+                or MediaBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }

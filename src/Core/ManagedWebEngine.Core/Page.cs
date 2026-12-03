@@ -78,7 +78,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _fonts = services.Fonts.CreatePageFonts();
         _shaper = services.Shaper(_fonts);
         Images = new ImageCache(_fonts);
-        Canvases = new CanvasElements(Images, services.Canvas, _fonts, _shaper, services.Gpu);
+        Canvases = new CanvasElements(Images, services.Canvas, services.WebGl, _fonts, _shaper, services.Gpu);
         Media = new MediaElements(this, services.Media);
         LayoutEngine = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, Images,
             services.FormattingContexts) { BidiResolver = services.BidiResolver, Frames = this, Media = Media });

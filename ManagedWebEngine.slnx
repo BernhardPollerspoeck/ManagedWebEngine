@@ -35,13 +35,14 @@
     <Project Path="src/Rendering/ManagedWebEngine.Compositor/ManagedWebEngine.Compositor.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Layout/ManagedWebEngine.Layout.csproj" />
   </Folder>
+  <Folder Name="/src/Gpu/">
+    <Project Path="src/Gpu/ManagedWebEngine.Gpu.Abstractions/ManagedWebEngine.Gpu.Abstractions.csproj" />
+    <Project Path="src/Gpu/ManagedWebEngine.Gpu.WebGl/ManagedWebEngine.Gpu.WebGl.csproj" />
+    <Project Path="src/Gpu/ManagedWebEngine.Gpu.WebGpu/ManagedWebEngine.Gpu.WebGpu.csproj" />
+  </Folder>
   <Folder Name="/src/Security/">
     <Project Path="src/Security/ManagedWebEngine.Security/ManagedWebEngine.Security.csproj" />
     <Project Path="src/Security/ManagedWebEngine.UrlCheck.Abstractions/ManagedWebEngine.UrlCheck.Abstractions.csproj" />
-  </Folder>
-  <Folder Name="/src/Gpu/">
-    <Project Path="src/Gpu/ManagedWebEngine.Gpu.Abstractions/ManagedWebEngine.Gpu.Abstractions.csproj" />
-    <Project Path="src/Gpu/ManagedWebEngine.Gpu.WebGpu/ManagedWebEngine.Gpu.WebGpu.csproj" />
   </Folder>
   <Folder Name="/src/WebApi/">
     <Project Path="src/WebApi/ManagedWebEngine.WebApi.Abstractions/ManagedWebEngine.WebApi.Abstractions.csproj" />
@@ -80,6 +81,7 @@
     <Project Path="tests/ManagedWebEngine.TestDoubles/ManagedWebEngine.TestDoubles.csproj" />
     <Project Path="tests/ManagedWebEngine.Dom.Tests/ManagedWebEngine.Dom.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Core.Tests/ManagedWebEngine.Core.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Gpu.WebGl.Tests/ManagedWebEngine.Gpu.WebGl.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Accessibility.Tests/ManagedWebEngine.Accessibility.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Security.Tests/ManagedWebEngine.Security.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Contracts.Tests/ManagedWebEngine.Contracts.Tests.csproj" />
