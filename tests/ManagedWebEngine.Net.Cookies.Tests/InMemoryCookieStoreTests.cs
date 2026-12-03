@@ -80,6 +80,20 @@ public sealed class InMemoryCookieStoreTests
     public void Registrable_domain_from_the_built_in_suffix_list(string host, string? expected) =>
         Assert.Equal(expected, PublicSuffixes.RegistrableDomain(host));
 
+    [Theory]
+    [InlineData("https://www.example.com/a", "https://example.com")]
+    [InlineData("https://shop.example.co.uk:8443/", "https://example.co.uk")]
+    [InlineData("http://www.example.com/", "http://example.com")]
+    [InlineData("https://alice.github.io/", "https://alice.github.io")]
+    [InlineData("http://localhost:8080/", "http://localhost")]
+    [InlineData("http://127.0.0.1:8080/", "http://127.0.0.1")]
+    [InlineData("https://WWW.Example.COM/", "https://example.com")]
+    public void Site_is_the_scheme_and_the_registrable_domain_or_the_whole_host(string url, string expected)
+    {
+        Assert.True(Primitives.Url.TryParse(url, null, out var parsed));
+        Assert.Equal(expected, PublicSuffixes.Site(parsed!));
+    }
+
     private static void Set(InMemoryCookieStore store, string url, params string[] lines)
     {
         var headers = new HeaderList();
