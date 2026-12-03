@@ -22,6 +22,10 @@
     <Project Path="src/Script/ManagedWebEngine.Script.Abstractions/ManagedWebEngine.Script.Abstractions.csproj" />
     <Project Path="src/Script/ManagedWebEngine.Script.Jint/ManagedWebEngine.Script.Jint.csproj" />
   </Folder>
+  <Folder Name="/src/WebApi/">
+    <Project Path="src/WebApi/ManagedWebEngine.WebApi.Abstractions/ManagedWebEngine.WebApi.Abstractions.csproj" />
+    <Project Path="src/WebApi/ManagedWebEngine.WebApi.Storage/ManagedWebEngine.WebApi.Storage.csproj" />
+  </Folder>
   <Folder Name="/src/Rendering/">
     <Project Path="src/Rendering/ManagedWebEngine.Text.Abstractions/ManagedWebEngine.Text.Abstractions.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Text.HarfBuzz/ManagedWebEngine.Text.HarfBuzz.csproj" />

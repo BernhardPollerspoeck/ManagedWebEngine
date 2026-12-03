@@ -25,6 +25,7 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.Host.Abstractions"] = [],
         ["ManagedWebEngine.Sandbox.Abstractions"] = [],
         ["ManagedWebEngine.UrlCheck.Abstractions"] = [],
+        ["ManagedWebEngine.WebApi.Abstractions"] = [],
     };
 
     // Section 6: the accessibility tree is a library of the engine (no contract of its own), used by Core.

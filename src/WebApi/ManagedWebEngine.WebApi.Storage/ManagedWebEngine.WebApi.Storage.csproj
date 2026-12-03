@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.WebApi.Storage</RootNamespace>
+    <Description>The storage of ManagedWebEngine's web APIs: the cache store of the Cache API in memory and in files (one file per origin).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

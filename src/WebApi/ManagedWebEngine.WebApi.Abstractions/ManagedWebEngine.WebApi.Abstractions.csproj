@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.WebApi</RootNamespace>
+    <Description>The storage contracts of ManagedWebEngine's web APIs: the cache store behind the Cache API (caches, Cache), per origin.</Description>
+  </PropertyGroup>
+</Project>
