@@ -6,14 +6,16 @@ namespace ManagedWebEngine.WebApi.Storage;
 
 /// <summary>
 /// The cache store of the Cache API in files: one JSON file per origin in <see cref="Folder"/>, named by the SHA-256 of the
-/// origin (bodies in base64), written whole after every change (to a temporary file first, then moved over the old one),
-/// so a second store on the same folder, for example after a restart, sees what the first one stored. Safe for concurrent
-/// use within the process (one lock); two processes must not share a folder.
+/// origin (bodies in base64). An origin's file is read once, on its first use, and kept in memory; every change writes it
+/// whole again (to a temporary file first, then moved over the old one), so a store on the same folder after a restart
+/// sees what was stored. Writing a large cache costs a full rewrite per put. Safe for concurrent use within the process
+/// (one lock); two stores, or processes, must not use one folder at the same time.
 /// </summary>
 public sealed class FileCacheStore : ICacheStore
 {
     private static readonly JsonSerializerOptions Json = new() { IncludeFields = false };
     private readonly Lock _lock = new();
+    private readonly Dictionary<string, OriginCaches> _loaded = new(StringComparer.Ordinal);
 
     /// <param name="folder">The folder of the files; created if it does not exist.</param>
     public FileCacheStore(string folder)
@@ -88,6 +90,16 @@ public sealed class FileCacheStore : ICacheStore
     }
 
     private OriginCaches Load(string origin)
+    {
+        if (!_loaded.TryGetValue(origin, out var caches))
+        {
+            _loaded[origin] = caches = Read(origin);
+        }
+
+        return caches;
+    }
+
+    private OriginCaches Read(string origin)
     {
         var path = FileOf(origin);
         if (!File.Exists(path))

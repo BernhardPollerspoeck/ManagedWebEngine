@@ -1,8 +1,8 @@
-using System.Net;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script;
+using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
 
@@ -34,25 +34,9 @@ internal sealed class ServiceWorkers : IDisposable
 
     /// <summary>
     /// A secure context in the sense of this engine (the ticket's rule): https, or http on localhost (<c>localhost</c>,
-    /// <c>*.localhost</c>) or a loopback address.
+    /// <c>*.localhost</c>) or a loopback address, by the potentially trustworthy rule of mixed content (#1193).
     /// </summary>
-    public static bool IsSecure(Url url)
-    {
-        if (url.Scheme == "https")
-        {
-            return true;
-        }
-
-        if (url.Scheme != "http")
-        {
-            return false;
-        }
-
-        var host = url.Host.Trim('[', ']');
-        return host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-               || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
-               || (IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address));
-    }
+    public static bool IsSecure(Url url) => url.Scheme is "http" or "https" && MixedContent.IsPotentiallyTrustworthy(url);
 
     /// <summary>The registration whose scope is the longest prefix of <paramref name="url"/> (Service Workers, "Match Service Worker Registration").</summary>
     public ServiceWorkerRegistration? Match(Url url)
@@ -302,11 +286,15 @@ internal sealed class ServiceWorkers : IDisposable
     }
 
     /// <summary>A script of a worker (its main script, importScripts) through the workers' loader; null if it did not load with a 2xx.</summary>
-    public async Task<string?> LoadScriptAsync(Url url, CancellationToken cancellationToken)
+    /// <param name="viaHttpCache">
+    /// False for the main script of register and of the update check: it bypasses the HTTP cache (updateViaCache
+    /// "imports"), so a script served with max-age is still checked for a new version; true for importScripts.
+    /// </param>
+    public async Task<string?> LoadScriptAsync(Url url, bool viaHttpCache, CancellationToken cancellationToken)
     {
         try
         {
-            var resource = await Loader().LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(url), cancellationToken,
+            var resource = await Loader(viaHttpCache).LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(url), cancellationToken,
                 new DocumentRequest("GET", [], null) { Headers = [new("Service-Worker", "script")] }).ConfigureAwait(false);
             return resource.Status is >= 200 and < 300 ? System.Text.Encoding.UTF8.GetString(resource.Body) : null;
         }
@@ -352,8 +340,8 @@ internal sealed class ServiceWorkers : IDisposable
     /// A loader for one request of the workers: a loader's own state (its preflight cache) is not safe for concurrent use,
     /// and the workers' requests come from several threads at once.
     /// </summary>
-    private ResourceLoader Loader() =>
-        new(Services.Http, Services.Cookies, Services.HttpCache, Services.LoadFilesThroughHttp);
+    private ResourceLoader Loader(bool viaHttpCache = true) =>
+        new(Services.Http, Services.Cookies, viaHttpCache ? Services.HttpCache : null, Services.LoadFilesThroughHttp);
 
     private ServiceWorkerRegistration? MatchLocked(Url url)
     {
@@ -398,7 +386,7 @@ internal sealed class ServiceWorkers : IDisposable
         }
 
         var newest = Workers(registration) switch { var (i, w, a) => i ?? w ?? a };
-        var text = await LoadScriptAsync(script, CancellationToken.None).ConfigureAwait(false);
+        var text = await LoadScriptAsync(script, viaHttpCache: false, CancellationToken.None).ConfigureAwait(false);
         if (text is null)
         {
             started.TrySetException(new InvalidOperationException($"Failed to load the service worker script {script.Href}."));

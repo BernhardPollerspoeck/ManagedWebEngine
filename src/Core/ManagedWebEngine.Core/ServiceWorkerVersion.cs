@@ -294,7 +294,7 @@ internal sealed class ServiceWorkerVersion
 
         try
         {
-            var load = _owner.LoadScriptAsync(url!, stopped);
+            var load = _owner.LoadScriptAsync(url!, viaHttpCache: true, stopped);
             return load.Wait(timeLeft ?? Timeout.InfiniteTimeSpan, stopped) && load.Result is { } text ? new ScriptSource(text, url!.Href) : null;
         }
         catch (Exception exception) when (exception is AggregateException or OperationCanceledException)

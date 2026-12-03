@@ -6,6 +6,7 @@ using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Net;
+using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script.Jint;
@@ -219,6 +220,7 @@ public sealed class ServiceWorkerTests
     {
         Http = http,
         Html = new AngleSharpHtmlParser(),
+        HttpCache = new MemoryHttpCache(),
         CssParser = new AngleSharpCssParser(),
         StyleEngine = parser => new AngleSharpStyleEngine(parser),
         Script = new JintScriptEngine(),
@@ -247,8 +249,9 @@ public sealed class ServiceWorkerTests
                     "/other.txt" => LocalHttpServer.Response("HTTP/1.1 200 OK", "other", ("Content-Type", "text/plain")),
                     "/live" => LocalHttpServer.Response("HTTP/1.1 200 OK", $"live-{Interlocked.Increment(ref _live)}",
                         ("Content-Type", "text/plain"), ("Cache-Control", "no-store")),
+                    // Fresh for an hour in the HTTP cache: the update check must still see a changed worker script.
                     _ when Files.TryGetValue(path, out var script) => LocalHttpServer.Response("HTTP/1.1 200 OK", script,
-                        ("Content-Type", "text/javascript"), ("Cache-Control", "no-cache")),
+                        ("Content-Type", "text/javascript"), ("Cache-Control", "max-age=3600")),
                     _ => LocalHttpServer.Response("HTTP/1.1 404 Not Found", "", ("Content-Type", "text/plain")),
                 };
                 await socket.SendAsync(response);

@@ -522,9 +522,8 @@ internal sealed class BrowsingContext : IDisposable
             }
 
             LoadedResource resource;
-            // A navigation in the scope of a service worker registration checks for an update, and its active worker
-            // handles the request (#1199); the old document stops being a client.
-            DropServiceWorkerClient();
+            // A navigation in the scope of a service worker registration is handled by its active worker (#1199). The old
+            // document stays a client until the new one replaces it, so a waiting worker keeps waiting through a reload.
             var controller = IsTop && request is null ? _page.ServiceWorkers?.ControllerForNavigation(url!) : null;
             try
             {
@@ -648,6 +647,8 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>Reports the blocked navigation and shows the engine's warning page for the URL check's verdict in place of the document.</summary>
     private async Task ShowUrlWarningAsync(NavigationId navigation, string urlText, Url url, UrlThreat threat, CancellationToken cancellationToken)
     {
+        // An engine page replaces the document: it is no service worker client (#1199).
+        DropServiceWorkerClient();
         var (title, message) = UrlWarningPage.TextOf(threat);
         Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.UnsafeUrl, message));
         var bytes = UrlWarningPage.Build(url.Href, title, message);
@@ -670,6 +671,8 @@ internal sealed class BrowsingContext : IDisposable
     private async Task ShowErrorAsync(NavigationId navigation, string urlText, Url? url, NavigationError error, string message,
         CancellationToken cancellationToken)
     {
+        // An engine page replaces the document: it is no service worker client (#1199).
+        DropServiceWorkerClient();
         Publish(new NavigationFailed(_page.Id, navigation, urlText, error, message));
         Url.TryParse("about:blank", null, out var blank);
         var bytes = ErrorPage.Build(urlText, "This page cannot be shown", message);
@@ -1844,22 +1847,27 @@ internal sealed class BrowsingContext : IDisposable
     };
 
     /// <summary>
-    /// The loaded top-level document becomes a client of the service workers if it is a secure context, controlled by the
-    /// worker that handled its navigation (#1199).
+    /// The loaded top-level document replaces the old one as a client of the service workers: it becomes one if it is a
+    /// secure context, controlled by the worker that handled its navigation (#1199); then the old document stops being one.
     /// </summary>
     private void AddServiceWorkerClient(Url url, ServiceWorkerVersion? controller)
     {
-        if (!IsTop || _page.ServiceWorkers is not { } workers || !ServiceWorkers.IsSecure(url))
+        var previous = _serviceWorkerClient;
+        _serviceWorkerClient = null;
+        if (IsTop && _page.ServiceWorkers is { } workers && ServiceWorkers.IsSecure(url))
         {
-            return;
+            var client = new ServiceWorkerClient(SynchronizationContext.Current!, url, controller)
+            {
+                Console = (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
+            };
+            _serviceWorkerClient = client;
+            workers.AddClient(client);
         }
 
-        var client = new ServiceWorkerClient(SynchronizationContext.Current!, url, controller)
+        if (previous is not null)
         {
-            Console = (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
-        };
-        _serviceWorkerClient = client;
-        workers.AddClient(client);
+            _page.ServiceWorkers?.RemoveClient(previous);
+        }
     }
 
     private void DropServiceWorkerClient()
