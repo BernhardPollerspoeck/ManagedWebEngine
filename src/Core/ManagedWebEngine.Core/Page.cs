@@ -60,9 +60,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private TimeSpan _rasterTime;
 
     public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
-        InProcessConnection connection)
+        InProcessConnection connection, ServiceWorkers? serviceWorkers = null)
     {
         _id = id;
+        ServiceWorkers = serviceWorkers;
         Proxy = ToProxyRoute(proxy);
         Services = services;
         _connection = connection;
@@ -85,6 +86,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     internal NetworkLog Network { get; }
 
     public EngineServices Services { get; }
+
+    /// <summary>The engine's service workers (#1199); null where the engine runs no scripts.</summary>
+    internal ServiceWorkers? ServiceWorkers { get; }
 
     /// <summary>The page's images, shared by all its browsing contexts (one paint backend resolves them).</summary>
     public ImageCache Images { get; }

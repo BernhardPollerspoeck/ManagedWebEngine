@@ -1,0 +1,293 @@
+using System.Text;
+using System.Text.Json;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Net;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script;
+
+namespace ManagedWebEngine.Core;
+
+/// <summary>
+/// One version of a service worker: its script (kept, so an update compares bytes and a restart needs no network), its
+/// state, and while it runs a worker thread with a realm of its own (a <see cref="DedicatedWorker"/> without a page) whose
+/// global scope gets the service worker globals (<see cref="ServiceWorkerScripts.Worker"/>). It starts on demand, when an
+/// event is to be dispatched, and stops after <see cref="ServiceWorkers.IdleTimeout"/> without events.
+/// </summary>
+internal sealed class ServiceWorkerVersion
+{
+    private readonly ServiceWorkers _owner;
+    private readonly Lock _lock = new();
+    private readonly Dictionary<int, TaskCompletionSource<EventOutcome>> _events = [];
+    private DedicatedWorker? _worker;
+    private ScriptCallback? _dispatch;
+    private Timer? _idle;
+    private int _lastEvent;
+    private int _starts;
+
+    public ServiceWorkerVersion(ServiceWorkers owner, ServiceWorkerRegistration registration, Url scriptUrl, string scriptText)
+    {
+        _owner = owner;
+        Registration = registration;
+        ScriptUrl = scriptUrl;
+        ScriptText = scriptText;
+    }
+
+    public ServiceWorkerRegistration Registration { get; }
+
+    public Url ScriptUrl { get; }
+
+    public string ScriptText { get; }
+
+    public ServiceWorkerState State { get; set; } = ServiceWorkerState.Parsed;
+
+    public bool SkipWaiting { get; set; }
+
+    /// <summary>True while the worker's thread runs.</summary>
+    public bool IsRunning
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _worker is not null;
+            }
+        }
+    }
+
+    /// <summary>How often the worker's thread was started (a restart after an idle stop counts).</summary>
+    public int Starts => Volatile.Read(ref _starts);
+
+    /// <summary>The state as <c>ServiceWorker.state</c> names it.</summary>
+    public string StateName => State switch
+    {
+        ServiceWorkerState.Parsed => "parsed",
+        ServiceWorkerState.Installing => "installing",
+        ServiceWorkerState.Installed => "installed",
+        ServiceWorkerState.Activating => "activating",
+        ServiceWorkerState.Activated => "activated",
+        _ => "redundant",
+    };
+
+    /// <summary>The worker is replaced or its registration is gone: it gets no events any more and stops.</summary>
+    public void SetRedundant()
+    {
+        State = ServiceWorkerState.Redundant;
+        Stop();
+    }
+
+    /// <summary>
+    /// Dispatches install or activate (an ExtendableEvent) and waits for the promises given to <c>waitUntil</c>: true if all
+    /// were fulfilled, false if one was rejected or the worker failed.
+    /// </summary>
+    public async Task<bool> DispatchExtendableAsync(string type)
+    {
+        var outcome = await DispatchAsync(type, "null", CancellationToken.None).ConfigureAwait(false);
+        return outcome.Kind == "ok";
+    }
+
+    /// <summary>
+    /// The fetch event of a request of a controlled page (or a navigation in the scope): the response given to
+    /// <c>respondWith</c>, or null if the worker did not respond (the request then goes to the network). A promise given to
+    /// <c>respondWith</c> that rejects, or a value that is no Response, is a network error.
+    /// </summary>
+    public async Task<LoadedResource?> FetchAsync(Url url, string method, IReadOnlyList<KeyValuePair<string, string>> headers, string mode,
+        string destination, CancellationToken cancellationToken)
+    {
+        var request = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["url"] = url.Href, ["method"] = method, ["mode"] = mode, ["destination"] = destination,
+            ["headers"] = headers.Select(h => new[] { h.Key, h.Value }).ToArray(),
+        });
+        var outcome = await DispatchAsync("fetch", request, cancellationToken).ConfigureAwait(false);
+        switch (outcome.Kind)
+        {
+            case "fallback":
+                return null;
+            case "response":
+                var meta = JsonDocument.Parse(outcome.Meta!).RootElement;
+                var responseHeaders = new HeaderList();
+                foreach (var pair in meta.GetProperty("headers").EnumerateArray())
+                {
+                    responseHeaders.Add(pair[0].GetString()!, pair[1].GetString()!);
+                }
+
+                var (mimeType, charset) = ResourceLoader.ParseContentType(responseHeaders.Get("Content-Type"));
+                var responseUrl = meta.GetProperty("url").GetString() is { Length: > 0 } href && Url.TryParse(href, null, out var parsed)
+                    ? parsed!
+                    : url;
+                var body = Encoding.Latin1.GetBytes(outcome.Body ?? string.Empty);
+                return new LoadedResource(responseUrl, meta.GetProperty("status").GetInt32(), mimeType, charset, body)
+                {
+                    Headers = responseHeaders, StatusText = meta.GetProperty("statusText").GetString() ?? string.Empty,
+                };
+            default:
+                throw new NetException(NetErrorKind.Other, $"The service worker {ScriptUrl.Href} failed to respond: {outcome.Meta}");
+        }
+    }
+
+    /// <summary>Stops the worker's thread (idle, redundant, engine gone); events still waiting fail.</summary>
+    public void Stop()
+    {
+        DedicatedWorker? worker;
+        List<TaskCompletionSource<EventOutcome>> pending;
+        lock (_lock)
+        {
+            worker = _worker;
+            _worker = null;
+            _dispatch = null;
+            _idle?.Dispose();
+            _idle = null;
+            pending = [.. _events.Values];
+            _events.Clear();
+        }
+
+        worker?.Terminate();
+        foreach (var waiting in pending)
+        {
+            waiting.TrySetResult(new EventOutcome("failed", "the worker stopped", null));
+        }
+    }
+
+    /// <summary>What the worker's global scope calls: an event finished (ok, failed, fallback, response with meta and body).</summary>
+    internal void Complete(int id, string kind, string? meta, string? body)
+    {
+        TaskCompletionSource<EventOutcome>? waiting;
+        lock (_lock)
+        {
+            if (_events.Remove(id, out waiting) && _events.Count == 0)
+            {
+                ArmIdleTimer();
+            }
+        }
+
+        waiting?.TrySetResult(new EventOutcome(kind, meta, body));
+    }
+
+    /// <summary>The worker's global scope hands over its event dispatcher once its globals are set up.</summary>
+    internal void SetDispatcher(ScriptCallback dispatch)
+    {
+        lock (_lock)
+        {
+            _dispatch = dispatch;
+        }
+    }
+
+    private Task<EventOutcome> DispatchAsync(string type, string json, CancellationToken cancellationToken)
+    {
+        if (State == ServiceWorkerState.Redundant)
+        {
+            return Task.FromResult(new EventOutcome("failed", "the worker is redundant", null));
+        }
+
+        var outcome = new TaskCompletionSource<EventOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        DedicatedWorker worker;
+        int id;
+        lock (_lock)
+        {
+            worker = _worker ??= Start();
+            id = ++_lastEvent;
+            _events[id] = outcome;
+            _idle?.Dispose();
+            _idle = null;
+        }
+
+        worker.Post(runner =>
+        {
+            ScriptCallback? dispatch;
+            lock (_lock)
+            {
+                dispatch = _dispatch;
+            }
+
+            if (dispatch is null)
+            {
+                Complete(id, "failed", "the worker script did not set up its global scope", null);
+                return;
+            }
+
+            runner.Call(dispatch, type, id, json);
+        });
+        if (cancellationToken.CanBeCanceled)
+        {
+            var registration = cancellationToken.Register(() => Complete(id, "failed", "canceled", null));
+            _ = outcome.Task.ContinueWith(_ => registration.Dispose(), TaskScheduler.Default);
+        }
+
+        return outcome.Task;
+    }
+
+    /// <summary>Starts the worker's thread: its realm gets the service worker globals, then the kept script runs.</summary>
+    private DedicatedWorker Start()
+    {
+        Interlocked.Increment(ref _starts);
+        var services = _owner.Services;
+        var (pagePort, workerPort) = ScriptMessagePort.CreatePair();
+        var url = ScriptUrl.Href;
+        return new DedicatedWorker(url, new ScriptWorkerOptions(false, string.Empty), pagePort, workerPort,
+            created =>
+            {
+                var runner = new ScriptRunner(services.Script!, new Document(ScriptUrl), services.Html, services.CssParser,
+                    services.StyleEngine(services.CssParser), services.ScriptLimits, Console,
+                    ScriptRunner.ResolveWorkerModule,
+                    (href, timeLeft) => LoadImportedScript(href, timeLeft, created.Cancellation),
+                    (request, abort) => _owner.FetchForWorkerAsync(Registration, request, abort),
+                    _ => Task.FromResult<ScriptSource?>(new ScriptSource(ScriptText, url)),
+                    worker: created);
+                runner.InstallServiceWorkerScope(this, _owner);
+                return runner;
+            },
+            _ => Task.FromResult<ScriptSource?>(new ScriptSource(ScriptText, url)),
+            error => Console(ConsoleLevel.Error, $"Uncaught {error.Message}", error.Url, error.Line),
+            fault => Console(ConsoleLevel.Error, $"The service worker {url} failed: {fault.Message}", url, 0));
+    }
+
+    private ScriptSource? LoadImportedScript(string href, TimeSpan? timeLeft, CancellationToken stopped)
+    {
+        if (!Url.TryParse(href, ScriptUrl, out var url))
+        {
+            return null;
+        }
+
+        try
+        {
+            var load = _owner.LoadScriptAsync(url!, stopped);
+            return load.Wait(timeLeft ?? Timeout.InfiniteTimeSpan, stopped) && load.Result is { } text ? new ScriptSource(text, url!.Href) : null;
+        }
+        catch (Exception exception) when (exception is AggregateException or OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The worker's console lines go to the pages in its scope.</summary>
+    private void Console(ConsoleLevel level, string text, string source, int line)
+    {
+        foreach (var client in _owner.ClientsOf(Registration))
+        {
+            client.Post(() => client.Console(level, text, source, line));
+        }
+    }
+
+    private void ArmIdleTimer()
+    {
+        _idle?.Dispose();
+        _idle = _worker is null ? null : new Timer(_ =>
+        {
+            DedicatedWorker? idle = null;
+            lock (_lock)
+            {
+                if (_events.Count == 0 && _worker is not null)
+                {
+                    idle = _worker;
+                    _worker = null;
+                    _dispatch = null;
+                }
+            }
+
+            idle?.Terminate();
+        }, null, _owner.IdleTimeout, Timeout.InfiniteTimeSpan);
+    }
+
+    private sealed record EventOutcome(string Kind, string? Meta, string? Body);
+}

@@ -82,7 +82,7 @@ internal sealed partial class ScriptRunner
     }
 
     /// <summary>A module specifier in a worker: a URL, or a path relative to the referrer; a bare specifier names nothing.</summary>
-    private static string? ResolveWorkerModule(string specifier, string referrerUrl)
+    internal static string? ResolveWorkerModule(string specifier, string referrerUrl)
     {
         if (specifier.StartsWith('/') || specifier.StartsWith("./", StringComparison.Ordinal)
             || specifier.StartsWith("../", StringComparison.Ordinal))

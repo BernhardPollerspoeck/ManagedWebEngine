@@ -8,6 +8,7 @@ using ManagedWebEngine.Paint;
 using ManagedWebEngine.Script;
 using ManagedWebEngine.Text;
 using ManagedWebEngine.UrlCheck;
+using ManagedWebEngine.WebApi;
 
 namespace ManagedWebEngine.Core;
 
@@ -27,6 +28,12 @@ public sealed record EngineServices
 
     /// <summary>The HTTP cache shared by the engine's pages; without one every request goes to the network.</summary>
     public IHttpCache? HttpCache { get; init; }
+
+    /// <summary>
+    /// The storage of the Cache API (<c>caches</c>, #1199), shared by the engine's pages and service workers; without one the
+    /// <c>caches</c> global is missing.
+    /// </summary>
+    public ICacheStore? CacheStore { get; init; }
 
     /// <summary>
     /// file: URLs go to <see cref="Http"/> instead of being read here: a sandboxed renderer sees no user files, and its network

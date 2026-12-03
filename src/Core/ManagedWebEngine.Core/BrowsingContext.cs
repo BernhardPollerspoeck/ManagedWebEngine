@@ -43,6 +43,7 @@ internal sealed class BrowsingContext : IDisposable
     private ScriptRunner? _scripts;
     private Action? _createScripts;
     private ImportMap _importMap = new();
+    private ServiceWorkerClient? _serviceWorkerClient;
 
     // The referrer policy of the shown document (meta name=referrer, else the Referrer-Policy header of its response, else
     // its parent's for about: documents), and the header's policy of the response that is being shown.
@@ -57,6 +58,10 @@ internal sealed class BrowsingContext : IDisposable
         Depth = parent is null ? 0 : parent.Depth + 1;
         var services = page.Services;
         _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp, page.Network);
+        if (parent is null && page.ServiceWorkers is not null)
+        {
+            _loader.Intercept = InterceptAsync;
+        }
         _styleEngine = services.StyleEngine(services.CssParser);
         Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images);
     }
@@ -160,6 +165,11 @@ internal sealed class BrowsingContext : IDisposable
             (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken),
             href => LoadWorkerScriptAsync(created!, href, document, cancellationToken), this,
             connectWebSocket: (url, protocols, abort) => ConnectWebSocketForScriptAsync(url, protocols, document, abort, cancellationToken));
+        if (_page.ServiceWorkers is { } serviceWorkers && _serviceWorkerClient is { } client && client.Url.Equals(document.Url))
+        {
+            created.InstallServiceWorkerContainer(serviceWorkers, client);
+        }
+
         if (IsTop)
         {
             foreach (var source in _page.InitScripts)
@@ -417,6 +427,7 @@ internal sealed class BrowsingContext : IDisposable
 
         _scripts?.Dispose();
         _scripts = null;
+        DropServiceWorkerClient();
         if (Container is { } iframe)
         {
             _page.Unregister(iframe, this);
@@ -484,11 +495,18 @@ internal sealed class BrowsingContext : IDisposable
             }
 
             LoadedResource resource;
+            // A navigation in the scope of a service worker registration checks for an update, and its active worker
+            // handles the request (#1199); the old document stops being a client.
+            DropServiceWorkerClient();
+            var controller = IsTop && request is null ? _page.ServiceWorkers?.ControllerForNavigation(url!) : null;
             try
             {
                 // Every redirect target is checked too, before it is requested (skipUrlCheck covers only the first URL).
-                resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
-                    beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync);
+                resource = (controller is null
+                               ? null
+                               : await controller.FetchAsync(url!, "GET", [], "navigate", "document", cancellationToken))
+                           ?? await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
+                               beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync);
             }
             catch (UnsafeRedirectException blocked)
             {
@@ -520,6 +538,7 @@ internal sealed class BrowsingContext : IDisposable
             }
 
             Publish(new NavigationCommitted(_page.Id, navigation, resource.Url.Href, resource.Status));
+            AddServiceWorkerClient(resource.Url, controller);
             _responseReferrerPolicy = Referrers.ParseHeader(resource.Headers.Get("Referrer-Policy"));
             await ShowDocumentAsync(parsed.Document, null, cancellationToken);
         }
@@ -1541,4 +1560,52 @@ internal sealed class BrowsingContext : IDisposable
         NetErrorKind.UnsupportedScheme => NavigationError.UnsupportedScheme,
         _ => NavigationError.Other,
     };
+
+    /// <summary>
+    /// The loaded top-level document becomes a client of the service workers if it is a secure context, controlled by the
+    /// worker that handled its navigation (#1199).
+    /// </summary>
+    private void AddServiceWorkerClient(Url url, ServiceWorkerVersion? controller)
+    {
+        if (!IsTop || _page.ServiceWorkers is not { } workers || !ServiceWorkers.IsSecure(url))
+        {
+            return;
+        }
+
+        var client = new ServiceWorkerClient(SynchronizationContext.Current!, url, controller)
+        {
+            Console = (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
+        };
+        _serviceWorkerClient = client;
+        workers.AddClient(client);
+    }
+
+    private void DropServiceWorkerClient()
+    {
+        if (_serviceWorkerClient is { } client)
+        {
+            _serviceWorkerClient = null;
+            _page.ServiceWorkers?.RemoveClient(client);
+        }
+    }
+
+    /// <summary>A request of the document goes to its controlling service worker first (#1199); null: to the network.</summary>
+    private Task<LoadedResource?> InterceptAsync(Url url, RequestDestination destination, DocumentRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (_serviceWorkerClient?.Controller is not { State: not ServiceWorkerState.Redundant } controller)
+        {
+            return Task.FromResult<LoadedResource?>(null);
+        }
+
+        var name = destination switch
+        {
+            RequestDestination.Style => "style",
+            RequestDestination.Image => "image",
+            RequestDestination.Font => "font",
+            _ => string.Empty,
+        };
+        return controller.FetchAsync(url, request?.Method.ToUpperInvariant() ?? "GET", request?.Headers ?? [],
+            request is null ? "no-cors" : "cors", name, cancellationToken);
+    }
 }
