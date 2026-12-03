@@ -106,6 +106,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             {
                 case Resize resize:
                     page.Create = page.Create with { Width = resize.Width, Height = resize.Height, DeviceScale = resize.DeviceScale };
+                    // A new scale (zoom, another screen) also changes the device size of the page's remote frames.
+                    foreach (var frame in page.Frames.Values)
+                    {
+                        SizeFrame(page, frame);
+                    }
+
                     break;
                 case SetProxy proxy:
                     page.Create = page.Create with { Proxy = proxy.Proxy };
@@ -128,14 +134,24 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     _buffers.Where(b => b.Value.Page == message.Page).Select(b => b.Key).ToList().ForEach(index => _buffers.Remove(index));
                     return ValueTask.CompletedTask;
                 case FrameAck ack:
-                    foreach (var (index, _) in _buffers.Where(b => b.Value.Page == ack.Page && b.Value.FrameId == ack.FrameId).ToList())
+                    var fromRenderer = false;
+                    foreach (var (index, buffer) in _buffers.Where(b => b.Value.Page == ack.Page && b.Value.FrameId == ack.FrameId).ToList())
                     {
                         _buffers.Remove(index);
+                        fromRenderer |= buffer.Renderer is not null;
                     }
 
-                    if (page.Composited)
+                    if (page.Composited && !fromRenderer)
                     {
-                        // The manager acknowledged the renderer's frame itself when it composited it.
+                        // A composite: the manager acknowledged the renderer's frame itself; the next composite may go out
+                        // now, with the pixels that arrived meanwhile.
+                        page.CompositeOut = false;
+                        if (page.CompositeDue)
+                        {
+                            page.CompositeDue = false;
+                            Compose(page);
+                        }
+
                         return ValueTask.CompletedTask;
                     }
 
@@ -400,11 +416,10 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     // own, with a renderer process of its own, at the iframe's size and the page's scale and proxy.
     private void FrameChanged(PageState page, RemoteFrameChanged changed)
     {
-        var width = (int)Math.Ceiling(changed.Width);
-        var height = (int)Math.Ceiling(changed.Height);
         if (!page.Frames.TryGetValue(changed.Frame, out var frame))
         {
             var id = new PageId(-++_nextFramePage);
+            var (width, height) = DeviceSize(changed, page.Create.DeviceScale);
             var child = new PageState(new CreatePage(id, width, height, page.Create.DeviceScale, page.Create.Proxy))
             {
                 Owner = page,
@@ -420,12 +435,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         var previous = frame.Place;
         frame.Place = changed;
         var framePage = frame.Child;
-        if (!framePage.Crashed && (width != framePage.Create.Width || height != framePage.Create.Height))
-        {
-            framePage.Create = framePage.Create with { Width = width, Height = height };
-            Send(framePage, new Resize(framePage.Create.Page, width, height, framePage.Create.DeviceScale));
-        }
-
+        SizeFrame(page, frame);
         if (!framePage.Crashed && changed.Url != previous.Url)
         {
             framePage.Url = changed.Url;
@@ -433,6 +443,30 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
 
         Compose(page);
+    }
+
+    // The device size of a remote frame's frame page: its iframe's content box (CSS px) at the page's scale. The frame page
+    // gets the same scale, so its viewport is the content box in CSS px, as for an iframe in the process.
+    private static (int Width, int Height) DeviceSize(RemoteFrameChanged place, float scale) =>
+        ((int)MathF.Ceiling(place.Width * scale), (int)MathF.Ceiling(place.Height * scale));
+
+    // Called under _lock: the frame page follows its iframe's size and the page's scale, and so do its own remote frames.
+    private static void SizeFrame(PageState page, FrameState frame)
+    {
+        var framePage = frame.Child;
+        var scale = page.Create.DeviceScale;
+        var (width, height) = DeviceSize(frame.Place, scale);
+        if (framePage.Crashed || (width, height, scale) == (framePage.Create.Width, framePage.Create.Height, framePage.Create.DeviceScale))
+        {
+            return;
+        }
+
+        framePage.Create = framePage.Create with { Width = width, Height = height, DeviceScale = scale };
+        Send(framePage, new Resize(framePage.Create.Page, width, height, scale));
+        foreach (var inner in framePage.Frames.Values)
+        {
+            SizeFrame(framePage, inner);
+        }
     }
 
     // Called under _lock: input the page hands to one of its remote frames goes to the frame page's renderer.
@@ -502,6 +536,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             return;
         }
 
+        if (page.Owner is null && page.CompositeOut)
+        {
+            // The host has not acknowledged the last composite yet: the next one goes out with its FrameAck, with the newest
+            // pixels, so a frame that animates fast does not flood the host.
+            page.CompositeDue = true;
+            return;
+        }
+
         var pixels = (byte[])basePixels.Clone();
         var stride = baseFrame.Buffer.Stride;
         var scale = baseFrame.DeviceScale;
@@ -538,6 +580,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             return;
         }
 
+        page.CompositeOut = true;
         var index = _nextBuffer++ & int.MaxValue;
         var id = ++page.HostFrameId;
         var handle = new FrameBufferHandle(index, stride, pixels.Length);
@@ -618,6 +661,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         public byte[]? Base { get; set; }
 
         public FrameReady? BaseFrame { get; set; }
+
+        /// <summary>A composite went to the host and waits for its FrameAck; another one is due once it arrives.</summary>
+        public bool CompositeOut { get; set; }
+
+        public bool CompositeDue { get; set; }
 
         /// <summary>The id of the last frame the host got for the page.</summary>
         public long HostFrameId { get; set; }
