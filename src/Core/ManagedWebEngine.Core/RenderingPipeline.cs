@@ -150,7 +150,9 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
         var start = Stopwatch.GetTimestamp();
         var inputs = new PaintInputs(viewport, devicePixelRatio, scroll, selection, highlight, Snapshot(scrollOffsets));
-        var displayList = allowCompositing && _layerStyles is { } styles && _lastList is { } last && inputs.SameFrameAs(_lastInputs)
+        // The inspector's overlay follows the highlighted box, so a frame with it always paints.
+        var displayList = allowCompositing && highlight is null && _layerStyles is { } styles && _lastList is { } last
+            && inputs.SameFrameAs(_lastInputs)
             ? paintPhase.UpdateLayers(last, styles)
             : null;
         _layerStyles = null;
