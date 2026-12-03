@@ -27,6 +27,7 @@ internal sealed class IndexedDbBindings
     private readonly IScriptHost _host;
     private readonly JintRealm _realm;
     private readonly Dictionary<int, IIndexedDbDatabase> _databases = [];
+    private readonly Dictionary<IIndexedDbDatabase, int> _handles = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<int, IIndexedDbTransaction> _transactions = [];
     private readonly JsValue _isView;
     private IIndexedDbOrigin? _origin;
@@ -45,16 +46,29 @@ internal sealed class IndexedDbBindings
             [.. (Origin()?.Databases ?? []).Select(d => (JsValue)new JsArray(_engine, [d.Name, d.Version]))])));
         native.Set("open", Function("open", (_, a) =>
         {
-            _databases[++_lastHandle] = Origin()!.Open(Text(a, 0));
-            return _lastHandle;
+            // One handle per database object, so opening again and again does not pile up handles.
+            var database = Origin()!.Open(Text(a, 0));
+            if (!_handles.TryGetValue(database, out var handle))
+            {
+                _handles[database] = handle = ++_lastHandle;
+                _databases[handle] = database;
+            }
+
+            return handle;
         }));
         native.Set("version", Function("version", (_, a) => _databases[Handle(a, 0)].Version));
         native.Set("remove", Function("remove", (_, a) =>
         {
             var origin = Origin()!;
             var name = Text(a, 0);
-            var version = origin.Open(name).Version;
+            var database = origin.Open(name);
+            var version = database.Version;
             origin.Delete(name);
+            if (_handles.Remove(database, out var handle))
+            {
+                _databases.Remove(handle);
+            }
+
             return version;
         }));
         native.Set("schema", Function("schema", (_, a) => Schema(TypeConverter.ToBoolean(a[1]) ? Tx(a).Stores : _databases[Handle(a, 0)].Stores)));
@@ -110,8 +124,15 @@ internal sealed class IndexedDbBindings
                 : JsValue.Null));
         native.Set("commit", Function("commit", (_, a) => Void(() =>
         {
-            Tx(a).Commit();
-            _transactions.Remove(Handle(a, 0));
+            try
+            {
+                Tx(a).Commit();
+            }
+            finally
+            {
+                // A commit that fails has undone the transaction: it is over either way.
+                _transactions.Remove(Handle(a, 0));
+            }
         })));
         native.Set("abort", Function("abort", (_, a) => Void(() =>
         {
@@ -145,6 +166,11 @@ internal sealed class IndexedDbBindings
             catch (KeyNotFoundException exception)
             {
                 throw Error("NotFoundError", exception.Message);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // The backend could not read or write its storage (a full disk, a file another program holds).
+                throw Error("UnknownError", exception.Message);
             }
         });
 
@@ -482,7 +508,22 @@ internal sealed class IndexedDbBindings
             if (!registry.has(name)) registry.set(name, { connections: new Set(), queue: [], transactions: [] });
             return registry.get(name);
           };
-          const runQueue = (e) => { if (e.queue.length > 0 && !e.queue[0].running) { e.queue[0].running = true; task(() => e.queue[0].run()); } };
+          // Runs the next open or delete request; one the backend fails (it cannot read its storage) ends with that error.
+          const runQueue = (e) => {
+            if (e.queue.length === 0 || e.queue[0].running) return;
+            const item = e.queue[0];
+            item.running = true;
+            task(() => {
+              try { item.run(); } catch (err) {
+                const s = S(item.request);
+                s.done = true;
+                s.result = undefined;
+                s.error = err;
+                fire([item.request], 'error', true, true);
+                finishQueued(e);
+              }
+            });
+          };
           const finishQueued = (e) => { e.queue.shift(); runQueue(e); };
           // Fires versionchange at the other open connections, then blocked at the request while any stays open, then runs next().
           const whenClosed = (e, request, except, oldVersion, newVersion, next) => {
@@ -508,7 +549,7 @@ internal sealed class IndexedDbBindings
               if (!native.available()) throw error('SecurityError', "Failed to execute 'open' on 'IDBFactory': Access to the IndexedDB API is denied in this context.");
               const request = new IDBOpenDBRequest(secret);
               const e = entry(name);
-              e.queue.push({ run: () => openDatabase(e, name, version, request) });
+              e.queue.push({ request, run: () => openDatabase(e, name, version, request) });
               runQueue(e);
               return request;
             }
@@ -519,14 +560,20 @@ internal sealed class IndexedDbBindings
               const request = new IDBOpenDBRequest(secret);
               const e = entry(name);
               e.queue.push({
+                request,
                 run: () => {
                   const handle = native.open(name);
                   const oldVersion = native.version(handle);
                   whenClosed(e, request, null, oldVersion, null, () => {
-                    native.remove(name);
                     const s = S(request);
                     s.done = true;
                     s.result = undefined;
+                    try { native.remove(name); } catch (err) {
+                      s.error = err;
+                      fire([request], 'error', true, true);
+                      finishQueued(e);
+                      return;
+                    }
                     fire([request], 'success', false, false, { oldVersion, newVersion: null });
                     finishQueued(e);
                   });
@@ -760,7 +807,14 @@ internal sealed class IndexedDbBindings
             for (const other of e.transactions) if (other.handle === null && !other.active) pump(other);
           }
           function commitTransaction(t) {
-            native.commit(t.handle);
+            try {
+              native.commit(t.handle);
+            } catch (e) {
+              // Not kept (the backend undid it): the transaction aborts with that error.
+              t.handle = null;
+              abortTransaction(t, e);
+              return;
+            }
             finish(t);
             fire([t.self], 'complete', false, false);
             if (t.upgrade) {

@@ -165,7 +165,49 @@ public sealed class IndexedDbTests
         ], log);
     }
 
-    private static async Task<List<string>> Run(string script)
+    [Fact]
+    public async Task A_commit_the_disk_refuses_aborts_the_transaction_with_an_unknown_error()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "mwe-idb-core-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var backend = new FileIndexedDbBackend(folder);
+            void Prepare(string origin)
+            {
+                var database = backend.Open(origin).Open("disk");
+                var upgrade = database.Begin(versionChange: true);
+                upgrade.SetVersion(1);
+                upgrade.CreateStore("s", null, autoIncrement: true);
+                upgrade.Commit();
+                File.SetAttributes(backend.PathOf(origin, "disk"), FileAttributes.ReadOnly);
+            }
+
+            var log = await Run("""
+                const db = await req(indexedDB.open('disk', 1));
+                const tx = db.transaction('s', 'readwrite');
+                tx.objectStore('s').add('lost');
+                log('commit', await done(tx));
+                const read = db.transaction('s');
+                log('count', await req(read.objectStore('s').count()));
+                """, backend, Prepare);
+
+            Assert.Equal(["commit abort UnknownError", "count 0"], log);
+        }
+        finally
+        {
+            foreach (var file in Directory.Exists(folder) ? Directory.GetFiles(folder, "*", SearchOption.AllDirectories) : [])
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
+    private static async Task<List<string>> Run(string script, WebApi.IIndexedDbBackend? backend = null, Action<string>? prepare = null)
     {
         var page = "<!DOCTYPE html><script>" + Helpers + "(async () => { try {\n" + script + "\n} catch (e) { log('failed', e && e.name, e && e.message); } log('end'); })();</script>";
         await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", page, ("Content-Type", "text/html; charset=utf-8")));
@@ -174,9 +216,10 @@ public sealed class IndexedDbTests
             Http = new HttpClientTransport(),
             Html = new AngleSharpHtmlParser(),
             Script = new JintScriptEngine(),
-            IndexedDb = new MemoryIndexedDbBackend(),
+            IndexedDb = backend ?? new MemoryIndexedDbBackend(),
         });
         var token = TestContext.Current.CancellationToken;
+        prepare?.Invoke(server.Url("/").TrimEnd('/'));
         await connection.SendAsync(new CreatePage(new PageId(1), 400, 300, 1), token);
         await connection.SendAsync(new Navigate(new PageId(1), new NavigationId(1), server.Url("/")), token);
         var log = new List<string>();

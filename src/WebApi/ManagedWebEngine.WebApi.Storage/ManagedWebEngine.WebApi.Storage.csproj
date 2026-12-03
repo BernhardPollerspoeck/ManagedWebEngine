@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.WebApi.Storage</RootNamespace>
-    <Description>The storage backends of ManagedWebEngine's localStorage: in memory, and as one JSON file per origin in a folder the host names.</Description>
+    <Description>The storage backends of ManagedWebEngine: localStorage in memory and as one JSON file per origin, and IndexedDB in memory and as one append-only log per database, in a folder the host names.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
