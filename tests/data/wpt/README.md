@@ -1,6 +1,6 @@
-# web-platform-tests reftests (vendored subset)
+# web-platform-tests (vendored subset)
 
-The reftests of [web-platform-tests](https://github.com/web-platform-tests/wpt) that need no JavaScript, run by
+Reftests and testharness.js tests of [web-platform-tests](https://github.com/web-platform-tests/wpt), run by
 `tests/ManagedWebEngine.Conformance.Wpt` inside `tests/run-autotest.sh`.
 
 - Upstream: https://github.com/web-platform-tests/wpt
@@ -12,8 +12,16 @@ The reftests of [web-platform-tests](https://github.com/web-platform-tests/wpt) 
   `<link rel=mismatch>`) whose page and whole reference chain contain no `<script>` and no testharness.js, its
   references, and the files they use (style sheets, images, fonts found in `href`, `src`, `url()` and `@import`,
   also outside the directories, e.g. `css/support/`, `images/`), plus `fonts/Ahem.ttf` and `fonts/ahem.css`.
-- Left out: tests that need JavaScript (testharness.js tests and reftests with a script in the page or a reference;
-  listed in `needs-javascript.txt`, counted in the report); `-print`, `-manual` and `-crash` tests and paged-media
+- JavaScript (#1178), at the same commit: every test that the first selection left out because it needs JavaScript
+  (testharness.js tests and reftests with a script in the page or a reference chain of the directories above), and
+  the JavaScript directories `dom/nodes`, `dom/events` and `html/dom` (only these): their testharness.js tests and
+  reftests and all their non-test files (support pages and scripts the tests load from script). With them the files the
+  pages, references and style sheets name in `src`, `href`, `data`, `url()` and `@import`, recursively, also outside the
+  directories (e.g. `/common/`, `/resources/`), and `resources/testharness.js`.
+- `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
+  subtest result to the console as one line (`wpt-testharness-result {json}`) for the runner. Keep it when updating.
+- Left out: the `.any.js`, `.window.js` and `.worker.js` tests of the JavaScript directories (they need the WPT
+  server's generated wrapper pages; listed in `needs-javascript.txt`, counted in the report); `-print`, `-manual` and `-crash` tests and paged-media
   tests; tentative tests (`tentative` in the file name or a `tentative/` folder: behaviour not specified yet);
   `.sub.` tests (they need the WPT server's template substitution such as `{{host}}` or `?pipe=`, which the runner's
   static server does not do); and every other WPT directory. A tentative file can still be here as the reference of a
@@ -23,5 +31,6 @@ The reftests of [web-platform-tests](https://github.com/web-platform-tests/wpt) 
 
 `.gitattributes` keeps every file byte for byte (no line-ending conversion).
 
-To update: check out the new commit, rerun the selection above over the same directories, replace this folder, update
-the commit here and `tests/ManagedWebEngine.Conformance.Wpt/baseline.txt`.
+To update: check out the new commit, rerun the selection above over the same directories, replace this folder (keeping
+our `resources/testharnessreport.js`), update the commit here, `needs-javascript.txt` and the baselines in
+`tests/ManagedWebEngine.Conformance.Wpt/` (`baseline.txt`, `baseline-testharness.txt`, `baseline-testharness-all.txt`).
