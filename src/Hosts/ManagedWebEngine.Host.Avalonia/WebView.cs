@@ -42,6 +42,7 @@ public sealed class WebView : Control
         AvaloniaProperty.RegisterDirect<WebView, double>(nameof(ZoomFactor), o => o.ZoomFactor, (o, v) => o.ZoomFactor = v, 1);
 
     private readonly NavigationHistory _history = new();
+    private int _sentHistoryLength = 1;
     private readonly PageSurface _surface;
     private readonly ScrollBar _scrollBar = new() { Orientation = Orientation.Vertical, Minimum = 0, Maximum = 0, AllowAutoHide = false };
     private readonly Border _crashPage;
@@ -237,22 +238,30 @@ public sealed class WebView : Control
         SendNavigate(url);
     }
 
-    public void GoBack()
-    {
-        if (_history.GoBack() is { } url)
-        {
-            OnHistoryChanged();
-            SendNavigate(url);
-        }
-    }
+    public void GoBack() => Go(-1);
 
-    public void GoForward()
+    public void GoForward() => Go(1);
+
+    /// <summary>
+    /// Moves through the history: to an entry of the shown document with <see cref="PopState"/> (no load), to any other with a
+    /// navigation. Nothing happens beyond the ends of the history.
+    /// </summary>
+    private void Go(int delta)
     {
-        if (_history.GoForward() is { } url)
+        if (_history.Go(delta) is not { } target)
         {
-            OnHistoryChanged();
-            SendNavigate(url);
+            return;
         }
+
+        OnHistoryChanged();
+        if (target.SameDocument && IsPageCreated && !IsCrashed)
+        {
+            SetSource(target.Entry.Url);
+            Send(new PopState(_page, target.Entry.Url, target.Entry.State));
+            return;
+        }
+
+        SendNavigate(target.Entry.Url);
     }
 
     /// <summary>Navigates to the current URL again; after a crash this starts a new renderer for the page.</summary>
@@ -442,6 +451,36 @@ public sealed class WebView : Control
 
                 break;
 
+            case NavigationRequested requested:
+                // A script set location: a new entry, or with Replace the current one replaced (location.replace, reload).
+                if (requested.Replace)
+                {
+                    _history.Replace(requested.Url);
+                }
+                else
+                {
+                    _history.Push(requested.Url);
+                }
+
+                OnHistoryChanged();
+                SendNavigate(requested.Url);
+                break;
+
+            case HistoryEntryChanged entry:
+                // pushState, replaceState or a fragment navigation: the history and the address follow, nothing loads.
+                _history.PushSameDocument(entry.Url, entry.State, entry.Replace);
+                OnHistoryChanged();
+                SetSource(entry.Url);
+                break;
+
+            case HistoryTraversalRequested traversal when traversal.Delta == 0:
+                Reload();
+                break;
+
+            case HistoryTraversalRequested traversal:
+                Go(traversal.Delta);
+                break;
+
             case FormSubmitted form:
                 // A submitted form: a new history entry, loaded with the form's method and body (the engine resends a POST on reload).
                 _history.Push(form.Url);
@@ -590,6 +629,11 @@ public sealed class WebView : Control
     {
         CanGoBack = _history.CanGoBack;
         CanGoForward = _history.CanGoForward;
+        if (IsPageCreated && _history.Count != _sentHistoryLength)
+        {
+            _sentHistoryLength = _history.Count;
+            Send(new SetHistoryLength(_page, _history.Count));
+        }
     }
 
     /// <summary>The scrollbar works in CSS px: the viewport's height in CSS px is its height in DIPs divided by the zoom.</summary>

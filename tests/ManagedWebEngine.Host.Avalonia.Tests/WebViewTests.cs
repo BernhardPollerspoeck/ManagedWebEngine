@@ -130,6 +130,38 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task Push_state_and_back_follow_in_the_history_and_address_and_go_back_with_popstate() => Run((view, engine) =>
+    {
+        // The page pushed an entry with state, then replaced it: no load, the address follows.
+        var navigations = engine.Sent.OfType<Navigate>().Count();
+        engine.Deliver(new HistoryEntryChanged(Page, "https://start.test/p1", "{\"n\":1}", false));
+        engine.Deliver(new HistoryEntryChanged(Page, "https://start.test/p1?x", "{\"n\":2}", true));
+        Pump(() => view.Source == "https://start.test/p1?x");
+        Assert.Equal(["https://start.test/", "https://start.test/p1?x"], view.History.Entries);
+        Assert.True(view.CanGoBack);
+        Assert.Equal(new SetHistoryLength(Page, 2), engine.Sent.OfType<SetHistoryLength>().Last());
+
+        // Back (the page's history.back()) goes to the first entry of the same document: popstate without state, no load.
+        engine.Deliver(new HistoryTraversalRequested(Page, -1));
+        Pump(() => view.Source == "https://start.test/");
+        Assert.Equal(new PopState(Page, "https://start.test/", null), engine.Sent.OfType<PopState>().Last());
+        view.GoForward();
+        Assert.Equal(new PopState(Page, "https://start.test/p1?x", "{\"n\":2}"), engine.Sent.OfType<PopState>().Last());
+        Assert.Equal(navigations, engine.Sent.OfType<Navigate>().Count());
+
+        // location.assign loads a new document; back from it to a pushed entry of the old document loads that document.
+        engine.Deliver(new NavigationRequested(Page, "https://other.test/", false));
+        Pump(() => LastNavigate(engine).Url == "https://other.test/");
+        view.GoBack();
+        Assert.Equal("https://start.test/p1?x", LastNavigate(engine).Url);
+
+        // location.replace replaces the current entry.
+        engine.Deliver(new NavigationRequested(Page, "https://start.test/replaced", true));
+        Pump(() => LastNavigate(engine).Url == "https://start.test/replaced");
+        Assert.Equal(["https://start.test/", "https://start.test/replaced", "https://other.test/"], view.History.Entries);
+    });
+
+    [Fact]
     public Task A_submitted_form_navigates_with_its_method_and_body_into_a_new_history_entry() => Run((view, engine) =>
     {
         engine.Deliver(new FormSubmitted(Page, "https://start.test/echo", "POST", [97, 61, 49], "application/x-www-form-urlencoded"));
