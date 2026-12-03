@@ -278,7 +278,9 @@ internal sealed class BrowsingContext : IDisposable
             url = "about:blank";
         }
 
-        if (IsCrossSite(url))
+        // An iframe that mixed content blocks never goes to a process of its own: it navigates here, where the loader blocks
+        // it with the document around it as the client (an http iframe of an https page is always cross-site).
+        if (IsCrossSite(url) && !IsBlockedMixedContent(url))
         {
             // Site isolation: the document of another site runs in its own process; this context only keeps its place.
             Stop();
@@ -312,6 +314,11 @@ internal sealed class BrowsingContext : IDisposable
 
         return false;
     }
+
+    /// <summary>True if <paramref name="url"/> as this iframe's document is mixed content of the document around it, which blocks it.</summary>
+    private bool IsBlockedMixedContent(string url) =>
+        Parent?.Document?.Origin is { } client && Url.TryParse(url, null, out var target)
+        && MixedContent.Check(client, target!, RequestDestination.Document) == MixedContent.Verdict.Blocked;
 
     /// <summary>The process manager's news about this remote frame: its document loaded, or its process died.</summary>
     public void RemoteFrameStateChanged(RemoteFrameState state)
