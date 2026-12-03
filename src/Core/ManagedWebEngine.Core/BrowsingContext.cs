@@ -391,6 +391,9 @@ internal sealed class BrowsingContext : IDisposable
     private CookieContext DocumentCookies => IsTop ? CookieContext.Navigation : new CookieContext(TopDocumentUrl, false);
 
     /// <summary>The cookie context of a subresource of <paramref name="document"/>: the site for cookies is the top-level document.</summary>
+    /// <summary>The cookie context of <c>document.cookie</c> in <paramref name="document"/> (#1195).</summary>
+    internal CookieContext ScriptCookies(Document document) => CookieContext.Script(IsTop ? document.Url : TopDocumentUrl ?? document.Url);
+
     private CookieContext SubresourceCookies(Document document) => CookieContext.Subresource(IsTop ? document.Url : TopDocumentUrl ?? document.Url);
 
     /// <summary>Cancels the running navigation and its outstanding loads, also those of the nested contexts.</summary>

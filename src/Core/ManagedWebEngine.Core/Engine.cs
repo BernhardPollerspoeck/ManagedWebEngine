@@ -11,11 +11,13 @@ internal sealed class Engine : IAsyncDisposable
     private readonly InProcessConnection _connection;
     private readonly EngineThread _thread;
     private readonly Dictionary<PageId, Page> _pages = [];
+    private readonly WebStorage _storage;
 
     public Engine(EngineServices services, InProcessConnection connection)
     {
         Services = services;
         _connection = connection;
+        _storage = new WebStorage(services.Storage);
         _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: RenderPages, onError: ReportFault);
     }
 
@@ -46,7 +48,7 @@ internal sealed class Engine : IAsyncDisposable
         {
             case CreatePage create:
                 _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy, Services,
-                    _connection);
+                    _connection, _storage);
                 _connection.Publish(new PageCreated(create.Page));
                 break;
 

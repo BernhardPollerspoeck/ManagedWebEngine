@@ -321,12 +321,13 @@ internal static class NetworkWire
         }
 
         writer.Write(context.IsTopLevelNavigation);
+        writer.Write(context.FromScript);
     }
 
     public static CookieContext ReadCookieContext(this BinaryReader reader)
     {
         var site = reader.ReadBoolean() ? reader.ReadUrl() : null;
-        return new CookieContext(site, reader.ReadBoolean());
+        return new CookieContext(site, reader.ReadBoolean()) { FromScript = reader.ReadBoolean() };
     }
 
     public static void WriteCookie(this BinaryWriter writer, Cookie cookie)

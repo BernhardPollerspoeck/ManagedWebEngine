@@ -473,6 +473,59 @@ public interface IScriptHost
     /// connection failed or was lost, then ("close", code, reason, wasClean) once. Nothing is invoked when the realm is gone.
     /// </summary>
     IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent);
+
+    // Web storage and cookies (#1195).
+
+    /// <summary>
+    /// <c>localStorage</c> (<paramref name="session"/> false) or <c>sessionStorage</c> (true) of the document's origin; null
+    /// when the document may not have one (an opaque origin other than a file: document, or an engine without storage), so
+    /// the realm throws a SecurityError.
+    /// </summary>
+    IScriptStorage? GetStorage(bool session) => null;
+
+    /// <summary>
+    /// The realm's handler of storage events: the host invokes <paramref name="onStorage"/> as a task of its own on the engine
+    /// thread, followed by a microtask checkpoint, when a script of another document of the same origin changed a storage area
+    /// this document sees, with ("local" or "session", key, old value, new value, URL of the changing document); key, old
+    /// and new value are null for <c>clear()</c>, the old value for a new item, the new value for a removed one.
+    /// </summary>
+    void SetStorageListener(ScriptCallback onStorage)
+    {
+    }
+
+    /// <summary>
+    /// <c>document.cookie</c>: the cookies of the document's URL a script may see (no HttpOnly ones) as "name=value" pairs
+    /// joined with "; "; empty for a document without cookies (not http or https).
+    /// </summary>
+    string GetCookie() => string.Empty;
+
+    /// <summary>
+    /// <c>document.cookie = text</c>: stores <paramref name="text"/> like one Set-Cookie header of the document's URL, as a
+    /// script (a cookie with HttpOnly, or one replacing an HttpOnly cookie, is ignored).
+    /// </summary>
+    void SetCookie(string text)
+    {
+    }
+}
+
+/// <summary>
+/// A storage area of <see cref="IScriptHost.GetStorage"/>, used on the engine thread. Its changes reach the other documents
+/// of the same origin as storage events.
+/// </summary>
+public interface IScriptStorage
+{
+    /// <summary>The keys in their order.</summary>
+    IReadOnlyList<string> Keys { get; }
+
+    /// <summary>The value of <paramref name="key"/>; null if there is none.</summary>
+    string? GetItem(string key);
+
+    /// <summary>Sets an item; false if the origin's quota does not allow it (nothing changes; the realm throws QuotaExceededError).</summary>
+    bool SetItem(string key, string value);
+
+    void RemoveItem(string key);
+
+    void Clear();
 }
 
 /// <summary>A WebSocket connection of <see cref="IScriptHost.OpenWebSocket"/>, used on the engine thread.</summary>

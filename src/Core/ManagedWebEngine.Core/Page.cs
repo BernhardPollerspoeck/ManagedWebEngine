@@ -60,8 +60,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private TimeSpan _rasterTime;
 
     public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
-        InProcessConnection connection)
+        InProcessConnection connection, WebStorage storage)
     {
+        Storage = storage;
+        storage.Add(this);
         _id = id;
         Proxy = ToProxyRoute(proxy);
         Services = services;
@@ -80,6 +82,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     }
 
     public PageId Id => _id;
+
+    /// <summary>The engine's web storage: its localStorage areas and the pages that get storage events (#1195).</summary>
+    internal WebStorage Storage { get; }
+
+    /// <summary>The page's sessionStorage, one area per origin, shared by all its browsing contexts (#1195).</summary>
+    internal Dictionary<string, SessionStorageArea> SessionStorage { get; } = new(StringComparer.Ordinal);
 
     /// <summary>The network events of the page's requests (<see cref="SetNetworkEnabled"/>), shared by all its browsing contexts.</summary>
     internal NetworkLog Network { get; }
@@ -1094,6 +1102,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     public void Dispose()
     {
+        Storage.Remove(this);
         _top.Dispose();
         Canvases.Dispose();
         StopCaret();
