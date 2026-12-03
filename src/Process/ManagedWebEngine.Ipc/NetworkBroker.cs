@@ -56,7 +56,7 @@ public static class NetworkBroker
         var broker = (brokerStream as NetworkStream)?.Socket
             ?? throw new ArgumentException("The broker is a Unix domain socket's stream.", nameof(brokerStream));
         await broker.SendAsync(new byte[] { 1 }, cancellationToken).ConfigureAwait(false);
-        var descriptor = await Task.Run(() => DescriptorPassing.Receive(broker), CancellationToken.None).ConfigureAwait(false);
+        var (descriptor, _) = await Task.Run(() => DescriptorPassing.Receive(broker, cancellationToken), CancellationToken.None).ConfigureAwait(false);
         if (descriptor < 0)
         {
             throw new IOException("The host has no connection to the network process.");

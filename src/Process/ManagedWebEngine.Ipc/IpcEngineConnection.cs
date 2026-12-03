@@ -34,6 +34,7 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly Task _heartbeat;
     private readonly IDisposable? _limits;
     private readonly Stream? _broker;
+    private readonly Stream? _frameDescriptors;
     private readonly Task _brokering;
     private static int _warned;
     private long _lastReply = Stopwatch.GetTimestamp();
@@ -42,8 +43,10 @@ public sealed class IpcEngineConnection : IEngineConnection
     private bool _disposed;
 
     private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory, RendererProcessOptions? options,
-        IDisposable? limits, NetworkProcess? ownedNetwork, SandboxLevel sandbox, NetworkStream? broker, string networkEndpoint)
+        IDisposable? limits, NetworkProcess? ownedNetwork, SandboxLevel sandbox, NetworkStream? broker, string networkEndpoint,
+        NetworkStream? frameDescriptors)
     {
+        _frameDescriptors = frameDescriptors;
         Sandbox = sandbox;
         _broker = broker;
         _brokering = broker is null ? Task.CompletedTask : Task.Run(() => NetworkBroker.ServeAsync(broker, networkEndpoint, _stop.Token));
@@ -52,7 +55,7 @@ public sealed class IpcEngineConnection : IEngineConnection
         _sessionDirectory = sessionDirectory;
         _limits = limits;
         _ownedNetwork = ownedNetwork;
-        _frames = new SharedFrameReader(sessionDirectory);
+        _frames = new SharedFrameReader(sessionDirectory, frameDescriptors?.Socket);
         _reader = Task.Run(ReadLoopAsync);
         _heartbeat = options?.HeartbeatInterval is { } interval
             ? Task.Run(() => HeartbeatLoopAsync(interval, options.HeartbeatTimeout))
@@ -117,8 +120,10 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
 
         var brokerEndpoint = sandbox == SandboxLevel.None ? null : IpcTransport.NewEndpoint(sessionDirectory, "broker.sock");
+        var framesEndpoint = sandbox == SandboxLevel.None ? null : IpcTransport.NewEndpoint(sessionDirectory, "frames.sock");
         foreach (var argument in (string[])["--endpoint", endpoint, "--frames", sessionDirectory, "--network", networkEndpoint,
-            .. brokerEndpoint is null ? [] : (string[])["--broker", brokerEndpoint, "--sandbox", sandbox == SandboxLevel.Full ? "full" : "filter"],
+            .. brokerEndpoint is null ? [] : (string[])["--broker", brokerEndpoint, "--frames-socket", framesEndpoint!,
+                "--sandbox", sandbox == SandboxLevel.Full ? "full" : "filter"],
             .. rendererArguments ?? []])
         {
             start.ArgumentList.Add(argument);
@@ -144,6 +149,7 @@ public sealed class IpcEngineConnection : IEngineConnection
             using var timeout = new CancellationTokenSource(connectTimeout ?? TimeSpan.FromSeconds(30));
             // The broker listens first: the renderer connects to it right after its message endpoint.
             var brokerAccept = brokerEndpoint is null ? null : IpcTransport.AcceptOneAsync(brokerEndpoint, () => { }, timeout.Token);
+            var framesAccept = framesEndpoint is null ? null : IpcTransport.AcceptOneAsync(framesEndpoint, () => { }, timeout.Token);
             var stream = ConnectAsync(endpoint, start, p =>
             {
                 process = p;
@@ -154,7 +160,9 @@ public sealed class IpcEngineConnection : IEngineConnection
                 }
             }, timeout.Token).GetAwaiter().GetResult();
             var broker = brokerAccept is null ? null : (NetworkStream)brokerAccept.GetAwaiter().GetResult();
-            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork, sandbox, broker, networkEndpoint);
+            var frameDescriptors = framesAccept is null ? null : (NetworkStream)framesAccept.GetAwaiter().GetResult();
+            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork, sandbox, broker, networkEndpoint,
+                frameDescriptors);
         }
         catch (Exception exception)
         {
@@ -267,6 +275,11 @@ public sealed class IpcEngineConnection : IEngineConnection
 
         _limits?.Dispose();
         _frames.Dispose();
+        if (_frameDescriptors is not null)
+        {
+            await _frameDescriptors.DisposeAsync().ConfigureAwait(false);
+        }
+
         _stop.Dispose();
         TryDelete(_sessionDirectory);
         if (_ownedNetwork is not null)

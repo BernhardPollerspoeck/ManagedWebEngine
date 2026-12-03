@@ -4,9 +4,9 @@ using System.Runtime.InteropServices;
 namespace ManagedWebEngine.Sandbox.Linux;
 
 /// <summary>
-/// Passes a file descriptor over a connected Unix domain socket (SCM_RIGHTS): how a sandboxed renderer, which may not create
-/// sockets, gets a new connection to the network process from its host. One byte travels with it: 1 with a descriptor, 0
-/// when the host had none to give.
+/// Passes file descriptors over a connected Unix domain socket (SCM_RIGHTS): how a sandboxed renderer, which may not create
+/// sockets, gets each connection to the network process from its host, and how it hands the host its frames' shared memory
+/// (memfd). Each record is five bytes: 1 with a descriptor (0 without one), then a 32-bit value the two sides agree on.
 /// </summary>
 public static unsafe class DescriptorPassing
 {
@@ -14,18 +14,21 @@ public static unsafe class DescriptorPassing
     private const int ScmRights = 1;
     private const short PollIn = 1;
     private const short PollOut = 4;
+    private const int RecordLength = 5;
     // CMSG_SPACE(sizeof(int)) on 64-bit Linux: a 16-byte header and the descriptor, aligned to 8.
     private const int ControlSpace = 24;
     private const int ControlLength = 20;
 
-    /// <summary>Sends <paramref name="descriptor"/> (or none, for a value below 0) over <paramref name="socket"/>.</summary>
-    public static void Send(Socket socket, int descriptor)
+    /// <summary>Sends <paramref name="descriptor"/> (or none, for a value below 0) and <paramref name="value"/> over <paramref name="socket"/>.</summary>
+    public static void Send(Socket socket, int descriptor, int value = 0)
     {
         ArgumentNullException.ThrowIfNull(socket);
-        var data = (byte)(descriptor >= 0 ? 1 : 0);
+        var data = stackalloc byte[RecordLength];
+        data[0] = (byte)(descriptor >= 0 ? 1 : 0);
+        *(int*)(data + 1) = value;
         var control = stackalloc byte[ControlSpace];
         new Span<byte>(control, ControlSpace).Clear();
-        var iov = new Native.IoVec { Base = &data, Length = 1 };
+        var iov = new Native.IoVec { Base = data, Length = RecordLength };
         var message = new Native.MsgHdr { Iov = &iov, IovLength = 1 };
         if (descriptor >= 0)
         {
@@ -38,9 +41,25 @@ public static unsafe class DescriptorPassing
         }
 
         var handle = socket.SafeHandle.DangerousGetHandle();
-        while (Native.sendmsg(handle, &message, 0) < 0)
+        nint sent;
+        while ((sent = Native.sendmsg(handle, &message, 0x4000 /* MSG_NOSIGNAL */)) < 0)
         {
-            Wait(handle, PollOut, "send");
+            Wait(handle, PollOut, "send", CancellationToken.None);
+        }
+
+        // A record is small enough to go out whole; a short write would only send the rest without the descriptor.
+        for (var offset = (int)sent; offset < RecordLength;)
+        {
+            var rest = new Native.IoVec { Base = data + offset, Length = (nuint)(RecordLength - offset) };
+            var more = new Native.MsgHdr { Iov = &rest, IovLength = 1 };
+            var written = Native.sendmsg(handle, &more, 0x4000);
+            if (written < 0)
+            {
+                Wait(handle, PollOut, "send", CancellationToken.None);
+                continue;
+            }
+
+            offset += (int)written;
         }
     }
 
@@ -48,40 +67,80 @@ public static unsafe class DescriptorPassing
     public static void Close(int descriptor) => Native.close(descriptor);
 
     /// <summary>
-    /// Waits for a descriptor on <paramref name="socket"/>: the received descriptor, or -1 when the other side had none.
-    /// Throws <see cref="IOException"/> when the socket closed or failed.
+    /// Waits for a record on <paramref name="socket"/>: the received descriptor (-1 when the other side sent none) and its
+    /// value. Throws <see cref="IOException"/> when the socket closed or failed, <see cref="OperationCanceledException"/> when
+    /// <paramref name="cancellationToken"/> is cancelled while it waits.
     /// </summary>
-    public static int Receive(Socket socket)
+    public static (int Descriptor, int Value) Receive(Socket socket, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(socket);
-        byte data = 0;
+        var data = stackalloc byte[RecordLength];
         var control = stackalloc byte[ControlSpace];
         new Span<byte>(control, ControlSpace).Clear();
-        var iov = new Native.IoVec { Base = &data, Length = 1 };
-        var message = new Native.MsgHdr { Iov = &iov, IovLength = 1, Control = control, ControlLength = ControlSpace };
         var handle = socket.SafeHandle.DangerousGetHandle();
-        nint received;
-        // MSG_CMSG_CLOEXEC: the descriptor is not inherited by anything (the renderer starts nothing anyway).
-        while ((received = Native.recvmsg(handle, &message, 0x40000000)) < 0)
+        var descriptor = -1;
+        for (var offset = 0; offset < RecordLength;)
         {
-            Wait(handle, PollIn, "receive");
+            var iov = new Native.IoVec { Base = data + offset, Length = (nuint)(RecordLength - offset) };
+            var message = new Native.MsgHdr { Iov = &iov, IovLength = 1, Control = control, ControlLength = ControlSpace };
+            // MSG_CMSG_CLOEXEC: the descriptor is inherited by nothing.
+            var received = Native.recvmsg(handle, &message, 0x40000000);
+            if (received < 0)
+            {
+                Wait(handle, PollIn, "receive", cancellationToken);
+                continue;
+            }
+
+            if (received == 0)
+            {
+                throw new IOException("The other side closed the descriptor channel.");
+            }
+
+            if (message.ControlLength >= ControlLength && *(int*)(control + 8) == SolSocket && *(int*)(control + 12) == ScmRights)
+            {
+                descriptor = *(int*)(control + 16);
+                new Span<byte>(control, ControlSpace).Clear();
+            }
+
+            offset += (int)received;
         }
 
-        if (received == 0)
+        if (data[0] != 1 && descriptor >= 0)
         {
-            throw new IOException("The host closed the descriptor channel.");
+            Native.close(descriptor);
+            descriptor = -1;
         }
 
-        if (data == 1 && message.ControlLength >= ControlLength && *(int*)(control + 8) == SolSocket && *(int*)(control + 12) == ScmRights)
-        {
-            return *(int*)(control + 16);
-        }
-
-        return -1;
+        return (descriptor, *(int*)(data + 1));
     }
 
-    // The socket is non-blocking (.NET's sockets are): wait until it is ready; any other error ends the exchange.
-    private static void Wait(nint handle, short events, string what)
+    /// <summary>A new anonymous shared memory file (memfd) of <paramref name="length"/> bytes: its descriptor.</summary>
+    public static int CreateSharedMemory(long length)
+    {
+        var name = "managedwebengine-frame"u8;
+        var terminated = stackalloc byte[name.Length + 1];
+        name.CopyTo(new Span<byte>(terminated, name.Length));
+        terminated[name.Length] = 0;
+        var descriptor = Native.memfd_create(terminated, 1 /* MFD_CLOEXEC */);
+
+        if (descriptor < 0)
+        {
+            throw new IOException($"No shared memory for a frame ({Native.LastError()}).");
+        }
+
+        if (Native.ftruncate(descriptor, length) != 0)
+        {
+            var error = Native.LastError();
+            Native.close(descriptor);
+            throw new IOException($"The frame's shared memory could not be sized ({error}).");
+        }
+
+        return descriptor;
+    }
+
+    // The socket is non-blocking (.NET's sockets are): wait until it is ready, in short steps so a cancellation is seen; any
+    // other error ends the exchange.
+    private static void Wait(nint handle, short events, string what, CancellationToken cancellationToken)
     {
         var error = Marshal.GetLastPInvokeError();
         if (error == Native.EINTR)
@@ -95,6 +154,9 @@ public static unsafe class DescriptorPassing
         }
 
         var poll = new Native.PollFd { Fd = (int)handle, Events = events };
-        Native.poll(&poll, 1, -1);
+        while (Native.poll(&poll, 1, 250) == 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
     }
 }

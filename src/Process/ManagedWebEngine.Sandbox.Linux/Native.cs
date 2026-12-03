@@ -66,6 +66,12 @@ internal static unsafe partial class Native
     public static partial int close(int fd);
 
     [LibraryImport("libc", SetLastError = true)]
+    public static partial int memfd_create(byte* name, uint flags);
+
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial int ftruncate(int fd, long length);
+
+    [LibraryImport("libc", SetLastError = true)]
     public static partial nint sendmsg(nint socket, MsgHdr* message, int flags);
 
     [LibraryImport("libc", SetLastError = true)]

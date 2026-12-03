@@ -61,7 +61,7 @@ public sealed class SandboxTests : IDisposable
     }
 
     [Fact]
-    public void Refusing_the_fallback_fails_the_start_where_namespaces_are_not_available()
+    public async Task Refusing_the_fallback_runs_only_fully_sandboxed_renderers()
     {
         if (!SeccompFilter.IsSupported)
         {
@@ -69,27 +69,22 @@ public sealed class SandboxTests : IDisposable
         }
 
         var options = new RendererProcessOptions { Sandbox = new SandboxOptions { Fallback = SandboxFallback.Refuse } };
-        if (NamespaceLauncher.IsAvailable(LauncherStartInfo(), RendererStartInfo()))
+        IpcEngineConnection connection;
+        try
         {
-            Assert.Skip("Unprivileged user namespaces are available here, so the fallback is not used.");
+            connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, options: options);
+        }
+        catch (IOException exception)
+        {
+            // Where the namespaces are not available (as in the agent container) the start fails and says why.
+            Assert.Contains("sandbox is not available", exception.Message, StringComparison.Ordinal);
+            return;
         }
 
-        var exception = Assert.Throws<IOException>(() => IpcEngineConnection.Start(HeadlessEngine.RendererPath, options: options));
-        Assert.Contains("sandbox", exception.Message, StringComparison.Ordinal);
-    }
-
-    private static System.Diagnostics.ProcessStartInfo LauncherStartInfo()
-    {
-        var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!);
-        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, NamespaceLauncher.FileName));
-        return start;
-    }
-
-    private static System.Diagnostics.ProcessStartInfo RendererStartInfo()
-    {
-        var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!);
-        start.ArgumentList.Add(HeadlessEngine.RendererPath);
-        return start;
+        await using (connection)
+        {
+            Assert.Equal(SandboxLevel.Full, connection.Sandbox);
+        }
     }
 
     private async Task RenderGreenPageAsync(IpcEngineConnection connection, CancellationToken cancellationToken)
