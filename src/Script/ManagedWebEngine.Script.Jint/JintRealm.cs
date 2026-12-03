@@ -57,6 +57,12 @@ internal sealed partial class JintRealm : IScriptRealm
         _engine = new Engine(engineOptions =>
         {
             engineOptions.EnableModules(new HostModuleLoader(this));
+            if (options.Debugger is not null)
+            {
+                engineOptions.DebugMode(true);
+                engineOptions.Debugger.StatementHandling = global::Jint.Runtime.Debugger.DebuggerStatementHandling.Script;
+            }
+
             if (options.Cancellation.CanBeCanceled)
             {
                 engineOptions.CancellationToken(options.Cancellation);
@@ -82,6 +88,11 @@ internal sealed partial class JintRealm : IScriptRealm
                 engineOptions.LimitRecursion(depth);
             }
         });
+        if (options.Debugger is { } debugHost)
+        {
+            _debugger = new JintDebugger(this, debugHost);
+        }
+
         CaptureCloneIntrinsics();
         DefineStandardGlobals();
         if (options.Document is { } document)
@@ -111,6 +122,7 @@ internal sealed partial class JintRealm : IScriptRealm
         try
         {
             var prepared = Engine.PrepareScript(text, source.Url);
+            ScriptParsing(source, source.Url, prepared.Program!);
             _engine.Execute(prepared);
             return ScriptResult.Success;
         }
@@ -571,6 +583,7 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             if (realm._entryTexts.TryGetValue(resolved.Key, out var entry))
             {
+                realm._debugger?.ParsedModule(resolved.Key, realm.DisplayUrl(resolved.Key), entry);
                 return ModuleFactory.BuildSourceTextModule(engine, resolved, entry);
             }
 
@@ -581,6 +594,7 @@ internal sealed partial class JintRealm : IScriptRealm
                 realm._baseUrls[resolved.Key] = baseUrl;
             }
 
+            realm._debugger?.ParsedModule(resolved.Key, loaded.Url, loaded.Text);
             return ModuleFactory.BuildSourceTextModule(engine, resolved, loaded.Text);
         }
     }
