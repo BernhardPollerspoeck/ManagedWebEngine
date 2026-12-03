@@ -26,6 +26,9 @@ internal sealed partial class JintRealm : IScriptRealm
     private readonly IScriptHost _host;
     private readonly string _documentUrl;
 
+    // How many evaluations, callbacks and listener calls are running (a listener can run inside a script: dispatchEvent).
+    private int _depth;
+
     // The text of the module script EvaluateModule is running, by its key, while it runs.
     private readonly Dictionary<string, string> _entryTexts = new(StringComparer.Ordinal);
 
@@ -35,6 +38,10 @@ internal sealed partial class JintRealm : IScriptRealm
 
     // The base URL of a module whose response came from another URL (a redirect), by its key.
     private readonly Dictionary<string, string> _baseUrls = new(StringComparer.Ordinal);
+
+    // The DOM bindings (null without a document), and the number of the last microtask handed to the host.
+    private readonly DomBindings? _bindings;
+    private long _lastMicrotask;
 
     public JintRealm(ScriptRealmOptions options)
     {
@@ -67,15 +74,17 @@ internal sealed partial class JintRealm : IScriptRealm
         DefineStandardGlobals();
         if (options.Document is { } document)
         {
-            _ = new DomBindings(_engine, _host, document);
+            _bindings = new DomBindings(_engine, _host, document, CallListener, ReportUncaught, QueueMicrotask);
         }
     }
 
     public ScriptResult Evaluate(ScriptSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        _bindings?.Entering(0);
         // Jint has no line offset option: leading line breaks move every reported position by the offset.
         var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
+        _depth++;
         try
         {
             var prepared = Engine.PrepareScript(text, source.Url);
@@ -86,11 +95,16 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             return new ScriptResult(error);
         }
+        finally
+        {
+            _depth--;
+        }
     }
 
     public ScriptResult EvaluateModule(ScriptSource source, bool inline = false)
     {
         ArgumentNullException.ThrowIfNull(source);
+        _bindings?.Entering(0);
         var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
         var key = source.Url;
         if (inline)
@@ -105,6 +119,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _baseUrls[key] = baseUrl;
         }
 
+        _depth++;
         try
         {
             _engine.Constraints.Reset();
@@ -117,6 +132,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
         finally
         {
+            _depth--;
             _entryTexts.Remove(key);
         }
     }
@@ -128,6 +144,8 @@ internal sealed partial class JintRealm : IScriptRealm
             throw new ArgumentException("The callback does not belong to this realm.", nameof(callback));
         }
 
+        _bindings?.Entering(jint.Microtask);
+        _depth++;
         try
         {
             _engine.Constraints.Reset();
@@ -145,6 +163,41 @@ internal sealed partial class JintRealm : IScriptRealm
         catch (Exception exception) when (ToError(exception, _documentUrl) is { } error)
         {
             return new ScriptResult(error);
+        }
+        finally
+        {
+            _depth--;
+        }
+    }
+
+    /// <summary>
+    /// Calls an event listener (DOM "inner invoke"): what it throws is reported to the console as an uncaught error and the
+    /// dispatch goes on. Called by the engine (input, loading) it runs under the full limits, and Jint's promise jobs run
+    /// after it; inside a running script (dispatchEvent) it shares that script's limits, and a hit limit stops the script.
+    /// </summary>
+    private JsValue CallListener(JsValue function, JsValue thisValue, JsValue[] arguments)
+    {
+        var outermost = _depth == 0;
+        _depth++;
+        try
+        {
+            if (!outermost)
+            {
+                return _engine.Call(function, thisValue, arguments);
+            }
+
+            _engine.Constraints.Reset();
+            return _engine.Invoke(function, thisValue, arguments);
+        }
+        catch (Exception exception) when ((outermost || exception is JavaScriptException) && ToError(exception, _documentUrl) is { } error)
+        {
+            var text = error.Kind == ScriptErrorKind.Limit ? error.Message : $"Uncaught {error.Message}";
+            _host.Console(ScriptConsoleLevel.Error, text, error.Url, error.Line);
+            return JsValue.Undefined;
+        }
+        finally
+        {
+            _depth--;
         }
     }
 
@@ -192,7 +245,7 @@ internal sealed partial class JintRealm : IScriptRealm
                     "Failed to execute 'queueMicrotask': parameter 1 is not of type 'Function'.");
             }
 
-            _host.QueueMicrotask(new JintCallback(callback, [], null));
+            QueueMicrotask(callback);
             return JsValue.Undefined;
         }));
 
@@ -200,6 +253,26 @@ internal sealed partial class JintRealm : IScriptRealm
         location.DefineOwnProperty("href", new PropertyDescriptor(_documentUrl, writable: false, enumerable: true, configurable: false));
         location.FastSetProperty("toString", Method("toString", (_, _) => _documentUrl));
         _engine.SetValue("location", location);
+    }
+
+    /// <summary>
+    /// An exception of a callback the realm calls itself (a mutation observer's) that must not stop the others: reported
+    /// to the console as an uncaught error, the way the host reports one of a script or callback.
+    /// </summary>
+    private void ReportUncaught(JavaScriptException exception)
+    {
+        if (ToError(exception, _documentUrl) is { } error)
+        {
+            _host.Console(ScriptConsoleLevel.Error, $"Uncaught {error.Message}", error.Url, error.Line);
+        }
+    }
+
+    /// <summary>Hands a function to the host as a microtask; returns its number (counted up from 1 per realm, in queue order).</summary>
+    private long QueueMicrotask(JsValue function)
+    {
+        var callback = new JintCallback(function, [], null) { Microtask = ++_lastMicrotask };
+        _host.QueueMicrotask(callback);
+        return callback.Microtask;
     }
 
     private JsValue SetTimer(JsValue[] args, bool repeat)
@@ -342,6 +415,28 @@ internal sealed partial class JintRealm : IScriptRealm
     /// <summary>The URL to show for a script position: an inline module script's key becomes its document's URL.</summary>
     private string DisplayUrl(string location) => _inlineUrls.TryGetValue(location, out var url) ? url : location;
 
+    /// <summary>
+    /// The constructor name of a thrown value: its <c>name</c>, or for an error class without its own name property (as
+    /// test262's Test262Error) its constructor's name; null for a value that is no object.
+    /// </summary>
+    private static string? ErrorName(JsValue thrown)
+    {
+        if (thrown is not ObjectInstance error)
+        {
+            return null;
+        }
+
+        if (error.Get("name") is JsString name)
+        {
+            return name.ToString();
+        }
+
+        return error.Get("constructor") is ObjectInstance constructor && constructor.Get("name") is JsString constructorName
+            && constructorName.ToString().Length > 0
+            ? constructorName.ToString()
+            : null;
+    }
+
     private ScriptError? ToError(Exception exception, string url)
     {
         switch (exception)
@@ -351,7 +446,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
             case ParseErrorException parse:
                 return new ScriptError(ScriptErrorKind.Syntax, $"SyntaxError: {parse.Description}", null, url, parse.LineNumber,
-                    parse.Column);
+                    parse.Column) { Name = "SyntaxError" };
 
             case JavaScriptException script:
             {
@@ -361,12 +456,12 @@ internal sealed partial class JintRealm : IScriptRealm
                 var kind = name == "SyntaxError" ? ScriptErrorKind.Syntax : ScriptErrorKind.Runtime;
                 var file = string.IsNullOrEmpty(location.SourceFile) ? url : DisplayUrl(location.SourceFile);
                 return new ScriptError(kind, message, script.JavaScriptStackTrace, file, location.Start.Line,
-                    location.Start.Line > 0 ? location.Start.Column + 1 : 0);
+                    location.Start.Line > 0 ? location.Start.Column + 1 : 0) { Name = ErrorName(script.Error) };
             }
 
             case PromiseRejectedException rejected:
                 // A module whose top-level await rejected.
-                return new ScriptError(ScriptErrorKind.Runtime, rejected.Message, null, url, 0, 0);
+                return new ScriptError(ScriptErrorKind.Runtime, rejected.Message, null, url, 0, 0) { Name = ErrorName(rejected.RejectedValue) };
 
             case TimeoutException:
                 return new ScriptError(ScriptErrorKind.Limit, "The script ran longer than the time limit and was stopped.", null, url, 0, 0);
@@ -379,7 +474,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
             case RecursionDepthOverflowException recursion:
                 return new ScriptError(ScriptErrorKind.Limit,
-                    $"RangeError: Maximum call stack size exceeded ({recursion.CallChain}).", null, url, 0, 0);
+                    $"RangeError: Maximum call stack size exceeded ({recursion.CallChain}).", null, url, 0, 0) { Name = "RangeError" };
 
             default:
                 return null;
@@ -438,12 +533,15 @@ internal sealed partial class JintRealm : IScriptRealm
     }
 
     /// <summary>A script function (with its extra timer arguments) or, for a string timer handler, the code to evaluate.</summary>
-    private sealed class JintCallback(JsValue function, JsValue[] arguments, string? code) : ScriptCallback
+    internal sealed class JintCallback(JsValue function, JsValue[] arguments, string? code) : ScriptCallback
     {
         public JsValue Function { get; } = function;
 
         public JsValue[] Arguments { get; } = arguments;
 
         public string? Code { get; } = code;
+
+        /// <summary>The number of a callback queued as a microtask; 0 for a timer or any other callback.</summary>
+        public long Microtask { get; init; }
     }
 }

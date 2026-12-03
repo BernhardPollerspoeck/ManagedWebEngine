@@ -20,21 +20,38 @@ internal sealed partial class DomBindings
     private readonly Dictionary<string, ObjectInstance> _prototypes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ObjectInstance> _htmlPrototypeByLocalName = new(StringComparer.Ordinal);
     private readonly JsValue _domExceptionConstructor;
+    private readonly JsValue _constructorFactory;
+    private readonly Func<JsValue, JsValue, JsValue[], JsValue> _callListener;
 
-    public DomBindings(Engine engine, IScriptHost host, Document document)
+    /// <param name="callListener">
+    /// Calls an event listener's function with its this value and arguments under the realm's limits; reports what it throws
+    /// and returns undefined then.
+    /// </param>
+    /// <param name="reportUncaught">Reports an exception of a mutation observer's callback to the console.</param>
+    /// <param name="queueMicrotask">Hands a function to the host as a microtask and returns its number (see <see cref="Entering"/>).</param>
+    public DomBindings(Engine engine, IScriptHost host, Document document, Func<JsValue, JsValue, JsValue[], JsValue> callListener,
+        Action<JavaScriptException> reportUncaught, Func<JsValue, long> queueMicrotask)
     {
         Engine = engine;
         Host = host;
         Document = document;
+        _callListener = callListener;
+        _reportUncaught = reportUncaught;
+        _queueMicrotask = queueMicrotask;
         _domExceptionConstructor = engine.Evaluate(Engine.PrepareScript(DomExceptionSource, SourceUrl));
+        _constructorFactory = engine.Evaluate(Engine.PrepareScript(ConstructorFactorySource, SourceUrl));
+        Window = document.DefaultView ??= new EventTarget();
 
+        DefineEvents();
         DefineNode();
         DefineDocument();
         DefineCharacterData();
         DefineElement();
         DefineHtmlElements();
         DefineCollections();
+        DefineMutationObserver();
 
+        DefineEventHandlers();
         engine.SetValue("document", Wrap(document));
     }
 
@@ -86,11 +103,23 @@ internal sealed partial class DomBindings
     /// Defines an interface: a constructor on the global object that throws "Illegal constructor" (so <c>instanceof</c>
     /// works), and its prototype inheriting from <paramref name="parent"/> (Object.prototype if null). Returns the prototype.
     /// </summary>
-    private ObjectInstance Interface(string name, string? parent)
+    /// <param name="construct">
+    /// For an interface with a constructor: creates the object from the prototype <c>new.target</c> names and the arguments.
+    /// </param>
+    private ObjectInstance Interface(string name, string? parent, Func<ObjectInstance, JsValue[], ObjectInstance>? construct = null)
     {
         var prototype = new JsObject(Engine);
         prototype.Prototype = parent is null ? Engine.Intrinsics.Object.PrototypeObject : _prototypes[parent];
-        var constructor = new ClrFunction(Engine, name, (_, _) => throw TypeError("Illegal constructor"));
+        var constructor = construct is null
+            ? new ClrFunction(Engine, name, (_, _) => throw TypeError("Illegal constructor"))
+            : (ObjectInstance)Engine.Call(_constructorFactory, JsValue.Undefined, [new JsString(name),
+                new ClrFunction(Engine, name, (_, args) => Guard(() =>
+                {
+                    var target = args.Length > 0 && args[0] is ObjectInstance newTarget && newTarget.Get("prototype") is ObjectInstance own
+                        ? own
+                        : prototype;
+                    return construct(target, args.Length > 1 ? args[1..] : []);
+                }))]);
         constructor.DefineOwnProperty("prototype", new PropertyDescriptor(prototype, writable: false, enumerable: false, configurable: false));
         if (parent is not null && Engine.GetValue(parent) is ObjectInstance parentConstructor)
         {
@@ -171,6 +200,19 @@ internal sealed partial class DomBindings
     private static string NullToEmpty(JsValue value) => value.IsNull() ? string.Empty : TypeConverter.ToString(value);
 
     private static JsValue Str(string? value) => value is null ? JsValue.Null : new JsString(value);
+
+    // A constructor function for an interface with a constructor: callable only with new, it hands new.target and the
+    // arguments to the native part, whose object then replaces the constructed this.
+    private const string ConstructorFactorySource = """
+        (function (name, create) {
+          return { [name]: function (...args) {
+            if (new.target === undefined) {
+              throw new TypeError(`Failed to construct '${name}': Please use the 'new' operator.`);
+            }
+            return create(new.target, ...args);
+          } }[name];
+        })
+        """;
 
     private const string DomExceptionSource = """
         (function () {

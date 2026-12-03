@@ -1,0 +1,153 @@
+using ManagedWebEngine.Script.Jint;
+
+namespace ManagedWebEngine.Conformance.Test262.Tests;
+
+/// <summary>The runner against Jint and the vendored harness of tests/data/test262.</summary>
+public sealed class Test262RunnerTests : IDisposable
+{
+    private readonly Test262Runner _runner = new(new JintScriptEngine(), HarnessFolder());
+    private readonly string _folder = Directory.CreateTempSubdirectory("test262-runner-").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    [Fact]
+    public void A_passing_test_passes_and_a_failing_assert_fails()
+    {
+        Assert.Equal(TestResult.Pass, Run("/*---\ndescription: ok\n---*/\nassert.sameValue(1 + 1, 2);").Result);
+
+        var failing = Run("/*---\ndescription: bad\n---*/\nassert.sameValue(1, 2, 'one is not two');");
+
+        Assert.Equal(TestResult.Fail, failing.Result);
+        Assert.Contains("one is not two", failing.Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_negative_test_passes_only_with_the_expected_error_name()
+    {
+        const string Parse = "/*---\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\n$DONOTEVALUATE();\nvar = ;";
+        const string Runtime = "/*---\nnegative:\n  phase: runtime\n  type: TypeError\n---*/\nnull.x;";
+        const string WrongName = "/*---\nnegative:\n  phase: runtime\n  type: ReferenceError\n---*/\nnull.x;";
+        const string NoError = "/*---\nnegative:\n  phase: runtime\n  type: TypeError\n---*/\nvar ok = 1;";
+        const string OwnClass = "/*---\nnegative:\n  phase: runtime\n  type: Test262Error\n---*/\nthrow new Test262Error('x');";
+
+        Assert.Equal(TestResult.Pass, Run(Parse).Result);
+        Assert.Equal(TestResult.Pass, Run(Runtime).Result);
+        Assert.Equal(TestResult.Fail, Run(WrongName).Result);
+        Assert.Equal(TestResult.Fail, Run(NoError).Result);
+        Assert.Equal(TestResult.Pass, Run(OwnClass).Result);
+    }
+
+    [Fact]
+    public void An_async_test_passes_when_it_calls_done_and_fails_otherwise()
+    {
+        const string Done = "/*---\nflags: [async]\n---*/\nPromise.resolve(1).then(function () { $DONE(); });";
+        const string DoneLater = "/*---\nflags: [async]\n---*/\nsetTimeout(function () { queueMicrotask(function () { $DONE(); }); }, 10);";
+        const string DoneWithError = "/*---\nflags: [async]\n---*/\nPromise.reject(new TypeError('nope')).then($DONE, $DONE);";
+        const string NeverDone = "/*---\nflags: [async]\n---*/\nvar x = 1;";
+
+        Assert.Equal(TestResult.Pass, Run(Done).Result);
+        Assert.Equal(TestResult.Pass, Run(DoneLater).Result);
+        var failed = Run(DoneWithError);
+        Assert.Equal(TestResult.Fail, failed.Result);
+        Assert.Contains("TypeError: nope", failed.Note, StringComparison.Ordinal);
+        Assert.Equal(TestResult.Fail, Run(NeverDone).Result);
+    }
+
+    [Fact]
+    public void A_default_test_runs_in_both_modes_and_the_flags_pick_one()
+    {
+        // Assigning to an undeclared name works in non-strict code and throws in strict code.
+        const string Undeclared = "undeclared = 1;";
+
+        var both = Run("/*---\ndescription: both\n---*/\n" + Undeclared);
+        Assert.Equal(TestResult.Fail, both.Result);
+        Assert.StartsWith("strict:", both.Note, StringComparison.Ordinal);
+        Assert.Equal(TestResult.Pass, Run("/*---\nflags: [noStrict]\n---*/\n" + Undeclared).Result);
+        Assert.Equal(TestResult.Fail, Run("/*---\nflags: [onlyStrict]\n---*/\n" + Undeclared).Result);
+        Assert.Equal(TestResult.Pass, Run("/*---\nflags: [onlyStrict]\n---*/\nassert.sameValue(this, undefined === this ? undefined : this); (function () { assert.sameValue(this, undefined); })();").Result);
+    }
+
+    [Fact]
+    public void A_raw_test_runs_without_harness_and_without_strict_prefix()
+    {
+        Assert.Equal(TestResult.Pass, Run("/*---\nflags: [raw]\n---*/\nif (typeof assert !== 'undefined') throw 1; with ({}) {}").Result);
+    }
+
+    [Fact]
+    public void Prelude_provides_262_and_print()
+    {
+        var result = Run("""
+            /*---
+            description: $262
+            ---*/
+            assert.sameValue($262.global, globalThis);
+            $262.gc();
+            $262.evalScript('var fromEvalScript = 7;');
+            assert.sameValue(fromEvalScript, 7);
+            assert.throws(SyntaxError, function () { $262.evalScript('var = ;'); });
+            var other = $262.createRealm();
+            other.evalScript('var onlyThere = 1;');
+            assert.sameValue(typeof onlyThere, 'undefined');
+            print('printed');
+            """);
+
+        Assert.Equal(TestResult.Pass, result.Result);
+    }
+
+    [Fact]
+    public void Agent_tests_and_skipped_features_are_skipped()
+    {
+        Assert.Equal(TestResult.SkipAgent, Run("/*---\nflags: [CanBlockIsTrue]\n---*/\n").Result);
+        Assert.Equal(TestResult.SkipAgent, Run("/*---\nincludes: [atomicsHelper.js]\n---*/\n").Result);
+        Assert.Equal(TestResult.SkipFeature, Run("/*---\nfeatures: [cross-realm]\n---*/\n").Result);
+    }
+
+    [Fact]
+    public void A_module_test_runs_as_module_and_imports_the_files_next_to_it()
+    {
+        File.WriteAllText(Path.Combine(_folder, "answer_FIXTURE.js"), "export var answer = 42;");
+
+        var module = Run("/*---\nflags: [module]\n---*/\nimport { answer } from './answer_FIXTURE.js';\n" +
+                         "assert.sameValue(answer, 42); assert.sameValue(this, undefined);");
+        var missing = Run("/*---\nflags: [module]\nnegative:\n  phase: resolution\n  type: SyntaxError\n---*/\n" +
+                          "$DONOTEVALUATE();\nimport { nothing } from './answer_FIXTURE.js';");
+        var parse = Run("/*---\nflags: [module]\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\n$DONOTEVALUATE();\nawait = 1;");
+
+        Assert.Equal(TestResult.Pass, module.Result);
+        Assert.Equal(TestResult.Pass, missing.Result);
+        Assert.Equal(TestResult.Pass, parse.Result);
+    }
+
+    [Fact]
+    public void Dynamic_import_in_a_classic_test_loads_the_file_next_to_it()
+    {
+        File.WriteAllText(Path.Combine(_folder, "value_FIXTURE.js"), "export default 'loaded';");
+
+        var result = Run("/*---\nflags: [async]\n---*/\nimport('./value_FIXTURE.js').then(function (ns) {\n" +
+                         "  assert.sameValue(ns.default, 'loaded'); }).then($DONE, $DONE);");
+
+        Assert.Equal(TestResult.Pass, result.Result);
+    }
+
+    /// <summary>Runs a test as the file test.js in this test's own folder.</summary>
+    private TestOutcome Run(string source)
+    {
+        var path = Path.Combine(_folder, "test.js");
+        File.WriteAllText(path, source);
+        return _runner.Run(source, new Uri(path).AbsoluteUri);
+    }
+
+    private static string HarnessFolder()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var harness = Path.Combine(directory.FullName, "tests", "data", "test262", "harness");
+            if (Directory.Exists(harness))
+            {
+                return harness;
+            }
+        }
+
+        throw new DirectoryNotFoundException("tests/data/test262/harness not found above the test output folder.");
+    }
+}

@@ -271,7 +271,8 @@ internal sealed class BrowserTab
         await _engine.SendAsync(message, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task NavigateAsync(string url, bool addToHistory, CancellationToken cancellationToken)
+    /// <param name="form">A submitted form: the navigation carries its method, body and content type.</param>
+    private async Task NavigateAsync(string url, bool addToHistory, CancellationToken cancellationToken, FormSubmitted? form = null)
     {
         NavigationId navigation;
         lock (_lock)
@@ -287,7 +288,8 @@ internal sealed class BrowserTab
             _url = url;
         }
 
-        await _engine.SendAsync(new Navigate(_page, navigation, url), cancellationToken).ConfigureAwait(false);
+        await _engine.SendAsync(new Navigate(_page, navigation, url, form?.Method, form?.Body, form?.ContentType), cancellationToken)
+            .ConfigureAwait(false);
         await SendNavigationAsync(navigation, url, cancellationToken).ConfigureAwait(false);
     }
 
@@ -475,6 +477,10 @@ internal sealed class BrowserTab
                     await NavigateAsync(clicked.Url, addToHistory: true, cancellationToken).ConfigureAwait(false);
                     break;
 
+                case FormSubmitted form:
+                    await NavigateAsync(form.Url, addToHistory: true, cancellationToken, form).ConfigureAwait(false);
+                    break;
+
                 case CopyToClipboard copy:
                     await SendAsync(new JsonObject { ["type"] = "copy", ["text"] = copy.Text }, cancellationToken).ConfigureAwait(false);
                     break;
@@ -496,6 +502,16 @@ internal sealed class BrowserTab
 
                 case EngineFault fault:
                     await SendAsync(new JsonObject { ["type"] = "fault", ["message"] = fault.Message }, cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case PageCrashed crashed:
+                    // Only an engine with a renderer process per page sends it; the client shows its crash page with Reload.
+                    await SendAsync(new JsonObject
+                    {
+                        ["type"] = "crashed",
+                        ["reason"] = crashed.Reason.ToString().ToLowerInvariant(),
+                        ["message"] = crashed.Message,
+                    }, cancellationToken).ConfigureAwait(false);
                     break;
             }
         }

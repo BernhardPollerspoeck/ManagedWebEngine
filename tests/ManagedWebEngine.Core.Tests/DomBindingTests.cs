@@ -273,7 +273,7 @@ public sealed class DomBindingTests
             img.width = 64;
             input.checked = false;
             a.href = '/root';
-            log(img.getAttribute('width'), input.hasAttribute('checked'), a.href, a.getAttribute('href'));
+            log(img.getAttribute('width'), input.hasAttribute('checked'), input.checked, a.href, a.getAttribute('href'));
             document.body.title = 'tip';
             document.body.hidden = true;
             log(document.body.getAttribute('title'), document.body.hasAttribute('hidden'), document.body.lang === '');
@@ -287,7 +287,8 @@ public sealed class DomBindingTests
         [
             "true true true true true",
             "https://dom.test/next.html https://dom.test/img/x.png x 40 0 checkbox true false",
-            "64 false https://dom.test/root /root",
+            // checked writes the checkedness of the form control state (#1180); the checked attribute stays the default.
+            "64 true false https://dom.test/root /root",
             "tip true true",
             "true false http://www.w3.org/2000/svg svg",
             "[object HTMLAnchorElement] function",
@@ -323,14 +324,242 @@ public sealed class DomBindingTests
         Assert.StartsWith("Error: Uncaught NotFoundError:", line, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Event_listeners_run_in_dispatch_order_with_once_signal_and_handlers()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main'), p = main.querySelector('p');
+            const order = [];
+            window.addEventListener('ping', e => order.push('window-capture:' + e.eventPhase), true);
+            addEventListener('ping', () => order.push('window'));
+            main.addEventListener('ping', function (e) { order.push('main:' + (this === main) + ':' + (e.currentTarget === main)); });
+            p.addEventListener('ping', { handleEvent(e) { order.push('p:' + e.eventPhase + ':' + (e.target === p)); } });
+            p.addEventListener('ping', () => order.push('once'), { once: true });
+            const controller = new AbortController();
+            p.addEventListener('ping', () => order.push('signalled'), { signal: controller.signal });
+            const event = new CustomEvent('ping', { bubbles: true, cancelable: true, detail: { n: 1 } });
+            log(p.dispatchEvent(event), event.detail.n, event.isTrusted, event instanceof Event, event.eventPhase, event.currentTarget);
+            controller.abort();
+            log(controller.signal.aborted, controller.signal.reason.name);
+            p.dispatchEvent(new Event('ping', { bubbles: true }));
+            log(order.join(' '));
+            p.addEventListener('click', e => { e.preventDefault(); throw new Error('boom'); });
+            p.onclick = () => false;
+            const click = new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 5, ctrlKey: true, button: 2 });
+            log(p.dispatchEvent(click), click.defaultPrevented, click.clientX, click.ctrlKey, click.button, typeof p.onclick);
+            main.setAttribute('onclick', 'log("inline", event.type, this === main, tagName)');
+            p.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            log(typeof main.onclick, new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', shiftKey: true }).getModifierState('Shift'));
+            try { new Event(); } catch (e) { log(e instanceof TypeError); }
+            try { Event('x'); } catch (e) { log(e instanceof TypeError); }
+            log(window instanceof EventTarget, document instanceof EventTarget, new EventTarget() instanceof EventTarget);
+            """);
+
+        Assert.Equal(
+        [
+            "true 1 false true 0 null",
+            "true AbortError",
+            "window-capture:1 p:2:true once signalled main:true:true window window-capture:1 p:2:true main:true:true window",
+            "Error: Uncaught Error: boom",
+            "false true 5 true 2 function",
+            "Error: Uncaught Error: boom",
+            "inline click true DIV",
+            "function true",
+            "true",
+            "true",
+            "true true true",
+        ], log);
+    }
+
+    [Fact]
+    public void An_event_handler_attribute_that_closes_its_function_early_is_a_syntax_error_and_runs_nothing()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            main.setAttribute('onclick', "}; log('escaped'); function x() {");
+            log(main.onclick);
+            main.setAttribute('onclick', "log('handler', event.type)");
+            main.dispatchEvent(new Event('click'));
+            const controller = new AbortController();
+            log(Object.getOwnPropertyNames(controller).length, controller.signal === controller.signal, controller.signal.aborted);
+            """);
+
+        Assert.Equal(
+        [
+            "Error: Uncaught SyntaxError: The event handler is not a valid function body.",
+            "null",
+            "handler click",
+            "0 true false",
+        ], log);
+    }
+
     /// <summary>Runs <paramref name="script"/> on <see cref="Page"/>; <c>log(...)</c> joins its arguments with spaces.</summary>
+    [Fact]
+    public void InnerHTML_and_outerHTML_read_and_write_markup_and_inserted_scripts_do_not_run()
+    {
+        var (log, document) = Run("""
+            const main = document.getElementById('main');
+            log(main.querySelector('p.a').outerHTML, main.querySelector('a').innerHTML);
+            main.innerHTML = '<span class="x">a &amp; b</span><script>log("ran")<' + '/script>';
+            log(main.childNodes.length, main.firstChild.tagName, main.firstChild.textContent, main.lastChild.tagName);
+            log(main.innerHTML);
+            main.querySelector('span').outerHTML = '<em>1</em><em>2</em>';
+            log(main.innerHTML);
+            const loose = document.createElement('div');
+            loose.outerHTML = '<p>ignored</p>';
+            log(loose.outerHTML);
+            try { document.documentElement.outerHTML = '<p>x</p>'; } catch (e) { log(e.name); }
+            main.innerHTML = null;
+            log(main.childNodes.length);
+            """);
+
+        Assert.Equal(
+        [
+            "<p class=\"a\">one</p> link",
+            "2 SPAN a & b SCRIPT",
+            "<span class=\"x\">a &amp; b</span><script>log(\"ran\")</script>",
+            "<em>1</em><em>2</em><script>log(\"ran\")</script>",
+            "<div></div>",
+            "NoModificationAllowedError",
+            "0",
+        ], log);
+        Assert.Null(document.GetElementById("main")!.FirstChild);
+    }
+
+    [Fact]
+    public void Template_content_round_trips_through_innerHTML()
+    {
+        var (log, _) = Run("""
+            const template = document.createElement('template');
+            template.innerHTML = '<li class="row">one</li><li>two</li>';
+            log(template.childNodes.length, template.content.childNodes.length, template.content.firstChild.className);
+            log(template.innerHTML);
+            const wrapper = document.createElement('div');
+            wrapper.innerHTML = template.outerHTML;
+            log(wrapper.firstChild.content.childNodes.length, wrapper.innerHTML === template.outerHTML);
+            """);
+
+        Assert.Equal(
+        [
+            "0 2 row",
+            "<li class=\"row\">one</li><li>two</li>",
+            "2 true",
+        ], log);
+    }
+
+    [Fact]
+    public void InsertAdjacent_methods_insert_at_all_four_positions()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            const p = main.querySelector('p.a');
+            p.insertAdjacentHTML('beforeBegin', '<i>1</i>');
+            p.insertAdjacentHTML('afterbegin', '<i>2</i>');
+            p.insertAdjacentHTML('beforeend', '<i>3</i>');
+            p.insertAdjacentHTML('AFTEREND', '<i>4</i>');
+            log(main.querySelector('p.a').outerHTML, p.previousSibling.outerHTML, p.nextSibling.outerHTML);
+            const b = document.createElement('b');
+            log(p.insertAdjacentElement('afterend', b) === b, p.nextSibling === b);
+            p.insertAdjacentText('beforeend', '!');
+            log(p.textContent, p.lastChild.nodeType);
+            const loose = document.createElement('div');
+            log(loose.insertAdjacentElement('beforebegin', document.createElement('u')));
+            try { p.insertAdjacentHTML('middle', 'x'); } catch (e) { log(e.name); }
+            try { loose.insertAdjacentHTML('afterend', 'x'); } catch (e) { log(e.name); }
+            document.body.insertAdjacentHTML('afterbegin', '<tr><td>cell</td></tr>');
+            log(document.body.firstChild.nodeType, document.body.firstChild.textContent);
+            """);
+
+        Assert.Equal(
+        [
+            "<p class=\"a\"><i>2</i>one<i>3</i></p> <i>1</i> <i>4</i>",
+            "true true",
+            "2one3! 3",
+            "null",
+            "SyntaxError",
+            "NoModificationAllowedError",
+            "3 cell",
+        ], log);
+    }
+
+    [Fact]
+    public void Element_style_reads_and_writes_the_style_attribute()
+    {
+        var (log, document) = Run("""
+            const main = document.getElementById('main');
+            const style = main.style;
+            log(style === main.style, style instanceof CSSStyleDeclaration, style.length, JSON.stringify(style.color));
+            style.backgroundColor = 'rgb(0, 128, 0)';
+            style['margin-top'] = '4px';
+            style.setProperty('color', 'red', 'important');
+            log(main.getAttribute('style'));
+            log(style.length, style[0], style.item(1), style.getPropertyValue('background-color'), style.marginTop);
+            log(style.getPropertyPriority('color'), style.getPropertyPriority('margin-top'));
+            style.color = 'not a color';
+            style.width = '';
+            style.foo = 'bar';
+            log(style.color, style.foo, main.getAttribute('style').includes('foo'));
+            log(style.removeProperty('margin-top'), style.removeProperty('margin-top') === '', style.cssText);
+            style.cssText = 'width: 10px; bogus: 1; height: 20px !important; --brand: #00f';
+            log(main.getAttribute('style'), style.getPropertyValue('--brand'), style.height);
+            style.cssFloat = 'left';
+            style.webkitTransform = 'rotate(1deg)';
+            log(style.float, style.cssFloat, 'paddingLeft' in style, 'nope' in style);
+            main.setAttribute('style', 'COLOR: blue');
+            log(style.color, style.cssText);
+            main.style = 'width: 5px';
+            log(style.cssText);
+            """);
+
+        Assert.Equal(
+        [
+            "true true 0 \"\"",
+            "background-color: rgb(0, 128, 0); margin-top: 4px; color: red !important;",
+            "3 background-color margin-top rgb(0, 128, 0) 4px",
+            "important ",
+            "red bar false",
+            "4px true background-color: rgb(0, 128, 0); color: red !important;",
+            "width: 10px; height: 20px !important; --brand: #00f; #00f 20px",
+            "left left true false",
+            "blue color: blue;",
+            "width: 5px;",
+        ], log);
+        Assert.Equal("width: 5px", document.GetElementById("main")!.GetAttribute("style"));
+    }
+
+    [Fact]
+    public void Dataset_maps_to_data_attributes()
+    {
+        var (log, document) = Run("""
+            const main = document.getElementById('main');
+            main.setAttribute('data-user-id', '7');
+            const data = main.dataset;
+            log(data === main.dataset, data instanceof DOMStringMap, data.userId, data.missing, 'userId' in data);
+            data.fooBar = 42;
+            data.x = 'y';
+            log(main.getAttribute('data-foo-bar'), Object.keys(data).join(','));
+            delete data.userId;
+            log(main.hasAttribute('data-user-id'), JSON.stringify(data));
+            try { data['bad-name'] = 1; } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(
+        [
+            "true true 7 undefined true",
+            "42 userId,fooBar,x",
+            "false {\"fooBar\":\"42\",\"x\":\"y\"}",
+            "SyntaxError",
+        ], log);
+        Assert.Equal("y", document.GetElementById("main")!.GetAttribute("data-x"));
+    }
+
     private static (List<string> Log, Document Document) Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();
         var document = new AngleSharpHtmlParser().ParseDocument(Encoding.UTF8.GetBytes(Page), new HtmlParseOptions(url)).Document;
         var cssParser = new AngleSharpCssParser();
         var log = new List<string>();
-        using var runner = new ScriptRunner(new JintScriptEngine(), document, cssParser, new AngleSharpStyleEngine(cssParser),
+        using var runner = new ScriptRunner(new JintScriptEngine(), document, new AngleSharpHtmlParser(), cssParser, new AngleSharpStyleEngine(cssParser),
             ScriptLimits.Default, (level, text, _, _) => log.Add(level == Host.ConsoleLevel.Log ? text : $"{level}: {text}"),
             (_, _) => null, (_, _) => null);
         runner.Run(new ScriptSource("function log(...args) { console.log(args.map(String).join(' ')); }\n" + script, url.Href));

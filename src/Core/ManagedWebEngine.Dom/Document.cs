@@ -29,6 +29,20 @@ public sealed class Document : Node
 
     public Url Url { get; }
 
+    /// <summary>
+    /// The document's window as an event target (HTML <c>defaultView</c>): the last step of an event's path from a node of
+    /// this document, except for <c>load</c>. Null for a document without a browsing context; the script realm of a
+    /// document sets it.
+    /// </summary>
+    public EventTarget? DefaultView { get; set; }
+
+    /// <summary>
+    /// Called after an attribute without namespace whose name starts with "on" was set, changed or removed on an element of
+    /// this document (the element, the attribute's local name, the new value or null): the script layer turns event handler
+    /// content attributes into event handlers. One callback per document, engine thread.
+    /// </summary>
+    public Action<Element, string, string?>? EventHandlerAttributeChanged { get; set; }
+
     /// <summary>WHATWG encoding name, e.g. "UTF-8"; set by the parser.</summary>
     public string CharacterSet { get; set; } = "UTF-8";
 
@@ -115,6 +129,12 @@ public sealed class Document : Node
             _ownerThreadId = value is null ? 0 : Environment.CurrentManagedThreadId;
         }
     }
+
+    /// <summary>True while a node of this document has a registered mutation observer (the cheap check of every mutation).</summary>
+    internal bool HasMutationObservers => ObservedNodes > 0;
+
+    /// <summary>The number of nodes of this document with registered mutation observers (moves with a node on adoption).</summary>
+    internal int ObservedNodes { get; set; }
 
     /// <summary>Per-document slot for Core (e.g. style sheets); one owner.</summary>
     public object? EngineData { get; set; }

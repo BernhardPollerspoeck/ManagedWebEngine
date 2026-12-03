@@ -47,7 +47,8 @@ public sealed class PaintPhase : IPaintPhase
             scrollOffsets);
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
-        builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y));
+        builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y),
+            new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height));
         return new DisplayList(builder.Items, new Size(viewportCssPx.Width, viewportCssPx.Height));
     }
 
@@ -92,9 +93,10 @@ public sealed class PaintPhase : IPaintPhase
 
         /// <summary>
         /// Paints a stacking context and its layers; <paramref name="position"/> is its border box origin in viewport space,
-        /// <paramref name="scroll"/> the scroll position that moves the fixed boxes inside it.
+        /// <paramref name="scroll"/> the scroll position that moves the fixed boxes inside it, <paramref name="view"/> the
+        /// scrollport its sticky boxes stick to (viewport space).
         /// </summary>
-        public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations, Point? scroll)
+        public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations, Point? scroll, Rect view)
         {
             var transform = Transforms.Of(box, new Rect(position.X, position.Y, box.Size.Width, box.Size.Height));
             if (transform is { } matrix)
@@ -116,7 +118,7 @@ public sealed class PaintPhase : IPaintPhase
             _outerClips = [];
 
             var inner = WithOwnDecoration(decorations, box.Style);
-            var layers = StackingContexts.Collect(box, position, inner, scroll, offsets);
+            var layers = StackingContexts.Collect(box, position, inner, scroll, offsets, view);
             PaintBoxDecorations(box, position);
             PaintScrollbars(box, position);
             PaintEntries(layers.Negative);
@@ -173,7 +175,7 @@ public sealed class PaintPhase : IPaintPhase
                 Items.AddRange(entry.Clips);
                 if (entry.IsStackingContext)
                 {
-                    PaintStackingContext(entry.Box, entry.Position, entry.Decorations, entry.Scroll);
+                    PaintStackingContext(entry.Box, entry.Position, entry.Decorations, entry.Scroll, entry.View);
                 }
                 else
                 {

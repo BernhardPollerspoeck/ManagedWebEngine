@@ -2,6 +2,7 @@ using System.Diagnostics;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Html;
 using ManagedWebEngine.Script;
 
 namespace ManagedWebEngine.Core;
@@ -11,11 +12,15 @@ namespace ManagedWebEngine.Core;
 /// queue (queueMicrotask). Every script and every timer callback is followed by a microtask checkpoint; every timer
 /// callback runs as its own task of the engine thread, so the rendering update and host messages run in between.
 /// The realm gets the document for its DOM bindings; the selector operations it cannot reach itself (matches, closest,
-/// querySelector) parse with the CSS parser and match with the page's style engine.
+/// querySelector) parse with the CSS parser and match with the page's style engine; innerHTML and its relatives parse with the
+/// HTML parser's fragment algorithm and serialize with <see cref="HtmlSerializer"/>; element.style parses its declarations
+/// with the CSS parser's style attribute parsing, the one the cascade uses.
 /// </summary>
 internal sealed class ScriptRunner : IScriptHost, IDisposable
 {
     private readonly IScriptRealm _realm;
+    private readonly Document _document;
+    private readonly IHtmlParser _htmlParser;
     private readonly ICssParser _cssParser;
     private readonly IStyleEngine _styleEngine;
     private readonly ScriptLimits _limits;
@@ -40,12 +45,15 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     /// The module script at a URL, fetched while the engine thread waits at most the given time (the time left of the running
     /// script's time limit; null for no limit); null if it failed to load or did not arrive in time.
     /// </param>
-    public ScriptRunner(IScriptEngine engine, Document document, ICssParser cssParser, IStyleEngine styleEngine, ScriptLimits limits,
+    public ScriptRunner(IScriptEngine engine, Document document, IHtmlParser htmlParser, ICssParser cssParser, IStyleEngine styleEngine,
+        ScriptLimits limits,
         Action<ConsoleLevel, string, string, int> console,
         Func<string, string, string?> resolveModule, Func<string, TimeSpan?, ScriptSource?> loadModule)
     {
         _limits = limits;
         _console = console;
+        _document = document;
+        _htmlParser = htmlParser;
         _cssParser = cssParser;
         _styleEngine = styleEngine;
         _resolveModule = resolveModule;
@@ -78,6 +86,18 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
 
         Report(Timed(() => _realm.EvaluateModule(source, inline)));
         PerformMicrotaskCheckpoint();
+    }
+
+    /// <summary>
+    /// The microtask checkpoint after the engine dispatched events (input, loading): the listeners ran in the DOM's dispatch,
+    /// their queued microtasks run now.
+    /// </summary>
+    public void RunMicrotasks()
+    {
+        if (!_disposed)
+        {
+            PerformMicrotaskCheckpoint();
+        }
     }
 
     /// <summary>A console line from the engine itself (a script that failed to load or was skipped).</summary>
@@ -135,6 +155,127 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
         }
 
         return matches;
+    }
+
+    DocumentFragment IScriptHost.ParseFragment(string markup, Element context)
+    {
+        // Scripting stays off as for the document's own parse (noscript content is parsed as markup there too).
+        var nodes = _htmlParser.ParseFragment(markup, context, new HtmlParseOptions(context.NodeDocument.Url));
+        var fragment = context.NodeDocument.CreateDocumentFragment();
+        foreach (var node in nodes)
+        {
+            fragment.AppendChild(node);
+        }
+
+        return fragment;
+    }
+
+    string IScriptHost.SerializeNode(Node node, bool includeNode) =>
+        includeNode ? HtmlSerializer.Serialize(node) : HtmlSerializer.SerializeChildren(node);
+
+    IReadOnlyList<StyleDeclaration> IScriptHost.ParseStyleDeclarations(string text)
+    {
+        var options = new CssParseOptions(_document.Url, CssOrigin.Author) { Mode = _document.Mode };
+        var result = new List<StyleDeclaration>();
+        foreach (var part in SplitDeclarations(text))
+        {
+            var colon = part.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0)
+            {
+                continue;
+            }
+
+            var name = part[..colon].Trim();
+            var value = part[(colon + 1)..].Trim();
+            var important = false;
+            var bang = value.LastIndexOf('!');
+            if (bang >= 0 && value[(bang + 1)..].Trim().Equals("important", StringComparison.OrdinalIgnoreCase))
+            {
+                important = true;
+                value = value[..bang].TrimEnd();
+            }
+
+            if (name.Length == 0 || value.Length == 0)
+            {
+                continue;
+            }
+
+            name = name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant();
+
+            // Valid when the cascade's own parse keeps it: at least one longhand or a custom property.
+            var block = _cssParser.ParseDeclarations(name + ": " + value, options);
+            if (block.Declarations.Count == 0 && block.CustomProperties.Count == 0)
+            {
+                continue;
+            }
+
+            result.RemoveAll(declaration => declaration.Property == name);
+            result.Add(new StyleDeclaration(name, value, important));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The declarations of a block, split at the semicolons outside strings, brackets and comments; comments are dropped.
+    /// </summary>
+    private static List<string> SplitDeclarations(string text)
+    {
+        var parts = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var depth = 0;
+        char? quote = null;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quote is not null)
+            {
+                current.Append(c);
+                if (c == '\\' && i + 1 < text.Length)
+                {
+                    current.Append(text[++i]);
+                }
+                else if (c == quote)
+                {
+                    quote = null;
+                }
+
+                continue;
+            }
+
+            if (c == '/' && i + 1 < text.Length && text[i + 1] == '*')
+            {
+                var end = text.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? text.Length : end + 1;
+                continue;
+            }
+
+            switch (c)
+            {
+                case '"' or '\'':
+                    quote = c;
+                    break;
+                case '(' or '[' or '{':
+                    depth++;
+                    break;
+                case ')' or ']' or '}':
+                    depth = Math.Max(0, depth - 1);
+                    break;
+                case '\\' when i + 1 < text.Length:
+                    current.Append(c);
+                    c = text[++i];
+                    break;
+                case ';' when depth == 0:
+                    parts.Add(current.ToString());
+                    current.Clear();
+                    continue;
+            }
+
+            current.Append(c);
+        }
+
+        parts.Add(current.ToString());
+        return parts;
     }
 
     string? IScriptHost.ResolveModule(string specifier, string referrerUrl) => _resolveModule(specifier, referrerUrl);

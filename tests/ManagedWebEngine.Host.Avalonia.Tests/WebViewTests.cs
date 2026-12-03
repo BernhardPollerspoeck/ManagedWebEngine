@@ -1,8 +1,14 @@
 using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ManagedWebEngine.TestDoubles;
 
 namespace ManagedWebEngine.Host.Avalonia.Tests;
@@ -124,6 +130,18 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task A_submitted_form_navigates_with_its_method_and_body_into_a_new_history_entry() => Run((view, engine) =>
+    {
+        engine.Deliver(new FormSubmitted(Page, "https://start.test/echo", "POST", [97, 61, 49], "application/x-www-form-urlencoded"));
+        Pump(() => LastNavigate(engine).Url == "https://start.test/echo");
+
+        var navigate = LastNavigate(engine);
+        Assert.Equal(("POST", "a=1", "application/x-www-form-urlencoded"),
+            (navigate.Method, System.Text.Encoding.ASCII.GetString(navigate.Body!), navigate.ContentType));
+        Assert.Equal(["https://start.test/", "https://start.test/echo"], view.History.Entries);
+    });
+
+    [Fact]
     public Task Zoom_scales_the_device_scale_sent_and_keeps_the_viewport_in_device_pixels() => Run((view, engine) =>
     {
         var created = Assert.IsType<CreatePage>(engine.Sent[0]);
@@ -187,6 +205,40 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task A_crashed_page_shows_the_crash_page_until_reload() => Run((view, engine) =>
+    {
+        WebViewCrashedEventArgs? crashed = null;
+        view.Crashed += (_, e) => crashed = e;
+
+        engine.Deliver(new PageCrashed(Page, PageCrashReason.Unresponsive, "The renderer process did not respond for 10 s and was ended."));
+        Pump(() => crashed is not null);
+        Assert.Equal(PageCrashReason.Unresponsive, crashed!.Reason);
+        Assert.True(view.IsCrashed);
+        Assert.False(view.IsLoading);
+        var reload = view.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Reload"));
+        Assert.True(reload.IsEffectivelyVisible);
+        Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "This page is not responding");
+
+        reload.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.IsType<Reload>(engine.Sent[^1]);
+        Assert.False(view.IsCrashed);
+        Assert.False(reload.IsEffectivelyVisible);
+    });
+
+    [Fact]
+    public Task Reload_of_a_crashed_page_without_url_restarts_it_without_loading() => Run((view, engine) =>
+    {
+        engine.Deliver(new PageCrashed(Page, PageCrashReason.Exited, "The renderer process ended unexpectedly (exit code 137)."));
+        Pump(() => view.IsCrashed);
+
+        view.Reload();
+
+        Assert.IsType<Reload>(engine.Sent[^1]);
+        Assert.False(view.IsCrashed);
+        Assert.False(view.IsLoading);
+    }, startUrl: null);
+
+    [Fact]
     public Task Copied_text_from_the_engine_goes_to_the_window_clipboard() => Run((view, engine) =>
     {
         var clipboard = TopLevel.GetTopLevel(view)!.Clipboard!;
@@ -203,19 +255,247 @@ public sealed class WebViewTests
         Assert.Equal("First paragraph\nSecond", copied);
     });
 
+    [Fact]
+    public Task The_automation_peers_mirror_the_engine_tree_and_its_updates() => Run((view, engine) =>
+    {
+        var peer = Assert.IsType<WebViewAutomationPeer>(ControlAutomationPeer.CreatePeerForElement(view));
+        var request = Assert.IsType<GetAccessibilityTree>(engine.Sent[^1]);
+        engine.Deliver(new ScrollPositionChanged(Page, 0, 100));
+        engine.Deliver(new AccessibilityTree(Page, request.RequestId, [
+            Node(1, 0, 0, "document", "Start"),
+            Node(2, 1, 0, "heading", "Welcome", level: 2, y: 110),
+            Node(3, 1, 1, "link", "Next page", states: AccessibilityStates.Focusable, y: 150),
+            Node(4, 1, 2, "checkbox", "Remember me", states: AccessibilityStates.Focusable | AccessibilityStates.Checked, y: 900),
+            Node(5, 1, 3, "textbox", "Email", value: "a@b.test", y: 180),
+        ]));
+        Pump(() => peer.GetChildren().Count == 2);
+
+        var document = peer.GetChildren()[0];
+        Assert.Equal(AutomationControlType.Document, document.GetAutomationControlType());
+        Assert.Equal("Start", document.GetName());
+        Assert.IsType<ScrollBar>(((ControlAutomationPeer)peer.GetChildren()[1]).Owner);
+        var children = document.GetChildren();
+        Assert.Equal([AutomationControlType.Text, AutomationControlType.Hyperlink, AutomationControlType.CheckBox, AutomationControlType.Edit],
+            children.Select(child => child.GetAutomationControlType()));
+        Assert.Equal(["Welcome", "Next page", "Remember me", "Email"], children.Select(child => child.GetName()));
+        Assert.All(children, child => Assert.Same(document, child.GetParent()));
+        Assert.Equal(2, children[0].GetHeadingLevel());
+        Assert.True(children[1].IsKeyboardFocusable());
+        Assert.Equal(ToggleState.On, children[2].GetProvider<IToggleProvider>()!.ToggleState);
+        Assert.Equal("a@b.test", children[3].GetProvider<IValueProvider>()!.Value);
+        Assert.Null(children[0].GetProvider<IInvokeProvider>());
+
+        // Bounds: document CSS px, scrolled by the page and zoomed, in the window's coordinates.
+        Assert.Equal(new Rect(10, 50, 80, 20), children[1].GetBoundingRectangle());
+        Assert.False(children[1].IsOffscreen());
+        Assert.True(children[2].IsOffscreen());
+        view.ZoomFactor = 2;
+        Assert.Equal(new Rect(20, 100, 160, 40), children[1].GetBoundingRectangle());
+
+        var childrenChanged = 0;
+        var names = new List<object?>();
+        document.ChildrenChanged += (_, _) => childrenChanged++;
+        children[0].PropertyChanged += (_, e) =>
+        {
+            if (e.Property == AutomationElementIdentifiers.NameProperty)
+            {
+                names.Add(e.NewValue);
+            }
+        };
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(2, 1, 0, "heading", "Welcome back", level: 2, y: 110),
+            Node(6, 1, 2, "button", "Sign in", states: AccessibilityStates.Focusable, y: 200),
+            Node(4, 1, 3, "checkbox", "Remember me", states: AccessibilityStates.Focusable | AccessibilityStates.Mixed, y: 900),
+            Node(5, 1, 4, "textbox", "Email", value: "a@b.test", y: 180),
+        ], [3]));
+        Pump(() => childrenChanged > 0);
+
+        Assert.Equal(["Welcome back"], names);
+        Assert.Equal(["Welcome back", "Sign in", "Remember me", "Email"], document.GetChildren().Select(child => child.GetName()));
+        Assert.Same(children[2], document.GetChildren()[2]);
+        Assert.Equal(ToggleState.Indeterminate, children[2].GetProvider<IToggleProvider>()!.ToggleState);
+        Assert.Null(children[1].GetParent());
+
+        // A new document replaces the whole tree.
+        engine.Deliver(new AccessibilityTreeChanged(Page, [Node(7, 0, 0, "document", "Next")], [1, 2, 4, 5, 6]));
+        Pump(() => peer.GetChildren()[0].GetName() == "Next");
+        Assert.Empty(peer.GetChildren()[0].GetChildren());
+    });
+
+    [Fact]
+    public Task Focus_follows_the_engine_and_the_patterns_send_the_node_actions() => Run((view, engine) =>
+    {
+        var peer = Assert.IsType<WebViewAutomationPeer>(ControlAutomationPeer.CreatePeerForElement(view));
+        var request = Assert.IsType<GetAccessibilityTree>(engine.Sent[^1]);
+        engine.Deliver(new AccessibilityTree(Page, request.RequestId, [
+            Node(1, 0, 0, "document", "Start"),
+            Node(3, 1, 0, "link", "Next page", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable),
+            Node(8, 1, 2, "button", "Off", states: AccessibilityStates.Disabled),
+        ]));
+        Pump(() => peer.FocusedPeer is not null);
+        var nodes = peer.GetChildren()[0].GetChildren();
+        Assert.Same(nodes[0], peer.FocusedPeer);
+        Assert.True(nodes[0].HasKeyboardFocus());
+
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(3, 1, 0, "link", "Next page", states: AccessibilityStates.Focusable),
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+        ], []));
+        Pump(() => peer.FocusedPeer == nodes[1]);
+        Assert.False(nodes[0].HasKeyboardFocus());
+        Assert.True(nodes[1].HasKeyboardFocus());
+
+        nodes[0].GetProvider<IInvokeProvider>()!.Invoke();
+        Assert.Equal(new PerformAccessibilityAction(Page, 3, AccessibilityAction.Click), engine.Sent[^1]);
+        nodes[1].GetProvider<IToggleProvider>()!.Toggle();
+        Assert.Equal(new PerformAccessibilityAction(Page, 4, AccessibilityAction.Click), engine.Sent[^1]);
+        nodes[0].SetFocus();
+        Assert.Equal(new PerformAccessibilityAction(Page, 3, AccessibilityAction.Focus), engine.Sent[^1]);
+        nodes[1].BringIntoView();
+        Assert.Equal(new PerformAccessibilityAction(Page, 4, AccessibilityAction.ScrollIntoView), engine.Sent[^1]);
+        Assert.False(nodes[2].IsEnabled());
+        Assert.Throws<ElementNotEnabledException>(() => nodes[2].GetProvider<IInvokeProvider>()!.Invoke());
+    });
+
+    [Fact]
+    public Task A_focus_move_in_the_page_raises_the_window_focus_event_with_the_node_peer() => Run((view, engine) =>
+    {
+        var window = Assert.IsType<Window>(TopLevel.GetTopLevel(view));
+        var root = Assert.IsAssignableFrom<IRootProvider>(ControlAutomationPeer.CreatePeerForElement(window));
+        var peer = Assert.IsType<WebViewAutomationPeer>(ControlAutomationPeer.CreatePeerForElement(view));
+        view.Surface.Focus();
+        var focused = new List<AutomationPeer?>();
+        // The event the platform backends raise the system focus event from, and the focus they announce; Avalonia's reference
+        // assemblies hide both, the runtime assembly has them.
+        var getFocus = typeof(IRootProvider).GetMethod("GetFocus")!;
+        typeof(IRootProvider).GetEvent("FocusChanged")!.AddEventHandler(root,
+            new EventHandler((_, _) => focused.Add((AutomationPeer?)getFocus.Invoke(root, null))));
+
+        var request = Assert.IsType<GetAccessibilityTree>(engine.Sent[^1]);
+        engine.Deliver(new AccessibilityTree(Page, request.RequestId, [
+            Node(1, 0, 0, "document", "Start"),
+            Node(3, 1, 0, "link", "Next page", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable),
+        ]));
+        Pump(() => focused.Count > 0);
+        var nodes = peer.GetChildren()[0].GetChildren();
+        Assert.Same(nodes[0], focused[^1]);
+        Assert.Equal("Next page", focused[^1]!.GetName());
+        Assert.True(focused[^1]!.HasKeyboardFocus());
+
+        // Tab in the page: the engine reports the new focused node.
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(3, 1, 0, "link", "Next page", states: AccessibilityStates.Focusable),
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+        ], []));
+        Pump(() => focused[^1] == nodes[1]);
+        Assert.Equal(AutomationControlType.CheckBox, focused[^1]!.GetAutomationControlType());
+        Assert.True(view.Surface.IsKeyboardFocusWithin);
+
+        // A change that keeps the focused node raises no new focus event.
+        var count = focused.Count;
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable | AccessibilityStates.Focused | AccessibilityStates.Checked),
+        ], []));
+        engine.Deliver(new TitleChanged(Page, "Same focus"));
+        Pump(() => view.Title == "Same focus");
+        Assert.Equal(count, focused.Count);
+
+        // No focused node in the page: the focus goes back to the surface, whose peer is the view's.
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(4, 1, 1, "checkbox", "Remember me", states: AccessibilityStates.Focusable),
+        ], []));
+        Pump(() => focused[^1] == peer);
+        Assert.True(view.Surface.IsFocused);
+    });
+
+    [Fact]
+    public Task Keys_text_shortcuts_and_wheel_reach_the_engine_through_the_focus_proxy() => Run((view, engine) =>
+    {
+        var window = Assert.IsType<Window>(TopLevel.GetTopLevel(view));
+        var peer = Assert.IsType<WebViewAutomationPeer>(ControlAutomationPeer.CreatePeerForElement(view));
+        view.Surface.Focus();
+        var request = Assert.IsType<GetAccessibilityTree>(engine.Sent[^1]);
+        engine.Deliver(new AccessibilityTree(Page, request.RequestId, [
+            Node(1, 0, 0, "document", "Start"),
+            Node(5, 1, 0, "textbox", "Email", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+        ]));
+        Pump(() => peer.FocusedPeer is not null && window.FocusManager?.GetFocusedElement() != view.Surface);
+        var proxy = Assert.IsAssignableFrom<Control>(window.FocusManager!.GetFocusedElement());
+        Assert.Same(view.Surface, proxy.GetVisualParent());
+        Assert.Same(peer.FocusedPeer, ControlAutomationPeer.CreatePeerForElement(proxy));
+
+        var clipboard = window.Clipboard!;
+        var written = clipboard.SetTextAsync("pasted");
+        Pump(() => written.IsCompleted);
+        var sent = engine.Sent.Count;
+
+        foreach (var modifiers in new[] { RawInputModifiers.None, RawInputModifiers.Shift })
+        {
+            window.KeyPressQwerty(PhysicalKey.Tab, modifiers);
+            window.KeyReleaseQwerty(PhysicalKey.Tab, modifiers);
+        }
+
+        window.KeyTextInput("ab");
+        window.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
+        foreach (var key in new[] { PhysicalKey.A, PhysicalKey.C, PhysicalKey.X, PhysicalKey.V })
+        {
+            window.KeyPressQwerty(key, RawInputModifiers.Control);
+            window.KeyReleaseQwerty(key, RawInputModifiers.Control);
+        }
+
+        window.KeyPressQwerty(PhysicalKey.PageDown, RawInputModifiers.None);
+        window.MouseWheel(new Point(50, 50), new Vector(0, -1));
+        Pump(() => engine.Sent.OfType<PasteText>().Any());
+
+        var input = engine.Sent.Skip(sent).ToList();
+        Assert.Equal([("Tab", Modifiers.None), ("Tab", Modifiers.Shift), ("Backspace", Modifiers.None), ("a", Modifiers.Control),
+                ("c", Modifiers.Control), ("x", Modifiers.Control), ("v", Modifiers.Control), ("PageDown", Modifiers.None)],
+            input.OfType<KeyInput>().Where(k => k.Action == KeyAction.Down).Select(k => (k.Key, k.Modifiers)));
+        Assert.Equal("ab", string.Concat(input.OfType<TextInput>().Select(t => t.Text)));
+        Assert.Equal(new PasteText(Page, "pasted"), Assert.Single(input.OfType<PasteText>()));
+        Assert.Equal(1, Assert.Single(input.OfType<WheelInput>()).DeltaY);
+        // Tab stays in the page: the proxy keeps Avalonia's focus.
+        Assert.Same(proxy, window.FocusManager.GetFocusedElement());
+    });
+
+    [Fact]
+    public Task Without_a_screen_reader_the_surface_keeps_the_focus() => Run((view, engine) =>
+    {
+        view.Surface.Focus();
+        engine.Deliver(new AccessibilityTreeChanged(Page, [
+            Node(1, 0, 0, "document", "Start"),
+            Node(3, 1, 0, "link", "Next page", states: AccessibilityStates.Focusable | AccessibilityStates.Focused),
+        ], []));
+        engine.Deliver(new TitleChanged(Page, "Applied"));
+        Pump(() => view.Title == "Applied");
+
+        Assert.True(view.Surface.IsFocused);
+        Assert.Same(view.Surface, TopLevel.GetTopLevel(view)!.FocusManager!.GetFocusedElement());
+    });
+
+    private static AccessibilityNode Node(int id, int parent, int index, string role, string name, AccessibilityStates states = default,
+        int level = 0, string value = "", float y = 0) =>
+        new(id, parent, index, role, name, string.Empty, value, states, level, 10, y, 80, 20);
+
     private static Navigate LastNavigate(ScriptedEngineConnection engine) => engine.Sent.OfType<Navigate>().Last();
 
     /// <summary>Shows a web view (navigated to https://start.test/ before it is shown) in a 400x300 window and runs the test.</summary>
-    private static async Task Run(Action<WebView, ScriptedEngineConnection> test)
+    private static async Task Run(Action<WebView, ScriptedEngineConnection> test, string? startUrl = "https://start.test/")
     {
         var engine = new ScriptedEngineConnection();
         await Session.Dispatch(() =>
         {
             var view = new WebView { Connection = engine };
-            view.Navigate("https://start.test/");
+            if (startUrl is not null)
+            {
+                view.Navigate(startUrl);
+            }
+
             var window = new Window { Width = 400, Height = 300, Content = view };
             window.Show();
-            Pump(() => engine.Sent.Count >= 2);
+            Pump(() => engine.Sent.Count >= (startUrl is null ? 1 : 2));
             try
             {
                 test(view, engine);

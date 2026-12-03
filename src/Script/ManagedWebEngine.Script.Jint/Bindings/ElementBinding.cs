@@ -118,6 +118,7 @@ internal sealed partial class DomBindings
 
             return JsValue.Null;
         });
+        DefineMarkup(element);
         DefineElementQueries(element);
         DefineParentNode(element);
         DefineChildNode(element);

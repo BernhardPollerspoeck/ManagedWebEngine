@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Events: loading and handlers</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  .row { display: flex; gap: 20px; padding: 20px; }
+  .probe { width: 160px; height: 100px; background: rgb(255, 0, 0); color: white; display: flex; align-items: center; justify-content: center; text-align: center; }
+  .probe.done { background: rgb(0, 128, 0); }
+</style>
+</head>
+<body onload="document.getElementById('onload').classList.add('done')">
+<!-- Five probes start red; DOMContentLoaded, window load, body onload, an inline onclick and a canceled event each turn
+     one green, and the order the events came in is written below them. -->
+<div class="row">
+  <div class="probe" id="ready">DOMContentLoaded</div>
+  <div class="probe" id="load">window load</div>
+  <div class="probe" id="onload">body onload</div>
+  <div class="probe" id="inline" onclick="this.classList.add('done')">inline onclick</div>
+  <div class="probe" id="canceled">preventDefault</div>
+</div>
+<p id="order">order:</p>
+<script>
+  function note(text) { document.getElementById('order').append(' ' + text); }
+  document.addEventListener('DOMContentLoaded', function () {
+    document.getElementById('ready').classList.add('done');
+    note('DOMContentLoaded');
+  });
+  window.addEventListener('load', function () {
+    document.getElementById('load').classList.add('done');
+    note('load');
+  });
+  document.getElementById('inline').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  var canceled = document.getElementById('canceled');
+  canceled.addEventListener('ping', function (event) { event.preventDefault(); });
+  if (!canceled.dispatchEvent(new Event('ping', { cancelable: true }))) {
+    canceled.classList.add('done');
+  }
+  note('script');
+</script>
+</body>
+</html>

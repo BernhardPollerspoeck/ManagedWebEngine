@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Network</RootNamespace>
+    <Description>The network program of ManagedWebEngine: the engine's HTTP transport, cookie jar and HTTP cache in their own process, serving every renderer of an engine (ManagedWebEngine.Ipc).</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The implementations: used only by the composition root (Program.cs). -->
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
+  </ItemGroup>
+</Project>

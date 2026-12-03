@@ -12,7 +12,9 @@ public interface IScriptEngine
     /// microtasks go to <see cref="ScriptRealmOptions.Host"/>; the realm never runs anything on its own. With
     /// <see cref="ScriptRealmOptions.Document"/> set, the realm also defines <c>document</c> and the DOM interfaces
     /// (Node, Document, Element, HTMLElement and its subtypes, CharacterData, Text, Comment, DocumentFragment, NodeList,
-    /// HTMLCollection, NamedNodeMap, Attr, DOMTokenList, DOMException) over that document.
+    /// HTMLCollection, NamedNodeMap, Attr, DOMTokenList, DOMException, CSSStyleDeclaration, DOMStringMap, EventTarget and the
+    /// event interfaces, MutationObserver, MutationRecord, with the window as an event target and the <c>on*</c> event
+    /// handlers) over that document.
     /// </summary>
     IScriptRealm CreateRealm(ScriptRealmOptions options);
 }
@@ -80,7 +82,16 @@ public sealed record ScriptResult(ScriptError? Error)
 /// <c>"SyntaxError: Unexpected token"</c> or <c>"TypeError: x is not a function"</c>), the script stack as text, and the
 /// position in the resource (line 1-based, line offset applied; 0 if unknown).
 /// </summary>
-public sealed record ScriptError(ScriptErrorKind Kind, string Message, string? Stack, string Url, int Line, int Column);
+public sealed record ScriptError(ScriptErrorKind Kind, string Message, string? Stack, string Url, int Line, int Column)
+{
+    /// <summary>
+    /// The name of the error's constructor, as script sees it in <c>error.name</c>: <c>"SyntaxError"</c> for a script that
+    /// does not parse, <c>"TypeError"</c>, <c>"ReferenceError"</c>, ... or a script's own error class for a thrown error,
+    /// <c>"RangeError"</c> for the recursion limit. Null when the thrown value is no error object (for example
+    /// <c>throw 1</c>) and for the time, statement and memory limits.
+    /// </summary>
+    public string? Name { get; init; }
+}
 
 public enum ScriptErrorKind
 {
@@ -160,6 +171,26 @@ public interface IScriptHost
     IReadOnlyList<Element> QuerySelectorAll(Node root, string selectors);
 
     /// <summary>
+    /// <c>innerHTML</c>, <c>outerHTML</c> and <c>insertAdjacentHTML</c>: <paramref name="markup"/> parsed with the HTML
+    /// fragment parsing algorithm in <paramref name="context"/>, the nodes owned by the context's node document, in a new
+    /// <see cref="DocumentFragment"/> that is not in any tree. Never throws on markup. Script elements in it never run.
+    /// </summary>
+    DocumentFragment ParseFragment(string markup, Element context);
+
+    /// <summary>
+    /// The HTML serialization of <paramref name="node"/>: its children only (<c>innerHTML</c>, a template's content for a
+    /// template), or the node itself with them (<paramref name="includeNode"/>, <c>outerHTML</c>).
+    /// </summary>
+    string SerializeNode(Node node, bool includeNode);
+
+    /// <summary>
+    /// <c>element.style</c>: the declarations of a declaration block (the text of a <c>style</c> attribute) as the cascade
+    /// parses it, in source order. Declarations the CSS parser drops (an unknown property, an invalid value) are left out;
+    /// a property declared twice keeps its last declaration.
+    /// </summary>
+    IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text);
+
+    /// <summary>
     /// The absolute URL a module specifier names, resolved against <paramref name="referrerUrl"/> (the URL of the importing
     /// module, or the document's URL for inline module scripts and classic scripts) and the document's import map; null if
     /// the specifier cannot be resolved (for example a bare specifier the import map does not name).
@@ -175,6 +206,12 @@ public interface IScriptHost
     /// </summary>
     ScriptSource? LoadModule(string url);
 }
+
+/// <summary>
+/// One declaration of a declaration block: the property name (lower case; a custom property <c>--*</c> as written), the
+/// value as written without <c>!important</c> (trimmed), and whether it was <c>!important</c>.
+/// </summary>
+public sealed record StyleDeclaration(string Property, string Value, bool Important);
 
 public enum ScriptConsoleLevel
 {

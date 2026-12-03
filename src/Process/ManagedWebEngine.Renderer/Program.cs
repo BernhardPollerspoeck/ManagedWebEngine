@@ -2,15 +2,18 @@ using System.Globalization;
 using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Renderer;
 
-// ManagedWebEngine.Renderer --endpoint <pipe-name-or-socket-path> --frames <directory> [--system-fonts] [--no-caret-blink]
-//   [--animation-time <ms>]
+// ManagedWebEngine.Renderer --endpoint <pipe-name-or-socket-path> --frames <directory> --network <pipe-name-or-socket-path>
+//   [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--test-hooks]
 // Started by the host (IpcEngineConnection.Start), not by people: connects to the host's endpoint, serves one connection
-// and ends when the host closes it.
+// and ends when the host closes it. It has no network of its own: requests, cookies and cache go to the engine's network
+// process at --network.
 string? endpoint = null;
 string? frames = null;
+string? network = null;
 var systemFonts = false;
 var caretBlinks = true;
 TimeSpan? animationTime = null;
+var testHooks = false;
 for (var i = 0; i < args.Length; i++)
 {
     var hasValue = i + 1 < args.Length;
@@ -21,6 +24,9 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--frames" when hasValue:
             frames = args[++i];
+            break;
+        case "--network" when hasValue:
+            network = args[++i];
             break;
         case "--system-fonts":
             systemFonts = true;
@@ -33,15 +39,19 @@ for (var i = 0; i < args.Length; i++)
             animationTime = TimeSpan.FromMilliseconds(ms);
             i++;
             break;
+        case "--test-hooks":
+            // Tests only: the host may make this renderer hang (IpcEngineServer).
+            testHooks = true;
+            break;
         default:
             Console.Error.WriteLine($"Invalid argument \"{args[i]}\".");
             return 2;
     }
 }
 
-if (endpoint is null || frames is null || !Directory.Exists(frames))
+if (endpoint is null || frames is null || network is null || !Directory.Exists(frames))
 {
-    Console.Error.WriteLine("Usage: ManagedWebEngine.Renderer --endpoint <name> --frames <directory> [--system-fonts] [--no-caret-blink] [--animation-time <ms>]");
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Renderer --endpoint <name> --frames <directory> --network <name> [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--test-hooks]");
     return 2;
 }
 
@@ -59,8 +69,9 @@ catch (Exception exception) when (exception is IOException or OperationCanceledE
 
 await using (stream)
 {
-    await using var engine = RendererEngine.Start(systemFonts, caretBlinks, animationTime);
-    await IpcEngineServer.ServeAsync(engine, stream, frames);
+    await using var networkClient = new NetworkClient(network);
+    await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime);
+    await IpcEngineServer.ServeAsync(engine, stream, frames, testHooks: testHooks);
 }
 
 return 0;

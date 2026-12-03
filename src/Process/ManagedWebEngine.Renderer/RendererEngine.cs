@@ -4,6 +4,7 @@ using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Images.Svg;
+using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
@@ -11,9 +12,6 @@ using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Table;
-using ManagedWebEngine.Net.Cookies;
-using ManagedWebEngine.Net.Cache;
-using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
@@ -23,7 +21,8 @@ namespace ManagedWebEngine.Renderer;
 
 /// <summary>
 /// The composition root of the renderer (design section 6, rule 5): the same engine as the headless host's
-/// (HeadlessEngine.cs), and the only place in the renderer that names implementations.
+/// (HeadlessEngine.cs) except the network, and the only place in the renderer that names implementations. The network
+/// contracts are the proxies of the engine's network process, so the renderer itself needs no network access.
 /// </summary>
 internal static class RendererEngine
 {
@@ -33,16 +32,16 @@ internal static class RendererEngine
     /// Without <paramref name="caretBlinks"/> the caret of a focused field stays on, and <paramref name="animationTime"/> fixes
     /// the animation time (both for the headless host's screenshots, as its own composition does).
     /// </summary>
-    public static IEngineConnection Start(bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null)
+    public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var block = new BlockFormattingContext();
         var inline = new InlineFormattingContext();
         var engine = new EngineServices
         {
-            Http = new HttpClientTransport(),
-            Cookies = new InMemoryCookieStore(),
-            HttpCache = new MemoryHttpCache(),
+            Http = network.Http,
+            Cookies = network.Cookies,
+            HttpCache = network.Cache,
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),

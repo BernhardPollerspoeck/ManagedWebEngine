@@ -65,6 +65,7 @@
       case 'timings': updateTimings(message); break;
       case 'source': $('source').textContent = message.html; break;
       case 'fault': showError('Engine fault: ' + message.message); break;
+      case 'crashed': showCrash(message); break;
       case 'fullshot-failed': $('shot-status').textContent = 'Failed: ' + message.message; break;
     }
   });
@@ -94,6 +95,7 @@
     $('back').disabled = !message.canBack;
     $('forward').disabled = !message.canForward;
     hideError();
+    $('crash').hidden = true;
     setLoading(true);
     clearConsole();
     const row = document.createElement('tr');
@@ -116,6 +118,14 @@
     if (!loading && !$('panel-source').hidden) send({ type: 'source' });
   }
 
+  // The page's renderer process is gone: its crash page covers the frame until Reload starts it again.
+  function showCrash(message) {
+    setLoading(false);
+    $('crash-title').textContent = message.reason === 'unresponsive' ? 'This page is not responding' : 'This page crashed';
+    $('crash-text').textContent = message.message + ' Reload starts the page again.';
+    $('crash').hidden = false;
+  }
+
   function showError(text) { $('error-text').textContent = text; $('error').hidden = false; }
   function hideError() { $('error').hidden = true; }
   $('error-close').onclick = hideError;
@@ -124,6 +134,7 @@
   $('back').onclick = () => send({ type: 'back' });
   $('forward').onclick = () => send({ type: 'forward' });
   $('reload').onclick = () => send({ type: state.loading ? 'stop' : 'reload' });
+  $('crash-reload').onclick = () => { $('crash').hidden = true; send({ type: 'reload' }); canvas.focus(); };
   $('address-form').addEventListener('submit', e => { e.preventDefault(); send({ type: 'navigate', url: $('address').value }); canvas.focus(); });
 
   // Panels: a tab opens its panel, a click on the open tab closes the drawer.

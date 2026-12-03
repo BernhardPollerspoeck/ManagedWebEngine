@@ -11,7 +11,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// <summary>
 /// HTMLElement and its interfaces. The DOM has one element class, so the wrapper picks the interface prototype by local
 /// name (an HTML element without an own interface in the table gets HTMLElement). The interface attributes reflect
-/// content attributes; value and checked reflect the attributes until the form state exists.
+/// content attributes; value, checked and selected read and write the form control state (#1180), initialised from the attributes.
 /// </summary>
 internal sealed partial class DomBindings
 {
@@ -34,6 +34,7 @@ internal sealed partial class DomBindings
     {
         var html = Interface("HTMLElement", "Element");
         Reflected(html, ("title", Reflect.Text), ("lang", Reflect.Text), ("dir", Reflect.Text), ("hidden", Reflect.Bool));
+        DefineStyleAndDataset(html);
 
         // Interfaces without own members here (their members come with later tickets).
         foreach (var (name, localNames) in new (string, string[])[]
@@ -61,9 +62,17 @@ internal sealed partial class DomBindings
         Reflected(HtmlInterface("HTMLImageElement", "HTMLElement", "img"),
             ("src", Reflect.Url), ("alt", Reflect.Text), ("name", Reflect.Text), ("width", Reflect.UnsignedLong),
             ("height", Reflect.UnsignedLong));
-        Reflected(HtmlInterface("HTMLInputElement", "HTMLElement", "input"),
-            ("src", Reflect.Url), ("alt", Reflect.Text), ("name", Reflect.Text), ("value", Reflect.Text),
-            ("checked", Reflect.Bool), ("disabled", Reflect.Bool), ("width", Reflect.UnsignedLong), ("height", Reflect.UnsignedLong));
+        var input = HtmlInterface("HTMLInputElement", "HTMLElement", "input");
+        Reflected(input, ("src", Reflect.Url), ("alt", Reflect.Text), ("name", Reflect.Text), ("disabled", Reflect.Bool),
+            ("width", Reflect.UnsignedLong), ("height", Reflect.UnsignedLong));
+        // value, checked and selected read and write the form control state (#1180), which the attributes only initialise.
+        Accessor(input, "value", t => InputValue(This<Element>(t)), (t, value) => SetInputValue(This<Element>(t), TypeConverter.ToString(value)));
+        Accessor(input, "checked", t => FormControlState.IsChecked(This<Element>(t)) ? JsBoolean.True : JsBoolean.False,
+            (t, value) =>
+            {
+                var element = This<Element>(t);
+                element.GetOrCreateFormState(element.GetAttribute("value") ?? string.Empty).Checked = TypeConverter.ToBoolean(value);
+            });
         Accessor(_prototypes["HTMLInputElement"], "type", t => EnumeratedType(This<Element>(t), "text"),
             (t, value) => This<Element>(t).SetAttribute("type", TypeConverter.ToString(value)));
         var button = HtmlInterface("HTMLButtonElement", "HTMLElement", "button");
@@ -71,9 +80,19 @@ internal sealed partial class DomBindings
         Accessor(button, "type", t => EnumeratedType(This<Element>(t), "submit"),
             (t, value) => This<Element>(t).SetAttribute("type", TypeConverter.ToString(value)));
         Reflected(HtmlInterface("HTMLSelectElement", "HTMLElement", "select"), ("name", Reflect.Text), ("disabled", Reflect.Bool));
-        Reflected(HtmlInterface("HTMLTextAreaElement", "HTMLElement", "textarea"), ("name", Reflect.Text), ("disabled", Reflect.Bool));
+        var textarea = HtmlInterface("HTMLTextAreaElement", "HTMLElement", "textarea");
+        Reflected(textarea, ("name", Reflect.Text), ("disabled", Reflect.Bool));
+        Accessor(textarea, "value", t => This<Element>(t).FormState?.Value ?? This<Element>(t).TextContent ?? string.Empty,
+            (t, value) =>
+            {
+                var element = This<Element>(t);
+                var text = TypeConverter.ToString(value);
+                element.GetOrCreateFormState(element.TextContent ?? string.Empty).SetValue(text, text.Length);
+            });
         var option = HtmlInterface("HTMLOptionElement", "HTMLElement", "option");
         Reflected(option, ("disabled", Reflect.Bool));
+        Accessor(option, "selected", t => FormControlState.IsSelected(This<Element>(t)) ? JsBoolean.True : JsBoolean.False,
+            (t, value) => SetSelected(This<Element>(t), TypeConverter.ToBoolean(value)));
         // value falls back to the option's text without the attribute (whitespace stripped and collapsed).
         Accessor(option, "value",
             t => This<Element>(t).GetAttribute("value") ?? string.Join(' ',
@@ -167,4 +186,55 @@ internal sealed partial class DomBindings
     /// <summary>The type of input and button: the attribute in lower case, or the default without one.</summary>
     private static string EnumeratedType(Element element, string defaultValue) =>
         element.GetAttribute("type") is { Length: > 0 } type ? type.ToLowerInvariant() : defaultValue;
+
+    // The input types whose value is the state's (value mode "value"); the others reflect the value attribute.
+    private static bool HasValueState(Element input) =>
+        (input.GetAttribute("type") ?? "text").Trim().ToLowerInvariant() is not ("hidden" or "checkbox" or "radio" or "submit" or "reset"
+            or "button" or "image" or "file");
+
+    private static JsValue InputValue(Element input)
+    {
+        if (HasValueState(input))
+        {
+            return input.FormState?.Value ?? (input.GetAttribute("value") ?? string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty);
+        }
+
+        var type = (input.GetAttribute("type") ?? string.Empty).Trim().ToLowerInvariant();
+        return input.GetAttribute("value") ?? (type is "checkbox" or "radio" ? "on" : string.Empty);
+    }
+
+    private static void SetInputValue(Element input, string value)
+    {
+        if (HasValueState(input))
+        {
+            input.GetOrCreateFormState(input.GetAttribute("value") ?? string.Empty).SetValue(value, value.Length);
+        }
+        else
+        {
+            input.SetAttribute("value", value);
+        }
+    }
+
+    // Selecting an option of a select without multiple deselects the others (HTML 4.10.10, selected setter and selectedness).
+    private static void SetSelected(Element option, bool selected)
+    {
+        option.GetOrCreateFormState(string.Empty).Selected = selected;
+        var select = option.ParentElement is { LocalName: "optgroup" } group ? group.ParentElement : option.ParentElement;
+        if (!selected || select is not { LocalName: "select" } || select.HasAttribute("multiple"))
+        {
+            return;
+        }
+
+        for (var child = select.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            var inGroup = child.LocalName == "optgroup";
+            for (var other = inGroup ? child.FirstElementChild : child; other is not null; other = inGroup ? other.NextElementSibling : null)
+            {
+                if (other != option && other.LocalName == "option")
+                {
+                    other.GetOrCreateFormState(string.Empty).Selected = false;
+                }
+            }
+        }
+    }
 }

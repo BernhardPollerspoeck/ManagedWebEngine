@@ -84,6 +84,60 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void A_syntax_error_carries_the_name_SyntaxError()
+    {
+        var (realm, _) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource("var = ;", Url));
+
+        Assert.Equal("SyntaxError", result.Error!.Name);
+    }
+
+    [Theory]
+    [InlineData("null.x;", "TypeError")]
+    [InlineData("undefinedThing;", "ReferenceError")]
+    [InlineData("new Array(-1);", "RangeError")]
+    [InlineData("eval('var = ;');", "SyntaxError")]
+    [InlineData("throw new URIError('u');", "URIError")]
+    [InlineData("class MyError extends Error {} MyError.prototype.name = 'MyError'; throw new MyError('m');", "MyError")]
+    public void A_runtime_error_carries_the_constructor_name(string script, string name)
+    {
+        var (realm, _) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource(script, Url));
+
+        Assert.Equal(name, result.Error!.Name);
+    }
+
+    [Fact]
+    public void An_error_class_without_a_name_property_is_named_by_its_constructor()
+    {
+        var (realm, _) = CreateRealm();
+
+        var result = realm.Evaluate(new ScriptSource("function Custom(m) { this.message = m; } throw new Custom('c');", Url));
+
+        Assert.Equal("Custom", result.Error!.Name);
+    }
+
+    [Fact]
+    public void A_thrown_primitive_and_the_time_limit_have_no_name()
+    {
+        var (realm, _) = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(200) });
+
+        Assert.Null(realm.Evaluate(new ScriptSource("throw 1;", Url)).Error!.Name);
+        Assert.Null(realm.Evaluate(new ScriptSource("while (true) {}", Url)).Error!.Name);
+    }
+
+    [Fact]
+    public void A_throwing_callback_carries_the_name_too()
+    {
+        var (realm, _) = CreateRealm();
+        realm.Evaluate(new ScriptSource("queueMicrotask(function () { throw new TypeError('boom'); });", Url));
+
+        Assert.Equal("TypeError", realm.Invoke(Microtask(realm)).Error!.Name);
+    }
+
+    [Fact]
     public void Globals_of_one_script_are_seen_by_the_next()
     {
         var (realm, host) = CreateRealm();
@@ -225,6 +279,60 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Mutation_records_of_several_changes_arrive_in_one_microtask_queued_with_the_host()
+    {
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            console.log(typeof MutationObserver, typeof MutationRecord);
+            new MutationObserver((records, observer) => console.log(records.length, records[0] instanceof MutationRecord,
+              records.map(r => r.type).join(), observer instanceof MutationObserver)).observe(document.body, { childList: true, attributes: true });
+            document.body.appendChild(document.createElement('p'));
+            document.body.setAttribute('class', 'x');
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log function function @{PageUrl}:1"], host.Console);
+        var notify = Assert.Single(host.Microtasks);
+        Assert.True(realm.Invoke(notify).Succeeded);
+        Assert.Equal($"Log 2 true childList,attributes true @{PageUrl}:2", host.Console[1]);
+        Assert.Single(host.Microtasks);
+    }
+
+    [Fact]
+    public void Observers_stay_notified_after_a_callback_hits_a_limit_and_after_the_host_dropped_the_notify_microtask()
+    {
+        var (realm, host) = CreateRealm(ScriptLimits.Default with { MaxStatements = 10_000 }, DocumentWithBody());
+        Assert.True(realm.Evaluate(new ScriptSource("""
+            var runaway = new MutationObserver(() => { while (true) {} });
+            runaway.observe(document.body, { attributes: true });
+            new MutationObserver(r => console.log('second', r.length)).observe(document.body, { attributes: true });
+            document.body.setAttribute('a', '1');
+            """, PageUrl)).Succeeded);
+
+        // The first callback is stopped by the limit; the second observer gets a microtask of its own.
+        Assert.Equal(ScriptErrorKind.Limit, realm.Invoke(host.Microtasks[0]).Error?.Kind);
+        Assert.Equal(2, host.Microtasks.Count);
+        Assert.True(realm.Invoke(host.Microtasks[1]).Succeeded);
+        Assert.Equal([$"Log second 1 @{PageUrl}:3"], host.Console);
+
+        // The host drops the next notify microtask (as Core does past the time limit): the next script queues a new one.
+        Assert.True(realm.Evaluate(new ScriptSource("runaway.disconnect(); document.body.setAttribute('b', '2');", PageUrl)).Succeeded);
+        Assert.Equal(3, host.Microtasks.Count);
+        Assert.True(realm.Evaluate(new ScriptSource("document.body.setAttribute('c', '3');", PageUrl)).Succeeded);
+        Assert.Equal(4, host.Microtasks.Count);
+        Assert.True(realm.Invoke(host.Microtasks[3]).Succeeded);
+        Assert.Equal([$"Log second 1 @{PageUrl}:3", $"Log second 2 @{PageUrl}:3"], host.Console);
+    }
+
+    private static Document DocumentWithBody()
+    {
+        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
+        document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
+        return document;
+    }
+
+    [Fact]
     public void Selector_operations_go_to_the_host_and_its_syntax_error_becomes_a_DOMException()
     {
         var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
@@ -316,6 +424,21 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Module_errors_carry_the_constructor_name()
+    {
+        var (realm, host) = CreateRealm();
+        host.Modules["https://example.test/broken.js"] = "export const = 1;";
+
+        var syntax = realm.EvaluateModule(new ScriptSource("import './broken.js';", Url), inline: true);
+        var thrown = realm.EvaluateModule(new ScriptSource("null.x;", Url), inline: true);
+        var rejected = realm.EvaluateModule(new ScriptSource("await Promise.reject(new RangeError('r'));", Url), inline: true);
+
+        Assert.Equal("SyntaxError", syntax.Error!.Name);
+        Assert.Equal("TypeError", thrown.Error!.Name);
+        Assert.Equal("RangeError", rejected.Error!.Name);
+    }
+
+    [Fact]
     public void A_module_with_a_base_url_imports_relative_to_it_and_stays_keyed_by_its_url()
     {
         var (realm, host) = CreateRealm();
@@ -345,6 +468,31 @@ public abstract class ScriptEngineContract
         var realm = CreateEngine().CreateRealm(options);
         _hosts[realm] = host;
         return (realm, host);
+    }
+
+    [Fact]
+    public void Markup_and_style_bindings_go_through_the_host()
+    {
+        var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
+        var body = document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
+        var engine = CreateEngine();
+        var host = new RecordingHost();
+        using var realm = engine.CreateRealm(new ScriptRealmOptions(Url, host) { Document = document });
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const body = document.body;
+            console.log(body.innerHTML, body.outerHTML);
+            body.innerHTML = '<b>x</b>';
+            body.style.color = 'red';
+            body.style.width = '10px';
+            console.log(body.style.cssText, body.style.width);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("<b>x</b>", body.FirstChild!.TextContent);
+        Assert.Equal("color: red;", ((Element)body).GetAttribute("style"));
+        // width is no property this host knows: it stays an ordinary property of the object.
+        Assert.Equal(["inner BODY outer BODY", "color: red; 10px"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
     private readonly Dictionary<IScriptRealm, RecordingHost> _hosts = [];
@@ -412,6 +560,24 @@ public abstract class ScriptEngineContract
                 }
             }
         }
+
+        /// <summary>Markup becomes one text node with the markup as its data; serialization names the node.</summary>
+        public DocumentFragment ParseFragment(string markup, Element context)
+        {
+            var fragment = context.NodeDocument.CreateDocumentFragment();
+            fragment.AppendChild(context.NodeDocument.CreateTextNode(markup));
+            return fragment;
+        }
+
+        public string SerializeNode(Node node, bool includeNode) => (includeNode ? "outer " : "inner ") + node.NodeName;
+
+        /// <summary>Only the property color is known; every value of it is valid.</summary>
+        public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text) =>
+            text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(part => part.Split(':', 2, StringSplitOptions.TrimEntries))
+                .Where(pair => pair is ["color", { Length: > 0 }])
+                .Select(pair => new StyleDeclaration(pair[0], pair[1], false))
+                .ToList();
 
         // Relative and absolute URLs only: a bare specifier does not resolve (there is no import map here).
         public string? ResolveModule(string specifier, string referrerUrl) =>

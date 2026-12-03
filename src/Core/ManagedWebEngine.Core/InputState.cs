@@ -25,9 +25,15 @@ internal sealed class InputState
     /// to its nearest focusable ancestor (or away, if there is none). Focus from the pointer is not focus-visible, except on
     /// a text control, which takes keyboard input (CSS Selectors 4, :focus-visible heuristics).
     /// </summary>
-    public void Press(Node? target)
+    /// <param name="focus">False if the mousedown was canceled: the press activates but does not move the focus.</param>
+    public void Press(Node? target, bool focus = true)
     {
         SetChain(_active, target, ElementState.Active);
+        if (!focus)
+        {
+            return;
+        }
+
         Element? focusable = null;
         for (var current = target; current is not null && focusable is null; current = current.ParentNode)
         {
@@ -103,9 +109,14 @@ internal sealed class InputState
     }
 
     /// <summary>Moves the focus to <paramref name="element"/> (null: to the document), e.g. for autofocus.</summary>
+    /// <remarks>
+    /// A change of the focused element fires blur and focusout at the old one, then focus and focusin at the new one
+    /// (UI Events focus event order), each with the other as relatedTarget.
+    /// </remarks>
     internal void Focus(Element? element, bool visible)
     {
-        if (Focused is { } old && old != element)
+        var old = Focused;
+        if (old is not null && old != element)
         {
             old.SetState(ElementState.Focus | ElementState.FocusVisible, on: false);
         }
@@ -118,6 +129,28 @@ internal sealed class InputState
         }
 
         SetChain(_focusWithin, element, ElementState.FocusWithin);
+        if (old == element)
+        {
+            return;
+        }
+
+        if (old is not null)
+        {
+            old.DispatchEvent(new FocusEvent("blur") { RelatedTarget = element, View = old.NodeDocument.DefaultView, IsTrusted = true });
+            old.DispatchEvent(new FocusEvent("focusout")
+            {
+                Bubbles = true, RelatedTarget = element, View = old.NodeDocument.DefaultView, IsTrusted = true,
+            });
+        }
+
+        if (element is not null)
+        {
+            element.DispatchEvent(new FocusEvent("focus") { RelatedTarget = old, View = element.NodeDocument.DefaultView, IsTrusted = true });
+            element.DispatchEvent(new FocusEvent("focusin")
+            {
+                Bubbles = true, RelatedTarget = old, View = element.NodeDocument.DefaultView, IsTrusted = true,
+            });
+        }
     }
 
     // The chain is the target's element (the parent of a text node) and its ancestor elements. Elements that stay in the

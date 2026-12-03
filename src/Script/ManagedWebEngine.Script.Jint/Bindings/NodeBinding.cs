@@ -11,7 +11,7 @@ internal sealed partial class DomBindings
 {
     private void DefineNode()
     {
-        var node = Interface("Node", null);
+        var node = Interface("Node", "EventTarget");
         var constructor = (ObjectInstance)Engine.GetValue("Node");
         foreach (var (name, value) in new[]
                  {

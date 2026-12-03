@@ -26,10 +26,21 @@ public sealed record SetProxy(PageId Page, ProxySettings? Proxy) : HostMessage(P
 /// <summary>Releases the page and its frame buffers.</summary>
 public sealed record ClosePage(PageId Page) : HostMessage(Page);
 
-/// <summary>Starts a navigation; the host picks the id so it can match replies.</summary>
-public sealed record Navigate(PageId Page, NavigationId Navigation, string Url) : HostMessage(Page);
+/// <summary>
+/// Starts a navigation; the host picks the id so it can match replies. Method is "GET" when null; a POST (a submitted form,
+/// <see cref="FormSubmitted"/>) carries its Body and the body's ContentType (null: none).
+/// </summary>
+public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, string? Method = null, byte[]? Body = null,
+    string? ContentType = null) : HostMessage(Page)
+{
+    public bool Equals(Navigate? other) =>
+        other is not null && base.Equals(other) && Navigation == other.Navigation && Url == other.Url && Method == other.Method
+        && Body.AsSpan().SequenceEqual(other.Body) && ContentType == other.ContentType;
 
-/// <summary>Navigates to the current URL again.</summary>
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Navigation, Url, Method, Body?.Length, ContentType);
+}
+
+/// <summary>Navigates to the current URL again; a document loaded by a POST is posted again with the same body.</summary>
 public sealed record Reload(PageId Page, NavigationId Navigation) : HostMessage(Page);
 
 /// <summary>Cancels the running navigation and outstanding loads.</summary>
@@ -128,6 +139,21 @@ public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessa
 public sealed record LinkClicked(PageId Page, string Url) : EngineMessage(Page);
 
 /// <summary>
+/// A form was submitted (HTML, form submission): the engine asks the host to navigate to Url with Method ("GET" or "POST"),
+/// Body and its ContentType (both null for GET, whose form data is in the URL's query). Like <see cref="LinkClicked"/> the
+/// engine does not navigate the top-level page itself: the host keeps its history and sends <see cref="Navigate"/> with
+/// the same method, body and content type. Links keep <see cref="LinkClicked"/>.
+/// </summary>
+public sealed record FormSubmitted(PageId Page, string Url, string Method, byte[]? Body, string? ContentType) : EngineMessage(Page)
+{
+    public bool Equals(FormSubmitted? other) =>
+        other is not null && base.Equals(other) && Url == other.Url && Method == other.Method && Body.AsSpan().SequenceEqual(other.Body)
+        && ContentType == other.ContentType;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Url, Method, Body?.Length, ContentType);
+}
+
+/// <summary>
 /// The answer to <see cref="GetPageText"/>: the rendered text of the document in reading order, one paragraph per block,
 /// headings marked with "#" by level (Markdown style), and every link marked with "[n] " before its text, where n is
 /// the link's <see cref="PageTextLink.Index"/>. Empty Title, Url and Text while the page has no document.
@@ -220,6 +246,17 @@ public enum AccessibilityAction : byte { Focus, Click, ScrollIntoView }
 
 /// <summary>An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging.</summary>
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
+
+/// <summary>
+/// The renderer process of the page died (Exited) or stopped answering its heartbeat (Unresponsive, then the process is
+/// ended). Other pages keep running. The page is gone until the host sends Reload (or Navigate): that starts a new renderer
+/// process for the page, recreates it with its last viewport and proxy, and navigates to its last URL (or the new one).
+/// Only a connection with a process per page (the IPC process manager) sends it.
+/// </summary>
+public sealed record PageCrashed(PageId Page, PageCrashReason Reason, string Message) : EngineMessage(Page);
+
+/// <summary>Why a page's renderer is gone: the process ended, or it did not answer the heartbeat in time.</summary>
+public enum PageCrashReason : byte { Exited, Unresponsive }
 
 /// <summary>
 /// A proxy for the requests of a page. User and Password (both or neither) authenticate at the proxy. Bypass lists the hosts

@@ -1,9 +1,11 @@
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.VisualTree;
 
 namespace ManagedWebEngine.Host.Avalonia;
 
@@ -11,13 +13,18 @@ namespace ManagedWebEngine.Host.Avalonia;
 /// The page surface of a <see cref="WebView"/>: shows the engine's frames (BGRA8 premultiplied, in device pixels) through
 /// Avalonia's renderer at the window's scale factor and turns pointer, wheel and key events into input messages (Tab stays
 /// in the page: the engine moves the focus between the page's links). Positions are sent in device pixels (the window's
-/// scale, without zoom); the engine divides them by the device scale it got.
+/// scale, without zoom); the engine divides them by the device scale it got. While a screen reader follows the page, an
+/// invisible focus proxy (a child of the surface) takes the keyboard focus for the page's focused node, so the window raises
+/// the platform's focus event with that node's peer; its keys and text bubble up to the surface and go to the engine as before.
 /// </summary>
 internal sealed class PageSurface : Control
 {
     private readonly Action<HostMessage> _send;
     private readonly Action _paste;
     private WriteableBitmap? _bitmap;
+    private Control? _automationAnchor;
+    private AutomationPeer? _focusedNode;
+    private FocusProxy? _focusProxy;
 
     /// <param name="send">Sends an input message to the engine.</param>
     /// <param name="paste">Ctrl+V: the web view reads its clipboard and sends the text as <see cref="PasteText"/>.</param>
@@ -30,6 +37,47 @@ internal sealed class PageSurface : Control
     }
 
     public PageId Page { get; set; }
+
+    /// <summary>The empty owner control of the web view's node automation peers, a visual child of the surface.</summary>
+    public Control? AutomationAnchor
+    {
+        get => _automationAnchor;
+        set
+        {
+            if (_automationAnchor is not null)
+            {
+                VisualChildren.Remove(_automationAnchor);
+            }
+
+            _automationAnchor = value;
+            if (value is not null)
+            {
+                VisualChildren.Add(value);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The peer of the page's focused node (null if none has the focus). Set by the web view's automation peer, so only while a
+    /// screen reader follows the page. While the keyboard focus is in the page, a new focus proxy for the node takes it.
+    /// </summary>
+    public AutomationPeer? FocusedNode
+    {
+        get => _focusedNode;
+        set
+        {
+            if (ReferenceEquals(_focusedNode, value))
+            {
+                return;
+            }
+
+            _focusedNode = value;
+            if (IsKeyboardFocusWithin)
+            {
+                FollowFocusedNode();
+            }
+        }
+    }
 
     /// <summary>Device pixels per DIP of the window (its render scaling); zoom is not part of it.</summary>
     public float Scale => (float)(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
@@ -59,6 +107,13 @@ internal sealed class PageSurface : Control
 
         InvalidateVisual();
     }
+
+    /// <summary>
+    /// The surface has the keyboard focus while the page does: it shares the web view's peer, so a screen reader that follows
+    /// the focus reaches the page and from there its focused node.
+    /// </summary>
+    protected override AutomationPeer OnCreateAutomationPeer() =>
+        this.FindAncestorOfType<WebView>() is { } view ? ControlAutomationPeer.CreatePeerForElement(view) : base.OnCreateAutomationPeer();
 
     public void SetCursor(CursorKind cursor) =>
         Cursor = cursor == CursorKind.Default ? Cursor.Default : new Cursor(StandardCursorOf(cursor));
@@ -111,7 +166,12 @@ internal sealed class PageSurface : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        Focus();
+        // The focus proxy keeps the focus: the engine moves it to the clicked node, if that is focusable.
+        if (!IsKeyboardFocusWithin)
+        {
+            Focus();
+        }
+
         SendPointer(PointerAction.Down, e, ButtonOf(e.GetCurrentPoint(this).Properties.PointerUpdateKind));
     }
 
@@ -170,6 +230,49 @@ internal sealed class PageSurface : Control
         {
             Send(new TextInput(Page, e.Text));
             e.Handled = true;
+        }
+    }
+
+    /// <summary>The surface got the focus (a click, Tab into the view): the focused node of the page, if any, takes it.</summary>
+    protected override void OnGotFocus(FocusChangedEventArgs e)
+    {
+        base.OnGotFocus(e);
+        if (e.Source == this && _focusedNode is not null)
+        {
+            FollowFocusedNode();
+        }
+    }
+
+    /// <summary>
+    /// Gives the keyboard focus to a new focus proxy for the focused node (Avalonia keeps a control's peer for good, so every node
+    /// gets a proxy of its own), or back to the surface when the page has no focused node.
+    /// </summary>
+    private void FollowFocusedNode()
+    {
+        var old = _focusProxy;
+        if (_focusedNode is null)
+        {
+            _focusProxy = null;
+            if (old is not null)
+            {
+                Focus();
+                VisualChildren.Remove(old);
+            }
+
+            return;
+        }
+
+        if (old is not null && ReferenceEquals(old.Node, _focusedNode) && old.IsFocused)
+        {
+            return;
+        }
+
+        _focusProxy = new FocusProxy(_focusedNode);
+        VisualChildren.Add(_focusProxy);
+        _focusProxy.Focus();
+        if (old is not null)
+        {
+            VisualChildren.Remove(old);
         }
     }
 
@@ -239,4 +342,27 @@ internal sealed class PageSurface : Control
         Key.X => "x",
         _ => null,
     };
+
+    /// <summary>
+    /// Stands for one node of the page while it has the focus: no size, no hit testing, no tab stop; its peer is the node's
+    /// peer, so the window's focus event names the node. Keys and text input bubble up to the surface.
+    /// </summary>
+    private sealed class FocusProxy : Control
+    {
+        public FocusProxy(AutomationPeer node)
+        {
+            Node = node;
+            Width = 0;
+            Height = 0;
+            HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Left;
+            VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Top;
+            IsHitTestVisible = false;
+            Focusable = true;
+            KeyboardNavigation.SetIsTabStop(this, false);
+        }
+
+        public AutomationPeer Node { get; }
+
+        protected override AutomationPeer OnCreateAutomationPeer() => Node;
+    }
 }

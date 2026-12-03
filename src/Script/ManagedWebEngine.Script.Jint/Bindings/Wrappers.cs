@@ -8,20 +8,58 @@ using ManagedWebEngine.Dom;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
-/// <summary>
-/// The script object of one node. Its prototype is the node's interface prototype; the [SameObject] attributes
-/// (childNodes, children, classList, attributes) are created once and kept here.
-/// </summary>
-internal sealed class NodeWrapper : ObjectInstance
+/// <summary>The script object of an event target other than the window (the global object is the window's).</summary>
+internal class TargetWrapper : ObjectInstance
 {
-    public NodeWrapper(DomBindings bindings, Node node, ObjectInstance prototype) : base(bindings.Engine)
+    public TargetWrapper(DomBindings bindings, EventTarget target, ObjectInstance prototype) : base(bindings.Engine)
     {
         Bindings = bindings;
-        Node = node;
+        Target = target;
         Prototype = prototype;
     }
 
     public DomBindings Bindings { get; }
+
+    public EventTarget Target { get; }
+}
+
+/// <summary>The script object of an AbortController: its signal stays here, out of reach of script.</summary>
+internal sealed class AbortControllerWrapper : ObjectInstance
+{
+    public AbortControllerWrapper(DomBindings bindings, AbortSignal signal, ObjectInstance prototype) : base(bindings.Engine)
+    {
+        Bindings = bindings;
+        Signal = signal;
+        Prototype = prototype;
+    }
+
+    public DomBindings Bindings { get; }
+
+    public AbortSignal Signal { get; }
+}
+
+/// <summary>The script object of one event; its prototype is the interface prototype of the event's class.</summary>
+internal sealed class EventWrapper : ObjectInstance
+{
+    public EventWrapper(DomBindings bindings, Event @event, ObjectInstance prototype) : base(bindings.Engine)
+    {
+        Bindings = bindings;
+        Event = @event;
+        Prototype = prototype;
+    }
+
+    public DomBindings Bindings { get; }
+
+    public Event Event { get; }
+}
+
+/// <summary>
+/// The script object of one node. Its prototype is the node's interface prototype; the [SameObject] attributes
+/// (childNodes, children, classList, attributes) are created once and kept here.
+/// </summary>
+internal sealed class NodeWrapper : TargetWrapper
+{
+    public NodeWrapper(DomBindings bindings, Node node, ObjectInstance prototype) : base(bindings, node, prototype) => Node = node;
 
     public Node Node { get; }
 
@@ -32,6 +70,10 @@ internal sealed class NodeWrapper : ObjectInstance
     public DomTokenListWrapper? ClassList { get; set; }
 
     public NamedNodeMapWrapper? Attributes { get; set; }
+
+    public StyleDeclarationWrapper? Style { get; set; }
+
+    public DomStringMapWrapper? Dataset { get; set; }
 
     /// <summary>The Attr objects handed out for this element, by namespace and local name, so each stays the same object.</summary>
     public Dictionary<(string? Namespace, string LocalName), AttrWrapper>? Attrs { get; set; }

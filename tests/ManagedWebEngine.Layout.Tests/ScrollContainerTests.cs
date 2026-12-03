@@ -146,6 +146,72 @@ public sealed class ScrollContainerTests
     }
 
     [Fact]
+    public void Horizontal_scrollbar_of_a_box_with_a_given_height_comes_out_of_its_content_height()
+    {
+        var page = new LayoutHarness();
+        var scroller = page.Add(page.Body, "div", Box(100, 100, Overflow.Auto, Overflow.Auto));
+        var child = page.Add(scroller, "div", BlockStyle with { Width = Px(150), Height = Percent(100) });
+
+        var tree = page.Layout();
+
+        var fragment = (BoxFragment)tree.BoxOf(scroller).Fragment;
+        // The 100% child is as high as the scrollport above the bar, so it needs no vertical bar.
+        Assert.Equal(new Size(100, 100), fragment.Size);
+        Assert.Equal(Scrollbars.Thickness, fragment.HorizontalScrollbarHeight);
+        Assert.Equal(0, fragment.VerticalScrollbarWidth);
+        Assert.Equal(100 - Scrollbars.Thickness, tree.BoxOf(child).Fragment.Size.Height);
+        Assert.Equal(new Point(50, 0), fragment.MaxScrollOffset);
+    }
+
+    [Fact]
+    public void Absolute_box_counts_in_the_scrollable_overflow_only_when_the_scroll_container_contains_it()
+    {
+        var page = new LayoutHarness();
+        // Not positioned: the absolute child's containing block is the initial containing block, outside the scroller.
+        var outside = page.Add(page.Body, "div", Box(100, 100, Overflow.Scroll, Overflow.Scroll));
+        page.Add(outside, "div", BlockStyle with { Position = Position.Absolute, Left = Px(140), Top = Px(140), Width = Px(50), Height = Px(50) });
+        // Positioned: the scroller contains it, and its border box counts without the end padding.
+        var inside = page.Add(page.Body, "div", Box(100, 100, Overflow.Scroll, Overflow.Scroll) with
+        {
+            Position = Position.Relative,
+            PaddingRight = new LengthPercentage(20, false),
+            PaddingBottom = new LengthPercentage(20, false),
+        });
+        page.Add(inside, "div", BlockStyle with { Position = Position.Absolute, Left = Px(140), Top = Px(140), Width = Px(50), Height = Px(50) });
+
+        var tree = page.Layout();
+
+        Assert.Equal(default, ((BoxFragment)tree.BoxOf(outside).Fragment).MaxScrollOffset);
+        var contained = (BoxFragment)tree.BoxOf(inside).Fragment;
+        Assert.Equal(190, contained.ScrollableOverflow.X + contained.ScrollableOverflow.Width);
+        Assert.Equal(190, contained.ScrollableOverflow.Y + contained.ScrollableOverflow.Height);
+    }
+
+    [Fact]
+    public void Relatively_positioned_child_gets_the_end_padding_at_its_place_before_the_offset()
+    {
+        var page = new LayoutHarness();
+        var scroller = page.Add(page.Body, "div", Box(60, 60, Overflow.Auto, Overflow.Auto) with
+        {
+            PaddingTop = new LengthPercentage(10, false),
+            PaddingRight = new LengthPercentage(10, false),
+            PaddingBottom = new LengthPercentage(10, false),
+            PaddingLeft = new LengthPercentage(10, false),
+        });
+        page.Add(scroller, "div", BlockStyle with
+        {
+            Position = Position.Relative, Left = Px(10), Top = Px(10), Width = Px(60), Height = Px(60),
+        });
+
+        var fragment = (BoxFragment)page.Layout().BoxOf(scroller).Fragment;
+
+        // Moved by 10 px it ends at the padding box's edge (80 px), and with the padding it would end there unmoved too.
+        Assert.Equal(0, fragment.VerticalScrollbarWidth);
+        Assert.Equal(0, fragment.HorizontalScrollbarHeight);
+        Assert.Equal(default, fragment.MaxScrollOffset);
+    }
+
+    [Fact]
     public void Overflow_hidden_is_a_scroll_container_without_scrollbars()
     {
         var page = new LayoutHarness();

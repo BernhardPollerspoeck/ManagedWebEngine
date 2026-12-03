@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sticky: page header</title>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+  .banner { height: 80px; padding: 16px; background: #eee; }
+  .banner p { margin: 0; }
+  header { position: sticky; top: 0; height: 48px; padding: 0 16px; background: #234; color: #fff; }
+  header h1 { margin: 0; font-size: 20px; line-height: 48px; }
+  main { padding: 16px; }
+  section { height: 300px; margin-bottom: 16px; background: #dde; padding: 12px; }
+</style>
+</head>
+<body>
+<div class="banner"><p>The banner scrolls away; the header below it sticks to the top of the viewport.</p></div>
+<header><h1>Sticky header (top: 0)</h1></header>
+<main>
+  <section>Section 1</section>
+  <section>Section 2</section>
+  <section>Section 3</section>
+  <section>Section 4</section>
+</main>
+</body>
+</html>

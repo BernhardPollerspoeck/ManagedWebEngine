@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Conformance.Test262\ManagedWebEngine.Conformance.Test262.csproj" />
+  </ItemGroup>
+</Project>

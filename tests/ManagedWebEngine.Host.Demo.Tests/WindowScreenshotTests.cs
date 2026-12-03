@@ -10,7 +10,7 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
-/// selected (screenshots/demo/selection.png).
+/// selected (screenshots/demo/selection.png), and with its renderer killed (screenshots/demo/crashed.png, the crash page).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -35,18 +35,9 @@ public sealed class WindowScreenshotTests
             view.ZoomFactor = zoom;
             window.Show();
 
-            var deadline = DateTime.UtcNow.AddSeconds(60);
             // Done when the page is loaded and the last frame, laid out at the zoom, fills the page surface (the window may
-            // still resize at first).
-            while (!IsDone(view, zoom) && DateTime.UtcNow < deadline)
-            {
-                Dispatcher.UIThread.RunJobs();
-                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                Thread.Sleep(20);
-            }
-
-            Dispatcher.UIThread.RunJobs();
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            // still resize at first, and hiding the loading bar at Complete makes the page area taller).
+            RunUntil(window, () => IsDone(view, zoom));
             var last = view.LastFrame;
             Assert.NotNull(last);
             Assert.True(FillsView(view, last), $"The last frame ({last.Width}x{last.Height}) does not fill the page surface.");
@@ -77,16 +68,16 @@ public sealed class WindowScreenshotTests
             var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
             var view = window.WebView;
             window.Show();
-            RunUntil(() => IsDone(view, 1));
+            RunUntil(window, () => IsDone(view, 1));
             Assert.False(view.IsLoading);
 
             // The web view puts the engine's copied text on the window's clipboard.
             var before = view.LastFrame!.FrameId;
             _ = connection.SendAsync(new KeyInput(view.Page, KeyAction.Down, "a", "a", Modifiers.Control, false, 0));
-            RunUntil(() => view.LastFrame!.FrameId > before);
+            RunUntil(window, () => view.LastFrame!.FrameId > before);
             _ = connection.SendAsync(new KeyInput(view.Page, KeyAction.Down, "c", "c", Modifiers.Control, false, 0));
             string? copied = null;
-            RunUntil(() =>
+            RunUntil(window, () =>
             {
                 var read = window.Clipboard!.TryGetTextAsync();
                 Dispatcher.UIThread.RunJobs();
@@ -120,22 +111,28 @@ public sealed class WindowScreenshotTests
             var view = window.WebView;
             var devTools = window.DevTools;
             window.Show();
-            RunUntil(() => IsDone(view, 1));
+            RunUntil(window, () => IsDone(view, 1));
 
             window.ToggleDevTools();
             Assert.True(devTools.IsVisible);
-            var html = Expand(() => devTools.Tree.Items.OfType<global::Avalonia.Controls.TreeViewItem>()
+            var html = Expand(window, () => devTools.Tree.Items.OfType<global::Avalonia.Controls.TreeViewItem>()
                 .FirstOrDefault(i => i.Header is global::Avalonia.Controls.Border { Child: global::Avalonia.Controls.TextBlock { Inlines.Count: > 0 } }));
-            var body = Expand(() => html.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Skip(1).FirstOrDefault());
-            var main = Expand(() => body.Items.OfType<global::Avalonia.Controls.TreeViewItem>().FirstOrDefault(i => i.Tag is long));
+            var body = Expand(window, () => html.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Skip(1).FirstOrDefault());
+            var main = Expand(window, () => body.Items.OfType<global::Avalonia.Controls.TreeViewItem>().FirstOrDefault(i => i.Tag is long));
             global::Avalonia.Controls.TreeViewItem? heading = null;
-            RunUntil(() => (heading = main.Items.OfType<global::Avalonia.Controls.TreeViewItem>().FirstOrDefault(i => i.Tag is long)) is not null);
+            RunUntil(window, () => (heading = main.Items.OfType<global::Avalonia.Controls.TreeViewItem>().FirstOrDefault(i => i.Tag is long)) is not null);
+            // The docked inspector makes the page shorter: the frame at the new size first, so the next one is the highlight's.
+            RunUntil(window, () => IsDone(view, 1));
 
             var before = view.LastFrame!.FrameId;
             devTools.Tree.SelectedItem = heading;
-            RunUntil(() => view.LastFrame!.FrameId > before && devTools.StylesPanel.Children.Count > 3);
+            // The highlighted frame, and the styles pane with both answers (the matched rules, then the box model).
+            RunUntil(window, () => view.LastFrame!.FrameId > before && IsDone(view, 1) && devTools.StylesPanel.Children.Count > 3
+                && devTools.StylesPanel.Children.OfType<global::Avalonia.Controls.TextBlock>().Any(t => t.Text == "Box model"));
+            Assert.True(IsDone(view, 1), "The highlighted frame does not fill the page surface.");
+            Assert.Contains(devTools.StylesPanel.Children.OfType<global::Avalonia.Controls.TextBlock>(), t => t.Text == "Box model");
+            Assert.True(devTools.StylesPanel.Children.Count > 3);
             Assert.Equal((long)heading!.Tag!, devTools.SelectedNodeId);
-            RunUntil(() => false, TimeSpan.FromMilliseconds(300));
 
             var frame = window.CaptureRenderedFrame();
             Assert.NotNull(frame);
@@ -154,29 +151,81 @@ public sealed class WindowScreenshotTests
         Assert.True(new FileInfo(result.File).Length > 0);
     }
 
+    [Fact]
+    public async Task A_killed_renderer_shows_the_crash_page_and_reload_brings_the_page_back()
+    {
+        var result = await Session.Dispatch(() =>
+        {
+            // Out of process: the start page in its own renderer process, which the test kills.
+            var connection = DemoEngine.StartOutOfProcess();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1) && connection.GetProcessId(view.Page) is not null);
+            Assert.False(view.IsLoading);
+            var renderer = connection.GetProcessId(view.Page);
+            Assert.NotNull(renderer);
+
+            using (var process = System.Diagnostics.Process.GetProcessById(renderer.Value))
+            {
+                process.Kill();
+            }
+
+            RunUntil(window, () => view.IsCrashed);
+            Assert.True(view.IsCrashed);
+            var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var file = Path.Combine(ScreenshotFolder(), "demo", "crashed.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            frame.Save(file, new PngBitmapEncoderOptions());
+
+            // Reload starts a new renderer for the page and loads the start page again.
+            var before = view.LastFrame!.FrameId;
+            view.Reload();
+            RunUntil(window, () => view.LastFrame!.FrameId != before && !view.IsLoading);
+            Assert.False(view.IsCrashed);
+            Assert.NotEqual(renderer, connection.GetProcessId(view.Page));
+            Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
+            window.Close();
+            return (File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
     // Waits for the tree item, expands it and waits until its children (not the placeholder) are there.
-    private static global::Avalonia.Controls.TreeViewItem Expand(Func<global::Avalonia.Controls.TreeViewItem?> find)
+    private static global::Avalonia.Controls.TreeViewItem Expand(global::Avalonia.Controls.Window window, Func<global::Avalonia.Controls.TreeViewItem?> find)
     {
         global::Avalonia.Controls.TreeViewItem? item = null;
-        RunUntil(() => (item = find()) is not null);
+        RunUntil(window, () => (item = find()) is not null);
         Assert.NotNull(item);
         item.IsExpanded = true;
-        RunUntil(() => item.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Any(i => i.Tag is long));
+        RunUntil(window, () => item.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Any(i => i.Tag is long));
         return item;
     }
 
-    // Runs the UI thread's jobs and renders until the condition holds, at most 60 s.
-    private static void RunUntil(Func<bool> done, TimeSpan? timeout = null)
+    // Runs the UI thread's jobs and renders until the condition holds, at most 60 s. The condition is checked only on a
+    // settled window: its pending layout pass runs first, so a size change that a handled message caused (the loading bar
+    // hidden at Complete, the inspector docked) is in the bounds before the condition reads them. Nothing runs between the
+    // last check and the return, so the state the condition saw is the state the caller asserts and captures.
+    private static void RunUntil(global::Avalonia.Controls.Window window, Func<bool> done)
     {
-        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(60));
-        while (!done() && DateTime.UtcNow < deadline)
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+        while (true)
         {
             Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            if (done() || DateTime.UtcNow >= deadline)
+            {
+                break;
+            }
+
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
             Thread.Sleep(20);
         }
 
-        Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
     }
 

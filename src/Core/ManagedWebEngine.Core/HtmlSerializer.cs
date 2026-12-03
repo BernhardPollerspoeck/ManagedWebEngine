@@ -34,6 +34,14 @@ internal static class HtmlSerializer
         return builder.ToString();
     }
 
+    /// <summary>The children of the node (inner HTML); for a template its content's children.</summary>
+    public static string SerializeChildren(Node node)
+    {
+        var builder = new StringBuilder();
+        AppendChildren(builder, node);
+        return builder.ToString();
+    }
+
     private static void AppendChildren(StringBuilder builder, Node parent)
     {
         var children = parent is TemplateElement template ? template.Content : parent;

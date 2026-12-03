@@ -1,9 +1,11 @@
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
+using Avalonia.Media;
 
 namespace ManagedWebEngine.Host.Avalonia;
 
@@ -33,17 +35,24 @@ public sealed class WebView : Control
     public static readonly DirectProperty<WebView, bool> CanGoForwardProperty =
         AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(CanGoForward), o => o.CanGoForward);
 
+    public static readonly DirectProperty<WebView, bool> IsCrashedProperty =
+        AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(IsCrashed), o => o.IsCrashed);
+
     public static readonly DirectProperty<WebView, double> ZoomFactorProperty =
         AvaloniaProperty.RegisterDirect<WebView, double>(nameof(ZoomFactor), o => o.ZoomFactor, (o, v) => o.ZoomFactor = v, 1);
 
     private readonly NavigationHistory _history = new();
     private readonly PageSurface _surface;
     private readonly ScrollBar _scrollBar = new() { Orientation = Orientation.Vertical, Minimum = 0, Maximum = 0, AllowAutoHide = false };
+    private readonly Border _crashPage;
+    private readonly TextBlock _crashHeading = new() { FontSize = 22, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _crashDetails = new() { TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x55)) };
     private PageId _page = new(1);
     private long _nextNavigation;
     private NavigationId _currentNavigation;
     private string? _pendingUrl;
     private (int Width, int Height, float Scale) _reportedViewport;
+    private float _scrollX;
     private float _scrollY;
     private float _documentHeight;
     private double? _pendingScrollRatio;
@@ -54,7 +63,10 @@ public sealed class WebView : Control
     private bool _isLoading;
     private bool _canGoBack;
     private bool _canGoForward;
+    private bool _isCrashed;
     private double _zoomFactor = 1;
+    private WebViewAutomationPeer? _automationPeer;
+    private long _nextAccessibilityRequest;
 
     public WebView()
     {
@@ -63,8 +75,25 @@ public sealed class WebView : Control
         DockPanel.SetDock(_scrollBar, Dock.Right);
         var panel = new DockPanel();
         panel.Children.AddRange([_scrollBar, _surface]);
-        VisualChildren.Add(panel);
-        LogicalChildren.Add(panel);
+
+        // The crash page: over the last frame while the page's renderer is gone, until Reload.
+        var reload = new Button { Content = "Reload", Margin = new Thickness(0, 8, 0, 0) };
+        reload.Click += (_, _) => Reload();
+        var crashContent = new StackPanel
+        {
+            MaxWidth = 520,
+            Spacing = 8,
+            Margin = new Thickness(24),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        crashContent.Children.AddRange([_crashHeading, _crashDetails, reload]);
+        _crashPage = new Border { Background = new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF5)), Child = crashContent, IsVisible = false };
+
+        var root = new Panel();
+        root.Children.AddRange([panel, _crashPage]);
+        VisualChildren.Add(root);
+        LogicalChildren.Add(root);
 
         _surface.SizeChanged += (_, _) =>
         {
@@ -90,6 +119,9 @@ public sealed class WebView : Control
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
+
+    /// <summary>The page's renderer process died or stopped responding; the view shows its crash page with Reload.</summary>
+    public event EventHandler<WebViewCrashedEventArgs>? Crashed;
 
     /// <summary>A console line of the page's scripts (console.log and the others, uncaught script errors).</summary>
     public event EventHandler<WebViewConsoleMessageEventArgs>? ConsoleMessageReceived;
@@ -151,6 +183,13 @@ public sealed class WebView : Control
         private set => SetAndRaise(CanGoForwardProperty, ref _canGoForward, value);
     }
 
+    /// <summary>The page's renderer is gone (<see cref="PageCrashed"/>) and the view shows its crash page until Reload or a navigation.</summary>
+    public bool IsCrashed
+    {
+        get => _isCrashed;
+        private set => SetAndRaise(IsCrashedProperty, ref _isCrashed, value);
+    }
+
     /// <summary>
     /// The page zoom (1 is 100 %), clamped to <see cref="MinZoomFactor"/> to <see cref="MaxZoomFactor"/>. It multiplies the
     /// device scale sent to the engine, so the viewport in CSS px shrinks or grows by it; the scroll position is kept
@@ -187,6 +226,8 @@ public sealed class WebView : Control
     /// <summary>The page surface (the view without its scrollbar): the frames have its size in device pixels.</summary>
     internal Control Surface => _surface;
 
+    internal ScrollBar ScrollBar => _scrollBar;
+
     /// <summary>Navigates to an absolute URL, as it is; a new history entry. Before the page exists it waits for it.</summary>
     public void Navigate(string url)
     {
@@ -214,15 +255,18 @@ public sealed class WebView : Control
         }
     }
 
+    /// <summary>Navigates to the current URL again; after a crash this starts a new renderer for the page.</summary>
     public void Reload()
     {
-        if (!IsPageCreated || _history.Current is null)
+        if (!IsPageCreated || (_history.Current is null && !IsCrashed))
         {
             return;
         }
 
+        HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
-        IsLoading = true;
+        // A crashed page that never navigated comes back empty: no navigation follows, so it does not load.
+        IsLoading = _history.Current is not null;
         Send(new Reload(_page, _currentNavigation));
     }
 
@@ -247,6 +291,45 @@ public sealed class WebView : Control
             _surface.Focus();
         }
     }
+
+    /// <summary>
+    /// The peer that exposes the page's accessibility tree to screen readers. Avalonia creates it when an automation client
+    /// (Narrator, NVDA, Orca) first reaches the view; only then does the view ask the engine for the tree and its updates.
+    /// </summary>
+    protected override AutomationPeer OnCreateAutomationPeer()
+    {
+        _automationPeer = new WebViewAutomationPeer(this);
+        if (IsPageCreated)
+        {
+            RequestAccessibilityTree();
+        }
+
+        return _automationPeer;
+    }
+
+    /// <summary>A node's bounds (document CSS px) in the coordinates of the view's window: scrolled and zoomed.</summary>
+    internal Rect PageToRoot(AccessibilityNode node)
+    {
+        var surface = SurfaceRect();
+        var zoom = _zoomFactor;
+        return new Rect(surface.X + (node.X - _scrollX) * zoom, surface.Y + (node.Y - _scrollY) * zoom, Math.Max(0, node.Width * zoom),
+            Math.Max(0, node.Height * zoom));
+    }
+
+    /// <summary>The page surface in the coordinates of the view's window (empty while the view is not in a window).</summary>
+    internal Rect SurfaceRect() =>
+        TopLevel.GetTopLevel(this) is { } root && _surface.TranslatePoint(default, root) is { } origin
+            ? new Rect(origin, _surface.Bounds.Size)
+            : default;
+
+    internal void PerformAccessibilityAction(int node, AccessibilityAction action) =>
+        Send(new Host.PerformAccessibilityAction(_page, node, action));
+
+    /// <summary>Puts the owner control of the node peers on the page surface (null removes it).</summary>
+    internal void SetAutomationAnchor(Control? anchor) => _surface.AutomationAnchor = anchor;
+
+    /// <summary>Tells the page surface the peer of the page's focused node, for its focus proxy.</summary>
+    internal void SetFocusedNode(AutomationPeer? node) => _surface.FocusedNode = node;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -338,6 +421,7 @@ public sealed class WebView : Control
             // Pasting goes the other way: PasteFromClipboardAsync sends the clipboard's text as PasteText.
 
             case ScrollPositionChanged scroll:
+                _scrollX = scroll.X;
                 _scrollY = scroll.Y;
                 _scrollBar.Value = scroll.Y;
                 break;
@@ -358,8 +442,32 @@ public sealed class WebView : Control
 
                 break;
 
+            case FormSubmitted form:
+                // A submitted form: a new history entry, loaded with the form's method and body (the engine resends a POST on reload).
+                _history.Push(form.Url);
+                OnHistoryChanged();
+                SendNavigate(form.Url, form.Method, form.Body, form.ContentType);
+                break;
+
+            case AccessibilityTree tree when tree.RequestId == _nextAccessibilityRequest:
+                _automationPeer?.Apply(tree.Nodes, [], replace: true);
+                break;
+
+            case AccessibilityTreeChanged changed:
+                _automationPeer?.Apply(changed.Changed, changed.Removed, replace: false);
+                break;
+
             case ConsoleMessage line:
                 ConsoleMessageReceived?.Invoke(this, new WebViewConsoleMessageEventArgs(line.Level, line.Text, line.Source, line.Line));
+                break;
+
+            case PageCrashed crashed:
+                IsLoading = false;
+                IsCrashed = true;
+                _crashHeading.Text = crashed.Reason == PageCrashReason.Unresponsive ? "This page is not responding" : "This page crashed";
+                _crashDetails.Text = $"{crashed.Message} Other pages keep running. Reload starts the page again.";
+                _crashPage.IsVisible = true;
+                Crashed?.Invoke(this, new WebViewCrashedEventArgs(crashed.Reason, crashed.Message));
                 break;
 
             case EngineFault fault:
@@ -441,6 +549,11 @@ public sealed class WebView : Control
 
         IsPageCreated = true;
         Send(new CreatePage(_page, width, height, viewport.Item3));
+        if (_automationPeer is not null)
+        {
+            RequestAccessibilityTree();
+        }
+
         if (_pendingUrl is { } pending)
         {
             _pendingUrl = null;
@@ -448,7 +561,7 @@ public sealed class WebView : Control
         }
     }
 
-    private void SendNavigate(string url)
+    private void SendNavigate(string url, string? method = null, byte[]? body = null, string? contentType = null)
     {
         SetSource(url);
         if (!IsPageCreated)
@@ -457,9 +570,18 @@ public sealed class WebView : Control
             return;
         }
 
+        HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
         IsLoading = true;
-        Send(new Navigate(_page, _currentNavigation, url));
+        Send(new Navigate(_page, _currentNavigation, url, method, body, contentType));
+    }
+
+    private void RequestAccessibilityTree() => Send(new GetAccessibilityTree(_page, ++_nextAccessibilityRequest));
+
+    private void HideCrashPage()
+    {
+        IsCrashed = false;
+        _crashPage.IsVisible = false;
     }
 
     private void SetSource(string url) => SetAndRaise(SourceProperty, ref _source, url);

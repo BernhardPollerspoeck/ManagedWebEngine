@@ -18,16 +18,17 @@ public static class IpcSerializer
         typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo),
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
-        typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode),
+        typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(Heartbeat), typeof(HangForTest),
     ];
 
     private static readonly Type[] EngineMessageTypes =
     [
         typeof(PageCreated), typeof(NavigationStarted), typeof(NavigationCommitted), typeof(NavigationFailed), typeof(LoadStateChanged),
         typeof(TitleChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
-        typeof(LinkClicked), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
+        typeof(LinkClicked), typeof(FormSubmitted), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
+        typeof(PageCrashed), typeof(HeartbeatReply),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -73,6 +74,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(SetProxy))]
 [JsonSerializable(typeof(ClosePage))]
 [JsonSerializable(typeof(Navigate))]
+[JsonSerializable(typeof(FormSubmitted))]
 [JsonSerializable(typeof(Reload))]
 [JsonSerializable(typeof(Stop))]
 [JsonSerializable(typeof(Resize))]
@@ -94,6 +96,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(HighlightNode))]
 [JsonSerializable(typeof(ClearHighlight))]
 [JsonSerializable(typeof(SetInspectMode))]
+[JsonSerializable(typeof(Heartbeat))]
+[JsonSerializable(typeof(HangForTest))]
 [JsonSerializable(typeof(EngineMessage))]
 [JsonSerializable(typeof(PageCreated))]
 [JsonSerializable(typeof(NavigationStarted))]
@@ -120,4 +124,20 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NodeStyles))]
 [JsonSerializable(typeof(NodeBoxModel))]
 [JsonSerializable(typeof(NodeInspected))]
+[JsonSerializable(typeof(PageCrashed))]
+[JsonSerializable(typeof(HeartbeatReply))]
 internal sealed partial class IpcJsonContext : JsonSerializerContext;
+
+// The control messages of the boundary itself: they never reach the engine or the host.
+
+/// <summary>The host asks the renderer whether it still answers; the renderer replies with <see cref="HeartbeatReply"/>.</summary>
+internal sealed record Heartbeat(long Sequence) : HostMessage(new PageId(0));
+
+/// <summary>The renderer's answer to <see cref="Heartbeat"/>.</summary>
+internal sealed record HeartbeatReply(long Sequence) : EngineMessage(new PageId(0));
+
+/// <summary>
+/// The test hook of a hung renderer: a renderer started with --test-hooks stops reading and answering (it hangs) once it gets
+/// this message; other renderers ignore it.
+/// </summary>
+internal sealed record HangForTest() : HostMessage(new PageId(0));

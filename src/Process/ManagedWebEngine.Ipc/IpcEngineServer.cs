@@ -6,12 +6,16 @@ namespace ManagedWebEngine.Ipc;
 /// The renderer's side of the boundary: serves one engine over one connection. Host messages from the stream go to the
 /// engine; engine messages go to the stream, with each frame's pixels copied into shared memory first. The host's FrameAck
 /// frees the frame's slot and is passed on to the engine, so the engine keeps its back-pressure (one frame per page in flight).
+/// The host's heartbeats are answered here, from the renderer's message loop, and never reach the engine.
 /// </summary>
 public static class IpcEngineServer
 {
-    /// <summary>Runs until the host closes the connection (or the process on the other side ends).</summary>
+    /// <summary>
+    /// Runs until the host closes the connection (or the process on the other side ends). With <paramref name="testHooks"/>
+    /// the renderer obeys the host's test hook of a hung renderer (it stops reading and answering).
+    /// </summary>
     public static async Task ServeAsync(IEngineConnection engine, Stream stream, string framesDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool testHooks = false)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(stream);
@@ -19,12 +23,31 @@ public static class IpcEngineServer
 
         using var frames = new SharedFrameWriter(framesDirectory);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, stop), CancellationToken.None);
+        using var writeLock = new SemaphoreSlim(1, 1);
+        var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, writeLock, stop), CancellationToken.None);
         try
         {
             while (await MessageFraming.ReadAsync(stream, stop.Token).ConfigureAwait(false) is { } json)
             {
                 var message = IpcSerializer.DeserializeHostMessage(json);
+                if (message is Heartbeat heartbeat)
+                {
+                    await WriteAsync(stream, writeLock, IpcSerializer.Serialize(new HeartbeatReply(heartbeat.Sequence)), stop.Token)
+                        .ConfigureAwait(false);
+                    continue;
+                }
+
+                if (message is HangForTest)
+                {
+                    if (testHooks)
+                    {
+                        // A hung renderer: nothing is read or answered any more until the host ends the process.
+                        await Task.Delay(Timeout.Infinite, stop.Token).ConfigureAwait(false);
+                    }
+
+                    continue;
+                }
+
                 if (message is FrameAck ack)
                 {
                     frames.Release(ack.Page, ack.FrameId);
@@ -51,7 +74,7 @@ public static class IpcEngineServer
     // If this direction stops (the host is gone, a frame cannot be copied), the other one stops too, so the renderer ends and
     // the host sees the end of the connection instead of waiting for messages that never come.
     private static async Task ForwardToHostAsync(IEngineConnection engine, Stream stream, SharedFrameWriter frames,
-        CancellationTokenSource stop)
+        SemaphoreSlim writeLock, CancellationTokenSource stop)
     {
         var cancellationToken = stop.Token;
         try
@@ -61,7 +84,7 @@ public static class IpcEngineServer
                 var outgoing = message is FrameReady frame
                     ? frame with { Buffer = frames.Write(frame.Page, frame.FrameId, engine.Frames.GetPixels(frame.Buffer), frame.Buffer.Stride) }
                     : message;
-                await MessageFraming.WriteAsync(stream, IpcSerializer.Serialize(outgoing), cancellationToken).ConfigureAwait(false);
+                await WriteAsync(stream, writeLock, IpcSerializer.Serialize(outgoing), cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
@@ -71,6 +94,20 @@ public static class IpcEngineServer
         finally
         {
             await stop.CancelAsync().ConfigureAwait(false);
+        }
+    }
+
+    // Engine messages and heartbeat replies share the stream: one message at a time.
+    private static async Task WriteAsync(Stream stream, SemaphoreSlim writeLock, byte[] json, CancellationToken cancellationToken)
+    {
+        await writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await MessageFraming.WriteAsync(stream, json, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            writeLock.Release();
         }
     }
 }
