@@ -79,6 +79,7 @@ public sealed class CdpServerTests : IAsyncLifetime
         Assert.Equal(targetId, navigated["frameId"]!.GetValue<string>());
         Assert.Null(navigated["errorText"]);
         await loaded;
+        await client.WaitForLoadAsync(navigated["loaderId"]!.GetValue<string>(), sessionId);
 
         var screenshot = await client.SendAsync("Page.captureScreenshot", new JsonObject { ["format"] = "png" }, sessionId);
         var png = PngReader.Read(Convert.FromBase64String(screenshot["data"]!.GetValue<string>()));
@@ -143,8 +144,9 @@ public sealed class CdpServerTests : IAsyncLifetime
             new JsonObject { ["targetId"] = targetId, ["flatten"] = true }))["sessionId"]!.GetValue<string>();
         await client.SendAsync("Page.enable", sessionId: sessionId);
         var loaded = client.WaitForEventAsync("Page.loadEventFired", sessionId);
-        await client.SendAsync("Page.navigate", new JsonObject { ["url"] = IndexUrl }, sessionId);
+        var navigated = await client.SendAsync("Page.navigate", new JsonObject { ["url"] = IndexUrl }, sessionId);
         await loaded;
+        await client.WaitForLoadAsync(navigated["loaderId"]!.GetValue<string>(), sessionId);
         var contextCreated = client.WaitForEventAsync("Runtime.executionContextCreated", sessionId);
         await client.SendAsync("Runtime.enable", sessionId: sessionId);
         var context = (await contextCreated)["context"]!;
@@ -333,7 +335,7 @@ internal sealed class CdpTestClient : IAsyncDisposable
     private readonly Lock _lock = new();
     private readonly Dictionary<int, TaskCompletionSource<JsonObject>> _answers = [];
     private readonly List<JsonObject> _events = [];
-    private readonly List<(string Method, string? SessionId, TaskCompletionSource<JsonObject> Waiter)> _waiters = [];
+    private readonly List<(string Method, string? SessionId, Func<JsonObject, bool> Match, TaskCompletionSource<JsonObject> Waiter)> _waiters = [];
     private Task _reader = Task.CompletedTask;
     private int _nextId;
 
@@ -378,7 +380,33 @@ internal sealed class CdpTestClient : IAsyncDisposable
         var waiter = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_lock)
         {
-            _waiters.Add((method, sessionId, waiter));
+            _waiters.Add((method, sessionId, _ => true, waiter));
+        }
+
+        return waiter.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    /// <summary>
+    /// Waits until the document of the navigation with this loader id has loaded: its Page.lifecycleEvent "load", also if it
+    /// arrived before this call. Page.loadEventFired names no navigation: the target's first navigation (about:blank, which
+    /// Target.createTarget starts without waiting for it) may finish right after Page.enable, and its loadEventFired then
+    /// looks like the one of the navigation a test started next.
+    /// </summary>
+    public Task WaitForLoadAsync(string loaderId, string sessionId)
+    {
+        bool Match(JsonObject parameters) =>
+            parameters["name"]?.GetValue<string>() == "load" && parameters["loaderId"]?.GetValue<string>() == loaderId;
+
+        var waiter = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_lock)
+        {
+            if (_events.Any(e => e["method"]!.GetValue<string>() == "Page.lifecycleEvent" && e["sessionId"]?.GetValue<string>() == sessionId
+                    && Match(e["params"]!.AsObject())))
+            {
+                return Task.CompletedTask;
+            }
+
+            _waiters.Add(("Page.lifecycleEvent", sessionId, Match, waiter));
         }
 
         return waiter.Task.WaitAsync(TimeSpan.FromSeconds(30));
@@ -434,7 +462,7 @@ internal sealed class CdpTestClient : IAsyncDisposable
                 _events.Add(json);
                 var method = json["method"]!.GetValue<string>();
                 var sessionId = json["sessionId"]?.GetValue<string>();
-                var index = _waiters.FindIndex(w => w.Method == method && w.SessionId == sessionId);
+                var index = _waiters.FindIndex(w => w.Method == method && w.SessionId == sessionId && w.Match(json["params"]!.AsObject()));
                 if (index >= 0)
                 {
                     _waiters[index].Waiter.TrySetResult(json["params"]!.AsObject());
