@@ -520,6 +520,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
                 OnPlayerEvent(player, @event);
             }
         });
+        player.Load();
     }
 
     private void OnPlayerEvent(IMediaPlayer player, MediaPlayerEvent @event)

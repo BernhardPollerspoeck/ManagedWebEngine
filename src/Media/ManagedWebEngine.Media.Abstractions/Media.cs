@@ -14,9 +14,9 @@ public interface IMediaBackend
     MediaSupport CanPlayType(string mimeType);
 
     /// <summary>
-    /// A player for the resource behind <paramref name="source"/>. It opens the resource on its own threads and reports
-    /// through <see cref="IMediaPlayer.EventRaised"/>: a failure is an <see cref="MediaPlayerEventKind.Error"/> event, never an
-    /// exception of this call. Decoded video frames go to <paramref name="frames"/>.
+    /// A player for the resource behind <paramref name="source"/>, not opened yet: the caller subscribes to
+    /// <see cref="IMediaPlayer.EventRaised"/>, then calls <see cref="IMediaPlayer.Load"/>. Decoded video frames go to
+    /// <paramref name="frames"/>.
     /// </summary>
     IMediaPlayer CreatePlayer(IMediaByteSource source, IVideoFrameSink frames);
 }
@@ -49,6 +49,12 @@ public interface IMediaByteSource
 /// </summary>
 public interface IMediaPlayer : IDisposable
 {
+    /// <summary>
+    /// Opens the resource on the backend's own threads, reading only from the byte source, and reports through
+    /// <see cref="EventRaised"/>: a failure is an <see cref="MediaPlayerEventKind.Error"/> event, never an exception.
+    /// </summary>
+    void Load();
+
     void Play();
 
     void Pause();

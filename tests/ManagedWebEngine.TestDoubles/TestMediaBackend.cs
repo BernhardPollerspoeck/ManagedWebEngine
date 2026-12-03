@@ -49,7 +49,6 @@ public sealed class TestMediaBackend : IMediaBackend
             _players.Add(player);
         }
 
-        player.Open();
         return player;
     }
 
@@ -122,7 +121,7 @@ public sealed class TestMediaPlayer : IMediaPlayer
 
     public event EventHandler<MediaPlayerEvent>? EventRaised;
 
-    internal void Open() => Opened = Task.Run(OpenAsync);
+    public void Load() => Opened = Task.Run(OpenAsync);
 
     public void Play()
     {
