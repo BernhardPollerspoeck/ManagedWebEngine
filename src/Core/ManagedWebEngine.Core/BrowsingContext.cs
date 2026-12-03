@@ -56,7 +56,8 @@ internal sealed class BrowsingContext : IDisposable
         Container = container;
         Depth = parent is null ? 0 : parent.Depth + 1;
         var services = page.Services;
-        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp, page.Network);
+        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp, page.Network,
+            page.Hsts, (level, text, url) => page.Publish(new ConsoleMessage(page.Id, level, text, url, 0)));
         _styleEngine = services.StyleEngine(services.CssParser);
         Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images);
     }
@@ -487,8 +488,9 @@ internal sealed class BrowsingContext : IDisposable
             try
             {
                 // Every redirect target is checked too, before it is requested (skipUrlCheck covers only the first URL).
+                // An iframe's document is checked for mixed content against the document around it.
                 resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
-                    beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync);
+                    beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync, client: Parent?.Document?.Origin);
             }
             catch (UnsafeRedirectException blocked)
             {
@@ -1010,7 +1012,8 @@ internal sealed class BrowsingContext : IDisposable
         LoadedResource resource;
         try
         {
-            resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken);
+            resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken,
+                type: NetworkResourceType.Script, client: document.Origin);
         }
         catch (NetException exception)
         {
