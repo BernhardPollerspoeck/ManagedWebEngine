@@ -40,7 +40,7 @@ internal sealed class NetworkBindings
         native.Set("encodingName", Function("encodingName", (_, args) =>
             EncodingName(args.Length > 0 ? TypeConverter.ToString(args[0]) : string.Empty) is { } name ? name : JsValue.Null));
         native.Set("decode", Function("decode", Decode));
-        var install = engine.Evaluate(Engine.PrepareScript(Source, SourceUrl));
+        var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
     }
 
@@ -225,6 +225,9 @@ internal sealed class NetworkBindings
 
         return bytes;
     }
+
+    // Parsed once per process: every realm with a document (each iframe, each navigation) evaluates the same script.
+    private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
 
     private const string Source = """
         (function (native) {
@@ -603,6 +606,12 @@ internal sealed class NetworkBindings
             if (/[\0\r\n]/.test(value)) throw new TypeError(`Failed to execute '${what}' on 'Headers': Invalid value`);
             return value;
           }
+          // The Fetch standard's forbidden request headers: a script's request never sets them, the loader does.
+          const FORBIDDEN = ['accept-charset', 'accept-encoding', 'access-control-request-headers', 'access-control-request-method',
+            'connection', 'content-length', 'cookie', 'cookie2', 'date', 'dnt', 'expect', 'host', 'keep-alive', 'origin', 'referer',
+            'set-cookie', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'via'];
+          const forbidden = (name) => { const lower = name.toLowerCase(); return FORBIDDEN.includes(lower) || lower.startsWith('proxy-') || lower.startsWith('sec-'); };
+          const requestGuard = new WeakSet();
           function mutable(headers, what) {
             if (immutable.has(headers)) throw new TypeError(`Failed to execute '${what}' on 'Headers': Headers are immutable`);
           }
@@ -623,11 +632,15 @@ internal sealed class NetworkBindings
             }
             append(name, value) {
               mutable(this, 'append');
-              S(this).list.push([headerName(name, 'append'), headerValue(value, 'append')]);
+              name = headerName(name, 'append');
+              value = headerValue(value, 'append');
+              if (requestGuard.has(this) && forbidden(name)) return;
+              S(this).list.push([name, value]);
             }
             delete(name) {
               mutable(this, 'delete');
               const lower = headerName(name, 'delete').toLowerCase();
+              if (requestGuard.has(this) && forbidden(lower)) return;
               S(this).list = S(this).list.filter(([n]) => n.toLowerCase() !== lower);
             }
             get(name) {
@@ -641,6 +654,7 @@ internal sealed class NetworkBindings
               mutable(this, 'set');
               name = headerName(name, 'set');
               value = headerValue(value, 'set');
+              if (requestGuard.has(this) && forbidden(name)) return;
               const lower = name.toLowerCase();
               const s = S(this);
               const index = s.list.findIndex(([n]) => n.toLowerCase() === lower);
@@ -699,7 +713,10 @@ internal sealed class NetworkBindings
               let url = source ? source.url : native.parseUrl(String(input), undefined);
               if (url === null) throw new TypeError(`Failed to construct 'Request': Failed to parse URL from ${input}`);
               const method = init.method !== undefined ? normalizeMethod(init.method, "construct 'Request'") : source ? source.method : 'GET';
-              const headers = new Headers(init.headers !== undefined ? init.headers : source ? source.headers : undefined);
+              const headers = new Headers();
+              requestGuard.add(headers);
+              const given = new Headers(init.headers !== undefined ? init.headers : source ? source.headers : undefined);
+              for (const [n, v] of S(given).list) headers.append(n, v);
               let body = source ? source.body : null;
               if (init.body !== undefined && init.body !== null) {
                 if (method === 'GET' || method === 'HEAD') throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
@@ -953,6 +970,7 @@ internal sealed class NetworkBindings
               name = String(name);
               if (!TOKEN.test(name)) throw new DOMException(`Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '${name}' is not a valid HTTP header field name.`, 'SyntaxError');
               value = String(value).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+              if (forbidden(name)) return;
               const existing = s.headers.find(([n]) => n.toLowerCase() === name.toLowerCase());
               if (existing) existing[1] += ', ' + value;
               else s.headers.push([name, value]);

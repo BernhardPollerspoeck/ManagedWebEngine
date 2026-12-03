@@ -2,6 +2,7 @@ using System.Text;
 using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Script.Jint;
 
@@ -16,12 +17,17 @@ public sealed class FetchTests
 {
     private static readonly PageId Page = new(1);
 
-    private static LocalHttpServer Server(string script, TaskCompletionSource complete) => new(async (request, socket) =>
+    /// <param name="crossPort">The port of a second server: another origin of the same site, which /cross redirects to.</param>
+    private static LocalHttpServer Server(string script, TaskCompletionSource complete, int crossPort = 0)
+    {
+        var cachedRequests = 0;
+        return new(async (request, socket) =>
     {
         if (request.Target == "/page")
         {
             await socket.SendAsync(LocalHttpServer.Response("HTTP/1.1 200 OK",
-                "<!DOCTYPE html><script>function log(...a) { console.log(a.join(' ')); }\n" + script + "</script>",
+                "<!DOCTYPE html><script>function log(...a) { console.log(a.join(' ')); }\n"
+                + $"const crossOrigin = 'http://127.0.0.1:{crossPort}';\n" + script + "</script>",
                 ("Content-Type", "text/html; charset=utf-8")));
             return;
         }
@@ -34,21 +40,27 @@ public sealed class FetchTests
                 ("Content-Type", "application/json"), ("Set-Cookie", "sid=abc; Path=/")),
             "/redirect" => LocalHttpServer.Response("HTTP/1.1 302 Found", "", ("Location", "/json")),
             "/missing" => LocalHttpServer.Response("HTTP/1.1 404 Not Found", "nope", ("Content-Type", "text/plain")),
+            "/cached" => LocalHttpServer.Response("HTTP/1.1 200 Fine", $"n={Interlocked.Increment(ref cachedRequests)}",
+                ("Content-Type", "text/plain"), ("Cache-Control", "max-age=60")),
+            "/cross" => LocalHttpServer.Response("HTTP/1.1 302 Found", "", ("Location", $"http://127.0.0.1:{crossPort}/echo")),
             _ => LocalHttpServer.Response("HTTP/1.1 200 OK",
                 $"{request.Method} {request.Header("Content-Type") ?? "-"} cookie={cookie} {Encoding.UTF8.GetString(request.Body)}",
                 ("Content-Type", "text/plain; charset=utf-8"), ("X-Echo", "yes")),
         };
         await socket.SendAsync(response);
     });
+    }
 
     /// <summary>Opens the page, lets the requests through once it is complete, and returns its console lines until "done".</summary>
     private static async Task<List<string>> RunAsync(string script)
     {
         var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var server = Server(script, complete);
+        await using var other = Server(string.Empty, complete);
+        await using var server = Server(script, complete, other.Port);
         var services = Fakes.Services() with
         {
             Http = new HttpClientTransport(),
+            HttpCache = new MemoryHttpCache(),
             Html = new AngleSharpHtmlParser(),
             Script = new JintScriptEngine(),
         };
@@ -152,6 +164,34 @@ public sealed class FetchTests
         Assert.Contains("abort AbortError true", lines);
         Assert.Contains("network TypeError true", lines);
         Assert.DoesNotContain("resolved", lines);
+    }
+
+    [Fact]
+    public async Task Same_origin_credentials_end_at_a_cross_origin_redirect_cached_responses_keep_their_status_text_and_file_urls_fail()
+    {
+        var path = Path.Combine(Directory.CreateTempSubdirectory("mwe-fetch-").FullName, "secret.txt");
+        await File.WriteAllTextAsync(path, "secret", TestContext.Current.CancellationToken);
+        var lines = await RunAsync($"const secretUrl = '{new Uri(path).AbsoluteUri}';\n" + """
+            (async () => {
+              await fetch('/json');
+              const included = await fetch(crossOrigin + '/echo', { credentials: 'include' });
+              log('include', await included.text());
+              const redirected = await fetch('/cross');
+              log('redirected', redirected.redirected, await redirected.text());
+              const first = await fetch('/cached');
+              const second = await fetch('/cached');
+              log('cached', first.statusText, await first.text(), second.statusText, await second.text());
+              await fetch(secretUrl).then(async r => log('file read', await r.text()), e => log('file', e.name));
+            })().catch(e => log('failed', e)).finally(() => log('done'));
+            """);
+
+        Assert.Equal([
+            "complete",
+            "include GET - cookie=sid=abc ",
+            "redirected true GET - cookie=- ",
+            "cached Fine n=1 Fine n=1",
+            "file TypeError",
+        ], lines);
     }
 
     [Fact]

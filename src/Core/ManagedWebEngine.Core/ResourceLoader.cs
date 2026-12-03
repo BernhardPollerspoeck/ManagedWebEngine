@@ -10,10 +10,10 @@ internal sealed record LoadedResource(Url Url, int Status, string? MimeType, str
     /// <summary>The method of the last request: "GET" unless a POST (or a 307/308 after it) brought the response.</summary>
     public string Method { get; init; } = "GET";
 
-    /// <summary>The headers of the final http response (empty for the other schemes but the Content-Type of file: and data:).</summary>
+    /// <summary>The headers of the final http response (empty for the other schemes).</summary>
     public HeaderList Headers { get; init; } = new();
 
-    /// <summary>The status text of the final http response from the network ("" from the cache and for the other schemes).</summary>
+    /// <summary>The status text of the final http response ("" for the other schemes).</summary>
     public string StatusText { get; init; } = string.Empty;
 }
 
@@ -31,8 +31,11 @@ internal sealed record DocumentRequest(string Method, byte[] Body, string? Conte
     /// </summary>
     public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = [];
 
-    /// <summary>False: no cookies are sent and the responses' Set-Cookie headers are not stored (fetch's credentials "omit").</summary>
-    public bool Credentials { get; init; } = true;
+    /// <summary>
+    /// Asked for every hop with its URL: false sends no cookies and does not store the response's Set-Cookie headers (fetch's
+    /// credentials "omit", or "same-origin" once the request left the document's origin). Null: always true.
+    /// </summary>
+    public Func<Url, bool>? Credentials { get; init; }
 }
 
 /// <summary>
@@ -82,9 +85,10 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         var body = document?.Body ?? [];
         var contentType = document?.ContentType;
         var extraHeaders = document?.Headers ?? [];
-        var credentials = document?.Credentials ?? true;
+        var credentialsOf = document?.Credentials;
         for (var redirects = 0; ; redirects++)
         {
+            var credentials = credentialsOf?.Invoke(url) ?? true;
             var headers = new HeaderList();
             foreach (var (name, value) in extraHeaders)
             {
@@ -156,7 +160,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         var cached = cacheable ? cache?.Lookup(request) : null;
         if (cached is { IsFresh: true })
         {
-            return (cached.Status, string.Empty, cached.Headers, cached.Body);
+            return (cached.Status, cached.StatusText, cached.Headers, cached.Body);
         }
 
         if (cached is not null)

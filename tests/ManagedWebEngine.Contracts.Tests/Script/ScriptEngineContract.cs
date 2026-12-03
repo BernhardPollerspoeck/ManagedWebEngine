@@ -508,7 +508,7 @@ public abstract class ScriptEngineContract
     {
         using var realm = CreateDomRealm(out var host);
         var result = realm.Evaluate(new ScriptSource("""
-            fetch('/api?x=1', { method: 'POST', headers: { 'X-A': 'b' }, body: 'hi', credentials: 'include' })
+            fetch('/api?x=1', { method: 'POST', headers: { 'X-A': 'b', Cookie: 'c=1', Host: 'evil.test', 'Sec-X': '1' }, body: 'hi', credentials: 'include' })
               .then(r => r.json().then(j => console.log(r.status, r.ok, r.headers.get('content-type'), j.v)));
             fetch('/broken').catch(e => console.log(e.name));
             const controller = new AbortController();
@@ -521,6 +521,8 @@ public abstract class ScriptEngineContract
         var (request, outcome, completion, _) = host.Requests[0];
         Assert.Equal(("POST", "https://example.test/api?x=1", ScriptCredentials.Include, "hi"),
             (request.Method, request.Url, request.Credentials, System.Text.Encoding.UTF8.GetString(request.Body)));
+        // The forbidden request headers are dropped: only the loader sets Cookie, Host and their kin.
+        Assert.Equal(["X-A", "Content-Type"], request.Headers.Select(header => header.Key));
         Assert.Contains(new KeyValuePair<string, string>("X-A", "b"), request.Headers);
         Assert.Contains(new KeyValuePair<string, string>("Content-Type", "text/plain;charset=UTF-8"), request.Headers);
         Assert.Equal(ScriptCredentials.SameOrigin, host.Requests[1].Request.Credentials);
