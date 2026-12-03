@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>WebGL 1</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; color: #222; }
+  .row { display: flex; gap: 16px; }
+  figure { margin: 0; }
+  canvas { display: block; border: 1px solid #888; background: #fff; }
+  figcaption { margin-top: 4px; font-size: 14px; }
+  #status { margin-top: 12px; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>WebGL 1</h1>
+<div class="row">
+  <figure><canvas id="triangle" width="240" height="240"></canvas><figcaption>Triangle with vertex colours</figcaption></figure>
+  <figure><canvas id="cube" width="240" height="240"></canvas><figcaption>Textured cube at a fixed frame (depth test)</figcaption></figure>
+</div>
+<p id="status"></p>
+<script>
+  const status = document.getElementById('status');
+  const lines = [];
+
+  function program(gl, vertex, fragment) {
+    const p = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, source);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    gl.useProgram(p);
+    return p;
+  }
+
+  function attribute(gl, p, name, size, values) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(values), gl.STATIC_DRAW);
+    const location = gl.getAttribLocation(p, name);
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+  }
+
+  function triangle() {
+    const gl = document.getElementById('triangle').getContext('webgl');
+    if (gl === null) return false;
+    const p = program(gl,
+      'attribute vec2 position; attribute vec3 color; varying vec3 v; void main() { v = color; gl_Position = vec4(position, 0.0, 1.0); }',
+      'precision mediump float; varying vec3 v; void main() { gl_FragColor = vec4(v, 1.0); }');
+    attribute(gl, p, 'position', 2, [0, 0.8, -0.8, -0.7, 0.8, -0.7]);
+    attribute(gl, p, 'color', 3, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    gl.clearColor(0.95, 0.95, 0.95, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return gl.getError() === gl.NO_ERROR;
+  }
+
+  function multiply(a, b) {
+    const r = new Array(16).fill(0);
+    for (let c = 0; c < 4; c++) for (let row = 0; row < 4; row++) for (let k = 0; k < 4; k++) r[c * 4 + row] += a[k * 4 + row] * b[c * 4 + k];
+    return r;
+  }
+
+  function cube() {
+    const gl = document.getElementById('cube').getContext('webgl');
+    if (gl === null) return false;
+    const p = program(gl,
+      'attribute vec3 position; attribute vec2 uv; uniform mat4 matrix; varying vec2 t; void main() { t = uv; gl_Position = matrix * vec4(position, 1.0); }',
+      'precision mediump float; uniform sampler2D image; varying vec2 t; void main() { gl_FragColor = texture2D(image, t); }');
+    // Six faces, two triangles each, with texture coordinates.
+    const faces = [
+      [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]], [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]],
+      [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]], [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]],
+      [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]], [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]]];
+    const positions = [], uvs = [], corners = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    for (const f of faces) for (const i of [0, 1, 2, 0, 2, 3]) { positions.push(...f[i]); uvs.push(...corners[i]); }
+    attribute(gl, p, 'position', 3, positions);
+    attribute(gl, p, 'uv', 2, uvs);
+    // A 4×4 checker texture in orange and navy.
+    const texels = new Uint8Array(4 * 4 * 4);
+    for (let i = 0; i < 16; i++) texels.set(((i % 4) + (i >> 2)) % 2 ? [255, 140, 0, 255] : [20, 40, 120, 255], i * 4);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, texels);
+    // The fixed frame: rotated 30° about x and 40° about y, pushed back, perspective projection.
+    const ax = Math.PI / 6, ay = Math.PI * 2 / 9, f = 1 / Math.tan(Math.PI / 8), near = 1, far = 20;
+    const rx = [1, 0, 0, 0, 0, Math.cos(ax), Math.sin(ax), 0, 0, -Math.sin(ax), Math.cos(ax), 0, 0, 0, 0, 1];
+    const ry = [Math.cos(ay), 0, -Math.sin(ay), 0, 0, 1, 0, 0, Math.sin(ay), 0, Math.cos(ay), 0, 0, 0, 0, 1];
+    const move = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -6, 1];
+    const projection = [f, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
+    gl.uniformMatrix4fv(gl.getUniformLocation(p, 'matrix'), false, multiply(projection, multiply(move, multiply(rx, ry))));
+    gl.enable(gl.DEPTH_TEST);
+    gl.clearColor(0.95, 0.95, 0.95, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 36);
+    return gl.getError() === gl.NO_ERROR;
+  }
+
+  try {
+    const drawn = [triangle(), cube()];
+    status.textContent = drawn.every((d) => d)
+      ? 'WebGL is on: both canvases are drawn by the GL of this machine.'
+      : 'WebGL is not available on this machine: getContext(\'webgl\') returned null, so both canvases stay empty.';
+  } catch (e) {
+    status.textContent = 'WebGL error: ' + e.message;
+  }
+</script>
+</body>
+</html>
