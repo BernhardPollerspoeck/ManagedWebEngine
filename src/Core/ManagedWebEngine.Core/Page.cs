@@ -578,7 +578,13 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     {
         if (pointer.Action != PointerAction.Up || pointer.Button != MouseButton.Left || path.Count == 0
             || path[^1] is not (var context, Element { IsHtml: true, LocalName: HtmlNames.Video or HtmlNames.Audio } element)
-            || !element.HasAttribute("controls") || context.Fragments is not { } fragments || FrameRect(fragments, element) is not { } box)
+            || context.Fragments is not { } fragments || FrameRect(fragments, element) is not { } box)
+        {
+            return;
+        }
+
+        var hasNotice = Media.TryGet(element, out var current) && current.Notice is { Link: not null };
+        if (!element.HasAttribute("controls") && !hasNotice)
         {
             return;
         }
@@ -598,7 +604,19 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var size = new Size(box.Width, box.Height);
         var local = new Point(point.X - box.X, point.Y - box.Y);
         var video = element.LocalName == HtmlNames.Video;
-        if (MediaControlsLayout.HitTest(size, video, local) is not { } part)
+
+        // A click on the notice of a missing plugin opens its installation page through the host (#1203).
+        if (hasNotice && current.Notice!.Link is { } link)
+        {
+            var notice = MediaControlsLayout.Notice(size, video, 2);
+            if (local.X >= notice.X && local.X < notice.X + notice.Width && local.Y >= notice.Y && local.Y < notice.Y + notice.Height)
+            {
+                Publish(new LinkClicked(_id, link));
+                return;
+            }
+        }
+
+        if (!element.HasAttribute("controls") || MediaControlsLayout.HitTest(size, video, local) is not { } part)
         {
             return;
         }

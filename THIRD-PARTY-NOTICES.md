@@ -99,6 +99,13 @@ Notes on single rows:
 | Unicode Character Database 16.0.0 data (bidi classes and brackets) in `BidiData.Generated.cs` of `ManagedWebEngine.Text.Unicode` | Unicode-3.0 | https://www.unicode.org/Public/16.0.0/ucd/ | Copyright 1991-2024 Unicode, Inc. https://www.unicode.org/license.txt |
 | Public suffix list of `ManagedWebEngine.Net.Cookies` | none | none | Own small hand-written list of common suffixes. It is not a copy of the Public Suffix List (MPL-2.0), so no notice is needed. |
 
+### System libraries used but not shipped
+
+`ManagedWebEngine.Media.GStreamer` (#1203) calls the system's GStreamer (libgstreamer-1.0, libgstapp-1.0) and its GLib and
+GObject (LGPL-2.1-or-later, https://gstreamer.freedesktop.org) through its own P/Invoke declarations. They are loaded
+dynamically from the operating system at run time, never shipped in a package, and no LGPL binding package is used; the
+codec plugins are whatever the distribution installed.
+
 ### Native libraries inside the SkiaSharp and HarfBuzzSharp native assets
 
 `SkiaSharp.NativeAssets.*` and `HarfBuzzSharp.NativeAssets.*` are MIT (Microsoft), but their native binaries

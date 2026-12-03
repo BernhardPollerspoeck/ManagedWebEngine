@@ -58,15 +58,20 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
       - run: dotnet build ManagedWebEngine.slnx -c Release
-      # Every test project runs here; none is left out on Windows. The renderer sandbox tests (WindowsSandboxTests:
-      # AppContainer and job object) run only here; tests/run-autotest.sh leaves them out by name on Linux.
+      # Every test project runs here. Left out by name on Windows: GStreamerMediaBackendContractTests (the media backend
+      # contract against the GStreamer backend, #1203), because GStreamer is the Linux media backend and has no Windows
+      # build here (GStreamerMediaBackend.TryCreate() is null off Linux); the Windows backend (Media Foundation) comes with
+      # #1204. The renderer sandbox tests (WindowsSandboxTests: AppContainer and job object) run only here;
+      # tests/run-autotest.sh leaves them out by name on Linux.
       # The html5lib conformance run, the render step
       # of the reference pages and the render comparison against the committed reference images belong to
       # tests/run-autotest.sh and run in the Linux job only. The Windows job skips the comparison: the references are
       # rendered in the Linux container, and that Windows renders them pixel for pixel the same (Skia raster and
       # HarfBuzz shaping on another native build) has not been verified. The comparison's own unit tests
       # (tests/ManagedWebEngine.RenderCompare.Tests) do run here.
-      - run: dotnet test --solution ManagedWebEngine.slnx -c Release --no-build
+      - run: >-
+          dotnet test --solution ManagedWebEngine.slnx -c Release --no-build
+          --filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerMediaBackendContractTests"
 
   demo-win-x64:
     name: Demo window for win-x64

@@ -724,6 +724,7 @@ internal sealed class TableModel
                 HasControls = media.HasControls,
                 TimeLabel = media.TimeLabel,
                 TimeLabelAscent = media.TimeLabelAscent,
+                NoticeLines = media.NoticeLines,
             },
             _ => throw new InvalidOperationException($"Unknown fragment type {fragment.GetType().Name}."),
         };

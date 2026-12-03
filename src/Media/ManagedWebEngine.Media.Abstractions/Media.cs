@@ -134,7 +134,19 @@ public sealed record MediaPlayerEvent(MediaPlayerEventKind Kind)
     public MediaErrorKind ErrorKind { get; init; }
 
     public string? Message { get; init; }
+
+    /// <summary>
+    /// For <see cref="MediaPlayerEventKind.Error"/>: the operating system's player lacks a codec plugin for the resource
+    /// (#1203); the engine shows a hint with a link to the installation page instead of a black box. Null otherwise.
+    /// </summary>
+    public MediaMissingPlugin? MissingPlugin { get; init; }
 }
+
+/// <summary>
+/// A codec plugin the operating system's player lacks: what is missing as the player describes it (for example
+/// "H.264 (Main Profile) decoder"), and the absolute URL of the page that explains how to install it on this system.
+/// </summary>
+public sealed record MediaMissingPlugin(string Description, string InstallPage);
 
 /// <summary>The kinds of failure, as MediaError's codes (network 2, decode 3, source not supported 4).</summary>
 public enum MediaErrorKind : byte { None, Network = 2, Decode = 3, SourceNotSupported = 4 }

@@ -45,6 +45,7 @@
   </Folder>
   <Folder Name="/src/Media/">
     <Project Path="src/Media/ManagedWebEngine.Media.Abstractions/ManagedWebEngine.Media.Abstractions.csproj" />
+    <Project Path="src/Media/ManagedWebEngine.Media.GStreamer/ManagedWebEngine.Media.GStreamer.csproj" />
   </Folder>
   <Folder Name="/src/Accessibility/">
     <Project Path="src/Accessibility/ManagedWebEngine.Accessibility/ManagedWebEngine.Accessibility.csproj" />
@@ -95,6 +96,7 @@
     <Project Path="tests/ManagedWebEngine.Text.Unicode.Tests/ManagedWebEngine.Text.Unicode.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Paint.Skia.Tests/ManagedWebEngine.Paint.Skia.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Layout.Tests/ManagedWebEngine.Layout.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Media.GStreamer.Tests/ManagedWebEngine.Media.GStreamer.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Avalonia.Tests/ManagedWebEngine.Host.Avalonia.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Avalonia.DevTools.Tests/ManagedWebEngine.Host.Avalonia.DevTools.Tests.csproj" />

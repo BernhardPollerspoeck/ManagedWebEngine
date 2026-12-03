@@ -347,6 +347,7 @@ public sealed class LayoutDispatcher : ILayoutContext
             HasControls = media.HasControls,
             TimeLabel = media.TimeLabel,
             TimeLabelAscent = media.TimeLabelAscent,
+            NoticeLines = media.NoticeLines,
         };
         return box.Image is { } poster ? [new ImageFragment(origin, size, box.Node, style, poster, fit), fragment] : [fragment];
     }
