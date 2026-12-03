@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Canvas chart</title>
+<style>
+  body { margin: 0; padding: 20px; font: 16px sans-serif; }
+  canvas { border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<!-- A bar chart and a line chart as chart libraries draw them: axes, grid lines, gradient bars, a dashed average line,
+     labels with textAlign and textBaseline, a smooth line with round joins, points as arcs and a pie with arcs.
+     The fallback text inside the canvas must not show. -->
+<h1>Quarterly revenue</h1>
+<canvas id="bars" width="460" height="300">Your browser does not support canvas.</canvas>
+<canvas id="line" width="460" height="300"></canvas>
+<canvas id="pie" width="300" height="300"></canvas>
+<script>
+  const values = [120, 180, 90, 210, 160, 240];
+  const labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
+
+  const bars = document.getElementById('bars').getContext('2d');
+  bars.fillStyle = '#fafafa';
+  bars.fillRect(0, 0, 460, 300);
+  bars.strokeStyle = '#ddd';
+  bars.lineWidth = 1;
+  bars.font = '12px sans-serif';
+  bars.fillStyle = '#555';
+  bars.textAlign = 'right';
+  bars.textBaseline = 'middle';
+  for (let v = 0; v <= 250; v += 50) {
+    const y = 260 - v;
+    bars.beginPath();
+    bars.moveTo(50, y + 0.5);
+    bars.lineTo(440, y + 0.5);
+    bars.stroke();
+    bars.fillText(String(v), 42, y);
+  }
+  bars.textAlign = 'center';
+  bars.textBaseline = 'top';
+  values.forEach((v, i) => {
+    const x = 70 + i * 62;
+    const gradient = bars.createLinearGradient(0, 260 - v, 0, 260);
+    gradient.addColorStop(0, '#4f8ef7');
+    gradient.addColorStop(1, '#1b4fa8');
+    bars.fillStyle = gradient;
+    bars.beginPath();
+    bars.roundRect(x, 260 - v, 40, v, [6, 6, 0, 0]);
+    bars.fill();
+    bars.fillStyle = '#333';
+    bars.fillText(labels[i], x + 20, 266);
+  });
+  const average = values.reduce((a, b) => a + b) / values.length;
+  bars.setLineDash([8, 4]);
+  bars.strokeStyle = 'rgb(220, 50, 50)';
+  bars.lineWidth = 2;
+  bars.beginPath();
+  bars.moveTo(50, 260 - average);
+  bars.lineTo(440, 260 - average);
+  bars.stroke();
+  bars.setLineDash([]);
+  bars.strokeStyle = '#333';
+  bars.lineWidth = 2;
+  bars.beginPath();
+  bars.moveTo(50, 10);
+  bars.lineTo(50, 260);
+  bars.lineTo(440, 260);
+  bars.stroke();
+
+  const line = document.getElementById('line').getContext('2d');
+  line.fillStyle = 'white';
+  line.fillRect(0, 0, 460, 300);
+  const points = values.map((v, i) => [40 + i * 76, 270 - v]);
+  const area = line.createLinearGradient(0, 20, 0, 270);
+  area.addColorStop(0, 'rgba(46, 160, 67, 0.5)');
+  area.addColorStop(1, 'rgba(46, 160, 67, 0)');
+  line.beginPath();
+  line.moveTo(points[0][0], 270);
+  points.forEach(([x, y]) => line.lineTo(x, y));
+  line.lineTo(points[points.length - 1][0], 270);
+  line.closePath();
+  line.fillStyle = area;
+  line.fill();
+  line.beginPath();
+  line.moveTo(points[0][0], points[0][1]);
+  for (let i = 1; i < points.length; i++) {
+    const [x0, y0] = points[i - 1];
+    const [x1, y1] = points[i];
+    line.bezierCurveTo((x0 + x1) / 2, y0, (x0 + x1) / 2, y1, x1, y1);
+  }
+  line.strokeStyle = 'rgb(46, 160, 67)';
+  line.lineWidth = 4;
+  line.lineJoin = 'round';
+  line.lineCap = 'round';
+  line.stroke();
+  points.forEach(([x, y]) => {
+    line.beginPath();
+    line.arc(x, y, 6, 0, Math.PI * 2);
+    line.fillStyle = 'white';
+    line.fill();
+    line.lineWidth = 3;
+    line.stroke();
+  });
+
+  const pie = document.getElementById('pie').getContext('2d');
+  const colors = ['#e6194b', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#911eb4'];
+  const total = values.reduce((a, b) => a + b);
+  let angle = -Math.PI / 2;
+  pie.shadowColor = 'rgba(0, 0, 0, 0.3)';
+  pie.shadowBlur = 8;
+  pie.shadowOffsetX = 3;
+  pie.shadowOffsetY = 3;
+  values.forEach((v, i) => {
+    const sweep = v / total * Math.PI * 2;
+    pie.beginPath();
+    pie.moveTo(150, 150);
+    pie.arc(150, 150, 120, angle, angle + sweep);
+    pie.closePath();
+    pie.fillStyle = colors[i];
+    pie.fill();
+    angle += sweep;
+  });
+  pie.shadowColor = 'transparent';
+  pie.beginPath();
+  pie.arc(150, 150, 50, 0, Math.PI * 2);
+  pie.fillStyle = 'white';
+  pie.fill();
+  pie.font = 'bold 20px sans-serif';
+  pie.fillStyle = '#333';
+  pie.textAlign = 'center';
+  pie.textBaseline = 'middle';
+  pie.fillText(String(total), 150, 150);
+</script>
+</body>
+</html>

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Canvas text</title>
+<style>
+  body { margin: 0; padding: 20px; font: 16px sans-serif; }
+  canvas { border: 1px solid #ccc; display: block; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<!-- fillText and strokeText in the engine's fonts: the alignments around a red guide line, the baselines on a blue guide
+     line, maxWidth squeezing, bold, italic and monospace fonts, a gradient fill, and measureText drawing the box of a word. -->
+<canvas id="align" width="600" height="170"></canvas>
+<canvas id="baseline" width="600" height="110"></canvas>
+<canvas id="styles" width="600" height="230"></canvas>
+<script>
+  const align = document.getElementById('align').getContext('2d');
+  align.strokeStyle = 'red';
+  align.beginPath();
+  align.moveTo(300, 0);
+  align.lineTo(300, 170);
+  align.stroke();
+  align.font = '22px sans-serif';
+  ['start', 'end', 'left', 'right', 'center'].forEach((value, i) => {
+    align.textAlign = value;
+    align.fillText('textAlign = ' + value, 300, 28 + i * 32);
+  });
+
+  const baseline = document.getElementById('baseline').getContext('2d');
+  baseline.strokeStyle = 'blue';
+  baseline.beginPath();
+  baseline.moveTo(0, 60);
+  baseline.lineTo(600, 60);
+  baseline.stroke();
+  baseline.font = '18px sans-serif';
+  ['top', 'hanging', 'middle', 'alphabetic', 'ideographic', 'bottom'].forEach((value, i) => {
+    baseline.textBaseline = value;
+    baseline.fillText(value, 10 + i * 98, 60);
+  });
+
+  const styles = document.getElementById('styles').getContext('2d');
+  styles.font = 'bold 32px sans-serif';
+  styles.fillText('Bold sans-serif', 10, 40);
+  styles.font = 'italic 28px serif';
+  styles.fillText('Italic serif', 330, 40);
+  styles.font = '24px monospace';
+  styles.fillText('monospace 0123', 10, 85);
+  styles.font = 'bold 48px sans-serif';
+  const gradient = styles.createLinearGradient(10, 0, 400, 0);
+  gradient.addColorStop(0, 'rgb(255, 0, 128)');
+  gradient.addColorStop(1, 'rgb(0, 128, 255)');
+  styles.fillStyle = gradient;
+  styles.fillText('Gradient text', 10, 145);
+  styles.lineWidth = 2;
+  styles.strokeStyle = '#333';
+  styles.strokeText('Outline', 380, 145);
+  styles.font = '20px sans-serif';
+  styles.fillStyle = 'black';
+  styles.fillText('This sentence is squeezed into 200 pixels by maxWidth', 10, 190, 200);
+  const word = 'Measured';
+  styles.font = '30px sans-serif';
+  const m = styles.measureText(word);
+  styles.fillText(word, 330, 200);
+  styles.strokeStyle = 'green';
+  styles.lineWidth = 1;
+  styles.strokeRect(330 - m.actualBoundingBoxLeft, 200 - m.actualBoundingBoxAscent,
+    m.actualBoundingBoxLeft + m.actualBoundingBoxRight, m.actualBoundingBoxAscent + m.actualBoundingBoxDescent);
+</script>
+</body>
+</html>
