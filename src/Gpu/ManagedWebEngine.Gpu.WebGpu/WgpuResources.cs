@@ -6,6 +6,13 @@ namespace ManagedWebEngine.Gpu.WebGpu;
 
 internal sealed unsafe class WgpuBuffer : IGpuBuffer
 {
+    /// <summary>The native handle of a live object of this backend; a released one is refused instead of passing null on.</summary>
+    public static Buffer* Of(IGpuBuffer value)
+    {
+        var own = value as WgpuBuffer ?? throw new ArgumentException("The object belongs to another GPU backend.");
+        return own.Handle is not null ? own.Handle : throw new InvalidOperationException("The object was released.");
+    }
+
     private readonly WgpuDevice _device;
     private bool _mapped;
 
@@ -28,18 +35,17 @@ internal sealed unsafe class WgpuBuffer : IGpuBuffer
     {
         var status = BufferMapAsyncStatus.Unknown;
         var done = false;
-        var callback = new PfnBufferMapCallback((result, _) =>
+        using var callback = new PfnBufferMapCallback((result, _) =>
         {
             status = result;
             done = true;
         });
-        _device.Api.BufferMapAsync(Handle, (MapMode)mode, (nuint)offset, (nuint)size, callback, null);
+        _device.Api.BufferMapAsync(Of(this), (MapMode)mode, (nuint)offset, (nuint)size, callback, null);
         while (!done)
         {
             _device.Poll();
         }
 
-        GC.KeepAlive(callback);
         _mapped = status == BufferMapAsyncStatus.Success;
         return _mapped;
     }
@@ -51,7 +57,7 @@ internal sealed unsafe class WgpuBuffer : IGpuBuffer
             throw new InvalidOperationException("The buffer is not mapped.");
         }
 
-        var range = _device.Api.BufferGetMappedRange(Handle, (nuint)offset, (nuint)size);
+        var range = _device.Api.BufferGetMappedRange(Of(this), (nuint)offset, (nuint)size);
         if (range is null)
         {
             throw new InvalidOperationException("The range is not mapped.");
@@ -67,7 +73,7 @@ internal sealed unsafe class WgpuBuffer : IGpuBuffer
             throw new InvalidOperationException("The buffer is not mapped.");
         }
 
-        var range = _device.Api.BufferGetMappedRange(Handle, (nuint)offset, (nuint)data.Length);
+        var range = _device.Api.BufferGetMappedRange(Of(this), (nuint)offset, (nuint)data.Length);
         if (range is null)
         {
             throw new InvalidOperationException("The range is not mapped.");
@@ -80,12 +86,12 @@ internal sealed unsafe class WgpuBuffer : IGpuBuffer
     {
         if (_mapped)
         {
-            _device.Api.BufferUnmap(Handle);
+            _device.Api.BufferUnmap(Of(this));
             _mapped = false;
         }
     }
 
-    public void Destroy() => _device.Api.BufferDestroy(Handle);
+    public void Destroy() => _device.Api.BufferDestroy(Of(this));
 
     ~WgpuBuffer() => Release();
 
@@ -107,6 +113,13 @@ internal sealed unsafe class WgpuBuffer : IGpuBuffer
 
 internal sealed unsafe class WgpuTexture : IGpuTexture
 {
+    /// <summary>The native handle of a live object of this backend; a released one is refused instead of passing null on.</summary>
+    public static Texture* Of(IGpuTexture value)
+    {
+        var own = value as WgpuTexture ?? throw new ArgumentException("The object belongs to another GPU backend.");
+        return own.Handle is not null ? own.Handle : throw new InvalidOperationException("The object was released.");
+    }
+
     private readonly WebGPU _api;
 
     public WgpuTexture(WgpuDevice device, Texture* texture, GpuTextureDescriptor descriptor)
@@ -140,7 +153,7 @@ internal sealed unsafe class WgpuTexture : IGpuTexture
         TextureView* view;
         if (descriptor is null)
         {
-            view = _api.TextureCreateView(Handle, null);
+            view = _api.TextureCreateView(Of(this), null);
         }
         else
         {
@@ -156,14 +169,14 @@ internal sealed unsafe class WgpuTexture : IGpuTexture
                 ArrayLayerCount = descriptor.ArrayLayerCount ?? uint.MaxValue,
                 Aspect = Names.Parse<TextureAspect>(descriptor.Aspect),
             };
-            view = _api.TextureCreateView(Handle, &native);
+            view = _api.TextureCreateView(Of(this), &native);
         }
 
         var api = _api;
         return new WgpuObject(() => api.TextureViewRelease(view)) { Pointer = (nint)view };
     }
 
-    public void Destroy() => _api.TextureDestroy(Handle);
+    public void Destroy() => _api.TextureDestroy(Of(this));
 
     ~WgpuTexture() => Release();
 
@@ -186,6 +199,13 @@ internal sealed unsafe class WgpuTexture : IGpuTexture
 internal sealed unsafe class WgpuCommandEncoder(WgpuDevice device, CommandEncoder* encoder) : IGpuCommandEncoder
 {
     private CommandEncoder* _encoder = encoder;
+    private bool _passOpen;
+
+    // The encoder while it records: after finish() (or with a pass still open) a call is refused, so wgpu never gets a
+    // released encoder or one a pass still holds.
+    private CommandEncoder* Recording => _encoder is null
+        ? throw new InvalidOperationException("The command encoder is finished.")
+        : _passOpen ? throw new InvalidOperationException("The command encoder has a pass that has not ended.") : _encoder;
 
     public IGpuRenderPassEncoder BeginRenderPass(GpuRenderPassDescriptor descriptor)
     {
@@ -231,18 +251,22 @@ internal sealed unsafe class WgpuCommandEncoder(WgpuDevice device, CommandEncode
             });
         }
 
-        return new WgpuRenderPass(device.Api, device.Api.CommandEncoderBeginRenderPass(_encoder, &native));
+        var pass = device.Api.CommandEncoderBeginRenderPass(Recording, &native);
+        _passOpen = true;
+        return new WgpuRenderPass(device.Api, pass, () => _passOpen = false);
     }
 
     public IGpuComputePassEncoder BeginComputePass(string? label = null)
     {
         using var arena = new Arena();
         var native = new ComputePassDescriptor { Label = arena.Utf8(label) };
-        return new WgpuComputePass(device.Api, device.Api.CommandEncoderBeginComputePass(_encoder, &native));
+        var pass = device.Api.CommandEncoderBeginComputePass(Recording, &native);
+        _passOpen = true;
+        return new WgpuComputePass(device.Api, pass, () => _passOpen = false);
     }
 
     public void CopyBufferToBuffer(IGpuBuffer source, ulong sourceOffset, IGpuBuffer destination, ulong destinationOffset, ulong size) =>
-        device.Api.CommandEncoderCopyBufferToBuffer(_encoder, ((WgpuBuffer)source).Handle, sourceOffset, ((WgpuBuffer)destination).Handle,
+        device.Api.CommandEncoderCopyBufferToBuffer(Recording, WgpuBuffer.Of(source), sourceOffset, WgpuBuffer.Of(destination),
             destinationOffset, size);
 
     public void CopyBufferToTexture(GpuImageCopyBuffer source, GpuImageCopyTexture destination, GpuExtent3D size)
@@ -250,7 +274,7 @@ internal sealed unsafe class WgpuCommandEncoder(WgpuDevice device, CommandEncode
         var from = Copy(source);
         var to = Copy(destination);
         var extent = new Extent3D(size.Width, size.Height, size.DepthOrArrayLayers);
-        device.Api.CommandEncoderCopyBufferToTexture(_encoder, &from, &to, &extent);
+        device.Api.CommandEncoderCopyBufferToTexture(Recording, &from, &to, &extent);
     }
 
     public void CopyTextureToBuffer(GpuImageCopyTexture source, GpuImageCopyBuffer destination, GpuExtent3D size)
@@ -258,7 +282,7 @@ internal sealed unsafe class WgpuCommandEncoder(WgpuDevice device, CommandEncode
         var from = Copy(source);
         var to = Copy(destination);
         var extent = new Extent3D(size.Width, size.Height, size.DepthOrArrayLayers);
-        device.Api.CommandEncoderCopyTextureToBuffer(_encoder, &from, &to, &extent);
+        device.Api.CommandEncoderCopyTextureToBuffer(Recording, &from, &to, &extent);
     }
 
     public void CopyTextureToTexture(GpuImageCopyTexture source, GpuImageCopyTexture destination, GpuExtent3D size)
@@ -266,21 +290,22 @@ internal sealed unsafe class WgpuCommandEncoder(WgpuDevice device, CommandEncode
         var from = Copy(source);
         var to = Copy(destination);
         var extent = new Extent3D(size.Width, size.Height, size.DepthOrArrayLayers);
-        device.Api.CommandEncoderCopyTextureToTexture(_encoder, &from, &to, &extent);
+        device.Api.CommandEncoderCopyTextureToTexture(Recording, &from, &to, &extent);
     }
 
     public IGpuCommandBuffer Finish(string? label = null)
     {
         using var arena = new Arena();
         var descriptor = new CommandBufferDescriptor { Label = arena.Utf8(label) };
-        var buffer = device.Api.CommandEncoderFinish(_encoder, &descriptor);
+        var buffer = device.Api.CommandEncoderFinish(Recording, &descriptor);
+        Release();
         var api = device.Api;
         return new WgpuObject(() => api.CommandBufferRelease(buffer)) { Pointer = (nint)buffer };
     }
 
     public static ImageCopyTexture Copy(GpuImageCopyTexture copy) => new()
     {
-        Texture = ((WgpuTexture)copy.Texture).Handle,
+        Texture = WgpuTexture.Of(copy.Texture),
         MipLevel = copy.MipLevel,
         Origin = new Origin3D(copy.X, copy.Y, copy.Z),
         Aspect = Names.Parse<TextureAspect>(copy.Aspect),
@@ -288,7 +313,7 @@ internal sealed unsafe class WgpuCommandEncoder(WgpuDevice device, CommandEncode
 
     private static ImageCopyBuffer Copy(GpuImageCopyBuffer copy) => new()
     {
-        Buffer = ((WgpuBuffer)copy.Buffer).Handle,
+        Buffer = WgpuBuffer.Of(copy.Buffer),
         Layout = DataLayout(copy.Layout),
     };
 
@@ -318,70 +343,85 @@ internal sealed unsafe class WgpuCommandEncoder(WgpuDevice device, CommandEncode
     }
 }
 
-internal sealed unsafe class WgpuRenderPass(WebGPU api, RenderPassEncoder* pass) : IGpuRenderPassEncoder
+internal sealed unsafe class WgpuRenderPass(WebGPU api, RenderPassEncoder* pass, Action ended) : IGpuRenderPassEncoder
 {
-    public void SetPipeline(IGpuRenderPipeline pipeline) => api.RenderPassEncoderSetPipeline(pass, ((WgpuRenderPipeline)pipeline).Handle);
+    private RenderPassEncoder* _pass = pass;
+
+    // The pass until end(), which releases it: a later call is refused instead of using the freed encoder.
+    private RenderPassEncoder* Open => _pass is not null ? _pass : throw new InvalidOperationException("The render pass has ended.");
+
+    public void SetPipeline(IGpuRenderPipeline pipeline) => api.RenderPassEncoderSetPipeline(Open, WgpuRenderPipeline.Of(pipeline));
 
     public void SetBindGroup(uint index, IGpuBindGroup? group, IReadOnlyList<uint>? dynamicOffsets = null)
     {
         var offsets = dynamicOffsets?.ToArray() ?? [];
         fixed (uint* pointer = offsets)
         {
-            api.RenderPassEncoderSetBindGroup(pass, index, group is null ? null : (BindGroup*)WgpuObject.Of(group), (nuint)offsets.Length, pointer);
+            api.RenderPassEncoderSetBindGroup(Open, index, group is null ? null : (BindGroup*)WgpuObject.Of(group), (nuint)offsets.Length, pointer);
         }
     }
 
     public void SetVertexBuffer(uint slot, IGpuBuffer? buffer, ulong offset = 0, ulong? size = null) =>
-        api.RenderPassEncoderSetVertexBuffer(pass, slot, buffer is null ? null : ((WgpuBuffer)buffer).Handle, offset,
+        api.RenderPassEncoderSetVertexBuffer(Open, slot, buffer is null ? null : WgpuBuffer.Of(buffer), offset,
             size ?? (buffer is null ? 0 : buffer.Size - offset));
 
     public void SetIndexBuffer(IGpuBuffer buffer, string format, ulong offset = 0, ulong? size = null) =>
-        api.RenderPassEncoderSetIndexBuffer(pass, ((WgpuBuffer)buffer).Handle, Names.Parse<IndexFormat>(format), offset,
+        api.RenderPassEncoderSetIndexBuffer(Open, WgpuBuffer.Of(buffer), Names.Parse<IndexFormat>(format), offset,
             size ?? buffer.Size - offset);
 
     public void SetViewport(float x, float y, float width, float height, float minDepth, float maxDepth) =>
-        api.RenderPassEncoderSetViewport(pass, x, y, width, height, minDepth, maxDepth);
+        api.RenderPassEncoderSetViewport(Open, x, y, width, height, minDepth, maxDepth);
 
-    public void SetScissorRect(uint x, uint y, uint width, uint height) => api.RenderPassEncoderSetScissorRect(pass, x, y, width, height);
+    public void SetScissorRect(uint x, uint y, uint width, uint height) => api.RenderPassEncoderSetScissorRect(Open, x, y, width, height);
 
     public void SetBlendConstant(GpuColor color)
     {
         var native = new Color(color.R, color.G, color.B, color.A);
-        api.RenderPassEncoderSetBlendConstant(pass, &native);
+        api.RenderPassEncoderSetBlendConstant(Open, &native);
     }
 
     public void Draw(uint vertexCount, uint instanceCount = 1, uint firstVertex = 0, uint firstInstance = 0) =>
-        api.RenderPassEncoderDraw(pass, vertexCount, instanceCount, firstVertex, firstInstance);
+        api.RenderPassEncoderDraw(Open, vertexCount, instanceCount, firstVertex, firstInstance);
 
     public void DrawIndexed(uint indexCount, uint instanceCount = 1, uint firstIndex = 0, int baseVertex = 0, uint firstInstance = 0) =>
-        api.RenderPassEncoderDrawIndexed(pass, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
+        api.RenderPassEncoderDrawIndexed(Open, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
 
     public void End()
     {
-        api.RenderPassEncoderEnd(pass);
-        api.RenderPassEncoderRelease(pass);
+        var open = Open;
+        api.RenderPassEncoderEnd(open);
+        api.RenderPassEncoderRelease(open);
+        _pass = null;
+        ended();
     }
 }
 
-internal sealed unsafe class WgpuComputePass(WebGPU api, ComputePassEncoder* pass) : IGpuComputePassEncoder
+internal sealed unsafe class WgpuComputePass(WebGPU api, ComputePassEncoder* pass, Action ended) : IGpuComputePassEncoder
 {
-    public void SetPipeline(IGpuComputePipeline pipeline) => api.ComputePassEncoderSetPipeline(pass, ((WgpuComputePipeline)pipeline).Handle);
+    private ComputePassEncoder* _pass = pass;
+
+    private ComputePassEncoder* Open => _pass is not null ? _pass : throw new InvalidOperationException("The compute pass has ended.");
+
+    public void SetPipeline(IGpuComputePipeline pipeline) => api.ComputePassEncoderSetPipeline(Open, WgpuComputePipeline.Of(pipeline));
 
     public void SetBindGroup(uint index, IGpuBindGroup? group, IReadOnlyList<uint>? dynamicOffsets = null)
     {
         var offsets = dynamicOffsets?.ToArray() ?? [];
         fixed (uint* pointer = offsets)
         {
-            api.ComputePassEncoderSetBindGroup(pass, index, group is null ? null : (BindGroup*)WgpuObject.Of(group), (nuint)offsets.Length, pointer);
+            api.ComputePassEncoderSetBindGroup(Open, index, group is null ? null : (BindGroup*)WgpuObject.Of(group), (nuint)offsets.Length, pointer);
         }
     }
 
-    public void DispatchWorkgroups(uint x, uint y = 1, uint z = 1) => api.ComputePassEncoderDispatchWorkgroups(pass, x, y, z);
+    public void DispatchWorkgroups(uint x, uint y = 1, uint z = 1) => api.ComputePassEncoderDispatchWorkgroups(Open, x, y, z);
 
     public void End()
     {
-        api.ComputePassEncoderEnd(pass);
-        api.ComputePassEncoderRelease(pass);
+        var open = Open;
+        api.ComputePassEncoderEnd(open);
+        api.ComputePassEncoderRelease(open);
+        _pass = null;
+        ended();
     }
 }
 
@@ -389,7 +429,7 @@ internal sealed unsafe class WgpuComputePass(WebGPU api, ComputePassEncoder* pas
 /// The canvas context: an offscreen texture of the canvas's size per frame. <see cref="Present"/> copies it into a buffer,
 /// maps it and converts it to BGRA8 premultiplied (rgba8unorm swapped, opaque alpha forced to 255).
 /// </summary>
-internal sealed class WgpuCanvasContext(int width, int height) : IGpuCanvasContext
+internal sealed unsafe class WgpuCanvasContext(int width, int height) : IGpuCanvasContext
 {
     private WgpuDevice? _device;
     private string _format = "bgra8unorm";
@@ -442,8 +482,10 @@ internal sealed class WgpuCanvasContext(int width, int height) : IGpuCanvasConte
 
     public Images.Bitmap? Present()
     {
-        if (_current is null || _device is null)
+        if (_current is null || _device is null || _device.Handle is null)
         {
+            // Nothing drawn, or the device was released (its page went): nothing to present.
+            _current = null;
             return null;
         }
 
@@ -462,7 +504,8 @@ internal sealed class WgpuCanvasContext(int width, int height) : IGpuCanvasConte
             _device.Queue.Submit([encoder.Finish()]);
         }
 
-        texture.Dispose();
+        // The script may still hold this texture: destroyed, so using it is a validation error; released by the garbage collector.
+        texture.Destroy();
         if (!readback.Map(GpuBufferUsage.MapModeRead, 0, readback.Size))
         {
             return null;
@@ -498,7 +541,8 @@ internal sealed class WgpuCanvasContext(int width, int height) : IGpuCanvasConte
 
     private void DropCurrent()
     {
-        _current?.Dispose();
+        // Destroyed, not released: the script may still hold it (getCurrentTexture()).
+        _current?.Destroy();
         _current = null;
     }
 }

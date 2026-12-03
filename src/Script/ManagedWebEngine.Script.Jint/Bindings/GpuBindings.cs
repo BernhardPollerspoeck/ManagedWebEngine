@@ -16,7 +16,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// descriptor defaults are written in JavaScript (<see cref="Source"/>); this class passes the calls through to the host's
 /// <see cref="IGpu"/>. GPU objects cross as opaque handle objects, descriptors as plain objects with handles in them.
 /// </summary>
-internal sealed partial class GpuBindings
+internal sealed partial class GpuBindings : IDisposable
 {
     /// <summary>The script URL of the WebGPU interfaces' JavaScript; never a page position.</summary>
     public const string SourceUrl = "managedwebengine:gpu-bindings";
@@ -27,6 +27,10 @@ internal sealed partial class GpuBindings
     // Contract objects behind opaque handle objects of the script, and the one handle of each object.
     private readonly ConditionalWeakTable<ObjectInstance, object> _objects = new();
     private readonly ConditionalWeakTable<object, ObjectInstance> _handles = new();
+
+    // The adapters and devices of this realm: released with the realm, so a page's GPU memory goes when the page goes.
+    private readonly List<IDisposable> _owned = [];
+    private bool _disposed;
 
     public GpuBindings(Engine engine, IScriptHost host)
     {
@@ -44,7 +48,7 @@ internal sealed partial class GpuBindings
         // ---- GPU, GPUAdapter ----
         Set("preferredFormat", _ => _host.Gpu?.PreferredCanvasFormat ?? "bgra8unorm");
         Set("requestAdapter", args => _host.Gpu?.RequestAdapter(new GpuRequestAdapterOptions(Str(args[0]), TypeConverter.ToBoolean(args[1])))
-            is { } adapter ? Handle(adapter) : JsValue.Null);
+            is { } adapter ? Handle(Own(adapter)) : JsValue.Null);
         Set("adapterInfo", args =>
         {
             var adapter = Get<IGpuAdapter>(args[0]);
@@ -52,7 +56,7 @@ internal sealed partial class GpuBindings
             return new JsArray(_engine, [info.Vendor, info.Architecture, info.Device, info.Description, adapter.IsFallbackAdapter]);
         });
         Set("adapterLimits", args => Limits(Get<IGpuAdapter>(args[0]).Limits));
-        Set("requestDevice", args => Handle(Get<IGpuAdapter>(args[0]).RequestDevice(Str(args[1]))));
+        Set("requestDevice", args => Handle(Own(Get<IGpuAdapter>(args[0]).RequestDevice(Str(args[1])))));
 
         // ---- GPUDevice ----
         Set("deviceLimits", args => Limits(Get<IGpuDevice>(args[0]).Limits));
@@ -60,8 +64,21 @@ internal sealed partial class GpuBindings
         {
             var device = Get<IGpuDevice>(args[0]);
             JsValue onError = args[1], onLost = args[2];
-            device.UncapturedError += error => _engine.Call(onError, error.Type, error.Message);
-            device.Lost += (reason, message) => _engine.Call(onLost, reason, message);
+            // Not into a realm that is going away (releasing its devices loses them).
+            device.UncapturedError += error =>
+            {
+                if (!_disposed)
+                {
+                    _engine.Call(onError, error.Type, error.Message);
+                }
+            };
+            device.Lost += (reason, message) =>
+            {
+                if (!_disposed)
+                {
+                    _engine.Call(onLost, reason, message);
+                }
+            };
         });
         Do("deviceDestroy", args => Get<IGpuDevice>(args[0]).Destroy());
         Do("pushErrorScope", args => Get<IGpuDevice>(args[0]).PushErrorScope(TypeConverter.ToString(args[1])));
@@ -184,6 +201,24 @@ internal sealed partial class GpuBindings
 
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
+    }
+
+    /// <summary>Releases the realm's devices and adapters (devices first); called when the realm is disposed.</summary>
+    public void Dispose()
+    {
+        _disposed = true;
+        foreach (var owned in Enumerable.Reverse(_owned))
+        {
+            owned.Dispose();
+        }
+
+        _owned.Clear();
+    }
+
+    private T Own<T>(T value) where T : IDisposable
+    {
+        _owned.Add(value);
+        return value;
     }
 
     private JsValue Call(Func<JsValue[], JsValue> body, JsValue[] args)

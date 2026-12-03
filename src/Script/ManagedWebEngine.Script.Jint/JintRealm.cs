@@ -46,6 +46,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
     // Workers and messaging (null in a realm without the DOM bindings' events).
     private readonly MessagingBindings? _messaging;
+    private readonly GpuBindings? _gpu;
     private readonly bool _isWorker;
 
     public JintRealm(ScriptRealmOptions options)
@@ -90,7 +91,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new NetworkBindings(_engine, _host, _documentUrl);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
             _ = new CanvasBindings(_engine, _host);
-            _ = new GpuBindings(_engine, _host);
+            _gpu = new GpuBindings(_engine, _host);
         }
         else if (options.Worker is { } worker)
         {
@@ -240,6 +241,8 @@ internal sealed partial class JintRealm : IScriptRealm
 
     public void Dispose()
     {
+        // The page's WebGPU devices go with its realm (#1219).
+        _gpu?.Dispose();
         FailPendingPromises();
         _handles.Clear();
         _engine.Dispose();

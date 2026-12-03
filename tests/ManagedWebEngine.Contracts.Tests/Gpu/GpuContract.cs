@@ -183,6 +183,66 @@ public abstract class GpuContract : IDisposable
         Assert.Null(context.Present());
     }
 
+    [Fact]
+    public void Used_up_and_ended_objects_are_refused_and_the_device_keeps_working()
+    {
+        using var texture = RenderTarget(2, 2);
+        using var view = texture.CreateView();
+        var encoder = Device.CreateCommandEncoder();
+        var pass = encoder.BeginRenderPass(new GpuRenderPassDescriptor([new GpuRenderPassColorAttachment(view, new GpuColor(0, 0, 1, 1), "clear", "store")]));
+
+        // A second pass, or finish(), while the pass is open; the pass after end(); the encoder after finish(); a command buffer submitted twice.
+        Assert.ThrowsAny<InvalidOperationException>(() => encoder.BeginComputePass());
+        Assert.ThrowsAny<InvalidOperationException>(() => encoder.Finish());
+        pass.End();
+        Assert.ThrowsAny<InvalidOperationException>(() => pass.Draw(3));
+        Assert.ThrowsAny<InvalidOperationException>(() => pass.End());
+        var commands = encoder.Finish();
+        Assert.ThrowsAny<InvalidOperationException>(() => encoder.BeginComputePass());
+        Assert.ThrowsAny<InvalidOperationException>(() => encoder.Finish());
+        Device.Queue.Submit([commands]);
+        Assert.ThrowsAny<InvalidOperationException>(() => Device.Queue.Submit([commands]));
+
+        Assert.Equal([0, 0, 255, 255], ReadTexture(texture).AsSpan(0, 4).ToArray());
+    }
+
+    [Fact]
+    public void A_canvas_texture_held_after_present_is_destroyed_so_using_it_is_a_validation_error()
+    {
+        using var context = _gpu.CreateCanvasContext(2, 2);
+        context.Configure(Device, "bgra8unorm", GpuTextureUsage.RenderAttachment, "opaque");
+        var old = context.GetCurrentTexture();
+        using (var view = old.CreateView())
+        using (var encoder = Device.CreateCommandEncoder())
+        {
+            encoder.BeginRenderPass(new GpuRenderPassDescriptor([new GpuRenderPassColorAttachment(view, new GpuColor(1, 0, 0, 1), "clear", "store")])).End();
+            Device.Queue.Submit([encoder.Finish()]);
+        }
+
+        Assert.NotNull(context.Present());
+
+        Device.PushErrorScope("validation");
+        using (var staleView = old.CreateView())
+        using (var encoder = Device.CreateCommandEncoder())
+        {
+            encoder.BeginRenderPass(new GpuRenderPassDescriptor([new GpuRenderPassColorAttachment(staleView, new GpuColor(0, 1, 0, 1), "clear", "store")])).End();
+            Device.Queue.Submit([encoder.Finish()]);
+        }
+
+        Assert.NotNull(Device.PopErrorScope());
+        Assert.NotEqual(context.GetCurrentTexture(), old);
+    }
+
+    [Fact]
+    public void A_released_device_refuses_calls()
+    {
+        var device = _adapter.RequestDevice("released");
+        device.Dispose();
+
+        Assert.ThrowsAny<InvalidOperationException>(() => device.CreateBuffer(new GpuBufferDescriptor(16, GpuBufferUsage.CopyDst)));
+        Assert.ThrowsAny<InvalidOperationException>(() => device.CreateCommandEncoder());
+    }
+
     public void Dispose()
     {
         Device.Dispose();

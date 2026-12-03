@@ -50,7 +50,8 @@ public sealed unsafe class WgpuGpu : IGpu, IDisposable
             ForceFallbackAdapter = options.ForceFallbackAdapter,
         };
         Adapter* adapter = null;
-        var callback = new PfnRequestAdapterCallback((status, result, _, _) =>
+        // A callback made from a delegate stays registered (and rooted) until it is disposed.
+        using var callback = new PfnRequestAdapterCallback((status, result, _, _) =>
         {
             if (status == RequestAdapterStatus.Success)
             {
@@ -59,7 +60,6 @@ public sealed unsafe class WgpuGpu : IGpu, IDisposable
         });
         // wgpu-native answers requestAdapter before it returns.
         _api!.InstanceRequestAdapter(_instance, &requestOptions, callback, null);
-        GC.KeepAlive(callback);
         return adapter is null ? null : new WgpuAdapter(this, adapter);
     }
 

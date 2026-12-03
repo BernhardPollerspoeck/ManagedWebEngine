@@ -48,7 +48,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
         };
         Device* device = null;
         string? failure = null;
-        var callback = new PfnRequestDeviceCallback((status, result, message, _) =>
+        using var callback = new PfnRequestDeviceCallback((status, result, message, _) =>
         {
             if (status == RequestDeviceStatus.Success)
             {
@@ -60,9 +60,10 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
             }
         });
         gpu.Api.AdapterRequestDevice(adapter, &descriptor, callback, null);
-        GC.KeepAlive(callback);
         if (device is null)
         {
+            lostCallback.Dispose();
+            created._uncapturedCallback.Dispose();
             throw new InvalidOperationException("The adapter could not create a device: " + failure);
         }
 
@@ -90,7 +91,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
     }
 
     /// <summary>Waits until the GPU finished all submitted work and every callback ran.</summary>
-    public void Poll() => Gpu.Wgpu.DevicePoll(Handle, true, null);
+    public void Poll() => Gpu.Wgpu.DevicePoll(Live, true, null);
 
     public IGpuBuffer CreateBuffer(GpuBufferDescriptor descriptor)
     {
@@ -103,7 +104,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
             Size = descriptor.Size,
             MappedAtCreation = descriptor.MappedAtCreation,
         };
-        return new WgpuBuffer(this, Api.DeviceCreateBuffer(Handle, &native), descriptor);
+        return new WgpuBuffer(this, Api.DeviceCreateBuffer(Live, &native), descriptor);
     }
 
     public IGpuTexture CreateTexture(GpuTextureDescriptor descriptor)
@@ -120,7 +121,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
             MipLevelCount = descriptor.MipLevelCount,
             SampleCount = descriptor.SampleCount,
         };
-        return new WgpuTexture(this, Api.DeviceCreateTexture(Handle, &native), descriptor);
+        return new WgpuTexture(this, Api.DeviceCreateTexture(Live, &native), descriptor);
     }
 
     public IGpuSampler CreateSampler(GpuSamplerDescriptor descriptor)
@@ -141,7 +142,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
             Compare = descriptor.Compare is null ? CompareFunction.Undefined : Names.Parse<CompareFunction>(descriptor.Compare),
             MaxAnisotropy = descriptor.MaxAnisotropy,
         };
-        var sampler = Api.DeviceCreateSampler(Handle, &native);
+        var sampler = Api.DeviceCreateSampler(Live, &native);
         return new WgpuObject(() => Api.SamplerRelease(sampler)) { Pointer = (nint)sampler };
     }
 
@@ -155,7 +156,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
             Code = arena.Utf8(code),
         };
         var native = new ShaderModuleDescriptor { NextInChain = &wgsl.Chain, Label = arena.Utf8(label) };
-        var module = Api.DeviceCreateShaderModule(Handle, &native);
+        var module = Api.DeviceCreateShaderModule(Live, &native);
         return new WgpuObject(() => Api.ShaderModuleRelease(module)) { Pointer = (nint)module };
     }
 
@@ -205,7 +206,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
         }
 
         var descriptor = new BindGroupLayoutDescriptor { Label = arena.Utf8(label), EntryCount = (nuint)entries.Count, Entries = native };
-        var layout = Api.DeviceCreateBindGroupLayout(Handle, &descriptor);
+        var layout = Api.DeviceCreateBindGroupLayout(Live, &descriptor);
         return new WgpuObject(() => Api.BindGroupLayoutRelease(layout)) { Pointer = (nint)layout };
     }
 
@@ -225,7 +226,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
             BindGroupLayoutCount = (nuint)bindGroupLayouts.Count,
             BindGroupLayouts = (BindGroupLayout**)layouts,
         };
-        var layout = Api.DeviceCreatePipelineLayout(Handle, &descriptor);
+        var layout = Api.DeviceCreatePipelineLayout(Live, &descriptor);
         return new WgpuObject(() => Api.PipelineLayoutRelease(layout)) { Pointer = (nint)layout };
     }
 
@@ -241,7 +242,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
             native[i] = new BindGroupEntry
             {
                 Binding = entry.Binding,
-                Buffer = entry.Buffer is WgpuBuffer buffer ? buffer.Handle : null,
+                Buffer = entry.Buffer is { } buffer ? WgpuBuffer.Of(buffer) : null,
                 Offset = entry.Offset,
                 Size = entry.Size ?? (entry.Buffer is { } b ? b.Size - entry.Offset : 0),
                 Sampler = entry.Sampler is null ? null : (Sampler*)WgpuObject.Of(entry.Sampler),
@@ -256,7 +257,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
             EntryCount = (nuint)entries.Count,
             Entries = native,
         };
-        var group = Api.DeviceCreateBindGroup(Handle, &descriptor);
+        var group = Api.DeviceCreateBindGroup(Live, &descriptor);
         return new WgpuObject(() => Api.BindGroupRelease(group)) { Pointer = (nint)group };
     }
 
@@ -370,7 +371,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
             });
         }
 
-        var pipeline = Api.DeviceCreateRenderPipeline(Handle, &native);
+        var pipeline = Api.DeviceCreateRenderPipeline(Live, &native);
         return new WgpuRenderPipeline(this, pipeline);
     }
 
@@ -388,7 +389,7 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
                 EntryPoint = arena.Utf8(descriptor.EntryPoint ?? "main"),
             },
         };
-        var pipeline = Api.DeviceCreateComputePipeline(Handle, &native);
+        var pipeline = Api.DeviceCreateComputePipeline(Live, &native);
         return new WgpuComputePipeline(this, pipeline);
     }
 
@@ -396,12 +397,12 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
     {
         using var arena = new Arena();
         var descriptor = new CommandEncoderDescriptor { Label = arena.Utf8(label) };
-        return new WgpuCommandEncoder(this, Api.DeviceCreateCommandEncoder(Handle, &descriptor));
+        return new WgpuCommandEncoder(this, Api.DeviceCreateCommandEncoder(Live, &descriptor));
     }
 
     public void PushErrorScope(string filter)
     {
-        Api.DevicePushErrorScope(Handle, Names.Parse<ErrorFilter>(filter));
+        Api.DevicePushErrorScope(Live, Names.Parse<ErrorFilter>(filter));
         _scopes++;
     }
 
@@ -414,16 +415,15 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
 
         _scopes--;
         GpuError? error = null;
-        var callback = new PfnErrorCallback((type, message, _) =>
+        using var callback = new PfnErrorCallback((type, message, _) =>
         {
             if (type != ErrorType.NoError)
             {
                 error = new GpuError(Names.ErrorType(type), Names.Text(message));
             }
         });
-        Api.DevicePopErrorScope(Handle, callback, null);
+        Api.DevicePopErrorScope(Live, callback, null);
         Poll();
-        GC.KeepAlive(callback);
         return error;
     }
 
@@ -445,11 +445,14 @@ internal sealed unsafe class WgpuDevice : IGpuDevice
             Destroy();
             Api.DeviceRelease(Handle);
             Handle = null;
+            // Only now: wgpu may call them up to the release.
+            _uncapturedCallback.Dispose();
+            _lostCallback.Dispose();
         }
-
-        GC.KeepAlive(_uncapturedCallback);
-        GC.KeepAlive(_lostCallback);
     }
+
+    // The handle of a device that is not disposed; a call on a disposed device is refused instead of passing null on.
+    private Device* Live => Handle is not null ? Handle : throw new ObjectDisposedException(nameof(IGpuDevice), "The device was released.");
 
     private void RaiseLost(string reason, string message)
     {
@@ -478,9 +481,16 @@ internal sealed class WgpuObject(Action release)
 
     public nint Pointer { get; init; }
 
-    public static nint Of(object value) => value is WgpuObject wgpu
-        ? wgpu.Pointer
-        : throw new ArgumentException("The object belongs to another GPU backend.");
+    /// <summary>
+    /// The native pointer of a live object. A released one (a submitted command buffer, a disposed object) is refused, so
+    /// a freed pointer never reaches wgpu.
+    /// </summary>
+    public static nint Of(object value) => value switch
+    {
+        WgpuObject { _release: null } => throw new InvalidOperationException("The object was already used up (a submitted command buffer) or released."),
+        WgpuObject wgpu => wgpu.Pointer,
+        _ => throw new ArgumentException("The object belongs to another GPU backend."),
+    };
 
     ~WgpuObject() => Dispose();
 
@@ -493,11 +503,19 @@ internal sealed class WgpuObject(Action release)
 
 internal sealed unsafe class WgpuRenderPipeline(WgpuDevice device, RenderPipeline* pipeline) : IGpuRenderPipeline
 {
+    /// <summary>The native handle of a live object of this backend; a released one is refused instead of passing null on.</summary>
+    public static RenderPipeline* Of(IGpuRenderPipeline value)
+    {
+        var own = value as WgpuRenderPipeline ?? throw new ArgumentException("The object belongs to another GPU backend.");
+        return own.Handle is not null ? own.Handle : throw new InvalidOperationException("The object was released.");
+    }
+
     public RenderPipeline* Handle { get; private set; } = pipeline;
 
     public IGpuBindGroupLayout GetBindGroupLayout(uint index)
     {
-        var layout = device.Api.RenderPipelineGetBindGroupLayout(Handle, index);
+        var layout = device.Api.RenderPipelineGetBindGroupLayout(
+            Handle is not null ? Handle : throw new ObjectDisposedException(nameof(IGpuRenderPipeline)), index);
         return new WgpuObject(() => device.Api.BindGroupLayoutRelease(layout)) { Pointer = (nint)layout };
     }
 
@@ -517,11 +535,19 @@ internal sealed unsafe class WgpuRenderPipeline(WgpuDevice device, RenderPipelin
 
 internal sealed unsafe class WgpuComputePipeline(WgpuDevice device, ComputePipeline* pipeline) : IGpuComputePipeline
 {
+    /// <summary>The native handle of a live object of this backend; a released one is refused instead of passing null on.</summary>
+    public static ComputePipeline* Of(IGpuComputePipeline value)
+    {
+        var own = value as WgpuComputePipeline ?? throw new ArgumentException("The object belongs to another GPU backend.");
+        return own.Handle is not null ? own.Handle : throw new InvalidOperationException("The object was released.");
+    }
+
     public ComputePipeline* Handle { get; private set; } = pipeline;
 
     public IGpuBindGroupLayout GetBindGroupLayout(uint index)
     {
-        var layout = device.Api.ComputePipelineGetBindGroupLayout(Handle, index);
+        var layout = device.Api.ComputePipelineGetBindGroupLayout(
+            Handle is not null ? Handle : throw new ObjectDisposedException(nameof(IGpuComputePipeline)), index);
         return new WgpuObject(() => device.Api.BindGroupLayoutRelease(layout)) { Pointer = (nint)layout };
     }
 
@@ -562,7 +588,7 @@ internal sealed unsafe class WgpuQueue(WgpuDevice device, Queue* queue) : IGpuQu
     {
         fixed (byte* bytes = data)
         {
-            device.Api.QueueWriteBuffer(queue, ((WgpuBuffer)buffer).Handle, bufferOffset, bytes, (nuint)data.Length);
+            device.Api.QueueWriteBuffer(queue, WgpuBuffer.Of(buffer), bufferOffset, bytes, (nuint)data.Length);
         }
     }
 
