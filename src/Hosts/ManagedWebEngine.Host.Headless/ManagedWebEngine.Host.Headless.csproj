@@ -37,5 +37,6 @@
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Compositor\ManagedWebEngine.Compositor.csproj" />
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
     <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
+    <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
   </ItemGroup>
 </Project>
