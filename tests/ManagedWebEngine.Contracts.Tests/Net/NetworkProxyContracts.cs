@@ -22,7 +22,7 @@ internal sealed class NetworkProxyFixture : IAsyncDisposable
         var endpoint = IpcTransport.NewEndpoint(_folder, "network.sock");
         var listening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _server = NetworkServer.ServeAsync(_http, cookies ?? new InMemoryCookieStore(), cache ?? new MemoryHttpCache(), endpoint,
-            listening.SetResult, _stop.Token);
+            listening.SetResult, _stop.Token, webSockets: new ClientWebSocketTransport());
         listening.Task.Wait(TimeSpan.FromSeconds(10));
         Client = new NetworkClient(endpoint);
     }
@@ -45,6 +45,15 @@ public sealed class IpcHttpTransportContract : HttpTransportContract, IAsyncDisp
     private readonly NetworkProxyFixture _network = new();
 
     protected override IHttpTransport CreateTransport() => _network.Client.Http;
+
+    public ValueTask DisposeAsync() => _network.DisposeAsync();
+}
+
+public sealed class IpcWebSocketTransportContract : WebSocketTransportContract, IAsyncDisposable
+{
+    private readonly NetworkProxyFixture _network = new();
+
+    protected override IWebSocketTransport CreateTransport() => _network.Client.WebSockets;
 
     public ValueTask DisposeAsync() => _network.DisposeAsync();
 }
