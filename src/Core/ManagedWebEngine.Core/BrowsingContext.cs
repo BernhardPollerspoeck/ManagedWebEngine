@@ -1255,7 +1255,7 @@ internal sealed class BrowsingContext : IDisposable
             return null;
         }
 
-        if (RefusedAfterRedirect(CspFetch.Script, url, resource, document))
+        if (RefusedAfterRedirect(CspFetch.Script, url, resource, document, element.GetAttribute("nonce")))
         {
             return null;
         }
@@ -1635,9 +1635,9 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>
     /// A CSP check of a request's final URL after redirects (paths no longer count); false without a redirect.
     /// </summary>
-    private bool RefusedAfterRedirect(CspFetch fetch, Url requested, LoadedResource resource, Document document) =>
+    private bool RefusedAfterRedirect(CspFetch fetch, Url requested, LoadedResource resource, Document document, string? nonce = null) =>
         !resource.Url.Equals(requested)
-        && Refused(CspOf(document).CheckFetch(fetch, resource.Url, document.Origin, parserInserted: false, redirected: true), document);
+        && Refused(CspOf(document).CheckFetch(fetch, resource.Url, document.Origin, nonce, parserInserted: false, redirected: true), document);
 
     /// <summary>The policies of the response's Content-Security-Policy and Content-Security-Policy-Report-Only headers.</summary>
     private IReadOnlyList<CspPolicy> ParseCspHeaders(LoadedResource resource)
