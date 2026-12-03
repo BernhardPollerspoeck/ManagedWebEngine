@@ -15,7 +15,7 @@ public static class IpcSerializer
     private static readonly Type[] HostMessageTypes =
     [
         typeof(CreatePage), typeof(SetProxy), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
-        typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo),
+        typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(Heartbeat), typeof(HangForTest),
@@ -25,7 +25,7 @@ public static class IpcSerializer
     [
         typeof(PageCreated), typeof(NavigationStarted), typeof(NavigationCommitted), typeof(NavigationFailed), typeof(LoadStateChanged),
         typeof(TitleChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
-        typeof(LinkClicked), typeof(FormSubmitted), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
+        typeof(LinkClicked), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
         typeof(PageCrashed), typeof(HeartbeatReply),
@@ -84,6 +84,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(TextInput))]
 [JsonSerializable(typeof(PasteText))]
 [JsonSerializable(typeof(ScrollTo))]
+[JsonSerializable(typeof(PopState))]
+[JsonSerializable(typeof(SetHistoryLength))]
 [JsonSerializable(typeof(GetPageText))]
 [JsonSerializable(typeof(FrameAck))]
 [JsonSerializable(typeof(SerializeDocument))]
@@ -110,6 +112,9 @@ public static class IpcSerializer
 [JsonSerializable(typeof(ScrollPositionChanged))]
 [JsonSerializable(typeof(CursorChanged))]
 [JsonSerializable(typeof(LinkClicked))]
+[JsonSerializable(typeof(NavigationRequested))]
+[JsonSerializable(typeof(HistoryEntryChanged))]
+[JsonSerializable(typeof(HistoryTraversalRequested))]
 [JsonSerializable(typeof(PageText))]
 [JsonSerializable(typeof(DocumentSerialized))]
 [JsonSerializable(typeof(CopyToClipboard))]

@@ -63,6 +63,37 @@ internal sealed class RunnerHost : IScriptHost
     public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text) =>
         throw new NotSupportedException("No DOM in test262 realms.");
 
+    public IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement) =>
+        throw new NotSupportedException("No DOM in test262 realms.");
+
+    public ElementLayout? GetElementLayout(Element element) => throw new NotSupportedException("No DOM in test262 realms.");
+
+    public void ScrollElement(Element element, double left, double top) => throw new NotSupportedException("No DOM in test262 realms.");
+
+    public void ScrollIntoView(Element element, bool alignToTop) => throw new NotSupportedException("No DOM in test262 realms.");
+
+    public ScriptViewport GetViewport() => throw new NotSupportedException("No window in test262 realms.");
+
+    public void ScrollViewport(double x, double y) => throw new NotSupportedException("No window in test262 realms.");
+
+    public int RequestAnimationFrame(ScriptCallback callback) => throw new NotSupportedException("No window in test262 realms.");
+
+    public void CancelAnimationFrame(int id) => throw new NotSupportedException("No window in test262 realms.");
+
+    public bool MatchMedia(string query) => throw new NotSupportedException("No window in test262 realms.");
+
+    public string DocumentUrl => "about:blank";
+
+    public void Navigate(string url, bool replace) => throw new NotSupportedException("No window in test262 realms.");
+
+    public void PushHistory(string url, string? state, bool replace) => throw new NotSupportedException("No window in test262 realms.");
+
+    public void TraverseHistory(int delta) => throw new NotSupportedException("No window in test262 realms.");
+
+    public int HistoryLength => 1;
+
+    public string? HistoryState => null;
+
     /// <summary>The next callback to run: a microtask first, else the timer with the smallest delay; null when both are empty.</summary>
     public ScriptCallback? Next()
     {

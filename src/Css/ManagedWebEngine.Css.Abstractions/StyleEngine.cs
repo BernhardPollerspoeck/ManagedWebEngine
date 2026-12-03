@@ -34,6 +34,12 @@ public interface IStyleEngine
     IReadOnlyList<ComputedKeyframe> ResolveKeyframes(Element element, string name) => [];
 
     /// <summary>
+    /// True if the media query list matches the environment, evaluated as the cascade evaluates <c>@media</c> (for
+    /// <c>matchMedia</c>, #1173). An empty list matches.
+    /// </summary>
+    bool MatchesMedia(MediaQueryList media, in StyleEnvironment environment) => media.Queries.Count == 0;
+
+    /// <summary>
     /// The rules that match the element (not its pseudo-elements) in the environment of the last <see cref="UpdateStyles"/>,
     /// for the inspector: highest precedence first, as the cascade orders them, the style attribute as a rule without
     /// selector first of all. Each declaration says whether a declaration of higher precedence (including the presentational

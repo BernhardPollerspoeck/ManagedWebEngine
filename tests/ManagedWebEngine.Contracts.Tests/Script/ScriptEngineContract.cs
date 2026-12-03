@@ -591,6 +591,53 @@ public abstract class ScriptEngineContract
             Loaded.Add(url);
             return Modules.TryGetValue(url, out var text) ? new ScriptSource(text, url, BaseUrl: BaseUrls.GetValueOrDefault(url)) : null;
         }
+
+        // The window and layout members (#1173): fixed values, and what the realm asked for is recorded in Window.
+
+        public List<string> Window { get; } = [];
+
+        public List<ScriptCallback> AnimationFrames { get; } = [];
+
+        public IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement) =>
+            new Dictionary<string, string> { ["color"] = "rgb(0, 128, 0)", ["display"] = "block" };
+
+        public ElementLayout? GetElementLayout(Element element) =>
+            new([new Primitives.Rect(10, 20, 100, 50)], null, new Primitives.Rect(10, 20, 100, 50), new Primitives.Rect(1, 1, 98, 48), 0, 0, 98, 48);
+
+        public void ScrollElement(Element element, double left, double top) => Window.Add($"scrollElement {left} {top}");
+
+        public void ScrollIntoView(Element element, bool alignToTop) => Window.Add($"scrollIntoView {alignToTop}");
+
+        public ScriptViewport GetViewport() => new(800, 600, 2, 0, 30);
+
+        public void ScrollViewport(double x, double y) => Window.Add($"scrollViewport {x} {y}");
+
+        public int RequestAnimationFrame(ScriptCallback callback)
+        {
+            AnimationFrames.Add(callback);
+            return AnimationFrames.Count;
+        }
+
+        public void CancelAnimationFrame(int id) => Window.Add($"cancelAnimationFrame {id}");
+
+        public bool MatchMedia(string query) => query == "(min-width: 600px)";
+
+        public string DocumentUrl { get; set; } = "https://example.test/dir/page.html?q=1#top";
+
+        public void Navigate(string url, bool replace) => Window.Add($"navigate {url} {replace}");
+
+        public void PushHistory(string url, string? state, bool replace)
+        {
+            Window.Add($"pushHistory {url} {state ?? "null"} {replace}");
+            DocumentUrl = url;
+            HistoryState = state;
+        }
+
+        public void TraverseHistory(int delta) => Window.Add($"traverse {delta}");
+
+        public int HistoryLength => 3;
+
+        public string? HistoryState { get; private set; }
     }
 }
 

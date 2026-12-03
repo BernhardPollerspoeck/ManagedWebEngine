@@ -274,6 +274,20 @@ public class Event
     public IReadOnlyList<EventTarget> ComposedPath() => Path is { } path ? path.ToArray() : [];
 }
 
+/// <summary><c>popstate</c>: the state of the history entry the document went to, serialized as JSON (null for none).</summary>
+public class PopStateEvent(string type) : Event(type)
+{
+    public string? State { get; init; }
+}
+
+/// <summary><c>hashchange</c>: the document's URL before and after a fragment navigation.</summary>
+public class HashChangeEvent(string type) : Event(type)
+{
+    public string OldUrl { get; init; } = string.Empty;
+
+    public string NewUrl { get; init; } = string.Empty;
+}
+
 /// <summary>An event with a script value (<c>detail</c>), opaque to the DOM.</summary>
 public class CustomEvent(string type) : Event(type)
 {

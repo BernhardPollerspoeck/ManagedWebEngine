@@ -94,6 +94,20 @@ public sealed record GetAccessibilityTree(PageId Page, long RequestId) : HostMes
 /// </summary>
 public sealed record PerformAccessibilityAction(PageId Page, int Node, AccessibilityAction Action) : HostMessage(Page);
 
+/// <summary>
+/// The host went back or forward (or <c>history.go</c>) to an entry of its history that the shown document added itself
+/// (<see cref="HistoryEntryChanged"/>): the engine does not load anything, it sets the document's URL to Url and
+/// <c>history.state</c> to State (the serialized state of the entry, null for none) and fires <c>popstate</c>, and
+/// <c>hashchange</c> when only the fragment changed. An entry of another document is reached with <see cref="Navigate"/>.
+/// </summary>
+public sealed record PopState(PageId Page, string Url, string? State) : HostMessage(Page);
+
+/// <summary>
+/// The number of entries in the host's session history of the page (<c>history.length</c>), sent whenever it changes. The
+/// engine assumes 1 until the host sends it.
+/// </summary>
+public sealed record SetHistoryLength(PageId Page, int Length) : HostMessage(Page);
+
 // Engine to host
 
 /// <summary>The page exists and accepts messages.</summary>
@@ -152,6 +166,30 @@ public sealed record FormSubmitted(PageId Page, string Url, string Method, byte[
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Url, Method, Body?.Length, ContentType);
 }
+
+/// <summary>
+/// A script asked to load another document (<c>location.assign</c>, <c>location.replace</c>, <c>location.reload</c>, setting
+/// <c>location.href</c> or another part of the URL). Like <see cref="LinkClicked"/> the engine does not navigate the page
+/// itself: the host sends <see cref="Navigate"/>. Replace: the new document replaces the current entry of the host's history
+/// instead of adding one (<c>location.replace</c> and <c>location.reload</c>).
+/// </summary>
+public sealed record NavigationRequested(PageId Page, string Url, bool Replace) : EngineMessage(Page);
+
+/// <summary>
+/// The shown document added (<c>history.pushState</c>, a fragment navigation) or, with Replace, replaced
+/// (<c>history.replaceState</c>, <c>location.replace</c> with only another fragment) an entry of the session history without
+/// loading anything: the host adds the entry after its current one (dropping the entries after it) or replaces the current
+/// one, and shows Url in its address bar. State is the entry's state serialized as JSON (null for none); the host keeps it
+/// and hands it back with <see cref="PopState"/> when it goes back or forward to the entry.
+/// </summary>
+public sealed record HistoryEntryChanged(PageId Page, string Url, string? State, bool Replace) : EngineMessage(Page);
+
+/// <summary>
+/// A script asked to move through the host's history (<c>history.back</c> is -1, <c>history.forward</c> 1,
+/// <c>history.go(delta)</c>, 0 reloads). The host goes there: with <see cref="PopState"/> for an entry of the shown document,
+/// otherwise with <see cref="Navigate"/> (or <see cref="Reload"/> for 0); a delta beyond its history is ignored.
+/// </summary>
+public sealed record HistoryTraversalRequested(PageId Page, int Delta) : EngineMessage(Page);
 
 /// <summary>
 /// The answer to <see cref="GetPageText"/>: the rendered text of the document in reading order, one paragraph per block,
