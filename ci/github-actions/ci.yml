@@ -58,7 +58,10 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
       - run: dotnet build ManagedWebEngine.slnx -c Release
-      # Every test project runs here; none is left out on Windows. The renderer sandbox tests (WindowsSandboxTests:
+      # Every test project runs here; one class is left out on Windows: the WebGPU contract tests (WgpuGpuContract, #1219)
+      # need a WebGPU adapter, and that wgpu finds one on windows-latest (no GPU; only WARP, D3D12's software adapter) has
+      # not been verified. On Linux tests/run-autotest.sh asks the engine for an adapter and runs them where it finds one.
+      # The renderer sandbox tests (WindowsSandboxTests:
       # AppContainer and job object) run only here; tests/run-autotest.sh leaves them out by name on Linux.
       # The html5lib conformance run, the render step
       # of the reference pages and the render comparison against the committed reference images belong to
@@ -66,7 +69,7 @@ jobs:
       # rendered in the Linux container, and that Windows renders them pixel for pixel the same (Skia raster and
       # HarfBuzz shaping on another native build) has not been verified. The comparison's own unit tests
       # (tests/ManagedWebEngine.RenderCompare.Tests) do run here.
-      - run: dotnet test --solution ManagedWebEngine.slnx -c Release --no-build
+      - run: dotnet test --solution ManagedWebEngine.slnx -c Release --no-build --filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract"
 
   demo-win-x64:
     name: Demo window for win-x64
