@@ -911,6 +911,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         // same ids, so the last fragments paint them (#1200). A canvas that got (or lost) its id since then is not in those
         // fragments: then the frame lays out again.
         // New video frames are drawn from their surfaces by the compositor: no new layout for them (#1202).
+        Media.Sweep();
         Media.TakeNewFrames();
         var idsChanged = Canvases.Flush(_top.Descendants().Select(context => context.Document).OfType<Document>().ToHashSet());
         var reuseLayout = !requested && !_needsFrame && !idsChanged && !DocumentsNeedUpdate();

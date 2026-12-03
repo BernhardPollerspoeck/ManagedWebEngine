@@ -9,7 +9,8 @@ namespace ManagedWebEngine.Core;
 /// <summary>
 /// The bytes of a media resource for a backend (#1202): every read is a Range request through the page's resource loader,
 /// so the page's proxy, cookies, cache and the element's CORS mode apply. A server that ignores Range (200 with the whole
-/// body) is read once and served from memory. Thread-safe.
+/// body) is read once and served from memory (so such a resource is limited to what a byte array holds). The reads end with
+/// the element's load (<paramref name="cancellationToken"/>). Thread-safe.
 /// </summary>
 internal sealed class MediaByteSource(ResourceLoader loader, Url url, CookieContext cookies, RequestPolicy? policy, string initiator,
     string? mimeType, CancellationToken cancellationToken) : IMediaByteSource
@@ -17,6 +18,8 @@ internal sealed class MediaByteSource(ResourceLoader loader, Url url, CookieCont
     private readonly Lock _lock = new();
     private long? _length;
     private byte[]? _whole;
+    private readonly SemaphoreSlim _probe = new(1, 1);
+    private volatile bool _rangesKnown;
 
     public string? MimeType { get; private set; } = mimeType;
 
@@ -29,19 +32,30 @@ internal sealed class MediaByteSource(ResourceLoader loader, Url url, CookieCont
             return 0;
         }
 
-        byte[]? whole;
-        lock (_lock)
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, cancellationToken);
+        // Until the first answer shows whether the server honours Range, reads go one at a time: a server that ignores it
+        // sends the whole resource once, not once per parallel read.
+        var probing = !_rangesKnown;
+        if (probing)
         {
-            whole = _whole;
-            if (_length is { } known && offset >= known)
-            {
-                return 0;
-            }
+            await _probe.WaitAsync(linked.Token);
         }
 
-        if (whole is null)
+        try
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, cancellationToken);
+            if (Whole() is { } whole)
+            {
+                return CopyFrom(whole, offset, buffer);
+            }
+
+            lock (_lock)
+            {
+                if (_length is { } known && offset >= known)
+                {
+                    return 0;
+                }
+            }
+
             var range = string.Create(CultureInfo.InvariantCulture, $"bytes={offset}-{offset + buffer.Length - 1}");
             LoadedResource resource;
             try
@@ -65,25 +79,45 @@ internal sealed class MediaByteSource(ResourceLoader loader, Url url, CookieCont
                         _length = total ?? _length;
                     }
 
+                    _rangesKnown = true;
                     var count = Math.Min(buffer.Length, resource.Body.Length);
                     resource.Body.AsMemory(0, count).CopyTo(buffer);
                     return count;
                 case 416:
                     return 0;
                 case 200:
+                    // The server ignored Range (or a cached full response answered): the whole body, kept for every later read.
                     lock (_lock)
                     {
                         _whole = resource.Body;
                         _length = resource.Body.Length;
                     }
 
-                    whole = resource.Body;
-                    break;
+                    _rangesKnown = true;
+                    return CopyFrom(resource.Body, offset, buffer);
                 default:
                     throw new IOException($"The media resource {url.Href} answered {resource.Status}.");
             }
         }
+        finally
+        {
+            if (probing)
+            {
+                _probe.Release();
+            }
+        }
+    }
 
+    private byte[]? Whole()
+    {
+        lock (_lock)
+        {
+            return _whole;
+        }
+    }
+
+    private static int CopyFrom(byte[] whole, long offset, Memory<byte> buffer)
+    {
         if (offset >= whole.Length)
         {
             return 0;

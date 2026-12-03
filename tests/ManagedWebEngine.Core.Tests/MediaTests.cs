@@ -128,6 +128,24 @@ public sealed partial class MediaTests
         Assert.Equal(["Play", "Pause", "Seek"], session.Backend.Players.Single().Calls.Select(c => c.Split(' ')[0]).ToList());
     }
 
+    [Fact]
+    public async Task Play_without_a_supported_source_rejects_and_changes_nothing_by_script_or_by_the_controls()
+    {
+        await using var session = await Session.OpenAsync("""
+            <video id="bad" controls style="display:block;width:320px;height:180px"><source src="/clip.webm" type="video/webm"></video>
+            """);
+        await session.WaitForAsync("log.join()", "bad:error", contains: true);
+        var play = MediaControlsLayout.Parts(new Primitives.Size(320, 180), video: true).Single(p => p.Part == MediaControlPart.PlayPause).Rect;
+
+        Assert.Equal("\"NotSupportedError\"", await session.EvaluateAsync(
+            "log.length = 0; document.getElementById('bad').play().then(() => 'resolved', (e) => e.name)"));
+        await session.ClickAsync(Center(play));
+
+        Assert.Equal("""[true,4,""]""", await session.EvaluateAsync(
+            "[document.getElementById('bad').paused, document.getElementById('bad').error.code, log.join()]"));
+        Assert.Empty(session.Backend.Players);
+    }
+
     private static Primitives.Point Center(Primitives.Rect rect) => new(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
 
     [GeneratedRegex(@"^bytes=(\d+)-(\d+)$")]

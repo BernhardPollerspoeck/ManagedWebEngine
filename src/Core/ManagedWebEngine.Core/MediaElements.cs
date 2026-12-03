@@ -63,6 +63,35 @@ internal sealed class MediaElements(Page page, IMediaBackend? backend) : IMediaL
         _ => string.Empty,
     };
 
+    /// <summary>
+    /// Before a frame: an element whose document its browsing context no longer shows (a replaced iframe document) stops its
+    /// player and goes; an element removed from its document pauses.
+    /// </summary>
+    public void Sweep()
+    {
+        foreach (var (element, media) in _elements.ToList())
+        {
+            if (!media.DocumentIsCurrent)
+            {
+                media.Dispose();
+                _elements.Remove(element);
+            }
+            else
+            {
+                media.CheckConnected(element.IsConnected);
+            }
+        }
+
+        lock (_bySurface)
+        {
+            foreach (var id in _bySurface.Where(entry => !entry.Value.TryGetTarget(out var media) || !_elements.TryGetValue(media.Element, out _))
+                         .Select(entry => entry.Key).ToList())
+            {
+                _bySurface.Remove(id);
+            }
+        }
+    }
+
     /// <summary>Before a frame: the frames presented so far are taken.</summary>
     public void TakeNewFrames() => _newFrame = false;
 
@@ -149,6 +178,9 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private double _startTime;
     private (Url Url, string? Type)? _selected;
 
+    // Cancels the reads of the current load's byte source (a new load, removal of its document, the page's end).
+    private CancellationTokenSource _reads = new();
+
     public MediaElement(MediaElements owner, Element element, BrowsingContext context, SurfaceId surface)
     {
         _owner = owner;
@@ -156,6 +188,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         _context = context;
         _surface = surface;
         Muted = element.HasAttribute("muted");
+        _connected = element.IsConnected;
     }
 
     public int NetworkState { get; private set; }
@@ -229,6 +262,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         _generation++;
         _player?.Dispose();
         _player = null;
+        CancelReads();
         _deferred = false;
         lock (_frameLock)
         {
@@ -266,11 +300,21 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         SelectResource();
     }
 
+    /// <summary>play(): with error 4 (no supported source) nothing changes and the promise rejects (HTML §4.8.11.8).</summary>
     public void Play()
     {
+        if (ErrorCode == 4)
+        {
+            return;
+        }
+
         if (NetworkState == NetworkEmpty)
         {
             Load();
+            if (ErrorCode == 4)
+            {
+                return;
+            }
         }
 
         if (_deferred && _selected is { } selected)
@@ -435,6 +479,35 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         _generation++;
         _player?.Dispose();
         _player = null;
+        CancelReads();
+    }
+
+    private bool _connected = true;
+
+    /// <summary>
+    /// An element that was in its document and left it pauses (HTML, "media element removal steps"); one that was never
+    /// inserted (new Audio()) plays on.
+    /// </summary>
+    public void CheckConnected(bool connected)
+    {
+        if (_connected && !connected && !Paused)
+        {
+            Pause();
+        }
+
+        _connected = connected;
+    }
+
+    /// <summary>True while the element's browsing context still shows the element's document.</summary>
+    public bool DocumentIsCurrent => _element.OwnerDocument is { } document && _context.Document == document;
+
+    public Element Element => _element;
+
+    private void CancelReads()
+    {
+        _reads.Cancel();
+        _reads.Dispose();
+        _reads = new CancellationTokenSource();
     }
 
     // The resource selection algorithm: the src attribute, else the first <source> child whose type the backend may play.
@@ -507,7 +580,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         }
 
         var generation = _generation;
-        var source = _context.CreateMediaSource(document, _element, url, type);
+        var source = _context.CreateMediaSource(document, _element, url, type, _reads.Token);
         var player = backend.CreatePlayer(source, this);
         _player = player;
         player.Volume = Volume;

@@ -740,9 +740,10 @@ internal sealed class BrowsingContext : IDisposable
     }
 
     /// <summary>The bytes of a media resource for the backend: Range requests through this context's loader (#1202).</summary>
-    internal ManagedWebEngine.Media.IMediaByteSource CreateMediaSource(Document document, Element element, Url url, string? type) =>
+    internal ManagedWebEngine.Media.IMediaByteSource CreateMediaSource(Document document, Element element, Url url, string? type,
+        CancellationToken cancellationToken) =>
         new MediaByteSource(_loader, url, SubresourceCookies(document), PolicyFor(document, element), document.Url.Href, type,
-            CancellationToken.None);
+            cancellationToken);
 
     /// <summary>A media element task: fires the simple event <paramref name="type"/> at the element, then runs the microtasks.</summary>
     internal void FireMediaEvent(Element element, string type)
@@ -1472,9 +1473,15 @@ internal sealed class BrowsingContext : IDisposable
         var urls = new Dictionary<Url, Element?>();
         foreach (var element in Elements(document))
         {
-            if (element.LocalName is HtmlNames.Img or HtmlNames.Video && ImageCache.ResolveSource(element, baseUrl) is { } source)
+            if (element.LocalName == HtmlNames.Img && ImageCache.ResolveSource(element, baseUrl) is { } source)
             {
                 urls.TryAdd(source, element);
+            }
+
+            // A video's poster is fetched no-cors with credentials (HTML §4.8.12): the video's crossorigin does not apply.
+            if (element.LocalName == HtmlNames.Video && ImageCache.ResolveSource(element, baseUrl) is { } poster)
+            {
+                urls.TryAdd(poster, null);
             }
 
             if (ElementStyle.Of(element)?.Style is { } style)
