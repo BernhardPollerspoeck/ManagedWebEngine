@@ -12,7 +12,8 @@ namespace ManagedWebEngine.Paint.Skia;
 public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 {
     private readonly Dictionary<FontFaceId, SKTypeface?> _typefaces = [];
-    private readonly Dictionary<ImageId, SKImage> _images = [];
+    // Keyed by id and checked against the bitmap: a canvas's id gets a new bitmap whenever its script drew (#1200).
+    private readonly Dictionary<ImageId, (Bitmap Bitmap, SKImage Image)> _images = [];
     private IPaintResources? _cachedFor;
 
     public IRenderSurface CreateSurface(PixelSize size) => new SkiaRenderSurface(size);
@@ -279,14 +280,20 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 
     private SKImage GetImage(ImageId id, IPaintResources resources)
     {
-        if (!_images.TryGetValue(id, out var image))
+        var bitmap = resources.GetImage(id);
+        if (_images.TryGetValue(id, out var cached))
         {
-            var bitmap = resources.GetImage(id);
-            var info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            image = SKImage.FromPixelCopy(info, bitmap.Pixels.Span, bitmap.Stride);
-            _images.Add(id, image);
+            if (ReferenceEquals(cached.Bitmap, bitmap))
+            {
+                return cached.Image;
+            }
+
+            cached.Image.Dispose();
         }
 
+        var info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var image = SKImage.FromPixelCopy(info, bitmap.Pixels.Span, bitmap.Stride);
+        _images[id] = (bitmap, image);
         return image;
     }
 
@@ -297,7 +304,7 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
             typeface?.Dispose();
         }
 
-        foreach (var image in _images.Values)
+        foreach (var (_, image) in _images.Values)
         {
             image.Dispose();
         }

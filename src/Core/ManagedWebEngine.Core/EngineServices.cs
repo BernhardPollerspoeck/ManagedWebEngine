@@ -48,6 +48,9 @@ public sealed record EngineServices
     public required IPaintBackend Paint { get; init; }
     public required IImageDecoder Images { get; init; }
 
+    /// <summary>The 2D canvas backend (#1200); without it, getContext('2d') returns null and a canvas stays transparent.</summary>
+    public ICanvas2DBackend? Canvas { get; init; }
+
     /// <summary>SVG images; without it, an SVG image stays broken.</summary>
     public IVectorImageDecoder? VectorImages { get; init; }
 

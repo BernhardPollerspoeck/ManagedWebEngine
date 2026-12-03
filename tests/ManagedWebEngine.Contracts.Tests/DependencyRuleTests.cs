@@ -21,7 +21,7 @@ public sealed class DependencyRuleTests
             "ManagedWebEngine.Dom", "ManagedWebEngine.Css.Abstractions", "ManagedWebEngine.Text.Abstractions",
             "ManagedWebEngine.Images.Abstractions", "ManagedWebEngine.Paint.Abstractions",
         ],
-        ["ManagedWebEngine.Script.Abstractions"] = ["ManagedWebEngine.Dom"],
+        ["ManagedWebEngine.Script.Abstractions"] = ["ManagedWebEngine.Dom", "ManagedWebEngine.Paint.Abstractions"],
         ["ManagedWebEngine.Host.Abstractions"] = [],
         ["ManagedWebEngine.Sandbox.Abstractions"] = [],
         ["ManagedWebEngine.UrlCheck.Abstractions"] = [],

@@ -198,6 +198,27 @@ public sealed class ReplacedSizingTests
     }
 
     [Fact]
+    public void A_canvas_is_replaced_with_the_size_of_its_attributes_and_its_drawn_bitmap()
+    {
+        var page = new LayoutHarness();
+        var sized = page.Add(page.Body, "canvas", BlockStyle);
+        sized.SetAttribute("width", "120");
+        sized.SetAttribute("height", " 40px");
+        var fallback = page.Add(sized, "div", BlockStyle with { Height = Px(500) });
+        var plain = page.Add(page.Body, "canvas", BlockStyle);
+        page.Images.MapElement(sized, page.Images.Add(120, 40, new Color(0, 0, 255, 255)));
+
+        var layout = page.Layout();
+        var drawn = (BoxFragment)layout.BoxOf(sized).Fragment;
+
+        Assert.Equal(new Size(120, 40), drawn.Size);
+        Assert.IsType<ImageFragment>(Assert.Single(drawn.Children));
+        Assert.Equal(new Size(300, 150), layout.BoxOf(plain).Fragment.Size);
+        Assert.Empty(((BoxFragment)layout.BoxOf(plain).Fragment).Children);
+        Assert.Empty(layout.BoxesOf(fallback));
+    }
+
+    [Fact]
     public void Width_alone_keeps_the_aspect_ratio()
     {
         var (page, img) = Image(BlockStyle with { Width = Px(100) });

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Canvas compositing</title>
+<style>
+  body { margin: 0; padding: 20px; font: 13px sans-serif; }
+  .grid { display: grid; grid-template-columns: repeat(7, 130px); gap: 8px; }
+  canvas { border: 1px solid #ccc; display: block; background: white; }
+</style>
+</head>
+<body>
+<!-- Every globalCompositeOperation: a blue square is the destination, a red circle the source drawn with the operation.
+     The unbounded operators (source-in, source-out, destination-in, destination-atop, copy) clear the destination outside
+     the circle. Below: globalAlpha, a clip with an even-odd path and a Path2D from SVG path data. -->
+<div class="grid" id="grid"></div>
+<canvas id="extra" width="600" height="140" style="margin-top: 12px"></canvas>
+<script>
+  const operations = ['source-over', 'source-in', 'source-out', 'source-atop', 'destination-over', 'destination-in',
+    'destination-out', 'destination-atop', 'lighter', 'copy', 'xor', 'multiply', 'screen', 'overlay', 'darken', 'lighten',
+    'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color',
+    'luminosity'];
+  const grid = document.getElementById('grid');
+  for (const operation of operations) {
+    const cell = document.createElement('div');
+    const canvas = document.createElement('canvas');
+    canvas.width = 120;
+    canvas.height = 90;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgb(40, 90, 220)';
+    ctx.fillRect(10, 10, 60, 60);
+    ctx.globalCompositeOperation = operation;
+    ctx.fillStyle = 'rgb(230, 40, 40)';
+    ctx.beginPath();
+    ctx.arc(70, 50, 32, 0, Math.PI * 2);
+    ctx.fill();
+    cell.appendChild(canvas);
+    cell.appendChild(document.createTextNode(operation));
+    grid.appendChild(cell);
+  }
+
+  const extra = document.getElementById('extra').getContext('2d');
+  for (let i = 0; i < 5; i++) {
+    extra.globalAlpha = (i + 1) / 5;
+    extra.fillStyle = 'purple';
+    extra.fillRect(10 + i * 30, 20, 40, 100);
+  }
+  extra.globalAlpha = 1;
+  extra.save();
+  extra.beginPath();
+  extra.rect(220, 10, 120, 120);
+  extra.arc(280, 70, 35, 0, Math.PI * 2);
+  extra.clip('evenodd');
+  extra.fillStyle = 'darkorange';
+  extra.fillRect(200, 0, 160, 140);
+  extra.restore();
+  const heart = new Path2D('M 450 40 C 450 10 400 10 400 45 C 400 75 450 95 450 125 C 450 95 500 75 500 45 C 500 10 450 10 450 40 Z');
+  extra.fillStyle = 'crimson';
+  extra.fill(heart);
+  extra.lineWidth = 3;
+  extra.strokeStyle = 'black';
+  extra.stroke(new Path2D('M 520 20 h 60 v 100 h -60 Z'));
+</script>
+</body>
+</html>

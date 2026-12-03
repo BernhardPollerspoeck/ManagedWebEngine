@@ -167,6 +167,6 @@ Not part of any package. Only test fixtures.
 | Data | Licence | Source | Copyright / note |
 | --- | --- | --- | --- |
 | `tests/data/html5lib-tests` (tree-construction `.dat` files) | MIT | https://github.com/html5lib/html5lib-tests | Licence text: `tests/data/html5lib-tests/LICENSE` |
-| `tests/data/wpt` (web-platform-tests reftests and their support files) | BSD-3-Clause | https://github.com/web-platform-tests/wpt | Copyright web-platform-tests contributors. Licence text: `tests/data/wpt/LICENSE.md`. The Ahem font is public domain. |
+| `tests/data/wpt` (web-platform-tests reftests and their support files) | BSD-3-Clause | https://github.com/web-platform-tests/wpt | Copyright web-platform-tests contributors. Licence text: `tests/data/wpt/LICENSE.md`. The Ahem font is public domain. The canvas tests' fonts `fonts/CanvasTest*.ttf` and `fonts/mark-origin-y-test.ttf` are test fonts of the WPT repository (BSD-3-Clause); `fonts/Lato-Medium.ttf` is Lato by Łukasz Dziedzic, SIL Open Font License 1.1. |
 | `tests/ManagedWebEngine.Text.Unicode.Tests/Fixtures` (`BidiTest.txt`, `BidiCharacterTest.txt`, `LineBreakTest-supported-classes.txt`) | Unicode-3.0 | https://www.unicode.org/Public/16.0.0/ucd/ | Copyright 1991-2024 Unicode, Inc. |
 | Liberation Mono Regular in `tests/ManagedWebEngine.Paint.Skia.Tests/Fonts` and `tests/reference-pages/web-fonts` | OFL-1.1 | https://github.com/liberationfonts/liberation-fonts | Copyright 2010 Google Corporation, Copyright 2012 Red Hat, Inc. Licence text: `LiberationMono-LICENSE.txt` next to the font. |
