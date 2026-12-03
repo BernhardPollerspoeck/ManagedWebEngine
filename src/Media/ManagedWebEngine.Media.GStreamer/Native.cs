@@ -22,10 +22,9 @@ internal static unsafe partial class Native
     public const int SeekFlushAccurate = 1 | 2;
     public const int SeekTypeNone = 0, SeekTypeSet = 1;
 
-    // GstAppStreamType, GstMapFlags, GType of GObject (G_TYPE_MAKE_FUNDAMENTAL (20))
+    // GstAppStreamType, GstMapFlags
     public const int StreamTypeStream = 0, StreamTypeRandomAccess = 2;
     public const int MapRead = 1;
-    public const nuint TypeObject = 20 << 2;
 
     // The ABI offsets of the public structs GstMessage (type, after the 64-byte GstMiniObject), GstBuffer (pts) and
     // GstMapInfo (data, size), and GError (domain, code, message); stable through GStreamer 1.x.
@@ -61,6 +60,9 @@ internal static unsafe partial class Native
 
     [LibraryImport(Gst)]
     public static partial int gst_element_set_state(nint element, int state);
+
+    [LibraryImport(Gst)]
+    public static partial nuint gst_element_get_type();
 
     [LibraryImport(Gst)]
     public static partial nint gst_element_get_bus(nint element);
@@ -179,12 +181,15 @@ internal static unsafe partial class Native
     [LibraryImport(GLib)]
     public static partial nint g_quark_to_string(uint quark);
 
-    /// <summary>Sets an object property of <paramref name="target"/> (a GObject) to <paramref name="value"/> through a GValue.</summary>
-    public static void SetObjectProperty(nint target, string name, nint value)
+    /// <summary>
+    /// Sets an element property of <paramref name="target"/> (a GObject) to the element <paramref name="value"/> through a
+    /// GValue of GstElement's type (a GValue of a base type would not convert to the property's type).
+    /// </summary>
+    public static void SetElementProperty(nint target, string name, nint value)
     {
         var gvalue = stackalloc byte[24];
         new Span<byte>(gvalue, 24).Clear();
-        g_value_init(gvalue, TypeObject);
+        g_value_init(gvalue, gst_element_get_type());
         g_value_set_object(gvalue, value);
         g_object_set_property(target, name, gvalue);
         g_value_unset(gvalue);

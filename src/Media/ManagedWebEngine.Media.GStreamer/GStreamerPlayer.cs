@@ -62,7 +62,7 @@ internal sealed unsafe class GStreamerPlayer : IMediaPlayer
 
         Native.gst_util_set_object_arg(_pipeline, "uri", "appsrc://");
         // playbin takes the floating reference of the appsink.
-        Native.SetObjectProperty(_pipeline, "video-sink", _appsink);
+        Native.SetElementProperty(_pipeline, "video-sink", _appsink);
         Native.g_signal_connect_data(_pipeline, "source-setup", (nint)(delegate* unmanaged<nint, nint, nint, void>)&OnSourceSetup,
             GCHandle.ToIntPtr(_self), 0, 0);
     }
