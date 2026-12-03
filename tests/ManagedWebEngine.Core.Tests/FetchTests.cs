@@ -43,6 +43,14 @@ public sealed class FetchTests
             "/cached" => LocalHttpServer.Response("HTTP/1.1 200 Fine", $"n={Interlocked.Increment(ref cachedRequests)}",
                 ("Content-Type", "text/plain"), ("Cache-Control", "max-age=60")),
             "/cross" => LocalHttpServer.Response("HTTP/1.1 302 Found", "", ("Location", $"http://127.0.0.1:{crossPort}/echo")),
+            "/expose" => LocalHttpServer.Response("HTTP/1.1 200 OK", "exposed", ("Content-Type", "text/plain"), ("X-Public", "p"),
+                ("X-Secret", "s"), ("Access-Control-Allow-Origin", "*"), ("Access-Control-Expose-Headers", "X-Public")),
+            "/denied" => LocalHttpServer.Response("HTTP/1.1 200 OK", "secret", ("Content-Type", "text/plain")),
+            // The echo allows a CORS request with credentials from the origin it names (the other server's page).
+            _ when request.Header("Origin") is { } origin => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                $"{request.Method} {request.Header("Content-Type") ?? "-"} cookie={cookie} {Encoding.UTF8.GetString(request.Body)}",
+                ("Content-Type", "text/plain; charset=utf-8"), ("X-Echo", "yes"), ("Access-Control-Allow-Origin", origin),
+                ("Access-Control-Allow-Credentials", "true")),
             _ => LocalHttpServer.Response("HTTP/1.1 200 OK",
                 $"{request.Method} {request.Header("Content-Type") ?? "-"} cookie={cookie} {Encoding.UTF8.GetString(request.Body)}",
                 ("Content-Type", "text/plain; charset=utf-8"), ("X-Echo", "yes")),
@@ -192,6 +200,25 @@ public sealed class FetchTests
             "cached Fine n=1 Fine n=1",
             "file TypeError",
         ], lines);
+    }
+
+    [Fact]
+    public async Task A_cross_origin_response_is_readable_only_when_allowed_and_then_only_its_exposed_headers()
+    {
+        var lines = await RunAsync("""
+            (async () => {
+              const allowed = await fetch(crossOrigin + '/expose');
+              log('allowed', await allowed.text(), allowed.headers.get('x-public'), allowed.headers.get('x-secret'), allowed.headers.get('content-type'));
+              await fetch(crossOrigin + '/denied').then(async r => log('read', await r.text()), e => log('denied', e.name));
+              const xhr = new XMLHttpRequest();
+              xhr.open('GET', crossOrigin + '/denied');
+              xhr.onerror = () => { log('xhr error', xhr.status); log('done'); };
+              xhr.onload = () => { log('xhr read', xhr.responseText); log('done'); };
+              xhr.send();
+            })().catch(e => { log('failed', e); log('done'); });
+            """);
+
+        Assert.Equal(["complete", "allowed exposed p  text/plain", "denied TypeError", "xhr error 0"], lines);
     }
 
     [Fact]

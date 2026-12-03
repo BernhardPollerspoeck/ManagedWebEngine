@@ -162,6 +162,16 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
             }
         }
 
+        if (request.Origin is { } origin)
+        {
+            message.Headers.TryAddWithoutValidation("Origin", origin);
+        }
+
+        if (request.Referrer is { } referrer)
+        {
+            message.Headers.TryAddWithoutValidation("Referer", referrer);
+        }
+
         if (request.Headers.Get("User-Agent") is null)
         {
             message.Headers.TryAddWithoutValidation("User-Agent", UserAgent);

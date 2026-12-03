@@ -1,6 +1,7 @@
 using System.Text;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
 
@@ -15,6 +16,29 @@ internal sealed record LoadedResource(Url Url, int Status, string? MimeType, str
 
     /// <summary>The status text of the final http response ("" for the other schemes).</summary>
     public string StatusText { get; init; } = string.Empty;
+
+    /// <summary>
+    /// The response tainting of a request with a <see cref="RequestPolicy"/> (Fetch): basic while it stayed at its origin,
+    /// cors once a cors request left it (the CORS check passed), opaque once a no-cors request left it. An element may still
+    /// render an opaque response; a script must not read it.
+    /// </summary>
+    public ResponseTainting Tainting { get; init; }
+}
+
+/// <summary>The response tainting of Fetch.</summary>
+internal enum ResponseTainting : byte { Basic, Cors, Opaque }
+
+/// <summary>
+/// The security side of a request (Fetch): the origin of the document that makes it, its mode and credentials mode, and the
+/// document URL and referrer policy its Referer header comes from. A request without one (a document navigation) carries no
+/// Origin or Referer and no CORS check.
+/// </summary>
+internal sealed record RequestPolicy(Origin Origin, RequestMode Mode, RequestCredentials Credentials)
+{
+    /// <summary>The URL of the document that makes the request; null sends no Referer.</summary>
+    public Url? Referrer { get; init; }
+
+    public ReferrerPolicy ReferrerPolicy { get; init; }
 }
 
 /// <summary>
@@ -30,12 +54,6 @@ internal sealed record DocumentRequest(string Method, byte[] Body, string? Conte
     /// a GET drops their Content-Type with the body.
     /// </summary>
     public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = [];
-
-    /// <summary>
-    /// Asked for every hop with its URL: false sends no cookies and does not store the response's Set-Cookie headers (fetch's
-    /// credentials "omit", or "same-origin" once the request left the document's origin). Null: always true.
-    /// </summary>
-    public Func<Url, bool>? Credentials { get; init; }
 }
 
 /// <summary>
@@ -45,12 +63,17 @@ internal sealed record DocumentRequest(string Method, byte[] Body, string? Conte
 /// and stores the Set-Cookie headers of the responses that come from the network. A document navigation can carry a method and
 /// a body (<see cref="DocumentRequest"/>, a submitted form): 301, 302 and 303 continue as GET without the body (Fetch, HTTP-redirect
 /// fetch, for POST; 303 for every method but HEAD), 307 and 308 keep the method and the body. Requests other than GET skip the
-/// HTTP cache.
+/// HTTP cache. A request with a <see cref="RequestPolicy"/> follows the CORS protocol on every hop (Fetch, main fetch): Referer
+/// by its referrer policy, Origin for cors requests and for methods other than GET and HEAD, a preflight (kept in a preflight
+/// cache) for a cors request that is not simple, the CORS check on every response of a cors request, cookies by its credentials
+/// mode, and the tainted origin rule on redirects (a redirect from a cross-origin URL to another origin sends Origin "null").
 /// </summary>
 /// <remarks>With <c>filesThroughHttp</c> file: URLs go to the transport too (a sandboxed renderer's network process reads them).</remarks>
 internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, IHttpCache? cache = null, bool filesThroughHttp = false)
 {
     private const int MaxRedirects = 20;
+
+    private readonly CorsPreflightCache _preflights = new();
 
     /// <summary>The proxy every http and https request (redirects included) goes through; null connects directly.</summary>
     public ProxyRoute? Proxy { get; set; }
@@ -61,13 +84,13 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// <param name="cookieContext">The SameSite context: a top-level navigation or a subresource of a document.</param>
     /// <param name="request">The method and body of a document navigation; null (and for every scheme but http and https) is GET.</param>
     public async Task<LoadedResource> LoadAsync(Url url, RequestDestination destination, CookieContext cookieContext,
-        CancellationToken cancellationToken, DocumentRequest? request = null)
+        CancellationToken cancellationToken, DocumentRequest? request = null, RequestPolicy? policy = null)
     {
         switch (url.Scheme)
         {
             case "http":
             case "https":
-                return await LoadHttpAsync(url, destination, cookieContext, request, cancellationToken);
+                return await LoadHttpAsync(url, destination, cookieContext, request, policy, cancellationToken);
             case "file" when filesThroughHttp:
                 return await LoadFileThroughHttpAsync(url, destination, cancellationToken);
             case "file":
@@ -82,20 +105,55 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     }
 
     private async Task<LoadedResource> LoadHttpAsync(Url url, RequestDestination destination, CookieContext cookieContext,
-        DocumentRequest? document, CancellationToken cancellationToken)
+        DocumentRequest? document, RequestPolicy? policy, CancellationToken cancellationToken)
     {
         var method = document?.Method.ToUpperInvariant() ?? "GET";
         var body = document?.Body ?? [];
         var contentType = document?.ContentType;
         var extraHeaders = document?.Headers ?? [];
-        var credentialsOf = document?.Credentials;
+        var tainting = ResponseTainting.Basic;
+        var taintedOrigin = false;
         for (var redirects = 0; ; redirects++)
         {
-            var credentials = credentialsOf?.Invoke(url) ?? true;
+            var credentials = true;
+            string? origin = null;
+            string? referrer = null;
+            var cors = false;
+            if (policy is not null)
+            {
+                // Fetch, main fetch: the tainting only ever moves away from basic, so leaving the origin once is enough.
+                var crossOrigin = !policy.Origin.IsSameOrigin(url.Origin);
+                if (crossOrigin && policy.Mode == RequestMode.SameOrigin)
+                {
+                    throw new NetException(NetErrorKind.Other, $"The same-origin request to {url.Href} left the origin {policy.Origin}.");
+                }
+
+                if (crossOrigin && tainting == ResponseTainting.Basic)
+                {
+                    tainting = policy.Mode == RequestMode.Cors ? ResponseTainting.Cors : ResponseTainting.Opaque;
+                }
+
+                cors = tainting == ResponseTainting.Cors;
+                credentials = policy.Credentials switch
+                {
+                    RequestCredentials.Include => true,
+                    RequestCredentials.Omit => false,
+                    _ => tainting == ResponseTainting.Basic,
+                };
+                var serialized = taintedOrigin ? "null" : policy.Origin.Serialize();
+                origin = cors || method is not ("GET" or "HEAD") ? serialized : null;
+                referrer = Referrers.Compute(policy.Referrer, url, policy.ReferrerPolicy);
+            }
+
             var headers = new HeaderList();
             foreach (var (name, value) in extraHeaders)
             {
                 headers.Add(name, value);
+            }
+
+            if (cors)
+            {
+                await PreflightIfNeededAsync(url, method, headers, contentType, origin!, referrer, policy!, cancellationToken);
             }
 
             var requestCookies = credentials ? cookies.GetCookies(url, cookieContext) : [];
@@ -119,8 +177,18 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 Destination = destination,
                 Proxy = Proxy,
                 Body = method == "GET" ? ReadOnlyMemory<byte>.Empty : body,
+                Mode = policy?.Mode ?? RequestMode.Navigate,
+                Credentials = policy?.Credentials ?? RequestCredentials.Include,
+                Origin = origin,
+                Referrer = referrer,
             };
             var (status, statusText, responseHeaders, responseBody) = await FetchAsync(request, cookieContext, credentials, cancellationToken);
+            if (cors && !Cors.Check(responseHeaders, origin!, policy!.Credentials == RequestCredentials.Include))
+            {
+                throw new NetException(NetErrorKind.Other,
+                    $"The CORS request from origin {origin} to {url.Href} was blocked: the response does not allow it (Access-Control-Allow-Origin).");
+            }
+
             var location = responseHeaders.Get("Location");
             if (status is 301 or 302 or 303 or 307 or 308 && location is not null)
             {
@@ -132,6 +200,13 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 if (!Url.TryParse(location, url, out var next))
                 {
                     throw new NetException(NetErrorKind.Protocol, $"Invalid redirect location \"{location}\".");
+                }
+
+                // Fetch, HTTP-redirect fetch: a redirect to another origin from a URL that is not the request's origin taints
+                // the request's origin, so every later hop sends Origin "null".
+                if (policy is not null && !url.Origin.IsSameOrigin(next!.Origin) && !policy.Origin.IsSameOrigin(url.Origin))
+                {
+                    taintedOrigin = true;
                 }
 
                 url = next!;
@@ -149,9 +224,62 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             var (mimeType, charset) = ParseContentType(responseHeaders.Get("Content-Type"));
             return new LoadedResource(url, status, mimeType, charset, responseBody)
             {
-                Method = method, Headers = responseHeaders, StatusText = statusText,
+                Method = method, Headers = responseHeaders, StatusText = statusText, Tainting = tainting,
             };
         }
+    }
+
+    /// <summary>
+    /// Fetch, CORS-preflight fetch: a cors request whose method or headers are not safelisted asks first with OPTIONS (no
+    /// cookies, no cache, no redirects), unless the preflight cache already allows it. A failed preflight is a network error.
+    /// </summary>
+    private async Task PreflightIfNeededAsync(Url url, string method, HeaderList headers, string? contentType, string origin,
+        string? referrer, RequestPolicy policy, CancellationToken cancellationToken)
+    {
+        IEnumerable<KeyValuePair<string, string>> all = headers.All;
+        if (method != "GET" && contentType is not null)
+        {
+            all = all.Append(new("Content-Type", contentType));
+        }
+
+        if (!Cors.NeedsPreflight(method, all))
+        {
+            return;
+        }
+
+        var credentials = policy.Credentials == RequestCredentials.Include;
+        var names = Cors.UnsafeRequestHeaderNames(all);
+        if (_preflights.Allows(origin, url, credentials, method, names))
+        {
+            return;
+        }
+
+        var preflightHeaders = new HeaderList();
+        preflightHeaders.Add("Accept", "*/*");
+        preflightHeaders.Add("Access-Control-Request-Method", method);
+        if (names.Count > 0)
+        {
+            preflightHeaders.Add("Access-Control-Request-Headers", string.Join(',', names));
+        }
+
+        var preflight = new HttpRequest(url, "OPTIONS", preflightHeaders)
+        {
+            Destination = RequestDestination.Other, Proxy = Proxy, Mode = RequestMode.Cors, Credentials = RequestCredentials.Omit,
+            Origin = origin, Referrer = referrer,
+        };
+        PreflightResult result;
+        await using (var response = await http.SendAsync(preflight, cancellationToken))
+        {
+            result = Cors.CheckPreflight(response.Status, response.Headers, origin, credentials, method, names);
+        }
+
+        if (!result.Passed)
+        {
+            throw new NetException(NetErrorKind.Other,
+                $"The CORS preflight from origin {origin} for {method} {url.Href} was refused.");
+        }
+
+        _preflights.Store(origin, url, credentials, result);
     }
 
     /// <summary>One hop: a fresh cached response, or the network with a conditional request for a stale one (304 = the cached body).</summary>

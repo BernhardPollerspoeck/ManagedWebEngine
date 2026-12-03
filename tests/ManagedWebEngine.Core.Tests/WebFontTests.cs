@@ -40,6 +40,23 @@ public sealed class WebFontTests
     }
 
     [Fact]
+    public async Task A_font_is_a_cors_request_and_a_cross_origin_font_without_allow_origin_does_not_load()
+    {
+        var log = new List<string>();
+        var server = new FontServer(new byte[] { 0, 1, 0, 0 }, allowCors: false);
+        server.Release();
+        await using var connection = Start(server, log, new FontFaceSource(FontUrl, null, "truetype"));
+        var page = new PageId(1);
+
+        await connection.SendAsync(new CreatePage(page, 800, 600, 1), TestContext.Current.CancellationToken);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), "data:text/html,text"), TestContext.Current.CancellationToken);
+        await ReadUntilAsync<LoadStateChanged>(connection, page, m => m.State == LoadState.Complete);
+
+        Assert.Equal((RequestMode.Cors, "null"), (server.Mode, server.Origin));
+        Assert.DoesNotContain("layout with Web", log);
+    }
+
+    [Fact]
     public async Task A_broken_font_file_is_ignored_the_next_source_is_tried_and_without_one_the_fallback_stays()
     {
         var log = new List<string>();
@@ -198,7 +215,8 @@ public sealed class WebFontTests
     }
 
     /// <summary>Serves the font bytes for every request, only after <see cref="Release"/>.</summary>
-    private sealed class FontServer(byte[] font) : IHttpTransport
+    /// <summary>A font host on another origin; it allows CORS (Access-Control-Allow-Origin: *) unless <paramref name="allowCors"/> is false.</summary>
+    private sealed class FontServer(byte[] font, bool allowCors = true) : IHttpTransport
     {
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -208,16 +226,27 @@ public sealed class WebFontTests
 
         public RequestDestination Destination { get; private set; }
 
+        public string? Origin { get; private set; }
+
+        public RequestMode Mode { get; private set; }
+
         public void Release() => _release.SetResult();
 
         public async Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {
             RequestedUrl = request.Url;
             Destination = request.Destination;
+            Origin = request.Origin;
+            Mode = request.Mode;
             Requested.TrySetResult();
             await _release.Task.WaitAsync(cancellationToken);
             var headers = new HeaderList();
             headers.Add("Content-Type", "font/ttf");
+            if (allowCors)
+            {
+                headers.Add("Access-Control-Allow-Origin", "*");
+            }
+
             return new HttpResponse
             {
                 Url = request.Url,

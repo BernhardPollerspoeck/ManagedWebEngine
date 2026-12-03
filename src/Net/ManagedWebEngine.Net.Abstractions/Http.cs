@@ -21,9 +21,27 @@ public sealed record HttpRequest(Url Url, string Method, HeaderList Headers)
 
     /// <summary>The proxy the request goes through; null connects directly.</summary>
     public ProxyRoute? Proxy { get; init; }
+
+    /// <summary>The request's mode (Fetch): the CORS policy for it lives in the engine; the transport only carries it.</summary>
+    public RequestMode Mode { get; init; }
+
+    /// <summary>The request's credentials mode (Fetch): the engine decides by it which cookies go along; the transport only carries it.</summary>
+    public RequestCredentials Credentials { get; init; }
+
+    /// <summary>The serialized origin of the request ("null" for an opaque one); the transport sends it as the Origin header, null sends none.</summary>
+    public string? Origin { get; init; }
+
+    /// <summary>The referrer as the referrer policy left it; the transport sends it as the Referer header, null sends none.</summary>
+    public string? Referrer { get; init; }
 }
 
 public enum RequestDestination : byte { Document, Style, Image, Font, Other }
+
+/// <summary>The modes of a request (Fetch): no-cors (the default of elements without crossorigin), cors, same-origin, navigate.</summary>
+public enum RequestMode : byte { NoCors, Cors, SameOrigin, Navigate }
+
+/// <summary>The credentials modes of a request (Fetch): include (the default of elements), same-origin, omit.</summary>
+public enum RequestCredentials : byte { Include, SameOrigin, Omit }
 
 /// <summary>
 /// A proxy for requests. User and Password (both or neither) authenticate at the proxy. Bypass holds host patterns that

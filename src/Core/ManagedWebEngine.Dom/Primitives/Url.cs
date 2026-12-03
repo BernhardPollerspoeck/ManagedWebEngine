@@ -62,6 +62,15 @@ public sealed class Url : IEquatable<Url>
     /// <summary>The fragment without the leading "#", empty if none.</summary>
     public string Fragment { get; }
 
+    /// <summary>
+    /// The origin of the URL (URL standard, "origin"): a tuple of scheme, host and port for http, https, ws and wss, else a
+    /// new opaque origin on every call (data:, file: as in Chrome, about:, javascript:, ...), which is same origin only with
+    /// itself. A document keeps the origin it was given; about:blank and about:srcdoc documents inherit theirs.
+    /// </summary>
+    public Origin Origin => Scheme is "http" or "https" or "ws" or "wss" && Host.Length > 0
+        ? Origin.Tuple(Scheme, Host, Port)
+        : Origin.CreateOpaque();
+
     /// <inheritdoc/>
     public bool Equals(Url? other) => other is not null && string.Equals(Href, other.Href, StringComparison.Ordinal);
 

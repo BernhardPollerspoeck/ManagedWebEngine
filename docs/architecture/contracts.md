@@ -384,9 +384,15 @@ public sealed record HttpRequest(Url Url, string Method, HeaderList Headers)
     public TimeSpan? Timeout { get; init; }
     public RequestDestination Destination { get; init; }     // document, style, image, font (for Accept defaults, priorities later)
     public ProxyRoute? Proxy { get; init; }                  // null connects directly (#1159)
+    public RequestMode Mode { get; init; }                   // #1191: carried only; the CORS policy lives in Core and Security
+    public RequestCredentials Credentials { get; init; }     // #1191: carried only
+    public string? Origin { get; init; }                     // #1191: sent as the Origin header, null sends none
+    public string? Referrer { get; init; }                   // #1191: sent as the Referer header, null sends none
 }
 
 public enum RequestDestination : byte { Document, Style, Image, Font, Other }
+public enum RequestMode : byte { NoCors, Cors, SameOrigin, Navigate }
+public enum RequestCredentials : byte { Include, SameOrigin, Omit }
 
 public sealed record ProxyRoute(ProxyProtocol Scheme, string Host, int Port)   // #1159
 {
@@ -1492,7 +1498,9 @@ ManagedWebEngine.Layout                  → Layout.Abstractions, Css.Abstractio
 
 ManagedWebEngine.Accessibility           → Dom, Css.Abstractions, Layout.Abstractions, Host.Abstractions   (a library of the engine, no contract of its own)
 
-ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, Accessibility
+ManagedWebEngine.Security                → Dom, Net.Abstractions   (origin, same-site, referrer policy and CORS logic; a library of the engine, no contract of its own)
+
+ManagedWebEngine.Core                    → Dom, all *.Abstractions above, Host.Abstractions, Accessibility, Security
 
 ManagedWebEngine.Sandbox.Abstractions    (no references; the renderer sandbox's options)
 ManagedWebEngine.Sandbox.Linux           → Sandbox.Abstractions (seccomp filter, descriptor passing, the namespace launcher's logic; no package)
@@ -1513,7 +1521,7 @@ Rules (checked by a test in the foundation that reads the project references, or
 1. An `*.Abstractions` project references only `Dom` and other `*.Abstractions`; never an implementation, never a NuGet package (except BCL packages).
 2. **An implementation references only its own abstraction, `Dom`, and the abstractions of the contracts it consumes.** It never references another implementation and never `Core`. (**Refinement** of the ticket's rule "only their abstraction plus Dom/Core abstractions": there is no `Core.Abstractions`; Core is a consumer. The layout and paint implementations consume other contracts and therefore reference those abstractions.)
 3. Third-party packages appear only in implementation projects and hosts.
-4. `Core` references abstractions only (and the `Accessibility` library, which is not swappable and has no contract of its own); which implementation is used is decided by the host through `EngineServices`.
+4. `Core` references abstractions only (and the `Accessibility` and `Security` libraries, which are not swappable and have no contract of their own); which implementation is used is decided by the host through `EngineServices`.
 5. Hosts reference `Core` and the implementations only in their composition root (a few lines building `EngineServices`); the rest of the host code uses `Host.Abstractions` only.
 6. No cycles. `Dom` and `Host.Abstractions` are the two roots.
 7. The one exception to rule 2 (#1217): `Ipc` references `Sandbox.Linux`, because the process boundary starts the renderer in the platform's sandbox. A Windows sandbox joins the same way.
@@ -2387,3 +2395,18 @@ Not covered here: site isolation, a GPU process, Flatpak and snap. The namespace
 | 9.19 Cdp | isolated worlds | an isolated world is its own execution context id on the page's one realm (no separate global), as Playwright needs only the context | the ticket allowed a separate realm "if Playwright needs them"; it does not |
 | 9.19 Cdp | own user agent | `CdpServerOptions.UserAgent`; the headless `serve` passes `HttpClientTransport.UserAgent`, so `Browser.getVersion`, `/json/version` and the HTTP `User-Agent` header are one string | #1177 |
 | — | — | open: an async function evaluated through Playwright (`page.evaluate(async () => …)` with a timer inside) does not answer yet; awaited promises over raw CDP do | follow-up |
+
+### 9.41 Origin model and CORS (#1191)
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 2 Primitives | only `CdpTarget.Origin` as a string helper | `Origin` next to `Url`: tuple (scheme, host in lower case, port or null for the default) or opaque (same origin only with itself, serialized "null"); `Url.Origin` is a tuple for http, https, ws and wss, else a new opaque origin (data:, file: as in Chrome, about:); `Document.Origin` is the URL's origin unless the engine sets another | ticket #1191 |
+| 6 | — | new library `ManagedWebEngine.Security` (→ Dom, Net.Abstractions, no package), used by Core: `Sites.IsSameSite` (schemeful, registrable domain from `PublicSuffixes`, which already lived in Net.Abstractions and is shared, not copied), `ReferrerPolicy` and `Referrers` (token and header parsing, `Compute`), `Cors` (safelisted methods and request headers, `NeedsPreflight`, `Check`, `CheckPreflight`, `ExposedHeaders`), `CorsPreflightCache` (per origin, URL and credentials; max-age default 5 s, at most 2 h). `DependencyRuleTests` checks its references | ticket #1191 |
+| 4.1 | `HttpRequest(Url, Method, Headers)` with Body, Timeout, Destination, Proxy | also `Mode` (`RequestMode`: NoCors, Cors, SameOrigin, Navigate), `Credentials` (`RequestCredentials`: Include, SameOrigin, Omit), `Origin` and `Referrer` (strings or null). The transport sends `Origin` and `Referrer` as the Origin and Referer headers and carries the rest; the policy lives in Core and Security. The network process's wire carries all four. Contract test in `HttpTransportContract` (also through the IPC proxy) | ticket #1191 |
+| 4.8 | `DocumentRequest.Credentials` (`Func<Url, bool>`) | removed: `ResourceLoader.LoadAsync` takes a `RequestPolicy` (origin, mode, credentials mode, referrer URL and policy). Per hop: same-origin mode may not leave the origin; the response tainting moves from basic to cors (cors mode) or opaque (no-cors) at the first cross-origin hop and stays; cookies by the credentials mode (same-origin: only while basic); Referer by the referrer policy; Origin for cors requests and methods other than GET and HEAD; a preflight (OPTIONS, no cookies) for a cors request that is not simple unless the preflight cache allows it; the CORS check on every response of a cors request, redirects included; a redirect from a cross-origin URL to another origin taints the origin (Origin "null" from then on). `LoadedResource.Tainting` tells basic, cors and opaque apart. Document navigations carry no policy (no Origin, no Referer) | ticket #1191 |
+| 4.8 | no Referer, no Origin | the document's referrer policy: `<meta name=referrer>`, else the `Referrer-Policy` header of its response, else its parent's for about: documents, else strict-origin-when-cross-origin; a `referrerpolicy` attribute of img, script and link wins | ticket #1191 |
+| 4.8 | every subresource no-cors | fetch and XMLHttpRequest are cors requests (a script sees only the exposed headers of a cors response; a denied one is a network error); module scripts and their imports cors with same-origin credentials; img, script and link with `crossorigin` cors (`use-credentials`: include, else same-origin); **fonts cors with same-origin credentials, so a cross-origin font without `Access-Control-Allow-Origin` no longer loads, as in browsers**; everything else no-cors, which still renders an opaque response. An image URL loads once per document with the CORS settings of its first img element (the image cache holds one image per URL) | ticket #1191 |
+| 4.8 | — | the engine's own pages (error page, crashed frame) get an opaque origin and the default referrer policy, never the parent's origin or an earlier response's policy | review of #1191 |
+| 4.8 | — | about:blank and about:srcdoc documents of a nested context inherit the origin and the referrer policy of their parent's document | ticket #1191 |
+| — | — | not done: `mode: 'no-cors'` of fetch (the script request carries no mode, so every fetch is cors: stricter, never more open), opaque origins of sandboxed iframes (#1185 not merged), SecurityError on cross-origin `contentWindow`/`contentDocument` (#1185 and #1170 not merged), Origin and Referer of form submissions and iframe navigations, the vendored WPT `fetch/api/cors` subset (its pages need wptserve's Python handlers and a second host, which the static WPT runner does not serve) | follow-up |
+| 8 | — | `tests/ManagedWebEngine.Security.Tests` (origins, same-site, every referrer policy, CORS logic, preflight cache) and `CorsTests` in Core.Tests (the loader against two local servers: allowed, denied, preflight and its cache, credentials, exposed headers, a redirect to another origin with the tainted origin, no-cors and same-origin modes); `FetchTests` reads an allowed and a denied cross-origin response from a page; `EndToEndTests` renders a page with a web font and an `<img crossorigin>` from a second server, each once allowed and once refused (screenshot `security/cors-fonts-and-images.png`) | ticket #1191 |

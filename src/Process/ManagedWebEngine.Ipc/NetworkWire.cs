@@ -169,6 +169,11 @@ internal static class NetworkWire
                 writer.Write(pattern);
             }
         }
+
+        writer.Write((byte)request.Mode);
+        writer.Write((byte)request.Credentials);
+        writer.WriteNullableString(request.Origin);
+        writer.WriteNullableString(request.Referrer);
     }
 
     public static HttpRequest ReadRequest(this BinaryReader reader)
@@ -196,7 +201,15 @@ internal static class NetworkWire
             proxy = new ProxyRoute(scheme, host, port) { User = user, Password = password, Bypass = bypass };
         }
 
-        return new HttpRequest(url, method, headers) { Body = body, Timeout = timeout, Destination = destination, Proxy = proxy };
+        var mode = (RequestMode)reader.ReadByte();
+        var credentials = (RequestCredentials)reader.ReadByte();
+        var origin = reader.ReadNullableString();
+        var referrer = reader.ReadNullableString();
+        return new HttpRequest(url, method, headers)
+        {
+            Body = body, Timeout = timeout, Destination = destination, Proxy = proxy, Mode = mode, Credentials = credentials,
+            Origin = origin, Referrer = referrer,
+        };
     }
 
     /// <summary>A response without its body (the head that travels before the body chunks, and the cache's responses).</summary>
