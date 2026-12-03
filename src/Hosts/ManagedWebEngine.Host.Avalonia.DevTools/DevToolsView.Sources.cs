@@ -222,12 +222,7 @@ public sealed partial class DevToolsView
                 break;
 
             case DebuggerResumed:
-                _paused = null;
-                _resume.Content = "Pause (F8)";
-                _stepOver.IsEnabled = _stepInto.IsEnabled = _stepOut.IsEnabled = false;
-                _pausedBanner.IsVisible = false;
-                _callStack.Items.Clear();
-                _scopes.Items.Clear();
+                EndPause();
                 if (_shownScript is { } shown)
                 {
                     ShowSource(shown);
@@ -237,8 +232,25 @@ public sealed partial class DevToolsView
         }
     }
 
+    /// <summary>The view is no longer paused: banner, step buttons, call stack and scopes go, F8 pauses again.</summary>
+    private void EndPause()
+    {
+        _paused = null;
+        _selectedFrame = 0;
+        _resume.Content = "Pause (F8)";
+        _stepOver.IsEnabled = _stepInto.IsEnabled = _stepOut.IsEnabled = false;
+        _pausedBanner.IsVisible = false;
+        _callStack.Items.Clear();
+        _scopes.Items.Clear();
+    }
+
+    /// <summary>
+    /// Opening the inspector and a new document start without scripts and unpaused. Closing the inspector also ends the
+    /// view's pause: the engine resumes the page then, but the view no longer gets its <see cref="DebuggerResumed"/>.
+    /// </summary>
     private void ResetSources()
     {
+        EndPause();
         _scripts.Clear();
         _noScripts.IsVisible = true;
         _scriptList.Items.Clear();

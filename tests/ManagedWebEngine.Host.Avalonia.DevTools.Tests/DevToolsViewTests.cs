@@ -386,6 +386,23 @@ public sealed class DevToolsViewTests
         view.ToggleBreakpoint(2);
         Assert.Equal(new RemoveBreakpoint(Page, Url, 2, 0), engine.Sent[^1]);
 
+        // Closing while paused: the engine resumes the page (its DebuggerResumed no longer reaches the closed view), so the view
+        // ends its pause itself; after reopening F8 pauses and the console evaluates in the page again.
+        view.HandleMessage(new DebuggerPaused(Page, PauseReason.Breakpoint, [new DebugCallFrame("twice", "1.1", Url, 2, 3, unknown)],
+            [new DebugScope(0, DebugScopeKind.Local, local)], null));
+        Assert.True(view.PausedBanner.IsVisible);
+        view.IsInspectorOpen = false;
+        view.IsInspectorOpen = true;
+        Assert.False(view.PausedBanner.IsVisible);
+        Assert.Empty(view.CallStack.Items);
+        Assert.Empty(view.Scopes.Items);
+        view.ResumeOrPause();
+        Assert.Equal(new PauseScript(Page), engine.Sent[^1]);
+        view.ConsoleInput.Text = "1";
+        view.SubmitConsoleInput();
+        Assert.IsType<EvaluateScript>(engine.Sent[^1]);
+        view.HandleMessage(new DebuggerScriptParsed(Page, "2.1", Url, "function twice(a) {\n  return a * 2;\n}\ntwice(1);", 0));
+
         // Closing turns the engine's debugger off; reopening sends the breakpoints and the exception choice again.
         view.ToggleBreakpoint(3);
         view.ExceptionMode.SelectedIndex = 2;

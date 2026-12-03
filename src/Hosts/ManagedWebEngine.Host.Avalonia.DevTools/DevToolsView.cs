@@ -123,6 +123,7 @@ public sealed partial class DevToolsView : UserControl
             else
             {
                 Send(new SetDebuggerEnabled(Page, false));
+                EndPause();
                 Send(new SetNetworkEnabled(Page, false));
                 Send(new SetInspectorEnabled(Page, false));
                 _open = false;
