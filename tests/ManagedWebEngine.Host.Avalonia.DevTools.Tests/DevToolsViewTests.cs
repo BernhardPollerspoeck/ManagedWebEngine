@@ -338,9 +338,11 @@ public sealed class DevToolsViewTests
     {
         const string Url = "https://site.test/js/app.js";
         Assert.Contains(new SetDebuggerEnabled(Page, true), engine.Sent);
+        Assert.True(view.NoScriptsHint.IsVisible);
         view.HandleMessage(new DebuggerScriptParsed(Page, "1.1", Url, "function twice(a) {\n  return a * 2;\n}\ntwice(1);", 0));
         view.HandleMessage(new DebuggerScriptParsed(Page, "1.2", "https://site.test/page.html", "var inline = 1;", 9));
 
+        Assert.False(view.NoScriptsHint.IsVisible);
         Assert.Equal(["app.js", "page.html (10)"], view.ScriptList.Items.Cast<ListBoxItem>().Select(i => (string)i.Content!));
         Assert.Equal(4, view.SourceLines.Children.Count);
 

@@ -9,7 +9,8 @@ using Avalonia.Media;
 namespace ManagedWebEngine.Host.Avalonia.DevTools;
 
 /// <summary>
-/// The Sources tab: the scripts of the page (<see cref="DebuggerScriptParsed"/>), the source of the selected one with line
+/// The Sources tab: the scripts of the page (<see cref="DebuggerScriptParsed"/>; only of documents loaded while the inspector is
+/// open, otherwise a hint asks for a reload), the source of the selected one with line
 /// numbers (a click on a number sets or removes a breakpoint), and while the page is paused (<see cref="DebuggerPaused"/>) a
 /// banner with Resume and the step buttons (also F8, F10, F11 and Shift+F11), the current line, the call stack and the scopes of
 /// the selected frame. The console evaluates on the selected frame while paused (<see cref="EvaluateOnCallFrame"/>).
@@ -34,6 +35,13 @@ public sealed partial class DevToolsView
     private readonly Button _stepInto = new() { Content = "Step into (F11)", Margin = new Thickness(2), IsEnabled = false };
     private readonly Button _stepOut = new() { Content = "Step out (Shift+F11)", Margin = new Thickness(2), IsEnabled = false };
     private readonly ComboBox _exceptionMode = new() { Margin = new Thickness(2), ItemsSource = ExceptionModes, SelectedIndex = 0 };
+    private readonly TextBlock _noScripts = new()
+    {
+        Text = "No scripts. The debugger sees the scripts of pages loaded while the inspector is open: reload the page to debug it.",
+        TextWrapping = TextWrapping.Wrap,
+        Foreground = MutedBrush,
+        Margin = new Thickness(8),
+    };
     private readonly ListBox _callStack = new() { FontSize = 12 };
     private readonly TreeView _scopes = new() { FontFamily = Monospace, FontSize = 12 };
     private DebuggerPaused? _paused;
@@ -49,6 +57,8 @@ public sealed partial class DevToolsView
     internal TextBlock PausedText => _pausedText;
 
     internal ListBox CallStack => _callStack;
+
+    internal TextBlock NoScriptsHint => _noScripts;
 
     internal TreeView Scopes => _scopes;
 
@@ -85,7 +95,8 @@ public sealed partial class DevToolsView
         var center = new DockPanel();
         DockPanel.SetDock(toolbar, Dock.Top);
         DockPanel.SetDock(_pausedBanner, Dock.Top);
-        center.Children.AddRange([toolbar, _pausedBanner, _sourceScroll]);
+        DockPanel.SetDock(_noScripts, Dock.Top);
+        center.Children.AddRange([toolbar, _pausedBanner, _noScripts, _sourceScroll]);
 
         var side = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,2*") };
         var stackHeader = SectionHeader("Call stack");
@@ -169,6 +180,7 @@ public sealed partial class DevToolsView
         {
             case DebuggerScriptParsed script:
                 _scripts.Add(script);
+                _noScripts.IsVisible = false;
                 var count = _scripts.Count(s => s.Url == script.Url);
                 _scriptList.Items.Add(new ListBoxItem
                 {
@@ -227,6 +239,7 @@ public sealed partial class DevToolsView
     private void ResetSources()
     {
         _scripts.Clear();
+        _noScripts.IsVisible = true;
         _scriptList.Items.Clear();
         _sourceLines.Children.Clear();
         _shownScript = null;

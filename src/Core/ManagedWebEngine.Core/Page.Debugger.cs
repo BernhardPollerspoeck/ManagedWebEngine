@@ -11,7 +11,10 @@ namespace ManagedWebEngine.Core;
 /// </summary>
 internal sealed partial class Page
 {
-    /// <summary>The debugger side of the page; Core passes it to the realm of every top-level document.</summary>
+    /// <summary>
+    /// The debugger side of the page; Core passes it to the realm of every top-level document created while it is
+    /// <see cref="DebugHost.Enabled"/>.
+    /// </summary>
     public DebugHost Debugging { get; }
 
     /// <summary>True for the messages the debugger handles, also while the page is paused.</summary>

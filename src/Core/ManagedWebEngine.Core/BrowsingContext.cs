@@ -160,7 +160,9 @@ internal sealed class BrowsingContext : IDisposable
             (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken),
             href => LoadWorkerScriptAsync(created!, href, document, cancellationToken), this,
             connectWebSocket: (url, protocols, abort) => ConnectWebSocketForScriptAsync(url, protocols, document, abort, cancellationToken),
-            debugger: IsTop ? _page.Debugging : null);
+            // Only a document created while the page's debugger is on gets a debuggable realm: Jint's debug mode makes scripts
+            // slower and allocate more per call (a page can run into the memory limit), so it stays off otherwise.
+            debugger: IsTop && _page.Debugging.Enabled ? _page.Debugging : null);
         if (IsTop)
         {
             _page.Debugging.Attach(created.Debugger);

@@ -225,7 +225,9 @@ public sealed class WindowScreenshotTests
                 RunUntil(window, () => IsDone(view, 1));
                 window.ToggleDevTools();
                 devTools.Tabs.SelectedIndex = 3;
-                RunUntil(window, () => devTools.ScriptList.Items.Count > 0);
+                // The page was loaded before the inspector opened: its scripts are debuggable after a reload.
+                view.Reload();
+                RunUntil(window, () => IsDone(view, 1) && devTools.ScriptList.Items.Count > 0);
 
                 // A breakpoint on "var doubled" (its line in the page, as the source view numbers it): the next tick pauses there.
                 var script = (DebuggerScriptParsed)((global::Avalonia.Controls.ListBoxItem)devTools.ScriptList.Items[0]!).Tag!;

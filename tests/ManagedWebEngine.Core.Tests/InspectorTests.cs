@@ -255,7 +255,9 @@ public sealed class InspectorTests : IAsyncDisposable
             </script>
             """, scripts: true);
 
+        // The document loaded before the debugger was on has no debuggable realm; the reloaded one has.
         await SendAsync(new SetDebuggerEnabled(Page, true));
+        await SendAsync(new Reload(Page, new NavigationId(2)));
         var script = (DebuggerScriptParsed)await ReadUntilAsync(m => m is DebuggerScriptParsed);
         // The line of "var doubled" in the document: the script's text starts on the line of its start tag.
         var line = script.LineOffset + 1 + Array.FindIndex(script.Source.Split('\n'), l => l.Contains("var doubled", StringComparison.Ordinal));

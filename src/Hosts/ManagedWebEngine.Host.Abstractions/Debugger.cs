@@ -11,8 +11,10 @@ namespace ManagedWebEngine.Host;
 // Host to engine
 
 /// <summary>
-/// Starts (true) or stops (false) the debugger of the page. Starting sends <see cref="DebuggerScriptParsed"/> for every script
-/// of the current document parsed so far, and for each later one. Stopping removes every breakpoint, turns pausing on
+/// Starts (true) or stops (false) the debugger of the page. Only a top-level document created while the debugger is on can be
+/// debugged (the script engine runs slower and needs more memory then), so a page loaded before has to be reloaded. Starting
+/// sends <see cref="DebuggerScriptParsed"/> for every script of a debuggable current document parsed so far, and for each later
+/// one. Stopping removes every breakpoint, turns pausing on
 /// exceptions off and resumes a paused page.
 /// </summary>
 public sealed record SetDebuggerEnabled(PageId Page, bool Enabled) : HostMessage(Page);
