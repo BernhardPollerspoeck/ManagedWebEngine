@@ -290,12 +290,19 @@ internal sealed class ServiceWorkers : IDisposable
     /// False for the main script of register and of the update check: it bypasses the HTTP cache (updateViaCache
     /// "imports"), so a script served with max-age is still checked for a new version; true for importScripts.
     /// </param>
-    public async Task<string?> LoadScriptAsync(Url url, bool viaHttpCache, CancellationToken cancellationToken)
+    /// <param name="client">The origin of the worker (or of the registering page): the mixed content check of #1193 applies.</param>
+    /// <remarks>Only http and https: a worker never reads a file: (or any other) URL, as the dedicated workers and fetch do not.</remarks>
+    public async Task<string?> LoadScriptAsync(Url url, Origin client, bool viaHttpCache, CancellationToken cancellationToken)
     {
+        if (url.Scheme is not ("http" or "https"))
+        {
+            return null;
+        }
+
         try
         {
             var resource = await Loader(viaHttpCache).LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(url), cancellationToken,
-                new DocumentRequest("GET", [], null) { Headers = [new("Service-Worker", "script")] }).ConfigureAwait(false);
+                new DocumentRequest("GET", [], null) { Headers = [new("Service-Worker", "script")] }, client: client).ConfigureAwait(false);
             return resource.Status is >= 200 and < 300 ? System.Text.Encoding.UTF8.GetString(resource.Body) : null;
         }
         catch (Exception exception) when (exception is NetException or OperationCanceledException)
@@ -386,7 +393,7 @@ internal sealed class ServiceWorkers : IDisposable
         }
 
         var newest = Workers(registration) switch { var (i, w, a) => i ?? w ?? a };
-        var text = await LoadScriptAsync(script, viaHttpCache: false, CancellationToken.None).ConfigureAwait(false);
+        var text = await LoadScriptAsync(script, script.Origin, viaHttpCache: false, CancellationToken.None).ConfigureAwait(false);
         if (text is null)
         {
             started.TrySetException(new InvalidOperationException($"Failed to load the service worker script {script.Href}."));

@@ -187,6 +187,43 @@ public sealed class ServiceWorkerTests
     }
 
     [Fact]
+    public async Task ImportScripts_of_a_worker_never_reads_a_local_file()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"mwe-sw-{Guid.NewGuid():N}.js");
+        await File.WriteAllTextAsync(file, "self.leak = 'read';", TestContext.Current.CancellationToken);
+        try
+        {
+            await using var site = new Site();
+            site.Files["/lib.js"] = "self.lib = 'lib';";
+            site.Files["/sw.js"] = $$"""
+                importScripts('/lib.js');
+                let outcome;
+                try { importScripts('{{new Uri(file).AbsoluteUri}}'); outcome = 'imported'; } catch (e) { outcome = 'refused'; }
+                self.onfetch = (e) => e.respondWith(new Response(self.lib + ' ' + outcome + ' ' + String(self.leak)));
+                """;
+            using var workers = new ServiceWorkers(Services(new HttpClientTransport()));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            var token = timeout.Token;
+            var registration = await workers.RegisterAsync(Url(site.Url("/")), Url(site.Url("/sw.js")), Url(site.Url("/"))).WaitAsync(token);
+            while (workers.Workers(registration).Active is not { State: ServiceWorkerState.Activated })
+            {
+                await Task.Delay(10, token);
+            }
+
+            var answer = await workers.Workers(registration).Active!.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, null,
+                "same-origin", token).WaitAsync(token);
+
+            // The script of the worker's own origin is imported, the local file is not.
+            Assert.Equal("lib refused undefined", Encoding.UTF8.GetString(answer!.Body));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
     public async Task An_idle_worker_stops_and_starts_again_for_the_next_event()
     {
         await using var site = new Site();

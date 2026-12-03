@@ -318,7 +318,8 @@ internal sealed class ServiceWorkerVersion
 
         try
         {
-            var load = _owner.LoadScriptAsync(url!, viaHttpCache: true, stopped);
+            // Started on the thread pool: the worker's thread waits for it below, so the loader's awaits must not come back to it.
+            var load = Task.Run(() => _owner.LoadScriptAsync(url!, ScriptUrl.Origin, viaHttpCache: true, stopped), stopped);
             return load.Wait(timeLeft ?? Timeout.InfiniteTimeSpan, stopped) && load.Result is { } text ? new ScriptSource(text, url!.Href) : null;
         }
         catch (Exception exception) when (exception is AggregateException or OperationCanceledException)
