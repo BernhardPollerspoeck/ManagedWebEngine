@@ -323,7 +323,7 @@ internal sealed class BrowsingContext : IDisposable
             var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(blank!)), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             _page.AddParseTime(parseTime);
-            await ShowDocumentAsync(parsed.Document, null, cancellationToken);
+            await ShowDocumentAsync(parsed.Document, null, cancellationToken, enginePage: true);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -517,7 +517,7 @@ internal sealed class BrowsingContext : IDisposable
         var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url ?? blank!)), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _page.AddParseTime(parseTime);
-        await ShowDocumentAsync(parsed.Document, null, cancellationToken);
+        await ShowDocumentAsync(parsed.Document, null, cancellationToken, enginePage: true);
     }
 
     /// <summary>
@@ -526,12 +526,21 @@ internal sealed class BrowsingContext : IDisposable
     /// Complete when all are done. Until then the previous document stays. Text is laid out with the fallback fonts until
     /// its web font arrives, then laid out again. <paramref name="fallbackBase"/> is the base URL of a srcdoc document.
     /// </summary>
-    private async Task ShowDocumentAsync(Document document, Url? fallbackBase, CancellationToken cancellationToken)
+    /// <remarks>
+    /// An <paramref name="enginePage"/> (the error page, the crashed-frame page) is the engine's own: it gets an opaque origin
+    /// and neither the referrer policy of an earlier response nor the origin of the document around it.
+    /// </remarks>
+    private async Task ShowDocumentAsync(Document document, Url? fallbackBase, CancellationToken cancellationToken, bool enginePage = false)
     {
         // HTML: an about:blank or about:srcdoc document of a nested context inherits the origin and the referrer policy of
         // the document around it; a top-level about:blank and every other document get the origin of their URL.
-        var parentDocument = document.Url.Scheme == "about" ? Parent?.Document : null;
-        if (parentDocument is not null)
+        var parentDocument = document.Url.Scheme == "about" && !enginePage ? Parent?.Document : null;
+        if (enginePage)
+        {
+            document.Origin = Origin.CreateOpaque();
+            _responseReferrerPolicy = null;
+        }
+        else if (parentDocument is not null)
         {
             document.Origin = parentDocument.Origin;
         }
@@ -1241,7 +1250,12 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>TrueType, OpenType and WOFF 1.0; a source without format() is tried. WOFF2 is not supported yet.</summary>
     private static bool IsSupportedFontFormat(string? format) => format is null or "truetype" or "opentype" or "woff";
 
-    /// <summary>The image URLs of the document, each with the first img element that shows it (null for a background only).</summary>
+    /// <summary>
+    /// The image URLs of the document, each with the first img element that shows it (null for a background only). Each URL
+    /// loads once, with the CORS settings of that first element: the page's image cache holds one image per URL, so an
+    /// <c>&lt;img crossorigin&gt;</c> after an <c>&lt;img&gt;</c> without it for the same URL (or the other way round) shares
+    /// its load and is not checked on its own. Loading per URL and CORS mode needs an image cache keyed by both.
+    /// </summary>
     private static Dictionary<Url, Element?> CollectImageUrls(Document document, Url baseUrl)
     {
         var urls = new Dictionary<Url, Element?>();

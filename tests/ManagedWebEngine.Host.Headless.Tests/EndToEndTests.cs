@@ -106,6 +106,67 @@ public class EndToEndTests : IDisposable
         Assert.InRange(RightmostInk(png, 40, 80), 30, 70);
     }
 
+    [Fact]
+    public async Task Cross_origin_fonts_and_crossorigin_images_load_only_when_their_server_allows_cors()
+    {
+        // The page's server and a second one on another port (another origin): only the second server's /cors/ files carry
+        // Access-Control-Allow-Origin. Fonts are always cors requests, img elements with crossorigin too (#1191).
+        var font = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fonts", "LiberationMono-Regular.ttf"),
+            TestContext.Current.CancellationToken);
+        await using var other = LocalServer.Start(new Dictionary<string, (string ContentType, byte[] Body)>
+        {
+            ["/cors/mono.ttf"] = ("font/ttf", font),
+            ["/mono.ttf"] = ("font/ttf", font),
+            ["/cors/green.png"] = ("image/png", SolidPng(60, 30, r: 0, g: 160, b: 0)),
+            ["/red.png"] = ("image/png", SolidPng(60, 30, r: 255, g: 0, b: 0)),
+        });
+        var files = new Dictionary<string, (string ContentType, byte[] Body)>
+        {
+            ["/cors.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes($$"""
+                <!DOCTYPE html>
+                <html><head><style>
+                @font-face { font-family: "Allowed Mono"; src: url({{other.Url("/cors/mono.ttf")}}) format("truetype"); }
+                @font-face { font-family: "Denied Mono"; src: url({{other.Url("/mono.ttf")}}) format("truetype"); }
+                html { background-color: #ffffff; }
+                body { margin: 0; }
+                p { margin: 0; height: 40px; font-size: 20px; color: #000000; }
+                .allowed { font-family: "Allowed Mono", sans-serif; }
+                .denied { font-family: "Denied Mono", sans-serif; }
+                img { position: absolute; top: 90px; width: 60px; height: 30px; }
+                </style></head>
+                <body><p class="allowed">iiiiiiiiii</p><p class="denied">iiiiiiiiii</p>
+                <img crossorigin src="{{other.Url("/cors/green.png")}}" style="left: 20px">
+                <img crossorigin src="{{other.Url("/red.png")}}" style="left: 120px"></body></html>
+                """)),
+        };
+        await using var server = LocalServer.Start(files);
+        var output = Path.Combine(_folder, "cors.png");
+
+        var result = await Render(server.Url("/cors.html"), 320, 140, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Contains("/mono.ttf", other.Requested);
+        Assert.Contains("/red.png", other.Requested);
+        var bytes = await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken);
+        var png = PngReader.Read(bytes);
+        // Ten "i" at 20 px: about 120 px wide in the allowed monospaced web font, about 50 px in the fallback Noto Sans.
+        Assert.InRange(RightmostInk(png, 0, 40), 100, 130);
+        Assert.InRange(RightmostInk(png, 40, 80), 30, 70);
+        Assert.Equal((0, 160, 0), Rgb(png.Pixel(50, 105)));
+        Assert.NotEqual((255, 0, 0), Rgb(png.Pixel(150, 105)));
+        if (!OutOfProcess)
+        {
+            var folder = Path.Combine(Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } root
+                ? root
+                : Path.Combine(AppContext.BaseDirectory, "screenshots"), "security");
+            Directory.CreateDirectory(folder);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "cors-fonts-and-images.png"), bytes, TestContext.Current.CancellationToken);
+        }
+    }
+
+    private static (int R, int G, int B) Rgb((byte R, byte G, byte B, byte A) pixel) => (pixel.R, pixel.G, pixel.B);
+
     /// <summary>The x of the rightmost dark pixel in the rows from <paramref name="top"/> to <paramref name="bottom"/>; -1 if none.</summary>
     private static int RightmostInk(PngReader png, int top, int bottom)
     {
@@ -369,6 +430,11 @@ public class EndToEndTests : IDisposable
                 Requested.Add(path);
                 if (_files.TryGetValue(path, out var file))
                 {
+                    if (path.StartsWith("/cors/", StringComparison.Ordinal))
+                    {
+                        context.Response.AddHeader("Access-Control-Allow-Origin", "*");
+                    }
+
                     context.Response.ContentType = file.ContentType;
                     context.Response.ContentLength64 = file.Body.Length;
                     await context.Response.OutputStream.WriteAsync(file.Body);
