@@ -11,6 +11,7 @@ ManagedWebEngine is an embeddable browser engine in managed .NET, delivered as a
 - .NET 11 (`net11.0`), C#.
 - xUnit v3 for all test projects.
 - SkiaSharp (paint backend, image decoding) with native assets for Linux (`NoDependencies`) and Windows; its version follows the Avalonia version of the demo host (see `Directory.Packages.props`).
+- WebGPU (#1219) on wgpu-native through Silk.NET.WebGPU. Runtime requirement: a Vulkan driver (on Linux a Vulkan loader `libvulkan.so.1` with an ICD, for example Mesa's lavapipe without a GPU), or GL (Mesa's EGL, for example llvmpipe) as fallback; on Windows the GPU's driver (Vulkan or D3D). Without one the engine still runs: `navigator.gpu.requestAdapter()` resolves to null. The GPU contract tests (`WgpuGpuContract`) need such a driver; `tests/run-autotest.sh` leaves them out by name where there is none (the agent container has none) and report.md says so.
 
 ## Layout
 
@@ -26,6 +27,8 @@ src/<Area>/ManagedWebEngine.<Module>.<Implementation>   one or more implementati
 src/Net/ManagedWebEngine.Net.HttpClient   IHttpTransport on the runtime's HttpClient (http and https only, no redirects followed); IWebSocketTransport on ClientWebSocket (ws and wss, the page's proxy)
 src/Net/ManagedWebEngine.Net.Cookies      ICookieStore: in-memory cookie jar (RFC 6265bis) with a small built-in public suffix list
 src/Net/ManagedWebEngine.Net.Cache    IHttpCache in memory: size-limited LRU, shared by an engine's pages (RFC 9111 subset)
+src/Gpu/ManagedWebEngine.Gpu.Abstractions   the WebGPU contract (IGpu, adapter, device, buffers, textures, pipelines, encoders, queue, a canvas context presenting into an offscreen texture); own types, enums as WebGPU IDL strings
+src/Gpu/ManagedWebEngine.Gpu.WebGpu   IGpu on Silk.NET.WebGPU and wgpu-native (MIT/Apache-2.0, linux-x64 and win-x64 binaries from Silk.NET.WebGPU.Native.WGPU); canvas frames are read back to BGRA bitmaps
 src/Rendering/ManagedWebEngine.Images.Svg     IVectorImageDecoder: SVG images with Svg.Skia, rasterised at the drawn size (Core's image cache asks per frame)
 src/Rendering/ManagedWebEngine.Text.HarfBuzz   IFontSystem and ITextShaper: HarfBuzzSharp shaping, Skia font discovery, embedded Noto fonts (Fonts/, SIL OFL; Noto Sans Hebrew and Arabic for fallback), page web fonts (CSS font matching, unicode-range, WOFF 1.0)
 src/Rendering/ManagedWebEngine.Text.Unicode    ILineBreaker: own UAX #14 line break opportunities; IBidiResolver: own UAX #9 bidi levels (BidiData.Generated.cs from the Unicode data files)
