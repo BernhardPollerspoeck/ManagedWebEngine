@@ -177,8 +177,9 @@ public static class NetworkServer
                 request = reader.ReadRequest();
             }
 
-            // file: only for a bound renderer and below its granted folders; everything else goes to the transport.
-            await using var response = request.Url.Scheme == "file"
+            // file: only for a connection bound to a sandboxed renderer, and below its granted folders; everything else, file:
+            // of an unbound connection too, goes to the transport (which supports only http and https).
+            await using var response = request.Url.Scheme == "file" && renderer is not null
                 ? grants.Open(renderer, request.Url)
                 : await http.SendAsync(request, token).ConfigureAwait(false);
             await write(NetworkWire.Message(NetworkMessageKind.ResponseHead, id, w => w.WriteResponseHead(response))).ConfigureAwait(false);
