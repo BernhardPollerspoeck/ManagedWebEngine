@@ -39,8 +39,12 @@ public interface IScriptRealm : IDisposable
     /// </summary>
     ScriptResult EvaluateModule(ScriptSource source, bool inline = false);
 
-    /// <summary>Calls a callback the script handed to the host (a timer or microtask callback) under the same limits.</summary>
-    ScriptResult Invoke(ScriptCallback callback);
+    /// <summary>
+    /// Calls a callback the script handed to the host (a timer, microtask or animation frame callback) under the same limits.
+    /// <paramref name="arguments"/>, if given, are passed instead of the callback's own (an animation frame's time stamp); they
+    /// follow the types of <see cref="DefineGlobal"/>.
+    /// </summary>
+    ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null);
 
     /// <summary>
     /// The registration point for host-defined globals (the later DOM bindings): defines <paramref name="name"/> on the

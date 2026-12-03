@@ -137,7 +137,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
     }
 
-    public ScriptResult Invoke(ScriptCallback callback)
+    public ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null)
     {
         if (callback is not JintCallback jint)
         {
@@ -155,7 +155,7 @@ internal sealed partial class JintRealm : IScriptRealm
             }
             else
             {
-                _engine.Invoke(jint.Function, jint.Arguments);
+                _engine.Invoke(jint.Function, arguments is null ? jint.Arguments : arguments.Select(a => ToJs(a, "argument")).ToArray());
             }
 
             return ScriptResult.Success;

@@ -49,6 +49,9 @@ internal sealed class BrowsingContext : IDisposable
         Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Paint, page.Images, page.Images);
     }
 
+    /// <summary>The page the context belongs to.</summary>
+    public Page Page => _page;
+
     /// <summary>The context of the document that holds this context's iframe; null for the top-level context.</summary>
     public BrowsingContext? Parent { get; }
 
@@ -535,7 +538,7 @@ internal sealed class BrowsingContext : IDisposable
                 _page.Services.ScriptLimits,
                 (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
                 (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),
-                (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken));
+                (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken), this);
         }
 
         foreach (var element in Elements(document))

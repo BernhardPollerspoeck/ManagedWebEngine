@@ -77,6 +77,14 @@ internal sealed class Engine : IAsyncDisposable
                 page.Stop();
                 break;
 
+            case PopState popState when _pages.TryGetValue(popState.Page, out var page):
+                page.PopState(popState.Url, popState.State);
+                break;
+
+            case SetHistoryLength history when _pages.TryGetValue(history.Page, out var page):
+                page.SetHistoryLength(history.Length);
+                break;
+
             case ScrollTo scroll when _pages.TryGetValue(scroll.Page, out var page):
                 page.ScrollTo(new Primitives.Point(scroll.X, scroll.Y));
                 break;
