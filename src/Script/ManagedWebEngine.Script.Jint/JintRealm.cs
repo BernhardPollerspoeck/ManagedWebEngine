@@ -76,6 +76,7 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             _bindings = new DomBindings(_engine, _host, document, CallListener, ReportUncaught, QueueMicrotask);
             _ = new NetworkBindings(_engine, _host, _documentUrl);
+            _ = new CanvasBindings(_engine, _host);
         }
     }
 
@@ -337,7 +338,7 @@ internal sealed partial class JintRealm : IScriptRealm
         foreach (var frame in _engine.Advanced.StackTrace.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var match = FramePosition().Match(frame.Trim());
-            if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl))
+            if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or CanvasBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }
