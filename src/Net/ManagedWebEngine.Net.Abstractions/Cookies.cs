@@ -4,7 +4,8 @@ namespace ManagedWebEngine.Net;
 
 /// <summary>
 /// The cookie jar of an engine (RFC 6265bis), shared by all its pages. Hosts can supply their own store, e.g. to persist cookies.
-/// Called from the engine threads of all pages at once, so an implementation must be thread-safe. Only <c>http</c> and
+/// Used concurrently: by the engine thread (the requests of the pages and of their workers start there) and by the loader's
+/// thread-pool continuations of several requests at once, so an implementation must be safe for concurrent use. Only <c>http</c> and
 /// <c>https</c> URLs have cookies; for every other scheme the store returns nothing and stores nothing.
 /// </summary>
 public interface ICookieStore

@@ -10,6 +10,7 @@ using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
 using Jint.Runtime.Modules;
+using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script.Jint.Bindings;
 
 namespace ManagedWebEngine.Script.Jint;
@@ -43,14 +44,24 @@ internal sealed partial class JintRealm : IScriptRealm
     private readonly DomBindings? _bindings;
     private long _lastMicrotask;
 
+    // Workers and messaging (null in a realm without the DOM bindings' events).
+    private readonly MessagingBindings? _messaging;
+    private readonly bool _isWorker;
+
     public JintRealm(ScriptRealmOptions options)
     {
         _host = options.Host;
         _documentUrl = options.DocumentUrl;
         var limits = options.Limits;
+        _isWorker = options.Worker is not null;
         _engine = new Engine(engineOptions =>
         {
             engineOptions.EnableModules(new HostModuleLoader(this));
+            if (options.Cancellation.CanBeCanceled)
+            {
+                engineOptions.CancellationToken(options.Cancellation);
+            }
+
             if (limits.Timeout is { } timeout)
             {
                 engineOptions.TimeoutInterval(timeout);
@@ -71,11 +82,21 @@ internal sealed partial class JintRealm : IScriptRealm
                 engineOptions.LimitRecursion(depth);
             }
         });
+        CaptureCloneIntrinsics();
         DefineStandardGlobals();
         if (options.Document is { } document)
         {
             _bindings = new DomBindings(_engine, _host, document, CallListener, ReportUncaught, QueueMicrotask);
             _ = new NetworkBindings(_engine, _host, _documentUrl);
+            _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
+        }
+        else if (options.Worker is { } worker)
+        {
+            // A worker's global scope: the events of the DOM bindings over a document no script can reach, no DOM.
+            var scope = Url.TryParse(_documentUrl, null, out var url) || Url.TryParse("about:blank", null, out url) ? url! : null!;
+            _bindings = new DomBindings(_engine, _host, new Dom.Document(scope), CallListener, ReportUncaught, QueueMicrotask, worker: true);
+            _ = new NetworkBindings(_engine, _host, _documentUrl);
+            _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, worker);
         }
     }
 
@@ -150,7 +171,11 @@ internal sealed partial class JintRealm : IScriptRealm
         try
         {
             _engine.Constraints.Reset();
-            if (jint.Code is { } code)
+            if (jint.Native is { } native)
+            {
+                native(arguments ?? []);
+            }
+            else if (jint.Code is { } code)
             {
                 _engine.Execute(Engine.PrepareScript(code, _documentUrl));
             }
@@ -196,8 +221,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
         catch (Exception exception) when ((outermost || exception is JavaScriptException) && ToError(exception, _documentUrl) is { } error)
         {
-            var text = error.Kind == ScriptErrorKind.Limit ? error.Message : $"Uncaught {error.Message}";
-            _host.Console(ScriptConsoleLevel.Error, text, error.Url, error.Line);
+            _host.ReportError(error);
             return JsValue.Undefined;
         }
         finally
@@ -222,7 +246,11 @@ internal sealed partial class JintRealm : IScriptRealm
     private void DefineStandardGlobals()
     {
         var global = _engine.Global;
-        _engine.SetValue("window", global);
+        if (!_isWorker)
+        {
+            _engine.SetValue("window", global);
+        }
+
         _engine.SetValue("self", global);
 
         var console = new JsObject(_engine);
@@ -283,7 +311,7 @@ internal sealed partial class JintRealm : IScriptRealm
     {
         if (ToError(exception, _documentUrl) is { } error)
         {
-            _host.Console(ScriptConsoleLevel.Error, $"Uncaught {error.Message}", error.Url, error.Line);
+            _host.ReportError(error);
         }
     }
 
@@ -337,7 +365,7 @@ internal sealed partial class JintRealm : IScriptRealm
         foreach (var frame in _engine.Advanced.StackTrace.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var match = FramePosition().Match(frame.Trim());
-            if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl))
+            if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }
@@ -483,6 +511,9 @@ internal sealed partial class JintRealm : IScriptRealm
                 // A module whose top-level await rejected.
                 return new ScriptError(ScriptErrorKind.Runtime, rejected.Message, null, url, 0, 0) { Name = ErrorName(rejected.RejectedValue) };
 
+            case ExecutionCanceledException:
+                return new ScriptError(ScriptErrorKind.Limit, "The script was terminated.", null, url, 0, 0);
+
             case TimeoutException:
                 return new ScriptError(ScriptErrorKind.Limit, "The script ran longer than the time limit and was stopped.", null, url, 0, 0);
 
@@ -563,5 +594,8 @@ internal sealed partial class JintRealm : IScriptRealm
 
         /// <summary>The number of a callback queued as a microtask; 0 for a timer or any other callback.</summary>
         public long Microtask { get; init; }
+
+        /// <summary>A callback of the realm's own bindings (a port's messages, a worker's errors), called with the host's arguments.</summary>
+        public Action<IReadOnlyList<object?>>? Native { get; init; }
     }
 }

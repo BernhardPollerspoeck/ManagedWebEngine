@@ -44,7 +44,9 @@ public interface IScriptRealm : IDisposable
     /// <summary>
     /// Calls a callback the script handed to the host (a timer, microtask or animation frame callback) under the same limits.
     /// <paramref name="arguments"/>, if given, are passed instead of the callback's own (an animation frame's time stamp); they
-    /// follow the types of <see cref="DefineGlobal"/>.
+    /// follow the types of <see cref="DefineGlobal"/>; a message callback the realm handed over (<see cref="IScriptHost.StartPort"/>)
+    /// gets one <see cref="StructuredData"/>, a worker's error callback (<see cref="IScriptHost.StartWorker"/>) the message, the
+    /// script URL, the line and the column.
     /// </summary>
     ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null);
 
@@ -79,6 +81,22 @@ public interface IScriptRealm : IDisposable
 
     /// <summary>Releases every handle of an object group.</summary>
     void ReleaseObjectGroup(string objectGroup);
+
+    /// <summary>
+    /// The structured clone of a value (HTML StructuredSerializeWithTransfer): primitives, strings, arrays, plain objects,
+    /// Date, RegExp, Map, Set, ArrayBuffer and typed arrays, also with cycles, and message ports that are in
+    /// <paramref name="transfer"/>. The ArrayBuffers in <paramref name="transfer"/> are detached in this realm. A value that
+    /// cannot be cloned (a function, a symbol, a DOM node or any other host object, a port or buffer twice in the transfer
+    /// list, a detached buffer) throws a <see cref="Dom.DomException"/> named <c>DataCloneError</c> and nothing is detached.
+    /// <paramref name="value"/> and the transfer entries are remote objects (by handle) or values, as for <see cref="CallFunction"/>.
+    /// </summary>
+    StructuredData Serialize(ScriptArgument value, IReadOnlyList<ScriptArgument>? transfer = null);
+
+    /// <summary>
+    /// The value of <paramref name="data"/> recreated in this realm (HTML StructuredDeserialize), possibly made by another
+    /// realm on another thread; returned as <see cref="EvaluateValue"/> returns a value.
+    /// </summary>
+    ScriptValue Deserialize(StructuredData data, ScriptValueOptions options);
 }
 
 /// <summary>
@@ -197,6 +215,19 @@ public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
     /// engine thread, without locks). Null: a realm without DOM (no <c>document</c> global).
     /// </summary>
     public Document? Document { get; init; }
+
+    /// <summary>
+    /// Set: the realm is a dedicated worker's global scope (without <see cref="Document"/>): <c>self</c> (no <c>window</c>),
+    /// <c>name</c>, <c>postMessage</c>, <c>onmessage</c>, <c>close</c> and <c>importScripts</c>, the event interfaces and
+    /// the network interfaces; messages to the scope arrive on <see cref="ScriptWorkerScope.Port"/>.
+    /// </summary>
+    public ScriptWorkerScope? Worker { get; init; }
+
+    /// <summary>
+    /// Canceled: the running script, callback or listener stops at once (<c>worker.terminate()</c>) and comes back as a
+    /// <see cref="ScriptErrorKind.Limit"/>; every later one stops at once too.
+    /// </summary>
+    public CancellationToken Cancellation { get; init; }
 }
 
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>
@@ -362,6 +393,51 @@ public interface IScriptHost
     /// are not restricted yet (CORS comes with the epic Security).
     /// </summary>
     Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort);
+
+    // Workers and messaging (#1197).
+
+    /// <summary>
+    /// An uncaught error of a listener or callback the realm called itself (HTML "report the exception"): by default a console
+    /// error (<c>"Uncaught "</c> and the message; a hit limit with its message only). In a worker it also fires the error
+    /// event at the Worker object.
+    /// </summary>
+    void ReportError(ScriptError error) =>
+        Console(ScriptConsoleLevel.Error, error.Kind == ScriptErrorKind.Limit ? error.Message : $"Uncaught {error.Message}", error.Url,
+            error.Line);
+
+    /// <summary>
+    /// <c>new Worker(url, options)</c>: starts a dedicated worker for the script at <paramref name="url"/> (absolute, resolved by
+    /// the realm) on a thread of its own, with a realm of its own. Its uncaught errors call <paramref name="onError"/> on this
+    /// realm's thread (message, script URL, line, column) and its console calls reach the page's console under the worker's
+    /// script URL. The returned worker's port is not started yet (<see cref="StartPort"/>).
+    /// </summary>
+    IScriptWorker StartWorker(string url, ScriptWorkerOptions options, ScriptCallback onError) =>
+        throw new NotSupportedException("This host does not run workers.");
+
+    /// <summary><c>new MessageChannel()</c>: two entangled ports, not started yet.</summary>
+    (IScriptMessagePort Port1, IScriptMessagePort Port2) CreateMessageChannel() =>
+        throw new NotSupportedException("This host has no message channels.");
+
+    /// <summary>
+    /// Starts delivering the messages of <paramref name="port"/> to this realm: each one (also those that arrived before)
+    /// as a task of its own on this realm's thread, <see cref="IScriptRealm.Invoke"/> of <paramref name="onMessage"/> with the
+    /// <see cref="StructuredData"/>, then a microtask checkpoint. Null stops delivering: messages wait until it is started
+    /// again, in this realm or, after a transfer, in another one.
+    /// </summary>
+    void StartPort(IScriptMessagePort port, ScriptCallback? onMessage) =>
+        throw new NotSupportedException("This host has no message channels.");
+
+    /// <summary>
+    /// <c>importScripts(url)</c> in a worker: the classic script at <paramref name="url"/>, fetched through the page's loader
+    /// while the worker's thread waits (at most the time left of the running script's time limit); null if it could not be
+    /// loaded.
+    /// </summary>
+    ScriptSource? ImportScript(string url) => null;
+
+    /// <summary><c>close()</c> in a worker: the worker ends after the running task; nothing is delivered to it any more.</summary>
+    void CloseWorker()
+    {
+    }
 }
 
 /// <summary>
