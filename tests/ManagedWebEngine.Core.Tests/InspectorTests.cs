@@ -301,7 +301,15 @@ public sealed class InspectorTests : IAsyncDisposable
         _connection = InProcessEngine.Start(services);
         _messages = _connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
         await SendAsync(new CreatePage(Page, Width, Height, 1));
-        await SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(html)));
+        var url = "data:text/html," + Uri.EscapeDataString(html);
+        if (scripts)
+        {
+            var file = Path.Combine(Path.GetTempPath(), $"mwe-inspector-{Guid.NewGuid():N}.html");
+            File.WriteAllText(file, html);
+            url = new Uri(file).AbsoluteUri;
+        }
+
+        await SendAsync(new Navigate(Page, new NavigationId(1), url));
         await ReadUntilAsync(m => m is LoadStateChanged { State: LoadState.Complete });
     }
 

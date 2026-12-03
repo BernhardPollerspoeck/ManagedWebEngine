@@ -227,16 +227,18 @@ public sealed class WindowScreenshotTests
                 devTools.Tabs.SelectedIndex = 3;
                 RunUntil(window, () => devTools.ScriptList.Items.Count > 0);
 
-                // A breakpoint on "var doubled" (line 6 of the page): the next tick pauses there.
-                devTools.ToggleBreakpoint(6);
+                // A breakpoint on "var doubled" (its line in the page, as the source view numbers it): the next tick pauses there.
+                var script = (DebuggerScriptParsed)((global::Avalonia.Controls.ListBoxItem)devTools.ScriptList.Items[0]!).Tag!;
+                var line = script.LineOffset + 1 + Array.FindIndex(script.Source.Split('\n'), l => l.Contains("var doubled", StringComparison.Ordinal));
+                devTools.ToggleBreakpoint(line);
                 RunUntil(window, () => devTools.PausedBanner.IsVisible
                     && devTools.Scopes.Items.OfType<global::Avalonia.Controls.TreeViewItem>().FirstOrDefault() is { } local
                     && local.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Any(i => i.Header is string text && text.StartsWith("count", StringComparison.Ordinal)));
-                Assert.True(devTools.PausedBanner.IsVisible);
+                Assert.True(devTools.PausedBanner.IsVisible, $"Not paused; line offset {script.LineOffset}, breakpoint on line {line}.");
                 Assert.StartsWith("tick", (string)((global::Avalonia.Controls.ListBoxItem)devTools.CallStack.Items[0]!).Content!, StringComparison.Ordinal);
                 var file = Save(window, "inspector-sources.png");
 
-                devTools.ToggleBreakpoint(6);
+                devTools.ToggleBreakpoint(line);
                 devTools.ResumeOrPause();
                 RunUntil(window, () => !devTools.PausedBanner.IsVisible);
                 window.Close();
