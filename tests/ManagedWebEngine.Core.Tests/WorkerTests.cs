@@ -147,16 +147,20 @@ public sealed class WorkerTests
     {
         var lines = await RunAsync("""
             const w = new Worker('/throw.js');
+            let errors = 0;
             w.onerror = (e) => {
               log('error event', e instanceof ErrorEvent, e.message, new URL(e.filename).pathname, e.lineno, e.cancelable);
-              log('done');
+              if (++errors === 1) w.postMessage('throw in the handler');
+              else log('done');
             };
-            """, ("/throw.js", "console.warn('about to throw');\nthrow new Error('boom');"));
+            """, ("/throw.js", "console.warn('about to throw');\nonmessage = () => { throw new TypeError('in handler'); };\nthrow new Error('boom');"));
 
         Assert.Equal([
             "about to throw [/throw.js]",
             "Uncaught Error: boom [/throw.js]",
-            "error event true Uncaught Error: boom /throw.js 2 true",
+            "error event true Uncaught Error: boom /throw.js 3 true",
+            "Uncaught TypeError: in handler [/throw.js]",
+            "error event true Uncaught TypeError: in handler /throw.js 2 true",
         ], lines);
     }
 

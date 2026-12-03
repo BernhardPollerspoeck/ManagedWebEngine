@@ -48,6 +48,8 @@ internal sealed partial class ScriptRunner
 
     void IScriptHost.CloseWorker() => _worker?.Close();
 
+    void IScriptHost.ReportError(ScriptError error) => Report(new ScriptResult(error));
+
     /// <summary>A message or a worker's error as a task of its own: the callback under the limits, then a microtask checkpoint.</summary>
     private void Deliver(ScriptCallback callback, IReadOnlyList<object?> arguments)
     {

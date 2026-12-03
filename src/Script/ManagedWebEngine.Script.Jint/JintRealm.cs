@@ -221,8 +221,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
         catch (Exception exception) when ((outermost || exception is JavaScriptException) && ToError(exception, _documentUrl) is { } error)
         {
-            var text = error.Kind == ScriptErrorKind.Limit ? error.Message : $"Uncaught {error.Message}";
-            _host.Console(ScriptConsoleLevel.Error, text, error.Url, error.Line);
+            _host.ReportError(error);
             return JsValue.Undefined;
         }
         finally
@@ -312,7 +311,7 @@ internal sealed partial class JintRealm : IScriptRealm
     {
         if (ToError(exception, _documentUrl) is { } error)
         {
-            _host.Console(ScriptConsoleLevel.Error, $"Uncaught {error.Message}", error.Url, error.Line);
+            _host.ReportError(error);
         }
     }
 

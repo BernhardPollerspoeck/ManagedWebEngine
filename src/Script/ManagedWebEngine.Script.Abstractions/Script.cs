@@ -397,6 +397,15 @@ public interface IScriptHost
     // Workers and messaging (#1197).
 
     /// <summary>
+    /// An uncaught error of a listener or callback the realm called itself (HTML "report the exception"): by default a console
+    /// error (<c>"Uncaught "</c> and the message; a hit limit with its message only). In a worker it also fires the error
+    /// event at the Worker object.
+    /// </summary>
+    void ReportError(ScriptError error) =>
+        Console(ScriptConsoleLevel.Error, error.Kind == ScriptErrorKind.Limit ? error.Message : $"Uncaught {error.Message}", error.Url,
+            error.Line);
+
+    /// <summary>
     /// <c>new Worker(url, options)</c>: starts a dedicated worker for the script at <paramref name="url"/> (absolute, resolved by
     /// the realm) on a thread of its own, with a realm of its own. Its uncaught errors call <paramref name="onError"/> on this
     /// realm's thread (message, script URL, line, column) and its console calls reach the page's console under the worker's
