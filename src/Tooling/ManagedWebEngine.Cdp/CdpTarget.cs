@@ -30,7 +30,9 @@ internal sealed class CdpTarget
 
     // DOM node ids of the DOM domain: each stands for a remote object of the current document.
     private readonly Dictionary<int, string> _nodes = [];
-    private int _lastNode;
+    // Node id 1 is the document (DOM.getDocument); the ids handed out for other nodes start after it.
+    private const int DocumentNode = 1;
+    private int _lastNode = DocumentNode;
     private readonly List<(Func<CdpFrame, bool> Match, TaskCompletionSource<CdpFrame> Waiter)> _frameWaiters = [];
     private long _currentNavigation;
     private string _url = "about:blank";
@@ -412,6 +414,7 @@ internal sealed class CdpTarget
                         }
 
                         _nodes.Clear();
+                        _lastNode = DocumentNode;
                         _url = committed.Url;
                         _loaderId = _loaders.GetValueOrDefault(committed.Navigation.Value) ?? CdpBrowser.NewId();
                         _scrollX = _scrollY = 0;

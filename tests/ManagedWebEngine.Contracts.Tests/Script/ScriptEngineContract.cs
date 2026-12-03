@@ -533,7 +533,7 @@ public abstract class ScriptEngineContract
     {
         var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
         document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
-        host = new RecordingHost();
+        host = new RecordingHost { Document = document };
         return CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host) { Document = document });
     }
 
@@ -587,6 +587,152 @@ public abstract class ScriptEngineContract
         Assert.True(result.Succeeded, result.Error?.Message);
         Assert.Empty(host.Requests);
         Assert.Equal(["InvalidAccessError", "https://h.test:8080/b?c=1&e=f+g#d https://h.test:8080 /b", "ä€ 1, 2"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void Evaluate_value_returns_primitives_by_value_and_objects_by_value_or_as_handles()
+    {
+        var (realm, _) = CreateRealm();
+        ScriptValue Value(string expression, bool byValue = false)
+        {
+            var evaluation = realm.EvaluateValue(expression, new ScriptValueOptions(byValue)).Settled();
+            Assert.Null(evaluation.Exception);
+            return evaluation.Value!;
+        }
+
+        Assert.Equal(new ScriptValue("number", Description: "3", Json: "3"), Value("1 + 2"));
+        Assert.Equal(new ScriptValue("string", Json: "\"a\""), Value("'a'"));
+        Assert.Equal(new ScriptValue("boolean", Json: "true"), Value("true"));
+        Assert.Equal(new ScriptValue("undefined"), Value("undefined"));
+        Assert.Equal(new ScriptValue("object", Subtype: "null", Json: "null"), Value("null"));
+        Assert.Equal(new ScriptValue("number", Description: "NaN", Unserializable: "NaN"), Value("0 / 0"));
+        Assert.Equal("-0", Value("-0").Unserializable);
+        Assert.Equal("-Infinity", Value("-1 / 0").Unserializable);
+        Assert.Equal(new ScriptValue("bigint", Description: "5n", Unserializable: "5n"), Value("5n"));
+        Assert.Equal(new ScriptValue("object", ClassName: "Object", Description: "Object", Json: "{\"a\":[1,\"x\"]}"), Value("({ a: [1, 'x'] })", byValue: true));
+
+        var array = Value("[10, 20]");
+        Assert.Equal(("object", "array", "Array", "Array(2)"), (array.Type, array.Subtype, array.ClassName, array.Description));
+        Assert.NotNull(array.ObjectId);
+        Assert.Null(array.Json);
+        var function = Value("(function named() {})");
+        Assert.Equal(("function", "Function"), (function.Type, function.ClassName));
+        Assert.Equal("promise", Value("Promise.resolve(1)").Subtype);
+        Assert.Equal("error", Value("new RangeError('r')").Subtype);
+    }
+
+    [Fact]
+    public void Handles_are_called_on_listed_and_released_singly_and_by_group()
+    {
+        var (realm, _) = CreateRealm();
+        var array = realm.EvaluateValue("[10, 20]", new ScriptValueOptions(ObjectGroup: "g")).Settled().Value!;
+        var other = realm.EvaluateValue("({ k: 'v' })", new ScriptValueOptions(ObjectGroup: "g")).Settled().Value!;
+        var single = realm.EvaluateValue("({ s: 1 })", new ScriptValueOptions()).Settled().Value!;
+
+        var sum = realm.CallFunction("function(a, b, c) { return this[0] + a + b + (c === undefined ? 0 : 1000); }",
+            new ScriptArgument(ObjectId: array.ObjectId), [new ScriptArgument(Json: "1"), new ScriptArgument(Unserializable: "-0"),
+                ScriptArgument.Undefined], new ScriptValueOptions(ReturnByValue: true)).Settled();
+        Assert.Equal("11", sum.Value!.Json);
+        var keys = realm.CallFunction("(o) => Object.keys(o)", ScriptArgument.Undefined, [new ScriptArgument(ObjectId: other.ObjectId)],
+            new ScriptValueOptions(ReturnByValue: true)).Settled();
+        Assert.Equal("[\"k\"]", keys.Value!.Json);
+        var notAFunction = realm.CallFunction("42", ScriptArgument.Undefined, [], new ScriptValueOptions()).Settled();
+        Assert.Equal("TypeError", notAFunction.Exception!.Name);
+
+        var own = realm.GetProperties(array.ObjectId!, ownProperties: true, null)!;
+        Assert.Equal(["0", "1", "length"], own.Select(p => p.Name));
+        Assert.Equal("20", own[1].Value.Json);
+        Assert.All(own, p => Assert.True(p.IsOwn));
+        var all = realm.GetProperties(array.ObjectId!, ownProperties: false, null)!;
+        Assert.Contains(all, p => p.Name == "push" && !p.IsOwn && p.Value.Type == "function");
+
+        realm.ReleaseObject(single.ObjectId!);
+        Assert.Null(realm.GetProperties(single.ObjectId!, true, null));
+        Assert.NotNull(realm.GetProperties(array.ObjectId!, true, null));
+        realm.ReleaseObjectGroup("g");
+        Assert.Null(realm.GetProperties(array.ObjectId!, true, null));
+        Assert.Null(realm.GetProperties(other.ObjectId!, true, null));
+        var released = realm.CallFunction("function() { return 1; }", new ScriptArgument(ObjectId: array.ObjectId), [], new ScriptValueOptions()).Settled();
+        Assert.NotNull(released.Exception);
+    }
+
+    [Fact]
+    public void Thrown_and_rejected_values_come_back_as_the_exception_with_the_thrown_value()
+    {
+        var (realm, _) = CreateRealm();
+
+        var thrown = realm.EvaluateValue("null.x", new ScriptValueOptions()).Settled();
+        Assert.Null(thrown.Value);
+        Assert.Equal(("TypeError", ScriptErrorKind.Runtime), (thrown.Exception!.Name, thrown.Exception.Kind));
+        Assert.Equal(("object", "error", "TypeError"), (thrown.ExceptionValue!.Type, thrown.ExceptionValue.Subtype, thrown.ExceptionValue.ClassName));
+        Assert.StartsWith("TypeError: ", thrown.ExceptionValue.Description, StringComparison.Ordinal);
+
+        var number = realm.EvaluateValue("throw 1", new ScriptValueOptions()).Settled();
+        Assert.Equal(new ScriptValue("number", Description: "1", Json: "1"), number.ExceptionValue);
+
+        var syntax = realm.EvaluateValue("1 +", new ScriptValueOptions()).Settled();
+        Assert.Equal(ScriptErrorKind.Syntax, syntax.Exception!.Kind);
+
+        var rejected = realm.EvaluateValue("Promise.reject(new Error('no'))", new ScriptValueOptions(AwaitPromise: true));
+        Assert.True(rejected.IsCompleted);
+        Assert.Equal("Uncaught (in promise) Error: no", rejected.Settled().Exception!.Message);
+        Assert.Equal("Error: no", rejected.Settled().ExceptionValue!.Description!.Split('\n')[0]);
+    }
+
+    [Fact]
+    public void An_awaited_promise_settles_when_the_timer_that_resolves_it_runs_and_fails_when_the_realm_is_disposed()
+    {
+        var (realm, host) = CreateRealm();
+
+        var awaited = realm.EvaluateValue("new Promise(r => setTimeout(() => r(7), 5))", new ScriptValueOptions(ReturnByValue: true, AwaitPromise: true));
+        Assert.False(awaited.IsCompleted);
+        Assert.True(realm.Invoke(host.Timers[0].Callback).Succeeded);
+        Assert.True(awaited.IsCompleted);
+        Assert.Equal("7", awaited.Settled().Value!.Json);
+
+        var call = realm.CallFunction("async () => { await null; return 'done'; }", ScriptArgument.Undefined, [],
+            new ScriptValueOptions(ReturnByValue: true, AwaitPromise: true));
+        Assert.True(call.IsCompleted);
+        Assert.Equal("\"done\"", call.Settled().Value!.Json);
+
+        var never = realm.EvaluateValue("new Promise(() => {})", new ScriptValueOptions(AwaitPromise: true));
+        Assert.False(never.IsCompleted);
+        realm.Dispose();
+        Assert.True(never.IsCompleted);
+        Assert.Equal("Execution context was destroyed.", never.Settled().Exception!.Message);
+    }
+
+    [Fact]
+    public void Promise_jobs_a_callback_queues_run_after_it()
+    {
+        var (realm, host) = CreateRealm();
+        realm.Evaluate(new ScriptSource("setTimeout(() => Promise.resolve().then(() => console.log('then')), 0);", Url));
+
+        Assert.True(realm.Invoke(host.Timers[0].Callback).Succeeded);
+
+        Assert.Equal(["then"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void Nodes_hit_testing_visibility_and_performance_now_go_through_the_host()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var node = realm.EvaluateValue("document.body", new ScriptValueOptions()).Settled().Value!;
+        Assert.Equal(("node", "HTMLBodyElement", "body"), (node.Subtype, node.ClassName, node.Description));
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const box = document.createElement('div');
+            document.body.appendChild(box);
+            box.setAttribute('data-nobox', '');
+            console.log(document.elementFromPoint(3, 4).localName, document.elementsFromPoint(3, 4).map(e => e.localName).join(','));
+            console.log(document.body.checkVisibility(), box.checkVisibility());
+            console.log(typeof performance.now(), performance.now() >= 0);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["point 3 4", "point 3 4"], host.Window);
+        Assert.Equal(["body body,html", "true false", "number true"],
             host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
@@ -696,7 +842,16 @@ public abstract class ScriptEngineContract
         public IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement) =>
             new Dictionary<string, string> { ["color"] = "rgb(0, 128, 0)", ["display"] = "block" };
 
-        public ElementLayout? GetElementLayout(Element element) =>
+        /// <summary>The document of a DOM realm; this host's hit test finds its body at every point.</summary>
+        public Document? Document { get; set; }
+
+        public Element? ElementFromPoint(double x, double y)
+        {
+            Window.Add($"point {x} {y}");
+            return Document?.Body;
+        }
+
+        public ElementLayout? GetElementLayout(Element element) => element.HasAttribute("data-nobox") ? null :
             new([new Primitives.Rect(10, 20, 100, 50)], null, new Primitives.Rect(10, 20, 100, 50), new Primitives.Rect(1, 1, 98, 48), 0, 0, 98, 48);
 
         public void ScrollElement(Element element, double left, double top) => Window.Add($"scrollElement {left} {top}");
@@ -751,4 +906,14 @@ public abstract class ScriptEngineContract
 public sealed class JintScriptEngineContract : ScriptEngineContract
 {
     protected override IScriptEngine CreateEngine() => new ManagedWebEngine.Script.Jint.JintScriptEngine();
+}
+
+/// <summary>The evaluation of a task that must have completed already (the realm settles it synchronously or in a callback).</summary>
+internal static class ScriptEvaluationTasks
+{
+    public static ScriptEvaluation Settled(this Task<ScriptEvaluation> task)
+    {
+        Assert.True(task.IsCompleted, "The evaluation has not settled.");
+        return task.GetAwaiter().GetResult();
+    }
 }

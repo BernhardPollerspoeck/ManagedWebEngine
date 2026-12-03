@@ -95,12 +95,6 @@ public sealed record GetAccessibilityTree(PageId Page, long RequestId) : HostMes
 public sealed record PerformAccessibilityAction(PageId Page, int Node, AccessibilityAction Action) : HostMessage(Page);
 
 /// <summary>
-/// The host went back or forward (or <c>history.go</c>) to an entry of its history that the shown document added itself
-/// (<see cref="HistoryEntryChanged"/>): the engine does not load anything, it sets the document's URL to Url and
-/// <c>history.state</c> to State (the serialized state of the entry, null for none) and fires <c>popstate</c>, and
-/// <c>hashchange</c> when only the fragment changed. An entry of another document is reached with <see cref="Navigate"/>.
-/// </summary>
-/// <summary>
 /// Evaluates an expression in the page's script realm for a tool (CDP Runtime.evaluate); answered by
 /// <see cref="ScriptEvaluated"/> with the same request id. <paramref name="AwaitPromise"/> waits for a returned promise.
 /// </summary>
@@ -142,6 +136,12 @@ public sealed record SetInitScripts(PageId Page, InitScript[] Scripts) : HostMes
 /// <summary>A script of <see cref="SetInitScripts"/>: its source text.</summary>
 public readonly record struct InitScript(string Source);
 
+/// <summary>
+/// The host went back or forward (or <c>history.go</c>) to an entry of its history that the shown document added itself
+/// (<see cref="HistoryEntryChanged"/>): the engine does not load anything, it sets the document's URL to Url and
+/// <c>history.state</c> to State (the serialized state of the entry, null for none) and fires <c>popstate</c>, and
+/// <c>hashchange</c> when only the fragment changed. An entry of another document is reached with <see cref="Navigate"/>.
+/// </summary>
 public sealed record PopState(PageId Page, string Url, string? State) : HostMessage(Page);
 
 /// <summary>
@@ -258,10 +258,6 @@ public readonly record struct PageTextLink(int Index, string Text, string Href, 
 public sealed record DocumentSerialized(PageId Page, long RequestId, string Html) : EngineMessage(Page);
 
 /// <summary>
-/// The user copied the selection (Ctrl+C); the host puts Text on the system clipboard (the engine owns no clipboard). Text is
-/// the selected text as rendered: white space collapsed, block boundaries and forced line breaks as line feeds.
-/// </summary>
-/// <summary>
 /// The answer to <see cref="EvaluateScript"/> and <see cref="CallScriptFunction"/>: the value, or the exception the script
 /// threw (then <paramref name="Result"/> is null).
 /// </summary>
@@ -294,6 +290,10 @@ public readonly record struct RemoteProperty(string Name, RemoteValue Value, boo
 /// <summary>An exception of an evaluation: its text ("Uncaught TypeError: ..."), position (0-based, as CDP) and the thrown value.</summary>
 public readonly record struct RemoteException(string Text, string Url, int Line, int Column, RemoteValue? Exception);
 
+/// <summary>
+/// The user copied the selection (Ctrl+C); the host puts Text on the system clipboard (the engine owns no clipboard). Text is
+/// the selected text as rendered: white space collapsed, block boundaries and forced line breaks as line feeds.
+/// </summary>
 public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
 
 /// <summary>

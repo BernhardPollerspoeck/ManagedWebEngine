@@ -53,7 +53,22 @@ internal sealed partial class Page
         }
 
         // An awaited promise settles in a later task of the engine thread; the answer goes out then.
-        _ = evaluate(scripts).ContinueWith(task => Publish(ToMessage(requestId, task.Result)), TaskContinuationOptions.ExecuteSynchronously);
+        // A faulted evaluation (an exception the realm does not turn into a script error) still gets an answer.
+        Task<ScriptEvaluation> evaluation;
+        try
+        {
+            evaluation = evaluate(scripts);
+        }
+        catch (Exception exception)
+        {
+            evaluation = Task.FromException<ScriptEvaluation>(exception);
+        }
+
+        _ = evaluation.ContinueWith(task => Publish(task.IsCompletedSuccessfully
+                ? ToMessage(requestId, task.Result)
+                : new ScriptEvaluated(_id, requestId, null, new RemoteException(
+                    $"Uncaught {task.Exception?.GetBaseException().Message ?? "The evaluation was cancelled."}", string.Empty, 0, 0, null))),
+            TaskContinuationOptions.ExecuteSynchronously);
     }
 
     private ScriptEvaluated ToMessage(long requestId, ScriptEvaluation evaluation) =>

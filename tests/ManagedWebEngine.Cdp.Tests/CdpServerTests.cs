@@ -200,6 +200,19 @@ public sealed class CdpServerTests : IAsyncLifetime
         var rejected = await Evaluate("Promise.reject(new Error('no'))", awaitPromise: true);
         Assert.Equal("Error: no", rejected["exceptionDetails"]!["exception"]!["description"]!.GetValue<string>().Split('\n')[0]);
 
+        // Node 1 stays the document: nodes found from it get ids of their own, and a second query searches the document again.
+        var root = (await client.SendAsync("DOM.getDocument", sessionId: sessionId))["root"]!["nodeId"]!.GetValue<int>();
+        var link = (await client.SendAsync("DOM.querySelector", new JsonObject { ["nodeId"] = root, ["selector"] = "a" }, sessionId))["nodeId"]!.GetValue<int>();
+        var image = (await client.SendAsync("DOM.querySelector", new JsonObject { ["nodeId"] = root, ["selector"] = "img" }, sessionId))["nodeId"]!.GetValue<int>();
+        Assert.Equal(1, root);
+        Assert.True(link > 1 && image > link, $"{link} {image}");
+        var linkNode = await client.SendAsync("DOM.describeNode", new JsonObject { ["nodeId"] = link }, sessionId);
+        Assert.Equal("A", linkNode["node"]!["nodeName"]!.GetValue<string>());
+        var box = await client.SendAsync("DOM.getBoxModel", new JsonObject { ["nodeId"] = link }, sessionId);
+        Assert.Equal(200, box["model"]!["width"]!.GetValue<int>());
+        var documentNode = await client.SendAsync("DOM.describeNode", new JsonObject { ["nodeId"] = root }, sessionId);
+        Assert.Equal("#document", documentNode["node"]!["nodeName"]!.GetValue<string>());
+
         // Console calls arrive as Runtime.consoleAPICalled.
         var console = client.WaitForEventAsync("Runtime.consoleAPICalled", sessionId);
         await Evaluate("console.warn('careful')");
