@@ -295,6 +295,12 @@ public interface IScriptHost
     /// <summary>The viewport: <c>innerWidth</c>, <c>innerHeight</c>, <c>devicePixelRatio</c>, <c>scrollX</c> and <c>scrollY</c>.</summary>
     ScriptViewport GetViewport();
 
+    /// <summary>
+    /// The element at a point of the viewport (CSS px), the topmost one the hit test finds; null outside the document or
+    /// before its first layout (document.elementFromPoint).
+    /// </summary>
+    Element? ElementFromPoint(double x, double y) => null;
+
     /// <summary><c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm): clamped by the engine.</summary>
     void ScrollViewport(double x, double y);
 

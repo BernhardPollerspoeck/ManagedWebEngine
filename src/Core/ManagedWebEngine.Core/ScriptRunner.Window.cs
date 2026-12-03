@@ -369,6 +369,24 @@ internal sealed partial class ScriptRunner
         _context?.ScrollTo(new Point((float)x, (float)y));
     }
 
+    Element? IScriptHost.ElementFromPoint(double x, double y)
+    {
+        UpdateLayout();
+        if (_context?.Fragments is not { } fragments || !double.IsFinite(x) || !double.IsFinite(y))
+        {
+            return null;
+        }
+
+        var scroll = _context.Scroll;
+        var node = _context.Pipeline.HitTest(fragments, new Point((float)x + scroll.X, (float)y + scroll.Y), scroll, _context.ElementScroll);
+        while (node is not null and not Element)
+        {
+            node = node.ParentNode;
+        }
+
+        return node as Element;
+    }
+
     int IScriptHost.RequestAnimationFrame(ScriptCallback callback)
     {
         var id = ++_lastAnimationFrameId;

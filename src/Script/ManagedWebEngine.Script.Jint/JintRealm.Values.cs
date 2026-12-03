@@ -116,6 +116,9 @@ internal sealed partial class JintRealm
         {
             _engine.Constraints.Reset();
             value = evaluate();
+
+            // Jint runs promise jobs after a script but not after a call (callFunctionOn of an async function).
+            _engine.Advanced.ProcessTasks();
         }
         catch (Exception exception) when (ToError(exception, _documentUrl) is { } error)
         {
@@ -157,6 +160,7 @@ internal sealed partial class JintRealm
         {
             _engine.Constraints.Reset();
             _engine.Invoke(value.AsObject().Get("then"), value, [onFulfilled, onRejected]);
+            _engine.Advanced.ProcessTasks();
         }
         finally
         {
@@ -300,8 +304,13 @@ internal sealed partial class JintRealm
 
         if (value is ObjectInstance error && _engine.Intrinsics.Error.Get("prototype") is ObjectInstance errorPrototype && InheritsFrom(error, errorPrototype))
         {
+            // As V8's: "TypeError: message" and the stack below it (Jint's stack has the frames only).
+            var message = error.Get("message");
+            var head = message.IsUndefined() ? className : $"{ErrorName(value) ?? className}: {TypeConverter.ToString(message)}";
             var stack = error.Get("stack");
-            return ("error", className, stack.IsString() ? stack.ToString() : Display(value));
+            return ("error", className, stack.IsString() && stack.ToString().Length > 0 && !stack.ToString().StartsWith(head, StringComparison.Ordinal)
+                ? $"{head}\n{stack}"
+                : head);
         }
 
         return (null, className, className);

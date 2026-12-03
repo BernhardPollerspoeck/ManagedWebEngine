@@ -119,7 +119,7 @@ public sealed class CdpServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Unknown_methods_and_runtime_evaluate_answer_with_errors()
+    public async Task Unknown_methods_and_page_methods_without_a_session_answer_with_errors()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var client = await CdpTestClient.ConnectAsync(_server.BrowserWebSocketUrl, ct);
@@ -128,9 +128,84 @@ public sealed class CdpServerTests : IAsyncLifetime
         Assert.Equal(-32601, unknown["error"]!["code"]!.GetValue<int>());
         Assert.Equal("'Foo.bar' wasn't found", unknown["error"]!["message"]!.GetValue<string>());
 
-        await client.SendAsync("Runtime.enable");
+        // The browser target has no realm: Runtime belongs to a page session.
         var evaluate = await client.SendRawAsync("Runtime.evaluate", new JsonObject { ["expression"] = "1 + 1" });
-        Assert.Equal("JavaScript not available yet", evaluate["error"]!["message"]!.GetValue<string>());
+        Assert.Equal("'Runtime.evaluate' wasn't found", evaluate["error"]!["message"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Runtime_evaluate_returns_values_remote_objects_and_exceptions_and_console_calls_arrive()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await CdpTestClient.ConnectAsync(_server.BrowserWebSocketUrl, ct);
+        var targetId = (await client.SendAsync("Target.createTarget", new JsonObject { ["url"] = "about:blank" }))["targetId"]!.GetValue<string>();
+        var sessionId = (await client.SendAsync("Target.attachToTarget",
+            new JsonObject { ["targetId"] = targetId, ["flatten"] = true }))["sessionId"]!.GetValue<string>();
+        await client.SendAsync("Page.enable", sessionId: sessionId);
+        var loaded = client.WaitForEventAsync("Page.loadEventFired", sessionId);
+        await client.SendAsync("Page.navigate", new JsonObject { ["url"] = IndexUrl }, sessionId);
+        await loaded;
+        var contextCreated = client.WaitForEventAsync("Runtime.executionContextCreated", sessionId);
+        await client.SendAsync("Runtime.enable", sessionId: sessionId);
+        var context = (await contextCreated)["context"]!;
+        Assert.True(context["auxData"]!["isDefault"]!.GetValue<bool>());
+        Assert.Equal(targetId, context["auxData"]!["frameId"]!.GetValue<string>());
+
+        async Task<JsonObject> Evaluate(string expression, bool byValue = false, bool awaitPromise = false) =>
+            await client.SendAsync("Runtime.evaluate", new JsonObject
+            {
+                ["expression"] = expression, ["returnByValue"] = byValue, ["awaitPromise"] = awaitPromise,
+            }, sessionId);
+
+        // Primitives come by value, as in Chrome.
+        Assert.Equal("""{"result":{"type":"number","value":2,"description":"2"}}""", (await Evaluate("1 + 1")).ToJsonString());
+        Assert.Equal("""{"result":{"type":"string","value":"CDP index"}}""", (await Evaluate("document.title")).ToJsonString());
+        Assert.Equal("""{"result":{"type":"undefined"}}""", (await Evaluate("undefined")).ToJsonString());
+        Assert.Equal("""{"result":{"type":"number","unserializableValue":"NaN","description":"NaN"}}""", (await Evaluate("0/0")).ToJsonString());
+        Assert.Equal("""{"result":{"type":"object","subtype":"null","value":null}}""", (await Evaluate("null")).ToJsonString());
+        Assert.Equal("""{"result":{"type":"object","className":"Object","value":{"a":[1,"x"]},"description":"Object"}}""",
+            (await Evaluate("({ a: [1, 'x'] })", byValue: true)).ToJsonString());
+
+        // Objects come as remote objects, with their properties.
+        var element = (await Evaluate("document.querySelector('a')"))["result"]!;
+        Assert.Equal("node", element["subtype"]!.GetValue<string>());
+        Assert.Equal("HTMLAnchorElement", element["className"]!.GetValue<string>());
+        Assert.Equal("a", element["description"]!.GetValue<string>());
+        var array = (await Evaluate("[10, 20]"))["result"]!;
+        Assert.Equal("Array(2)", array["description"]!.GetValue<string>());
+        var properties = await client.SendAsync("Runtime.getProperties",
+            new JsonObject { ["objectId"] = array["objectId"]!.GetValue<string>(), ["ownProperties"] = true }, sessionId);
+        Assert.Contains(properties["result"]!.AsArray(), p => p!["name"]!.GetValue<string>() == "1"
+            && p["value"]!["value"]!.GetValue<int>() == 20);
+        var called = await client.SendAsync("Runtime.callFunctionOn", new JsonObject
+        {
+            ["functionDeclaration"] = "function(i) { return this[i] + 1; }",
+            ["objectId"] = array["objectId"]!.GetValue<string>(),
+            ["arguments"] = new JsonArray(new JsonObject { ["value"] = 0 }),
+        }, sessionId);
+        Assert.Equal(11, called["result"]!["value"]!.GetValue<int>());
+        await client.SendAsync("Runtime.releaseObject", new JsonObject { ["objectId"] = array["objectId"]!.GetValue<string>() }, sessionId);
+        var released = await client.SendRawAsync("Runtime.getProperties",
+            new JsonObject { ["objectId"] = array["objectId"]!.GetValue<string>() }, sessionId);
+        Assert.NotNull(released["error"]);
+
+        // Exceptions come as exception details with the thrown value.
+        var thrown = await Evaluate("null.x");
+        Assert.Equal("error", thrown["exceptionDetails"]!["exception"]!["subtype"]!.GetValue<string>());
+        Assert.StartsWith("Uncaught TypeError", thrown["exceptionDetails"]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+
+        // Promises are awaited, also those an animation frame or a timer settles.
+        Assert.Equal(7, (await Evaluate("new Promise(r => setTimeout(() => r(7), 5))", awaitPromise: true))["result"]!["value"]!.GetValue<int>());
+        Assert.Equal("number", (await Evaluate("new Promise(r => requestAnimationFrame(r))", awaitPromise: true))["result"]!["type"]!.GetValue<string>());
+        var rejected = await Evaluate("Promise.reject(new Error('no'))", awaitPromise: true);
+        Assert.Equal("Error: no", rejected["exceptionDetails"]!["exception"]!["description"]!.GetValue<string>().Split('\n')[0]);
+
+        // Console calls arrive as Runtime.consoleAPICalled.
+        var console = client.WaitForEventAsync("Runtime.consoleAPICalled", sessionId);
+        await Evaluate("console.warn('careful')");
+        var call = await console;
+        Assert.Equal("warning", call["type"]!.GetValue<string>());
+        Assert.Equal("careful", call["args"]![0]!["value"]!.GetValue<string>());
     }
 
     [Fact]

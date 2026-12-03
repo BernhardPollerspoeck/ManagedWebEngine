@@ -242,6 +242,21 @@ internal sealed partial class DomBindings
             var rects = Host.GetElementLayout(This<Element>(t))?.ClientRects ?? [];
             return Engine.Call(_rectListFactory, JsValue.Undefined, [new JsArray(Engine, rects.Select(Rect).ToArray())]);
         });
+        // checkVisibility (CSSOM View): false without a box (display: none on it or an ancestor), and with the
+        // checkVisibilityCSS or visibilityProperty option also for visibility other than visible.
+        Method(element, "checkVisibility", 0, (t, args) =>
+        {
+            var target = This<Element>(t);
+            if (Host.GetElementLayout(target) is not { ClientRects.Length: > 0 })
+            {
+                return false;
+            }
+
+            var options = args.Length > 0 ? args[0] as ObjectInstance : null;
+            var checkCss = options is not null
+                && (TypeConverter.ToBoolean(options.Get("checkVisibilityCSS")) || TypeConverter.ToBoolean(options.Get("visibilityProperty")));
+            return !checkCss || Host.GetComputedStyle(target, null).GetValueOrDefault("visibility", "visible") == "visible";
+        });
         Method(element, "scrollIntoView", 0, (t, args) =>
         {
             var alignToTop = args.Length == 0 || args[0].IsUndefined()
