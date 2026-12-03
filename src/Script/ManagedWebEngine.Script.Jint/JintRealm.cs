@@ -57,6 +57,7 @@ internal sealed partial class JintRealm : IScriptRealm
         _engine = new Engine(engineOptions =>
         {
             engineOptions.EnableModules(new HostModuleLoader(this));
+            engineOptions.UseHostFactory(_ => new CompilationCheckingHost(options.Host));
             if (options.Cancellation.CanBeCanceled)
             {
                 engineOptions.CancellationToken(options.Cancellation);
@@ -91,6 +92,8 @@ internal sealed partial class JintRealm : IScriptRealm
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
             _ = new CanvasBindings(_engine, _host);
             _ = new WebGlBindings(_engine, _host);
+            _ = new StorageBindings(_engine, _host);
+            _ = new MediaBindings(_engine, _host);
         }
         else if (options.Worker is { } worker)
         {
@@ -368,7 +371,7 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
-                or CanvasBindings.SourceUrl or WebGlBindings.SourceUrl))
+                or CanvasBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl or MediaBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }

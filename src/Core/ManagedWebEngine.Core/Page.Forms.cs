@@ -740,6 +740,18 @@ internal sealed partial class Page
             return;
         }
 
+        // CSP form-action (and upgrade-insecure-requests) of the form's document: a refused submission does not happen.
+        var csp = BrowsingContext.CspOf(document);
+        if (Primitives.Url.TryParse(plan.Url, null, out var action))
+        {
+            action = csp.Upgrade(action!);
+            plan = plan with { Url = action.Href };
+            if (context.Refused(csp.CheckFormAction(action, document.Origin), document))
+            {
+                return;
+            }
+        }
+
         var target = plan.Target?.ToLowerInvariant();
         var destination = context.IsTop ? null : target switch
         {

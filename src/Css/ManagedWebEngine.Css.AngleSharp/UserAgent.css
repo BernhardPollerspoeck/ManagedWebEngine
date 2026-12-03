@@ -17,6 +17,9 @@ address { font-style: italic; }
 listing, plaintext, pre, xmp { font-family: monospace; white-space: pre; }
 center { text-align: center; }
 iframe { border: 2px inset; }
+video { object-fit: contain; }
+audio:not([controls]) { display: none; }
+audio { width: 300px; height: 54px; }
 hr { color: gray; border-style: inset; border-width: 1px; margin: 0.5em auto; overflow: hidden; }
 
 /* 15.3.4 Phrasing content */

@@ -32,5 +32,6 @@
     <!-- The WebGL validation layer over the fake GL of its own tests, for the WebGL bindings test (CanvasTests.cs). -->
     <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
     <Compile Include="..\ManagedWebEngine.Gpu.WebGl.Tests\FakeGles.cs" Link="FakeGles.cs" />
+    <ProjectReference Include="..\..\src\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
   </ItemGroup>
 </Project>

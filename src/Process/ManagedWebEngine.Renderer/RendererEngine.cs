@@ -18,6 +18,7 @@ using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
+using ManagedWebEngine.WebApi.Storage;
 
 namespace ManagedWebEngine.Renderer;
 
@@ -48,6 +49,8 @@ internal static class RendererEngine
             Http = network.Http,
             WebSockets = network.WebSockets,
             Cookies = network.Cookies,
+            // localStorage in memory, per renderer process.
+            Storage = new MemoryStorageBackend(),
             HttpCache = network.Cache,
             LoadFilesThroughHttp = filesThroughNetwork,
             Html = new AngleSharpHtmlParser(),

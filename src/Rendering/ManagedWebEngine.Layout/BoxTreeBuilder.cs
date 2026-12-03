@@ -15,12 +15,15 @@ public sealed partial class BoxTreeBuilder
     private readonly IFontSystem _fonts;
     private readonly ITextShaper _shaper;
     private readonly IFrameLookup? _frames;
+    private readonly IMediaLookup? _media;
 
     /// <param name="fonts">With <paramref name="shaper"/>: measures the intrinsic sizes of form controls.</param>
     /// <param name="frames">The nested documents of iframes; null leaves every iframe empty.</param>
-    public BoxTreeBuilder(IImageLookup images, IFontSystem fonts, ITextShaper shaper, IFrameLookup? frames = null)
+    /// <param name="media">The state of video and audio elements; null shows them with their poster and initial controls.</param>
+    public BoxTreeBuilder(IImageLookup images, IFontSystem fonts, ITextShaper shaper, IFrameLookup? frames = null, IMediaLookup? media = null)
     {
         _frames = frames;
+        _media = media;
         ArgumentNullException.ThrowIfNull(images);
         ArgumentNullException.ThrowIfNull(fonts);
         ArgumentNullException.ThrowIfNull(shaper);
@@ -81,6 +84,38 @@ public sealed partial class BoxTreeBuilder
         return digits > 0 && int.TryParse(text[..digits], out var parsed) ? parsed : fallback;
     }
 
+    // A video is a replaced element (#1202): the natural size is the video's once a frame shows, otherwise the poster's,
+    // otherwise none (300×150); its children (source, track, fallback content) are never rendered. An audio element with
+    // controls (the UA sheet hides one without) is a 300×54 box with only the controls.
+    private ReplacedBox BuildMedia(Element element, ComputedStyle style, IReadOnlyList<BackgroundImage?>? background)
+    {
+        var video = element.LocalName == HtmlNames.Video;
+        var content = _media is not null && _media.TryGetMedia(element, out var found) ? found : null;
+        var showsVideo = video && content is { Surface: not null, VideoSize: { Width: > 0, Height: > 0 } };
+        var controls = element.HasAttribute("controls");
+        ShapedText? label = null;
+        var ascent = 0f;
+        if (controls)
+        {
+            var state = content?.Controls;
+            var labelStyle = ComputedStyle.InheritFrom(style) with { FontSize = 12 };
+            var options = LayoutHelpers.ShapeOptionsOf(labelStyle);
+            label = _shaper.Shape(MediaControlsLayout.TimeText(state?.CurrentTime ?? 0, state?.Duration ?? double.NaN), options);
+            ascent = LayoutHelpers.MetricsOf(labelStyle, _fonts).Ascent;
+        }
+
+        var media = new MediaBoxContent(content, video, showsVideo, controls) { TimeLabel = label, TimeLabelAscent = ascent };
+        if (!video)
+        {
+            return new ReplacedBox(element, style, null, new Primitives.Size(300, 54), background) { Media = media };
+        }
+
+        var hasPoster = _images.TryGetImage(element, out var posterSize, out var poster) && posterSize is { Width: > 0, Height: > 0 };
+        var natural = showsVideo ? new Primitives.Size(content!.VideoSize!.Value.Width, content.VideoSize.Value.Height)
+            : hasPoster ? posterSize : (Primitives.Size?)null;
+        return new ReplacedBox(element, style, !showsVideo && hasPoster ? poster : null, natural, background) { Media = media };
+    }
+
     private void BuildElement(Element element, ComputedStyle parentStyle, List<Box> output, bool isRoot)
     {
         // An element without computed style (the style engine did not run for it) inherits and is inline.
@@ -114,6 +149,12 @@ public sealed partial class BoxTreeBuilder
             var drawn = _images.TryGetImage(element, out _, out var bitmap);
             var size = new Primitives.Size(CanvasDimension(element.GetAttribute("width"), 300), CanvasDimension(element.GetAttribute("height"), 150));
             output.Add(new ReplacedBox(element, style, drawn ? bitmap : null, size, background));
+            return;
+        }
+
+        if (element.IsHtml && element.LocalName is HtmlNames.Video or HtmlNames.Audio)
+        {
+            output.Add(BuildMedia(element, style, background));
             return;
         }
 

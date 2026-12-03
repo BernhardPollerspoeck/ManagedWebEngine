@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Media: video with poster and controls, audio with controls</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; }
+  video { background: #111; }
+  .row { display: flex; gap: 16px; align-items: flex-start; }
+  .cover { width: 240px; height: 240px; object-fit: cover; }
+</style>
+</head>
+<body>
+<p>A video with a poster and the engine-drawn controls (its natural size is the poster's, 400 &times; 225):</p>
+<video src="clip.mp4" poster="poster-400x225.png" controls>Fallback text that never shows</video>
+<p>object-fit: cover on the poster, and a video without poster (300 &times; 150):</p>
+<div class="row">
+  <video class="cover" poster="poster-400x225.png" controls></video>
+  <video controls><source src="clip.webm" type="video/webm"></video>
+</div>
+<p>An audio element with controls (300 &times; 54); the one without controls is not displayed:</p>
+<audio src="clip.mp3" controls></audio>
+<audio src="clip.mp3"></audio>
+<p>The end.</p>
+</body>
+</html>

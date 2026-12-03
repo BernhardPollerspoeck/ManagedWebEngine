@@ -33,6 +33,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         document.MarkSubtreeStyleDirty();
     }
 
+    public void SetStyleAttributeFilter(Document document, Func<Element, string, bool>? allow)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        _documents.GetOrCreateValue(document).StyleAttributeFilter = allow;
+        document.MarkSubtreeStyleDirty();
+    }
+
     public IReadOnlyList<MatchedStyleRule> GetMatchedRules(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
@@ -102,9 +109,12 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     private DeclarationBlock? StyleAttributeOf(Element element) =>
-        element.GetAttribute("style") is { } text && element.IsHtml
+        element.GetAttribute("style") is { } text && element.IsHtml && StyleAttributeAllowed(element, text)
             ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
             : null;
+
+    private bool StyleAttributeAllowed(Element element, string text) =>
+        !_documents.TryGetValue(element.NodeDocument, out var state) || state.StyleAttributeFilter is not { } allow || allow(element, text);
 
     /// <summary>How many elements the last <see cref="UpdateStyles"/> recomputed (for tests of the invalidation).</summary>
     internal int RestyledElements { get; private set; }
@@ -219,7 +229,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var context = new StyleContext(state.Environment, document.DocumentElement is { } root ? root : null);
         var parent = element.ParentNode is Element parentElement ? ElementStyle.Of(parentElement)?.Style : null;
         var matched = rules.Match(element);
-        var styleAttribute = element.GetAttribute("style") is { } text && element.IsHtml
+        var styleAttribute = element.GetAttribute("style") is { } text && element.IsHtml && StyleAttributeAllowed(element, text)
             ? _parser.ParseDeclarations(text, new CssParseOptions(document.Url, CssOrigin.Author) { Mode = document.Mode })
             : null;
         var hints = PresentationalHints.Of(element, _parser, context.Environment);
@@ -395,6 +405,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         public StyleEnvironment Environment { get; set; }
 
         public bool Updated { get; set; }
+
+        public Func<Element, string, bool>? StyleAttributeFilter { get; set; }
     }
 }
 

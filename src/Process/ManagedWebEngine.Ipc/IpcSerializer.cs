@@ -36,7 +36,7 @@ public static class IpcSerializer
         typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
         typeof(ScriptEvaluated), typeof(RemoteProperties), typeof(UnsafeUrlContinueRequested), typeof(UnsafeUrlBackRequested),
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
-        typeof(ResponseBody),
+        typeof(ResponseBody), typeof(MediaFullscreenRequested),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -127,6 +127,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(ScrollPositionChanged))]
 [JsonSerializable(typeof(CursorChanged))]
 [JsonSerializable(typeof(LinkClicked))]
+[JsonSerializable(typeof(MediaFullscreenRequested))]
 [JsonSerializable(typeof(UnsafeUrlContinueRequested))]
 [JsonSerializable(typeof(UnsafeUrlBackRequested))]
 [JsonSerializable(typeof(ContinueToUnsafeUrl))]

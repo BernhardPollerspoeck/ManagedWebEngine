@@ -1,0 +1,189 @@
+using System.Collections.Concurrent;
+using ManagedWebEngine.Media;
+using ManagedWebEngine.TestDoubles;
+
+namespace ManagedWebEngine.Contracts.Tests.Media;
+
+/// <summary>
+/// The contract of a media backend (#1202): CanPlayType, opening a resource only through the engine's byte source, the
+/// events up to CanPlay with duration, size and buffered ranges, decoded frames as BGRA to the sink, play, pause, seek, rate,
+/// volume and mute, and the end. Every backend (Media Foundation, GStreamer) derives a class from it with a resource it plays.
+/// </summary>
+public abstract class MediaBackendContract
+{
+    protected abstract IMediaBackend CreateBackend();
+
+    /// <summary>A resource the backend plays, its MIME type, and its video size and duration.</summary>
+    protected abstract (byte[] Bytes, string MimeType, MediaSize Size, double Duration) Resource();
+
+    /// <summary>Moves a playing player on by <paramref name="seconds"/> (a real backend waits that long).</summary>
+    protected abstract Task AdvanceAsync(IMediaPlayer player, double seconds);
+
+    [Fact]
+    public void CanPlayType_answers_probably_for_its_resource_and_no_for_an_unknown_type()
+    {
+        var backend = CreateBackend();
+
+        Assert.NotEqual(MediaSupport.No, backend.CanPlayType(Resource().MimeType));
+        Assert.Equal(MediaSupport.No, backend.CanPlayType("application/x-no-such-media"));
+    }
+
+    [Fact]
+    public async Task Opening_reads_only_through_the_byte_source_and_reports_metadata_a_frame_and_canplay_in_order()
+    {
+        var (bytes, type, size, duration) = Resource();
+        var source = new CountingSource(new MemoryMediaByteSource(bytes, type));
+        var frames = new RecordingFrameSink();
+        using var player = CreateBackend().CreatePlayer(source, frames);
+        var events = Collect(player);
+
+        await WaitFor(events, MediaPlayerEventKind.CanPlay);
+
+        var kinds = events.Select(e => e.Kind).ToList();
+        Assert.True(source.Reads > 0);
+        Assert.True(kinds.IndexOf(MediaPlayerEventKind.MetadataLoaded) < kinds.IndexOf(MediaPlayerEventKind.FirstFrameLoaded));
+        Assert.True(kinds.IndexOf(MediaPlayerEventKind.FirstFrameLoaded) < kinds.IndexOf(MediaPlayerEventKind.CanPlay));
+        Assert.Equal(duration, player.Duration, 2);
+        Assert.Equal(size, player.VideoSize);
+        Assert.NotEmpty(player.Buffered);
+        Assert.Equal(MediaPlayerState.Paused, player.State);
+        Assert.NotNull(frames.Last);
+        Assert.Equal(size.Width, frames.Last.Width);
+        Assert.Equal(size.Height, frames.Last.Height);
+        Assert.True(frames.Last.Pixels.Length >= frames.Last.Stride * frames.Last.Height);
+    }
+
+    [Fact]
+    public async Task Play_advances_the_position_with_frames_and_pause_stops_it()
+    {
+        var (bytes, type, _, _) = Resource();
+        var frames = new RecordingFrameSink();
+        using var player = CreateBackend().CreatePlayer(new MemoryMediaByteSource(bytes, type), frames);
+        var events = Collect(player);
+        await WaitFor(events, MediaPlayerEventKind.CanPlay);
+        var framesBefore = frames.Count;
+
+        player.Play();
+        await AdvanceAsync(player, 0.5);
+        player.Pause();
+        var paused = player.CurrentTime;
+        await AdvanceAsync(player, 0.5);
+
+        Assert.True(paused > 0);
+        Assert.Equal(paused, player.CurrentTime);
+        Assert.True(frames.Count > framesBefore);
+        Assert.Contains(events, e => e.Kind == MediaPlayerEventKind.TimeUpdate);
+        Assert.Equal(MediaPlayerState.Paused, player.State);
+    }
+
+    [Fact]
+    public async Task Seek_moves_the_position_and_reports_SeekCompleted_with_a_frame_of_the_new_position()
+    {
+        var (bytes, type, _, duration) = Resource();
+        var frames = new RecordingFrameSink();
+        using var player = CreateBackend().CreatePlayer(new MemoryMediaByteSource(bytes, type), frames);
+        var events = Collect(player);
+        await WaitFor(events, MediaPlayerEventKind.CanPlay);
+
+        player.Seek(duration / 2);
+        await WaitFor(events, MediaPlayerEventKind.SeekCompleted);
+
+        Assert.Equal(duration / 2, player.CurrentTime, 1);
+        Assert.Equal(duration / 2, frames.Last!.Time, 1);
+    }
+
+    [Fact]
+    public async Task Playing_to_the_end_reports_Ended_at_the_duration()
+    {
+        var (bytes, type, _, duration) = Resource();
+        using var player = CreateBackend().CreatePlayer(new MemoryMediaByteSource(bytes, type), new RecordingFrameSink());
+        var events = Collect(player);
+        await WaitFor(events, MediaPlayerEventKind.CanPlay);
+
+        player.Rate = 2;
+        player.Play();
+        await AdvanceAsync(player, duration);
+
+        await WaitFor(events, MediaPlayerEventKind.Ended);
+        Assert.Equal(duration, player.CurrentTime, 1);
+        Assert.Equal(MediaPlayerState.Ended, player.State);
+    }
+
+    [Fact]
+    public async Task Volume_mute_and_rate_are_kept()
+    {
+        var (bytes, type, _, _) = Resource();
+        using var player = CreateBackend().CreatePlayer(new MemoryMediaByteSource(bytes, type), new RecordingFrameSink());
+        await WaitFor(Collect(player), MediaPlayerEventKind.CanPlay);
+
+        player.Volume = 0.25;
+        player.Muted = true;
+        player.Rate = 1.5;
+
+        Assert.Equal(0.25, player.Volume);
+        Assert.True(player.Muted);
+        Assert.Equal(1.5, player.Rate);
+    }
+
+    [Fact]
+    public async Task A_resource_it_cannot_play_reports_an_error_event_instead_of_throwing()
+    {
+        using var player = CreateBackend().CreatePlayer(new MemoryMediaByteSource("not media at all"u8.ToArray()), new RecordingFrameSink());
+        var events = Collect(player);
+
+        await WaitFor(events, MediaPlayerEventKind.Error);
+
+        Assert.Equal(MediaPlayerState.Failed, player.State);
+        Assert.NotEqual(MediaErrorKind.None, events.First(e => e.Kind == MediaPlayerEventKind.Error).ErrorKind);
+    }
+
+    private static ConcurrentQueue<MediaPlayerEvent> Collect(IMediaPlayer player)
+    {
+        var events = new ConcurrentQueue<MediaPlayerEvent>();
+        player.EventRaised += (_, e) => events.Enqueue(e);
+        player.Load();
+        return events;
+    }
+
+    private static async Task WaitFor(ConcurrentQueue<MediaPlayerEvent> events, MediaPlayerEventKind kind)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!events.Any(e => e.Kind == kind))
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"No {kind} event.");
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+    }
+
+    private sealed class CountingSource(IMediaByteSource inner) : IMediaByteSource
+    {
+        private int _reads;
+
+        public int Reads => _reads;
+
+        public string? MimeType => inner.MimeType;
+
+        public long? Length => inner.Length;
+
+        public ValueTask<int> ReadAsync(long offset, Memory<byte> buffer, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _reads);
+            return inner.ReadAsync(offset, buffer, cancellationToken);
+        }
+    }
+}
+
+/// <summary>The contract against the test backend that generates its frames.</summary>
+public sealed class TestMediaBackendContractTests : MediaBackendContract
+{
+    protected override IMediaBackend CreateBackend() => new TestMediaBackend();
+
+    protected override (byte[] Bytes, string MimeType, MediaSize Size, double Duration) Resource() =>
+        (TestMediaBackend.CreateResource(64, 36, 2), TestMediaBackend.VideoType, new MediaSize(64, 36), 2);
+
+    protected override Task AdvanceAsync(IMediaPlayer player, double seconds)
+    {
+        ((TestMediaPlayer)player).Advance(seconds);
+        return Task.CompletedTask;
+    }
+}

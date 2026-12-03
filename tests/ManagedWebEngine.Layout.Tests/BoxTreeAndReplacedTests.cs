@@ -219,6 +219,47 @@ public sealed class ReplacedSizingTests
     }
 
     [Fact]
+    public void A_video_is_replaced_with_its_poster_size_or_300_by_150_and_never_renders_its_children()
+    {
+        var page = new LayoutHarness();
+        var withPoster = page.Add(page.Body, "video", BlockStyle with { ObjectFit = ObjectFit.Contain });
+        withPoster.SetAttribute("controls", "");
+        var fallback = page.Add(withPoster, "div", BlockStyle with { Height = Px(500) });
+        var plain = page.Add(page.Body, "video", BlockStyle);
+        var audio = page.Add(page.Body, "audio", BlockStyle);
+        audio.SetAttribute("controls", "");
+        page.Images.MapElement(withPoster, page.Images.Add(160, 90, new Color(0, 0, 255, 255)));
+
+        var layout = page.Layout();
+        var video = (BoxFragment)layout.BoxOf(withPoster).Fragment;
+
+        Assert.Equal(new Size(160, 90), video.Size);
+        Assert.Collection(video.Children, poster => Assert.IsType<ImageFragment>(poster),
+            media => Assert.True(Assert.IsType<MediaFragment>(media) is { HasControls: true, IsVideo: true, ShowsVideo: false, TimeLabel: not null }));
+        Assert.Empty(layout.BoxesOf(fallback));
+        Assert.Equal(new Size(300, 150), layout.BoxOf(plain).Fragment.Size);
+        Assert.Equal(300, layout.BoxOf(audio).Fragment.Size.Width, 3);
+        Assert.Equal(54, layout.BoxOf(audio).Fragment.Size.Height, 3);
+    }
+
+    [Fact]
+    public void The_media_controls_put_play_left_fullscreen_right_and_the_timeline_between_and_hit_test_their_parts()
+    {
+        var box = new Size(320, 180);
+        var parts = MediaControlsLayout.Parts(box, video: true).ToDictionary(p => p.Part, p => p.Rect);
+
+        Assert.Equal(new Rect(0, 140, 320, 40), MediaControlsLayout.Bar(box, video: true));
+        Assert.Equal(new Rect(0, 0, 300, 54), MediaControlsLayout.Bar(new Size(300, 54), video: false));
+        Assert.True(parts[MediaControlPart.PlayPause].X < parts[MediaControlPart.Timeline].X);
+        Assert.True(parts[MediaControlPart.Timeline].X + parts[MediaControlPart.Timeline].Width <= parts[MediaControlPart.Mute].X);
+        Assert.True(parts[MediaControlPart.Volume].X < parts[MediaControlPart.Fullscreen].X);
+        Assert.DoesNotContain(MediaControlsLayout.Parts(new Size(300, 54), video: false), p => p.Part == MediaControlPart.Fullscreen);
+        Assert.Equal(MediaControlPart.PlayPause, MediaControlsLayout.HitTest(box, true, new Point(20, 160)));
+        Assert.Null(MediaControlsLayout.HitTest(box, true, new Point(20, 60)));
+        Assert.Equal("1:05 / --:--", MediaControlsLayout.TimeText(65.9, double.NaN));
+    }
+
+    [Fact]
     public void Width_alone_keeps_the_aspect_ratio()
     {
         var (page, img) = Image(BlockStyle with { Width = Px(100) });

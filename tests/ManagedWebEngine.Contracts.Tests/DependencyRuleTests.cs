@@ -27,6 +27,8 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.Host.Abstractions"] = [],
         ["ManagedWebEngine.Sandbox.Abstractions"] = [],
         ["ManagedWebEngine.UrlCheck.Abstractions"] = [],
+        ["ManagedWebEngine.WebApi.Abstractions"] = [],
+        ["ManagedWebEngine.Media.Abstractions"] = [],
     };
 
     // Section 6: the accessibility tree is a library of the engine (no contract of its own), used by Core.
@@ -157,6 +159,15 @@ public sealed class DependencyRuleTests
     // Section 6 (#1217): the process boundary starts the renderer in the platform's sandbox, so Ipc names it.
     private static bool IsSandboxOfIpc(string project, string reference) =>
         project == "ManagedWebEngine.Ipc" && reference == "ManagedWebEngine.Sandbox.Linux";
+
+    [Fact]
+    public void Web_api_storage_references_only_the_web_api_contract_and_no_package()
+    {
+        var storage = Projects["ManagedWebEngine.WebApi.Storage"];
+
+        Assert.Equal(["ManagedWebEngine.WebApi.Abstractions"], storage.ProjectReferences);
+        Assert.Empty(storage.PackageReferences);
+    }
 
     [Fact]
     public void The_linux_sandbox_references_only_the_sandbox_contract_and_no_package()
