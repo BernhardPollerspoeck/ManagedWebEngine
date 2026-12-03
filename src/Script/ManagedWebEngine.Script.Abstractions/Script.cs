@@ -54,7 +54,63 @@ public interface IScriptRealm : IDisposable
     /// a <see cref="string"/> or a <see cref="ScriptFunction"/>.
     /// </summary>
     void DefineGlobal(string name, object? value);
+
+    /// <summary>
+    /// Evaluates an expression for a tool (CDP <c>Runtime.evaluate</c>) and returns its value: by value as JSON
+    /// (<see cref="ScriptValueOptions.ReturnByValue"/>) or as a handle to a remote object the realm keeps until it is released.
+    /// With <see cref="ScriptValueOptions.AwaitPromise"/> a promise is awaited: the task completes when it settles, after
+    /// later tasks of the engine thread (timers, animation frames); otherwise it completes at once. A thrown exception or
+    /// a rejected promise comes back as <see cref="ScriptEvaluation.Exception"/>.
+    /// </summary>
+    Task<ScriptEvaluation> EvaluateValue(string expression, ScriptValueOptions options);
+
+    /// <summary>
+    /// Calls a function, given as its source text (CDP <c>Runtime.callFunctionOn</c>), with <paramref name="thisValue"/> as
+    /// <c>this</c> and the arguments; the result as <see cref="EvaluateValue"/>.
+    /// </summary>
+    Task<ScriptEvaluation> CallFunction(string functionDeclaration, ScriptArgument thisValue, IReadOnlyList<ScriptArgument> arguments,
+        ScriptValueOptions options);
+
+    /// <summary>The properties of a remote object (own, or with those of its prototype chain); null for an unknown handle.</summary>
+    IReadOnlyList<ScriptProperty>? GetProperties(string objectId, bool ownProperties, string? objectGroup);
+
+    /// <summary>Releases a handle; an unknown one is ignored.</summary>
+    void ReleaseObject(string objectId);
+
+    /// <summary>Releases every handle of an object group.</summary>
+    void ReleaseObjectGroup(string objectGroup);
 }
+
+/// <summary>
+/// How a value comes back: by value as JSON, or as a handle in an object group (released together); with
+/// <see cref="AwaitPromise"/> a promise is awaited first.
+/// </summary>
+public sealed record ScriptValueOptions(bool ReturnByValue = false, bool AwaitPromise = false, string? ObjectGroup = null);
+
+/// <summary>
+/// A value for a tool, as CDP's RemoteObject: its type (<c>"object"</c>, <c>"function"</c>, <c>"undefined"</c>,
+/// <c>"string"</c>, <c>"number"</c>, <c>"boolean"</c>, <c>"symbol"</c>, <c>"bigint"</c>), subtype (<c>"null"</c>,
+/// <c>"array"</c>, <c>"node"</c>, <c>"error"</c>, ...), class name, description, the value as JSON text (primitives and
+/// values returned by value), a value JSON cannot hold (<c>"NaN"</c>, <c>"Infinity"</c>, <c>"-Infinity"</c>, <c>"-0"</c>,
+/// <c>"1n"</c>), and the handle of a remote object.
+/// </summary>
+public sealed record ScriptValue(string Type, string? Subtype = null, string? ClassName = null, string? Description = null,
+    string? Json = null, string? Unserializable = null, string? ObjectId = null);
+
+/// <summary>
+/// An argument (or <c>this</c>) of <see cref="IScriptRealm.CallFunction"/>: a remote object by its handle, a value as JSON
+/// text, or a value JSON cannot hold; all null is <c>undefined</c>.
+/// </summary>
+public sealed record ScriptArgument(string? Json = null, string? Unserializable = null, string? ObjectId = null)
+{
+    public static ScriptArgument Undefined { get; } = new();
+}
+
+/// <summary>A property of a remote object: its name, its value and whether it is the object's own.</summary>
+public sealed record ScriptProperty(string Name, ScriptValue Value, bool IsOwn, bool Enumerable, bool Configurable, bool Writable);
+
+/// <summary>The value of an evaluation, or the exception it threw: its message and position, and the thrown value.</summary>
+public sealed record ScriptEvaluation(ScriptValue? Value, ScriptError? Exception = null, ScriptValue? ExceptionValue = null);
 
 /// <summary>
 /// A host function callable from script. The arguments arrive as null (undefined and null), <see cref="bool"/>,
@@ -238,6 +294,12 @@ public interface IScriptHost
 
     /// <summary>The viewport: <c>innerWidth</c>, <c>innerHeight</c>, <c>devicePixelRatio</c>, <c>scrollX</c> and <c>scrollY</c>.</summary>
     ScriptViewport GetViewport();
+
+    /// <summary>
+    /// The element at a point of the viewport (CSS px), the topmost one the hit test finds; null outside the document or
+    /// before its first layout (document.elementFromPoint).
+    /// </summary>
+    Element? ElementFromPoint(double x, double y) => null;
 
     /// <summary><c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm): clamped by the engine.</summary>
     void ScrollViewport(double x, double y);

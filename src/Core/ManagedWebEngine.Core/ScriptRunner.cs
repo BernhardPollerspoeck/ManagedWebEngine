@@ -108,6 +108,55 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         }
     }
 
+    /// <summary>Evaluates an expression for a tool and returns its value, then performs a microtask checkpoint.</summary>
+    public Task<ScriptEvaluation> EvaluateValue(string expression, ScriptValueOptions options)
+    {
+        if (_disposed)
+        {
+            return Task.FromResult(Destroyed());
+        }
+
+        var result = _realm.EvaluateValue(expression, options);
+        PerformMicrotaskCheckpoint();
+        return result;
+    }
+
+    /// <summary>Calls a function for a tool and returns its value, then performs a microtask checkpoint.</summary>
+    public Task<ScriptEvaluation> CallFunction(string functionDeclaration, ScriptArgument thisValue, IReadOnlyList<ScriptArgument> arguments,
+        ScriptValueOptions options)
+    {
+        if (_disposed)
+        {
+            return Task.FromResult(Destroyed());
+        }
+
+        var result = _realm.CallFunction(functionDeclaration, thisValue, arguments, options);
+        PerformMicrotaskCheckpoint();
+        return result;
+    }
+
+    public IReadOnlyList<ScriptProperty>? GetProperties(string objectId, bool ownProperties) =>
+        _disposed ? null : _realm.GetProperties(objectId, ownProperties, null);
+
+    public void ReleaseObject(string objectId)
+    {
+        if (!_disposed)
+        {
+            _realm.ReleaseObject(objectId);
+        }
+    }
+
+    public void ReleaseObjectGroup(string objectGroup)
+    {
+        if (!_disposed)
+        {
+            _realm.ReleaseObjectGroup(objectGroup);
+        }
+    }
+
+    private ScriptEvaluation Destroyed() =>
+        new(null, new ScriptError(ScriptErrorKind.Runtime, "Execution context was destroyed.", null, _document.Url.Href, 0, 0));
+
     /// <summary>A console line from the engine itself (a script that failed to load or was skipped).</summary>
     public void Log(ConsoleLevel level, string text, string source, int line = 0) => _console(level, text, source, line);
 

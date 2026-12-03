@@ -39,6 +39,19 @@ internal sealed partial class DomBindings
         Method(document, "createProcessingInstruction", 2, (t, args) =>
             Wrap(This<Document>(t).CreateProcessingInstruction(Text(args, 0, "createProcessingInstruction"),
                 Text(args, 1, "createProcessingInstruction"))));
+        // elementFromPoint and elementsFromPoint (CSSOM View): the hit element, and it with its ancestors for the list
+        // (the hit test finds one element; the others under the point are not listed).
+        Method(document, "elementFromPoint", 2, (_, args) => Wrap(Host.ElementFromPoint(args.Length > 0 ? TypeConverter.ToNumber(args[0]) : double.NaN, args.Length > 1 ? TypeConverter.ToNumber(args[1]) : double.NaN)));
+        Method(document, "elementsFromPoint", 2, (_, args) =>
+        {
+            var chain = new List<JsValue>();
+            for (Node? node = Host.ElementFromPoint(args.Length > 0 ? TypeConverter.ToNumber(args[0]) : double.NaN, args.Length > 1 ? TypeConverter.ToNumber(args[1]) : double.NaN); node is Element element; node = node.ParentNode)
+            {
+                chain.Add(Wrap(element));
+            }
+
+            return new JsArray(Engine, [.. chain]);
+        });
         Method(document, "getElementById", 1, (t, args) => Wrap(This<Document>(t).GetElementById(Text(args, 0, "getElementById"))));
         DefineElementQueries(document);
         DefineParentNode(document);

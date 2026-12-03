@@ -65,6 +65,77 @@ public sealed class WindowApiTests
     }
 
     [Fact]
+    public async Task Hit_testing_visibility_performance_now_and_promise_jobs_after_a_timer()
+    {
+        await using var session = await Session.OpenAsync("""
+            <style>body{margin:0}#a{width:100px;height:50px}#b{margin-left:10px;width:40px;height:20px}#gone{display:none}
+            #ghost{visibility:hidden;height:10px}</style>
+            <div id="a"><div id="b"></div><div id="gone"><span id="inner">x</span></div></div><div id="ghost"></div>
+            <script>
+              console.log('point', document.elementFromPoint(20, 5).id, document.elementFromPoint(80, 40).id,
+                document.elementsFromPoint(20, 5).map(e => e.id || e.localName).join(','));
+              console.log('visible', document.getElementById('b').checkVisibility(), document.getElementById('gone').checkVisibility(),
+                document.getElementById('inner').checkVisibility(), document.getElementById('ghost').checkVisibility(),
+                document.getElementById('ghost').checkVisibility({ checkVisibilityCSS: true }));
+              const t0 = performance.now(), t1 = performance.now();
+              console.log('now', typeof t0, t0 >= 0, t1 >= t0, performance.timeOrigin > 0);
+              setTimeout(() => Promise.resolve().then(() => console.log('then after timer')), 0);
+            </script>
+            """);
+
+        // The reaction a timer callback queued runs in the timer's task, not only with the next script.
+        for (var i = 0; i < 50 && !session.Console().Contains("then after timer"); i++)
+        {
+            await session.SyncAsync();
+        }
+
+        var console = session.Console();
+        Assert.Contains("point b a b,a,body,html", console);
+        Assert.Contains("visible true false false true false", console);
+        Assert.Contains("now number true true true", console);
+        Assert.Contains("then after timer", console);
+    }
+
+    [Fact]
+    public async Task Evaluation_messages_answer_with_values_remote_objects_and_exceptions()
+    {
+        await using var session = await Session.OpenAsync("""<p id="p">Text</p>""");
+
+        await session.SendAsync(new EvaluateScript(Page, 1, "document.getElementById('p').textContent", false, false, null));
+        await session.SendAsync(new EvaluateScript(Page, 2, "document.getElementById('p')", false, false, "group"));
+        await session.SendAsync(new EvaluateScript(Page, 3, "null.x", false, false, null));
+        await session.SendAsync(new EvaluateScript(Page, 4, "new Promise(r => setTimeout(() => r(6 * 7), 1))", true, true, null));
+        var answers = new Dictionary<long, ScriptEvaluated>();
+        for (var i = 0; i < 50 && answers.Count < 4; i++)
+        {
+            foreach (var answer in (await session.SyncAsync()).OfType<ScriptEvaluated>())
+            {
+                answers[answer.RequestId] = answer;
+            }
+        }
+
+        Assert.Equal(new RemoteValue("string", null, null, null, "\"Text\"", null, null), answers[1].Result);
+        var node = answers[2].Result!.Value;
+        Assert.Equal(("node", "HTMLParagraphElement", "p#p"), (node.Subtype, node.ClassName, node.Description));
+        Assert.NotNull(node.ObjectId);
+        Assert.Null(answers[3].Result);
+        Assert.StartsWith("Uncaught TypeError", answers[3].Exception!.Value.Text, StringComparison.Ordinal);
+        Assert.Equal("error", answers[3].Exception!.Value.Exception!.Value.Subtype);
+        Assert.Equal("42", answers[4].Result!.Value.Json);
+
+        await session.SendAsync(new CallScriptFunction(Page, 5, "function(suffix) { return this.textContent + suffix; }",
+            new RemoteArgument(null, null, node.ObjectId), [new RemoteArgument("\"!\"", null, null)], true, false, null));
+        await session.SendAsync(new GetRemoteProperties(Page, 6, node.ObjectId!, true));
+        await session.SendAsync(new ReleaseRemoteObjects(Page, null, "group"));
+        await session.SendAsync(new GetRemoteProperties(Page, 7, node.ObjectId!, true));
+        var rest = await session.SyncAsync();
+
+        Assert.Equal("\"Text!\"", rest.OfType<ScriptEvaluated>().Single(a => a.RequestId == 5).Result!.Value.Json);
+        Assert.Null(rest.OfType<RemoteProperties>().Single(a => a.RequestId == 6).Exception);
+        Assert.Equal("Could not find object with given id", rest.OfType<RemoteProperties>().Single(a => a.RequestId == 7).Exception!.Value.Text);
+    }
+
+    [Fact]
     public async Task Computed_style_is_live_and_reads_the_value_after_a_style_change()
     {
         await using var session = await Session.OpenAsync("""

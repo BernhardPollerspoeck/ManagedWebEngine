@@ -25,6 +25,12 @@ public sealed record CdpServerOptions
     public int Width { get; init; } = 1024;
 
     public int Height { get; init; } = 768;
+
+    /// <summary>
+    /// The user agent Browser.getVersion and /json/version report; the host passes the one its HTTP transport sends, so
+    /// both are the same string.
+    /// </summary>
+    public string UserAgent { get; init; } = "Mozilla/5.0 (compatible) ManagedWebEngine/0.1";
 }
 
 /// <summary>
@@ -73,7 +79,7 @@ public sealed class CdpServer : IAsyncDisposable
         var app = builder.Build();
         app.UseWebSockets();
 
-        var browser = new CdpBrowser(engine, options.Width, options.Height);
+        var browser = new CdpBrowser(engine, options.Width, options.Height, options.UserAgent);
         var server = new CdpServer(app, browser, options.Address);
         app.Run(server.HandleAsync);
         await app.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -134,7 +140,7 @@ public sealed class CdpServer : IAsyncDisposable
                 {
                     ["Browser"] = CdpBrowser.Product,
                     ["Protocol-Version"] = CdpBrowser.ProtocolVersion,
-                    ["User-Agent"] = CdpBrowser.UserAgent,
+                    ["User-Agent"] = _browser.UserAgent,
                     ["V8-Version"] = string.Empty,
                     ["WebKit-Version"] = string.Empty,
                     ["webSocketDebuggerUrl"] = BrowserWebSocketUrl,

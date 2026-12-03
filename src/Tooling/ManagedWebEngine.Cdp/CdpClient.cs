@@ -15,6 +15,8 @@ internal sealed class CdpSession(string? id, CdpTarget target)
     public CdpTarget Target { get; } = target;
 
     public bool PageEnabled { get; set; }
+
+    public bool RuntimeEnabled { get; set; }
 }
 
 /// <summary>
@@ -41,6 +43,9 @@ internal sealed class CdpClient
 
     /// <summary>Set by Target.setDiscoverTargets; read under the browser's lock.</summary>
     public bool DiscoversTargets { get; private set; }
+
+    /// <summary>Set by Target.setAutoAttach on the browser: every new page target gets a session of this client.</summary>
+    public bool AutoAttaches { get; private set; }
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -97,7 +102,8 @@ internal sealed class CdpClient
     /// <summary>Called under the browser's lock.</summary>
     public void EmitPageEvent(CdpTarget target, string method, JsonObject parameters)
     {
-        foreach (var session in Sessions().Where(s => s.Target == target && s.PageEnabled))
+        var runtime = method.StartsWith("Runtime.", StringComparison.Ordinal);
+        foreach (var session in Sessions().Where(s => s.Target == target && (runtime ? s.RuntimeEnabled : s.PageEnabled)))
         {
             SendEvent(method, (JsonObject)parameters.DeepClone(), session.Id);
         }
@@ -188,9 +194,52 @@ internal sealed class CdpClient
                     ["protocolVersion"] = CdpBrowser.ProtocolVersion,
                     ["product"] = CdpBrowser.Product,
                     ["revision"] = string.Empty,
-                    ["userAgent"] = CdpBrowser.UserAgent,
+                    ["userAgent"] = _browser.UserAgent,
                     ["jsVersion"] = string.Empty,
                 };
+
+            case "Browser.getWindowForTarget":
+                var window = (String(parameters, "targetId") is { } windowTarget ? _browser.FindTarget(windowTarget) : session?.Target)
+                    ?? throw new CdpException(ServerError, "No target with given id found");
+                return new JsonObject
+                {
+                    ["windowId"] = 1,
+                    ["bounds"] = new JsonObject
+                    {
+                        ["left"] = 0, ["top"] = 0, ["width"] = window.Width, ["height"] = window.Height, ["windowState"] = "normal",
+                    },
+                };
+
+            case "Target.getBrowserContexts":
+                return new JsonObject { ["browserContextIds"] = new JsonArray() };
+
+            case "Target.getTargetInfo":
+                var infoTarget = (String(parameters, "targetId") is { } infoId ? _browser.FindTarget(infoId) : session?.Target);
+                return new JsonObject
+                {
+                    ["targetInfo"] = infoTarget?.InfoJson() ?? new JsonObject
+                    {
+                        ["targetId"] = _browser.Id, ["type"] = "browser", ["title"] = string.Empty, ["url"] = string.Empty,
+                        ["attached"] = true, ["canAccessOpener"] = false,
+                    },
+                };
+
+            case "Target.setAutoAttach" when session is null:
+                var autoAttach = parameters["autoAttach"]?.GetValue<bool>() ?? false;
+                if (autoAttach && parameters["flatten"]?.GetValue<bool>() != true)
+                {
+                    throw new CdpException(ServerError, "Only flatten sessions are supported (flatten: true).");
+                }
+
+                List<CdpTarget> unattached;
+                lock (_browser.Gate)
+                {
+                    unattached = autoAttach && !AutoAttaches ? _browser.Targets() : [];
+                    AutoAttaches = autoAttach;
+                }
+
+                unattached.ForEach(AttachSession);
+                return [];
 
             case "Browser.close":
                 _browser.Close();
@@ -222,20 +271,23 @@ internal sealed class CdpClient
                 existing.ForEach(t => SendEvent("Target.targetCreated", new JsonObject { ["targetInfo"] = t.InfoJson() }, null));
                 return [];
 
-            case "Runtime.enable":
+            case "Browser.setDownloadBehavior":
                 return [];
-
-            case "Runtime.evaluate":
-                throw new CdpException(ServerError, "JavaScript not available yet");
         }
 
         // The domains of a page: only in a session of a target.
-        if (session is null || !method.Contains('.', StringComparison.Ordinal) || !IsPageMethod(method))
+        if (session is null || !method.Contains('.', StringComparison.Ordinal))
         {
             throw new CdpException(MethodNotFound, $"'{method}' wasn't found");
         }
 
         var target = session.Target;
+        if (method.StartsWith("Runtime.", StringComparison.Ordinal) || method.StartsWith("DOM.", StringComparison.Ordinal)
+            && method is not ("DOM.getDocument" or "DOM.getOuterHTML"))
+        {
+            return await CdpRuntime.DispatchAsync(method, parameters, session, this).ConfigureAwait(false);
+        }
+
         switch (method)
         {
             case "Page.enable":
@@ -318,14 +370,60 @@ internal sealed class CdpClient
 
                 return new JsonObject { ["outerHTML"] = await target.SerializeDocumentAsync().ConfigureAwait(false) };
 
+            case "Page.addScriptToEvaluateOnNewDocument":
+                var source = RequiredString(parameters, "source");
+                var identifier = await target.AddInitScriptAsync(source, String(parameters, "worldName")).ConfigureAwait(false);
+                if (parameters["runImmediately"]?.GetValue<bool>() == true && source.Length > 0)
+                {
+                    await target.EvaluateAsync(source, true, false, null).ConfigureAwait(false);
+                }
+
+                return new JsonObject { ["identifier"] = identifier };
+
+            case "Page.removeScriptToEvaluateOnNewDocument":
+                await target.RemoveInitScriptAsync(RequiredString(parameters, "identifier")).ConfigureAwait(false);
+                return [];
+
+            case "Page.createIsolatedWorld":
+                return new JsonObject { ["executionContextId"] = target.AddWorld(String(parameters, "worldName") ?? string.Empty) };
+
+            case "Page.getLayoutMetrics":
+                var viewport = new JsonObject
+                {
+                    ["pageX"] = 0, ["pageY"] = 0, ["clientWidth"] = target.Width, ["clientHeight"] = target.Height,
+                };
+                var visual = new JsonObject
+                {
+                    ["offsetX"] = 0, ["offsetY"] = 0, ["pageX"] = 0, ["pageY"] = 0, ["clientWidth"] = target.Width,
+                    ["clientHeight"] = target.Height, ["scale"] = 1, ["zoom"] = 1,
+                };
+                var content = new JsonObject { ["x"] = 0, ["y"] = 0, ["width"] = target.Width, ["height"] = target.Height };
+                return new JsonObject
+                {
+                    ["layoutViewport"] = viewport.DeepClone(), ["visualViewport"] = visual.DeepClone(), ["contentSize"] = content.DeepClone(),
+                    ["cssLayoutViewport"] = viewport, ["cssVisualViewport"] = visual, ["cssContentSize"] = content,
+                };
+
+            // Calls of Playwright's and Puppeteer's page set-up that change nothing here (no overrides, no interception,
+            // no auxiliary targets): they succeed, as in Chrome.
+            case "Page.setLifecycleEventsEnabled" or "Page.setInterceptFileChooserDialog" or "Page.setBypassCSP" or "Page.bringToFront"
+                or "Page.setDownloadBehavior" or "Page.setFontFamilies" or "Page.setAdBlockingEnabled" or "Page.disable"
+                or "Target.setAutoAttach" or "Log.enable" or "Log.disable" or "Network.enable" or "Network.disable"
+                or "Network.setCacheDisabled" or "Network.setExtraHTTPHeaders" or "Network.setUserAgentOverride"
+                or "Network.emulateNetworkConditions" or "Network.setBypassServiceWorker" or "Fetch.enable" or "Fetch.disable"
+                or "Security.setIgnoreCertificateErrors" or "Inspector.enable" or "Performance.enable" or "CSS.enable" or "Overlay.enable"
+                or "ServiceWorker.enable" or "Audits.enable" or "Emulation.setFocusEmulationEnabled" or "Emulation.setEmulatedMedia"
+                or "Emulation.setTouchEmulationEnabled" or "Emulation.setUserAgentOverride" or "Emulation.setLocaleOverride"
+                or "Emulation.setTimezoneOverride" or "Emulation.setAutoDarkModeOverride" or "Emulation.setEmulatedVisionDeficiency"
+                or "Emulation.setDefaultBackgroundColorOverride" or "Emulation.setScriptExecutionDisabled"
+                or "Emulation.clearDeviceMetricsOverride" or "Emulation.setPageScaleFactor" or "Emulation.setScrollbarsHidden"
+                or "Emulation.setGeolocationOverride" or "Emulation.setCPUThrottlingRate":
+                return [];
+
             default:
                 throw new CdpException(MethodNotFound, $"'{method}' wasn't found");
         }
     }
-
-    private static bool IsPageMethod(string method) => method is "Page.enable" or "Page.navigate" or "Page.reload"
-        or "Page.stopLoading" or "Page.getFrameTree" or "Page.captureScreenshot" or "Emulation.setDeviceMetricsOverride"
-        or "Input.dispatchMouseEvent" or "Input.dispatchKeyEvent" or "Input.insertText" or "DOM.getDocument" or "DOM.getOuterHTML";
 
     private JsonObject Attach(JsonObject parameters)
     {
@@ -336,6 +434,14 @@ internal sealed class CdpClient
             throw new CdpException(ServerError, "Only flatten sessions are supported (flatten: true).");
         }
 
+        return new JsonObject { ["sessionId"] = NewSession(target) };
+    }
+
+    /// <summary>A session for a new or existing target of a client that auto-attaches (Target.setAutoAttach).</summary>
+    public void AttachSession(CdpTarget target) => NewSession(target);
+
+    private string NewSession(CdpTarget target)
+    {
         var session = new CdpSession(CdpBrowser.NewId(), target);
         lock (_browser.Gate)
         {
@@ -346,7 +452,7 @@ internal sealed class CdpClient
         info["attached"] = true;
         SendEvent("Target.attachedToTarget",
             new JsonObject { ["sessionId"] = session.Id, ["targetInfo"] = info, ["waitingForDebugger"] = false }, null);
-        return new JsonObject { ["sessionId"] = session.Id };
+        return session.Id!;
     }
 
     private static async Task<byte[]> CaptureScreenshotAsync(CdpTarget target, JsonObject parameters)
@@ -436,10 +542,10 @@ internal sealed class CdpClient
         return modifiers;
     }
 
-    private static string? String(JsonObject parameters, string name) => parameters[name]?.GetValue<string>();
+    internal static string? String(JsonObject parameters, string name) => parameters[name]?.GetValue<string>();
 
-    private static string RequiredString(JsonObject parameters, string name) =>
+    internal static string RequiredString(JsonObject parameters, string name) =>
         String(parameters, name) ?? throw new CdpException(-32602, $"Invalid parameters: '{name}' is required.");
 
-    private static double? Number(JsonObject parameters, string name) => parameters[name]?.GetValue<double>();
+    internal static double? Number(JsonObject parameters, string name) => parameters[name]?.GetValue<double>();
 }

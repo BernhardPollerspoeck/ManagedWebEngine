@@ -117,6 +117,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 case SetProxy proxy:
                     page.Create = page.Create with { Proxy = proxy.Proxy };
                     break;
+                case SetInitScripts scripts:
+                    page.InitScripts = scripts;
+                    break;
                 case Navigate navigate:
                     page.Url = navigate.Url;
                     break;
@@ -174,7 +177,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 case Navigate navigate:
                     Start(page, [navigate]);
                     break;
-                case GetPageText or SerializeDocument or GetAccessibilityTree or GetDomChildren or GetNodeStyles or GetBoxModel:
+                case GetPageText or SerializeDocument or GetAccessibilityTree or GetDomChildren or GetNodeStyles or GetBoxModel
+                    or EvaluateScript or CallScriptFunction or GetRemoteProperties:
                     // A request gets an answer instead of silence; input and the rest wait for the reload.
                     _toHost.Writer.TryWrite(new EngineFault(message.Page, page.CrashMessage!));
                     break;
@@ -258,6 +262,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         [
             .. page.InspectorEnabled ? [new SetInspectorEnabled(id, true)] : Array.Empty<HostMessage>(),
             .. page.InspectMode ? [new SetInspectMode(id, true)] : Array.Empty<HostMessage>(),
+            .. page.InitScripts is { } initScripts ? [initScripts] : Array.Empty<HostMessage>(),
         ];
         foreach (var message in (HostMessage[])[page.Create, .. restore, .. first])
         {
@@ -645,6 +650,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         public bool InspectorEnabled { get; set; }
 
         public bool InspectMode { get; set; }
+
+        /// <summary>The host's scripts for every new document (<see cref="SetInitScripts"/>).</summary>
+        public SetInitScripts? InitScripts { get; set; }
 
         /// <summary>The page around a frame page (whose remote frame it shows); null for a page of the host.</summary>
         public PageState? Owner { get; init; }
