@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
@@ -109,8 +108,7 @@ public sealed unsafe partial class AppContainerSandbox : IProcessSandbox
         var job = CreateJob(start.MemoryLimitBytes);
         try
         {
-            var process = CreateConfined(start, job);
-            return new SandboxedProcess(process, job);
+            return new SandboxedProcess(CreateConfined(start, job), job);
         }
         catch
         {
@@ -212,7 +210,7 @@ public sealed unsafe partial class AppContainerSandbox : IProcessSandbox
 
     // CreateProcess with the AppContainer's security capabilities and the explicit handle list, suspended, so the process is
     // in its job before it runs a single instruction.
-    private Process CreateConfined(SandboxStartInfo start, Job job)
+    private int CreateConfined(SandboxStartInfo start, Job job)
     {
         var handles = start.InheritedHandles.ToArray();
         foreach (var handle in handles)
@@ -284,33 +282,25 @@ public sealed unsafe partial class AppContainerSandbox : IProcessSandbox
                         throw new IOException($"The renderer could not be put into its job object (error {error}).");
                     }
 
-                    Process process;
-                    try
-                    {
-                        process = Process.GetProcessById(info.ProcessId);
-                        // Holds the process open from here on, so its id cannot be reused while the host watches it.
-                        _ = process.Handle;
-                    }
-                    catch
-                    {
-                        TerminateProcess(info.Process, 1);
-                        throw;
-                    }
-
                     if (ResumeThread(info.Thread) == uint.MaxValue)
                     {
                         var error = Marshal.GetLastPInvokeError();
                         TerminateProcess(info.Process, 1);
-                        process.Dispose();
                         throw new IOException($"The renderer could not be resumed (error {error}).");
                     }
 
-                    return process;
+                    // The job keeps the process handle open from here on, so the id cannot be reused while the host watches it.
+                    job.Process = info.Process;
+                    info.Process = 0;
+                    return info.ProcessId;
                 }
                 finally
                 {
                     CloseHandle(info.Thread);
-                    CloseHandle(info.Process);
+                    if (info.Process != 0)
+                    {
+                        CloseHandle(info.Process);
+                    }
                 }
             }
         }
@@ -501,18 +491,29 @@ public sealed unsafe partial class AppContainerSandbox : IProcessSandbox
         public nuint PeakJobMemoryUsed;
     }
 
-    /// <summary>The renderer's job: closing it ends the process (kill on close).</summary>
+    /// <summary>The renderer's job and its process handle: closing the job ends the process (kill on close).</summary>
     private sealed class Job(nint handle) : IDisposable
     {
         private nint _handle = handle;
+        private nint _process;
 
         public nint Handle => _handle;
+
+        public nint Process
+        {
+            set => _process = value;
+        }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _handle, 0) is var handle and not 0)
             {
                 CloseHandle(handle);
+            }
+
+            if (Interlocked.Exchange(ref _process, 0) is var process and not 0)
+            {
+                CloseHandle(process);
             }
         }
     }

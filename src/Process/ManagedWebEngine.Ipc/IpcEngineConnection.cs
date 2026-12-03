@@ -130,11 +130,19 @@ public sealed class IpcEngineConnection : IEngineConnection
             }
 
             var sandboxed = sandbox.Start(SandboxStart(start, rendererPath, sessionDirectory, handedClient, options!.MemoryLimitBytes));
-            process = sandboxed.Process;
             limits = sandboxed.Confinement;
             // The renderer has its own copy of the client end now.
             handedClient?.Dispose();
-            return sandboxed.Process;
+            try
+            {
+                process = Process.GetProcessById(sandboxed.ProcessId);
+            }
+            catch (ArgumentException exception)
+            {
+                throw new IOException("The renderer ended right after it started in its sandbox.", exception);
+            }
+
+            return process;
         }
 
         try

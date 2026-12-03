@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace ManagedWebEngine.Sandbox;
 
 /// <summary>
@@ -49,7 +47,7 @@ public sealed record SandboxStartInfo
 }
 
 /// <summary>
-/// A started confined process: <paramref name="Process"/> to watch and end it, and <paramref name="Confinement"/> (a job
-/// object on Windows) that must live as long as the process; disposing it ends the process.
+/// A started confined process: its <paramref name="ProcessId"/>, and <paramref name="Confinement"/> (a job object on
+/// Windows), which must live as long as the process and keeps its id from being reused meanwhile; disposing it ends the process.
 /// </summary>
-public sealed record SandboxedProcess(Process Process, IDisposable? Confinement);
+public sealed record SandboxedProcess(int ProcessId, IDisposable? Confinement);
