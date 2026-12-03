@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Media.GStreamer</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>The Linux media backend of ManagedWebEngine on the system's GStreamer (LGPL, loaded dynamically, not shipped): a playbin fed from the engine's bytes through an appsrc, BGRA frames from an appsink, audio to the default sink, hardware decoders where the system has them; own thin P/Invoke bindings, no binding package. A missing codec plugin is reported with the installation page of the distribution.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Media.GStreamer.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
+  </ItemGroup>
+</Project>
