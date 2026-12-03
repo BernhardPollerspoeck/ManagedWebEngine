@@ -45,6 +45,21 @@ fi
 if [ -n "$gstreamer_missing" ]; then
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerMediaBackendContractTests")
 fi
+# The GPU contract tests (#1219) need a WebGPU adapter. tests/webgpu-probe.sh asks the engine (built first for that)
+# whether wgpu finds one, with a driver of the machine or with Playwright's SwiftShader; without one they are left out by
+# name, and report.md says why.
+headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
+dotnet build src/Hosts/ManagedWebEngine.Host.Headless -c Release -v quiet > "$results/webgpu-probe-build.log" 2>&1 || true
+webgpu_adapter=""
+webgpu_driver=""
+if [ -f "$headless" ]; then
+  # shellcheck source=tests/webgpu-probe.sh
+  source tests/webgpu-probe.sh
+fi
+if [ -z "$webgpu_adapter" ]; then
+  export MANAGEDWEBENGINE_REFERENCE_VARIANT=no-adapter
+  left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract")
+fi
 dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress \
   --results-directory "$results/trx" --report-xunit-trx \
   "${left_out[@]}" 2>&1 | tee "$results/dotnet-test.log"
@@ -252,6 +267,11 @@ report="$results/report.md"
     echo "Left out by name: \`GStreamerMediaBackendContractTests\` (the media backend contract against the GStreamer backend: a clip generated with \`videotestsrc\` opens, plays, seeks and ends with red frames probed, and a clip whose codec no plugin decodes reports the missing plugin with its installation page): $gstreamer_missing. The unit tests of the bus message mapping and the installation pages run, the contract runs against the test backend, and the missing-plugin hint is shown from a simulated error (\`screenshots/media/missing-plugin.png\`)."
   fi
   echo "Left out by name: \`MediaFoundationBackendContractTests\` (Contracts.Tests): the Media Foundation media backend needs Windows (Media Foundation, Direct3D 11, the H.264 sink writer of its test video); it runs in the Windows job of \`ci/github-actions/ci.yml\`."
+  if [ -n "$webgpu_adapter" ]; then
+    echo "WebGPU: the GPU contract tests and the \`webgpu\` reference pages ran on the adapter \`$webgpu_adapter\`, found through $webgpu_driver."
+  else
+    echo "Left out by name: \`ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract\` (the WebGPU contract tests against wgpu): the engine finds no WebGPU adapter on this machine (no Vulkan or GL driver that wgpu can use, and no SwiftShader of Playwright's Chromium). The WebGPU binding tests (\`GpuTests\`, over a test double) and \`WgpuGpuWithoutAdapterTests\` run, and the \`webgpu\` reference pages are compared with their no-adapter references (\`<page>.no-adapter.png\`)."
+  fi
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
   echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\` and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
   echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."

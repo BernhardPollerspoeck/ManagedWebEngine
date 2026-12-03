@@ -16,6 +16,7 @@
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Paint.Abstractions\ManagedWebEngine.Paint.Abstractions.csproj" />
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout.Abstractions\ManagedWebEngine.Layout.Abstractions.csproj" />
     <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
     <ProjectReference Include="..\..\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />

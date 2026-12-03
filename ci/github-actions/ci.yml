@@ -61,6 +61,9 @@ jobs:
       # Every test project runs here. Left out by name on Windows: GStreamerMediaBackendContractTests (the media backend
       # contract against the GStreamer backend, #1203), because GStreamer is the Linux media backend and has no Windows
       # build here (GStreamerMediaBackend.TryCreate() is null off Linux); the Windows backend is Media Foundation (#1204).
+      # Also left out on Windows: the WebGPU contract tests (WgpuGpuContract, #1219) need a WebGPU adapter, and that wgpu
+      # finds one on windows-latest (no GPU; only WARP, D3D12's software adapter) has not been verified. On Linux
+      # tests/run-autotest.sh asks the engine for an adapter and runs them where it finds one.
       # The renderer sandbox tests (WindowsSandboxTests: AppContainer and job object) and the Media Foundation media
       # backend's tests (MediaFoundationBackendContractTests: the test video written by the sink writer plays, seeks and
       # ends, its frames reach the frame sink) run only here;
@@ -74,6 +77,7 @@ jobs:
       - run: >-
           dotnet test --solution ManagedWebEngine.slnx -c Release --no-build
           --filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerMediaBackendContractTests"
+          --filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract"
 
   demo-win-x64:
     name: Demo window for win-x64

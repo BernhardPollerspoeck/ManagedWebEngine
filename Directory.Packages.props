@@ -15,6 +15,10 @@
     <PackageVersion Include="Jint" Version="4.6.2" />
     <!-- Playwright for .NET (Apache-2.0): the connectOverCDP test of the CDP server; its driver brings its own Node. -->
     <PackageVersion Include="Microsoft.Playwright" Version="1.64.1" />
+    <!-- WebGPU (#1219): Silk.NET's bindings of webgpu.h (MIT) and wgpu-native (MIT/Apache-2.0) for linux-x64 and win-x64. -->
+    <PackageVersion Include="Silk.NET.WebGPU" Version="2.23.0" />
+    <PackageVersion Include="Silk.NET.WebGPU.Extensions.WGPU" Version="2.23.0" />
+    <PackageVersion Include="Silk.NET.WebGPU.Native.WGPU" Version="2.23.0" />
   </ItemGroup>
   <ItemGroup>
     <!--

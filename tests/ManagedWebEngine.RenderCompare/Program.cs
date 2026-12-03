@@ -13,6 +13,9 @@ if (args.Length != 4)
 }
 
 var (pagesFolder, screenshotsFolder, diffFolder, resultsFolder) = (args[0], args[1], args[2], args[3]);
+// The machine's variant (tests/webgpu-probe.sh sets "no-adapter" where wgpu finds no WebGPU adapter): pages with a
+// <page>.<variant>.png reference are compared with that one.
+var variant = Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_REFERENCE_VARIANT");
 Directory.CreateDirectory(resultsFolder);
 
 // The pages of the render step: tests/reference-pages/<feature>/<page>.html.
@@ -25,7 +28,7 @@ var results = Directory.EnumerateDirectories(pagesFolder)
         var page = $"{feature}/{name}";
         return RenderComparison.ComparePage(page, File.ReadAllText(html),
             Path.Combine(screenshotsFolder, feature, name + ".png"),
-            Path.ChangeExtension(html, ".png"),
+            RenderComparison.ReferenceFor(html, variant),
             Path.Combine(diffFolder, feature, name + ".png"));
     })
     .OrderBy(result => result.Page, StringComparer.Ordinal)
@@ -44,6 +47,9 @@ var section = new StringBuilder()
         $"with a tolerance of a channel difference up to {tolerance.MaxDifference} on up to {tolerance.MaxPixels} pixels ")
     .Append("unless the page sets its own with `<meta name=fuzzy>`. A changed page fails the run; ")
     .Append("if the change is intended, run `tests/update-references.sh` and commit the new references.\n\n")
+    .Append(string.IsNullOrEmpty(variant)
+        ? string.Empty
+        : $"Variant of this machine: `{variant}`; pages with a `<page>.{variant}.png` reference are compared with that one.\n\n")
     .Append(CultureInfo.InvariantCulture, $"{unchanged} of {results.Count} pages match their reference.\n\n");
 
 section.Append("### Changed\n\n");

@@ -11,9 +11,17 @@ dotnet build src/Hosts/ManagedWebEngine.Host.Headless -c Release -v quiet
 
 # Keep in step with the render step of tests/run-autotest.sh.
 headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
+# WebGPU (#1219): the same adapter as the autotest run (a driver of the machine, or Playwright's SwiftShader). Without one,
+# a page with a <page>.no-adapter.png reference gets that one updated instead of <page>.png.
+# shellcheck source=tests/webgpu-probe.sh
+source tests/webgpu-probe.sh
+echo "WebGPU adapter: ${webgpu_adapter:-none}"
 failed=0
 while IFS= read -r page; do
   out="${page%.html}.png"
+  if [ -n "${MANAGEDWEBENGINE_REFERENCE_VARIANT:-}" ] && [ -f "${page%.html}.$MANAGEDWEBENGINE_REFERENCE_VARIANT.png" ]; then
+    out="${page%.html}.$MANAGEDWEBENGINE_REFERENCE_VARIANT.png"
+  fi
   if timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page > /dev/null; then
     echo "$out"
   else

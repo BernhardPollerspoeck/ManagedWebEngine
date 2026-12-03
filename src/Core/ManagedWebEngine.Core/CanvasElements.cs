@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Gpu;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Text;
@@ -12,20 +13,28 @@ namespace ManagedWebEngine.Core;
 /// canvas is dirty until the next frame, which hands its pixels to the image cache under the element (the display list draws
 /// it as an image), without a new layout as long as the canvas already had its id there. Only canvases shown in a document
 /// of the page keep a bitmap in the image cache; a surface lives as long as its element (a canvas that is never inserted
-/// stays a drawImage source while the script holds it, and goes with the garbage collector). Engine thread only.
+/// stays a drawImage source while the script holds it, and goes with the garbage collector). A canvas with a WebGPU context
+/// (#1219) instead presents its current texture in the frame after the script took it: the context reads it back as a
+/// bitmap, which goes to the image cache the same way. A canvas has either context, never both. Engine thread only.
 /// </summary>
-internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backend, IFontSystem fonts, ITextShaper shaper) : IDisposable
+internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backend, IFontSystem fonts, ITextShaper shaper, IGpu? gpu = null)
+    : IDisposable
 {
     private readonly ConditionalWeakTable<Element, ICanvas2DSurface> _surfaces = new();
+    private readonly ConditionalWeakTable<Element, IGpuCanvasContext> _gpuContexts = new();
     private readonly HashSet<Element> _dirty = [];
+    private readonly HashSet<Element> _gpuDirty = [];
 
     /// <summary>True if a canvas was drawn on since the last frame.</summary>
-    public bool HasDrawn => _dirty.Count > 0;
+    public bool HasDrawn => _dirty.Count > 0 || _gpuDirty.Count > 0;
+
+    /// <summary>The page's WebGPU backend; null where the host has none.</summary>
+    public IGpu? Gpu => gpu;
 
     /// <summary>The canvas's bitmap, created on the first call; a new, empty one when its size attributes changed. Null without a backend.</summary>
     public ICanvas2DSurface? GetOrCreate(Element canvas)
     {
-        if (backend is null)
+        if (backend is null || _gpuContexts.TryGetValue(canvas, out _))
         {
             return null;
         }
@@ -45,6 +54,37 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
         _surfaces.AddOrUpdate(canvas, surface);
         _dirty.Add(canvas);
         return surface;
+    }
+
+    /// <summary>The canvas's WebGPU context, created on the first call at the canvas's size. Null without a backend or with a 2D context.</summary>
+    public IGpuCanvasContext? GetOrCreateGpu(Element canvas)
+    {
+        if (gpu is null || _surfaces.TryGetValue(canvas, out _))
+        {
+            return null;
+        }
+
+        var (width, height) = SizeOf(canvas);
+        if (!_gpuContexts.TryGetValue(canvas, out var context))
+        {
+            context = gpu.CreateCanvasContext(width, height);
+            _gpuContexts.AddOrUpdate(canvas, context);
+        }
+        else if (context.Width != width || context.Height != height)
+        {
+            context.Resize(width, height);
+        }
+
+        return context;
+    }
+
+    /// <summary>The script took the WebGPU context's current texture: the next frame presents it.</summary>
+    public void GpuDrawn(Element canvas)
+    {
+        if (_gpuContexts.TryGetValue(canvas, out _))
+        {
+            _gpuDirty.Add(canvas);
+        }
     }
 
     /// <summary>The script drew on the canvas.</summary>
@@ -97,6 +137,23 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
         }
 
         _dirty.Clear();
+
+        foreach (var (canvas, context) in _gpuContexts.ToList())
+        {
+            var shown = canvas.IsConnected && canvas.OwnerDocument is { } document && documents.Contains(document);
+            // Present every drawn context, shown or not, so the next getCurrentTexture() starts a new frame.
+            var frame = _gpuDirty.Contains(canvas) ? context.Present() : null;
+            if (!shown)
+            {
+                idsChanged |= images.RemoveElementImage(canvas);
+            }
+            else if (frame is not null)
+            {
+                idsChanged |= images.SetElementImage(canvas, frame);
+            }
+        }
+
+        _gpuDirty.Clear();
         return idsChanged;
     }
 
@@ -110,6 +167,13 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
 
         _surfaces.Clear();
         _dirty.Clear();
+        foreach (var (_, context) in _gpuContexts)
+        {
+            context.Dispose();
+        }
+
+        _gpuContexts.Clear();
+        _gpuDirty.Clear();
     }
 
     public void Dispose() => Clear();

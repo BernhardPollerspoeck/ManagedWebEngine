@@ -46,6 +46,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
     // Workers and messaging (null in a realm without the DOM bindings' events).
     private readonly MessagingBindings? _messaging;
+    private readonly GpuBindings? _gpu;
     private readonly bool _isWorker;
 
     public JintRealm(ScriptRealmOptions options)
@@ -102,6 +103,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new NetworkBindings(_engine, _host, _documentUrl);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
             _ = new CanvasBindings(_engine, _host);
+            _gpu = new GpuBindings(_engine, _host);
             _ = new StorageBindings(_engine, _host);
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
@@ -265,6 +267,8 @@ internal sealed partial class JintRealm : IScriptRealm
 
     public void Dispose()
     {
+        // The page's WebGPU devices go with its realm (#1219).
+        _gpu?.Dispose();
         FailPendingPromises();
         _handles.Clear();
         _engine.Dispose();
@@ -393,7 +397,7 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
-                or CanvasBindings.SourceUrl or StorageBindings.SourceUrl or MediaBindings.SourceUrl))
+                or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or StorageBindings.SourceUrl or MediaBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }

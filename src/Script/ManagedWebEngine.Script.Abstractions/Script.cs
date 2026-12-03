@@ -1,4 +1,5 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Gpu;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
@@ -364,6 +365,20 @@ public interface IScriptHost
     /// no canvas backend (then getContext returns null).
     /// </summary>
     ICanvas2DSurface? GetCanvas2D(Element canvas) => null;
+
+    /// <summary>navigator.gpu (#1219): the WebGPU backend; null where the host has none (requestAdapter() resolves to null).</summary>
+    IGpu? Gpu => null;
+
+    /// <summary>
+    /// <c>canvas.getContext('webgpu')</c>: the WebGPU context of a &lt;canvas&gt; element, created by the host at the canvas's
+    /// size on the first call and kept with the element. Null without a WebGPU backend or when the canvas has a 2D context.
+    /// </summary>
+    IGpuCanvasContext? GetGpuCanvas(Element canvas) => null;
+
+    /// <summary>The script took the WebGPU context's current texture: the next frame presents it, without a new layout.</summary>
+    void GpuCanvasDrawn(Element canvas)
+    {
+    }
 
     /// <summary>The script drew on the canvas's bitmap: the next frame shows it, without a new layout.</summary>
     void CanvasDrawn(Element canvas)

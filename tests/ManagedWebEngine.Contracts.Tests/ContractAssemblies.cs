@@ -19,6 +19,7 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Script.IScriptEngine).Assembly,
         typeof(ManagedWebEngine.Sandbox.IProcessSandbox).Assembly,
         typeof(ManagedWebEngine.UrlCheck.IUrlCheck).Assembly,
+        typeof(ManagedWebEngine.Gpu.IGpu).Assembly,
         typeof(ManagedWebEngine.WebApi.IStorageBackend).Assembly,
         typeof(ManagedWebEngine.Media.IMediaBackend).Assembly,
     ];
@@ -32,6 +33,7 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Net.Cache.MemoryHttpCache).Assembly,
         typeof(ManagedWebEngine.Script.Jint.JintScriptEngine).Assembly,
         typeof(ManagedWebEngine.Ipc.IpcEngineConnection).Assembly,
+        typeof(ManagedWebEngine.Gpu.WebGpu.WgpuGpu).Assembly,
         typeof(ManagedWebEngine.WebApi.Storage.MemoryStorageBackend).Assembly,
     ];
 
