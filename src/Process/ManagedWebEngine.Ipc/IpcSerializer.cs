@@ -23,6 +23,8 @@ public static class IpcSerializer
         typeof(EvaluateScript), typeof(CallScriptFunction), typeof(GetRemoteProperties), typeof(ReleaseRemoteObjects), typeof(SetInitScripts),
         typeof(ContinueToUnsafeUrl),
         typeof(SetNetworkEnabled), typeof(GetResponseBody),
+        typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
+        typeof(ResumeScript), typeof(EvaluateOnCallFrame),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -37,6 +39,7 @@ public static class IpcSerializer
         typeof(ScriptEvaluated), typeof(RemoteProperties), typeof(UnsafeUrlContinueRequested), typeof(UnsafeUrlBackRequested),
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
         typeof(ResponseBody),
+        typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -138,6 +141,16 @@ public static class IpcSerializer
 [JsonSerializable(typeof(ScriptEvaluated))]
 [JsonSerializable(typeof(SetNetworkEnabled))]
 [JsonSerializable(typeof(GetResponseBody))]
+[JsonSerializable(typeof(SetDebuggerEnabled))]
+[JsonSerializable(typeof(SetBreakpoint))]
+[JsonSerializable(typeof(RemoveBreakpoint))]
+[JsonSerializable(typeof(SetPauseOnExceptions))]
+[JsonSerializable(typeof(PauseScript))]
+[JsonSerializable(typeof(ResumeScript))]
+[JsonSerializable(typeof(EvaluateOnCallFrame))]
+[JsonSerializable(typeof(DebuggerScriptParsed))]
+[JsonSerializable(typeof(DebuggerPaused))]
+[JsonSerializable(typeof(DebuggerResumed))]
 [JsonSerializable(typeof(NetworkRequestStarted))]
 [JsonSerializable(typeof(NetworkResponseReceived))]
 [JsonSerializable(typeof(NetworkRequestFinished))]

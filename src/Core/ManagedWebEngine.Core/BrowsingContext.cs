@@ -159,9 +159,11 @@ internal sealed class BrowsingContext : IDisposable
             (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken),
             (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken),
             href => LoadWorkerScriptAsync(created!, href, document, cancellationToken), this,
-            connectWebSocket: (url, protocols, abort) => ConnectWebSocketForScriptAsync(url, protocols, document, abort, cancellationToken));
+            connectWebSocket: (url, protocols, abort) => ConnectWebSocketForScriptAsync(url, protocols, document, abort, cancellationToken),
+            debugger: IsTop ? _page.Debugging : null);
         if (IsTop)
         {
+            _page.Debugging.Attach(created.Debugger);
             foreach (var source in _page.InitScripts)
             {
                 created.Run(new ScriptSource(source, string.Empty));

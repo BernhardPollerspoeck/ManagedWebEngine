@@ -63,6 +63,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         InProcessConnection connection)
     {
         _id = id;
+        Debugging = new DebugHost(this);
         Proxy = ToProxyRoute(proxy);
         Services = services;
         _connection = connection;
