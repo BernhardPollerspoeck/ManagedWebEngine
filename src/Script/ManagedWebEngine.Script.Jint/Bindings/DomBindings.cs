@@ -30,7 +30,7 @@ internal sealed partial class DomBindings
     /// <param name="reportUncaught">Reports an exception of a mutation observer's callback to the console.</param>
     /// <param name="queueMicrotask">Hands a function to the host as a microtask and returns its number (see <see cref="Entering"/>).</param>
     public DomBindings(Engine engine, IScriptHost host, Document document, Func<JsValue, JsValue, JsValue[], JsValue> callListener,
-        Action<JavaScriptException> reportUncaught, Func<JsValue, long> queueMicrotask)
+        Action<JavaScriptException> reportUncaught, Func<JsValue, long> queueMicrotask, bool worker = false)
     {
         Engine = engine;
         Host = host;
@@ -42,7 +42,14 @@ internal sealed partial class DomBindings
         _constructorFactory = engine.Evaluate(Engine.PrepareScript(ConstructorFactorySource, SourceUrl));
         Window = document.DefaultView ??= new EventTarget();
 
-        DefineEvents();
+        if (worker)
+        {
+            // A dedicated worker's global scope (#1197): the event interfaces only, the global object is the event target.
+            DefineEvents("DedicatedWorkerGlobalScope");
+            return;
+        }
+
+        DefineEvents("Window");
         DefineNode();
         DefineDocument();
         DefineCharacterData();

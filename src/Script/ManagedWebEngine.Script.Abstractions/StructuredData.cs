@@ -1,0 +1,128 @@
+using System.Numerics;
+
+namespace ManagedWebEngine.Script;
+
+/// <summary>
+/// A script value serialized by the structured clone algorithm (HTML StructuredSerializeWithTransfer), free of any realm:
+/// <see cref="IScriptRealm.Serialize"/> makes it, <see cref="IScriptRealm.Deserialize"/> (or a message callback) recreates it
+/// in another realm, also on another thread. <see cref="Value"/> is null (script <c>null</c>), <see cref="ClonedUndefined"/>,
+/// a <see cref="bool"/>, a <see cref="double"/>, a <see cref="string"/>, a <see cref="BigInteger"/>, one of the Cloned*
+/// classes or an <see cref="IScriptMessagePort"/> of <see cref="Ports"/>. An object that occurs twice (or in a cycle) is the
+/// same instance in the graph, and comes back as one object. <see cref="Ports"/> are the transferred message ports, in the
+/// order of the transfer list. Once made, the data is not changed; it may be read from any thread.
+/// </summary>
+public sealed class StructuredData(object? value, IReadOnlyList<IScriptMessagePort> ports)
+{
+    public object? Value { get; } = value;
+
+    public IReadOnlyList<IScriptMessagePort> Ports { get; } = ports;
+}
+
+/// <summary>Script <c>undefined</c> in a <see cref="StructuredData"/> graph.</summary>
+public sealed class ClonedUndefined
+{
+    public static ClonedUndefined Value { get; } = new();
+
+    private ClonedUndefined()
+    {
+    }
+}
+
+/// <summary>A plain object: its own enumerable string-keyed properties in order.</summary>
+public sealed class ClonedObject
+{
+    public List<KeyValuePair<string, object?>> Properties { get; } = [];
+}
+
+/// <summary>An array: its length and its own enumerable string-keyed properties in order (indices included, holes left out).</summary>
+public sealed class ClonedArray(long length)
+{
+    public long Length { get; } = length;
+
+    public List<KeyValuePair<string, object?>> Properties { get; } = [];
+}
+
+/// <summary>A Date: its time value (ms since the epoch, NaN for an invalid date).</summary>
+public sealed class ClonedDate(double time)
+{
+    public double Time { get; } = time;
+}
+
+/// <summary>A RegExp: its source and flags (lastIndex is not kept).</summary>
+public sealed class ClonedRegExp(string source, string flags)
+{
+    public string Source { get; } = source;
+
+    public string Flags { get; } = flags;
+}
+
+/// <summary>A Map: its entries in insertion order.</summary>
+public sealed class ClonedMap
+{
+    public List<KeyValuePair<object?, object?>> Entries { get; } = [];
+}
+
+/// <summary>A Set: its values in insertion order.</summary>
+public sealed class ClonedSet
+{
+    public List<object?> Values { get; } = [];
+}
+
+/// <summary>An ArrayBuffer: a copy of its bytes (or, transferred, the bytes it held before it was detached).</summary>
+public sealed class ClonedArrayBuffer(byte[] data)
+{
+    public byte[] Data { get; } = data;
+}
+
+/// <summary>
+/// A typed array: its type (the constructor's name, for example <c>Uint8Array</c> or <c>Float64Array</c>), its buffer, and
+/// the byte offset and length (in elements) of the view.
+/// </summary>
+public sealed class ClonedTypedArray(string type, ClonedArrayBuffer buffer, long byteOffset, long length)
+{
+    public string Type { get; } = type;
+
+    public ClonedArrayBuffer Buffer { get; } = buffer;
+
+    public long ByteOffset { get; } = byteOffset;
+
+    public long Length { get; } = length;
+}
+
+/// <summary>
+/// One end of a message channel (a MessagePort, or the implicit port of a worker), kept by the host and opaque to the realm.
+/// Every member is thread-safe.
+/// </summary>
+public interface IScriptMessagePort
+{
+    /// <summary>
+    /// Sends a message to the entangled port: it is delivered as a task on that port's thread, in order, once the port is
+    /// started (<see cref="IScriptHost.StartPort"/>); dropped if either end is closed.
+    /// </summary>
+    void PostMessage(StructuredData message);
+
+    /// <summary>Closes this end: nothing is sent or delivered any more, also not on the entangled port.</summary>
+    void Close();
+}
+
+/// <summary>A dedicated worker the host started: the page's end of its implicit message channel, and how to stop it.</summary>
+public interface IScriptWorker
+{
+    /// <summary>The page's end: what it sends arrives in the worker's global scope, what the worker posts arrives here.</summary>
+    IScriptMessagePort Port { get; }
+
+    /// <summary>
+    /// <c>worker.terminate()</c>: stops the worker at once, also a script that is running there (it is canceled through
+    /// <see cref="ScriptRealmOptions.Cancellation"/>); no message or error arrives from it afterwards.
+    /// </summary>
+    void Terminate();
+}
+
+/// <summary>The options of <c>new Worker(url, options)</c>: a module worker (<c>type: 'module'</c>) and its name.</summary>
+public sealed record ScriptWorkerOptions(bool Module, string Name);
+
+/// <summary>
+/// What makes a realm a dedicated worker's global scope (<see cref="ScriptRealmOptions.Worker"/>): the worker's end of its
+/// implicit message channel and its name.
+/// </summary>
+public sealed record ScriptWorkerScope(IScriptMessagePort Port, string Name);
