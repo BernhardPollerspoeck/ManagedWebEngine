@@ -20,9 +20,12 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// </summary>
 internal sealed partial class DomBindings
 {
-    /// <summary>The user agent string of <c>navigator.userAgent</c>, the one the HTTP transport sends.</summary>
+    /// <summary>
+    /// <c>navigator.userAgent</c>: the same text the HTTP transport sends (<c>HttpClientTransport.UserAgent</c>; a copy, as
+    /// Script.Jint references no Net implementation).
+    /// </summary>
     public const string UserAgent =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) ManagedWebEngine/0.1 Chrome/120.0 Safari/537.36";
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 ManagedWebEngine/0.1";
 
     private JsValue _rectFactory = JsValue.Undefined;
     private JsValue _rectListFactory = JsValue.Undefined;
