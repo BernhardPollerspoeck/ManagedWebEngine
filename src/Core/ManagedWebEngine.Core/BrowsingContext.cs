@@ -538,7 +538,8 @@ internal sealed class BrowsingContext : IDisposable
                 _page.Services.ScriptLimits,
                 (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
                 (specifier, referrer) => ResolveModule(importMap, specifier, referrer, document, baseUrl),
-                (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken), this);
+                (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken),
+                (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken), this);
         }
 
         foreach (var element in Elements(document))
@@ -731,6 +732,48 @@ internal sealed class BrowsingContext : IDisposable
 
         return ScriptFromResource(scripts, url!, resource, null, document, module: true);
     }
+
+    /// <summary>
+    /// A script's request (fetch, XMLHttpRequest) through the loader, so the page's proxy, cookies and cache apply. Credentials
+    /// "same-origin" sends and stores cookies only while the request (every hop of its redirect chain so far) stays at the
+    /// document's origin. A file: URL is a network error unless the document is a file: document itself, so a web page
+    /// cannot read local files. No CORS or same-origin restriction yet (epic Security): every other URL the loader can load
+    /// is allowed. The load of the document does not wait for it.
+    /// </summary>
+    private async Task<ScriptResponse> FetchForScriptAsync(ScriptRequest request, Document document, CancellationToken abort,
+        CancellationToken pageCancellation)
+    {
+        if (!Url.TryParse(request.Url, document.Url, out var url))
+        {
+            throw new NetException(NetErrorKind.Other, $"Invalid URL \"{request.Url}\".");
+        }
+
+        if (url!.Scheme == "file" && document.Url.Scheme != "file")
+        {
+            throw new NetException(NetErrorKind.UnsupportedScheme, "A page that is not a file: page cannot fetch file: URLs.");
+        }
+
+        var leftOrigin = false;
+        Func<Url, bool> credentials = request.Credentials switch
+        {
+            ScriptCredentials.Omit => _ => false,
+            ScriptCredentials.Include => _ => true,
+            _ => hop => !(leftOrigin |= !SameOrigin(hop, document.Url)),
+        };
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
+        var resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), linked.Token,
+            new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers, Credentials = credentials });
+        var headers = resource.Headers.All.ToList();
+        if (resource.MimeType is { } mimeType && resource.Headers.Get("Content-Type") is null)
+        {
+            headers.Add(new("Content-Type", resource.Charset is { } charset ? $"{mimeType};charset={charset}" : mimeType));
+        }
+
+        return new ScriptResponse(resource.Status, resource.StatusText, resource.Url.Href, !resource.Url.Equals(url), headers, resource.Body);
+    }
+
+    private static bool SameOrigin(Url a, Url b) =>
+        a.Scheme == b.Scheme && string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase) && a.Port == b.Port;
 
     /// <summary>
     /// An external script. A classic script is decoded with a byte order mark, else the response's charset, else the

@@ -87,7 +87,8 @@ public sealed class ScriptHostTests
             Encoding.UTF8.GetBytes("<!DOCTYPE html><body><div id=\"main\"><b>x</b> &amp; y</div></body>"), new HtmlParseOptions(url)).Document;
         var cssParser = new AngleSharpCssParser();
         var runner = new ScriptRunner(new JintScriptEngine(), document, new AngleSharpHtmlParser(), cssParser,
-            new AngleSharpStyleEngine(cssParser), ScriptLimits.Default, (_, _, _, _) => { }, (_, _) => null, (_, _) => null);
+            new AngleSharpStyleEngine(cssParser), ScriptLimits.Default, (_, _, _, _) => { }, (_, _) => null, (_, _) => null,
+            (_, _) => Task.FromException<ScriptResponse>(new InvalidOperationException("No network in this test.")));
         return (runner, document);
     }
 }

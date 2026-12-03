@@ -9,6 +9,12 @@ internal sealed record LoadedResource(Url Url, int Status, string? MimeType, str
 {
     /// <summary>The method of the last request: "GET" unless a POST (or a 307/308 after it) brought the response.</summary>
     public string Method { get; init; } = "GET";
+
+    /// <summary>The headers of the final http response (empty for the other schemes).</summary>
+    public HeaderList Headers { get; init; } = new();
+
+    /// <summary>The status text of the final http response ("" for the other schemes).</summary>
+    public string StatusText { get; init; } = string.Empty;
 }
 
 /// <summary>
@@ -18,6 +24,18 @@ internal sealed record LoadedResource(Url Url, int Status, string? MimeType, str
 internal sealed record DocumentRequest(string Method, byte[] Body, string? ContentType)
 {
     public bool IsPost => string.Equals(Method, "POST", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Further request headers (a script's fetch or XMLHttpRequest), sent on every hop; a redirect that turns the request into
+    /// a GET drops their Content-Type with the body.
+    /// </summary>
+    public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = [];
+
+    /// <summary>
+    /// Asked for every hop with its URL: false sends no cookies and does not store the response's Set-Cookie headers (fetch's
+    /// credentials "omit", or "same-origin" once the request left the document's origin). Null: always true.
+    /// </summary>
+    public Func<Url, bool>? Credentials { get; init; }
 }
 
 /// <summary>
@@ -66,10 +84,18 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         var method = document?.Method.ToUpperInvariant() ?? "GET";
         var body = document?.Body ?? [];
         var contentType = document?.ContentType;
+        var extraHeaders = document?.Headers ?? [];
+        var credentialsOf = document?.Credentials;
         for (var redirects = 0; ; redirects++)
         {
+            var credentials = credentialsOf?.Invoke(url) ?? true;
             var headers = new HeaderList();
-            var requestCookies = cookies.GetCookies(url, cookieContext);
+            foreach (var (name, value) in extraHeaders)
+            {
+                headers.Add(name, value);
+            }
+
+            var requestCookies = credentials ? cookies.GetCookies(url, cookieContext) : [];
             if (requestCookies.Count > 0)
             {
                 headers.Add("Cookie", string.Join("; ", requestCookies.Select(c => c.Name.Length == 0 ? c.Value : c.Name + "=" + c.Value)));
@@ -91,7 +117,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 Proxy = Proxy,
                 Body = method == "GET" ? ReadOnlyMemory<byte>.Empty : body,
             };
-            var (status, responseHeaders, responseBody) = await FetchAsync(request, cookieContext, cancellationToken);
+            var (status, statusText, responseHeaders, responseBody) = await FetchAsync(request, cookieContext, credentials, cancellationToken);
             var location = responseHeaders.Get("Location");
             if (status is 301 or 302 or 303 or 307 or 308 && location is not null)
             {
@@ -111,26 +137,30 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                     method = "GET";
                     body = [];
                     contentType = null;
+                    extraHeaders = [.. extraHeaders.Where(header => !string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))];
                 }
 
                 continue;
             }
 
             var (mimeType, charset) = ParseContentType(responseHeaders.Get("Content-Type"));
-            return new LoadedResource(url, status, mimeType, charset, responseBody) { Method = method };
+            return new LoadedResource(url, status, mimeType, charset, responseBody)
+            {
+                Method = method, Headers = responseHeaders, StatusText = statusText,
+            };
         }
     }
 
     /// <summary>One hop: a fresh cached response, or the network with a conditional request for a stale one (304 = the cached body).</summary>
-    private async Task<(int Status, HeaderList Headers, byte[] Body)> FetchAsync(HttpRequest request, CookieContext cookieContext,
-        CancellationToken cancellationToken)
+    private async Task<(int Status, string StatusText, HeaderList Headers, byte[] Body)> FetchAsync(HttpRequest request,
+        CookieContext cookieContext, bool credentials, CancellationToken cancellationToken)
     {
         // Only GET responses come from (and go into) the cache.
         var cacheable = request.Method == "GET";
         var cached = cacheable ? cache?.Lookup(request) : null;
         if (cached is { IsFresh: true })
         {
-            return (cached.Status, cached.Headers, cached.Body);
+            return (cached.Status, cached.StatusText, cached.Headers, cached.Body);
         }
 
         if (cached is not null)
@@ -139,11 +169,15 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         }
 
         await using var response = await http.SendAsync(request, cancellationToken);
-        cookies.SetCookies(request.Url, response.Headers, cookieContext);
+        if (credentials)
+        {
+            cookies.SetCookies(request.Url, response.Headers, cookieContext);
+        }
+
         if (cached is not null && response.Status == 304)
         {
             var freshened = cache!.Freshen(request, cached, response);
-            return (freshened.Status, freshened.Headers, freshened.Body);
+            return (freshened.Status, response.StatusText, freshened.Headers, freshened.Body);
         }
 
         using var buffer = new MemoryStream();
@@ -154,7 +188,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             cache?.Store(request, response, body);
         }
 
-        return (response.Status, response.Headers, body);
+        return (response.Status, response.StatusText, response.Headers, body);
     }
 
     private static async Task<LoadedResource> LoadFileAsync(Url url, CancellationToken cancellationToken)
