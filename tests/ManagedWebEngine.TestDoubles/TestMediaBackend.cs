@@ -18,6 +18,12 @@ public sealed class TestMediaBackend : IMediaBackend
 
     private readonly List<TestMediaPlayer> _players = [];
 
+    /// <summary>
+    /// If set, every player fails on load as if the operating system's player lacked this codec plugin (#1203: the simulated
+    /// error of the missing-plugin hint).
+    /// </summary>
+    public MediaMissingPlugin? MissingPlugin { get; set; }
+
     /// <summary>Every player created so far, oldest first.</summary>
     public IReadOnlyList<TestMediaPlayer> Players
     {
@@ -43,7 +49,7 @@ public sealed class TestMediaBackend : IMediaBackend
 
     public IMediaPlayer CreatePlayer(IMediaByteSource source, IVideoFrameSink frames)
     {
-        var player = new TestMediaPlayer(source, frames);
+        var player = new TestMediaPlayer(source, frames, MissingPlugin);
         lock (_players)
         {
             _players.Add(player);
@@ -70,6 +76,7 @@ public sealed class TestMediaPlayer : IMediaPlayer
 {
     private readonly IMediaByteSource _source;
     private readonly IVideoFrameSink _frames;
+    private readonly MediaMissingPlugin? _missingPlugin;
     private readonly Lock _lock = new();
     private volatile MediaPlayerState _state = MediaPlayerState.Opening;
     private double _duration = double.NaN;
@@ -77,10 +84,11 @@ public sealed class TestMediaPlayer : IMediaPlayer
     private MediaSize _size;
     private double _bufferedEnd;
 
-    internal TestMediaPlayer(IMediaByteSource source, IVideoFrameSink frames)
+    internal TestMediaPlayer(IMediaByteSource source, IVideoFrameSink frames, MediaMissingPlugin? missingPlugin = null)
     {
         _source = source;
         _frames = frames;
+        _missingPlugin = missingPlugin;
     }
 
     /// <summary>Completes when the resource was opened (or failed).</summary>
@@ -190,6 +198,18 @@ public sealed class TestMediaPlayer : IMediaPlayer
         {
             var header = new byte[64];
             var read = await ReadAsync(0, header);
+            if (_missingPlugin is { } missing)
+            {
+                _state = MediaPlayerState.Failed;
+                Raise(new MediaPlayerEvent(MediaPlayerEventKind.Error)
+                {
+                    ErrorKind = MediaErrorKind.SourceNotSupported,
+                    Message = "Your GStreamer installation is missing a plug-in.",
+                    MissingPlugin = missing,
+                });
+                return;
+            }
+
             var text = Encoding.ASCII.GetString(header, 0, read);
             var end = text.IndexOf('\n');
             var parts = (end < 0 ? string.Empty : text[..end]).Split(' ');

@@ -14,6 +14,7 @@ using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Table;
+using ManagedWebEngine.Media.GStreamer;
 using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
@@ -67,6 +68,8 @@ public static class HeadlessEngine
             Canvas = new SkiaCanvas2DBackend(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
+            // GStreamer on Linux where it is installed (#1203); otherwise none, and the media elements say "Media not available".
+            Media = GStreamerMediaBackend.TryCreate(),
             Script = new JintScriptEngine(),
             Timings = timings,
             // Frames of the headless host are screenshots: the caret of a focused field stays on.

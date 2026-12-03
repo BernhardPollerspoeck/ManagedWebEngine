@@ -10,6 +10,7 @@ using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Paint.Skia;
+using SkiaSharp;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.TestDoubles;
 using ManagedWebEngine.Text.HarfBuzz;
@@ -148,6 +149,40 @@ public sealed partial class MediaTests
 
     private static Primitives.Point Center(Primitives.Rect rect) => new(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
 
+    [Fact]
+    public async Task A_missing_codec_plugin_shows_the_hint_with_the_installation_page_and_a_click_on_it_opens_the_page()
+    {
+        const string page = "https://help.ubuntu.com/community/RestrictedFormats";
+        await using var session = await Session.OpenAsync("""
+            <video id="v" src="/clip.test" controls width="400" height="225" style="background: #111"></video>
+            """, new Media.MediaMissingPlugin("H.264 (Main Profile) decoder", page));
+
+        await session.WaitForAsync("log.join()", "v:error", contains: true);
+        Assert.Equal("[4,3]", await session.EvaluateAsync("[document.getElementById('v').error.code, document.getElementById('v').networkState]"));
+
+        // A new frame after the error: the notice over the video box, above the controls bar, with light text in a dark panel.
+        await session.EvaluateAsync("document.body.style.background = '#fff'; 0");
+        var (pixels, stride) = await session.ScreenshotAsync("missing-plugin.png");
+        var notice = MediaControlsLayout.Notice(new Primitives.Size(400, 225), video: true, lines: 2);
+        var (light, dark) = (0, 0);
+        for (var y = (int)notice.Y + 2; y < (int)(notice.Y + notice.Height) - 2; y++)
+        {
+            for (var x = (int)notice.X + 4; x < (int)(notice.X + notice.Width) - 4; x++)
+            {
+                var red = pixels[y * stride + x * 4 + 2];
+                light += red > 128 ? 1 : 0;
+                dark += red < 16 ? 1 : 0;
+            }
+        }
+
+        Assert.True(light > 50, $"The notice shows no text ({light} light pixels).");
+        Assert.True(dark > light, $"The notice has no dark panel ({dark} dark pixels).");
+
+        await session.ClickAsync(new Primitives.Point(200, (float)(notice.Y + notice.Height / 2)));
+        var clicked = await session.NextMessageAsync<LinkClicked>();
+        Assert.Equal(page, clicked.Url);
+    }
+
     [GeneratedRegex(@"^bytes=(\d+)-(\d+)$")]
     private static partial Regex RangePattern();
 
@@ -197,16 +232,46 @@ public sealed partial class MediaTests
 
         public TestMediaBackend Backend { get; }
 
-        public static async Task<Session> OpenAsync(string body)
+        public static async Task<Session> OpenAsync(string body, Media.MediaMissingPlugin? missingPlugin = null)
         {
             var html = "<!DOCTYPE html><style>body{margin:0}</style>" + body + Logger;
             var server = LocalHttpServer.Respond(request => Serve(request, html));
-            var backend = new TestMediaBackend();
+            var backend = new TestMediaBackend { MissingPlugin = missingPlugin };
             var session = new Session(InProcessEngine.Start(Services(backend)), server, backend);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/")));
             await session.NextMessageAsync<LoadStateChanged>(m => m.State == LoadState.Complete);
             return session;
+        }
+
+        /// <summary>
+        /// The next frame, written as PNG to <c>screenshots/media/&lt;name&gt;</c> (MANAGEDWEBENGINE_SCREENSHOTS, else the output
+        /// folder) and returned as BGRA pixels before it is acknowledged.
+        /// </summary>
+        public async Task<(byte[] Pixels, int Stride)> ScreenshotAsync(string name)
+        {
+            while (await _messages.MoveNextAsync())
+            {
+                if (_messages.Current is not FrameReady frame)
+                {
+                    continue;
+                }
+
+                var pixels = _connection.Frames.GetPixels(frame.Buffer).ToArray();
+                await SendAsync(new FrameAck(Page, frame.FrameId));
+                var root = Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
+                    ? folder
+                    : Path.Combine(AppContext.BaseDirectory, "screenshots");
+                var target = Path.Combine(root, "media");
+                Directory.CreateDirectory(target);
+                var info = new SKImageInfo(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+                using var image = SKImage.FromPixelCopy(info, pixels, frame.Buffer.Stride);
+                using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+                await File.WriteAllBytesAsync(Path.Combine(target, name), png.ToArray(), TestContext.Current.CancellationToken);
+                return (pixels, frame.Buffer.Stride);
+            }
+
+            throw new InvalidOperationException("The engine ended before a frame.");
         }
 
         public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
