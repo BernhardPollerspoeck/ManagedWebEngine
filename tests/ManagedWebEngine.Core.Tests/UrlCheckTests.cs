@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
@@ -164,6 +165,7 @@ public sealed class UrlCheckTests : IAsyncDisposable
     private async Task<List<EngineMessage>> OpenAsync(IUrlCheck? check, Func<EngineMessage, bool> until)
     {
         _site.ResetServed();
+        var paint = new SkiaPaintBackend();
         var services = Fakes.Services() with
         {
             Http = _site,
@@ -177,7 +179,8 @@ public sealed class UrlCheckTests : IAsyncDisposable
             FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
                 new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
             PaintPhase = new PaintPhase(),
-            Paint = new SkiaPaintBackend(),
+            Paint = paint,
+            Compositor = new LayerCompositor(paint),
             UrlCheck = check,
         };
         _connection = InProcessEngine.Start(services);

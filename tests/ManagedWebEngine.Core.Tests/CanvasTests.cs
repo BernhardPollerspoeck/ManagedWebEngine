@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
@@ -170,23 +171,28 @@ public sealed class CanvasTests
 
     private static byte[] Pixel(byte[] bgra, int x, int y) => bgra.AsSpan((y * Width + x) * 4, 4).ToArray();
 
-    private static EngineServices Services(CountingLayout layout) => Fakes.Services() with
+    private static EngineServices Services(CountingLayout layout)
     {
-        Html = new AngleSharpHtmlParser(),
-        CssParser = new AngleSharpCssParser(),
-        StyleEngine = parser => new AngleSharpStyleEngine(parser),
-        Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
-        Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
-        LineBreaker = new UnicodeLineBreaker(),
-        BidiResolver = new UnicodeBidiResolver(),
-        Layout = services => layout.Wrap(new LayoutEngine(services)),
-        FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
-            new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
-        PaintPhase = new PaintPhase(),
-        Paint = new SkiaPaintBackend(),
-        Canvas = new SkiaCanvas2DBackend(),
-        Script = new JintScriptEngine(),
-    };
+        var paint = new SkiaPaintBackend();
+        return Fakes.Services() with
+        {
+            Html = new AngleSharpHtmlParser(),
+            CssParser = new AngleSharpCssParser(),
+            StyleEngine = parser => new AngleSharpStyleEngine(parser),
+            Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
+            Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
+            LineBreaker = new UnicodeLineBreaker(),
+            BidiResolver = new UnicodeBidiResolver(),
+            Layout = services => layout.Wrap(new LayoutEngine(services)),
+            FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
+                new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
+            PaintPhase = new PaintPhase(),
+            Paint = paint,
+            Compositor = new LayerCompositor(paint),
+            Canvas = new SkiaCanvas2DBackend(),
+            Script = new JintScriptEngine(),
+        };
+    }
 
     // Counts the layouts of the page's documents (the engine thread writes, the test reads after a message of that thread).
     internal sealed class CountingLayout
