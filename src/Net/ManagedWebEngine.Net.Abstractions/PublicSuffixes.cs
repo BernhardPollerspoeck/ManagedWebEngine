@@ -1,10 +1,12 @@
-namespace ManagedWebEngine.Net.Cookies;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Net;
 
 /// <summary>
 /// A small built-in list of common public suffixes instead of the full Public Suffix List (MPL-2.0 data, out of scope).
 /// As in the list's implicit "*" rule, every top-level label is a public suffix too.
 /// </summary>
-internal static class PublicSuffixes
+public static class PublicSuffixes
 {
     private static readonly HashSet<string> Suffixes = new(StringComparer.Ordinal)
     {
@@ -60,6 +62,16 @@ internal static class PublicSuffixes
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The site of a URL (HTML, "site"): its scheme and registrable domain, or its whole host where it has none (an IP
+    /// address, localhost, a public suffix). Site isolation puts documents of different sites into different processes.
+    /// </summary>
+    public static string Site(Url url)
+    {
+        var host = url.Host.ToLowerInvariant().TrimEnd('.');
+        return $"{url.Scheme}://{RegistrableDomain(host) ?? host}";
     }
 
     /// <summary>An IPv6 literal or a dotted-decimal IPv4 address.</summary>

@@ -106,6 +106,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.RunMicrotasks();
                 break;
 
+            case RemoteFrameStateChanged state when _pages.TryGetValue(state.Page, out var page):
+                page.RemoteFrameStateChanged(state.Frame, state.State);
+                break;
+
             case GetPageText request when _pages.TryGetValue(request.Page, out var page):
                 page.PublishText(request.RequestId);
                 break;

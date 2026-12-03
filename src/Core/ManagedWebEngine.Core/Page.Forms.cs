@@ -27,6 +27,11 @@ internal sealed partial class Page
     /// </summary>
     public void TextInput(string text)
     {
+        if (ToFocusedRemoteFrame(new TextInput(_id, text)))
+        {
+            return;
+        }
+
         if (_suppressText)
         {
             _suppressText = false;
@@ -37,7 +42,13 @@ internal sealed partial class Page
     }
 
     /// <summary>Pasted text from the host's clipboard: like typed text (beforeinput's inputType is insertFromPaste).</summary>
-    public void Paste(string text) => Insert(text, "insertFromPaste");
+    public void Paste(string text)
+    {
+        if (!ToFocusedRemoteFrame(new PasteText(_id, text)))
+        {
+            Insert(text, "insertFromPaste");
+        }
+    }
 
     private void Insert(string text, string inputType)
     {

@@ -18,7 +18,8 @@ public static class IpcSerializer
         typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo),
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
-        typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(Heartbeat), typeof(HangForTest),
+        typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
+        typeof(HangForTest),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -28,7 +29,7 @@ public static class IpcSerializer
         typeof(LinkClicked), typeof(FormSubmitted), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
-        typeof(PageCrashed), typeof(HeartbeatReply),
+        typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFrameInput), typeof(HeartbeatReply),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -125,6 +126,10 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NodeBoxModel))]
 [JsonSerializable(typeof(NodeInspected))]
 [JsonSerializable(typeof(PageCrashed))]
+[JsonSerializable(typeof(RemoteFrameChanged))]
+[JsonSerializable(typeof(RemoteFrameRemoved))]
+[JsonSerializable(typeof(RemoteFrameInput))]
+[JsonSerializable(typeof(RemoteFrameStateChanged))]
 [JsonSerializable(typeof(HeartbeatReply))]
 internal sealed partial class IpcJsonContext : JsonSerializerContext;
 

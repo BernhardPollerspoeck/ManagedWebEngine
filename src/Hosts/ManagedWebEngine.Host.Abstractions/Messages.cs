@@ -258,6 +258,33 @@ public sealed record PageCrashed(PageId Page, PageCrashReason Reason, string Mes
 /// <summary>Why a page's renderer is gone: the process ended, or it did not answer the heartbeat in time.</summary>
 public enum PageCrashReason : byte { Exited, Unresponsive }
 
+// Site isolation (#1218): a cross-site iframe runs in its own renderer process. Only an engine with site isolation on (the
+// renderer program behind the IPC process manager) sends these, and only the process manager answers them; a host never
+// sees them.
+
+/// <summary>
+/// A cross-site iframe of the page is a remote frame: its document runs in another process. Sent when the frame appears and
+/// whenever its URL or its place changes: the iframe's content box (X, Y, Width, Height) and the part of it that is
+/// visible (Clip...), both in CSS px of the page's viewport. Width or Height 0: the iframe has no box (display: none).
+/// </summary>
+public sealed record RemoteFrameChanged(PageId Page, int Frame, string Url, float X, float Y, float Width, float Height,
+    float ClipX, float ClipY, float ClipWidth, float ClipHeight) : EngineMessage(Page);
+
+/// <summary>The remote frame is gone (its iframe or its document was removed).</summary>
+public sealed record RemoteFrameRemoved(PageId Page, int Frame) : EngineMessage(Page);
+
+/// <summary>
+/// Input that belongs to the remote frame: a pointer or wheel input over its content box (coordinates moved into the
+/// frame's viewport, device px), or a key or text input while the frame has the focus. Input.Page is the page's.
+/// </summary>
+public sealed record RemoteFrameInput(PageId Page, int Frame, HostMessage Input) : EngineMessage(Page);
+
+/// <summary>The process manager's answer about a remote frame: its document finished loading, or its process is gone.</summary>
+public sealed record RemoteFrameStateChanged(PageId Page, int Frame, RemoteFrameState State) : HostMessage(Page);
+
+/// <summary>Loaded: the frame's document finished loading (or failed and shows its error page). Crashed: its process died.</summary>
+public enum RemoteFrameState : byte { Loaded, Crashed }
+
 /// <summary>
 /// A proxy for the requests of a page. User and Password (both or neither) authenticate at the proxy. Bypass lists the hosts
 /// that connect directly, separated by commas or semicolons: "example.com" matches the host and its subdomains, "*" is a
