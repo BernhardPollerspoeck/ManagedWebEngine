@@ -52,7 +52,57 @@ public sealed class PaintPhase : IPaintPhase
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y),
             new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height));
-        return new DisplayList(builder.Items, new Size(viewportCssPx.Width, viewportCssPx.Height)) { Layers = builder.Layers };
+        var size = new Size(viewportCssPx.Width, viewportCssPx.Height);
+        if (builder.SharedLayers.Count == 0)
+        {
+            return new DisplayList(builder.Items, size) { Layers = builder.Layers };
+        }
+
+        // An element with more than one stacking context fragment (a table: its wrapper and its grid) cannot be moved by one
+        // layer's properties: its layer is drawn inline again, as without layers, and every change of it paints.
+        var inline = builder.Layers.Where(layer => builder.SharedLayers.Contains(layer.Id)).ToDictionary(layer => layer.Id);
+        return new DisplayList(Inline(builder.Items, inline), size)
+        {
+            Layers = [.. builder.Layers.Where(layer => !inline.ContainsKey(layer.Id)).Select(layer => layer with { Items = Inline(layer.Items, inline) })],
+        };
+    }
+
+    // The items with the DrawLayer of each of the given layers replaced by its items around its transform and opacity, the
+    // items PaintStackingContext emits without a layer.
+    private static List<DisplayItem> Inline(IReadOnlyList<DisplayItem> items, Dictionary<LayerId, CompositorLayer> layers)
+    {
+        var result = new List<DisplayItem>(items.Count);
+        foreach (var item in items)
+        {
+            if (item is not DrawLayer draw || !layers.TryGetValue(draw.Layer, out var layer))
+            {
+                result.Add(item);
+                continue;
+            }
+
+            if (layer.Transform is { } matrix)
+            {
+                result.Add(new PushTransform(matrix));
+            }
+
+            if (layer.Opacity < 1)
+            {
+                result.Add(new PushOpacity(layer.Opacity));
+            }
+
+            result.AddRange(Inline(layer.Items, layers));
+            if (layer.Opacity < 1)
+            {
+                result.Add(new PopOpacity());
+            }
+
+            if (layer.Transform is not null)
+            {
+                result.Add(new PopTransform());
+            }
+        }
+
+        return result;
     }
 
     public DisplayList? UpdateLayers(DisplayList previous, IReadOnlyDictionary<LayerId, ComputedStyle> styles)
@@ -125,6 +175,11 @@ public sealed class PaintPhase : IPaintPhase
         /// <summary>The compositor layers painted so far (#1201).</summary>
         public List<CompositorLayer> Layers { get; } = [];
 
+        /// <summary>The layers whose element has another stacking context fragment, painted inline (a table's grid in its wrapper).</summary>
+        public HashSet<LayerId> SharedLayers { get; } = [];
+
+        private readonly HashSet<LayerId> _usedLayers = [];
+
         // The focused text control whose decorations were painted last; its text follows them.
         private FormControlPainter.FocusedField? _field;
 
@@ -144,6 +199,12 @@ public sealed class PaintPhase : IPaintPhase
             var layer = layerIds is not null && box.Box is not InlineBox && box.Node is { } node && layerIds.TryGetValue(node, out var id)
                 ? id
                 : (LayerId?)null;
+            if (layer is { } taken && !_usedLayers.Add(taken))
+            {
+                // The element's second stacking context fragment (inside the first): painted inline, the first one too.
+                SharedLayers.Add(taken);
+                layer = null;
+            }
             var outerItems = Items;
             if (layer is not null)
             {

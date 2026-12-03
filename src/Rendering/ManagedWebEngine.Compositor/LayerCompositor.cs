@@ -36,7 +36,7 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
 
     private sealed class Composer(IReadOnlyList<CompositorLayer> layers, ISurfaceProvider? surfaces, Size viewport)
     {
-        private readonly Dictionary<LayerId, CompositorLayer> _layers = layers.ToDictionary(layer => layer.Id);
+        private readonly Dictionary<LayerId, CompositorLayer> _layers = ById(layers);
         private readonly HashSet<LayerId> _drawing = [];
 
         // The transforms and clips in effect, for the holes' places in viewport space.
@@ -48,6 +48,18 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
         public List<Bitmap> Bitmaps { get; } = [];
 
         public List<SurfaceHole> Holes { get; } = [];
+
+        // A layer id that appears twice keeps its first layer, as an unknown layer draws nothing: a broken list still draws.
+        private static Dictionary<LayerId, CompositorLayer> ById(IReadOnlyList<CompositorLayer> layers)
+        {
+            var byId = new Dictionary<LayerId, CompositorLayer>(layers.Count);
+            foreach (var layer in layers)
+            {
+                byId.TryAdd(layer.Id, layer);
+            }
+
+            return byId;
+        }
 
         public void Add(IReadOnlyList<DisplayItem> items)
         {

@@ -175,6 +175,39 @@ public sealed class CompositingTests
     }
 
     [Fact]
+    public void An_animated_table_whose_wrapper_and_grid_are_both_stacking_contexts_paints_every_frame_without_failing()
+    {
+        // A table's wrapper and grid share the element and its transform: one layer cannot move both, so the table is painted.
+        const string TableCss = """
+            @keyframes k { from { opacity: 0.8; transform: translateX(0px) } to { opacity: 0.2; transform: translateX(100px) } }
+            body { margin: 0 }
+            #box { width: 100px; height: 50px; background-color: rgb(0, 128, 255); animation: k 1s linear }
+            """;
+        var page = new TimelinePage(TableCss, boxTag: "table");
+        var paintPhase = new CountingPaintPhase(new Layout.Paint.PaintPhase());
+        var pipeline = Pipeline(page.StyleEngine, paintPhase);
+        var reference = new TimelinePage(TableCss, boxTag: "table");
+        var referencePipeline = Pipeline(reference.StyleEngine, new NoLayersPaintPhase(new Layout.Paint.PaintPhase()));
+        using var surface = new SkiaPaintBackend().CreateSurface(new PixelSize(300, 100));
+        using var referenceSurface = new SkiaPaintBackend().CreateSurface(new PixelSize(300, 100));
+        var pixels = new byte[300 * 4 * 100];
+        var referencePixels = new byte[300 * 4 * 100];
+
+        foreach (var now in Times)
+        {
+            page.Now = reference.Now = now;
+            var frame = pipeline.Update(page.Document, surface, 1, pixels, 300 * 4, animations: page.Timeline);
+            referencePipeline.Update(reference.Document, referenceSurface, 1, referencePixels, 300 * 4, animations: reference.Timeline);
+
+            Assert.False(frame.Composited);
+            Assert.Equal(referencePixels, pixels);
+        }
+
+        Assert.Equal(Times.Length, paintPhase.DisplayLists);
+        Assert.Contains(pixels.Chunk(4), pixel => pixel[3] != 0);
+    }
+
+    [Fact]
     public void A_change_of_more_than_the_layer_properties_paints_again()
     {
         var page = new TimelinePage("""

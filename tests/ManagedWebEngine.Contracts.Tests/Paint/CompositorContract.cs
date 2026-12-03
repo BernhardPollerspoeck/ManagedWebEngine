@@ -77,6 +77,24 @@ public abstract class CompositorContract
     }
 
     [Fact]
+    public void A_layer_id_that_appears_twice_draws_its_first_layer()
+    {
+        var list = new DisplayList([new DrawLayer(new LayerId(1))], new Size(20, 10))
+        {
+            Layers =
+            [
+                new CompositorLayer(new LayerId(1), [new FillRect(new Rect(0, 0, 10, 10), Red)]),
+                new CompositorLayer(new LayerId(1), [new FillRect(new Rect(10, 0, 10, 10), Blue)]),
+            ],
+        };
+
+        var (pixels, _) = Composite(new PixelSize(20, 10), 1, list);
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 20, 5, 5));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 20, 15, 5));
+    }
+
+    [Fact]
     public void Nested_layers_draw_in_the_place_of_their_draw_layer()
     {
         // The inner layer sits between a red and a blue rectangle of the outer layer: it covers the red, the blue covers it.
