@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
@@ -197,6 +198,7 @@ public sealed class EventTests
                     new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
                 PaintPhase = new PaintPhase(),
                 Paint = new SkiaPaintBackend(),
+                Compositor = new LayerCompositor(new SkiaPaintBackend()),
                 Script = new JintScriptEngine(),
             };
             var session = new Session(InProcessEngine.Start(services));

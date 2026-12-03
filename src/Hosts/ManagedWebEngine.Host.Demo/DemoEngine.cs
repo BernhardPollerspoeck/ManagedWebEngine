@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Html.AngleSharp;
@@ -31,6 +32,7 @@ internal static class DemoEngine
     public static IEngineConnection Start()
     {
         var fonts = new HarfBuzzFontSystem();
+        var paint = new SkiaPaintBackend();
         return InProcessEngine.Start(new EngineServices
         {
             Http = new HttpClientTransport(),
@@ -47,7 +49,8 @@ internal static class DemoEngine
             FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
                 new FlexFormattingContext(), new TableFormattingContext(), new GridFormattingContext()),
             PaintPhase = new PaintPhase(),
-            Paint = new SkiaPaintBackend(),
+            Paint = paint,
+            Compositor = new LayerCompositor(paint),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),

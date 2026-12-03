@@ -56,6 +56,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private TimeSpan _styleTime;
     private TimeSpan _layoutTime;
     private TimeSpan _paintTime;
+    private int _compositedFrames;
     private TimeSpan _rasterTime;
 
     public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
@@ -731,6 +732,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _navigation = navigation;
         _navigationStarted = Stopwatch.GetTimestamp();
         _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
+        _compositedFrames = 0;
         _top.Navigate(navigation, url, revalidate, request);
     }
 
@@ -793,8 +795,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var fragments = _top.Fragments!;
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
-        var (paint, raster) = _top.Pipeline.Paint(fragments, _surface, DeviceScale, _connection.FrameBuffers.GetBuffer(handle), stride,
-            _top.Scroll, _top.Selection.Range, _top.ElementScroll, _highlight);
+        // The nested documents are painted into the page's display list, so only a page without them composites alone.
+        var (paint, raster, composited, holes) = _top.Pipeline.PaintFrame(fragments, _surface, DeviceScale,
+            _connection.FrameBuffers.GetBuffer(handle), stride, _top.Scroll, _top.Selection.Range, _top.ElementScroll, _highlight,
+            allowCompositing: _top.Children.Count == 0);
         AnimatesAfterLastFrame = false;
         foreach (var context in _top.Descendants())
         {
@@ -809,6 +813,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
         _paintTime += paint;
         _rasterTime += raster;
+        _compositedFrames += composited ? 1 : 0;
         var documentSize = fragments.DocumentSize;
         if (documentSize != _publishedDocumentSize)
         {
@@ -823,11 +828,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         Services.Timings?.Invoke(_id, new RenderTimings(_parseTime, _styleTime, _layoutTime, _paintTime, _rasterTime,
-            Stopwatch.GetElapsedTime(_navigationStarted)));
+            Stopwatch.GetElapsedTime(_navigationStarted)) { CompositedFrames = _compositedFrames });
         PublishRemoteFrames();
         _frameId++;
         _unackedFrame = handle;
-        Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle));
+        Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle) { Holes = FrameHoles(holes) });
         UpdateAccessibilityTree(_top.Document);
 
         // Interactive follows the script phases: the parser-blocking and the deferred scripts have run.
@@ -838,6 +843,30 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             // Complete, if already reached, goes out with the next frame.
             _needsFrame |= _top.AllLoaded;
         }
+    }
+
+    // The protected surfaces' places in frame pixels (#1201), rounded outwards and kept inside the frame.
+    private IReadOnlyList<FrameHole> FrameHoles(IReadOnlyList<SurfaceHole> holes)
+    {
+        if (holes.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new List<FrameHole>(holes.Count);
+        foreach (var hole in holes)
+        {
+            var left = Math.Clamp((int)MathF.Floor(hole.Rect.X * DeviceScale), 0, Width);
+            var top = Math.Clamp((int)MathF.Floor(hole.Rect.Y * DeviceScale), 0, Height);
+            var right = Math.Clamp((int)MathF.Ceiling((hole.Rect.X + hole.Rect.Width) * DeviceScale), left, Width);
+            var bottom = Math.Clamp((int)MathF.Ceiling((hole.Rect.Y + hole.Rect.Height) * DeviceScale), top, Height);
+            if (right > left && bottom > top)
+            {
+                result.Add(new FrameHole(hole.Surface.Value, left, top, right - left, bottom - top));
+            }
+        }
+
+        return result;
     }
 
     /// <summary>

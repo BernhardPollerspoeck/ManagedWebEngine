@@ -39,6 +39,9 @@ public sealed record EngineServices
     public required FormattingContextSet FormattingContexts { get; init; }
     public required IPaintPhase PaintPhase { get; init; }
     public required IPaintBackend Paint { get; init; }
+
+    /// <summary>Composes the frames from the display list's layers and external surfaces, rasterized by <see cref="Paint"/> (#1201).</summary>
+    public required ICompositor Compositor { get; init; }
     public required IImageDecoder Images { get; init; }
 
     /// <summary>SVG images; without it, an SVG image stays broken.</summary>

@@ -1,4 +1,5 @@
 using System.Globalization;
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
@@ -39,6 +40,7 @@ public static class HeadlessEngine
         TimeSpan? animationTime = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
+        var paint = new SkiaPaintBackend();
         var block = new BlockFormattingContext();
         var inline = new InlineFormattingContext();
         return InProcessEngine.Start(new EngineServices
@@ -57,7 +59,8 @@ public static class HeadlessEngine
             FormattingContexts = new FormattingContextSet(block, inline, new FlexFormattingContext(), new TableFormattingContext(),
                 new GridFormattingContext()),
             PaintPhase = new PaintPhase(),
-            Paint = new SkiaPaintBackend(),
+            Paint = paint,
+            Compositor = new LayerCompositor(paint),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),

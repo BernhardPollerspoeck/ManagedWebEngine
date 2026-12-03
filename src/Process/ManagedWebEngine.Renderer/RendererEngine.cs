@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
@@ -38,6 +39,7 @@ internal static class RendererEngine
         bool filesThroughNetwork = false, bool siteIsolation = false)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
+        var paint = new SkiaPaintBackend();
         var block = new BlockFormattingContext();
         var inline = new InlineFormattingContext();
         var engine = new EngineServices
@@ -57,7 +59,8 @@ internal static class RendererEngine
             FormattingContexts = new FormattingContextSet(block, inline, new FlexFormattingContext(), new TableFormattingContext(),
                 new GridFormattingContext()),
             PaintPhase = new PaintPhase(),
-            Paint = new SkiaPaintBackend(),
+            Paint = paint,
+            Compositor = new LayerCompositor(paint),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),

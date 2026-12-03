@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Compositor</RootNamespace>
+    <Description>The compositor of ManagedWebEngine: composes a frame from the display list's layers (transform, opacity, clip, z-order) and external surfaces (canvas bitmaps, video frames, holes for protected OS surfaces), rasterized by the paint backend.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Paint.Abstractions\ManagedWebEngine.Paint.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

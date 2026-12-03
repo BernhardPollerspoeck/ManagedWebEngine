@@ -40,16 +40,49 @@ public sealed class PaintPhase : IPaintPhase
         BuildDisplayList(fragments, viewportCssPx, selection, null);
 
     public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
-        IReadOnlyDictionary<Node, Point>? scrollOffsets)
+        IReadOnlyDictionary<Node, Point>? scrollOffsets) => BuildDisplayList(fragments, viewportCssPx, selection, scrollOffsets, null);
+
+    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
+        IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers)
     {
         ArgumentNullException.ThrowIfNull(fragments);
         var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null,
-            scrollOffsets);
+            scrollOffsets, layers is { Count: > 0 } ? layers : null);
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y),
             new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height));
-        return new DisplayList(builder.Items, new Size(viewportCssPx.Width, viewportCssPx.Height));
+        return new DisplayList(builder.Items, new Size(viewportCssPx.Width, viewportCssPx.Height)) { Layers = builder.Layers };
+    }
+
+    public DisplayList? UpdateLayers(DisplayList previous, IReadOnlyDictionary<LayerId, ComputedStyle> styles)
+    {
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentNullException.ThrowIfNull(styles);
+        var layers = previous.Layers.ToArray();
+        var updated = 0;
+        for (var i = 0; i < layers.Length; i++)
+        {
+            if (!styles.TryGetValue(layers[i].Id, out var style))
+            {
+                continue;
+            }
+
+            // The properties as PaintStackingContext computes them; a change that adds or removes the transform or the opacity
+            // group changes the painted items (and maybe the stacking), so it needs a new paint.
+            var layer = layers[i];
+            var transform = Transforms.Of(style, layer.Bounds);
+            var opacity = Math.Clamp(style.Opacity, 0, 1);
+            if (transform.HasValue != layer.Transform.HasValue || opacity < 1 != layer.Opacity < 1)
+            {
+                return null;
+            }
+
+            layers[i] = layer with { Transform = transform, Opacity = opacity };
+            updated++;
+        }
+
+        return updated == styles.Count ? previous with { Layers = layers } : null;
     }
 
     /// <summary>A text decoration propagated from a decorating box to the text inside it.</summary>
@@ -76,7 +109,8 @@ public sealed class PaintPhase : IPaintPhase
     /// <summary>The colour of <c>outline-style: auto</c>.</summary>
     internal static readonly Color FocusRingColor = new(0, 95, 204, 255);
 
-    private sealed class Builder(Rect viewport, TextRange? selection, IReadOnlyDictionary<Node, Point>? offsets)
+    private sealed class Builder(Rect viewport, TextRange? selection, IReadOnlyDictionary<Node, Point>? offsets,
+        IReadOnlyDictionary<Node, LayerId>? layerIds = null)
     {
         private List<PushClip> _clips = [];
 
@@ -86,7 +120,10 @@ public sealed class PaintPhase : IPaintPhase
         // The clips around the atomically painted box being painted, relative to the stacking context that owns _outlines.
         private PushClip[] _outerClips = [];
 
-        public List<DisplayItem> Items { get; } = [];
+        public List<DisplayItem> Items { get; private set; } = [];
+
+        /// <summary>The compositor layers painted so far (#1201).</summary>
+        public List<CompositorLayer> Layers { get; } = [];
 
         // The focused text control whose decorations were painted last; its text follows them.
         private FormControlPainter.FocusedField? _field;
@@ -98,16 +135,31 @@ public sealed class PaintPhase : IPaintPhase
         /// </summary>
         public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations, Point? scroll, Rect view)
         {
-            var transform = Transforms.Of(box, new Rect(position.X, position.Y, box.Size.Width, box.Size.Height));
-            if (transform is { } matrix)
-            {
-                Items.Add(new PushTransform(matrix));
-            }
-
+            var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
+            var transform = Transforms.Of(box, borderBox);
             var opacity = Math.Clamp(box.Style.Opacity, 0, 1);
-            if (opacity < 1)
+
+            // A layer of its own: its items go into the layer, its transform and opacity become the layer's properties, and
+            // the compositor draws them around its items in the place of the DrawLayer.
+            var layer = layerIds is not null && box.Box is not InlineBox && box.Node is { } node && layerIds.TryGetValue(node, out var id)
+                ? id
+                : (LayerId?)null;
+            var outerItems = Items;
+            if (layer is not null)
             {
-                Items.Add(new PushOpacity(opacity));
+                Items = [];
+            }
+            else
+            {
+                if (transform is { } matrix)
+                {
+                    Items.Add(new PushTransform(matrix));
+                }
+
+                if (opacity < 1)
+                {
+                    Items.Add(new PushOpacity(opacity));
+                }
             }
 
             var savedClips = _clips;
@@ -139,6 +191,14 @@ public sealed class PaintPhase : IPaintPhase
             _clips = savedClips;
             _outlines = savedOutlines;
             _outerClips = savedOuterClips;
+            if (layer is { } layerId)
+            {
+                Layers.Add(new CompositorLayer(layerId, Items) { Bounds = borderBox, Transform = transform, Opacity = opacity });
+                Items = outerItems;
+                Items.Add(new DrawLayer(layerId));
+                return;
+            }
+
             if (opacity < 1)
             {
                 Items.Add(new PopOpacity());

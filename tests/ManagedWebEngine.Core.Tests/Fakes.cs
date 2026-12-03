@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Html;
@@ -30,6 +31,7 @@ internal static class Fakes
         FormattingContexts = new FormattingContextSet(new Unused(), new Unused(), new Unused(), new Unused(), new Unused()),
         PaintPhase = new PaintPhase([]),
         Paint = new PaintBackend([]),
+        Compositor = new LayerCompositor(new PaintBackend([])),
         Images = new Unused(),
     };
 

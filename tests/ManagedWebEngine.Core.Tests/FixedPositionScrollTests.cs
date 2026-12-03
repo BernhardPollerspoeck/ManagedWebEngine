@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout;
@@ -37,7 +38,7 @@ public sealed class FixedPositionScrollTests
         var contexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), new FlexFormattingContext(),
             new TableFormattingContext(), new GridFormattingContext());
         var layout = new LayoutEngine(new LayoutServices(fonts, new FixedAdvanceShaper(fonts), new SpaceLineBreaker(), images, contexts));
-        var pipeline = new RenderingPipeline(new Fakes.StyleEngine([]), layout, new Layout.Paint.PaintPhase(), backend, images);
+        var pipeline = new RenderingPipeline(new Fakes.StyleEngine([]), layout, new Layout.Paint.PaintPhase(), new LayerCompositor(backend), images);
         var surface = new Fakes.Surface(new PixelSize(400, 300), []);
         var pixels = new byte[400 * 4 * 300];
 

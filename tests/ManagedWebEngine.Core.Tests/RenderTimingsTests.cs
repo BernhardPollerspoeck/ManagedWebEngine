@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
@@ -24,6 +25,7 @@ public sealed class RenderTimingsTests
             Layout = _ => new SlowLayoutEngine(log),
             PaintPhase = new SlowPaintPhase(log),
             Paint = new SlowPaintBackend(log),
+            Compositor = new LayerCompositor(new SlowPaintBackend(log)),
             Timings = (page, timings) => { lock (reported) { reported.Add((page, timings)); } },
         };
         await using var connection = InProcessEngine.Start(services);
@@ -59,7 +61,7 @@ public sealed class RenderTimingsTests
         var log = new List<string>();
         var document = new Document(Fakes.Url("https://example.test/"));
         var pipeline = new RenderingPipeline(new SlowStyleEngine(log), new SlowLayoutEngine(log), new SlowPaintPhase(log),
-            new SlowPaintBackend(log), new Fakes.Resources());
+            new LayerCompositor(new SlowPaintBackend(log)), new Fakes.Resources());
 
         var frame = pipeline.Update(document, new Fakes.Surface(new PixelSize(20, 10), log), 1, new byte[20 * 4 * 10], 20 * 4);
 

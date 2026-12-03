@@ -111,7 +111,7 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
     /// <summary>
     /// The display list with every vector image replaced by a raster of it at its destination (or tile) size times
     /// <paramref name="devicePixelRatio"/>, so it stays sharp at every scale. Rasters are kept per size until the next
-    /// document; an image that cannot be rasterised is left out.
+    /// document; an image that cannot be rasterised is left out. The items of the layers are rasterised the same way.
     /// </summary>
     public DisplayList RasterizeVectorImages(DisplayList list, float devicePixelRatio)
     {
@@ -120,8 +120,19 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
             return list;
         }
 
-        var items = new List<DisplayItem>(list.Items.Count);
-        foreach (var item in list.Items)
+        return list with
+        {
+            Items = RasterizeVectorImages(list.Items, devicePixelRatio),
+            Layers = list.Layers.Count == 0
+                ? list.Layers
+                : [.. list.Layers.Select(layer => layer with { Items = RasterizeVectorImages(layer.Items, devicePixelRatio) })],
+        };
+    }
+
+    private List<DisplayItem> RasterizeVectorImages(IReadOnlyList<DisplayItem> list, float devicePixelRatio)
+    {
+        var items = new List<DisplayItem>(list.Count);
+        foreach (var item in list)
         {
             switch (item)
             {
@@ -145,7 +156,7 @@ internal sealed class ImageCache(IFontSystem fonts) : IImageLookup, IPaintResour
             }
         }
 
-        return list with { Items = items };
+        return items;
     }
 
     private ImageId? Raster(ImageId image, Rect cssRect, float devicePixelRatio)

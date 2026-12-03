@@ -9,12 +9,24 @@ using ManagedWebEngine.Primitives;
 namespace ManagedWebEngine.Core;
 
 /// <summary>
-/// One rendering update, wired against the contracts: UpdateStyles → Layout → BuildDisplayList → Render → read pixels.
+/// One rendering update, wired against the contracts: UpdateStyles → Layout → BuildDisplayList → Composite → read pixels.
 /// Frame delivery and input are the page's (<see cref="Page"/>); the pipeline paints the viewport at the scroll position.
 /// </summary>
 internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine layoutEngine, IPaintPhase paintPhase,
-    IPaintBackend paintBackend, IPaintResources resources, ImageCache? images = null)
+    ICompositor compositor, IPaintResources resources, ImageCache? images = null)
 {
+    // The compositor layers (#1201): the elements whose transform or opacity alone changed in the last rendering update get
+    // a layer of their own in the next paint, so the following updates that change only these values composite the last
+    // display list with new layer properties instead of painting again.
+    private Dictionary<Node, LayerId> _layerIds = [];
+    private int _nextLayerId;
+    private Dictionary<Node, LayerId> _wantedLayers = [];
+    private Dictionary<LayerId, ComputedStyle>? _layerStyles;
+
+    // The last painted display list (before vector images were rasterised) and what it was painted for.
+    private DisplayList? _lastList;
+    private PaintInputs _lastInputs;
+
     // The last layout, reused when only paint-only animated values changed (opacity, transforms, colours of boxes).
     private FragmentTree? _lastFragments;
     private Document? _lastDocument;
@@ -39,11 +51,13 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         scrollOffsets ??= [];
         var laidOut = LayOut(document, viewport, devicePixelRatio, scrollOffsets, animations);
         scroll = ClampScroll(scroll, laidOut.Fragments.DocumentSize, viewport);
-        var (paint, raster) = Paint(laidOut.Fragments, surface, devicePixelRatio, destination, stride, scroll, selection, scrollOffsets,
+        var painted = PaintFrame(laidOut.Fragments, surface, devicePixelRatio, destination, stride, scroll, selection, scrollOffsets,
             highlight);
-        return new RenderedFrame(laidOut.Fragments, scroll, laidOut.ScrollContainers, laidOut.Style, laidOut.Layout, paint, raster)
+        return new RenderedFrame(laidOut.Fragments, scroll, laidOut.ScrollContainers, laidOut.Style, laidOut.Layout, painted.Paint,
+            painted.Raster)
         {
             LaidOut = laidOut.LaidOut,
+            Composited = painted.Composited,
         };
     }
 
@@ -89,6 +103,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
             fragments = new FragmentTree((BoxFragment)Restyle(_lastFragments!.Root, animated.PaintChanged), _lastFragments.DocumentSize);
         }
 
+        NoteLayerChanges(animated, laidOutAgain);
         document.ClearLayoutDirty();
         _lastFragments = fragments;
         _lastDocument = document;
@@ -117,26 +132,110 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         Span<byte> destination, int stride, Point scroll, TextRange? selection = null,
         IReadOnlyDictionary<Node, Point>? scrollOffsets = null, Node? highlight = null)
     {
+        var frame = PaintFrame(fragments, surface, devicePixelRatio, destination, stride, scroll, selection, scrollOffsets, highlight);
+        return (frame.Paint, frame.Raster);
+    }
+
+    /// <summary>
+    /// <see cref="Paint(FragmentTree, IRenderSurface, float, Span{byte}, int, Point, TextRange?, IReadOnlyDictionary{Node, Point}?, Node?)"/>;
+    /// <see cref="PaintedFrame.Composited"/> is true when the frame was composited from the last display list with new layer
+    /// properties, without the paint phase (#1201). <paramref name="allowCompositing"/> false always paints (the page's
+    /// nested documents are painted into its display list, so their changes need a new paint).
+    /// </summary>
+    public PaintedFrame PaintFrame(FragmentTree fragments, IRenderSurface surface, float devicePixelRatio,
+        Span<byte> destination, int stride, Point scroll, TextRange? selection, IReadOnlyDictionary<Node, Point>? scrollOffsets,
+        Node? highlight, bool allowCompositing = true)
+    {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
         var start = Stopwatch.GetTimestamp();
-        var displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height),
-            selection, scrollOffsets);
-        if (highlight is not null)
+        var inputs = new PaintInputs(viewport, devicePixelRatio, scroll, selection, highlight, Snapshot(scrollOffsets));
+        var displayList = allowCompositing && _layerStyles is { } styles && _lastList is { } last && inputs.SameFrameAs(_lastInputs)
+            ? paintPhase.UpdateLayers(last, styles)
+            : null;
+        _layerStyles = null;
+        var composited = displayList is not null;
+        if (displayList is null)
         {
-            // The inspector's overlay over the highlighted node, on top of the page.
-            displayList = displayList with { Items = [.. displayList.Items, .. InspectorData.Overlay(fragments, highlight, scroll)] };
+            _layerIds = _wantedLayers;
+            displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height),
+                selection, scrollOffsets, _layerIds);
+            if (highlight is not null)
+            {
+                // The inspector's overlay over the highlighted node, on top of the page.
+                displayList = displayList with { Items = [.. displayList.Items, .. InspectorData.Overlay(fragments, highlight, scroll)] };
+            }
         }
 
+        _lastList = displayList.Layers.Count > 0 ? displayList : null;
+        _lastInputs = inputs;
         var painted = Stopwatch.GetTimestamp();
         if (images is not null)
         {
             displayList = images.RasterizeVectorImages(displayList, devicePixelRatio);
         }
 
-        paintBackend.Render(displayList, surface, devicePixelRatio, resources);
+        var frame = compositor.Composite(displayList, surface, devicePixelRatio, resources);
         surface.ReadPixels(destination, stride);
-        return (Stopwatch.GetElapsedTime(start, painted), Stopwatch.GetElapsedTime(painted));
+        return new PaintedFrame(composited ? TimeSpan.Zero : Stopwatch.GetElapsedTime(start, painted), Stopwatch.GetElapsedTime(painted),
+            composited, frame.Holes);
+    }
+
+    // Which elements get a layer in the next paint, and whether the next frame can be composited: when layout was skipped and
+    // every paint-only change touched only the transform or opacity of an element that already has a layer.
+    private void NoteLayerChanges(TimelineUpdate animated, bool laidOutAgain)
+    {
+        var wanted = new Dictionary<Node, LayerId>();
+        var styles = new Dictionary<LayerId, ComputedStyle>();
+        var compositable = !laidOutAgain;
+        foreach (var (element, (old, now)) in animated.PaintChanged)
+        {
+            if (!LayerPropertiesOnly(old, now))
+            {
+                compositable = false;
+                continue;
+            }
+
+            if (_layerIds.TryGetValue(element, out var id))
+            {
+                styles[id] = now;
+            }
+            else
+            {
+                id = new LayerId(++_nextLayerId);
+                compositable = false;
+            }
+
+            wanted[element] = id;
+        }
+
+        _wantedLayers = wanted;
+        _layerStyles = compositable && styles.Count > 0 ? styles : null;
+    }
+
+    // True if the two styles differ at most in the values a layer's properties come from.
+    private static bool LayerPropertiesOnly(ComputedStyle old, ComputedStyle now) =>
+        Equals(now with
+        {
+            Opacity = old.Opacity,
+            Transform = old.Transform,
+            Translate = old.Translate,
+            Rotate = old.Rotate,
+            Scale = old.Scale,
+            TransformOriginX = old.TransformOriginX,
+            TransformOriginY = old.TransformOriginY,
+        }, old);
+
+    private static KeyValuePair<Node, Point>[] Snapshot(IReadOnlyDictionary<Node, Point>? offsets) =>
+        offsets is null || offsets.Count == 0 ? [] : [.. offsets];
+
+    /// <summary>What a display list was painted for; a frame for the same inputs may reuse it with new layer properties.</summary>
+    private readonly record struct PaintInputs(Size Viewport, float DevicePixelRatio, Point Scroll,
+        TextRange? Selection, Node? Highlight, KeyValuePair<Node, Point>[] ScrollOffsets)
+    {
+        public bool SameFrameAs(PaintInputs last) =>
+            Viewport == last.Viewport && DevicePixelRatio == last.DevicePixelRatio && Scroll == last.Scroll && Selection == last.Selection
+            && Highlight == last.Highlight && ScrollOffsets.AsSpan().SequenceEqual(last.ScrollOffsets);
     }
 
     // The fragment with the box fragments of the changed elements carrying their new style; unchanged subtrees are shared.
@@ -204,6 +303,9 @@ internal readonly record struct RenderedFrame(FragmentTree Fragments, Point Scro
 {
     /// <summary>False when layout was skipped because only paint-only animated values changed (#1184).</summary>
     public bool LaidOut { get; init; } = true;
+
+    /// <summary>True when the frame was composited from the last display list with new layer properties, without the paint phase (#1201).</summary>
+    public bool Composited { get; init; }
 }
 
 /// <summary>
@@ -212,3 +314,9 @@ internal readonly record struct RenderedFrame(FragmentTree Fragments, Point Scro
 /// </summary>
 internal readonly record struct LaidOutDocument(FragmentTree Fragments, IReadOnlyList<ScrollContainer> ScrollContainers, TimeSpan Style,
     TimeSpan Layout, bool LaidOut);
+
+/// <summary>
+/// One painted frame: how long the paint phase and the raster (compositor, paint backend and reading the pixels) took, whether
+/// it was composited from the last display list without the paint phase (#1201), and the holes of its protected surfaces.
+/// </summary>
+internal readonly record struct PaintedFrame(TimeSpan Paint, TimeSpan Raster, bool Composited, IReadOnlyList<SurfaceHole> Holes);
