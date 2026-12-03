@@ -132,12 +132,15 @@ public sealed record ReleaseRemoteObjects(PageId Page, string? ObjectId, string?
 /// The scripts to run in every new document of the page before its own scripts (CDP
 /// Page.addScriptToEvaluateOnNewDocument); replaces the previous list.
 /// </summary>
-public sealed record SetInitScripts(PageId Page, string[] Sources) : HostMessage(Page)
+public sealed record SetInitScripts(PageId Page, InitScript[] Scripts) : HostMessage(Page)
 {
-    public bool Equals(SetInitScripts? other) => other is not null && base.Equals(other) && Sources.AsSpan().SequenceEqual(other.Sources);
+    public bool Equals(SetInitScripts? other) => other is not null && base.Equals(other) && Scripts.AsSpan().SequenceEqual(other.Scripts);
 
-    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Sources.Length);
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Scripts.Length);
 }
+
+/// <summary>A script of <see cref="SetInitScripts"/>: its source text.</summary>
+public readonly record struct InitScript(string Source);
 
 public sealed record PopState(PageId Page, string Url, string? State) : HostMessage(Page);
 
@@ -279,17 +282,17 @@ public sealed record RemoteProperties(PageId Page, long RequestId, RemotePropert
 /// A script value as CDP's RemoteObject: type, subtype, class name, description, the value as JSON text, a value JSON cannot
 /// hold ("NaN", "-0", "1n", ...) and the id of a remote object the page's realm keeps.
 /// </summary>
-public sealed record RemoteValue(string Type, string? Subtype, string? ClassName, string? Description, string? Json,
+public readonly record struct RemoteValue(string Type, string? Subtype, string? ClassName, string? Description, string? Json,
     string? Unserializable, string? ObjectId);
 
 /// <summary>An argument of <see cref="CallScriptFunction"/>: a remote object, a JSON value or an unserializable one; all null is undefined.</summary>
 public readonly record struct RemoteArgument(string? Json, string? Unserializable, string? ObjectId);
 
 /// <summary>A property of a remote object.</summary>
-public sealed record RemoteProperty(string Name, RemoteValue Value, bool IsOwn, bool Enumerable, bool Configurable, bool Writable);
+public readonly record struct RemoteProperty(string Name, RemoteValue Value, bool IsOwn, bool Enumerable, bool Configurable, bool Writable);
 
 /// <summary>An exception of an evaluation: its text ("Uncaught TypeError: ..."), position (0-based, as CDP) and the thrown value.</summary>
-public sealed record RemoteException(string Text, string Url, int Line, int Column, RemoteValue? Exception);
+public readonly record struct RemoteException(string Text, string Url, int Line, int Column, RemoteValue? Exception);
 
 public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
 

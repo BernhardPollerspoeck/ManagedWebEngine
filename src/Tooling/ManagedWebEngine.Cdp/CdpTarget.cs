@@ -213,10 +213,10 @@ internal sealed class CdpTarget
 
     private async Task SendInitScriptsAsync()
     {
-        string[] sources;
+        InitScript[] sources;
         lock (_browser.Gate)
         {
-            sources = [.. _initScripts.Values.Where(s => s.Source.Length > 0).Select(s => s.Source)];
+            sources = [.. _initScripts.Values.Where(s => s.Source.Length > 0).Select(s => new InitScript(s.Source))];
         }
 
         await Engine.SendAsync(new SetInitScripts(Page, sources)).ConfigureAwait(false);

@@ -143,7 +143,7 @@ internal sealed class Engine : IAsyncDisposable
                 break;
 
             case SetInitScripts scripts when _pages.TryGetValue(scripts.Page, out var page):
-                page.InitScripts = scripts.Sources;
+                page.InitScripts = [.. scripts.Scripts.Select(script => script.Source)];
                 break;
 
             case GetAccessibilityTree request when _pages.TryGetValue(request.Page, out var page):

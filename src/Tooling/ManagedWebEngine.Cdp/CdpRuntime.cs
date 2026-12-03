@@ -96,7 +96,7 @@ internal static class CdpRuntime
                 return [];
 
             case "DOM.resolveNode":
-                var resolved = await CallOnNodeAsync(target, parameters, "function() { return this; }", byValue: false,
+                RemoteValue resolved = await CallOnNodeAsync(target, parameters, "function() { return this; }", byValue: false,
                     CdpClient.String(parameters, "objectGroup")).ConfigureAwait(false);
                 return new JsonObject { ["object"] = RemoteObjectJson(resolved) };
 
@@ -222,7 +222,7 @@ internal static class CdpRuntime
             return new JsonObject { ["result"] = thrown, ["exceptionDetails"] = details };
         }
 
-        return new JsonObject { ["result"] = RemoteObjectJson(evaluated.Result!) };
+        return new JsonObject { ["result"] = RemoteObjectJson(evaluated.Result!.Value) };
     }
 
     private static RemoteArgument Argument(JsonObject argument) =>
@@ -269,7 +269,7 @@ internal static class CdpRuntime
             throw new CdpException(ServerError, exception.Text);
         }
 
-        return result.Result!;
+        return result.Result!.Value;
     }
 
     private const string DescribeNodeFunction = """
