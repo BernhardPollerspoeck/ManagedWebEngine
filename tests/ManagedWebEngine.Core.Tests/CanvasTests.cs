@@ -26,7 +26,11 @@ public sealed class CanvasTests
     {
         var layout = new CountingLayout();
         await using var connection = InProcessEngine.Start(Services(layout));
-        var token = TestContext.Current.CancellationToken;
+        // A missing frame fails the test instead of hanging it.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+
         await connection.SendAsync(new CreatePage(Page, Width, Height, 1), token);
         var html = """
             <!DOCTYPE html><style>body{margin:0}canvas{display:block}</style><canvas id="c" width="100" height="50">fallback text</canvas>
@@ -42,7 +46,7 @@ public sealed class CanvasTests
                 console.log('drawn ' + colors[step]);
                 if (++step < colors.length) setTimeout(tick, 30);
               }
-              setTimeout(tick, 100);
+              setTimeout(tick, 300);
             </script>
             """;
         await connection.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(html)), token);
@@ -51,11 +55,17 @@ public sealed class CanvasTests
         byte[]? first = null;
         byte[]? last = null;
         var done = false;
+        var complete = false;
         await foreach (var message in connection.ReadMessagesAsync(token))
         {
             switch (message)
             {
+                case LoadStateChanged { State: LoadState.Complete }:
+                    complete = true;
+                    break;
                 case ConsoleMessage { Text: "drawn lime" }:
+                    // The page is complete and its frames out by now: from here on only the canvas changes.
+                    Assert.True(complete);
                     layoutsAtFirstDraw = layout.Count;
                     break;
                 case ConsoleMessage { Text: "drawn blue" }:
@@ -74,6 +84,8 @@ public sealed class CanvasTests
                     break;
             }
         }
+
+        Assert.Fail("No frame showed the last drawing.");
 
         Checked:
         // BGRA: the first frame shows the red bitmap, scaled 1:1 at the canvas's natural size, and no fallback content.
