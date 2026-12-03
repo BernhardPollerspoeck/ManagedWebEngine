@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Gpu</RootNamespace>
+    <Description>The GPU contracts of ManagedWebEngine: the WebGL 1 backend, a context per canvas with WebGL's validation, in own types.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The drawing buffer's pixels cross as the image contract's Bitmap (BGRA8 premultiplied), as a 2D canvas's do. -->
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
+  </ItemGroup>
+</Project>
