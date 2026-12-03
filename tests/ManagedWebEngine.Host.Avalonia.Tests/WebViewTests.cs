@@ -131,6 +131,26 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task Continue_anyway_on_the_warning_page_goes_on_unless_a_handler_takes_it() => Run((view, engine) =>
+    {
+        var requested = new List<string>();
+        view.UnsafeUrlContinueRequested += (_, e) =>
+        {
+            requested.Add(e.Url);
+            e.Handled = e.Threat == UrlThreat.Phishing;
+        };
+
+        engine.Deliver(new UnsafeUrlContinueRequested(Page, "https://bad.test/", UrlThreat.Malware));
+        Pump(() => engine.Sent.OfType<ContinueToUnsafeUrl>().Any());
+        Assert.Equal(new ContinueToUnsafeUrl(Page, "https://bad.test/"), engine.Sent.OfType<ContinueToUnsafeUrl>().Single());
+
+        engine.Deliver(new UnsafeUrlContinueRequested(Page, "https://phish.test/", UrlThreat.Phishing));
+        Pump(() => requested.Count == 2);
+        Assert.Single(engine.Sent.OfType<ContinueToUnsafeUrl>());
+        Assert.Equal(["https://bad.test/", "https://phish.test/"], requested);
+    });
+
+    [Fact]
     public Task Push_state_and_back_follow_in_the_history_and_address_and_go_back_with_popstate() => Run((view, engine) =>
     {
         // The page pushed an entry with state, then replaced it: no load, the address follows.

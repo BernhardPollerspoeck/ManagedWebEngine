@@ -19,6 +19,7 @@ using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
+using ManagedWebEngine.UrlCheck;
 
 namespace ManagedWebEngine.Host.Demo;
 
@@ -27,8 +28,11 @@ namespace ManagedWebEngine.Host.Demo;
 /// </summary>
 internal static class DemoEngine
 {
-    /// <summary>Starts an in-process engine with the first implementations of every contract and the system fonts.</summary>
-    public static IEngineConnection Start()
+    /// <summary>
+    /// Starts an in-process engine with the first implementations of every contract and the system fonts. <paramref name="urlCheck"/>
+    /// is the host's URL check (a web view's <c>UrlCheck</c>); the repository has none, so the demo starts without one.
+    /// </summary>
+    public static IEngineConnection Start(IUrlCheck? urlCheck = null)
     {
         var fonts = new HarfBuzzFontSystem();
         return InProcessEngine.Start(new EngineServices
@@ -51,6 +55,7 @@ internal static class DemoEngine
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),
+            UrlCheck = urlCheck,
         });
     }
 
