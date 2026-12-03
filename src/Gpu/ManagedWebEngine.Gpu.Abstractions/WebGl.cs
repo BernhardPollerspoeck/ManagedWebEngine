@@ -88,7 +88,7 @@ public sealed record WebGlPixels(int Width, int Height, byte[] Rgba, bool Premul
 /// </summary>
 public interface IWebGlContext : IDisposable
 {
-    /// <summary>The drawing buffer's size.</summary>
+    /// <summary>The drawing buffer's size (drawingBufferWidth and drawingBufferHeight), at most the driver's limits.</summary>
     int Width { get; }
 
     int Height { get; }
@@ -103,8 +103,12 @@ public interface IWebGlContext : IDisposable
     /// disposes the oldest context when a page has too many).</summary>
     bool IsContextLost { get; }
 
-    /// <summary>The canvas's width or height changed: a new, cleared drawing buffer of that size.</summary>
-    void Resize(int width, int height);
+    /// <summary>
+    /// The canvas's size: when it differs from the size last asked for, a new, cleared drawing buffer of that size, made
+    /// smaller (keeping its aspect ratio) where the driver's limits ask for it (WebGL 1.0, section 2.2); <see cref="Width"/>
+    /// and <see cref="Height"/> report the buffer's size. Returns true if the buffer was created anew.
+    /// </summary>
+    bool Resize(int width, int height);
 
     /// <summary>The drawing buffer's pixels (toDataURL, a canvas as an image source); null for a lost context.</summary>
     Bitmap? Snapshot();

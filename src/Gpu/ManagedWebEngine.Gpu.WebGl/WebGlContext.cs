@@ -30,14 +30,20 @@ internal sealed partial class WebGlContext : IWebGlContext
 
     // Limits of the driver.
     private int _maxVertexAttribs, _maxTextureSize, _maxCubeSize, _maxRenderbufferSize, _maxTextureUnits;
+    private int _maxDrawingBufferWidth, _maxDrawingBufferHeight;
+
+    // The canvas's size as last asked for; the drawing buffer may be smaller.
+    private (int Width, int Height) _requested;
+
+    /// <summary>The most pixels a drawing buffer gets (4096×4096, 64 MiB of RGBA): read back every frame it is drawn.</summary>
+    public const long MaxDrawingBufferPixels = 4096L * 4096;
 
     public WebGlContext(Gles gl, int width, int height, WebGlContextAttributes requested, Action makeCurrent, Action destroy)
     {
         _gl = gl;
         _makeCurrent = makeCurrent;
         _destroy = destroy;
-        Width = Math.Max(width, 1);
-        Height = Math.Max(height, 1);
+        _requested = (width, height);
         Attributes = requested with { Antialias = false };
         _makeCurrent();
         var driver = gl.Extensions.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
@@ -94,6 +100,10 @@ internal sealed partial class WebGlContext : IWebGlContext
         _maxCubeSize = GetInt(Gl.MaxCubeMapTextureSize, 2048);
         _maxRenderbufferSize = GetInt(Gl.MaxRenderbufferSize, 2048);
         _maxTextureUnits = GetInt(Gl.MaxCombinedTextureImageUnits, 8);
+        Span<int> viewport = stackalloc int[2];
+        _gl.GetIntegerv(Gl.MaxViewportDims, viewport);
+        _maxDrawingBufferWidth = Math.Min(_maxRenderbufferSize, viewport[0] > 0 ? viewport[0] : _maxRenderbufferSize);
+        _maxDrawingBufferHeight = Math.Min(_maxRenderbufferSize, viewport[1] > 0 ? viewport[1] : _maxRenderbufferSize);
         _attribs = new VertexAttrib[_maxVertexAttribs];
         for (var i = 0; i < _attribs.Length; i++)
         {
@@ -122,6 +132,7 @@ internal sealed partial class WebGlContext : IWebGlContext
 
     private void CreateDrawingBuffer()
     {
+        (Width, Height) = DrawingBufferSize();
         _fbo = _gl.GenFramebuffer();
         _gl.BindFramebuffer(Gl.Framebuffer, _fbo);
         _colorBuffer = _gl.GenRenderbuffer();
@@ -180,20 +191,33 @@ internal sealed partial class WebGlContext : IWebGlContext
         _fbo = _colorBuffer = _depthBuffer = _stencilBuffer = 0;
     }
 
-    public void Resize(int width, int height)
+    public bool Resize(int width, int height)
     {
-        if (_disposed)
+        if (_disposed || _requested == (width, height))
         {
-            return;
+            return false;
         }
 
         _makeCurrent();
-        Width = Math.Max(width, 1);
-        Height = Math.Max(height, 1);
+        _requested = (width, height);
         DestroyDrawingBuffer();
         CreateDrawingBuffer();
         _gl.BindFramebuffer(Gl.Framebuffer, _framebuffer?.Name ?? _fbo);
         _gl.BindRenderbuffer(Gl.Renderbuffer, _renderbuffer?.Name ?? 0);
+        return true;
+    }
+
+    /// <summary>
+    /// The drawing buffer's size for the canvas's size: at least 1×1, at most the driver's renderbuffer and viewport limits
+    /// and <see cref="MaxDrawingBufferPixels"/>, scaled down with its aspect ratio kept, as Chrome does (WebGL 1.0, section 2.2).
+    /// </summary>
+    private (int Width, int Height) DrawingBufferSize()
+    {
+        double width = Math.Max(_requested.Width, 1), height = Math.Max(_requested.Height, 1);
+        var scale = Math.Min(1, Math.Min(_maxDrawingBufferWidth / width, _maxDrawingBufferHeight / height));
+        scale = Math.Min(scale, Math.Sqrt(MaxDrawingBufferPixels / (width * height)));
+        return (Math.Clamp((int)Math.Floor(width * scale), 1, _maxDrawingBufferWidth),
+            Math.Clamp((int)Math.Floor(height * scale), 1, _maxDrawingBufferHeight));
     }
 
     // Clears the default framebuffer with the initial clear values, whatever the page set (masks, scissor, clear values).
@@ -279,7 +303,7 @@ internal sealed partial class WebGlContext : IWebGlContext
         if (_clearBeforeDraw)
         {
             // The buffer is cleared before the next drawing call: transparent, or opaque black without alpha.
-            var cleared = new byte[Width * Height * 4];
+            var cleared = new byte[(long)Width * Height * 4];
             if (!Attributes.Alpha)
             {
                 for (var i = 3; i < cleared.Length; i += 4)
@@ -291,7 +315,7 @@ internal sealed partial class WebGlContext : IWebGlContext
             return new Bitmap(Width, Height, Width * 4, cleared);
         }
 
-        var rgba = new byte[Width * Height * 4];
+        var rgba = new byte[(long)Width * Height * 4];
         _gl.BindFramebuffer(Gl.Framebuffer, _fbo);
         _gl.PixelStorei(Gl.PackAlignment, 4);
         _gl.ReadPixels(0, 0, Width, Height, Gl.Rgba, Gl.UnsignedByte, rgba);

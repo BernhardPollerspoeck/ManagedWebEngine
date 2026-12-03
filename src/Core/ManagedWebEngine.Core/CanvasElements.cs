@@ -71,9 +71,8 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
         var (width, height) = SizeOf(canvas);
         if (_webGl.TryGetValue(canvas, out var context))
         {
-            if (context.Width != Math.Max(width, 1) || context.Height != Math.Max(height, 1))
+            if (context.Resize(width, height))
             {
-                context.Resize(width, height);
                 _dirty.Add(canvas);
             }
 
@@ -153,9 +152,8 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
             }
 
             var (width, height) = SizeOf(canvas);
-            if (context.Width != Math.Max(width, 1) || context.Height != Math.Max(height, 1))
+            if (context.Resize(width, height))
             {
-                context.Resize(width, height);
                 _dirty.Add(canvas);
             }
             else if (!images.HasElementImage(canvas))

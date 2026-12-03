@@ -17,7 +17,19 @@ internal sealed class FakeGles : Gles
     /// <summary>The active uniforms of every linked program: name, type and array size; the location is the index.</summary>
     public List<(string Name, int Type, int Size)> Uniforms { get; } = [("color", 0x8B52, 1)];
 
-    public override string Extensions => "GL_OES_element_index_uint GL_OES_packed_depth_stencil GL_OES_rgb8_rgba8";
+    public override string Extensions => "GL_OES_element_index_uint GL_OES_packed_depth_stencil GL_OES_rgb8_rgba8 GL_OES_texture_float";
+
+    /// <summary>The sizes of the texSubImage2D writes and whether all were zero.</summary>
+    public List<int> TexSubImageSizes { get; } = [];
+
+    public bool TexSubImageAllZero { get; private set; } = true;
+
+    public override void TexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type,
+        ReadOnlySpan<byte> pixels)
+    {
+        TexSubImageSizes.Add(pixels.Length);
+        TexSubImageAllZero &= !pixels.ContainsAnyExcept((byte)0);
+    }
 
     public override uint GenBuffer() => _next++;
 

@@ -429,7 +429,7 @@ internal sealed partial class WebGlContext
             ClearDrawingBuffer();
         }
 
-        var inner = new byte[(x1 - x0) * (y1 - y0) * 4];
+        var inner = new byte[(long)(x1 - x0) * (y1 - y0) * 4];
         _gl.PixelStorei(Gl.PackAlignment, 4);
         _gl.ReadPixels(x0, y0, x1 - x0, y1 - y0, Gl.Rgba, Gl.UnsignedByte, inner);
         _gl.PixelStorei(Gl.PackAlignment, _packAlignment);

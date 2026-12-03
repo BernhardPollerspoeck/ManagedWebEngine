@@ -331,9 +331,45 @@ public sealed class ValidationTests
 
         gl.TexImage2D(Texture2D, 0, Rgb, 3, 2, 0, Rgb, UnsignedByte, [], false, WebGlArrayType.None);
 
-        // Rows of 9 bytes padded to UNPACK_ALIGNMENT 4: 12 + 9.
-        Assert.Equal(new byte[21], _gl.LastTexImage);
+        // The driver allocates the image, then its two rows of 9 bytes are written with zeros.
+        Assert.Empty(_gl.LastTexImage!);
+        Assert.Equal([18], _gl.TexSubImageSizes);
+        Assert.True(_gl.TexSubImageAllZero);
         Assert.Equal(0, gl.GetError());
+    }
+
+    [Fact]
+    public void A_huge_texture_without_pixels_is_zeroed_in_small_blocks()
+    {
+        var gl = NewContext();
+        Assert.True(gl.EnableExtension("OES_texture_float"));
+        gl.BindTexture(Texture2D, gl.CreateTexture());
+
+        // 4096×4096 RGBA float, the fake driver's MAX_TEXTURE_SIZE: 256 MiB, never one managed buffer.
+        gl.TexImage2D(Texture2D, 0, Rgba, 4096, 4096, 0, Rgba, Float, [], false, WebGlArrayType.None);
+
+        Assert.Equal(0, gl.GetError());
+        Assert.All(_gl.TexSubImageSizes, size => Assert.True(size <= 1 << 20, $"{size}"));
+        Assert.Equal(4096L * 4096 * 16, _gl.TexSubImageSizes.Sum(size => (long)size));
+        Assert.True(_gl.TexSubImageAllZero);
+    }
+
+    [Theory]
+    [InlineData(30000, 15000, 4096, 2048)]
+    [InlineData(32768, 32768, 4096, 4096)]
+    [InlineData(20000, 20000, 4096, 4096)]
+    [InlineData(300, 150, 300, 150)]
+    [InlineData(0, 0, 1, 1)]
+    public void The_drawing_buffer_is_kept_within_the_drivers_limits(int width, int height, int bufferWidth, int bufferHeight)
+    {
+        var context = new WebGlContext(_gl, width, height, new WebGlContextAttributes(), () => { }, () => { });
+
+        Assert.Equal((bufferWidth, bufferHeight), (context.Width, context.Height));
+        var frame = context.Present();
+        Assert.Equal((bufferWidth, bufferHeight), (frame!.Width, frame.Height));
+        Assert.False(context.Resize(width, height));
+        Assert.True(context.Resize(64, 32));
+        Assert.Equal((64, 32), (context.Width, context.Height));
     }
 
     [Fact]
@@ -393,7 +429,9 @@ public sealed class ValidationTests
         gl.BindTexture(Texture2D, gl.CreateTexture());
 
         gl.CopyTexImage2D(Texture2D, 0, Rgba, 12, -2, 8, 8, 0);
-        Assert.Equal(new byte[8 * 8 * 4], _gl.LastTexImage);
+        Assert.Empty(_gl.LastTexImage!);
+        Assert.Equal(8 * 8 * 4, _gl.TexSubImageSizes.Sum());
+        Assert.True(_gl.TexSubImageAllZero);
         gl.CopyTexSubImage2D(Texture2D, 0, 0, 0, -4, 0, 8, 8);
         gl.CopyTexImage2D(Texture2D, 0, Rgba, 0, 0, 16, 16, 0);
 

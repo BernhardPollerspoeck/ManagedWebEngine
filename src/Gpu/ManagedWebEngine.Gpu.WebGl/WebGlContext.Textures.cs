@@ -199,7 +199,9 @@ internal sealed partial class WebGlContext
         else
         {
             // No pixels: the image starts as zeros, not as whatever the driver's memory held (WebGL 1.0, section 4.1).
-            data = new byte[ImageSize(width, height, format, type, _unpackAlignment)];
+            ZeroTexImage(target, level, internalformat, width, height, format, type);
+            texture.Levels[(target, level)] = (width, height, format, type);
+            return;
         }
 
         _gl.TexImage2D(target, level, internalformat, width, height, 0, format, type, data);
@@ -461,10 +463,7 @@ internal sealed partial class WebGlContext
         {
             // Texels whose source lies outside the framebuffer are zero (WebGL 1.0, section 5.14.12): a zero image, then
             // the part inside copied into it.
-            _gl.PixelStorei(Gl.UnpackAlignment, 1);
-            _gl.TexImage2D(target, level, internalformat, width, height, 0, internalformat, Gl.UnsignedByte,
-                new byte[(long)width * height * Components(internalformat)]);
-            _gl.PixelStorei(Gl.UnpackAlignment, _unpackAlignment);
+            ZeroTexImage(target, level, internalformat, width, height, internalformat, Gl.UnsignedByte);
             if (source.Width > 0 && source.Height > 0)
             {
                 _gl.CopyTexSubImage2D(target, level, offset.X, offset.Y, source.X, source.Y, source.Width, source.Height);
@@ -502,6 +501,29 @@ internal sealed partial class WebGlContext
         {
             _gl.CopyTexSubImage2D(target, level, xoffset + offset.X, yoffset + offset.Y, source.X, source.Y, source.Width, source.Height);
         }
+    }
+
+    // Defines an image whose texels are all zero: the driver allocates it, then blocks of rows are written from one small
+    // zero buffer, so even a 16384×16384 float image needs no managed buffer of its size.
+    private void ZeroTexImage(int target, int level, int internalformat, int width, int height, int format, int type)
+    {
+        _gl.TexImage2D(target, level, internalformat, width, height, 0, format, type, []);
+        if (width == 0 || height == 0)
+        {
+            return;
+        }
+
+        long rowBytes = (long)width * BytesPerPixel(format, type);
+        var rows = (int)Math.Clamp(ZeroChunk / rowBytes, 1, height);
+        var zeros = new byte[rowBytes * rows];
+        _gl.PixelStorei(Gl.UnpackAlignment, 1);
+        for (var y = 0; y < height; y += rows)
+        {
+            var count = Math.Min(rows, height - y);
+            _gl.TexSubImage2D(target, level, 0, y, width, count, format, type, zeros.AsSpan(0, (int)(rowBytes * count)));
+        }
+
+        _gl.PixelStorei(Gl.UnpackAlignment, _unpackAlignment);
     }
 
     // The part of a source rectangle inside the bound framebuffer, and where it starts relative to the rectangle.
