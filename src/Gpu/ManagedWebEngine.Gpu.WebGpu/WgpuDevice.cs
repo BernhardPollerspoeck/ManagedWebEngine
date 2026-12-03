@@ -569,7 +569,7 @@ internal sealed unsafe class WgpuQueue(WgpuDevice device, Queue* queue) : IGpuQu
     public void WriteTexture(GpuImageCopyTexture destination, ReadOnlySpan<byte> data, GpuTextureDataLayout layout, GpuExtent3D size)
     {
         var copy = WgpuCommandEncoder.Copy(destination);
-        var native = new TextureDataLayout { Offset = layout.Offset, BytesPerRow = layout.BytesPerRow, RowsPerImage = layout.RowsPerImage };
+        var native = WgpuCommandEncoder.DataLayout(layout);
         var extent = new Extent3D(size.Width, size.Height, size.DepthOrArrayLayers);
         fixed (byte* bytes = data)
         {

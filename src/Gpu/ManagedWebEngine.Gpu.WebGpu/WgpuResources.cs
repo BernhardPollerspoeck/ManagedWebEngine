@@ -289,7 +289,15 @@ internal sealed unsafe class WgpuCommandEncoder(WgpuDevice device, CommandEncode
     private static ImageCopyBuffer Copy(GpuImageCopyBuffer copy) => new()
     {
         Buffer = ((WgpuBuffer)copy.Buffer).Handle,
-        Layout = new TextureDataLayout { Offset = copy.Layout.Offset, BytesPerRow = copy.Layout.BytesPerRow, RowsPerImage = copy.Layout.RowsPerImage },
+        Layout = DataLayout(copy.Layout),
+    };
+
+    // webgpu.h's WGPU_COPY_STRIDE_UNDEFINED for a stride the script left out (0 in the contract).
+    public static TextureDataLayout DataLayout(GpuTextureDataLayout layout) => new()
+    {
+        Offset = layout.Offset,
+        BytesPerRow = layout.BytesPerRow == 0 ? uint.MaxValue : layout.BytesPerRow,
+        RowsPerImage = layout.RowsPerImage == 0 ? uint.MaxValue : layout.RowsPerImage,
     };
 
     ~WgpuCommandEncoder() => Release();

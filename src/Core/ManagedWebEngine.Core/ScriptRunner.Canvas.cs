@@ -1,5 +1,6 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Gpu;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
@@ -11,6 +12,12 @@ namespace ManagedWebEngine.Core;
 internal sealed partial class ScriptRunner
 {
     ICanvas2DSurface? IScriptHost.GetCanvas2D(Element canvas) => _context?.Page.Canvases.GetOrCreate(canvas);
+
+    IGpu? IScriptHost.Gpu => _context?.Page.Canvases.Gpu;
+
+    IGpuCanvasContext? IScriptHost.GetGpuCanvas(Element canvas) => _context?.Page.Canvases.GetOrCreateGpu(canvas);
+
+    void IScriptHost.GpuCanvasDrawn(Element canvas) => _context?.Page.Canvases.GpuDrawn(canvas);
 
     void IScriptHost.CanvasDrawn(Element canvas)
     {

@@ -1,4 +1,5 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Gpu;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html;
 using ManagedWebEngine.Images;
@@ -53,6 +54,12 @@ public sealed record EngineServices
 
     /// <summary>The 2D canvas backend (#1200); without it, getContext('2d') returns null and a canvas stays transparent.</summary>
     public ICanvas2DBackend? Canvas { get; init; }
+
+    /// <summary>
+    /// The WebGPU backend (#1219); without it, navigator.gpu.requestAdapter() resolves to null and getContext('webgpu')
+    /// returns null. Shared by every page of the engine.
+    /// </summary>
+    public IGpu? Gpu { get; init; }
 
     /// <summary>SVG images; without it, an SVG image stays broken.</summary>
     public IVectorImageDecoder? VectorImages { get; init; }

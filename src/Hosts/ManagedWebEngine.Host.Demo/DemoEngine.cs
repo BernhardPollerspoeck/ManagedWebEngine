@@ -1,6 +1,7 @@
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Gpu.WebGpu;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Images.Svg;
@@ -57,6 +58,9 @@ internal static class DemoEngine
             Paint = paint,
             Compositor = new LayerCompositor(paint),
             Canvas = new SkiaCanvas2DBackend(),
+            // WebGPU on wgpu-native (#1219): the wgpu instance starts with the first requestAdapter(); without a Vulkan or GL
+            // driver requestAdapter() resolves to null.
+            Gpu = new WgpuGpu(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),

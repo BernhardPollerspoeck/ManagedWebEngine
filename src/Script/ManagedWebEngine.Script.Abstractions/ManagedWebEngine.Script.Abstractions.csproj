@@ -7,5 +7,7 @@
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
     <!-- The 2D canvas backend (#1200): the canvas bindings draw on the surface the host keeps per canvas element. -->
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Paint.Abstractions\ManagedWebEngine.Paint.Abstractions.csproj" />
+    <!-- The WebGPU contract (#1219): navigator.gpu and getContext('webgpu') pass through to the backend the host keeps. -->
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
   </ItemGroup>
 </Project>

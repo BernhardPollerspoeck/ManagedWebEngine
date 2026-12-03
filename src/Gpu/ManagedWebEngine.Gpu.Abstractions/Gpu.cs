@@ -314,7 +314,7 @@ public sealed record GpuRenderPassDescriptor(IReadOnlyList<GpuRenderPassColorAtt
 /// <summary>GPUImageCopyTexture.</summary>
 public sealed record GpuImageCopyTexture(IGpuTexture Texture, uint MipLevel = 0, uint X = 0, uint Y = 0, uint Z = 0, string Aspect = "all");
 
-/// <summary>GPUImageDataLayout.</summary>
+/// <summary>GPUImageDataLayout: a stride of 0 is one the script left out (allowed for a single row or a single image).</summary>
 public readonly record struct GpuTextureDataLayout(ulong Offset, uint BytesPerRow, uint RowsPerImage);
 
 /// <summary>GPUImageCopyBuffer.</summary>

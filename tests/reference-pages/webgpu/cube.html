@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>WebGPU textured cube</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; background: #f4f4f4; }
+  canvas { display: block; width: 320px; height: 320px; border: 1px solid #888; background: #fff; }
+  #status { margin-top: 12px; }
+</style>
+</head>
+<body>
+<h1>WebGPU: textured cube</h1>
+<canvas id="gpu" width="320" height="320"></canvas>
+<p id="status">Starting…</p>
+<script>
+// A cube with a checker texture and a depth buffer, a compute pass that fills its uniform matrix, at a fixed frame
+// (the rotation does not depend on time, so every render gives the same pixels).
+(async () => {
+  const status = document.getElementById('status');
+  const adapter = navigator.gpu ? await navigator.gpu.requestAdapter() : null;
+  if (!adapter) {
+    status.textContent = 'No WebGPU adapter on this machine: requestAdapter() resolved to null.';
+    return;
+  }
+  const device = await adapter.requestDevice();
+  const canvas = document.getElementById('gpu');
+  const context = canvas.getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  context.configure({ device, format, alphaMode: 'opaque' });
+
+  // 36 vertices: position xyz, uv.
+  const faces = [
+    [[-1,-1, 1],[ 1,-1, 1],[ 1, 1, 1],[-1, 1, 1]], [[ 1,-1,-1],[-1,-1,-1],[-1, 1,-1],[ 1, 1,-1]],
+    [[-1,-1,-1],[-1,-1, 1],[-1, 1, 1],[-1, 1,-1]], [[ 1,-1, 1],[ 1,-1,-1],[ 1, 1,-1],[ 1, 1, 1]],
+    [[-1, 1, 1],[ 1, 1, 1],[ 1, 1,-1],[-1, 1,-1]], [[-1,-1,-1],[ 1,-1,-1],[ 1,-1, 1],[-1,-1, 1]],
+  ];
+  const uv = [[0, 1], [1, 1], [1, 0], [0, 0]];
+  const data = [];
+  for (const f of faces) for (const i of [0, 1, 2, 0, 2, 3]) data.push(...f[i], ...uv[i]);
+  const vertices = new Float32Array(data);
+  const vertexBuffer = device.createBuffer({ size: vertices.byteLength, usage: GPUBufferUsage.VERTEX, mappedAtCreation: true });
+  new Float32Array(vertexBuffer.getMappedRange()).set(vertices);
+  vertexBuffer.unmap();
+
+  // A 4x4 checker texture, orange and dark blue.
+  const texels = new Uint8Array(4 * 4 * 4);
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    texels.set((x + y) % 2 ? [255, 140, 0, 255] : [30, 40, 120, 255], (y * 4 + x) * 4);
+  }
+  const texture = device.createTexture({ size: [4, 4], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture }, texels, { bytesPerRow: 16 }, [4, 4]);
+  const sampler = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest' });
+
+  // The model-view-projection matrix, computed on the GPU by a compute shader from two fixed angles.
+  const uniform = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE });
+  const compute = device.createShaderModule({ code: `
+    @group(0) @binding(0) var<storage, read_write> mvp: mat4x4f;
+    @compute @workgroup_size(1) fn main() {
+      let a = 0.6; let b = 0.5;
+      let ry = mat4x4f(cos(a), 0.0, -sin(a), 0.0,  0.0, 1.0, 0.0, 0.0,  sin(a), 0.0, cos(a), 0.0,  0.0, 0.0, 0.0, 1.0);
+      let rx = mat4x4f(1.0, 0.0, 0.0, 0.0,  0.0, cos(b), sin(b), 0.0,  0.0, -sin(b), cos(b), 0.0,  0.0, 0.0, 0.0, 1.0);
+      let view = mat4x4f(1.0, 0.0, 0.0, 0.0,  0.0, 1.0, 0.0, 0.0,  0.0, 0.0, 1.0, 0.0,  0.0, 0.0, -5.0, 1.0);
+      let f = 1.0 / tan(0.5); let n = 0.1; let far = 100.0;
+      let proj = mat4x4f(f, 0.0, 0.0, 0.0,  0.0, f, 0.0, 0.0,  0.0, 0.0, far / (n - far), -1.0,  0.0, 0.0, n * far / (n - far), 0.0);
+      mvp = proj * view * rx * ry;
+    }` });
+  const computePipeline = device.createComputePipeline({ layout: 'auto', compute: { module: compute, entryPoint: 'main' } });
+  const computeGroup = device.createBindGroup({ layout: computePipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniform } }] });
+
+  const module = device.createShaderModule({ code: `
+    @group(0) @binding(0) var<uniform> mvp: mat4x4f;
+    @group(0) @binding(1) var s: sampler;
+    @group(0) @binding(2) var t: texture_2d<f32>;
+    struct Out { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+    @vertex fn vs(@location(0) p: vec3f, @location(1) uv: vec2f) -> Out {
+      var o: Out; o.pos = mvp * vec4f(p, 1.0); o.uv = uv; return o;
+    }
+    @fragment fn fs(in: Out) -> @location(0) vec4f { return textureSample(t, s, in.uv); }` });
+  const pipeline = device.createRenderPipeline({
+    layout: 'auto',
+    vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 20, attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x2' }] }] },
+    fragment: { module, entryPoint: 'fs', targets: [{ format }] },
+    primitive: { topology: 'triangle-list', cullMode: 'back' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  });
+  const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: sampler }, { binding: 2, resource: texture.createView() }] });
+  const depth = device.createTexture({ size: [canvas.width, canvas.height], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+
+  const encoder = device.createCommandEncoder();
+  const computePass = encoder.beginComputePass();
+  computePass.setPipeline(computePipeline);
+  computePass.setBindGroup(0, computeGroup);
+  computePass.dispatchWorkgroups(1);
+  computePass.end();
+  const pass = encoder.beginRenderPass({
+    colorAttachments: [{ view: context.getCurrentTexture().createView(), clearValue: [0.93, 0.95, 1, 1], loadOp: 'clear', storeOp: 'store' }],
+    depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+  });
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(0, group);
+  pass.setVertexBuffer(0, vertexBuffer);
+  pass.draw(36);
+  pass.end();
+  device.queue.submit([encoder.finish()]);
+  status.textContent = 'Rendered on ' + (adapter.info.device || 'a WebGPU adapter') + '.';
+})();
+</script>
+</body>
+</html>
