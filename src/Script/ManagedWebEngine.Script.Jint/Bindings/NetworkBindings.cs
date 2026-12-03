@@ -1087,19 +1087,20 @@ internal sealed class NetworkBindings
           // WebSocket, MessageEvent, CloseEvent
           class MessageEvent extends Event {
             constructor(type, init = {}) {
+              if (arguments.length === 0) throw new TypeError("Failed to construct 'MessageEvent': 1 argument required, but only 0 present.");
               super(type, init);
               init = init || {};
               state.set(this, {
                 data: init.data === undefined ? null : init.data, origin: init.origin === undefined ? '' : String(init.origin),
                 lastEventId: init.lastEventId === undefined ? '' : String(init.lastEventId), source: init.source || null,
-                ports: init.ports ? Array.from(init.ports) : [],
+                ports: Object.freeze(init.ports ? Array.from(init.ports) : []),
               });
             }
             get data() { return S(this).data; }
             get origin() { return S(this).origin; }
             get lastEventId() { return S(this).lastEventId; }
             get source() { return S(this).source; }
-            get ports() { return S(this).ports.slice(); }
+            get ports() { return S(this).ports; }
           }
           class CloseEvent extends Event {
             constructor(type, init = {}) {

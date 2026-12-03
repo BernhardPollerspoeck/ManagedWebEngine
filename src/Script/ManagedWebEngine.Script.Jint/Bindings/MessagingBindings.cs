@@ -249,25 +249,8 @@ internal sealed class MessagingBindings
           };
 
           const eventData = new WeakMap();
-          class MessageEvent extends Event {
-            constructor(type, init = {}) {
-              if (arguments.length === 0) throw new TypeError("Failed to construct 'MessageEvent': 1 argument required, but only 0 present.");
-              super(type, init);
-              init = init ?? {};
-              eventData.set(this, {
-                data: init.data === undefined ? null : init.data,
-                origin: init.origin === undefined ? '' : String(init.origin),
-                lastEventId: init.lastEventId === undefined ? '' : String(init.lastEventId),
-                source: init.source ?? null,
-                ports: Object.freeze(init.ports === undefined ? [] : Array.from(init.ports)),
-              });
-            }
-            get data() { return eventData.get(this).data; }
-            get origin() { return eventData.get(this).origin; }
-            get lastEventId() { return eventData.get(this).lastEventId; }
-            get source() { return eventData.get(this).source; }
-            get ports() { return eventData.get(this).ports; }
-          }
+          // The one MessageEvent of the realm is defined with the WebSocket in the network bindings (installed before these).
+          const MessageEvent = globalThis.MessageEvent;
 
           class ErrorEvent extends Event {
             constructor(type, init = {}) {
@@ -382,7 +365,6 @@ internal sealed class MessagingBindings
           handlerProperty(Worker.prototype, 'messageerror');
           handlerProperty(Worker.prototype, 'error');
 
-          define('MessageEvent', MessageEvent);
           define('ErrorEvent', ErrorEvent);
           define('MessagePort', MessagePort);
           define('MessageChannel', MessageChannel);
