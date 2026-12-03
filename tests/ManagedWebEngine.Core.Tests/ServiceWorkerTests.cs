@@ -11,6 +11,8 @@ using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.WebApi.Storage;
+using ManagedWebEngine.UrlCheck;
+using ManagedWebEngine.TestDoubles;
 
 namespace ManagedWebEngine.Core.Tests;
 
@@ -67,6 +69,11 @@ public sealed class ServiceWorkerTests
                 const posted = await fetch('/echo', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'hello' });
                 const echo = await posted.text();
                 log('posted', echo);
+                const omitted = await fetch('/cookie', { credentials: 'omit' });
+                const omittedText = await omitted.text();
+                const sent = await fetch('/cookie');
+                const sentText = await sent.text();
+                log('cookies', omittedText, sentText);
                 try { log('live', await text('/live')); } catch (e) { log('live failed'); }
                 return;
               }
@@ -96,7 +103,7 @@ public sealed class ServiceWorkerTests
         // The worker passes every request on with fetch(e.request): the foreign style sheet without CORS headers still loads, as
         // it does without a service worker, and a POST reaches the server with its body and Content-Type.
         Assert.Equal(["controlled activated", "cached data", "passed through other", "foreign style rgb(1, 2, 3)", "posted text/plain|hello",
-            "live live-2"], online);
+            "cookies none k=v", "live live-2"], online);
         Assert.Equal(1, site.Count("/data.txt"));
         Assert.Equal(1, site.Count("/other.txt"));
 
@@ -137,9 +144,16 @@ public sealed class ServiceWorkerTests
               log('answers', wanted, 'active', registration.active.state === 'activated' || registration.active.state === 'activating');
             };
             """;
-        await using var session = await Session.StartAsync(site);
+        await using var session = await Session.StartAsync(site, new ScriptedUrlCheck().Flag(site.Url("/flagged"), UrlVerdict.Phishing));
 
         Assert.Equal(["answers v1 active true"], await session.NavigateAsync(site.Url("/page?v1")));
+
+        // A response whose url property claims another origin: the document keeps the address it was requested under.
+        Assert.Equal([$"document {site.Url("/forged")}"], await session.NavigateAsync(site.Url("/forged")));
+
+        // The worker's own fetch follows the server's redirect to a flagged address: the URL check still shows its warning.
+        var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() => session.NavigateAsync(site.Url("/redirect")));
+        Assert.Contains($"(UnsafeUrl, {site.Url("/flagged")})", blocked.Message);
 
         // The update check of the next navigation finds a new script: without skipWaiting it waits while v1 controls the page.
         site.Files["/sw.js"] = Versioned("v2", skipWaiting: false);
@@ -223,7 +237,16 @@ public sealed class ServiceWorkerTests
         self.addEventListener('install', (e) => { {{(skipWaiting ? "self.skipWaiting();" : string.Empty)}} });
         self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
         self.addEventListener('fetch', (e) => {
-          if (new URL(e.request.url).pathname === '/version') e.respondWith(new Response('{{version}}'));
+          const path = new URL(e.request.url).pathname;
+          if (path === '/version') e.respondWith(new Response('{{version}}'));
+          if (path === '/redirect') e.respondWith(fetch(e.request));
+          if (path === '/forged') {
+            // A response whose url claims another origin.
+            const response = new Response('<!DOCTYPE html><script>console.log("document " + location.href); console.log("done");</script>',
+              { headers: { 'Content-Type': 'text/html' } });
+            Object.defineProperty(response, 'url', { value: 'http://localhost:' + new URL(e.request.url).port + '/elsewhere' });
+            e.respondWith(response);
+          }
         });
         """;
 
@@ -256,7 +279,10 @@ public sealed class ServiceWorkerTests
                 var response = path switch
                 {
                     "/page" => LocalHttpServer.Response("HTTP/1.1 200 OK", PageHtml.Replace("{port}", Port.ToString(CultureInfo.InvariantCulture)),
-                        ("Content-Type", "text/html; charset=utf-8")),
+                        ("Content-Type", "text/html; charset=utf-8"), ("Set-Cookie", "k=v")),
+                    "/redirect" => LocalHttpServer.Response("HTTP/1.1 302 Found", "", ("Location", "/flagged")),
+                    "/flagged" => LocalHttpServer.Response("HTTP/1.1 200 OK", "<!DOCTYPE html><p>flagged", ("Content-Type", "text/html")),
+                    "/cookie" => LocalHttpServer.Response("HTTP/1.1 200 OK", request.Header("Cookie") ?? "none", ("Content-Type", "text/plain")),
                     "/go" => LocalHttpServer.Response("HTTP/1.1 302 Found", "",
                         ("Location", $"http://localhost:{Port.ToString(CultureInfo.InvariantCulture)}/page?landing")),
                     "/echo" => LocalHttpServer.Response("HTTP/1.1 200 OK", $"{request.Header("Content-Type")}|{Encoding.UTF8.GetString(request.Body)}",
@@ -304,9 +330,9 @@ public sealed class ServiceWorkerTests
 
         private Session(IEngineConnection connection) => _connection = connection;
 
-        public static async Task<Session> StartAsync(Site site)
+        public static async Task<Session> StartAsync(Site site, IUrlCheck? urlCheck = null)
         {
-            var connection = InProcessEngine.Start(Services(new HttpClientTransport()));
+            var connection = InProcessEngine.Start(Services(new HttpClientTransport()) with { UrlCheck = urlCheck });
             await connection.SendAsync(new CreatePage(Page, 400, 300, 1), TestContext.Current.CancellationToken);
             return new Session(connection);
         }
@@ -345,7 +371,7 @@ public sealed class ServiceWorkerTests
                         await connection.SendAsync(new FrameAck(Page, frame.FrameId), token);
                         break;
                     case NavigationFailed failed when failed.Navigation == navigation:
-                        throw new InvalidOperationException($"The navigation failed: {failed.Message}");
+                        throw new InvalidOperationException($"The navigation failed ({failed.Error}, {failed.Url}): {failed.Message}");
                     case ConsoleMessage { Text: "done" }:
                         return lines;
                     case ConsoleMessage console:

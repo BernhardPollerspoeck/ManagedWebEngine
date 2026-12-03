@@ -105,8 +105,13 @@ internal sealed class ServiceWorkerVersion
     /// </summary>
     /// <param name="body">The request body (a POST of fetch or XHR), null for none.</param>
     /// <param name="credentials">The credentials mode of the request: "omit", "same-origin" or "include".</param>
+    /// <param name="checkResponseUrl">
+    /// Optional: asked with the URL the worker gives for its response when it differs from the request's (the worker's own
+    /// fetch followed redirects); an exception it throws ends the request (the URL check of a navigation, #1194).
+    /// </param>
     public async Task<LoadedResource?> FetchAsync(Url url, string method, IReadOnlyList<KeyValuePair<string, string>> headers, string mode,
-        string destination, byte[]? body, string credentials, CancellationToken cancellationToken)
+        string destination, byte[]? body, string credentials, CancellationToken cancellationToken,
+        Func<Url, CancellationToken, Task>? checkResponseUrl = null)
     {
         if (State == ServiceWorkerState.Redundant)
         {
@@ -135,9 +140,24 @@ internal sealed class ServiceWorkerVersion
                 }
 
                 var (mimeType, charset) = ResourceLoader.ParseContentType(responseHeaders.Get("Content-Type"));
-                var responseUrl = meta.GetProperty("url").GetString() is { Length: > 0 } href && Url.TryParse(href, null, out var parsed)
-                    ? parsed!
-                    : url;
+                // The response's URL is a value the worker's script can set (a Response with its own url property). It becomes
+                // the resource's URL (a document's address and origin) only within the request's origin; any other URL is
+                // checked, then replaced by the request's, so a worker can never make a document of another origin.
+                var responseUrl = url;
+                if (meta.GetProperty("url").GetString() is { Length: > 0 } href && Url.TryParse(href, null, out var parsed)
+                    && !parsed!.Equals(url))
+                {
+                    if (checkResponseUrl is not null)
+                    {
+                        await checkResponseUrl(parsed, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    if (parsed.Origin.IsSameOrigin(url.Origin))
+                    {
+                        responseUrl = parsed;
+                    }
+                }
+
                 var responseBody = Encoding.Latin1.GetBytes(outcome.Body ?? string.Empty);
                 return new LoadedResource(responseUrl, meta.GetProperty("status").GetInt32(), mimeType, charset, responseBody)
                 {

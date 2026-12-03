@@ -531,7 +531,8 @@ internal sealed class BrowsingContext : IDisposable
                 // An iframe's document is checked for mixed content against the document around it.
                 resource = (controller is null
                                ? null
-                               : await controller.FetchAsync(url!, "GET", [], "navigate", "document", null, "include", cancellationToken))
+                               : await controller.FetchAsync(url!, "GET", [], "navigate", "document", null, "include", cancellationToken,
+                                   _page.Services.UrlCheck is null ? null : CheckRedirectAsync))
                            ?? await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
                                beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync, client: Parent?.Document?.Origin);
             }
