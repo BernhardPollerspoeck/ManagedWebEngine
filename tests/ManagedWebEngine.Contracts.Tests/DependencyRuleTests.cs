@@ -24,6 +24,7 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.Script.Abstractions"] = ["ManagedWebEngine.Dom"],
         ["ManagedWebEngine.Host.Abstractions"] = [],
         ["ManagedWebEngine.Sandbox.Abstractions"] = [],
+        ["ManagedWebEngine.UrlCheck.Abstractions"] = [],
     };
 
     // Section 6: the accessibility tree is a library of the engine (no contract of its own), used by Core.
@@ -125,15 +126,16 @@ public sealed class DependencyRuleTests
         Assert.Empty(web.PackageReferences);
     }
 
-    // Section 6: the Avalonia controls carry no engine: Host.Abstractions and Avalonia only.
+    // Section 6: the Avalonia controls carry no engine: Host.Abstractions and Avalonia only; the web view also names the URL
+    // check contract, which its UrlCheck property hands to the host's composition root (#1194).
     [Theory]
-    [InlineData("ManagedWebEngine.Host.Avalonia")]
-    [InlineData("ManagedWebEngine.Host.Avalonia.DevTools")]
-    public void Avalonia_controls_reference_only_host_abstractions_and_avalonia(string name)
+    [InlineData("ManagedWebEngine.Host.Avalonia", new[] { "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.UrlCheck.Abstractions" })]
+    [InlineData("ManagedWebEngine.Host.Avalonia.DevTools", new[] { "ManagedWebEngine.Host.Abstractions" })]
+    public void Avalonia_controls_reference_only_host_abstractions_and_avalonia(string name, string[] references)
     {
         var project = Projects[name];
 
-        Assert.Equal(["ManagedWebEngine.Host.Abstractions"], project.ProjectReferences);
+        Assert.Equal(references, project.ProjectReferences.Order());
         Assert.Equal(["Avalonia"], project.PackageReferences);
     }
 

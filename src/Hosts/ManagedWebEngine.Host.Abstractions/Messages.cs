@@ -40,6 +40,14 @@ public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Navigation, Url, Method, Body?.Length, ContentType);
 }
 
+/// <summary>
+/// The host's answer to <see cref="UnsafeUrlContinueRequested"/>: the person goes on to Url although the host's URL check
+/// (EngineServices.UrlCheck) flagged it. The engine loads Url, without asking the check again, in every frame of the page that
+/// shows its warning page for Url; for the top-level frame under the navigation that was blocked, so the host's history
+/// entry stays. Without such a warning page nothing happens.
+/// </summary>
+public sealed record ContinueToUnsafeUrl(PageId Page, string Url) : HostMessage(Page);
+
 /// <summary>Navigates to the current URL again; a document loaded by a POST is posted again with the same body.</summary>
 public sealed record Reload(PageId Page, NavigationId Navigation) : HostMessage(Page);
 
@@ -208,6 +216,18 @@ public sealed record FormSubmitted(PageId Page, string Url, string Method, byte[
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Url, Method, Body?.Length, ContentType);
 }
+
+/// <summary>
+/// "Continue anyway" was clicked on the engine's warning page for a URL the host's URL check flagged (Threat). The engine
+/// does not load it on its own: the host decides and answers with <see cref="ContinueToUnsafeUrl"/>, or does nothing.
+/// "Back to safety" needs no answer: the engine asks for the previous history entry (<see cref="HistoryTraversalRequested"/>
+/// with -1) or, without one, for about:blank (<see cref="NavigationRequested"/> with Replace); in an iframe it shows
+/// about:blank itself.
+/// </summary>
+public sealed record UnsafeUrlContinueRequested(PageId Page, string Url, UrlThreat Threat) : EngineMessage(Page);
+
+/// <summary>What the host's URL check found at a URL the engine blocked.</summary>
+public enum UrlThreat : byte { Malware, Phishing, UnwantedSoftware }
 
 /// <summary>
 /// A script asked to load another document (<c>location.assign</c>, <c>location.replace</c>, <c>location.reload</c>, setting
@@ -447,7 +467,11 @@ public enum WheelDeltaMode : byte { Pixel, Line, Page }
 
 public enum KeyAction : byte { Down, Up }
 
-public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other }
+/// <summary>
+/// Why a navigation failed. UnsafeUrl: the host's URL check flagged the URL; the engine shows its warning page instead of the
+/// document (see <see cref="UnsafeUrlContinueRequested"/>).
+/// </summary>
+public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other, UnsafeUrl }
 
 public enum LoadState : byte { Loading, Interactive, Complete }
 

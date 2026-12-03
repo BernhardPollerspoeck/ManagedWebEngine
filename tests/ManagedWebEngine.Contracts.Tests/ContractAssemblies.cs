@@ -18,6 +18,7 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Host.IEngineConnection).Assembly,
         typeof(ManagedWebEngine.Script.IScriptEngine).Assembly,
         typeof(ManagedWebEngine.Sandbox.IProcessSandbox).Assembly,
+        typeof(ManagedWebEngine.UrlCheck.IUrlCheck).Assembly,
     ];
 
     /// <summary>The implementations: their public surface follows the same rule (no third-party type).</summary>

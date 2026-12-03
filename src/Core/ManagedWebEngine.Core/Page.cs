@@ -547,6 +547,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     private void FollowLink(BrowsingContext context, Node node, string url)
     {
+        if (context.UrlWarning is { } warning && UrlWarningPage.IsAction(url))
+        {
+            WarningPageAction(context, warning.Url, warning.Threat, url);
+            return;
+        }
+
         var target = LinkElement(node)?.GetAttribute("target")?.Trim().ToLowerInvariant();
         var destination = context.IsTop ? null : target switch
         {
@@ -736,6 +742,46 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     /// <summary>Cancels the running navigation and its outstanding loads, also those of the iframes.</summary>
     public void Stop() => _top.Stop();
+
+    /// <summary>
+    /// The buttons of the URL check's warning page (#1194). "Continue anyway" asks the host (<see cref="UnsafeUrlContinueRequested"/>),
+    /// which answers with <see cref="ContinueToUnsafeUrl"/>. "Back to safety" in the top-level frame asks the host for the
+    /// previous history entry, or for about:blank when there is none; in an iframe the frame shows about:blank itself.
+    /// </summary>
+    private void WarningPageAction(BrowsingContext context, string url, UrlThreat threat, string action)
+    {
+        if (action == UrlWarningPage.ContinueAction)
+        {
+            Publish(new UnsafeUrlContinueRequested(_id, url, threat));
+        }
+        else if (!context.IsTop)
+        {
+            context.Navigate(default, "about:blank", revalidate: false);
+        }
+        else if (HistoryLength > 1)
+        {
+            Publish(new HistoryTraversalRequested(_id, -1));
+        }
+        else
+        {
+            Publish(new NavigationRequested(_id, "about:blank", Replace: true));
+        }
+    }
+
+    /// <summary>The host lets the person go on to <paramref name="url"/>: every frame that shows its warning page loads it unchecked.</summary>
+    public void ContinueToUnsafeUrl(string url)
+    {
+        foreach (var context in _top.Descendants().Where(c => c.UrlWarning?.Url == url).ToList())
+        {
+            if (context.IsTop)
+            {
+                _navigationStarted = Stopwatch.GetTimestamp();
+                _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
+            }
+
+            context.ContinueToUnsafeUrl();
+        }
+    }
 
     /// <summary>The shown top-level document as HTML; empty before the first document.</summary>
     public string SerializeDocument() => _top.Document is { } document ? HtmlSerializer.Serialize(document) : string.Empty;
