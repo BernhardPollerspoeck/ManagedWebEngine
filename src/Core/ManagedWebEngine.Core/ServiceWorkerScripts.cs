@@ -80,8 +80,8 @@ internal static class ServiceWorkerScripts
     /// <summary>
     /// The page side: <c>navigator.serviceWorker</c> (register, getRegistration, ready, controller, controllerchange),
     /// ServiceWorkerRegistration (scope, installing, waiting, active, update, unregister) and ServiceWorker (scriptURL, state,
-    /// statechange). The objects read the engine's state when they are asked; the host tells of changes through the
-    /// callback given to <c>__swEvents</c>.
+    /// statechange). The objects read the engine's state when they are asked; the host settles register and update
+    /// with <c>__swSettle(id, error, value)</c> and tells of changes with <c>__swNotify(type)</c>, hidden globals it calls as scripts.
     /// </summary>
     public const string Page = """
         (() => {
@@ -92,6 +92,10 @@ internal static class ServiceWorkerScripts
           for (const name of ['__swRegister', '__swRegistration', '__swController', '__swUpdate', '__swUnregister', '__swEvents']) delete globalThis[name];
           const workers = new Map();
           const registrations = new Map();
+          const pending = new Map();
+          let lastPending = 0;
+          const pend = (settle) => { pending.set(++lastPending, settle); return lastPending; };
+          Object.defineProperty(globalThis, '__swSettle', { value: (id, error, value) => { const settle = pending.get(id); pending.delete(id); if (settle) settle(error, value); } });
           class ServiceWorker extends EventTarget {
             constructor(d) { super(); this._scriptURL = d.scriptURL; this._state = d.state; }
             get scriptURL() { return this._scriptURL; }
@@ -116,7 +120,7 @@ internal static class ServiceWorkerScripts
             get installing() { const d = snapshot(this._scope); return d ? worker(d.installing) : null; }
             get waiting() { const d = snapshot(this._scope); return d ? worker(d.waiting) : null; }
             get active() { const d = snapshot(this._scope); return d ? worker(d.active) : null; }
-            update() { return new Promise((resolve, reject) => host.update(this._scope, (error) => error ? reject(new TypeError(error)) : resolve(this))); }
+            update() { return new Promise((resolve, reject) => host.update(this._scope, pend((error) => error ? reject(new TypeError(error)) : resolve(this)))); }
             unregister() { return Promise.resolve(host.unregister(this._scope)); }
           }
           const registration = (scope) => {
@@ -136,28 +140,30 @@ internal static class ServiceWorkerScripts
             get ready() { return ready; }
             get oncontrollerchange() { return oncontrollerchange; }
             set oncontrollerchange(value) { oncontrollerchange = typeof value === 'function' ? value : null; }
-            register(url, options = {}) {
+            register(url, options) {
               return new Promise((resolve, reject) => {
                 let script, scope;
                 try {
                   script = new URL(String(url), location.href).href;
                   scope = new URL(options && options.scope !== undefined ? String(options.scope) : './', script).href;
                 } catch (e) { reject(new TypeError("Failed to register a ServiceWorker: The URL is invalid.")); return; }
-                host.register(script, scope, (error, registered) => error ? reject(new TypeError(`Failed to register a ServiceWorker: ${error}`)) : resolve(registration(registered)));
+                host.register(script, scope, pend((error, registered) => error ? reject(new TypeError(`Failed to register a ServiceWorker: ${error}`)) : resolve(registration(registered))));
               });
             }
-            getRegistration(url = location.href) {
+            getRegistration(url) {
+              if (url === undefined) url = location.href;
               const d = JSON.parse(host.registration(new URL(String(url), location.href).href, false));
               return Promise.resolve(d ? registration(d.scope) : undefined);
             }
           }
           const container = new ServiceWorkerContainer();
           container.addEventListener('controllerchange', (event) => { if (oncontrollerchange) oncontrollerchange.call(container, event); });
-          host.events((type) => {
+          Object.defineProperty(globalThis, '__swNotify', { value: (type) => {
             for (const scope of registrations.keys()) snapshot(scope);
             if (type === 'controllerchange') container.dispatchEvent(new Event('controllerchange'));
             checkReady();
-          });
+          } });
+          host.events();
           checkReady();
           Object.defineProperty(navigator, 'serviceWorker', { get() { return container; }, configurable: true, enumerable: true });
           globalThis.ServiceWorker = ServiceWorker;
@@ -168,8 +174,8 @@ internal static class ServiceWorkerScripts
 
     /// <summary>
     /// The worker side: ExtendableEvent (waitUntil), FetchEvent (request, respondWith), the oninstall, onactivate and onfetch
-    /// handlers, <c>registration.scope</c>, <c>skipWaiting()</c> and <c>clients.claim()</c>. The dispatcher it hands to
-    /// <c>__swReady</c> fires an event and reports its outcome with <c>__swDone(id, kind, meta, body)</c>: ok or failed for
+    /// handlers, <c>registration.scope</c>, <c>skipWaiting()</c> and <c>clients.claim()</c>. Once set up it calls <c>__swReady()</c>; the
+    /// dispatcher <c>__swDispatch(type, id, json)</c> (a hidden global Core calls as a script) fires an event and reports its outcome with <c>__swDone(id, kind, meta, body)</c>: ok or failed for
     /// install and activate (all waitUntil promises), fallback (no respondWith: to the network), response (status, headers
     /// and body) or failed for fetch.
     /// </summary>
@@ -181,11 +187,11 @@ internal static class ServiceWorkerScripts
           const toBinary = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); return s; };
           const reason = (e) => String(e && e.message !== undefined ? e.message : e);
           class ExtendableEvent extends Event {
-            constructor(type, init) { super(type, init); this._promises = []; }
+            constructor(type, init) { super(type, init || {}); this._promises = []; }
             waitUntil(promise) { this._promises.push(Promise.resolve(promise)); }
           }
           class FetchEvent extends ExtendableEvent {
-            constructor(type, init = {}) { super(type, init); this._request = init.request; this._response = null; this._responded = false; }
+            constructor(type, init) { super(type, init || {}); this._request = (init || {}).request; this._response = null; this._responded = false; }
             get request() { return this._request; }
             get clientId() { return ''; }
             respondWith(response) {
@@ -204,16 +210,27 @@ internal static class ServiceWorkerScripts
           self.registration = Object.freeze({ scope });
           self.skipWaiting = () => { skipWaiting(); return Promise.resolve(); };
           self.clients = Object.freeze({ claim() { claim(); return Promise.resolve(); }, matchAll() { return Promise.resolve([]); } });
-          ready((type, id, json) => {
+          ready();
+          Object.defineProperty(globalThis, '__swDispatch', { value: (type, id, json) => {
             if (type === 'fetch') {
               const data = JSON.parse(json);
               const request = new Request(data.url, { method: data.method, headers: data.headers });
               Object.defineProperty(request, 'mode', { value: data.mode });
               Object.defineProperty(request, 'destination', { value: data.destination });
-              const event = new FetchEvent('fetch', { request, cancelable: true });
+              const event = new Event('fetch', { cancelable: true });
+              const state = { promises: [], responded: false, response: null };
+              Object.defineProperties(event, {
+                request: { value: request }, clientId: { value: '' },
+                waitUntil: { value: (promise) => { state.promises.push(Promise.resolve(promise)); } },
+                respondWith: { value: (response) => {
+                  if (state.responded) throw new DOMException("Failed to execute 'respondWith' on 'FetchEvent': The event has already been responded to.", 'InvalidStateError');
+                  state.responded = true;
+                  state.response = Promise.resolve(response);
+                } },
+              });
               self.dispatchEvent(event);
-              if (!event._responded) { done(id, 'fallback', null, null); return; }
-              event._response.then(async (response) => {
+              if (!state.responded) { done(id, 'fallback', null, null); return; }
+              state.response.then(async (response) => {
                 if (!(response instanceof Response) || response.type === 'error') throw new TypeError('The value given to respondWith() is no Response.');
                 const bytes = new Uint8Array(await response.arrayBuffer());
                 const headers = [];
@@ -222,10 +239,12 @@ internal static class ServiceWorkerScripts
               }).catch((e) => done(id, 'failed', reason(e), null));
               return;
             }
-            const event = new ExtendableEvent(type);
+            const event = new Event(type);
+            const promises = [];
+            Object.defineProperty(event, 'waitUntil', { value: (promise) => { promises.push(Promise.resolve(promise)); } });
             self.dispatchEvent(event);
-            Promise.all(event._promises).then(() => done(id, 'ok', null, null), (e) => done(id, 'failed', reason(e), null));
-          });
+            Promise.all(promises).then(() => done(id, 'ok', null, null), (e) => done(id, 'failed', reason(e), null));
+          } });
         })();
         """;
 }

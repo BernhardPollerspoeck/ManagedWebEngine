@@ -162,11 +162,20 @@ internal sealed class ServiceWorkers : IDisposable
     }
 
     /// <summary>A top-level document that can be controlled; its controller is the one the navigation chose (or null).</summary>
+    /// <remarks>
+    /// The update check of the navigation runs now, once the document is a client, so a new version waits while the old one
+    /// controls it.
+    /// </remarks>
     public void AddClient(ServiceWorkerClient client)
     {
         lock (_lock)
         {
             _clients.Add(client);
+        }
+
+        if (Match(client.Url) is { } registration)
+        {
+            _ = UpdateAsync(registration);
         }
     }
 
@@ -190,22 +199,13 @@ internal sealed class ServiceWorkers : IDisposable
         }
     }
 
-    /// <summary>
-    /// The update check of a navigation to <paramref name="url"/>, and the worker that handles the navigation: the active
-    /// worker of the registration of the URL, or null.
-    /// </summary>
+    /// <summary>The worker that handles a navigation to <paramref name="url"/>: the active worker of the registration of the URL, or null.</summary>
     public ServiceWorkerVersion? ControllerForNavigation(Url url)
     {
         var registration = Match(url);
-        if (registration is null)
-        {
-            return null;
-        }
-
-        _ = UpdateAsync(registration);
         lock (_lock)
         {
-            return registration.Active;
+            return registration?.Active;
         }
     }
 

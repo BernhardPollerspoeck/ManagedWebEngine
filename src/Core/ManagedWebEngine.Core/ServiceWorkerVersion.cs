@@ -20,7 +20,7 @@ internal sealed class ServiceWorkerVersion
     private readonly Lock _lock = new();
     private readonly Dictionary<int, TaskCompletionSource<EventOutcome>> _events = [];
     private DedicatedWorker? _worker;
-    private ScriptCallback? _dispatch;
+    private bool _ready;
     private Timer? _idle;
     private int _lastEvent;
     private int _starts;
@@ -69,11 +69,23 @@ internal sealed class ServiceWorkerVersion
         _ => "redundant",
     };
 
-    /// <summary>The worker is replaced or its registration is gone: it gets no events any more and stops.</summary>
+    /// <summary>
+    /// The worker is replaced or its registration is gone: it gets no new events, and stops once the events it is handling
+    /// (a fetch of a page it still controlled) are done.
+    /// </summary>
     public void SetRedundant()
     {
         State = ServiceWorkerState.Redundant;
-        Stop();
+        bool idle;
+        lock (_lock)
+        {
+            idle = _events.Count == 0;
+        }
+
+        if (idle)
+        {
+            Stop();
+        }
     }
 
     /// <summary>
@@ -94,6 +106,12 @@ internal sealed class ServiceWorkerVersion
     public async Task<LoadedResource?> FetchAsync(Url url, string method, IReadOnlyList<KeyValuePair<string, string>> headers, string mode,
         string destination, CancellationToken cancellationToken)
     {
+        if (State == ServiceWorkerState.Redundant)
+        {
+            // Replaced since the request chose it: the request goes to the network.
+            return null;
+        }
+
         var request = JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["url"] = url.Href, ["method"] = method, ["mode"] = mode, ["destination"] = destination,
@@ -135,7 +153,7 @@ internal sealed class ServiceWorkerVersion
         {
             worker = _worker;
             _worker = null;
-            _dispatch = null;
+            _ready = false;
             _idle?.Dispose();
             _idle = null;
             pending = [.. _events.Values];
@@ -162,14 +180,28 @@ internal sealed class ServiceWorkerVersion
         }
 
         waiting?.TrySetResult(new EventOutcome(kind, meta, body));
+        if (State == ServiceWorkerState.Redundant && waiting is not null)
+        {
+            // The last event of a replaced worker: it stops now.
+            bool idle;
+            lock (_lock)
+            {
+                idle = _events.Count == 0;
+            }
+
+            if (idle)
+            {
+                Stop();
+            }
+        }
     }
 
-    /// <summary>The worker's global scope hands over its event dispatcher once its globals are set up.</summary>
-    internal void SetDispatcher(ScriptCallback dispatch)
+    /// <summary>The worker's global scope has set up its event dispatcher.</summary>
+    internal void SetReady()
     {
         lock (_lock)
         {
-            _dispatch = dispatch;
+            _ready = true;
         }
     }
 
@@ -194,19 +226,19 @@ internal sealed class ServiceWorkerVersion
 
         worker.Post(runner =>
         {
-            ScriptCallback? dispatch;
+            bool ready;
             lock (_lock)
             {
-                dispatch = _dispatch;
+                ready = _ready;
             }
 
-            if (dispatch is null)
+            if (!ready)
             {
                 Complete(id, "failed", "the worker script did not set up its global scope", null);
                 return;
             }
 
-            runner.Call(dispatch, type, id, json);
+            runner.DispatchServiceWorkerEvent(type, id, json);
         });
         if (cancellationToken.CanBeCanceled)
         {
@@ -281,7 +313,7 @@ internal sealed class ServiceWorkerVersion
                 {
                     idle = _worker;
                     _worker = null;
-                    _dispatch = null;
+                    _ready = false;
                 }
             }
 

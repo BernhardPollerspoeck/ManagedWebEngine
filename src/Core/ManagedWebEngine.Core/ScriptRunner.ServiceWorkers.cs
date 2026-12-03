@@ -13,14 +13,19 @@ namespace ManagedWebEngine.Core;
 /// </summary>
 internal sealed partial class ScriptRunner
 {
-    /// <summary>Invokes a callback the realm handed over as a task of its own (under the limits, then a microtask checkpoint).</summary>
-    internal void Call(ScriptCallback callback, params object?[] arguments)
-    {
-        if (!_disposed)
-        {
-            Deliver(callback, arguments);
-        }
-    }
+    /// <summary>Fires an event in a service worker's global scope: its dispatcher, called as a script of its own.</summary>
+    internal void DispatchServiceWorkerEvent(string type, int id, string json) =>
+        RunHidden($"__swDispatch({JsonSerializer.Serialize(type)}, {id}, {JsonSerializer.Serialize(json)});");
+
+    /// <summary>Settles the promise of a register or update call of the page.</summary>
+    private void Settle(int id, string? error, string? value) =>
+        RunHidden($"__swSettle({id}, {JsonSerializer.Serialize(error)}, {JsonSerializer.Serialize(value)});");
+
+    /// <summary>
+    /// Calls a hidden global of the service worker scripts as a script of its own (then a microtask checkpoint). The host
+    /// calls them by name, as the script engine contract hands no script function to call back with arguments.
+    /// </summary>
+    private void RunHidden(string call) => Run(new ScriptSource(call, _document.Url.Href));
 
     /// <summary>
     /// <c>navigator.serviceWorker</c> and <c>caches</c> for the top-level document of <paramref name="client"/>, on the
@@ -33,7 +38,7 @@ internal sealed partial class ScriptRunner
         DefineCacheGlobal(workers.Services.CacheStore, documentUrl.Origin.Serialize());
         _realm.DefineGlobal("__swRegister", (ScriptFunction)(args =>
         {
-            if (args is not [string script, string scope, ScriptCallback callback])
+            if (args is not [string script, string scope, double callback])
             {
                 return null;
             }
@@ -48,7 +53,7 @@ internal sealed partial class ScriptRunner
                 registered = workers.RegisterAsync(documentUrl, scriptUrl!, scopeUrl!);
             }
 
-            registered.ContinueWith(task => engineThread.Post(_ => Call(callback,
+            registered.ContinueWith(task => engineThread.Post(_ => Settle((int)callback,
                 task.IsCompletedSuccessfully ? null : task.Exception?.InnerException?.Message ?? "The registration failed.",
                 task.IsCompletedSuccessfully ? task.Result.Scope.Href : null), null), TaskScheduler.Default);
             return null;
@@ -76,7 +81,7 @@ internal sealed partial class ScriptRunner
         _realm.DefineGlobal("__swController", (ScriptFunction)(_ => JsonSerializer.Serialize(Describe(client.Controller))));
         _realm.DefineGlobal("__swUpdate", (ScriptFunction)(args =>
         {
-            if (args is not [string scope, ScriptCallback callback])
+            if (args is not [string scope, double callback])
             {
                 return null;
             }
@@ -85,21 +90,18 @@ internal sealed partial class ScriptRunner
             var update = registration is null
                 ? Task.FromException(new InvalidOperationException("The registration is gone."))
                 : workers.UpdateAsync(registration);
-            update.ContinueWith(task => engineThread.Post(_ => Call(callback,
-                task.IsCompletedSuccessfully ? null : task.Exception?.InnerException?.Message ?? "The update failed."), null), TaskScheduler.Default);
+            update.ContinueWith(task => engineThread.Post(_ => Settle((int)callback,
+                task.IsCompletedSuccessfully ? null : task.Exception?.InnerException?.Message ?? "The update failed.", null), null),
+                TaskScheduler.Default);
             return null;
         }));
         _realm.DefineGlobal("__swUnregister", (ScriptFunction)(args =>
             args is [string scope, ..] && Url.TryParse(scope, null, out var url) && workers.Find(url!) is { } registration
             && registration.Scope.Origin.IsSameOrigin(documentUrl.Origin) && workers.Unregister(registration)));
-        _realm.DefineGlobal("__swEvents", (ScriptFunction)(args =>
+        _realm.DefineGlobal("__swEvents", (ScriptFunction)(_ =>
         {
-            if (args is [ScriptCallback callback, ..])
-            {
-                client.ControllerChanged = () => Call(callback, "controllerchange");
-                client.StateChanged = () => Call(callback, "statechange");
-            }
-
+            client.ControllerChanged = () => RunHidden("__swNotify(\"controllerchange\");");
+            client.StateChanged = () => RunHidden("__swNotify(\"statechange\");");
             return null;
         }));
         Run(new ScriptSource(ServiceWorkerScripts.Cache, documentUrl.Href));
@@ -111,13 +113,9 @@ internal sealed partial class ScriptRunner
     {
         DefineCacheGlobal(workers.Services.CacheStore, version.ScriptUrl.Origin.Serialize());
         _realm.DefineGlobal("__swScope", version.Registration.Scope.Href);
-        _realm.DefineGlobal("__swReady", (ScriptFunction)(args =>
+        _realm.DefineGlobal("__swReady", (ScriptFunction)(_ =>
         {
-            if (args is [ScriptCallback dispatch, ..])
-            {
-                version.SetDispatcher(dispatch);
-            }
-
+            version.SetReady();
             return null;
         }));
         _realm.DefineGlobal("__swDone", (ScriptFunction)(args =>

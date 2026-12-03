@@ -1,0 +1,326 @@
+using System.Collections.Concurrent;
+using System.Text;
+using ManagedWebEngine.Contracts.Tests.Net;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Net;
+using ManagedWebEngine.Net.HttpClient;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.Jint;
+using ManagedWebEngine.WebApi.Storage;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// Service workers and the Cache API (#1199) on real pages with Jint and the real HTTP transport against a local server on
+/// localhost (a secure context): the files of the server can change between navigations, and the server can be stopped.
+/// Each navigation's console lines are collected until the page logs "done".
+/// </summary>
+public sealed class ServiceWorkerTests
+{
+    private static readonly PageId Page = new(1);
+
+    private const string PageHtml = """
+        <!DOCTYPE html><body><script>
+        const log = (...a) => console.log(a.join(' '));
+        const text = async (url) => (await fetch(url)).text();
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        </script><script src="/page.js"></script><script>
+        (async () => {
+          try { await window.run(); } catch (e) { log('failed', e.message); }
+          log('done');
+        })();
+        </script>
+        """;
+
+    // The offline worker: its install caches the page and its script, its activate claims the open page, its fetch answers
+    // from the cache and else from the network (fetch passes through); /live it leaves alone (no respondWith).
+    private const string OfflineWorker = """
+        self.addEventListener('install', (e) => {
+          e.waitUntil(caches.open('v1').then((cache) => cache.addAll(['/page', '/page.js', '/data.txt'])));
+        });
+        self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+        self.addEventListener('fetch', (e) => {
+          if (new URL(e.request.url).pathname === '/live') return;
+          e.respondWith(caches.match(e.request).then((cached) => cached || fetch(e.request)));
+        });
+        """;
+
+    [Fact]
+    public async Task A_worker_registers_activates_claims_the_page_and_serves_it_offline()
+    {
+        await using var site = new Site();
+        site.Files["/sw.js"] = OfflineWorker;
+        site.Files["/page.js"] = """
+            window.run = async () => {
+              const container = navigator.serviceWorker;
+              if (container.controller) {
+                log('controlled', container.controller.state);
+                log('cached', await text('/data.txt'));
+                log('passed through', await text('/other.txt'));
+                try { log('live', await text('/live')); } catch (e) { log('live failed'); }
+                return;
+              }
+              const claimed = new Promise((resolve) => container.addEventListener('controllerchange', resolve));
+              const registration = await container.register('/sw.js');
+              log('registered', new URL(registration.scope).pathname);
+              const ready = await container.ready;
+              log('ready', ready === registration);
+              await claimed;
+              log('controller', new URL(container.controller.scriptURL).pathname);
+              while (registration.active.state !== 'activated') await sleep(20);
+              log('state', registration.active.state, String(registration.installing), String(registration.waiting));
+              const cache = await caches.open('v1');
+              const keys = await cache.keys();
+              log('caches', JSON.stringify(await caches.keys()), keys.map((request) => new URL(request.url).pathname).join(','));
+              log('live', await text('/live'));
+            };
+            """;
+        await using var session = await Session.StartAsync(site);
+
+        var first = await session.NavigateAsync(site.Url("/page"));
+
+        Assert.Equal(["registered /", "ready true", "controller /sw.js", "state activated null null", "caches [\"v1\"] /page,/page.js,/data.txt", "live live-1"], first);
+
+        var online = await session.NavigateAsync(site.Url("/page"));
+
+        Assert.Equal(["controlled activated", "cached data", "passed through other", "live live-2"], online);
+        Assert.Equal(1, site.Count("/data.txt"));
+        Assert.Equal(1, site.Count("/other.txt"));
+
+        await site.StopAsync();
+        var offline = await session.NavigateAsync(site.Url("/page"));
+
+        Assert.Equal(["controlled activated", "cached data"], offline[..2]);
+        Assert.Equal(3, offline.Count);
+        Assert.StartsWith("failed", offline[2]);
+    }
+
+    [Fact]
+    public async Task A_changed_script_installs_on_navigation_waits_and_activates_with_skip_waiting()
+    {
+        await using var site = new Site();
+        site.Files["/sw.js"] = Versioned("v1", skipWaiting: false);
+        site.Files["/page.js"] = """
+            window.run = async () => {
+              const container = navigator.serviceWorker;
+              const registration = container.controller ? await container.getRegistration() : await container.register('/sw.js');
+              const wanted = new URL(location.href).search.slice(1);
+              if (!container.controller) await new Promise((resolve) => container.addEventListener('controllerchange', resolve));
+              if (wanted === 'waiting') {
+                while (!registration.waiting || registration.waiting.state !== 'installed') await sleep(20);
+                log('waiting', registration.waiting.state, 'answers', await text('/version'));
+                return;
+              }
+              while (await text('/version') !== wanted) await sleep(20);
+              log('answers', wanted, 'active', registration.active.state === 'activated' || registration.active.state === 'activating');
+            };
+            """;
+        await using var session = await Session.StartAsync(site);
+
+        Assert.Equal(["answers v1 active true"], await session.NavigateAsync(site.Url("/page?v1")));
+
+        // The update check of the next navigation finds a new script: without skipWaiting it waits while v1 controls the page.
+        site.Files["/sw.js"] = Versioned("v2", skipWaiting: false);
+        Assert.Equal(["waiting installed answers v1"], await session.NavigateAsync(site.Url("/page?waiting")));
+
+        // With skipWaiting the new version takes over the page at once.
+        site.Files["/sw.js"] = Versioned("v3", skipWaiting: true);
+        Assert.Equal(["answers v3 active true"], await session.NavigateAsync(site.Url("/page?v3")));
+    }
+
+    [Fact]
+    public async Task Service_workers_and_caches_are_missing_on_an_http_page_that_is_not_localhost()
+    {
+        var page = Encoding.UTF8.GetBytes("""
+            <!DOCTYPE html><script>
+            console.log('serviceWorker' in navigator, typeof caches, typeof ServiceWorkerRegistration);
+            console.log('done');
+            </script>
+            """);
+        var services = Services(new SinglePage(page));
+        await using var connection = InProcessEngine.Start(services);
+        await connection.SendAsync(new CreatePage(Page, 400, 300, 1), TestContext.Current.CancellationToken);
+
+        var lines = await Session.ReadUntilDoneAsync(connection, new NavigationId(1), "http://example.test/page");
+
+        Assert.Equal(["false undefined undefined"], lines);
+    }
+
+    [Fact]
+    public async Task An_idle_worker_stops_and_starts_again_for_the_next_event()
+    {
+        await using var site = new Site();
+        site.Files["/sw.js"] = "let starts = 0; self.onfetch = (e) => e.respondWith(new Response('fresh ' + (++starts)));";
+        using var workers = new ServiceWorkers(Services(new HttpClientTransport())) { IdleTimeout = TimeSpan.FromMilliseconds(100) };
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        var registration = await workers.RegisterAsync(Url(site.Url("/")), Url(site.Url("/sw.js")), Url(site.Url("/"))).WaitAsync(token);
+        while (workers.Workers(registration).Active is not { State: ServiceWorkerState.Activated })
+        {
+            Assert.NotEqual(ServiceWorkerState.Redundant, workers.Workers(registration).Installing?.State);
+            await Task.Delay(10, token);
+        }
+
+        var active = workers.Workers(registration).Active!;
+        var first = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, token).WaitAsync(token);
+        var second = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, token).WaitAsync(token);
+        while (active.IsRunning)
+        {
+            token.ThrowIfCancellationRequested();
+            await Task.Delay(10, token);
+        }
+
+        var afterRestart = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, token).WaitAsync(token);
+
+        Assert.Equal("fresh 1", Encoding.UTF8.GetString(first!.Body));
+        Assert.Equal("fresh 2", Encoding.UTF8.GetString(second!.Body));
+        Assert.Equal("fresh 1", Encoding.UTF8.GetString(afterRestart!.Body));
+        Assert.Equal(2, active.Starts);
+        Assert.Equal(1, site.Count("/sw.js"));
+    }
+
+    [Fact]
+    public void Only_https_and_localhost_are_secure_contexts()
+    {
+        Assert.True(ServiceWorkers.IsSecure(Url("https://example.com/")));
+        Assert.True(ServiceWorkers.IsSecure(Url("http://localhost:8080/")));
+        Assert.True(ServiceWorkers.IsSecure(Url("http://app.localhost/")));
+        Assert.True(ServiceWorkers.IsSecure(Url("http://127.0.0.1:5000/")));
+        Assert.True(ServiceWorkers.IsSecure(Url("http://[::1]/")));
+        Assert.False(ServiceWorkers.IsSecure(Url("http://example.com/")));
+        Assert.False(ServiceWorkers.IsSecure(Url("http://192.168.1.2/")));
+        Assert.False(ServiceWorkers.IsSecure(Url("file:///tmp/a.html")));
+    }
+
+    private static string Versioned(string version, bool skipWaiting) => $$"""
+        self.addEventListener('install', (e) => { {{(skipWaiting ? "self.skipWaiting();" : string.Empty)}} });
+        self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+        self.addEventListener('fetch', (e) => {
+          if (new URL(e.request.url).pathname === '/version') e.respondWith(new Response('{{version}}'));
+        });
+        """;
+
+    private static Url Url(string href) => Fakes.Url(href);
+
+    private static EngineServices Services(IHttpTransport http) => Fakes.Services() with
+    {
+        Http = http,
+        Html = new AngleSharpHtmlParser(),
+        Script = new JintScriptEngine(),
+        CacheStore = new MemoryCacheStore(),
+    };
+
+    /// <summary>The local server: its files by path (changeable), "data" and "other" text files, and /live with a counter.</summary>
+    private sealed class Site : IAsyncDisposable
+    {
+        private readonly ConcurrentDictionary<string, int> _counts = new();
+        private LocalHttpServer? _server;
+        private int _live;
+
+        public Site()
+        {
+            _server = new LocalHttpServer(async (request, socket) =>
+            {
+                var path = request.Target.Split('?')[0];
+                _counts.AddOrUpdate(path, 1, (_, n) => n + 1);
+                var response = path switch
+                {
+                    "/page" => LocalHttpServer.Response("HTTP/1.1 200 OK", PageHtml, ("Content-Type", "text/html; charset=utf-8")),
+                    "/data.txt" => LocalHttpServer.Response("HTTP/1.1 200 OK", "data", ("Content-Type", "text/plain")),
+                    "/other.txt" => LocalHttpServer.Response("HTTP/1.1 200 OK", "other", ("Content-Type", "text/plain")),
+                    "/live" => LocalHttpServer.Response("HTTP/1.1 200 OK", $"live-{Interlocked.Increment(ref _live)}",
+                        ("Content-Type", "text/plain"), ("Cache-Control", "no-store")),
+                    _ when Files.TryGetValue(path, out var script) => LocalHttpServer.Response("HTTP/1.1 200 OK", script,
+                        ("Content-Type", "text/javascript"), ("Cache-Control", "no-cache")),
+                    _ => LocalHttpServer.Response("HTTP/1.1 404 Not Found", "", ("Content-Type", "text/plain")),
+                };
+                await socket.SendAsync(response);
+            });
+            Port = _server.Port;
+        }
+
+        public ConcurrentDictionary<string, string> Files { get; } = new();
+
+        public int Port { get; }
+
+        public string Url(string path) => $"http://127.0.0.1:{Port}{path}";
+
+        public int Count(string path) => _counts.GetValueOrDefault(path);
+
+        public async Task StopAsync()
+        {
+            if (_server is { } server)
+            {
+                _server = null;
+                await server.DisposeAsync();
+            }
+        }
+
+        public async ValueTask DisposeAsync() => await StopAsync();
+    }
+
+    /// <summary>One engine with one page; each navigation collects the page's console lines until "done".</summary>
+    private sealed class Session : IAsyncDisposable
+    {
+        private readonly IEngineConnection _connection;
+        private int _navigation;
+
+        private Session(IEngineConnection connection) => _connection = connection;
+
+        public static async Task<Session> StartAsync(Site site)
+        {
+            var connection = InProcessEngine.Start(Services(new HttpClientTransport()));
+            await connection.SendAsync(new CreatePage(Page, 400, 300, 1), TestContext.Current.CancellationToken);
+            return new Session(connection);
+        }
+
+        public Task<List<string>> NavigateAsync(string url) => ReadUntilDoneAsync(_connection, new NavigationId(++_navigation), url);
+
+        public static async Task<List<string>> ReadUntilDoneAsync(IEngineConnection connection, NavigationId navigation, string url)
+        {
+            var token = TestContext.Current.CancellationToken;
+            await connection.SendAsync(new Navigate(Page, navigation, url), token);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            var lines = new List<string>();
+            await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+            {
+                Assert.IsNotType<EngineFault>(message);
+                switch (message)
+                {
+                    case FrameReady frame:
+                        await connection.SendAsync(new FrameAck(Page, frame.FrameId), token);
+                        break;
+                    case NavigationFailed failed when failed.Navigation == navigation:
+                        throw new InvalidOperationException($"The navigation failed: {failed.Message}");
+                    case ConsoleMessage { Text: "done" }:
+                        return lines;
+                    case ConsoleMessage console:
+                        lines.Add(console.Text);
+                        break;
+                }
+            }
+
+            throw new TimeoutException($"The page did not log \"done\"; it logged: {string.Join(" | ", lines)}");
+        }
+
+        public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
+    }
+
+    /// <summary>A transport that answers every URL with the same HTML page.</summary>
+    private sealed class SinglePage(byte[] html) : IHttpTransport
+    {
+        public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
+        {
+            var headers = new HeaderList();
+            headers.Add("Content-Type", "text/html; charset=utf-8");
+            return Task.FromResult(new HttpResponse
+            {
+                Url = request.Url, Status = 200, StatusText = "OK", Headers = headers, Protocol = HttpProtocol.Http11,
+                Body = new MemoryStream(html),
+            });
+        }
+    }
+}
