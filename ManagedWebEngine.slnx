@@ -32,6 +32,7 @@
     <Project Path="src/Rendering/ManagedWebEngine.Images.Skia/ManagedWebEngine.Images.Skia.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Images.Svg/ManagedWebEngine.Images.Svg.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Paint.Skia/ManagedWebEngine.Paint.Skia.csproj" />
+    <Project Path="src/Rendering/ManagedWebEngine.Compositor/ManagedWebEngine.Compositor.csproj" />
     <Project Path="src/Rendering/ManagedWebEngine.Layout/ManagedWebEngine.Layout.csproj" />
   </Folder>
   <Folder Name="/src/Security/">

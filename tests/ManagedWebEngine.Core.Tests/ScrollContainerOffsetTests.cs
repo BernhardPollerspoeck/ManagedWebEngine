@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout;
@@ -78,7 +79,7 @@ public sealed class ScrollContainerOffsetTests
         var contexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), new FlexFormattingContext(),
             new TableFormattingContext(), new GridFormattingContext());
         var layout = new LayoutEngine(new LayoutServices(fonts, new FixedAdvanceShaper(fonts), new SpaceLineBreaker(), images, contexts));
-        var pipeline = new RenderingPipeline(new Fakes.StyleEngine([]), layout, new Layout.Paint.PaintPhase(), backend, images);
+        var pipeline = new RenderingPipeline(new Fakes.StyleEngine([]), layout, new Layout.Paint.PaintPhase(), new LayerCompositor(backend), images);
         return (document, scroller, first, second, pipeline, backend);
     }
 

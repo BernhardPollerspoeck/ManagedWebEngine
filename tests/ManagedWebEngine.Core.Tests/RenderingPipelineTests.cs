@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Primitives;
 
@@ -13,7 +14,7 @@ public sealed class RenderingPipelineTests
         document.MarkLayoutDirty();
         var surface = new Fakes.Surface(new PixelSize(200, 100), log);
         var pipeline = new RenderingPipeline(new Fakes.StyleEngine(log), new Fakes.LayoutEngine(log), new Fakes.PaintPhase(log),
-            new Fakes.PaintBackend(log), new Fakes.Resources());
+            new LayerCompositor(new Fakes.PaintBackend(log)), new Fakes.Resources());
         var pixels = new byte[200 * 4 * 100];
 
         Assert.True(RenderingPipeline.NeedsUpdate(document));

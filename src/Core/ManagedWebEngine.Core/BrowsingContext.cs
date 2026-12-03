@@ -58,7 +58,7 @@ internal sealed class BrowsingContext : IDisposable
         var services = page.Services;
         _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp);
         _styleEngine = services.StyleEngine(services.CssParser);
-        Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Paint, page.Images, page.Images);
+        Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images);
     }
 
     /// <summary>The page the context belongs to.</summary>

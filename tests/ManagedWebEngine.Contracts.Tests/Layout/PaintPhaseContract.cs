@@ -397,6 +397,47 @@ public abstract class PaintPhaseContract
     }
 
     [Fact]
+    public void A_stacking_context_of_a_layer_element_paints_into_its_layer_with_its_transform_and_opacity_as_properties()
+    {
+        var element = new Document(Primitives.Url.TryParse("https://example.test/", null, out var url) ? url! : throw new InvalidOperationException())
+            .CreateElement("div");
+        var style = Block(Green) with { Transform = [new ScaleTransform(2, 2)], Opacity = 0.5f };
+        var child = Box(new Point(10, 20), new Size(40, 20), style, node: element);
+        var root = Box(default, new Size(100, 50), Block(Red), [child]);
+        var tree = new FragmentTree(root, root.Size);
+
+        var list = CreatePaintPhase().BuildDisplayList(tree, Viewport, null, null, new Dictionary<Node, LayerId> { [element] = new(4) });
+
+        Assert.Equal<DisplayItem>([new FillRect(new Rect(0, 0, 100, 50), Red), new DrawLayer(new LayerId(4))], list.Items);
+        var layer = Assert.Single(list.Layers);
+        Assert.Equal(new LayerId(4), layer.Id);
+        Assert.Equal<DisplayItem>([new FillRect(new Rect(10, 20, 40, 20), Green)], layer.Items);
+        Assert.Equal(new Matrix2D(2, 0, 0, 2, -30, -30), layer.Transform);
+        Assert.Equal(0.5f, layer.Opacity);
+        Assert.Equal(new Rect(10, 20, 40, 20), layer.Bounds);
+        Assert.Null(layer.Clip);
+
+        // Drawn in its place with its properties, the layer gives the items of a paint without layers.
+        Assert.Equal<DisplayItem>(
+        [
+            new FillRect(new Rect(0, 0, 100, 50), Red),
+            new PushTransform(layer.Transform!.Value), new PushOpacity(layer.Opacity), .. layer.Items, new PopOpacity(), new PopTransform(),
+        ], CreatePaintPhase().BuildDisplayList(tree, Viewport).Items);
+
+        // New transform and opacity values update the layer without a new paint; ending the opacity group needs one.
+        var updated = CreatePaintPhase().UpdateLayers(list, new Dictionary<LayerId, ComputedStyle>
+        {
+            [new LayerId(4)] = style with { Transform = [new TranslateTransform(new(5, false), new(0, false))], Opacity = 0.25f },
+        });
+        Assert.NotNull(updated);
+        Assert.Same(list.Items, updated.Items);
+        Assert.Equal(Matrix2D.Translation(5, 0), Assert.Single(updated.Layers).Transform);
+        Assert.Equal(0.25f, updated.Layers[0].Opacity);
+        Assert.Null(CreatePaintPhase().UpdateLayers(list, new Dictionary<LayerId, ComputedStyle> { [new LayerId(4)] = style with { Opacity = 1 } }));
+        Assert.Null(CreatePaintPhase().UpdateLayers(list, new Dictionary<LayerId, ComputedStyle> { [new LayerId(5)] = style }));
+    }
+
+    [Fact]
     public void Transformed_box_paints_after_its_non_positioned_siblings()
     {
         var transformed = Box(new Point(0, 0), new Size(50, 50), Block(Green) with { Transform = [new TranslateTransform(new(10, false), new(50, true))] });
@@ -499,8 +540,8 @@ public abstract class PaintPhaseContract
     private static ComputedStyle Block(Color background) => ComputedStyle.Initial with { BackgroundColor = background };
 
     private static BoxFragment Box(Point offset, Size size, ComputedStyle style, IReadOnlyList<Fragment>? children = null,
-        Edges border = default, bool clips = false, IReadOnlyList<BackgroundImage?>? background = null) =>
-        new(offset, size, new BlockContainerBox(null, style, false, false, background), style, border, default, children ?? [], clips, background);
+        Edges border = default, bool clips = false, IReadOnlyList<BackgroundImage?>? background = null, Node? node = null) =>
+        new(offset, size, new BlockContainerBox(node, style, false, false, background), style, border, default, children ?? [], clips, background);
 
     /// <summary>One glyph per character, glyph id = code unit, 8 px advance, size 16.</summary>
     private static TextFragment Text(Point offset, string text, ComputedStyle style)

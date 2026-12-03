@@ -4,8 +4,15 @@ using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Paint;
 
-/// <summary>A flat list of drawing operations; plain data, so it can cross a process boundary unchanged.</summary>
-public sealed record DisplayList(IReadOnlyList<DisplayItem> Items, Size ViewportCssPx);
+/// <summary>
+/// A flat list of drawing operations; plain data, so it can cross a process boundary unchanged. <see cref="Layers"/> holds
+/// the compositor layers its <see cref="DrawLayer"/> items stand for (#1201); a list without layers draws as it is.
+/// </summary>
+public sealed record DisplayList(IReadOnlyList<DisplayItem> Items, Size ViewportCssPx)
+{
+    /// <summary>The layers of the frame, each referenced by exactly one <see cref="DrawLayer"/> item of the list or of another layer.</summary>
+    public IReadOnlyList<CompositorLayer> Layers { get; init; } = [];
+}
 
 /// <summary>Coordinates: CSS px in viewport space (scroll already applied).</summary>
 public abstract record DisplayItem;

@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
@@ -255,6 +256,7 @@ public sealed class InspectorTests : IAsyncDisposable
                 new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
+            Compositor = new LayerCompositor(new SkiaPaintBackend()),
         };
         _connection = InProcessEngine.Start(services);
         _messages = _connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);

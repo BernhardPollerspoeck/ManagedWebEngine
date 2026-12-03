@@ -46,6 +46,9 @@ public sealed record EngineServices
     public required FormattingContextSet FormattingContexts { get; init; }
     public required IPaintPhase PaintPhase { get; init; }
     public required IPaintBackend Paint { get; init; }
+
+    /// <summary>Composes the frames from the display list's layers and external surfaces, rasterized by <see cref="Paint"/> (#1201).</summary>
+    public required ICompositor Compositor { get; init; }
     public required IImageDecoder Images { get; init; }
 
     /// <summary>The 2D canvas backend (#1200); without it, getContext('2d') returns null and a canvas stays transparent.</summary>

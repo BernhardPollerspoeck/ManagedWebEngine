@@ -1,3 +1,4 @@
+using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
@@ -323,6 +324,7 @@ public sealed class TextSelectionTests
                     new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
                 PaintPhase = new PaintPhase(),
                 Paint = new SkiaPaintBackend(),
+                Compositor = new LayerCompositor(new SkiaPaintBackend()),
             };
             var session = new Session(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));

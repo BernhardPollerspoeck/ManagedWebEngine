@@ -11,10 +11,12 @@ internal static class Transforms
     /// The matrix that maps the box's untransformed coordinates to transformed ones, around transform-origin, for a box whose
     /// border box is <paramref name="borderBox"/>; null if the box is not transformed. Non-atomic inline boxes are not transformable.
     /// </summary>
-    public static Matrix2D? Of(BoxFragment box, Rect borderBox)
+    public static Matrix2D? Of(BoxFragment box, Rect borderBox) => box.Box is InlineBox ? null : Of(box.Style, borderBox);
+
+    /// <summary>The matrix of <see cref="Of(BoxFragment, Rect)"/> for a transformable box with the style <paramref name="style"/>.</summary>
+    public static Matrix2D? Of(ComputedStyle style, Rect borderBox)
     {
-        var style = box.Style;
-        if (!style.HasTransform || box.Box is InlineBox)
+        if (!style.HasTransform)
         {
             return null;
         }

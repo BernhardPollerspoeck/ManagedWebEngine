@@ -1,3 +1,4 @@
+using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Paint;
@@ -115,4 +116,22 @@ public interface IPaintPhase
     /// </summary>
     DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
         IReadOnlyDictionary<Node, Point>? scrollOffsets) => BuildDisplayList(fragments, viewportCssPx, selection);
+
+    /// <summary>
+    /// <see cref="BuildDisplayList(FragmentTree, in Rect, TextRange?, IReadOnlyDictionary{Node, Point}?)"/> with a compositor
+    /// layer (#1201) for every stacking context whose element is in <paramref name="layers"/>: its items go into
+    /// <see cref="DisplayList.Layers"/> with its transform and opacity as layer properties, and a <see cref="DrawLayer"/>
+    /// takes its place. Composited, the list draws the same pixels as without layers. The default paints no layers.
+    /// </summary>
+    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
+        IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers) =>
+        BuildDisplayList(fragments, viewportCssPx, selection, scrollOffsets);
+
+    /// <summary>
+    /// The list <paramref name="previous"/> (built with layers) with the layer properties the new styles of
+    /// <paramref name="styles"/> give, without a new paint. The caller guarantees that only transform and opacity changed in
+    /// these styles. Null when a change needs a new paint (a layer missing from the list, or a change that starts or ends the
+    /// opacity group or the transform). The default always returns null.
+    /// </summary>
+    DisplayList? UpdateLayers(DisplayList previous, IReadOnlyDictionary<LayerId, ComputedStyle> styles) => null;
 }
