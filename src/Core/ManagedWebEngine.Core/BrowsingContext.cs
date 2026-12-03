@@ -687,6 +687,7 @@ internal sealed class BrowsingContext : IDisposable
             // The top-level document owns the page's images and web fonts; nested documents add theirs.
             _page.Images.Clear();
             _page.Canvases.Clear();
+            _page.Media.Clear();
             _page.Images.BaseUrl = baseUrl;
             _page.Fonts.Clear();
         }
@@ -714,6 +715,9 @@ internal sealed class BrowsingContext : IDisposable
         // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them.
         CreateChildren(document, baseUrl);
 
+        // The media elements start their resource selection; their loads do not delay the load event (#1202).
+        _page.Media.Discover(this, document);
+
         // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
         // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
@@ -732,6 +736,23 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         _page.RequestFrame();
+    }
+
+    /// <summary>The bytes of a media resource for the backend: Range requests through this context's loader (#1202).</summary>
+    internal ManagedWebEngine.Media.IMediaByteSource CreateMediaSource(Document document, Element element, Url url, string? type) =>
+        new MediaByteSource(_loader, url, SubresourceCookies(document), PolicyFor(document, element), document.Url.Href, type,
+            CancellationToken.None);
+
+    /// <summary>A media element task: fires the simple event <paramref name="type"/> at the element, then runs the microtasks.</summary>
+    internal void FireMediaEvent(Element element, string type)
+    {
+        if (element.OwnerDocument != Document)
+        {
+            return;
+        }
+
+        element.DispatchEvent(new Event(type) { IsTrusted = true });
+        _scripts?.RunMicrotasks();
     }
 
     /// <summary>
@@ -1450,7 +1471,7 @@ internal sealed class BrowsingContext : IDisposable
         var urls = new Dictionary<Url, Element?>();
         foreach (var element in Elements(document))
         {
-            if (element.LocalName == HtmlNames.Img && ImageCache.ResolveSource(element, baseUrl) is { } source)
+            if (element.LocalName is HtmlNames.Img or HtmlNames.Video && ImageCache.ResolveSource(element, baseUrl) is { } source)
             {
                 urls.TryAdd(source, element);
             }

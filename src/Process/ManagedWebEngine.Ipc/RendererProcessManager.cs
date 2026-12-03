@@ -525,7 +525,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             case FormSubmitted form:
                 Send(framePage, new Navigate(framePage.Create.Page, default, form.Url, form.Method, form.Body, form.ContentType));
                 break;
-            case ConsoleMessage or CursorChanged:
+            case ConsoleMessage or CursorChanged or MediaFullscreenRequested:
                 var top = framePage;
                 while (top.Owner is { } around)
                 {
