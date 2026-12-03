@@ -50,6 +50,7 @@ internal static class RendererEngine
             Cookies = network.Cookies,
             // localStorage in memory, per renderer process.
             Storage = new MemoryStorageBackend(),
+            IndexedDb = new MemoryIndexedDbBackend(),
             HttpCache = network.Cache,
             LoadFilesThroughHttp = filesThroughNetwork,
             Html = new AngleSharpHtmlParser(),

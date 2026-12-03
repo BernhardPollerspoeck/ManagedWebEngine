@@ -92,6 +92,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
             _ = new CanvasBindings(_engine, _host);
             _ = new StorageBindings(_engine, _host);
+            _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
         }
         else if (options.Worker is { } worker)

@@ -44,6 +44,7 @@ internal static class DemoEngine
             WebSockets = new ClientWebSocketTransport(),
             Cookies = new InMemoryCookieStore(),
             Storage = new FileStorageBackend(StorageFolder),
+            IndexedDb = new FileIndexedDbBackend(IndexedDbFolder),
             HttpCache = new MemoryHttpCache(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
@@ -69,6 +70,10 @@ internal static class DemoEngine
     /// <summary>The folder of the demo's localStorage: one JSON file per origin under its app-data folder.</summary>
     public static string StorageFolder { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "Storage");
+
+    /// <summary>The folder of the demo's IndexedDB databases: one append-only log per database under its app-data folder.</summary>
+    public static string IndexedDbFolder { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "IndexedDB");
 
     /// <summary>
     /// Starts the engine out of process: a renderer program (next to the demo, with the system fonts like <see cref="Start"/>)

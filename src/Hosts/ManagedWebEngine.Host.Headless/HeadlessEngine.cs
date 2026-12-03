@@ -50,6 +50,7 @@ public static class HeadlessEngine
             WebSockets = new ClientWebSocketTransport(),
             Cookies = new InMemoryCookieStore(),
             Storage = new MemoryStorageBackend(),
+            IndexedDb = new MemoryIndexedDbBackend(),
             HttpCache = new MemoryHttpCache(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
