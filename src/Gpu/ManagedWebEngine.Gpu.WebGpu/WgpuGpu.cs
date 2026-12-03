@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using Silk.NET.Core.Contexts;
 using Silk.NET.WebGPU;
 using Silk.NET.WebGPU.Extensions.WGPU;
 
@@ -81,7 +83,7 @@ public sealed unsafe class WgpuGpu : IGpu, IDisposable
 
         try
         {
-            _api ??= WebGPU.GetApi();
+            _api ??= new WebGPU(new LibraryContext(LoadNative()));
             _wgpu ??= new Wgpu(_api.Context);
             var descriptor = new InstanceDescriptor();
             _instance = _api.CreateInstance(&descriptor);
@@ -93,6 +95,26 @@ public sealed unsafe class WgpuGpu : IGpu, IDisposable
         }
 
         return _instance is not null;
+    }
+
+    // wgpu-native through the runtime's own probing (the app folder and runtimes/<rid>/native of the deps file), which
+    // Silk.NET's default loader does not search when the app runs from its build output.
+    private static nint LoadNative()
+    {
+        var name = OperatingSystem.IsWindows() ? "wgpu_native" : "libwgpu_native";
+        return NativeLibrary.Load(name, typeof(WgpuGpu).Assembly, DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories);
+    }
+
+    private sealed class LibraryContext(nint library) : INativeContext
+    {
+        public nint GetProcAddress(string proc, int? slot = null) => NativeLibrary.GetExport(library, proc);
+
+        public bool TryGetProcAddress(string proc, out nint address, int? slot = null) => NativeLibrary.TryGetExport(library, proc, out address);
+
+        public void Dispose()
+        {
+            // The library stays loaded for the process: other instances use it.
+        }
     }
 }
 
