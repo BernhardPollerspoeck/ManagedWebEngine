@@ -120,6 +120,12 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>The context and all its nested contexts are done loading (the top-level Complete waits for this).</summary>
     public bool AllLoaded => LoadsDone && _children.All(child => child.AllLoaded);
 
+    /// <summary>
+    /// The id of the remote frame this nested context stands for (site isolation, #1218): its document runs in another
+    /// process, the context has no document of its own. Null for a context with its own document.
+    /// </summary>
+    public int? RemoteFrame { get; private set; }
+
     /// <summary>The current URL of the context, null before its first navigation.</summary>
     public string? CurrentUrl => _currentUrl;
 
@@ -203,7 +209,79 @@ internal sealed class BrowsingContext : IDisposable
             url = "about:blank";
         }
 
+        if (IsCrossSite(url))
+        {
+            // Site isolation: the document of another site runs in its own process; this context only keeps its place.
+            Stop();
+            _currentUrl = url;
+            LoadsDone = false;
+            RemoteFrame = _page.AttachRemoteFrame(this);
+            return;
+        }
+
         Navigate(default, url, revalidate: false);
+    }
+
+    /// <summary>
+    /// True if site isolation is on and <paramref name="url"/> (http or https) is of another site than the nearest document
+    /// around this context that has one of its own (an about:srcdoc or about:blank document belongs to the one around it).
+    /// </summary>
+    private bool IsCrossSite(string url)
+    {
+        if (!_page.Services.SiteIsolation || !Url.TryParse(url, null, out var target) || target!.Scheme is not ("http" or "https"))
+        {
+            return false;
+        }
+
+        for (var ancestor = Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor.Document is { } document && document.Url.Scheme != "about")
+            {
+                return PublicSuffixes.Site(document.Url) != PublicSuffixes.Site(target);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The process manager's news about this remote frame: its document loaded, or its process died.</summary>
+    public void RemoteFrameStateChanged(RemoteFrameState state)
+    {
+        if (RemoteFrame is null)
+        {
+            return;
+        }
+
+        if (state == RemoteFrameState.Loaded)
+        {
+            LoadsDone = true;
+            return;
+        }
+
+        // The frame's process is gone: the context shows the crashed frame in the iframe's box, in this process, and the
+        // page around it keeps running.
+        _page.DetachRemoteFrame(this);
+        RemoteFrame = null;
+        Stop();
+        var loading = new CancellationTokenSource();
+        _loading = loading;
+        _ = ShowCrashedAsync(_currentUrl ?? "about:blank", loading.Token);
+    }
+
+    private async Task ShowCrashedAsync(string urlText, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Url.TryParse("about:blank", null, out var blank);
+            var bytes = ErrorPage.Build(urlText, "This frame crashed", "The process of this frame ended. The page around it keeps running.");
+            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(blank!)), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            _page.AddParseTime(parseTime);
+            await ShowDocumentAsync(parsed.Document, null, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
     }
 
     /// <summary>True if a context around this one shows a document at <paramref name="url"/> (fragments ignored).</summary>
@@ -263,6 +341,12 @@ internal sealed class BrowsingContext : IDisposable
     {
         Stop();
         DisposeChildren();
+        if (RemoteFrame is not null)
+        {
+            _page.DetachRemoteFrame(this);
+            RemoteFrame = null;
+        }
+
         _scripts?.Dispose();
         _scripts = null;
         if (Container is { } iframe)

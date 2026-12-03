@@ -52,6 +52,57 @@ public sealed class FrameTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task With_site_isolation_a_cross_site_iframe_is_a_remote_frame_and_a_same_site_one_loads_in_the_process()
+    {
+        // other.test is another site; www.frames.test is the same site as frames.test; a srcdoc document belongs to the
+        // document around it, so its iframe of third.test is cross-site too.
+        _site["index.html"] = Html("<body style=\"margin:0;padding:20px 0 0 10px\">"
+            + "<iframe src=\"https://other.test/frame.html\" style=\"display:block;border:0;width:300px;height:150px\"></iframe>"
+            + "<iframe src=\"frame.html\" style=\"display:block;border:0;width:300px;height:50px\"></iframe>"
+            + "<iframe srcdoc=\"<iframe src='https://www.frames.test/www.html'></iframe><iframe src='https://third.test/y.html'></iframe>\"></iframe></body>");
+        _site["frame.html"] = Html("<p>same site</p>");
+        var remote = new Dictionary<int, RemoteFrameChanged>();
+
+        var opened = await OpenAsync(until: m =>
+        {
+            if (m is RemoteFrameChanged changed)
+            {
+                remote[changed.Frame] = changed;
+            }
+
+            return remote.Count == 2;
+        }, siteIsolation: true);
+
+        Assert.Equal(["https://other.test/frame.html", "https://third.test/y.html"], remote.Values.Select(r => r.Url).Order());
+        var other = remote.Values.Single(r => r.Url.Contains("other.test", StringComparison.Ordinal));
+        Assert.Equal((10f, 20f, 300f, 150f), (other.X, other.Y, other.Width, other.Height));
+        Assert.Equal((10f, 20f, 300f, 150f), (other.ClipX, other.ClipY, other.ClipWidth, other.ClipHeight));
+        Assert.DoesNotContain(opened, m => m is LoadStateChanged { State: LoadState.Complete });
+
+        // The same-site iframes load in the process; Complete waits until the process manager says the remote frames loaded.
+        foreach (var frame in remote.Keys)
+        {
+            await _connection!.SendAsync(new RemoteFrameStateChanged(Page, frame, RemoteFrameState.Loaded), TestContext.Current.CancellationToken);
+        }
+
+        await ReadUntilAsync(m => m is LoadStateChanged { State: LoadState.Complete });
+        Assert.Contains("frame.html", _site.Served);
+        Assert.Contains(_site.Served, path => path.EndsWith("www.html", StringComparison.Ordinal));
+
+        // A click inside the remote frame goes to it, moved into its viewport; the keys follow it.
+        var click = await ClickAsync(50, 60, until: m => m is RemoteFramePointer { Action: PointerAction.Up });
+        var down = Assert.Single(click.OfType<RemoteFramePointer>(), p => p.Action == PointerAction.Down);
+        Assert.Equal((other.Frame, 40f, 40f), (down.Frame, down.X, down.Y));
+        var key = await SendUntilAsync(new KeyInput(Page, KeyAction.Down, "a", "KeyA", Modifiers.None, false, 0), m => m is RemoteFrameKey);
+        Assert.Equal(other.Frame, ((RemoteFrameKey)key[^1]).Frame);
+
+        // Its process died: the page shows the crashed frame in its own process, and the remote frame is gone.
+        var crashed = await SendUntilAsync(new RemoteFrameStateChanged(Page, other.Frame, RemoteFrameState.Crashed),
+            m => m is RemoteFrameRemoved removed && removed.Frame == other.Frame);
+        Assert.NotEmpty(crashed);
+    }
+
+    [Fact]
     public async Task A_link_in_an_iframe_navigates_the_iframe_and_a_link_with_target_top_reaches_the_host()
     {
         _site["index.html"] = Html(FramedIndex);
@@ -212,7 +263,7 @@ public sealed class FrameTests : IAsyncDisposable
         new(Encoding.UTF8.GetBytes($"<!DOCTYPE html><html>{(body.StartsWith("<body", StringComparison.Ordinal) ? body : "<body>" + body + "</body>")}</html>"),
             "text/html; charset=utf-8", delayMs);
 
-    private async Task<List<EngineMessage>> OpenAsync(Func<EngineMessage, bool> until)
+    private async Task<List<EngineMessage>> OpenAsync(Func<EngineMessage, bool> until, bool siteIsolation = false)
     {
         var services = Fakes.Services() with
         {
@@ -230,6 +281,7 @@ public sealed class FrameTests : IAsyncDisposable
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
             Script = new JintScriptEngine(),
+            SiteIsolation = siteIsolation,
         };
         _connection = InProcessEngine.Start(services);
         _messages = _connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);

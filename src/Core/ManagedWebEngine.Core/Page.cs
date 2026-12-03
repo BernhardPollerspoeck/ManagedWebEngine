@@ -125,6 +125,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     public void Wheel(WheelInput wheel)
     {
         var path = Route(wheel.X, wheel.Y);
+        if (WheelToRemoteFrame(wheel, path))
+        {
+            return;
+        }
+
         if (path.Count > 0 && !FireWheel(path[^1].Context, EventElement(path[^1].Node), wheel))
         {
             return;
@@ -215,6 +220,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void Key(KeyInput key)
     {
+        if (ToFocusedRemoteFrame(key))
+        {
+            return;
+        }
+
         var context = _focusedContext ?? _top;
         if (!FireKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
         {
@@ -438,6 +448,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         var path = pointer.Action == PointerAction.Leave ? [] : Route(pointer.X, pointer.Y);
+        if (PointerToRemoteFrame(pointer, path))
+        {
+            return;
+        }
+
         var (context, target) = path.Count > 0 ? (path[^1].Context, path[^1].Node) : (_top, null);
         if (pointer.Action == PointerAction.Down && pointer.Button == MouseButton.Left && ScrollbarPress(context, target, pointer.X, pointer.Y))
         {
@@ -809,6 +824,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
         Services.Timings?.Invoke(_id, new RenderTimings(_parseTime, _styleTime, _layoutTime, _paintTime, _rasterTime,
             Stopwatch.GetElapsedTime(_navigationStarted)));
+        PublishRemoteFrames();
         _frameId++;
         _unackedFrame = handle;
         Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle));

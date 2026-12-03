@@ -68,4 +68,13 @@ public sealed record EngineServices
     /// --animation-time). Null: animations run in real time.
     /// </summary>
     public TimeSpan? AnimationTime { get; init; }
+
+    /// <summary>
+    /// Site isolation (#1218): an iframe whose document is of another site (scheme and registrable domain) than the
+    /// document around it becomes a remote frame: Core loads nothing for it, reports its place with
+    /// <see cref="RemoteFrameChanged"/> and passes its input on with <see cref="RemoteFramePointer"/> and its siblings; the process manager
+    /// runs its document in a renderer process of its own and composites its pixels into the page's frames. Only the
+    /// renderer program behind the process manager turns it on; off, every iframe stays in the process.
+    /// </summary>
+    public bool SiteIsolation { get; init; }
 }

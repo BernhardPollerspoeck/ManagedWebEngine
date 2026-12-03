@@ -14,8 +14,12 @@ namespace ManagedWebEngine.Ipc;
 /// (or the new one).
 /// </summary>
 /// <remarks>
-/// Known gap until the network process exists: every renderer has its own cookie jar and HTTP cache, so pages do not share
-/// cookies or cached responses, and a restarted page starts with empty ones.
+/// Site isolation (#1218): the renderers run with site isolation on, so a cross-site iframe is a remote frame of its page.
+/// The manager runs each remote frame as an internal page in a renderer process of its own (a frame page, never seen by the
+/// host), passes the input the page hands over to it, tells the page when the frame's document loaded or its process
+/// died, navigates the frame in its own process when a link or form in it is followed, and composites the frame's pixels
+/// into the page's frames at the iframe's content box (frame-level composition: what the page paints over the iframe is
+/// covered by the frame). A frame page can have remote frames of its own; they are composited into it the same way.
 /// </remarks>
 public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 {
@@ -23,13 +27,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         Channel.CreateUnbounded<EngineMessage>(new UnboundedChannelOptions { SingleReader = true });
     private readonly Lock _lock = new();
     private readonly Dictionary<PageId, PageState> _pages = [];
-    private readonly Dictionary<int, (Renderer Renderer, long FrameId, FrameBufferHandle Handle)> _buffers = [];
+    private readonly Dictionary<int, Buffer> _buffers = [];
     private readonly List<Task> _running = [];
     private readonly string _rendererPath;
     private readonly string[] _rendererArguments;
     private readonly RendererProcessOptions _options;
     private readonly NetworkProcess _network;
     private int _nextBuffer;
+    private int _nextFramePage;
     private bool _disposed;
 
     /// <summary>
@@ -44,7 +49,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         ArgumentException.ThrowIfNullOrEmpty(rendererPath);
         _ = IpcEngineConnection.RendererStartInfo(rendererPath);
         _rendererPath = rendererPath;
-        _rendererArguments = [.. rendererArguments ?? []];
+        _rendererArguments = [.. rendererArguments ?? [], "--site-isolation"];
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };
         _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"),
             allowedIdentity: _options.Sandbox?.ChannelIdentity);
@@ -58,6 +63,17 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         lock (_lock)
         {
             return _pages.TryGetValue(page, out var state) && !state.Crashed ? state.Current.Connection?.ProcessId : null;
+        }
+    }
+
+    /// <summary>The ids of the renderer processes of the page's remote frames (cross-site iframes), in no particular order.</summary>
+    internal int[] GetFrameProcessIds(PageId page)
+    {
+        lock (_lock)
+        {
+            return _pages.TryGetValue(page, out var state)
+                ? [.. state.Frames.Values.Where(f => !f.Child.Crashed).Select(f => f.Child.Current.Connection?.ProcessId).OfType<int>()]
+                : [];
         }
     }
 
@@ -91,6 +107,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             {
                 case Resize resize:
                     page.Create = page.Create with { Width = resize.Width, Height = resize.Height, DeviceScale = resize.DeviceScale };
+                    // A new scale (zoom, another screen) also changes the device size of the page's remote frames.
+                    foreach (var frame in page.Frames.Values)
+                    {
+                        SizeFrame(page, frame);
+                    }
+
                     break;
                 case SetProxy proxy:
                     page.Create = page.Create with { Proxy = proxy.Proxy };
@@ -107,13 +129,31 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
                 case ClosePage:
                     _pages.Remove(message.Page);
+                    EndFrames(page);
                     DropBuffers(page.Current);
                     page.Current.End();
+                    _buffers.Where(b => b.Value.Page == message.Page).Select(b => b.Key).ToList().ForEach(index => _buffers.Remove(index));
                     return ValueTask.CompletedTask;
                 case FrameAck ack:
-                    foreach (var (index, _) in _buffers.Where(b => b.Value.Renderer.Page == ack.Page && b.Value.FrameId == ack.FrameId).ToList())
+                    var fromRenderer = false;
+                    foreach (var (index, buffer) in _buffers.Where(b => b.Value.Page == ack.Page && b.Value.FrameId == ack.FrameId).ToList())
                     {
                         _buffers.Remove(index);
+                        fromRenderer |= buffer.Renderer is not null;
+                    }
+
+                    if (page.Composited && !fromRenderer)
+                    {
+                        // A composite: the manager acknowledged the renderer's frame itself; the next composite may go out
+                        // now, with the pixels that arrived meanwhile.
+                        page.CompositeOut = false;
+                        if (page.CompositeDue)
+                        {
+                            page.CompositeDue = false;
+                            Compose(page);
+                        }
+
+                        return ValueTask.CompletedTask;
                     }
 
                     break;
@@ -154,7 +194,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
     public ReadOnlySpan<byte> GetPixels(FrameBufferHandle handle)
     {
-        (Renderer Renderer, long FrameId, FrameBufferHandle Handle) buffer;
+        Buffer? buffer;
         lock (_lock)
         {
             if (!_buffers.TryGetValue(handle.BufferIndex, out buffer))
@@ -163,7 +203,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             }
         }
 
-        return buffer.Renderer.Connection!.Frames.GetPixels(buffer.Handle);
+        return buffer.Pixels ?? buffer.Renderer!.Connection!.Frames.GetPixels(buffer.Handle);
     }
 
     public async ValueTask DisposeAsync()
@@ -295,14 +335,44 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
                 switch (message)
                 {
+                    case RemoteFrameChanged changed:
+                        FrameChanged(page, changed);
+                        continue;
+                    case RemoteFrameRemoved removed:
+                        if (page.Frames.Remove(removed.Frame, out var gone))
+                        {
+                            EndPage(gone.Child);
+                            Compose(page);
+                        }
+
+                        continue;
+                    case RemoteFramePointer or RemoteFrameWheel or RemoteFrameKey or RemoteFrameText:
+                        FrameInput(page, message);
+                        continue;
+                    case FrameReady frame when page.Composited || page.Owner is not null || page.Frames.Count > 0:
+                        // A page with remote frames: the manager keeps its pixels, acknowledges the frame and sends the host
+                        // (or the page around a frame page) the composite.
+                        page.Composited = true;
+                        page.Base = connection.Frames.GetPixels(frame.Buffer).ToArray();
+                        page.BaseFrame = frame;
+                        renderer.Outgoing.Writer.TryWrite(new FrameAck(page.Create.Page, frame.FrameId));
+                        Compose(page);
+                        continue;
                     case FrameReady frame:
                         var index = _nextBuffer++ & int.MaxValue;
-                        _buffers[index] = (renderer, frame.FrameId, frame.Buffer);
+                        _buffers[index] = new Buffer(page.Create.Page, frame.FrameId, renderer, frame.Buffer, null);
+                        page.HostFrameId = frame.FrameId;
                         _toHost.Writer.TryWrite(frame with { Buffer = frame.Buffer with { BufferIndex = index } });
                         continue;
                     case NavigationCommitted committed:
                         page.Url = committed.Url;
                         break;
+                }
+
+                if (page.Owner is not null)
+                {
+                    FramePageMessage(page, message);
+                    continue;
                 }
 
                 _toHost.Writer.TryWrite(message);
@@ -324,8 +394,228 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             page.Crashed = true;
             page.CrashMessage = message;
             DropBuffers(renderer);
+            EndFrames(page);
+            page.Base = null;
+            if (page.Owner is { } owner)
+            {
+                // A frame page: the page around it shows the crashed frame and keeps running; the host hears nothing.
+                _pages.Remove(page.Create.Page);
+                if (owner.Frames.TryGetValue(page.OwnerFrame, out var frame) && frame.Child == page)
+                {
+                    frame.Pixels = null;
+                    Send(owner, new RemoteFrameStateChanged(owner.Create.Page, page.OwnerFrame, RemoteFrameState.Crashed));
+                }
+
+                return;
+            }
+
             _toHost.Writer.TryWrite(new PageCrashed(renderer.Page, reason, message));
         }
+    }
+
+    // Called under _lock: a remote frame of the page appeared, moved or changed its URL. A new one gets a frame page of its
+    // own, with a renderer process of its own, at the iframe's size and the page's scale and proxy.
+    private void FrameChanged(PageState page, RemoteFrameChanged changed)
+    {
+        if (!page.Frames.TryGetValue(changed.Frame, out var frame))
+        {
+            var id = new PageId(-++_nextFramePage);
+            var (width, height) = DeviceSize(changed, page.Create.DeviceScale);
+            var child = new PageState(new CreatePage(id, width, height, page.Create.DeviceScale, page.Create.Proxy))
+            {
+                Owner = page,
+                OwnerFrame = changed.Frame,
+                Url = changed.Url,
+            };
+            _pages.Add(id, child);
+            page.Frames.Add(changed.Frame, new FrameState(child, changed));
+            Start(child, [new Navigate(id, default, changed.Url)]);
+            return;
+        }
+
+        var previous = frame.Place;
+        frame.Place = changed;
+        var framePage = frame.Child;
+        SizeFrame(page, frame);
+        if (!framePage.Crashed && changed.Url != previous.Url)
+        {
+            framePage.Url = changed.Url;
+            Send(framePage, new Navigate(framePage.Create.Page, default, changed.Url));
+        }
+
+        Compose(page);
+    }
+
+    // The device size of a remote frame's frame page: its iframe's content box (CSS px) at the page's scale. The frame page
+    // gets the same scale, so its viewport is the content box in CSS px, as for an iframe in the process.
+    private static (int Width, int Height) DeviceSize(RemoteFrameChanged place, float scale) =>
+        ((int)MathF.Ceiling(place.Width * scale), (int)MathF.Ceiling(place.Height * scale));
+
+    // Called under _lock: the frame page follows its iframe's size and the page's scale, and so do its own remote frames.
+    private static void SizeFrame(PageState page, FrameState frame)
+    {
+        var framePage = frame.Child;
+        var scale = page.Create.DeviceScale;
+        var (width, height) = DeviceSize(frame.Place, scale);
+        if (framePage.Crashed || (width, height, scale) == (framePage.Create.Width, framePage.Create.Height, framePage.Create.DeviceScale))
+        {
+            return;
+        }
+
+        framePage.Create = framePage.Create with { Width = width, Height = height, DeviceScale = scale };
+        Send(framePage, new Resize(framePage.Create.Page, width, height, scale));
+        foreach (var inner in framePage.Frames.Values)
+        {
+            SizeFrame(framePage, inner);
+        }
+    }
+
+    // Called under _lock: input the page hands to one of its remote frames goes to the frame page's renderer.
+    private static void FrameInput(PageState page, EngineMessage message)
+    {
+        var frame = message switch
+        {
+            RemoteFramePointer p => p.Frame,
+            RemoteFrameWheel w => w.Frame,
+            RemoteFrameKey k => k.Frame,
+            RemoteFrameText t => t.Frame,
+            _ => throw new ArgumentException($"{message.GetType().Name} is no frame input.", nameof(message)),
+        };
+        if (!page.Frames.TryGetValue(frame, out var target))
+        {
+            return;
+        }
+
+        var id = target.Child.Create.Page;
+        Send(target.Child, message switch
+        {
+            RemoteFramePointer p => new PointerInput(id, p.Action, p.X, p.Y, p.Button, p.Buttons, p.Modifiers, p.TimestampMs),
+            RemoteFrameWheel w => new WheelInput(id, w.X, w.Y, w.DeltaX, w.DeltaY, w.Mode, w.Modifiers, w.TimestampMs),
+            RemoteFrameKey k => new KeyInput(id, k.Action, k.Key, k.Code, k.Modifiers, k.Repeat, k.TimestampMs),
+            RemoteFrameText { Paste: true } t => new PasteText(id, t.Text),
+            RemoteFrameText t => new TextInput(id, t.Text),
+            _ => throw new ArgumentException($"{message.GetType().Name} is no frame input.", nameof(message)),
+        });
+    }
+
+    // Called under _lock: what a frame page's renderer says. Its load reaches the page around it (whose Complete waits for it);
+    // a followed link or form navigates the frame in its own process; console lines and the cursor reach the host as the
+    // top-level page's; the rest (its navigation, title, scroll position) is the frame's own business.
+    private void FramePageMessage(PageState framePage, EngineMessage message)
+    {
+        var owner = framePage.Owner!;
+        switch (message)
+        {
+            case LoadStateChanged { State: LoadState.Complete } or NavigationFailed:
+                Send(owner, new RemoteFrameStateChanged(owner.Create.Page, framePage.OwnerFrame, RemoteFrameState.Loaded));
+                break;
+            case LinkClicked link:
+                framePage.Url = link.Url;
+                Send(framePage, new Navigate(framePage.Create.Page, default, link.Url));
+                break;
+            case FormSubmitted form:
+                Send(framePage, new Navigate(framePage.Create.Page, default, form.Url, form.Method, form.Body, form.ContentType));
+                break;
+            case ConsoleMessage or CursorChanged:
+                var top = framePage;
+                while (top.Owner is { } around)
+                {
+                    top = around;
+                }
+
+                _toHost.Writer.TryWrite(message with { Page = top.Create.Page });
+                break;
+        }
+    }
+
+    // Called under _lock: the page's last pixels with the last pixels of its remote frames on top, each at its iframe's
+    // content box and only inside the visible part of it. The composite goes to the host, or into the page around a frame page.
+    private void Compose(PageState page)
+    {
+        if (page.Base is not { } basePixels || page.BaseFrame is not { } baseFrame)
+        {
+            return;
+        }
+
+        if (page.Owner is null && page.CompositeOut)
+        {
+            // The host has not acknowledged the last composite yet: the next one goes out with its FrameAck, with the newest
+            // pixels, so a frame that animates fast does not flood the host.
+            page.CompositeDue = true;
+            return;
+        }
+
+        var pixels = (byte[])basePixels.Clone();
+        var stride = baseFrame.Buffer.Stride;
+        var scale = baseFrame.DeviceScale;
+        foreach (var frame in page.Frames.Values)
+        {
+            if (frame.Pixels is not { } source || frame.PixelFrame is not { } sourceFrame)
+            {
+                continue;
+            }
+
+            var place = frame.Place;
+            var boxX = (int)MathF.Round(place.X * scale);
+            var boxY = (int)MathF.Round(place.Y * scale);
+            var left = Math.Max(Math.Max((int)MathF.Round(place.ClipX * scale), boxX), 0);
+            var top = Math.Max(Math.Max((int)MathF.Round(place.ClipY * scale), boxY), 0);
+            var right = Math.Min(Math.Min((int)MathF.Round((place.ClipX + place.ClipWidth) * scale), boxX + sourceFrame.Width), baseFrame.Width);
+            var bottom = Math.Min(Math.Min((int)MathF.Round((place.ClipY + place.ClipHeight) * scale), boxY + sourceFrame.Height), baseFrame.Height);
+            for (var y = top; y < bottom && left < right; y++)
+            {
+                source.AsSpan(((y - boxY) * sourceFrame.Buffer.Stride) + ((left - boxX) * 4), (right - left) * 4)
+                    .CopyTo(pixels.AsSpan((y * stride) + (left * 4)));
+            }
+        }
+
+        if (page.Owner is { } owner)
+        {
+            if (owner.Frames.TryGetValue(page.OwnerFrame, out var frame) && frame.Child == page)
+            {
+                frame.Pixels = pixels;
+                frame.PixelFrame = baseFrame;
+                Compose(owner);
+            }
+
+            return;
+        }
+
+        page.CompositeOut = true;
+        var index = _nextBuffer++ & int.MaxValue;
+        var id = ++page.HostFrameId;
+        var handle = new FrameBufferHandle(index, stride, pixels.Length);
+        _buffers[index] = new Buffer(page.Create.Page, id, null, handle, pixels);
+        _toHost.Writer.TryWrite(baseFrame with { FrameId = id, Buffer = handle });
+    }
+
+    // Called under _lock: a message to the page's current renderer, unless the page crashed.
+    private static void Send(PageState page, HostMessage message)
+    {
+        if (!page.Crashed)
+        {
+            page.Current.Outgoing.Writer.TryWrite(message);
+        }
+    }
+
+    // Called under _lock: ends the frame pages of the page's remote frames (and theirs).
+    private void EndFrames(PageState page)
+    {
+        foreach (var frame in page.Frames.Values)
+        {
+            EndPage(frame.Child);
+        }
+
+        page.Frames.Clear();
+    }
+
+    // Called under _lock: a frame page goes away with its process.
+    private void EndPage(PageState framePage)
+    {
+        EndFrames(framePage);
+        _pages.Remove(framePage.Create.Page);
+        DropBuffers(framePage.Current);
+        framePage.Current.End();
     }
 
     // Called under _lock.
@@ -355,7 +645,47 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         public bool InspectorEnabled { get; set; }
 
         public bool InspectMode { get; set; }
+
+        /// <summary>The page around a frame page (whose remote frame it shows); null for a page of the host.</summary>
+        public PageState? Owner { get; init; }
+
+        /// <summary>The remote frame id of a frame page in its owner.</summary>
+        public int OwnerFrame { get; init; }
+
+        /// <summary>The page's remote frames by id.</summary>
+        public Dictionary<int, FrameState> Frames { get; } = [];
+
+        /// <summary>The page's frames are composited by the manager (it has or had remote frames, or is a frame page).</summary>
+        public bool Composited { get; set; }
+
+        /// <summary>The last pixels of the page's renderer and the frame they came with; null before the first and after a crash.</summary>
+        public byte[]? Base { get; set; }
+
+        public FrameReady? BaseFrame { get; set; }
+
+        /// <summary>A composite went to the host and waits for its FrameAck; another one is due once it arrives.</summary>
+        public bool CompositeOut { get; set; }
+
+        public bool CompositeDue { get; set; }
+
+        /// <summary>The id of the last frame the host got for the page.</summary>
+        public long HostFrameId { get; set; }
     }
+
+    /// <summary>A remote frame of a page: its frame page, its place, and the frame page's last composite.</summary>
+    private sealed class FrameState(PageState child, RemoteFrameChanged place)
+    {
+        public PageState Child { get; } = child;
+
+        public RemoteFrameChanged Place { get; set; } = place;
+
+        public byte[]? Pixels { get; set; }
+
+        public FrameReady? PixelFrame { get; set; }
+    }
+
+    /// <summary>A frame handed to the host: in a renderer's shared memory (Renderer, Handle) or composited here (Pixels).</summary>
+    private sealed record Buffer(PageId Page, long FrameId, Renderer? Renderer, FrameBufferHandle Handle, byte[]? Pixels);
 
     /// <summary>One renderer process of a page: its queue of host messages and, once it connected, its connection.</summary>
     private sealed class Renderer(PageId page)

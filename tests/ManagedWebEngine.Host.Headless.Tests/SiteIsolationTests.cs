@@ -1,0 +1,230 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using ManagedWebEngine.Ipc;
+
+namespace ManagedWebEngine.Host.Headless.Tests;
+
+/// <summary>
+/// Site isolation (#1218) with the process manager: one local HTTP server answers as two sites, 127.0.0.1 and localhost
+/// (different hosts without a registrable domain, so different sites). A cross-site iframe runs in its own renderer
+/// process and looks the same as a same-site iframe, which stays in the page's process (also at device scale 2); clicks
+/// reach it; killing its process shows a crashed frame inside the page, which keeps running
+/// (<c>screenshots/site-isolation/crashed-frame.png</c>).
+/// </summary>
+public sealed class SiteIsolationTests
+{
+    private static readonly PageId CrossSite = new(1);
+    private static readonly PageId SameSite = new(2);
+    private static readonly PageId CrossSiteZoomed = new(3);
+    private static readonly PageId SameSiteZoomed = new(4);
+
+    private const string Green = "00FF00FF";
+    private const string Red = "0000FFFF";
+    private const string Blue = "FF0000FF";
+    private const string CrashedFrame = "F5F4F4FF";
+
+    [Fact]
+    public async Task A_cross_site_iframe_runs_in_its_own_process_renders_like_in_process_gets_clicks_and_crashes_alone()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+
+        // The same two pages at scale 1 and at scale 2 (a HiDPI screen, the demo's zoom).
+        foreach (var (page, frameSite, width, height, scale) in ((PageId, string, int, int, float)[])
+            [(CrossSite, "localhost", 400, 340, 1), (SameSite, "127.0.0.1", 400, 340, 1),
+             (CrossSiteZoomed, "localhost", 800, 680, 2), (SameSiteZoomed, "127.0.0.1", 800, 680, 2)])
+        {
+            await manager.SendAsync(new CreatePage(page, width, height, scale), timeout.Token);
+            await manager.SendAsync(new Navigate(page, new NavigationId(1), server.Url("127.0.0.1", $"/page.html?frame={frameSite}")), timeout.Token);
+        }
+
+        PageId[] all = [CrossSite, SameSite, CrossSiteZoomed, SameSiteZoomed];
+        await reader.UntilAsync(_ => all.All(page => reader.Completed.Contains(page) && reader.Color(page, 5, 5) == Green
+            && reader.Color(page, 2 * 355, 2 * 195) is Green or null));
+
+        // The cross-site iframe has a renderer of its own; the same-site one stays in the page's process.
+        var frameProcesses = manager.GetFrameProcessIds(CrossSite);
+        var frameProcess = Assert.Single(frameProcesses);
+        Assert.NotEqual(manager.GetProcessId(CrossSite), frameProcess);
+        Assert.Empty(manager.GetFrameProcessIds(SameSite));
+
+        // Composited from two processes, the page looks the same as with the iframe in its own process, at both scales;
+        // at scale 2 the frame fills the whole iframe box (360×200 CSS px, 720×400 device px).
+        Assert.Single(manager.GetFrameProcessIds(CrossSiteZoomed));
+        Assert.Equal(reader.Pixels(SameSite), reader.Pixels(CrossSite));
+        Assert.Equal(reader.Pixels(SameSiteZoomed), reader.Pixels(CrossSiteZoomed));
+        Assert.Equal(Green, reader.Color(CrossSiteZoomed, 715, 395));
+        Assert.Equal(Blue, reader.Color(CrossSiteZoomed, 715, 405));
+        Assert.Equal(Blue, reader.Color(CrossSite, 100, 300));
+
+        // A click inside the iframe reaches its document in the other process (its handler turns it red).
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Down, 5, 5, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Up, 5, 5, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+        await reader.UntilAsync(_ => reader.Color(CrossSite, 5, 5) == Red);
+        Assert.Equal(Blue, reader.Color(CrossSite, 100, 300));
+
+        // Killing the iframe's process shows the crashed frame inside the page; the page itself does not crash.
+        using (var process = Process.GetProcessById(frameProcess))
+        {
+            process.Kill();
+        }
+
+        await reader.UntilAsync(_ => reader.Color(CrossSite, 5, 5) == CrashedFrame);
+        Assert.Equal(Blue, reader.Color(CrossSite, 100, 300));
+        Assert.DoesNotContain(reader.Seen, m => m is PageCrashed);
+        Assert.Empty(manager.GetFrameProcessIds(CrossSite));
+
+        // ... and keeps running: it answers and renders.
+        await manager.SendAsync(new GetPageText(CrossSite, 7), timeout.Token);
+        var text = (PageText)await reader.UntilAsync(m => m is PageText { RequestId: 7 });
+        Assert.Contains("Below the frame", text.Text, StringComparison.Ordinal);
+        await manager.SendAsync(new Resize(CrossSite, 420, 340, 1), timeout.Token);
+        await reader.UntilAsync(m => m is FrameReady { Width: 420 } frame && frame.Page == CrossSite);
+        Assert.Equal(CrashedFrame, reader.Color(CrossSite, 5, 5));
+
+        // The crashed frame's URL (with the server's free port) lies below the iframe's box, so the screenshot is the same in
+        // every run.
+        var folder = Path.Combine(ScreenshotFolder(), "site-isolation");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "crashed-frame.png"), reader.Png(CrossSite), timeout.Token);
+    }
+
+    private static string ScreenshotFolder() =>
+        Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
+            ? folder
+            : Path.Combine(AppContext.BaseDirectory, "screenshots");
+
+    /// <summary>One HTTP server on 127.0.0.1 and localhost: the page with an iframe of the site named in its query, and the frame.</summary>
+    private sealed class TwoSiteServer : IAsyncDisposable
+    {
+        private readonly HttpListener _listener = new();
+        private readonly Task _loop;
+        private readonly int _port;
+
+        public TwoSiteServer()
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            _port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            _listener.Prefixes.Add($"http://127.0.0.1:{_port}/");
+            _listener.Prefixes.Add($"http://localhost:{_port}/");
+            _listener.Start();
+            _loop = Task.Run(ServeAsync);
+        }
+
+        public string Url(string host, string path) => $"http://{host}:{_port}{path}";
+
+        public async ValueTask DisposeAsync()
+        {
+            _listener.Stop();
+            _listener.Close();
+            await _loop;
+        }
+
+        private async Task ServeAsync()
+        {
+            while (true)
+            {
+                HttpListenerContext context;
+                try
+                {
+                    context = await _listener.GetContextAsync();
+                }
+                catch (Exception exception) when (exception is HttpListenerException or ObjectDisposedException or InvalidOperationException)
+                {
+                    return;
+                }
+
+                var html = context.Request.Url!.AbsolutePath == "/page.html"
+                    ? $"""
+                      <!DOCTYPE html><html><body style="margin:0;background:#ffffff">
+                      <iframe src="{Url(context.Request.QueryString["frame"]!, "/frame.html")}" style="display:block;border:0;width:360px;height:200px"></iframe>
+                      <div style="height:140px;background:#0000ff;color:#0000ff">Below the frame</div>
+                      </body></html>
+                      """
+                    : """
+                      <!DOCTYPE html><html><body style="margin:0;height:200px;background:#00ff00" onclick="document.body.style.background = '#ff0000'"></body></html>
+                      """;
+                var body = Encoding.UTF8.GetBytes(html);
+                context.Response.ContentType = "text/html; charset=utf-8";
+                context.Response.ContentLength64 = body.Length;
+                try
+                {
+                    await context.Response.OutputStream.WriteAsync(body);
+                    context.Response.Close();
+                }
+                catch (Exception exception) when (exception is HttpListenerException or IOException or ObjectDisposedException)
+                {
+                }
+            }
+        }
+    }
+
+    /// <summary>Reads the manager's messages, keeps every page's last frame and acknowledges it.</summary>
+    private sealed class Reader(RendererProcessManager manager, CancellationToken cancellationToken) : IAsyncDisposable
+    {
+        private readonly IAsyncEnumerator<EngineMessage> _messages = manager.ReadMessagesAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
+        private readonly Dictionary<PageId, (byte[] Pixels, FrameReady Frame)> _frames = [];
+
+        public List<EngineMessage> Seen { get; } = [];
+
+        public HashSet<PageId> Completed { get; } = [];
+
+        public byte[]? Pixels(PageId page) => _frames.TryGetValue(page, out var frame) ? frame.Pixels : null;
+
+        public string? Color(PageId page, int x, int y) =>
+            _frames.TryGetValue(page, out var frame) && x < frame.Frame.Width && y < frame.Frame.Height
+                ? Convert.ToHexString(frame.Pixels, (y * frame.Frame.Buffer.Stride) + (x * 4), 4)
+                : null;
+
+        public byte[] Png(PageId page)
+        {
+            var (pixels, frame) = _frames[page];
+            return PngEncoder.Encode(pixels, frame.Width, frame.Height, frame.Buffer.Stride);
+        }
+
+        public async Task<EngineMessage> UntilAsync(Func<EngineMessage, bool> done)
+        {
+            while (true)
+            {
+                try
+                {
+                    if (!await _messages.MoveNextAsync())
+                    {
+                        throw new InvalidOperationException("The manager's messages ended.");
+                    }
+                }
+                catch (OperationCanceledException exception)
+                {
+                    throw new TimeoutException($"Timed out after: {string.Join(", ", Seen.TakeLast(15))}", exception);
+                }
+
+                var message = _messages.Current;
+                Seen.Add(message);
+                switch (message)
+                {
+                    case FrameReady frame:
+                        _frames[frame.Page] = (manager.Frames.GetPixels(frame.Buffer).ToArray(), frame);
+                        await manager.SendAsync(new FrameAck(frame.Page, frame.FrameId), cancellationToken);
+                        break;
+                    case LoadStateChanged { State: LoadState.Complete } complete:
+                        Completed.Add(complete.Page);
+                        break;
+                }
+
+                if (done(message))
+                {
+                    return message;
+                }
+            }
+        }
+
+        public ValueTask DisposeAsync() => _messages.DisposeAsync();
+    }
+}

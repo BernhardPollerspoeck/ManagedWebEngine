@@ -18,8 +18,8 @@ public static class IpcSerializer
         typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
-        typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(Heartbeat), typeof(HangForTest),
-        typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
+        typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
+        typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -29,7 +29,8 @@ public static class IpcSerializer
         typeof(LinkClicked), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
-        typeof(PageCrashed), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
+        typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
+        typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -133,6 +134,13 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NodeBoxModel))]
 [JsonSerializable(typeof(NodeInspected))]
 [JsonSerializable(typeof(PageCrashed))]
+[JsonSerializable(typeof(RemoteFrameChanged))]
+[JsonSerializable(typeof(RemoteFrameRemoved))]
+[JsonSerializable(typeof(RemoteFramePointer))]
+[JsonSerializable(typeof(RemoteFrameWheel))]
+[JsonSerializable(typeof(RemoteFrameKey))]
+[JsonSerializable(typeof(RemoteFrameText))]
+[JsonSerializable(typeof(RemoteFrameStateChanged))]
 [JsonSerializable(typeof(HeartbeatReply))]
 [JsonSerializable(typeof(SandboxProbeResult))]
 [JsonSerializable(typeof(SandboxProbeReply))]
