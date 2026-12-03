@@ -13,13 +13,16 @@ public sealed class NetworkProcess : IAsyncDisposable
     private readonly string _programPath;
     private readonly string _sessionDirectory;
     private readonly TimeSpan _startTimeout;
+    private readonly string? _allowedIdentity;
     private readonly Lock _lock = new();
     private readonly CancellationTokenSource _stop = new();
     private Process _process;
     private bool _disposed;
 
-    private NetworkProcess(string programPath, string sessionDirectory, string endpoint, TimeSpan startTimeout, Process process)
+    private NetworkProcess(string programPath, string sessionDirectory, string endpoint, TimeSpan startTimeout, string? allowedIdentity,
+        Process process)
     {
+        _allowedIdentity = allowedIdentity;
         _programPath = programPath;
         _sessionDirectory = sessionDirectory;
         Endpoint = endpoint;
@@ -53,8 +56,10 @@ public sealed class NetworkProcess : IAsyncDisposable
     /// Starts the network program (its .dll or executable, started like the renderer, see <see cref="IpcEngineConnection.Start"/>)
     /// and waits until it listens. Throws <see cref="IOException"/> if it ends or does not listen within
     /// <paramref name="startTimeout"/> (default 30 s), <see cref="FileNotFoundException"/> if it is missing.
+    /// <paramref name="allowedIdentity"/> is the sandboxed renderers' identity (<c>IProcessSandbox.ChannelIdentity</c>), which
+    /// may connect to the network process's pipe too.
     /// </summary>
-    public static NetworkProcess Start(string programPath, TimeSpan? startTimeout = null)
+    public static NetworkProcess Start(string programPath, TimeSpan? startTimeout = null, string? allowedIdentity = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(programPath);
         // Fails early for a missing program.
@@ -64,8 +69,8 @@ public sealed class NetworkProcess : IAsyncDisposable
         var timeout = startTimeout ?? TimeSpan.FromSeconds(30);
         try
         {
-            var process = StartProgram(programPath, endpoint, timeout);
-            return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, process);
+            var process = StartProgram(programPath, endpoint, timeout, allowedIdentity);
+            return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, allowedIdentity, process);
         }
         catch
         {
@@ -125,7 +130,7 @@ public sealed class NetworkProcess : IAsyncDisposable
         {
             try
             {
-                var next = StartProgram(_programPath, Endpoint, _startTimeout);
+                var next = StartProgram(_programPath, Endpoint, _startTimeout, _allowedIdentity);
                 lock (_lock)
                 {
                     if (_disposed)
@@ -161,11 +166,17 @@ public sealed class NetworkProcess : IAsyncDisposable
 
     // The program says "listening" on its standard output once it accepts connections; its standard input stays open until
     // the host disposes it (or ends), so the network program never outlives the host.
-    private static Process StartProgram(string programPath, string endpoint, TimeSpan timeout)
+    private static Process StartProgram(string programPath, string endpoint, TimeSpan timeout, string? allowedIdentity)
     {
         var start = IpcEngineConnection.RendererStartInfo(programPath);
         start.ArgumentList.Add("--endpoint");
         start.ArgumentList.Add(endpoint);
+        if (allowedIdentity is not null)
+        {
+            start.ArgumentList.Add("--allow");
+            start.ArgumentList.Add(allowedIdentity);
+        }
+
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
         var process = Process.Start(start) ?? throw new IOException("The network process could not be started.");

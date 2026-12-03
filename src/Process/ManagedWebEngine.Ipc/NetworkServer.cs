@@ -13,9 +13,10 @@ public static class NetworkServer
     /// <summary>
     /// Listens on <paramref name="endpoint"/> (a pipe name on Windows, a socket path on Linux) and serves every connection
     /// until <paramref name="cancellationToken"/> is cancelled. <paramref name="listening"/> is called once it accepts connections.
+    /// On Windows the sandboxed renderers' identity <paramref name="allowedIdentity"/> (their AppContainer SID) may connect too.
     /// </summary>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
-        Action? listening = null, CancellationToken cancellationToken = default)
+        Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(cookies);
@@ -32,7 +33,7 @@ public static class NetworkServer
                     connections.RemoveAll(c => c.IsCompleted);
                     connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, stream, cancellationToken), CancellationToken.None));
                 }
-            }, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken, allowedIdentity).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

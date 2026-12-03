@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Sandbox</RootNamespace>
+    <Description>The process sandbox contract of ManagedWebEngine: starts a renderer process confined by the operating system, with only the handles and folders it needs.</Description>
+  </PropertyGroup>
+</Project>

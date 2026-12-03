@@ -19,6 +19,7 @@ public static class IpcSerializer
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(Heartbeat), typeof(HangForTest),
+        typeof(ProbeSandboxForTest),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -28,7 +29,7 @@ public static class IpcSerializer
         typeof(LinkClicked), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
-        typeof(PageCrashed), typeof(HeartbeatReply),
+        typeof(PageCrashed), typeof(HeartbeatReply), typeof(SandboxProbeResult),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -100,6 +101,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(SetInspectMode))]
 [JsonSerializable(typeof(Heartbeat))]
 [JsonSerializable(typeof(HangForTest))]
+[JsonSerializable(typeof(ProbeSandboxForTest))]
 [JsonSerializable(typeof(EngineMessage))]
 [JsonSerializable(typeof(PageCreated))]
 [JsonSerializable(typeof(NavigationStarted))]
@@ -131,6 +133,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NodeInspected))]
 [JsonSerializable(typeof(PageCrashed))]
 [JsonSerializable(typeof(HeartbeatReply))]
+[JsonSerializable(typeof(SandboxProbeResult))]
 internal sealed partial class IpcJsonContext : JsonSerializerContext;
 
 // The control messages of the boundary itself: they never reach the engine or the host.
@@ -146,3 +149,14 @@ internal sealed record HeartbeatReply(long Sequence) : EngineMessage(new PageId(
 /// this message; other renderers ignore it.
 /// </summary>
 internal sealed record HangForTest() : HostMessage(new PageId(0));
+
+/// <summary>
+/// The test hook of the sandbox: a renderer started with --test-hooks tries from inside to read <paramref name="UserFile"/>,
+/// to start a process and to connect to <paramref name="Port"/> on the loopback address, reads a system font file, and
+/// answers with <see cref="SandboxProbeResult"/>; other renderers ignore it.
+/// </summary>
+internal sealed record ProbeSandboxForTest(string UserFile, int Port) : HostMessage(new PageId(0));
+
+/// <summary>What the renderer could do from inside (<see cref="ProbeSandboxForTest"/>), and why not.</summary>
+internal sealed record SandboxProbeResult(bool UserFileRead, bool ProcessStarted, bool SocketConnected, bool SystemFontRead, string Details)
+    : EngineMessage(new PageId(0));
