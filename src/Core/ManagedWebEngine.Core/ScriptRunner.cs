@@ -27,6 +27,7 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     private readonly Action<ConsoleLevel, string, string, int> _console;
     private readonly Func<string, string, string?> _resolveModule;
     private readonly Func<string, TimeSpan?, ScriptSource?> _loadModule;
+    private readonly Func<ScriptRequest, CancellationToken, Task<ScriptResponse>> _fetch;
     private readonly Queue<ScriptCallback> _microtasks = new();
     private readonly Dictionary<int, ScriptTimer> _timers = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -45,11 +46,14 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     /// The module script at a URL, fetched while the engine thread waits at most the given time (the time left of the running
     /// script's time limit; null for no limit); null if it failed to load or did not arrive in time.
     /// </param>
+    /// <param name="fetch">A script's request (fetch, XMLHttpRequest) through the page's loader; faults for a network error.</param>
     public ScriptRunner(IScriptEngine engine, Document document, IHtmlParser htmlParser, ICssParser cssParser, IStyleEngine styleEngine,
         ScriptLimits limits,
         Action<ConsoleLevel, string, string, int> console,
-        Func<string, string, string?> resolveModule, Func<string, TimeSpan?, ScriptSource?> loadModule)
+        Func<string, string, string?> resolveModule, Func<string, TimeSpan?, ScriptSource?> loadModule,
+        Func<ScriptRequest, CancellationToken, Task<ScriptResponse>> fetch)
     {
+        _fetch = fetch;
         _limits = limits;
         _console = console;
         _document = document;
@@ -281,6 +285,31 @@ internal sealed class ScriptRunner : IScriptHost, IDisposable
     string? IScriptHost.ResolveModule(string specifier, string referrerUrl) => _resolveModule(specifier, referrerUrl);
 
     ScriptSource? IScriptHost.LoadModule(string url) => _disposed ? null : _loadModule(url, TimeLeft);
+
+    Task<ScriptResponse> IScriptHost.Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort)
+    {
+        var task = _disposed ? Task.FromCanceled<ScriptResponse>(new CancellationToken(true)) : _fetch(request, abort);
+        _ = CompleteFetchAsync(task, completion);
+        return task;
+    }
+
+    /// <summary>
+    /// Runs a request's completion as a task of its own on the engine thread once the request is done (the awaits return to
+    /// the engine thread), then a microtask checkpoint. Nobody waits for it: a page is complete without its pending requests.
+    /// </summary>
+    private async Task CompleteFetchAsync(Task<ScriptResponse> task, ScriptCallback completion)
+    {
+        // Never inline, also for a request that failed at once: the completion runs after the script that started it.
+        await Task.Yield();
+        await ((Task)task).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        if (_disposed)
+        {
+            return;
+        }
+
+        Report(Timed(() => _realm.Invoke(completion)));
+        PerformMicrotaskCheckpoint();
+    }
 
     /// <summary>The time left of the running script's or callback's time limit; null without a time limit.</summary>
     private TimeSpan? TimeLeft => _limits.Timeout is { } timeout

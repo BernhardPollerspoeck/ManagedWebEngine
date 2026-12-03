@@ -14,7 +14,9 @@ public interface IScriptEngine
     /// (Node, Document, Element, HTMLElement and its subtypes, CharacterData, Text, Comment, DocumentFragment, NodeList,
     /// HTMLCollection, NamedNodeMap, Attr, DOMTokenList, DOMException, CSSStyleDeclaration, DOMStringMap, EventTarget and the
     /// event interfaces, MutationObserver, MutationRecord, with the window as an event target and the <c>on*</c> event
-    /// handlers) over that document.
+    /// handlers) over that document, and the network interfaces (fetch, Headers, Request, Response, FormData,
+    /// URLSearchParams, URL, Blob, File, TextEncoder, TextDecoder, ProgressEvent, XMLHttpRequest), which send through
+    /// <see cref="IScriptHost.Fetch"/>.
     /// </summary>
     IScriptRealm CreateRealm(ScriptRealmOptions options);
 }
@@ -205,7 +207,43 @@ public interface IScriptHost
     /// engine thread while a module graph is evaluated, and blocks it until the module is there or the time is up.
     /// </summary>
     ScriptSource? LoadModule(string url);
+
+    /// <summary>
+    /// <c>fetch</c> and <c>XMLHttpRequest</c>: sends <paramref name="request"/> through the page's resource loader (its
+    /// cookies, cache and proxy apply; redirects are followed) and returns at once. The returned task holds the outcome: the
+    /// <see cref="ScriptResponse"/> (any HTTP status), faulted for a network error, canceled after
+    /// <paramref name="abort"/>. Once it is complete, the host runs <paramref name="completion"/> as a task of its own on the
+    /// engine thread (<see cref="IScriptRealm.Invoke"/>, then a microtask checkpoint), never inside the call that started
+    /// the request; the completion reads the outcome from the task. Not run when the realm is gone. Cross-origin requests
+    /// are not restricted yet (CORS comes with the epic Security).
+    /// </summary>
+    Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort);
 }
+
+/// <summary>
+/// A request of <see cref="IScriptHost.Fetch"/>: the method (upper case for the standard methods), the absolute URL, the
+/// request headers in order, the body bytes (empty for none) and the credentials mode.
+/// </summary>
+public sealed record ScriptRequest(string Method, string Url, IReadOnlyList<KeyValuePair<string, string>> Headers, byte[] Body,
+    ScriptCredentials Credentials);
+
+/// <summary>
+/// Whether a request sends cookies and stores the cookies of its response: never, only for a URL of the document's origin
+/// (the default of <c>fetch</c>), or always (<c>credentials: 'include'</c>, <c>withCredentials</c>).
+/// </summary>
+public enum ScriptCredentials
+{
+    Omit,
+    SameOrigin,
+    Include,
+}
+
+/// <summary>
+/// The response of <see cref="IScriptHost.Fetch"/>: the HTTP status and status text, the URL after redirects, whether a
+/// redirect was followed, the response headers in order and the decoded body.
+/// </summary>
+public sealed record ScriptResponse(int Status, string StatusText, string Url, bool Redirected,
+    IReadOnlyList<KeyValuePair<string, string>> Headers, byte[] Body);
 
 /// <summary>
 /// One declaration of a declaration block: the property name (lower case; a custom property <c>--*</c> as written), the
