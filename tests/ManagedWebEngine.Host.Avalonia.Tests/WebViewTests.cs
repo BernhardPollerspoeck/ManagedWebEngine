@@ -32,6 +32,7 @@ public sealed class WebViewTests
         var surface = view.Surface.Bounds;
         Assert.Collection(engine.Sent,
             m => Assert.Equal(new CreatePage(Page, (int)Math.Ceiling(surface.Width), (int)Math.Ceiling(surface.Height), 1), m),
+            m => Assert.Equal(new SetHistoryLength(Page, 1), m),
             m => Assert.Equal("https://start.test/", Assert.IsType<Navigate>(m).Url));
         Assert.True(surface.Width > 0);
         Assert.Equal("https://start.test/", view.Source);
@@ -162,6 +163,26 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task After_going_back_a_pushed_entry_drops_the_forward_entries_and_the_engine_gets_the_length_again() => Run((view, engine) =>
+    {
+        // Entries A, B, C of one document (pushState), then back to B and pushState(D): C goes, the length stays 3, and the
+        // engine (which counted D on top) is told 3 again.
+        engine.Deliver(new HistoryEntryChanged(Page, "https://start.test/b", null, false));
+        engine.Deliver(new HistoryEntryChanged(Page, "https://start.test/c", null, false));
+        Pump(() => view.Source == "https://start.test/c");
+        engine.Deliver(new HistoryTraversalRequested(Page, -1));
+        Pump(() => view.Source == "https://start.test/b");
+        var sent = engine.Sent.Count;
+
+        engine.Deliver(new HistoryEntryChanged(Page, "https://start.test/d", "{\"d\":1}", false));
+        Pump(() => view.Source == "https://start.test/d");
+
+        Assert.Equal(["https://start.test/", "https://start.test/b", "https://start.test/d"], view.History.Entries);
+        Assert.Equal(new SetHistoryLength(Page, 3), Assert.Single(engine.Sent.Skip(sent).OfType<SetHistoryLength>()));
+        Assert.False(view.CanGoForward);
+    });
+
+    [Fact]
     public Task A_submitted_form_navigates_with_its_method_and_body_into_a_new_history_entry() => Run((view, engine) =>
     {
         engine.Deliver(new FormSubmitted(Page, "https://start.test/echo", "POST", [97, 61, 49], "application/x-www-form-urlencoded"));
@@ -252,7 +273,9 @@ public sealed class WebViewTests
         Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "This page is not responding");
 
         reload.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        Assert.IsType<Reload>(engine.Sent[^1]);
+        // The reload starts a new renderer: its page gets the history's length right after.
+        Assert.IsType<Reload>(engine.Sent[^2]);
+        Assert.Equal(new SetHistoryLength(Page, 1), engine.Sent[^1]);
         Assert.False(view.IsCrashed);
         Assert.False(reload.IsEffectivelyVisible);
     });
@@ -265,7 +288,8 @@ public sealed class WebViewTests
 
         view.Reload();
 
-        Assert.IsType<Reload>(engine.Sent[^1]);
+        Assert.IsType<Reload>(engine.Sent[^2]);
+        Assert.Equal(new SetHistoryLength(Page, 1), engine.Sent[^1]);
         Assert.False(view.IsCrashed);
         Assert.False(view.IsLoading);
     }, startUrl: null);

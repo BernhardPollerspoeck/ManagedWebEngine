@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>History page</title>
+<style>
+  body { margin: 0; }
+  div { width: 200px; height: 100px; }
+</style>
+</head>
+<body>
+<!-- A click on the first box pushes an entry with state, one on the second goes back; popstate shows in the title. -->
+<div id="push" onclick="history.pushState({ n: 1 }, '', '?pushed')"></div>
+<div id="back" onclick="history.back()"></div>
+<script>
+  addEventListener('popstate', e => { document.title = 'pop ' + JSON.stringify(e.state) + ' ' + location.search; });
+</script>
+</body>
+</html>

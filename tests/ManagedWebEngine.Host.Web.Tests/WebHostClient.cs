@@ -44,6 +44,15 @@ internal sealed class WebHostClient : IAsyncDisposable
         }
     }
 
+    /// <summary>The message at <paramref name="index"/> in arrival order.</summary>
+    public Received At(int index)
+    {
+        lock (_lock)
+        {
+            return _messages[index];
+        }
+    }
+
     public Task SendAsync(JsonObject command) =>
         _socket.SendAsync(Encoding.UTF8.GetBytes(command.ToJsonString()), WebSocketMessageType.Text, true, CancellationToken.None);
 

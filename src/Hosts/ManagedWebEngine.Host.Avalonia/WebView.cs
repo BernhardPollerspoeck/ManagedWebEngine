@@ -42,7 +42,6 @@ public sealed class WebView : Control
         AvaloniaProperty.RegisterDirect<WebView, double>(nameof(ZoomFactor), o => o.ZoomFactor, (o, v) => o.ZoomFactor = v, 1);
 
     private readonly NavigationHistory _history = new();
-    private int _sentHistoryLength = 1;
     private readonly PageSurface _surface;
     private readonly ScrollBar _scrollBar = new() { Orientation = Orientation.Vertical, Minimum = 0, Maximum = 0, AllowAutoHide = false };
     private readonly Border _crashPage;
@@ -272,11 +271,17 @@ public sealed class WebView : Control
             return;
         }
 
+        var crashed = IsCrashed;
         HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
         // A crashed page that never navigated comes back empty: no navigation follows, so it does not load.
         IsLoading = _history.Current is not null;
         Send(new Reload(_page, _currentNavigation));
+        if (crashed)
+        {
+            // The reload starts a new renderer whose page knows no history yet.
+            SendHistoryLength();
+        }
     }
 
     /// <summary>Cancels the running navigation and outstanding loads.</summary>
@@ -588,6 +593,7 @@ public sealed class WebView : Control
 
         IsPageCreated = true;
         Send(new CreatePage(_page, width, height, viewport.Item3));
+        SendHistoryLength();
         if (_automationPeer is not null)
         {
             RequestAccessibilityTree();
@@ -609,10 +615,16 @@ public sealed class WebView : Control
             return;
         }
 
+        var crashed = IsCrashed;
         HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
         IsLoading = true;
         Send(new Navigate(_page, _currentNavigation, url, method, body, contentType));
+        if (crashed)
+        {
+            // The navigation starts a new renderer whose page knows no history yet.
+            SendHistoryLength();
+        }
     }
 
     private void RequestAccessibilityTree() => Send(new GetAccessibilityTree(_page, ++_nextAccessibilityRequest));
@@ -629,10 +641,18 @@ public sealed class WebView : Control
     {
         CanGoBack = _history.CanGoBack;
         CanGoForward = _history.CanGoForward;
-        if (IsPageCreated && _history.Count != _sentHistoryLength)
+        SendHistoryLength();
+    }
+
+    /// <summary>
+    /// Tells the engine the history's length (history.length) after every change of the history (the engine counts a pushed
+    /// entry on top until then, which is wrong after going back), and to a page the engine created anew (first or after a crash).
+    /// </summary>
+    private void SendHistoryLength()
+    {
+        if (IsPageCreated)
         {
-            _sentHistoryLength = _history.Count;
-            Send(new SetHistoryLength(_page, _history.Count));
+            Send(new SetHistoryLength(_page, Math.Max(1, _history.Count)));
         }
     }
 

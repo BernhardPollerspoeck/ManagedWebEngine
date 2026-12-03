@@ -202,11 +202,19 @@ public sealed class WindowApiTests
             <script>
               addEventListener('hashchange', e => console.log('hashchange', e.oldURL, e.newURL, location.hash, scrollY > 300));
               location.hash = 'end';
+              location.hash = 'end';
+              console.log('length', history.length);
             </script>
             """);
         var messages = session.All;
 
-        Assert.Contains(new HistoryEntryChanged(Page, "https://window.test/dir/page.html?q=1#end", null, false), messages);
+        // The second assignment names the URL the document already has: it replaces the entry, the length stays.
+        Assert.Equal(
+        [
+            new HistoryEntryChanged(Page, "https://window.test/dir/page.html?q=1#end", null, false),
+            new HistoryEntryChanged(Page, "https://window.test/dir/page.html?q=1#end", null, true),
+        ], messages.OfType<HistoryEntryChanged>());
+        Assert.Contains("length 2", session.Console());
         Assert.DoesNotContain(messages, m => m is NavigationRequested);
         Assert.Contains("hashchange https://window.test/dir/page.html?q=1#top https://window.test/dir/page.html?q=1#end #end true",
             session.Console());

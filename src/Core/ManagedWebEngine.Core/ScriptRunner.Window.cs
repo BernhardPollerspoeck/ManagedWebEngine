@@ -57,6 +57,12 @@ internal sealed partial class ScriptRunner
             }
         }
 
+        // Scroll containers that are gone (or no longer scrolled) are forgotten, so their nodes are not kept.
+        foreach (var node in _reportedElementScroll.Keys.Where(node => !_context.ElementScroll.ContainsKey(node)).ToList())
+        {
+            _reportedElementScroll.Remove(node);
+        }
+
         if (_animationFrames.Count > 0)
         {
             var frames = _animationFrames.ToList();
@@ -443,6 +449,8 @@ internal sealed partial class ScriptRunner
     private void NavigateToFragment(Url target, bool replace)
     {
         var old = _document.Url;
+        // HTML, "navigate": a navigation to the URL the document already has replaces the current entry.
+        replace |= old.Href == target.Href;
         _document.Url = target;
         _historyState = null;
         if (_context!.IsTop)
