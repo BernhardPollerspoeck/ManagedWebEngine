@@ -2,6 +2,8 @@
 <html>
 <head>
 <meta charset="utf-8">
+<!-- Software drivers (SwiftShader, lavapipe, llvmpipe) may round colours and edge pixels a little differently. -->
+<meta name="fuzzy" content="maxDifference=0-24;totalPixels=0-3000">
 <title>WebGPU triangle</title>
 <style>
   body { font-family: sans-serif; margin: 24px; background: #f4f4f4; }
@@ -48,7 +50,7 @@
   pass.draw(3);
   pass.end();
   device.queue.submit([encoder.finish()]);
-  status.textContent = 'Rendered on ' + (adapter.info.device || 'a WebGPU adapter') + '.';
+  status.textContent = 'Rendered with WebGPU.';
 })();
 </script>
 </body>

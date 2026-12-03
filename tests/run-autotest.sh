@@ -25,13 +25,19 @@ export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
 
 # The renderer's Windows sandbox (AppContainer, job object) is tested in the Windows CI job only: left out here by name.
 left_out=(--filter-not-class "ManagedWebEngine.Host.Headless.Tests.WindowsSandboxTests")
-# The GPU contract tests (#1219) need a GPU driver for wgpu: a Vulkan driver (an ICD such as Mesa's lavapipe) or Mesa's EGL
-# (llvmpipe) as fallback. Without one they are left out by name, and report.md says why.
-gpu_driver=0
-if { ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1' && ls /usr/share/vulkan/icd.d/*.json /etc/vulkan/icd.d/*.json > /dev/null 2>&1; } \
-  || ls /usr/share/glvnd/egl_vendor.d/*mesa*.json > /dev/null 2>&1; then
-  gpu_driver=1
-else
+# The GPU contract tests (#1219) need a WebGPU adapter. tests/webgpu-probe.sh asks the engine (built first for that)
+# whether wgpu finds one, with a driver of the machine or with Playwright's SwiftShader; without one they are left out by
+# name, and report.md says why.
+headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
+dotnet build src/Hosts/ManagedWebEngine.Host.Headless -c Release -v quiet > "$results/webgpu-probe-build.log" 2>&1 || true
+webgpu_adapter=""
+webgpu_driver=""
+if [ -f "$headless" ]; then
+  # shellcheck source=tests/webgpu-probe.sh
+  source tests/webgpu-probe.sh
+fi
+if [ -z "$webgpu_adapter" ]; then
+  export MANAGEDWEBENGINE_REFERENCE_VARIANT=no-adapter
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract")
 fi
 dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress \
@@ -237,8 +243,10 @@ report="$results/report.md"
   if ! command -v unshare > /dev/null 2>&1 || ! unshare --user --map-root-user --net --pid --fork true > /dev/null 2>&1; then
     echo "Left out by name: \`SandboxTests.Full_sandbox_hides_the_home_folder_from_the_renderer\` (skipped): this machine does not allow unprivileged user namespaces (\`unshare\` fails with \"Operation not permitted\" in the agent container), so renderers run with the seccomp filter only and the mount view that hides \`\$HOME\` cannot be tested. The filter tests (socket and execve fail) run."
   fi
-  if [ "$gpu_driver" = 0 ]; then
-    echo "Left out by name: \`ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract\` (the WebGPU contract tests against wgpu: clear, triangle, compute, texture sampling, error scope, canvas present): this machine has neither a Vulkan driver (no Vulkan loader with an ICD such as Mesa's lavapipe) nor Mesa's EGL (llvmpipe), so wgpu finds no adapter. The WebGPU binding tests (\`GpuTests\`, over a test double) and \`WgpuGpuWithoutAdapterTests\` run, and the \`webgpu\` reference pages render their no-adapter state."
+  if [ -n "$webgpu_adapter" ]; then
+    echo "WebGPU: the GPU contract tests and the \`webgpu\` reference pages ran on the adapter \`$webgpu_adapter\`, found through $webgpu_driver."
+  else
+    echo "Left out by name: \`ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract\` (the WebGPU contract tests against wgpu): the engine finds no WebGPU adapter on this machine (no Vulkan or GL driver that wgpu can use, and no SwiftShader of Playwright's Chromium). The WebGPU binding tests (\`GpuTests\`, over a test double) and \`WgpuGpuWithoutAdapterTests\` run, and the \`webgpu\` reference pages are compared with their no-adapter references (\`<page>.no-adapter.png\`)."
   fi
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
   echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\` and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
