@@ -14,16 +14,16 @@ namespace ManagedWebEngine.Sandbox.Linux;
 /// root of the new user namespace (mapped to the user, no privilege outside), builds the mount view and executes the renderer.
 /// </summary>
 /// <remarks>
-/// ManagedWebEngine.Sandbox.Linux --probe
+/// ManagedWebEngine.Sandbox.Linux.Launcher --probe
 ///   exits with 0 when the namespaces can be created here, 3 when not.
-/// ManagedWebEngine.Sandbox.Linux [--writable folder]... [--read-only folder]... [--memory-limit bytes] -- program [args]...
+/// ManagedWebEngine.Sandbox.Linux.Launcher [--writable folder]... [--read-only folder]... [--memory-limit bytes] -- program [args]...
 ///   runs program in the sandbox and exits with its exit code (128 + signal when it was killed).
 /// The mount view: an empty, read-only root (tmpfs) with the system folders (/usr, /lib*, /bin, /sbin, /etc) and the given
 /// folders read-only, the writable folders read-write, /proc of the new PID namespace, a private /tmp, and /dev with only null,
 /// zero, random and urandom. The user's home and every other folder are not there. The renderer then starts with
 /// no_new_privs, without capabilities (SECBIT_NOROOT) and with SIGKILL as its parent-death signal.
 /// </remarks>
-internal static unsafe class LauncherProgram
+public static unsafe class LauncherProgram
 {
     private const ulong NamespaceFlags = Native.CLONE_NEWUSER | Native.CLONE_NEWPID | Native.CLONE_NEWNET | Native.CLONE_NEWNS | Native.CLONE_NEWIPC;
     private const int SecbitNoroot = 1;
@@ -31,8 +31,10 @@ internal static unsafe class LauncherProgram
     private static readonly string[] SystemFolders = ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc"];
     private static readonly string[] Devices = ["null", "zero", "random", "urandom"];
 
-    public static int Main(string[] args)
+    /// <summary>The launcher program's whole work (ManagedWebEngine.Sandbox.Linux.Launcher): returns its exit code.</summary>
+    public static int Run(string[] args)
     {
+        ArgumentNullException.ThrowIfNull(args);
         if (!OperatingSystem.IsLinux())
         {
             Console.Error.WriteLine("The namespace sandbox exists on Linux only.");
@@ -58,7 +60,7 @@ internal static unsafe class LauncherProgram
     private static int Outside(string[] args)
     {
         _ = Parse(args);
-        string[] self = [Environment.ProcessPath!, .. IsDotnetHost() ? [typeof(LauncherProgram).Assembly.Location] : Array.Empty<string>()];
+        string[] self = [Environment.ProcessPath!, .. IsDotnetHost() ? [System.Reflection.Assembly.GetEntryAssembly()!.Location] : Array.Empty<string>()];
         var child = Clone([.. self, "--inside", .. args]);
         if (child <= 0)
         {

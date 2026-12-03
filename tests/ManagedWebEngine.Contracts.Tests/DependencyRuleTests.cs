@@ -171,7 +171,8 @@ public sealed class DependencyRuleTests
             var packageReferences = xml.Descendants("PackageReference").Select(e => e.Attribute("Include")!.Value).ToList();
             // Hosts, tools (the MCP server), the renderer and the network program are composition roots: they may name implementations.
             var isHost = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) is "Hosts" or "Tooling"
-                || Path.GetFileNameWithoutExtension(path) is "ManagedWebEngine.Renderer" or "ManagedWebEngine.Network";
+                || Path.GetFileNameWithoutExtension(path) is "ManagedWebEngine.Renderer" or "ManagedWebEngine.Network"
+                    or "ManagedWebEngine.Sandbox.Linux.Launcher";
             return new Project(Path.GetFileNameWithoutExtension(path), isHost, projectReferences, packageReferences);
         }
     }

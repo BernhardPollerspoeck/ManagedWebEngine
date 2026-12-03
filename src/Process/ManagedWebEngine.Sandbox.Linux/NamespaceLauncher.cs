@@ -5,7 +5,7 @@ namespace ManagedWebEngine.Sandbox.Linux;
 
 /// <summary>
 /// The host's side of the namespace sandbox: whether this system allows it, and the launcher's arguments for a renderer. The
-/// launcher (this assembly's program) starts the renderer in its own user, network, PID, mount and IPC namespaces with a
+/// launcher program (ManagedWebEngine.Sandbox.Linux.Launcher) starts the renderer in its own user, network, PID, mount and IPC namespaces with a
 /// minimal mount view (see <see cref="LauncherProgram"/>).
 /// </summary>
 public static class NamespaceLauncher
@@ -13,8 +13,8 @@ public static class NamespaceLauncher
     private static readonly Lock ProbeLock = new();
     private static readonly Dictionary<string, bool> Probes = [];
 
-    /// <summary>The launcher's file name, next to the renderer.</summary>
-    public const string FileName = "ManagedWebEngine.Sandbox.Linux.dll";
+    /// <summary>The launcher program's file name (ManagedWebEngine.Sandbox.Linux.Launcher), next to the renderer.</summary>
+    public const string FileName = "ManagedWebEngine.Sandbox.Linux.Launcher.dll";
 
     /// <summary>
     /// Whether the launcher at <paramref name="launcher"/> can create the namespaces here: false where unprivileged user

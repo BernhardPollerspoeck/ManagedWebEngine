@@ -19,6 +19,8 @@
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
+    <!-- The Linux sandbox's launcher, which starts each renderer in its namespaces (#1217); it lands next to the renderer. -->
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations: used only by the composition root (DemoEngine.cs). -->
