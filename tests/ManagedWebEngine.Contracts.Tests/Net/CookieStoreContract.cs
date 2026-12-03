@@ -258,6 +258,19 @@ public abstract class CookieStoreContract
         Assert.Equal(Start, cookie.Created);
     }
 
+    [Fact]
+    public void A_script_neither_reads_nor_sets_nor_replaces_http_only_cookies()
+    {
+        var store = CreateStore(_clock);
+        var script = CookieContext.Script(Url("https://example.com/"));
+
+        Set(store, "https://example.com/", "session=1; HttpOnly", "theme=dark");
+        Set(store, "https://example.com/", script, "session=2", "token=3; HttpOnly", "lang=de");
+
+        Assert.Equal("theme=dark; lang=de", Header(store, "https://example.com/", script));
+        Assert.Equal("session=1; theme=dark; lang=de", Header(store, "https://example.com/"));
+    }
+
     private static void Set(ICookieStore store, string url, params string[] lines) => Set(store, url, CookieContext.Navigation, lines);
 
     private static void Set(ICookieStore store, string url, CookieContext context, params string[] lines) =>

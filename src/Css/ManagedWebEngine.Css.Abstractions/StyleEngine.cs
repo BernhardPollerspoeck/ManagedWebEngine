@@ -20,6 +20,15 @@ public interface IStyleEngine
     void UpdateStyles(Document document, in StyleEnvironment environment);
 
     /// <summary>
+    /// Sets the filter of the document's style attributes (the document's Content Security Policy, style-src-attr): the
+    /// cascade applies an element's <c>style</c> attribute only while <paramref name="allow"/> returns true for the element and
+    /// the attribute's text. Null (the default) applies every style attribute. Marks the document's styles dirty.
+    /// </summary>
+    void SetStyleAttributeFilter(Document document, Func<Element, string, bool>? allow)
+    {
+    }
+
+    /// <summary>
     /// True if <paramref name="element"/> matches any selector of <paramref name="selectors"/>, with the same matcher the
     /// cascade uses (for <c>matches</c>, <c>closest</c> and <c>querySelector</c>). Needs no style sheets or computed styles.
     /// </summary>

@@ -48,6 +48,8 @@ internal static class RendererEngine
             Http = network.Http,
             WebSockets = network.WebSockets,
             Cookies = network.Cookies,
+            // localStorage in memory, per renderer process.
+            Storage = new MemoryStorageBackend(),
             HttpCache = network.Cache,
             // The Cache API in the renderer's memory: the sandbox gives it no folder to write to.
             CacheStore = new MemoryCacheStore(),

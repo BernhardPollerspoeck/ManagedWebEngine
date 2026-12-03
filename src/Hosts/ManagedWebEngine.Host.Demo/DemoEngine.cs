@@ -20,8 +20,8 @@ using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
-using ManagedWebEngine.WebApi.Storage;
 using ManagedWebEngine.UrlCheck;
+using ManagedWebEngine.WebApi.Storage;
 
 namespace ManagedWebEngine.Host.Demo;
 
@@ -43,6 +43,7 @@ internal static class DemoEngine
             Http = new HttpClientTransport(),
             WebSockets = new ClientWebSocketTransport(),
             Cookies = new InMemoryCookieStore(),
+            Storage = new FileStorageBackend(StorageFolder),
             HttpCache = new MemoryHttpCache(),
             CacheStore = new MemoryCacheStore(),
             Html = new AngleSharpHtmlParser(),
@@ -65,6 +66,10 @@ internal static class DemoEngine
             UrlCheck = urlCheck,
         });
     }
+
+    /// <summary>The folder of the demo's localStorage: one JSON file per origin under its app-data folder.</summary>
+    public static string StorageFolder { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "Storage");
 
     /// <summary>
     /// Starts the engine out of process: a renderer program (next to the demo, with the system fonts like <see cref="Start"/>)

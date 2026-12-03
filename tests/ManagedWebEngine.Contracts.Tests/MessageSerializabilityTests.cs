@@ -75,6 +75,19 @@ public sealed class MessageSerializabilityTests
         Assert.Equal(original, copy);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Media_fullscreen_request_travels_with_its_direction_over_the_wire(bool fullscreen)
+    {
+        var request = new MediaFullscreenRequested(new PageId(4), fullscreen);
+
+        var json = IpcSerializer.Serialize(request);
+
+        Assert.Contains("\"$type\":\"MediaFullscreenRequested\"", System.Text.Encoding.UTF8.GetString(json), StringComparison.Ordinal);
+        Assert.Equal(request, IpcSerializer.DeserializeEngineMessage(json));
+    }
+
     [Fact]
     public void Page_crashed_travels_with_its_reason_over_the_wire()
     {

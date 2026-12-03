@@ -1,4 +1,5 @@
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
 
@@ -12,11 +13,16 @@ internal sealed class Engine : IAsyncDisposable
     private readonly EngineThread _thread;
     private readonly Dictionary<PageId, Page> _pages = [];
     private readonly ServiceWorkers? _serviceWorkers;
+    private readonly WebStorage _storage;
+
+    // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
+    private readonly HstsStore _hsts = new();
 
     public Engine(EngineServices services, InProcessConnection connection)
     {
         Services = services;
         _connection = connection;
+        _storage = new WebStorage(services.Storage);
         _serviceWorkers = services.Script is null ? null : new ServiceWorkers(services);
         _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: RenderPages, onError: ReportFault);
     }
@@ -49,7 +55,7 @@ internal sealed class Engine : IAsyncDisposable
         {
             case CreatePage create:
                 _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy, Services,
-                    _connection, _serviceWorkers);
+                    _connection, _hsts, _storage, _serviceWorkers);
                 _connection.Publish(new PageCreated(create.Page));
                 break;
 

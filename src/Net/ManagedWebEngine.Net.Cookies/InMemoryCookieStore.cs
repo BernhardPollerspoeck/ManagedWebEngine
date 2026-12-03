@@ -45,6 +45,7 @@ public sealed class InMemoryCookieStore : ICookieStore
                 .Where(e => e.Cookie.HostOnly ? host == e.Cookie.Domain : DomainMatches(host, e.Cookie.Domain))
                 .Where(e => PathMatches(url.Path, e.Cookie.Path))
                 .Where(e => secure || !e.Cookie.Secure)
+                .Where(e => !context.FromScript || !e.Cookie.HttpOnly)
                 .Where(e => e.Cookie.SameSite switch
                 {
                     CookieSameSite.Strict => sameSite,
@@ -141,6 +142,11 @@ public sealed class InMemoryCookieStore : ICookieStore
         }
 
         var path = parsed.Path ?? DefaultPath(url);
+        if (parsed.HttpOnly && context.FromScript)
+        {
+            return;
+        }
+
         if (parsed.Secure && !secureOrigin)
         {
             return;
@@ -186,6 +192,12 @@ public sealed class InMemoryCookieStore : ICookieStore
             var expired = expires <= now;
             if (index >= 0)
             {
+                // A script must not replace (or delete) an HttpOnly cookie (RFC 6265bis, section 5.7).
+                if (context.FromScript && _entries[index].Cookie.HttpOnly)
+                {
+                    return;
+                }
+
                 if (expired)
                 {
                     _entries.RemoveAt(index);
