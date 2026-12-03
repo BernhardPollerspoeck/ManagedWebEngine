@@ -57,6 +57,7 @@ internal sealed partial class JintRealm : IScriptRealm
         _engine = new Engine(engineOptions =>
         {
             engineOptions.EnableModules(new HostModuleLoader(this));
+            engineOptions.UseHostFactory(_ => new CompilationCheckingHost(options.Host));
             if (options.Cancellation.CanBeCanceled)
             {
                 engineOptions.CancellationToken(options.Cancellation);
