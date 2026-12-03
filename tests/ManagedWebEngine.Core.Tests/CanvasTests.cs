@@ -1,6 +1,9 @@
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Gpu;
+using ManagedWebEngine.Gpu.WebGl;
+using ManagedWebEngine.Gpu.WebGl.Tests;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Layout;
@@ -93,6 +96,46 @@ public sealed class CanvasTests
         Assert.Equal("\"null null function true\"", answer.Result?.Json);
     }
 
+    [Fact]
+    public async Task WebGL_calls_reach_the_validation_layer_and_its_errors_reach_the_script()
+    {
+        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend());
+
+        await session.SendAsync(new EvaluateScript(Page, 1, """
+            const c = document.createElement('canvas');
+            const gl = c.getContext('webgl', { preserveDrawingBuffer: true });
+            const other = document.createElement('canvas').getContext('experimental-webgl');
+            const r = [gl instanceof WebGLRenderingContext, gl === c.getContext('webgl'), c.getContext('2d') === null,
+              gl.drawingBufferWidth, gl.getContextAttributes().preserveDrawingBuffer, gl.TRIANGLES, WebGLRenderingContext.FLOAT];
+            const buffer = gl.createBuffer();
+            r.push(buffer instanceof WebGLBuffer, gl.isBuffer(buffer));
+            gl.bindBuffer(0x1234, buffer);
+            r.push(gl.getError() === gl.INVALID_ENUM, gl.getError());
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+            r.push(gl.getParameter(gl.ARRAY_BUFFER_BINDING) === buffer, gl.isBuffer(buffer));
+            other.bindBuffer(other.ARRAY_BUFFER, buffer);
+            r.push(other.getError() === other.INVALID_OPERATION);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1]), gl.STATIC_DRAW);
+            r.push(gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE));
+            const shader = gl.createShader(gl.VERTEX_SHADER);
+            gl.shaderSource(shader, 'attribute vec4 webgl_p; void main() { gl_Position = webgl_p; }');
+            gl.compileShader(shader);
+            r.push(gl.getShaderParameter(shader, gl.COMPILE_STATUS), String(gl.getExtension('webgl_lose_context')));
+            r.join(' ')
+            """, true, false, null));
+        var answer = await session.AnswerAsync(1);
+
+        Assert.Null(answer.Exception);
+        Assert.Equal("\"true true true 300 true 4 5126 true false true 0 true true true 24 false [object WEBGL_lose_context]\"", answer.Result?.Json);
+    }
+
+    // The real validation layer over the fake GL of the WebGL tests: no driver, but every check and binding runs.
+    private sealed class FakeWebGlBackend : IWebGlBackend
+    {
+        public IWebGlContext? CreateContext(int width, int height, WebGlContextAttributes attributes) =>
+            new WebGlContext(new FakeGles(), width, height, attributes, () => { }, () => { });
+    }
+
     private sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
@@ -111,9 +154,9 @@ public sealed class CanvasTests
         }
 
         /// <summary>The page loaded, its frame after load state Complete received and acknowledged: from here on the page is idle.</summary>
-        public static async Task<Session> OpenAsync(CountingLayout layout)
+        public static async Task<Session> OpenAsync(CountingLayout layout, IWebGlBackend? webGl = null)
         {
-            var session = new Session(InProcessEngine.Start(Services(layout)), layout);
+            var session = new Session(InProcessEngine.Start(Services(layout) with { WebGl = webGl }), layout);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(Html)));
             var complete = false;

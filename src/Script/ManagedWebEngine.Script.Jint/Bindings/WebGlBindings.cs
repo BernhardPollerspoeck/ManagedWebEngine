@@ -115,8 +115,8 @@ internal sealed partial class WebGlBindings
         Do("vertexAttribDivisor", (c, a) => c.VertexAttribDivisor(I(a[0]), I(a[1])));
         Def("readPixels", (c, a) =>
         {
-            var length = (int)TypeConverter.ToNumber(a[6]);
-            var pixels = new byte[Math.Max(length, 0)];
+            // The view's own bytes go in, so the pixels outside the framebuffer keep what they were.
+            var pixels = Bytes(a[6]);
             c.ReadPixels(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), pixels, Kind(a[7]));
             return engine.Intrinsics.Uint8Array.Construct(pixels);
         });

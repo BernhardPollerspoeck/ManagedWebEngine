@@ -198,7 +198,7 @@ internal sealed partial class WebGlBindings
             readPixels(x, y, width, height, format, type, pixels) {
               if (pixels === null || pixels === undefined) throw new TypeError("Failed to execute 'readPixels' on 'WebGLRenderingContext': parameter 7 is not of type 'ArrayBufferView'.");
               const target = bytesOf(pixels);
-              const result = native.readPixels(P(this).canvas, x, y, width, height, format, type, target.length, kindOf(pixels));
+              const result = native.readPixels(P(this).canvas, x, y, width, height, format, type, target, kindOf(pixels));
               target.set(result.subarray(0, target.length));
             }
             getActiveAttrib(program, index) { return info(native.getActiveAttrib(P(this).canvas, program, index)); }
