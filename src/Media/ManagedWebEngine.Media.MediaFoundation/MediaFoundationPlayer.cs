@@ -293,7 +293,8 @@ internal sealed class MediaFoundationPlayer : IMediaPlayer
                     if (mediaEvent == MF.EventLoadedMetadata && _state == MediaPlayerState.Opening)
                     {
                         _state = _playRequested ? MediaPlayerState.Playing : MediaPlayerState.Paused;
-                        _stablePosition = _playRequested ? null : 0;
+                        // A seek while opening keeps its target; otherwise the position starts at 0.
+                        _stablePosition = _playRequested ? null : _stablePosition ?? 0;
                     }
                 }
 

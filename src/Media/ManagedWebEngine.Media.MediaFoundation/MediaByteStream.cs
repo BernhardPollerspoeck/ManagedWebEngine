@@ -16,7 +16,7 @@ namespace ManagedWebEngine.Media.MediaFoundation;
 internal sealed partial class MediaByteStream(IMediaByteSource source, CancellationToken cancellationToken) : IMFByteStream
 {
     private const uint IsReadable = 0x1;
-    private const uint IsSeekable = 0x2;
+    private const uint IsSeekable = 0x4; // MFBYTESTREAM_IS_SEEKABLE (0x2 is IS_WRITABLE)
     private const ulong UnknownLength = ulong.MaxValue;
 
     private readonly Lock _lock = new();

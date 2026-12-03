@@ -16,27 +16,27 @@ public sealed class MediaFoundationBackend : IMediaBackend
 {
     private static readonly Lazy<int> Started = new(Start);
 
-    private readonly Lock _lock = new();
-    private IMFMediaEngine? _probe;
-
     public MediaSupport CanPlayType(string mimeType)
     {
         ArgumentNullException.ThrowIfNull(mimeType);
         try
         {
-            IMFMediaEngine probe;
-            lock (_lock)
+            // A media engine without a source answers canPlayType as HTMLMediaElement does. It lives only for this call and
+            // is shut down before its last release, as the Media Engine expects, so the backend holds nothing between calls.
+            var probe = CreateEngine(new MediaEngineNotify((_, _, _) => { }), dxgiManager: 0);
+            try
             {
-                // A media engine without a source answers canPlayType as HTMLMediaElement does.
-                probe = _probe ??= CreateEngine(new MediaEngineNotify((_, _, _) => { }), dxgiManager: 0);
+                return probe.CanPlayType(mimeType) switch
+                {
+                    2 => MediaSupport.Probably,
+                    1 => MediaSupport.Maybe,
+                    _ => MediaSupport.No,
+                };
             }
-
-            return probe.CanPlayType(mimeType) switch
+            finally
             {
-                2 => MediaSupport.Probably,
-                1 => MediaSupport.Maybe,
-                _ => MediaSupport.No,
-            };
+                probe.Shutdown();
+            }
         }
         catch (Exception exception) when (exception is COMException or DllNotFoundException or EntryPointNotFoundException)
         {
