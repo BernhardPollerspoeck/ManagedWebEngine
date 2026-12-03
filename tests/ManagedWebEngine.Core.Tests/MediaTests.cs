@@ -1,0 +1,292 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using ManagedWebEngine.Compositor;
+using ManagedWebEngine.Contracts.Tests.Net;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Layout.Block;
+using ManagedWebEngine.Layout.Inline;
+using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.Jint;
+using ManagedWebEngine.TestDoubles;
+using ManagedWebEngine.Text.HarfBuzz;
+using ManagedWebEngine.Text.Unicode;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// The video and audio elements through the real stack (#1202) with the test media backend: the resource fetched with Range
+/// requests from a local server, the events in the standard's order, seeking, the end, autoplay, source selection and the
+/// engine-drawn controls.
+/// </summary>
+public sealed partial class MediaTests
+{
+    private const int Width = 400;
+    private const int Height = 300;
+    private static readonly PageId Page = new(1);
+    private static readonly byte[] Clip = TestMediaBackend.CreateResource(64, 36, 2, padding: 10_000);
+
+    // Every media event of every media element, in order, as "id:type".
+    private const string Logger = """
+        <script>
+          window.log = [];
+          for (const el of document.querySelectorAll('video, audio')) {
+            for (const type of ['loadstart', 'progress', 'suspend', 'abort', 'error', 'emptied', 'stalled', 'loadedmetadata',
+              'loadeddata', 'canplay', 'canplaythrough', 'playing', 'waiting', 'seeking', 'seeked', 'ended', 'durationchange',
+              'timeupdate', 'play', 'pause', 'ratechange', 'resize', 'volumechange']) {
+              el.addEventListener(type, () => log.push(el.id + ':' + type));
+            }
+          }
+        </script>
+        """;
+
+    [Fact]
+    public async Task A_video_loads_with_range_requests_and_fires_the_events_in_order_through_play_seek_and_ended()
+    {
+        await using var session = await Session.OpenAsync("""
+            <video id="v" src="/clip.test" controls width="320" height="180"></video>
+            """);
+
+        var loaded = await session.WaitForAsync("log.join()", "v:canplaythrough", contains: true);
+        Assert.Equal("v:loadstart,v:durationchange,v:loadedmetadata,v:loadeddata,v:progress,v:canplay,v:canplaythrough", loaded);
+        Assert.Equal("""[2,4,2,64,36,"http"]""", await session.EvaluateAsync(
+            "[v.duration, v.readyState, v.networkState, v.videoWidth, v.videoHeight, v.currentSrc.slice(0, 4)]"
+                .Replace("v.", "document.getElementById('v').", StringComparison.Ordinal)));
+
+        // The backend read the header and the "index" at the end: two Range requests, nothing without a range.
+        var ranges = session.Server.Received.Where(r => r.Target == "/clip.test").Select(r => r.Header("Range")).ToList();
+        Assert.Equal(["bytes=0-63", $"bytes={Clip.Length - 16}-{Clip.Length - 1}"], ranges);
+
+        await session.EvaluateAsync("log.length = 0; document.getElementById('v').play(); 0");
+        Assert.Equal("v:play,v:playing", await session.WaitForAsync("log.join()", "v:playing", contains: true));
+
+        await session.EvaluateAsync("log.length = 0; document.getElementById('v').currentTime = 1; 0");
+        Assert.Equal("v:seeking,v:timeupdate,v:seeked", await session.WaitForAsync("log.join()", "v:seeked", contains: true));
+        Assert.Equal("[1,false]", await session.EvaluateAsync("[document.getElementById('v').currentTime, document.getElementById('v').seeking]"));
+
+        await session.EvaluateAsync("log.length = 0; 0");
+        session.Backend.Players.Single().Advance(5);
+        Assert.Equal("v:timeupdate,v:timeupdate,v:pause,v:ended", await session.WaitForAsync("log.join()", "v:ended", contains: true));
+        Assert.Equal("[true,true,2]", await session.EvaluateAsync(
+            "[document.getElementById('v').ended, document.getElementById('v').paused, document.getElementById('v').currentTime]"));
+    }
+
+    [Fact]
+    public async Task Autoplay_plays_only_muted_and_source_children_are_chosen_by_canPlayType()
+    {
+        await using var session = await Session.OpenAsync("""
+            <video id="loud" src="/clip.test" autoplay></video>
+            <video id="quiet" src="/clip.test" autoplay muted></video>
+            <video id="picked"><source src="/clip.webm" type="video/webm"><source src="/clip.test" type="video/x-mwe-test"></video>
+            <audio id="none"><source src="/clip.webm" type="video/webm"></audio>
+            """);
+
+        await session.WaitForAsync("log.join()", "quiet:playing", contains: true);
+        await session.WaitForAsync("log.join()", "picked:canplaythrough", contains: true);
+        await session.WaitForAsync("log.join()", "loud:canplaythrough", contains: true);
+
+        Assert.Equal("""[true,false,"/clip.test",4,"","probably","maybe"]""", await session.EvaluateAsync("""
+            [document.getElementById('loud').paused, document.getElementById('quiet').paused,
+             new URL(document.getElementById('picked').currentSrc).pathname, document.getElementById('none').error.code,
+             document.getElementById('none').canPlayType('video/webm'), document.getElementById('none').canPlayType('video/x-mwe-test'),
+             document.getElementById('none').canPlayType('video/mp4; codecs="avc1"')]
+            """));
+        Assert.DoesNotContain(session.Server.Received, r => r.Target == "/clip.webm");
+    }
+
+    [Fact]
+    public async Task The_controls_play_and_pause_on_a_click_seek_on_the_timeline_and_ask_the_host_for_fullscreen()
+    {
+        // The video's content box is 320×180 at the top left; its control bar is the bottom 40 px.
+        await using var session = await Session.OpenAsync("""
+            <video id="v" src="/clip.test" controls style="display:block;width:320px;height:180px"></video>
+            """);
+        await session.WaitForAsync("log.join()", "v:canplaythrough", contains: true);
+        var parts = MediaControlsLayout.Parts(new Primitives.Size(320, 180), video: true).ToDictionary(p => p.Part, p => p.Rect);
+
+        await session.ClickAsync(Center(parts[MediaControlPart.PlayPause]));
+        await session.WaitForAsync("document.getElementById('v').paused", "false");
+        await session.ClickAsync(Center(parts[MediaControlPart.PlayPause]));
+        await session.WaitForAsync("document.getElementById('v').paused", "true");
+
+        var timeline = parts[MediaControlPart.Timeline];
+        await session.ClickAsync(new Primitives.Point(timeline.X + timeline.Width * 0.75f, timeline.Y + timeline.Height / 2));
+        await session.WaitForAsync("log.join()", "v:seeked", contains: true);
+        var time = double.Parse(await session.EvaluateAsync("document.getElementById('v').currentTime"), CultureInfo.InvariantCulture);
+        Assert.Equal(1.5, time, 1);
+
+        await session.ClickAsync(Center(parts[MediaControlPart.Mute]));
+        await session.WaitForAsync("document.getElementById('v').muted", "true");
+
+        var fullscreen = session.NextMessageAsync<MediaFullscreenRequested>();
+        await session.ClickAsync(Center(parts[MediaControlPart.Fullscreen]));
+        Assert.Equal(new MediaFullscreenRequested(Page, true), await fullscreen);
+
+        Assert.Equal(["Play", "Pause", "Seek"], session.Backend.Players.Single().Calls.Select(c => c.Split(' ')[0]).ToList());
+    }
+
+    private static Primitives.Point Center(Primitives.Rect rect) => new(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
+
+    [GeneratedRegex(@"^bytes=(\d+)-(\d+)$")]
+    private static partial Regex RangePattern();
+
+    // The page, and the clip with Range support (206 with Content-Range); a request without Range gets the whole clip.
+    private static byte[] Serve(ReceivedRequest request, string body)
+    {
+        if (request.Target == "/")
+        {
+            return LocalHttpServer.Response("HTTP/1.1 200 OK", body, ("Content-Type", "text/html"));
+        }
+
+        if (request.Target != "/clip.test")
+        {
+            return LocalHttpServer.Response("HTTP/1.1 404 Not Found", "");
+        }
+
+        if (request.Header("Range") is { } range && RangePattern().Match(range) is { Success: true } match)
+        {
+            var start = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+            var end = Math.Min(Clip.Length - 1, int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
+            return LocalHttpServer.Response("HTTP/1.1 206 Partial Content", Clip[start..(end + 1)],
+                ("Content-Type", TestMediaBackend.VideoType), ("Content-Range", $"bytes {start}-{end}/{Clip.Length}"));
+        }
+
+        return LocalHttpServer.Response("HTTP/1.1 200 OK", Clip, ("Content-Type", TestMediaBackend.VideoType));
+    }
+
+    private sealed class Session : IAsyncDisposable
+    {
+        private readonly IEngineConnection _connection;
+        private readonly IAsyncEnumerator<EngineMessage> _messages;
+        private readonly CancellationTokenSource _timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        private readonly List<EngineMessage> _seen = [];
+        private long _requestId;
+        private long _time = 10_000;
+
+        private Session(IEngineConnection connection, LocalHttpServer server, TestMediaBackend backend)
+        {
+            _connection = connection;
+            Server = server;
+            Backend = backend;
+            _timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            _messages = connection.ReadMessagesAsync(_timeout.Token).GetAsyncEnumerator(_timeout.Token);
+        }
+
+        public LocalHttpServer Server { get; }
+
+        public TestMediaBackend Backend { get; }
+
+        public static async Task<Session> OpenAsync(string body)
+        {
+            var html = "<!DOCTYPE html><style>body{margin:0}</style>" + body + Logger;
+            var server = LocalHttpServer.Respond(request => Serve(request, html));
+            var backend = new TestMediaBackend();
+            var session = new Session(InProcessEngine.Start(Services(backend)), server, backend);
+            await session.SendAsync(new CreatePage(Page, Width, Height, 1));
+            await session.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/")));
+            await session.NextMessageAsync<LoadStateChanged>(m => m.State == LoadState.Complete);
+            return session;
+        }
+
+        public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
+
+        public async Task<string> EvaluateAsync(string expression)
+        {
+            var id = ++_requestId;
+            await SendAsync(new EvaluateScript(Page, id, expression, true, true, null));
+            var answer = await NextMessageAsync<ScriptEvaluated>(m => m.RequestId == id);
+            Assert.Null(answer.Exception);
+            return answer.Result?.Json ?? string.Empty;
+        }
+
+        /// <summary>Evaluates the expression until its JSON (a string without its quotes) equals, or contains, the expected text.</summary>
+        public async Task<string> WaitForAsync(string expression, string expected, bool contains = false)
+        {
+            while (true)
+            {
+                var json = await EvaluateAsync(expression);
+                var value = json.Length >= 2 && json[0] == '"' ? json[1..^1] : json;
+                if (contains ? value.Contains(expected, StringComparison.Ordinal) : value == expected)
+                {
+                    return value;
+                }
+
+                await Task.Delay(10, _timeout.Token);
+            }
+        }
+
+        public async Task ClickAsync(Primitives.Point point)
+        {
+            _time += 1000;
+            await SendAsync(new PointerInput(Page, PointerAction.Down, point.X, point.Y, MouseButton.Left, MouseButtons.Left, Modifiers.None, _time));
+            await SendAsync(new PointerInput(Page, PointerAction.Up, point.X, point.Y, MouseButton.Left, MouseButtons.None, Modifiers.None, _time + 50));
+        }
+
+        /// <summary>The next message of the type that matches (also one that arrived while waiting for another); frames are acknowledged.</summary>
+        public async Task<T> NextMessageAsync<T>(Func<T, bool>? matches = null) where T : EngineMessage
+        {
+            var seen = _seen.OfType<T>().FirstOrDefault(m => matches?.Invoke(m) ?? true);
+            if (seen is not null)
+            {
+                _seen.Remove(seen);
+                return seen;
+            }
+
+            while (await _messages.MoveNextAsync())
+            {
+                var message = _messages.Current;
+                if (message is FrameReady frame)
+                {
+                    await SendAsync(new FrameAck(Page, frame.FrameId));
+                }
+
+                if (message is T typed && (matches?.Invoke(typed) ?? true))
+                {
+                    return typed;
+                }
+
+                if (message is MediaFullscreenRequested)
+                {
+                    _seen.Add(message);
+                }
+            }
+
+            throw new InvalidOperationException("The engine ended before the message.");
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _messages.DisposeAsync();
+            await _connection.DisposeAsync();
+            await Server.DisposeAsync();
+            _timeout.Dispose();
+        }
+    }
+
+    private static EngineServices Services(TestMediaBackend backend)
+    {
+        var paint = new SkiaPaintBackend();
+        return Fakes.Services() with
+        {
+            Http = new Net.HttpClient.HttpClientTransport(),
+            Html = new AngleSharpHtmlParser(),
+            CssParser = new AngleSharpCssParser(),
+            StyleEngine = parser => new AngleSharpStyleEngine(parser),
+            Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
+            Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
+            LineBreaker = new UnicodeLineBreaker(),
+            BidiResolver = new UnicodeBidiResolver(),
+            Layout = services => new LayoutEngine(services),
+            FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
+                new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
+            PaintPhase = new PaintPhase(),
+            Paint = paint,
+            Compositor = new LayerCompositor(paint),
+            Script = new JintScriptEngine(),
+            Media = backend,
+        };
+    }
+}

@@ -715,14 +715,15 @@ internal sealed class BrowsingContext : IDisposable
         // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them.
         CreateChildren(document, baseUrl);
 
-        // The media elements start their resource selection; their loads do not delay the load event (#1202).
-        _page.Media.Discover(this, document);
-
         // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
         // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _scriptsReady = true;
+
+        // The media elements of the parsed document start their resource selection, so the listeners its scripts added hear
+        // every event; their loads do not delay the load event (#1202).
+        _page.Media.Discover(this, document);
         FireLoadEvent(document, new Event("DOMContentLoaded") { Bubbles = true, IsTrusted = true });
         _page.RequestFrame();
 
