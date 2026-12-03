@@ -64,6 +64,20 @@ public abstract class WebSocketTransportContract
         Assert.Contains(close.CloseCode, new int?[] { null, 1000 });
     }
 
+    [Fact]
+    public async Task Close_while_a_receive_waits_ends_with_the_servers_close_frame()
+    {
+        await using var server = await LocalWebSocketServer.StartAsync();
+        await using var connection = await Connect(server.Url("/echo"));
+
+        // As the network process does: the receive runs while the close goes out.
+        var receiving = connection.ReceiveAsync(Token);
+        await connection.CloseAsync(3002, "while receiving", Token);
+        var close = await receiving;
+
+        Assert.Equal((WebSocketMessageType.Close, 3002, "while receiving"), (close.Type, close.CloseCode, close.CloseReason));
+    }
+
     [Theory]
     [InlineData(1000, "normal")]
     [InlineData(1011, "server error")]

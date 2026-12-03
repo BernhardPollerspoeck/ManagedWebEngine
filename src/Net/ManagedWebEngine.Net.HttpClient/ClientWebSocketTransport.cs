@@ -83,6 +83,11 @@ public sealed class ClientWebSocketTransport : IWebSocketTransport
 
     private sealed class Connection(ClientWebSocket socket, Url url, HeaderList headers) : IWebSocketConnection
     {
+        // Set before this side's close frame goes out. ClientWebSocket marks its close frame as sent only once the write is
+        // done, so a receive running at the same time (the network process receives while it closes) can take the server's
+        // answer while the socket still says CloseReceived; answering that would send a second close frame.
+        private volatile bool _closeStarted;
+
         public string Subprotocol => socket.SubProtocol ?? string.Empty;
 
         public string Extensions { get; } = headers.Get("Sec-WebSocket-Extensions") ?? string.Empty;
@@ -143,7 +148,7 @@ public sealed class ClientWebSocketTransport : IWebSocketTransport
         {
             var status = socket.CloseStatus;
             var reason = socket.CloseStatusDescription ?? string.Empty;
-            if (socket.State == WebSocketState.CloseReceived)
+            if (socket.State == WebSocketState.CloseReceived && !_closeStarted)
             {
                 await socket.CloseOutputAsync(status ?? WebSocketCloseStatus.Empty, status is null or WebSocketCloseStatus.Empty ? null : reason,
                     cancellationToken).ConfigureAwait(false);
@@ -155,6 +160,7 @@ public sealed class ClientWebSocketTransport : IWebSocketTransport
 
         public async Task CloseAsync(int? code, string reason, CancellationToken cancellationToken)
         {
+            _closeStarted = true;
             try
             {
                 // ClientWebSocket cannot send a close frame without a code (it would put 1005 on the wire, which servers
