@@ -74,9 +74,13 @@ internal sealed class IndexedDbOrigin(string origin, IIndexedDbPersistence? pers
         if (!_databases.TryGetValue(name, out var database))
         {
             _databases[name] = database = new MemoryIndexedDb(name, persistence is null ? null : changes => persistence.Append(name, changes));
-            if (persistence?.Read(name) is { Count: > 0 } changes)
+            if (persistence?.Read(name) is { Count: > 0 } blocks)
             {
-                database.Replay(changes);
+                var replayed = database.Replay(blocks);
+                if (replayed < blocks.Count)
+                {
+                    persistence.Keep(name, replayed);
+                }
             }
         }
 
@@ -89,7 +93,11 @@ internal interface IIndexedDbPersistence
 {
     IEnumerable<string> Names();
 
-    IReadOnlyList<IndexedDbChange> Read(string name);
+    /// <summary>The changes of the committed transactions of the database, one list per transaction, in order.</summary>
+    IReadOnlyList<IReadOnlyList<IndexedDbChange>> Read(string name);
+
+    /// <summary>Cuts the log of the database back to its first <paramref name="blocks"/> transactions (the rest did not replay).</summary>
+    void Keep(string name, int blocks);
 
     void Append(string name, IReadOnlyList<IndexedDbChange> changes);
 
@@ -150,29 +158,62 @@ internal sealed class MemoryIndexedDb(string name, Action<IReadOnlyList<IndexedD
 
     public IIndexedDbTransaction Begin(bool versionChange) => new Transaction(this, versionChange);
 
-    /// <summary>Applies logged changes, as one committed transaction that is not logged again.</summary>
-    public void Replay(IReadOnlyList<IndexedDbChange> changes)
+    /// <summary>
+    /// Applies logged transactions, each as a committed transaction that is not logged again, and returns how many applied:
+    /// the first one that does not fit the state before it (a damaged log) is undone and ends the replay.
+    /// </summary>
+    public int Replay(IReadOnlyList<IReadOnlyList<IndexedDbChange>> blocks)
     {
-        var transaction = new Transaction(this, versionChange: true) { Replaying = true };
-        foreach (var change in changes)
+        for (var i = 0; i < blocks.Count; i++)
         {
-            switch (change)
+            var transaction = new Transaction(this, versionChange: true) { Replaying = true };
+            try
             {
-                case SetVersionChange c: transaction.SetVersion(c.Version); break;
-                case CreateStoreChange c: transaction.CreateStore(c.Name, c.KeyPath, c.AutoIncrement); break;
-                case DeleteStoreChange c: transaction.DeleteStore(c.Name); break;
-                case RenameStoreChange c: transaction.RenameStore(c.Name, c.NewName); break;
-                case CreateIndexChange c: transaction.CreateIndex(c.Store, c.Index, c.Entries); break;
-                case DeleteIndexChange c: transaction.DeleteIndex(c.Store, c.Name); break;
-                case RenameIndexChange c: transaction.RenameIndex(c.Store, c.Name, c.NewName); break;
-                case GenerateKeyChange c: transaction.GenerateKey(c.Store); break;
-                case PutChange c: transaction.Put(c.Store, c.Key, c.Value, c.IndexKeys, noOverwrite: false); break;
-                case DeleteChange c: transaction.Delete(c.Store, c.Range); break;
-                case ClearChange c: transaction.Clear(c.Store); break;
+                foreach (var change in blocks[i])
+                {
+                    Apply(transaction, change);
+                }
             }
+            catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException or ArgumentException)
+            {
+                transaction.Abort();
+                return i;
+            }
+
+            transaction.Commit();
         }
 
-        transaction.Commit();
+        return blocks.Count;
+    }
+
+    private static void Apply(Transaction transaction, IndexedDbChange change)
+    {
+        switch (change)
+        {
+            case SetVersionChange c: transaction.SetVersion(c.Version); break;
+            case CreateStoreChange c: transaction.CreateStore(c.Name, c.KeyPath, c.AutoIncrement); break;
+            case DeleteStoreChange c: transaction.DeleteStore(c.Name); break;
+            case RenameStoreChange c: transaction.RenameStore(c.Name, c.NewName); break;
+            case CreateIndexChange c:
+                if (!transaction.CreateIndex(c.Store, c.Index, c.Entries))
+                {
+                    throw new InvalidOperationException("A logged unique index does not fit its records.");
+                }
+
+                break;
+            case DeleteIndexChange c: transaction.DeleteIndex(c.Store, c.Name); break;
+            case RenameIndexChange c: transaction.RenameIndex(c.Store, c.Name, c.NewName); break;
+            case GenerateKeyChange c: transaction.GenerateKey(c.Store); break;
+            case PutChange c:
+                if (transaction.Put(c.Store, c.Key, c.Value, c.IndexKeys, noOverwrite: false) != IndexedDbPutResult.Stored)
+                {
+                    throw new InvalidOperationException("A logged record does not fit its unique indexes.");
+                }
+
+                break;
+            case DeleteChange c: transaction.Delete(c.Store, c.Range); break;
+            case ClearChange c: transaction.Clear(c.Store); break;
+        }
     }
 
     private IndexedDbStoreSchema[] Schema() =>
@@ -514,22 +555,37 @@ internal sealed class MemoryIndexedDb(string name, Action<IReadOnlyList<IndexedD
         public void Commit() => Locked(() =>
         {
             RequireOpen();
-            _finished = true;
-            if (!Replaying && _changes.Count > 0)
+            if (!Replaying && _changes.Count > 0 && database._committed is { } committed)
             {
-                database._committed?.Invoke(_changes);
+                try
+                {
+                    committed(_changes);
+                }
+                catch
+                {
+                    // Not kept (e.g. the disk is full): the transaction is undone, so memory and the log agree.
+                    Undo();
+                    throw;
+                }
             }
+
+            _finished = true;
         });
 
         public void Abort() => Locked(() =>
         {
             RequireOpen();
+            Undo();
+        });
+
+        private void Undo()
+        {
             _finished = true;
             for (var i = _undo.Count - 1; i >= 0; i--)
             {
                 _undo[i]();
             }
-        });
+        }
 
         private IndexedDbRecord? Step(StoreData data, string? index, IndexedDbKeyRange? range, IndexedDbDirection direction, IndexedDbKey? key,
             IndexedDbKey? primaryKey, IndexedDbKey? target, IndexedDbKey? targetPrimaryKey)

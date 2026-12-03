@@ -4,16 +4,21 @@ using System.Security.Cryptography;
 namespace ManagedWebEngine.WebApi.Storage;
 
 /// <summary>
-/// The IndexedDB databases of an engine as append-only logs in <c>folder</c>: one subfolder per origin, one file per database
-/// (<c>&lt;escaped name&gt;.idblog</c>, created by the first committed transaction). Every committed transaction appends one
-/// block (its length, the first four bytes of their SHA-256 and its changes in a binary form) and flushes it to disk; a database is read by
-/// replaying its blocks when it is first opened. A block cut short by a crash, or one whose checksum does not match, ends
-/// the log there: the database is as after the last complete transaction. Deleting a database deletes its file. The log is
-/// never compacted. The backend does not watch the folder: two backends on one folder do not see each other's changes.
+/// The IndexedDB databases of an engine as append-only logs in <c>folder</c>: one subfolder per origin, one file per database,
+/// both named by the SHA-256 of the origin or name in lower-case hex (so names that differ only in case, or hold characters
+/// a file name may not, get files of their own on every file system; <see cref="PathOf"/>). A log starts with a header
+/// (<c>IDB1</c>, the database's name) and is created by the first committed transaction. Every committed transaction
+/// appends one block (its length, the first four bytes of the block's SHA-256 and its changes in a binary form) and flushes
+/// it to disk; a database is read by replaying its blocks when it is first opened. A block cut short by a crash, one whose
+/// checksum does not match, and one that does not fit the blocks before it end the log there: the file is cut back to the
+/// last block that replayed, so the database is as after that transaction and later commits are appended after it.
+/// Deleting a database deletes its file. The log is never compacted. The backend does not watch the folder: two backends on
+/// one folder do not see each other's changes.
 /// </summary>
 public sealed class FileIndexedDbBackend(string folder) : IIndexedDbBackend
 {
     private const string Extension = ".idblog";
+    private static readonly byte[] Magic = "IDB1"u8.ToArray();
     private readonly Dictionary<string, IndexedDbOrigin> _origins = new(StringComparer.Ordinal);
 
     /// <summary>The folder of the logs.</summary>
@@ -27,7 +32,7 @@ public sealed class FileIndexedDbBackend(string folder) : IIndexedDbBackend
         {
             if (!_origins.TryGetValue(origin, out var databases))
             {
-                _origins[origin] = databases = new IndexedDbOrigin(origin, new Logs(Path.Combine(Folder, Uri.EscapeDataString(origin))));
+                _origins[origin] = databases = new IndexedDbOrigin(origin, new Logs(Path.Combine(Folder, FileName(origin))));
             }
 
             return databases;
@@ -35,35 +40,68 @@ public sealed class FileIndexedDbBackend(string folder) : IIndexedDbBackend
     }
 
     /// <summary>The log file of database <paramref name="name"/> of <paramref name="origin"/>.</summary>
-    public string PathOf(string origin, string name) =>
-        Path.Combine(Folder, Uri.EscapeDataString(origin), Uri.EscapeDataString(name) + Extension);
+    public string PathOf(string origin, string name) => Path.Combine(Folder, FileName(origin), FileName(name) + Extension);
+
+    private static string FileName(string text) => Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
 
     private sealed class Logs(string folder) : IIndexedDbPersistence
     {
-        public IEnumerable<string> Names() => Directory.Exists(folder)
-            ? Directory.EnumerateFiles(folder, "*" + Extension).Select(f => Uri.UnescapeDataString(Path.GetFileNameWithoutExtension(f))).ToArray()
-            : [];
+        // Per database: where each block read by Read ends, so Keep can cut the log back.
+        private readonly Dictionary<string, List<long>> _ends = new(StringComparer.Ordinal);
 
-        public IReadOnlyList<IndexedDbChange> Read(string name)
+        public IEnumerable<string> Names()
+        {
+            if (!Directory.Exists(folder))
+            {
+                return [];
+            }
+
+            var names = new List<string>();
+            foreach (var file in Directory.EnumerateFiles(folder, "*" + Extension))
+            {
+                try
+                {
+                    if (Header(File.ReadAllBytes(file), out _) is { } name && Path.GetFileName(file) == FileName(name) + Extension)
+                    {
+                        names.Add(name);
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+
+            return names;
+        }
+
+        public IReadOnlyList<IReadOnlyList<IndexedDbChange>> Read(string name)
         {
             var path = PathOf(name);
-            var changes = new List<IndexedDbChange>();
+            var blocks = new List<IReadOnlyList<IndexedDbChange>>();
+            var ends = _ends[name] = [];
             byte[] bytes;
             try
             {
                 if (!File.Exists(path))
                 {
-                    return changes;
+                    return blocks;
                 }
 
                 bytes = File.ReadAllBytes(path);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                return changes;
+                return blocks;
             }
 
-            var offset = 0;
+            if (Header(bytes, out var offset) != name)
+            {
+                // A damaged header (or another database's file): nothing in it can be trusted.
+                Cut(path, 0);
+                return blocks;
+            }
+
+            ends.Add(offset);
             while (offset + 8 <= bytes.Length)
             {
                 var length = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset));
@@ -82,13 +120,13 @@ public sealed class FileIndexedDbBackend(string folder) : IIndexedDbBackend
                 try
                 {
                     using var reader = new BinaryReader(new MemoryStream(block.ToArray()));
-                    var blockChanges = new List<IndexedDbChange>();
+                    var changes = new List<IndexedDbChange>();
                     while (reader.BaseStream.Position < reader.BaseStream.Length)
                     {
-                        blockChanges.Add(IndexedDbLogFormat.ReadChange(reader));
+                        changes.Add(IndexedDbLogFormat.ReadChange(reader));
                     }
 
-                    changes.AddRange(blockChanges);
+                    blocks.Add(changes);
                 }
                 catch (Exception e) when (e is EndOfStreamException or InvalidDataException or ArgumentException)
                 {
@@ -96,9 +134,24 @@ public sealed class FileIndexedDbBackend(string folder) : IIndexedDbBackend
                 }
 
                 offset += 8 + length;
+                ends.Add(offset);
             }
 
-            return changes;
+            if (offset < bytes.Length)
+            {
+                // A block cut short or damaged: cut it off, so the next commit is not appended behind bytes no replay reads.
+                Cut(path, offset);
+            }
+
+            return blocks;
+        }
+
+        public void Keep(string name, int blocks)
+        {
+            if (_ends.TryGetValue(name, out var ends) && blocks < ends.Count - 1)
+            {
+                Cut(PathOf(name), blocks == 0 ? 0 : ends[blocks]);
+            }
         }
 
         public void Append(string name, IReadOnlyList<IndexedDbChange> changes)
@@ -118,6 +171,16 @@ public sealed class FileIndexedDbBackend(string folder) : IIndexedDbBackend
             BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), Checksum(bytes));
             Directory.CreateDirectory(folder);
             using var stream = new FileStream(PathOf(name), FileMode.Append, FileAccess.Write, FileShare.Read);
+            if (stream.Length == 0)
+            {
+                var nameBytes = System.Text.Encoding.UTF8.GetBytes(name);
+                var length = new byte[4];
+                BinaryPrimitives.WriteInt32LittleEndian(length, nameBytes.Length);
+                stream.Write(Magic);
+                stream.Write(length);
+                stream.Write(nameBytes);
+            }
+
             stream.Write(header);
             stream.Write(bytes);
             stream.Flush(flushToDisk: true);
@@ -132,9 +195,49 @@ public sealed class FileIndexedDbBackend(string folder) : IIndexedDbBackend
             }
         }
 
+        /// <summary>The database name of a log's header, and where its first block starts; null for a damaged header.</summary>
+        private static string? Header(byte[] bytes, out int offset)
+        {
+            offset = 0;
+            if (bytes.Length < 8 || !bytes.AsSpan(0, 4).SequenceEqual(Magic))
+            {
+                return null;
+            }
+
+            var length = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
+            if (length < 0 || 8 + length > bytes.Length)
+            {
+                return null;
+            }
+
+            try
+            {
+                var name = new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes, 8, length);
+                offset = 8 + length;
+                return name;
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        private static void Cut(string path, long length)
+        {
+            if (length == 0)
+            {
+                File.Delete(path);
+                return;
+            }
+
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read);
+            stream.SetLength(length);
+            stream.Flush(flushToDisk: true);
+        }
+
         private static uint Checksum(ReadOnlySpan<byte> bytes) => BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(bytes));
 
-        private string PathOf(string name) => Path.Combine(folder, Uri.EscapeDataString(name) + Extension);
+        private string PathOf(string name) => Path.Combine(folder, FileName(name) + Extension);
     }
 }
 

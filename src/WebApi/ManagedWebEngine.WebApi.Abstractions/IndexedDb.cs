@@ -127,7 +127,10 @@ public interface IIndexedDbTransaction
     IndexedDbRecord? Next(string store, string? index, IndexedDbKeyRange? range, IndexedDbDirection direction, IndexedDbKey? key,
         IndexedDbKey? primaryKey, IndexedDbKey? target, IndexedDbKey? targetPrimaryKey);
 
-    /// <summary>Keeps the changes (a backend with persistence writes them now).</summary>
+    /// <summary>
+    /// Keeps the changes (a backend with persistence writes them now). If they cannot be kept (an <see cref="IOException"/>,
+    /// for example a full disk), the transaction is undone as by <see cref="Abort"/> and the exception propagates.
+    /// </summary>
     void Commit();
 
     /// <summary>Undoes every change of the transaction, the key generators and the schema included.</summary>

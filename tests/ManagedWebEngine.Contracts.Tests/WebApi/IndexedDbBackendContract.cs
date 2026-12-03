@@ -264,6 +264,20 @@ public abstract class IndexedDbBackendContract
     }
 
     [Fact]
+    public void Database_names_that_differ_only_in_case_are_two_databases()
+    {
+        var backend = CreateBackend();
+        var origin = backend.Open("https://example.com");
+        Create(origin, "Foo", t => t.CreateStore("upper", null, autoIncrement: false));
+        Create(origin, "foo", t => t.CreateStore("lower", null, autoIncrement: false), version: 2);
+
+        var reopened = Reopen(backend).Open("https://example.com");
+        Assert.Equal([new IndexedDbDatabaseInfo("Foo", 1), new IndexedDbDatabaseInfo("foo", 2)], reopened.Databases);
+        Assert.Equal(["upper"], reopened.Open("Foo").Stores.Select(s => s.Name));
+        Assert.Equal(["lower"], reopened.Open("foo").Stores.Select(s => s.Name));
+    }
+
+    [Fact]
     public void Origins_are_isolated_deleted_databases_are_gone_and_committed_data_survives_a_reopen()
     {
         var backend = CreateBackend();
@@ -316,28 +330,96 @@ public sealed class FileIndexedDbBackendContract : IndexedDbBackendContract, IDi
 
     protected override IIndexedDbBackend Reopen(IIndexedDbBackend backend) => new FileIndexedDbBackend(_folder);
 
-    [Fact]
-    public void A_block_cut_short_by_a_crash_ends_the_log_at_the_last_complete_transaction()
+    private static readonly Dictionary<string, IReadOnlyList<IndexedDbKey>> None = [];
+
+    private static void PutOne(IIndexedDbDatabase database, double key)
     {
-        var backend = new FileIndexedDbBackend(_folder);
+        var write = database.Begin(versionChange: false);
+        write.Put("s", IndexedDbKey.FromNumber(key), [1, 2, 3], None, noOverwrite: false);
+        write.Commit();
+    }
+
+    private static int CountOf(IIndexedDbDatabase database)
+    {
+        var read = database.Begin(versionChange: false);
+        var count = read.Count("s", null, null);
+        read.Commit();
+        return count;
+    }
+
+    private IIndexedDbDatabase CreateWithStore(FileIndexedDbBackend backend)
+    {
         var database = backend.Open("https://example.com").Open("db");
         var upgrade = database.Begin(versionChange: true);
         upgrade.SetVersion(1);
         upgrade.CreateStore("s", null, autoIncrement: false);
         upgrade.Commit();
-        var write = database.Begin(versionChange: false);
-        write.Put("s", IndexedDbKey.FromNumber(1), [1, 2, 3], new Dictionary<string, IReadOnlyList<IndexedDbKey>>(), noOverwrite: false);
-        write.Commit();
+        return database;
+    }
 
+    [Fact]
+    public void A_block_cut_short_by_a_crash_is_cut_off_so_later_commits_survive()
+    {
+        var backend = new FileIndexedDbBackend(_folder);
+        PutOne(CreateWithStore(backend), 1);
         var path = backend.PathOf("https://example.com", "db");
-        var bytes = File.ReadAllBytes(path);
-        File.WriteAllBytes(path, bytes[..^3]);
+        File.WriteAllBytes(path, File.ReadAllBytes(path)[..^3]);
 
         var reopened = new FileIndexedDbBackend(_folder).Open("https://example.com").Open("db");
         Assert.Equal(1, reopened.Version);
-        var read = reopened.Begin(versionChange: false);
-        Assert.Equal(0, read.Count("s", null, null));
+        Assert.Equal(0, CountOf(reopened));
+        PutOne(reopened, 2);
+        PutOne(reopened, 3);
+
+        Assert.Equal(2, CountOf(new FileIndexedDbBackend(_folder).Open("https://example.com").Open("db")));
+    }
+
+    [Fact]
+    public void A_logged_transaction_that_does_not_fit_ends_the_replay_and_is_cut_off()
+    {
+        // Two backends on one folder (which the backend does not support): the second deletes the store, then the first,
+        // which still has it, logs a record into it. That record cannot replay.
+        var first = CreateWithStore(new FileIndexedDbBackend(_folder));
+        var second = new FileIndexedDbBackend(_folder).Open("https://example.com").Open("db");
+        var upgrade = second.Begin(versionChange: true);
+        upgrade.SetVersion(2);
+        upgrade.DeleteStore("s");
+        upgrade.CreateStore("other", null, autoIncrement: false);
+        upgrade.Commit();
+        PutOne(first, 1);
+
+        var reopened = new FileIndexedDbBackend(_folder).Open("https://example.com").Open("db");
+        Assert.Equal(2, reopened.Version);
+        Assert.Equal(["other"], reopened.Stores.Select(s => s.Name));
+        var write = reopened.Begin(versionChange: false);
+        write.Put("other", IndexedDbKey.FromNumber(5), [9], None, noOverwrite: false);
+        write.Commit();
+
+        var again = new FileIndexedDbBackend(_folder).Open("https://example.com").Open("db");
+        var read = again.Begin(versionChange: false);
+        Assert.Equal(1, read.Count("other", null, null));
         read.Commit();
+    }
+
+    [Fact]
+    public void A_commit_that_cannot_be_written_is_undone()
+    {
+        var backend = new FileIndexedDbBackend(_folder);
+        var database = CreateWithStore(backend);
+        var path = backend.PathOf("https://example.com", "db");
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            var write = database.Begin(versionChange: false);
+            write.Put("s", IndexedDbKey.FromNumber(1), [1], None, noOverwrite: false);
+            Assert.ThrowsAny<Exception>(write.Commit);
+            Assert.Throws<InvalidOperationException>(() => write.Count("s", null, null));
+            Assert.Equal(0, CountOf(database));
+        }
+        finally
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+        }
     }
 
     public void Dispose()
