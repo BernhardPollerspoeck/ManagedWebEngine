@@ -79,12 +79,25 @@ public sealed class TestharnessResultTests
     [Fact]
     public void The_crash_line_of_testharness_js_parses_as_a_harness_error()
     {
-        var result = TestharnessResult.Parse(TestharnessResult.HarnessCrashLine("testharness.js failed: Uncaught TypeError (line 151)"));
+        var result = TestharnessResult.Parse(TestharnessResult.HarnessCrashLine("testharness.js failed: Uncaught TypeError (line 151)", []));
 
         Assert.NotNull(result);
         Assert.Equal(HarnessStatus.Error, result.Status);
         Assert.Equal("testharness.js failed: Uncaught TypeError (line 151)", result.Message);
         Assert.Empty(result.Subtests);
+    }
+
+    [Fact]
+    public void The_crash_line_keeps_the_subtests_that_finished_before()
+    {
+        var result = TestharnessResult.Parse(TestharnessResult.HarnessCrashLine("testharness.js failed",
+            ["""{"name":"a","status":0,"message":null}""", "not json", """{"name":"b","status":1,"message":"nope"}"""]));
+
+        Assert.NotNull(result);
+        Assert.Equal(HarnessStatus.Error, result.Status);
+        Assert.Equal([new Subtest("a", SubtestStatus.Pass, null), new Subtest("b", SubtestStatus.Fail, "nope")], result.Subtests);
+        Assert.Equal(1, result.Passed);
+        Assert.Equal(2, result.Total);
     }
 
     [Theory]

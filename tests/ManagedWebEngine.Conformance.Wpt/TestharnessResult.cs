@@ -31,6 +31,9 @@ internal sealed record TestharnessResult(HarnessStatus Status, string? Message, 
 {
     public const string Marker = "wpt-testharness-result ";
 
+    /// <summary>The marker of the line testharnessreport.js writes for each subtest as soon as it finishes.</summary>
+    public const string SubtestMarker = "wpt-testharness-subtest ";
+
     public int Passed => Subtests.Count(subtest => subtest.Status == SubtestStatus.Pass);
 
     /// <summary>
@@ -46,9 +49,27 @@ internal sealed record TestharnessResult(HarnessStatus Status, string? Message, 
     /// <summary>The page could not be run (load failure, engine fault): a harness error with that message.</summary>
     public static TestharnessResult PageError(string message) => new(HarnessStatus.Error, message, []);
 
-    /// <summary>The result line of a page whose testharness.js threw before it could report: a harness error.</summary>
-    public static string HarnessCrashLine(string message) =>
-        Marker + JsonSerializer.Serialize(new { status = (int)HarnessStatus.Error, message, tests = Array.Empty<object>() });
+    /// <summary>
+    /// The result line of a page whose testharness.js threw before it could report: a harness error with the subtests
+    /// that finished before (the JSON of their <see cref="SubtestMarker"/> lines; an unreadable one is left out).
+    /// </summary>
+    public static string HarnessCrashLine(string message, IEnumerable<string> subtests)
+    {
+        var tests = new List<JsonElement>();
+        foreach (var subtest in subtests)
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(subtest);
+                tests.Add(json.RootElement.Clone());
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        return Marker + JsonSerializer.Serialize(new { status = (int)HarnessStatus.Error, message, tests });
+    }
 
     /// <summary>
     /// The result in a console line, or null when the line is not a result line. A result line whose JSON cannot be read

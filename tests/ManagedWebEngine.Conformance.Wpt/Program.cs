@@ -55,7 +55,12 @@ for (var i = 0; i < Environment.ProcessorCount; i++)
 var pages = new ConcurrentDictionary<string, ReftestPage>(StringComparer.Ordinal);
 var renders = new ConcurrentDictionary<string, Lazy<Task<Rendering>>>(StringComparer.Ordinal);
 
-var tests = Directory.EnumerateFiles(Path.Combine(wptFolder, "css"), "*", SearchOption.AllDirectories)
+// The vendored test directories (README): css/ and the JavaScript directories, whose reftests run here too.
+string[] testDirectories = ["css", "dom/nodes", "dom/events", "html/dom"];
+var tests = testDirectories
+    .Select(directory => Path.Combine(wptFolder, directory))
+    .Where(Directory.Exists)
+    .SelectMany(directory => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
     .Where(path => testExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
     .Select(path => Path.GetRelativePath(wptFolder, path).Replace('\\', '/'))
     .Where(relative => !WptFiles.IsSupportFile(relative) && !WptFiles.IsLeftOut(relative))

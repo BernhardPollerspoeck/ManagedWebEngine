@@ -142,20 +142,25 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
         await connection.SendAsync(new Navigate(page, navigation, url));
         string? harnessCrash = null;
         var complete = false;
+        var subtests = new List<string>();
         await foreach (var message in connection.ReadMessagesAsync())
         {
             switch (message)
             {
                 case ConsoleMessage console when console.Text.StartsWith(TestharnessResult.Marker, StringComparison.Ordinal):
                     return "ok\t" + console.Text;
+                case ConsoleMessage console when console.Text.StartsWith(TestharnessResult.SubtestMarker, StringComparison.Ordinal):
+                    subtests.Add(console.Text[TestharnessResult.SubtestMarker.Length..]);
+                    break;
                 // An uncaught error inside testharness.js itself: the harness cannot finish, so waiting for its result
-                // would only run into the timeout. It is a harness error, reported once the page has loaded.
+                // would only run into the timeout. It is a harness error, reported once the page has loaded, with the
+                // subtests that finished before it.
                 case ConsoleMessage { Level: ConsoleLevel.Error } console
                     when console.Source.EndsWith("/resources/testharness.js", StringComparison.Ordinal) && console.Text.StartsWith("Uncaught ", StringComparison.Ordinal):
                     harnessCrash ??= $"testharness.js failed: {console.Text} (line {console.Line})";
                     if (complete)
                     {
-                        return "ok\t" + TestharnessResult.HarnessCrashLine(harnessCrash);
+                        return "ok\t" + TestharnessResult.HarnessCrashLine(harnessCrash, subtests);
                     }
 
                     break;
@@ -163,7 +168,7 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
                     complete = true;
                     if (harnessCrash is not null)
                     {
-                        return "ok\t" + TestharnessResult.HarnessCrashLine(harnessCrash);
+                        return "ok\t" + TestharnessResult.HarnessCrashLine(harnessCrash, subtests);
                     }
 
                     break;
