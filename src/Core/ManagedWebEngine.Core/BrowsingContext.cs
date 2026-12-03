@@ -46,7 +46,7 @@ internal sealed class BrowsingContext : IDisposable
         Container = container;
         Depth = parent is null ? 0 : parent.Depth + 1;
         var services = page.Services;
-        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp);
+        _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp, page.Network);
         _styleEngine = services.StyleEngine(services.CssParser);
         Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Paint, page.Images, page.Images);
     }
@@ -812,7 +812,8 @@ internal sealed class BrowsingContext : IDisposable
 
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var cookies = SubresourceCookies(document);
-        var fetch = Task.Run(() => _loader.LoadAsync(url!, RequestDestination.Other, cookies, limit.Token), limit.Token);
+        var fetch = Task.Run(() => _loader.LoadAsync(url!, RequestDestination.Other, cookies, limit.Token,
+            type: NetworkResourceType.Script, initiator: document.Url.Href), limit.Token);
         bool arrived;
         try
         {
@@ -883,7 +884,8 @@ internal sealed class BrowsingContext : IDisposable
         };
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
         var resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), linked.Token,
-            new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers, Credentials = credentials });
+            new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers, Credentials = credentials },
+            initiator: document.Url.Href);
         var headers = resource.Headers.All.ToList();
         if (resource.MimeType is { } mimeType && resource.Headers.Get("Content-Type") is null)
         {
@@ -907,7 +909,8 @@ internal sealed class BrowsingContext : IDisposable
         LoadedResource resource;
         try
         {
-            resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken);
+            resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), cancellationToken,
+                type: NetworkResourceType.Script, initiator: document.Url.Href);
         }
         catch (NetException exception)
         {
@@ -1007,7 +1010,8 @@ internal sealed class BrowsingContext : IDisposable
         LoadedResource resource;
         try
         {
-            resource = await _loader.LoadAsync(url, RequestDestination.Style, SubresourceCookies(document), cancellationToken);
+            resource = await _loader.LoadAsync(url, RequestDestination.Style, SubresourceCookies(document), cancellationToken,
+                initiator: document.Url.Href);
         }
         catch (NetException)
         {
@@ -1067,7 +1071,8 @@ internal sealed class BrowsingContext : IDisposable
     {
         try
         {
-            var resource = await _loader.LoadAsync(url, RequestDestination.Image, SubresourceCookies(document), cancellationToken);
+            var resource = await _loader.LoadAsync(url, RequestDestination.Image, SubresourceCookies(document), cancellationToken,
+                initiator: document.Url.Href);
             if (resource.Status is < 200 or >= 300)
             {
                 return;
@@ -1135,7 +1140,8 @@ internal sealed class BrowsingContext : IDisposable
             {
                 try
                 {
-                    var resource = await _loader.LoadAsync(url, RequestDestination.Font, SubresourceCookies(document), cancellationToken);
+                    var resource = await _loader.LoadAsync(url, RequestDestination.Font, SubresourceCookies(document), cancellationToken,
+                        initiator: document.Url.Href);
                     if (resource.Status is >= 200 and < 300)
                     {
                         data = resource.Body;

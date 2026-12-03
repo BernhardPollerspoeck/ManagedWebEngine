@@ -21,6 +21,7 @@ public static class IpcSerializer
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
         typeof(EvaluateScript), typeof(CallScriptFunction), typeof(GetRemoteProperties), typeof(ReleaseRemoteObjects), typeof(SetInitScripts),
+        typeof(SetNetworkEnabled), typeof(GetResponseBody),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -32,7 +33,8 @@ public static class IpcSerializer
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
         typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
         typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
-        typeof(ScriptEvaluated), typeof(RemoteProperties),
+        typeof(ScriptEvaluated), typeof(RemoteProperties), typeof(NetworkRequestStarted), typeof(NetworkResponseReceived),
+        typeof(NetworkRequestFinished), typeof(NetworkRequestFailed), typeof(ResponseBody),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -129,6 +131,13 @@ public static class IpcSerializer
 [JsonSerializable(typeof(PageText))]
 [JsonSerializable(typeof(DocumentSerialized))]
 [JsonSerializable(typeof(ScriptEvaluated))]
+[JsonSerializable(typeof(SetNetworkEnabled))]
+[JsonSerializable(typeof(GetResponseBody))]
+[JsonSerializable(typeof(NetworkRequestStarted))]
+[JsonSerializable(typeof(NetworkResponseReceived))]
+[JsonSerializable(typeof(NetworkRequestFinished))]
+[JsonSerializable(typeof(NetworkRequestFailed))]
+[JsonSerializable(typeof(ResponseBody))]
 [JsonSerializable(typeof(RemoteProperties))]
 [JsonSerializable(typeof(CopyToClipboard))]
 [JsonSerializable(typeof(AccessibilityTree))]

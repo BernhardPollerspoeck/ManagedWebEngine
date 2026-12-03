@@ -73,10 +73,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         Images = new ImageCache(_fonts);
         LayoutEngine = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, Images,
             services.FormattingContexts) { BidiResolver = services.BidiResolver, Frames = this });
+        Network = new NetworkLog(id, connection.Publish);
         _top = new BrowsingContext(this, null, null) { Viewport = Viewport };
     }
 
     public PageId Id => _id;
+
+    /// <summary>The network events of the page's requests (<see cref="SetNetworkEnabled"/>), shared by all its browsing contexts.</summary>
+    internal NetworkLog Network { get; }
 
     public EngineServices Services { get; }
 

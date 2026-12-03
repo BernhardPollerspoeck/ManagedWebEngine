@@ -154,6 +154,14 @@ internal sealed class Engine : IAsyncDisposable
                 page.PerformAccessibilityAction(action.Node, action.Action);
                 break;
 
+            case SetNetworkEnabled network when _pages.TryGetValue(network.Page, out var page):
+                page.Network.Enabled = network.Enabled;
+                break;
+
+            case GetResponseBody request when _pages.TryGetValue(request.Page, out var page):
+                _connection.Publish(page.Network.Body(request.RequestId, request.NetworkRequestId));
+                break;
+
             case SetInspectorEnabled inspector when _pages.TryGetValue(inspector.Page, out var page):
                 page.SetInspectorEnabled(inspector.Enabled);
                 break;
