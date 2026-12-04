@@ -167,7 +167,7 @@ public static class AccessibleNames
         if (FromContent.Contains(role) || labelledBy || recursion || IsLabelContent(element))
         {
             var content = new StringBuilder();
-            for (var child = element.FirstChild; child is not null; child = child.NextSibling)
+            foreach (var child in element.FlatTreeChildren)
             {
                 var part = TextAlternative(child, root, labelledBy, recursion: true);
                 if (child is Element block && IsBlock(block))

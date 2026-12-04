@@ -15,7 +15,10 @@ internal sealed partial class WebGlContext
 
     private static bool IsFace(int face) => face is Gl.Front or Gl.Back or Gl.FrontAndBack;
 
-    private static bool IsBlendEquation(int mode) => mode is Gl.FuncAdd or Gl.FuncSubtract or Gl.FuncReverseSubtract;
+    private bool IsBlendEquation(int mode) => mode is Gl.FuncAdd or Gl.FuncSubtract or Gl.FuncReverseSubtract || (_webgl2 && mode is Gl.Min or Gl.Max);
+
+    // WebGL 2 adds RASTERIZER_DISCARD and PRIMITIVE_RESTART_FIXED_INDEX.
+    private bool IsCap(int cap) => Caps.Contains(cap) || (_webgl2 && cap is Gl.RasterizerDiscard or Gl.PrimitiveRestartFixedIndex);
 
     private int _activeUnit;
     private bool _flipY, _premultiply;
@@ -170,7 +173,7 @@ internal sealed partial class WebGlContext
 
     public void Disable(int cap)
     {
-        if (Begin() && (Caps.Contains(cap) || Fail(Gl.InvalidEnum, "disable", "invalid capability")))
+        if (Begin() && (IsCap(cap) || Fail(Gl.InvalidEnum, "disable", "invalid capability")))
         {
             _gl.Disable(cap);
         }
@@ -178,7 +181,7 @@ internal sealed partial class WebGlContext
 
     public void Enable(int cap)
     {
-        if (Begin() && (Caps.Contains(cap) || Fail(Gl.InvalidEnum, "enable", "invalid capability")))
+        if (Begin() && (IsCap(cap) || Fail(Gl.InvalidEnum, "enable", "invalid capability")))
         {
             _gl.Enable(cap);
         }
@@ -191,7 +194,7 @@ internal sealed partial class WebGlContext
             return false;
         }
 
-        return Caps.Contains(cap) ? _gl.IsEnabled(cap) : Fail(Gl.InvalidEnum, "isEnabled", "invalid capability");
+        return IsCap(cap) ? _gl.IsEnabled(cap) : Fail(Gl.InvalidEnum, "isEnabled", "invalid capability");
     }
 
     public void FrontFace(int mode)
@@ -276,6 +279,44 @@ internal sealed partial class WebGlContext
                 }
 
                 _gl.PixelStorei(pname, param);
+                return;
+            case Gl.UnpackRowLength or Gl.UnpackImageHeight or Gl.UnpackSkipPixels or Gl.UnpackSkipRows or Gl.UnpackSkipImages
+                or Gl.PackRowLength or Gl.PackSkipPixels or Gl.PackSkipRows when _webgl2:
+                // Kept by the context, which reads and writes client memory with them; the driver keeps 0.
+                if (param < 0)
+                {
+                    Fail(Gl.InvalidValue, "pixelStorei", "negative value");
+                    return;
+                }
+
+                switch (pname)
+                {
+                    case Gl.UnpackRowLength:
+                        _unpackRowLength = param;
+                        break;
+                    case Gl.UnpackImageHeight:
+                        _unpackImageHeight = param;
+                        break;
+                    case Gl.UnpackSkipPixels:
+                        _unpackSkipPixels = param;
+                        break;
+                    case Gl.UnpackSkipRows:
+                        _unpackSkipRows = param;
+                        break;
+                    case Gl.UnpackSkipImages:
+                        _unpackSkipImages = param;
+                        break;
+                    case Gl.PackRowLength:
+                        _packRowLength = param;
+                        break;
+                    case Gl.PackSkipPixels:
+                        _packSkipPixels = param;
+                        break;
+                    default:
+                        _packSkipRows = param;
+                        break;
+                }
+
                 return;
             default:
                 Fail(Gl.InvalidEnum, "pixelStorei", "invalid parameter name");

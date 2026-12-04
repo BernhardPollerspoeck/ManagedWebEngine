@@ -28,6 +28,10 @@ internal static partial class DeclarationMapper
         ["z-index"] = PropertyId.ZIndex,
         ["visibility"] = PropertyId.Visibility,
         ["opacity"] = PropertyId.Opacity,
+        ["filter"] = PropertyId.Filter,
+        ["backdrop-filter"] = PropertyId.BackdropFilter,
+        ["mix-blend-mode"] = PropertyId.MixBlendMode,
+        ["isolation"] = PropertyId.Isolation,
         ["overflow-x"] = PropertyId.OverflowX,
         ["overflow-y"] = PropertyId.OverflowY,
         ["box-sizing"] = PropertyId.BoxSizing,
@@ -150,6 +154,9 @@ internal static partial class DeclarationMapper
         ["font-kerning"] = PropertyId.FontKerning,
         ["appearance"] = PropertyId.Appearance,
         ["user-select"] = PropertyId.UserSelect,
+        ["pointer-events"] = PropertyId.PointerEvents,
+        ["container-type"] = PropertyId.ContainerType,
+        ["container-name"] = PropertyId.ContainerName,
         ["fill"] = PropertyId.Fill,
         ["stroke"] = PropertyId.Stroke,
         ["stroke-width"] = PropertyId.StrokeWidth,
@@ -264,6 +271,9 @@ internal static partial class DeclarationMapper
                 case "font-variant":
                     AddFontVariant(result, text, property.IsImportant);
                     continue;
+                case "container" or "container-type" or "container-name":
+                    AddContainer(result, name, text, property.IsImportant);
+                    continue;
                 case "transition":
                     AddTransition(result, text, property.IsImportant);
                     continue;
@@ -333,6 +343,10 @@ internal static partial class DeclarationMapper
                 result.Add(new Declaration(PropertyId.OverflowX, value, important));
                 result.Add(new Declaration(PropertyId.OverflowY, value, important));
                 break;
+            case "container":
+                result.Add(new Declaration(PropertyId.ContainerName, value, important));
+                result.Add(new Declaration(PropertyId.ContainerType, value, important));
+                break;
             default:
                 if (Properties.TryGetValue(name, out var id) || AnimationProperties.TryGetValue(name, out id))
                 {
@@ -386,6 +400,15 @@ internal static partial class DeclarationMapper
             case PropertyId.Color or PropertyId.BackgroundColor or PropertyId.TextDecorationColor or PropertyId.OutlineColor
                 or PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor:
                 return MapColor(text, raw);
+            case PropertyId.PointerEvents:
+                // CSS UI 4 has auto and none; the SVG values (visiblePainted, fill, stroke, all, ...) are treated as auto.
+                return text.ToLowerInvariant() switch
+                {
+                    "none" => new CssKeyword(Keyword.None),
+                    "auto" or "visiblepainted" or "visiblefill" or "visiblestroke" or "visible" or "painted" or "fill" or "stroke"
+                        or "all" or "bounding-box" => new CssKeyword(Keyword.Auto),
+                    _ => null,
+                };
             case PropertyId.Cursor:
                 // Image cursors are not supported: url() entries are skipped and the mandatory fallback keyword is used.
                 return MapKeyword(text.Split(',')[^1].Trim());
@@ -408,6 +431,12 @@ internal static partial class DeclarationMapper
                 return MapAspectRatio(text);
             case PropertyId.Transform:
                 return MapTransform(text);
+            case PropertyId.Filter or PropertyId.BackdropFilter:
+                return MapFilter(text);
+            case PropertyId.MixBlendMode:
+                return MapKeyword(text) is { Value: Keyword.Normal or (>= Keyword.Multiply and <= Keyword.Luminosity) } blend ? blend : null;
+            case PropertyId.Isolation:
+                return MapKeyword(text) is { Value: Keyword.Auto or Keyword.Isolate } isolation ? isolation : null;
             case PropertyId.Rotate:
                 // 2D only: an angle or none; the 3D forms with an axis drop the declaration.
                 return MapKeyword(text) is { Value: Keyword.None } none ? none
@@ -960,6 +989,130 @@ internal static partial class DeclarationMapper
         };
     }
 
+    /// <summary>
+    /// filter and backdrop-filter: none, or a list of the filter functions (Filter Effects 1, §13), each a
+    /// <see cref="CssFunction"/>; one function stands alone, several form a space-separated <see cref="CssList"/>. The amount
+    /// functions take a number or percentage (missing: the default of the function), hue-rotate an angle, blur a length;
+    /// drop-shadow's arguments are two or three lengths and the colour (currentcolor where it is missing). A url() reference
+    /// (SVG filter elements are not supported) makes the whole value none. Wrong arguments drop the declaration.
+    /// </summary>
+    private static CssValue? MapFilter(string text)
+    {
+        if (MapKeyword(text) is { Value: Keyword.None } none)
+        {
+            return none;
+        }
+
+        var functions = new List<CssValue>();
+        var url = false;
+        foreach (var token in SplitTopLevel(text))
+        {
+            var open = token.IndexOf('(', StringComparison.Ordinal);
+            if (open <= 0 || !token.EndsWith(')'))
+            {
+                return null;
+            }
+
+            var name = token[..open].Trim().ToLowerInvariant();
+            var inner = token[(open + 1)..^1].Trim();
+            if (name == "url")
+            {
+                url = true;
+                continue;
+            }
+
+            if (MapFilterFunction(name, inner) is not { } function)
+            {
+                return null;
+            }
+
+            functions.Add(function);
+        }
+
+        if (url)
+        {
+            return new CssKeyword(Keyword.None);
+        }
+
+        return functions.Count switch
+        {
+            0 => null,
+            1 => functions[0],
+            _ => new CssList(functions, ListSeparator.Space),
+        };
+    }
+
+    private static CssFunction? MapFilterFunction(string name, string inner)
+    {
+        switch (name)
+        {
+            case "blur":
+                if (inner.Length == 0)
+                {
+                    return new CssFunction(name, [new CssLength(0, LengthUnit.Px)]);
+                }
+
+                return MapToken(PropertyId.Width, inner) is CssLength { Value: >= 0 } radius ? new CssFunction(name, [radius]) : null;
+            case "hue-rotate":
+                if (inner.Length == 0)
+                {
+                    return new CssFunction(name, [new CssAngle(0, AngleUnit.Deg)]);
+                }
+
+                return MapTransformArgument(inner) is { } angle && IsAngle(angle) ? new CssFunction(name, [angle]) : null;
+            case "brightness" or "contrast" or "grayscale" or "invert" or "opacity" or "saturate" or "sepia":
+                if (inner.Length == 0)
+                {
+                    return new CssFunction(name, [new CssNumber(1)]);
+                }
+
+                return MapTransformArgument(inner) is { } amount and (CssNumber { Value: >= 0 } or CssPercentage { Value: >= 0 })
+                    ? new CssFunction(name, [amount])
+                    : null;
+            case "drop-shadow":
+                return MapDropShadow(inner);
+            default:
+                return null;
+        }
+    }
+
+    // drop-shadow(<color>? && <length>{2,3}): the lengths in order, then the colour.
+    private static CssFunction? MapDropShadow(string inner)
+    {
+        var lengths = new List<CssValue>(3);
+        CssValue? color = null;
+        var lengthsBeforeColor = 0;
+        foreach (var token in SplitTopLevel(inner))
+        {
+            if (MapToken(PropertyId.Width, token) is CssLength length)
+            {
+                // The lengths stand together: none after the colour once lengths came before it.
+                if (color is not null && lengthsBeforeColor > 0)
+                {
+                    return null;
+                }
+
+                lengths.Add(length);
+            }
+            else if (color is null && GradientParser.ParseColor(token) is { } parsed)
+            {
+                color = parsed;
+                lengthsBeforeColor = lengths.Count;
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        if (lengths.Count is < 2 or > 3 || lengths is [_, _, CssLength { Value: < 0 }])
+        {
+            return null;
+        }
+
+        return new CssFunction("drop-shadow", [.. lengths, color ?? new CssKeyword(Keyword.CurrentColor)]);
+    }
+
     private static CssValue? MapTransformArgument(string token)
     {
         if (!TryParseDimension(token, out var number, out var unit))
@@ -1135,6 +1288,75 @@ internal static partial class DeclarationMapper
         }
     }
 
+    // container-type: normal | size | inline-size; container-name: none | <custom-ident>+; the shorthand container:
+    // <container-name> [ / <container-type> ]? (CSS Conditional 5, 6.2-6.4).
+    private static void AddContainer(List<Declaration> result, string name, string text, bool important)
+    {
+        if (WideKeyword(text) is { } wide)
+        {
+            if (name is "container" or "container-name")
+            {
+                result.Add(new Declaration(PropertyId.ContainerName, wide, important));
+            }
+
+            if (name is "container" or "container-type")
+            {
+                result.Add(new Declaration(PropertyId.ContainerType, wide, important));
+            }
+
+            return;
+        }
+
+        var (names, type) = name switch
+        {
+            "container-type" => ((CssValue?)null, ContainerTypeOf(text)),
+            "container-name" => (ContainerNamesOf(text), null),
+            _ => text.IndexOf('/', StringComparison.Ordinal) is var slash and >= 0
+                ? (ContainerNamesOf(text[..slash]), ContainerTypeOf(text[(slash + 1)..]))
+                : (ContainerNamesOf(text), new CssCustomIdent("normal")),
+        };
+        if ((name == "container" && (names is null || type is null)) || (names is null && type is null))
+        {
+            return;
+        }
+
+        if (names is not null)
+        {
+            result.Add(new Declaration(PropertyId.ContainerName, names, important));
+        }
+
+        if (type is not null)
+        {
+            result.Add(new Declaration(PropertyId.ContainerType, type, important));
+        }
+    }
+
+    private static CssValue? ContainerTypeOf(string text) => text.Trim().ToLowerInvariant() switch
+    {
+        "normal" => new CssCustomIdent("normal"),
+        "size" => new CssCustomIdent("size"),
+        "inline-size" => new CssCustomIdent("inline-size"),
+        _ => null,
+    };
+
+    private static CssValue? ContainerNamesOf(string text)
+    {
+        var names = text.Split((char[])[' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        if (names is [var single] && single.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CssKeyword(Keyword.None);
+        }
+
+        // The CSS-wide keywords, default, none, and, or and not are no container names.
+        if (names.Length == 0 || names.Any(n => !char.IsAsciiLetter(n[0]) && n[0] is not '-' and not '_'
+            || n.ToLowerInvariant() is "none" or "and" or "or" or "not" or "default" or "initial" or "inherit" or "unset"))
+        {
+            return null;
+        }
+
+        return new CssList(names.Select(n => (CssValue)new CssCustomIdent(n)).ToList(), ListSeparator.Space);
+    }
+
     private static void AddOverflow(List<Declaration> result, string text, bool important)
     {
         var tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -1242,6 +1464,14 @@ internal static partial class DeclarationMapper
         "mm" => LengthUnit.Mm,
         "in" => LengthUnit.In,
         "q" => LengthUnit.Q,
+
+        // The container query units, renamed by CssNesting.HideContainerUnits so AngleSharp keeps them (#1242).
+        "dvw" => LengthUnit.Cqw,
+        "dvh" => LengthUnit.Cqh,
+        "lvw" => LengthUnit.Cqi,
+        "lvh" => LengthUnit.Cqb,
+        "dvmin" => LengthUnit.CqMin,
+        "dvmax" => LengthUnit.CqMax,
         _ => null,
     };
 

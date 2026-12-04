@@ -15,6 +15,10 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     private readonly ICssParser _parser;
     private readonly StyleSheet _userAgentSheet;
     private readonly ConditionalWeakTable<Document, DocumentState> _documents = [];
+    private readonly ConditionalWeakTable<ShadowRoot, ShadowState> _shadowRoots = [];
+
+    // Per element, which of the rule set's :has() compounds it matched when it was last checked (#1234).
+    private readonly ConditionalWeakTable<Element, HasMatches> _hasMatches = [];
 
     public AngleSharpStyleEngine(ICssParser parser)
     {
@@ -33,6 +37,16 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         document.MarkSubtreeStyleDirty();
     }
 
+    public void SetShadowStyleSheets(ShadowRoot root, IReadOnlyList<StyleSheet> sheets)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(sheets);
+        var state = _shadowRoots.GetOrCreateValue(root);
+        state.Sheets = [.. sheets];
+        state.Rules = null;
+        root.Host.MarkSubtreeStyleDirty();
+    }
+
     public void SetStyleAttributeFilter(Document document, Func<Element, string, bool>? allow)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -48,7 +62,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             return [];
         }
 
-        var matched = rules.Match(element).Where(m => m.Selector.PseudoElement == PseudoElement.None).ToList();
+        var matched = MatchRules(element, ScopeOf(element, rules, state.Environment), new StyleContext(state.Environment, null))
+            .Where(m => m.Selector.PseudoElement == PseudoElement.None).ToList();
         var styleAttribute = StyleAttributeOf(element);
         var hints = PresentationalHints.Of(element, _parser, state.Environment);
         var entries = CascadeEntries(matched, PseudoElement.None, hints, styleAttribute);
@@ -137,72 +152,302 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var full = !state.Updated || state.Environment != environment;
         if (state.Rules is null || state.Environment != environment)
         {
-            state.Rules = new RuleSet(state.Sheets, environment);
+            state.Rules = new RuleSet(state.Sheets, environment) { ContainerSizes = state.ContainerSizes };
+            state.UsesContainerUnits = false;
+            state.UserAgentRules = null;
             full = true;
         }
 
         state.Environment = environment;
         state.Updated = true;
-        var context = new StyleContext(environment, document.DocumentElement is { } root ? root : null);
+        var context = new StyleContext(environment, document.DocumentElement is { } root ? root : null)
+        {
+            ContainerSizes = state.ContainerSizes,
+            QueryContainers = state.QueryContainers,
+        };
         if (full || (document.Flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
         {
-            UpdateChildren(document, null, full || (document.Flags & NodeFlags.SubtreeStyleDirty) != 0, state.Rules, context);
+            UpdateChildren(document, null, full || (document.Flags & NodeFlags.SubtreeStyleDirty) != 0,
+                new StyleScope(state.Rules, null, null, null), context);
         }
 
+        state.UsesContainerUnits |= context.UsesContainerUnits;
         document.ClearStyleFlags();
+    }
+
+    public IReadOnlyCollection<Element> GetQueryContainers(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (!_documents.TryGetValue(document, out var state) || state.QueryContainers.Count == 0)
+        {
+            return [];
+        }
+
+        // An element taken out of the document keeps its style; it is no container of this document any more.
+        state.QueryContainers.RemoveWhere(e => e.NodeDocument != document || !e.IsConnected);
+        return state.QueryContainers;
+    }
+
+    public bool SetContainerSizes(Document document, IReadOnlyDictionary<Element, Size> sizes)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(sizes);
+        var state = _documents.GetOrCreateValue(document);
+        var restyle = false;
+        var dependent = state.UsesContainerUnits || state.Rules?.HasContainerRules == true;
+        foreach (var (element, size) in sizes)
+        {
+            if (state.ContainerSizes.TryGetValue(element, out var old) && old == size)
+            {
+                continue;
+            }
+
+            state.ContainerSizes[element] = size;
+            if (dependent)
+            {
+                // Only the container's descendants depend on its size.
+                foreach (var child in element.ChildNodes)
+                {
+                    if (child is Element childElement)
+                    {
+                        childElement.MarkSubtreeStyleDirty();
+                        restyle = true;
+                    }
+                }
+            }
+        }
+
+        foreach (var element in state.ContainerSizes.Keys.Where(e => !sizes.ContainsKey(e)).ToList())
+        {
+            state.ContainerSizes.Remove(element);
+        }
+
+        return restyle;
+    }
+
+    // The scope of a shadow tree: its own rules (built for the environment on first use) and the user-agent rules.
+    private StyleScope ShadowScope(ShadowRoot root, StyleScope outer, StyleEnvironment environment)
+    {
+        var document = _documents.GetOrCreateValue(root.NodeDocument);
+        document.UserAgentRules ??= new RuleSet([_userAgentSheet], environment);
+        var state = _shadowRoots.GetOrCreateValue(root);
+        if (state.Rules is null || state.Environment != environment)
+        {
+            state.Rules = new RuleSet(state.Sheets ?? [], environment) { ContainerSizes = document.ContainerSizes };
+            state.Environment = environment;
+        }
+
+        return new StyleScope(state.Rules, document.UserAgentRules, root, outer);
+    }
+
+    // The scope of the tree an element is in, outside the style traversal (inspector, keyframes).
+    private StyleScope ScopeOf(Element element, RuleSet documentRules, StyleEnvironment environment)
+    {
+        var scope = new StyleScope(documentRules, null, null, null);
+        return element.ContainingShadowRoot is { } root ? ShadowScope(root, scope, environment) : scope;
+    }
+
+    // The author rules of a shadow tree for its host and slotted elements, null without any.
+    private RuleSet? ShadowRulesOf(ShadowRoot root, StyleEnvironment environment)
+    {
+        if (!_shadowRoots.TryGetValue(root, out var state) || state.Sheets is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        if (state.Rules is null || state.Environment != environment)
+        {
+            state.Rules = new RuleSet(state.Sheets, environment) { ContainerSizes = _documents.GetOrCreateValue(root.NodeDocument).ContainerSizes };
+            state.Environment = environment;
+        }
+
+        return state.Rules.HasShadowRules ? state.Rules : null;
+    }
+
+    // The rules matching an element: those of its own tree (with the user-agent rules for a shadow tree), its shadow tree's
+    // :host rules and its slot's ::slotted() rules.
+    private List<MatchedRule> MatchRules(Element element, StyleScope scope, StyleContext context)
+    {
+        var matched = scope.Rules.Match(element, scope.Root?.Host);
+        if (scope.UserAgent is { } userAgent)
+        {
+            matched.InsertRange(0, userAgent.Match(element));
+        }
+
+        if (!element.NodeDocument.HasShadowRoots)
+        {
+            return matched;
+        }
+
+        if (element.ShadowRoot is { } own && ShadowRulesOf(own, context.Environment) is { } hostRules)
+        {
+            hostRules.MatchHost(element, matched);
+        }
+
+        if (element.AssignedSlot is { } slot && slot.ContainingShadowRoot is { } slotRoot
+            && ShadowRulesOf(slotRoot, context.Environment) is { } slottedRules)
+        {
+            slottedRules.MatchSlotted(element, slot, slotRoot.Host, matched);
+        }
+
+        return matched;
     }
 
     // The DOM's dirty flags are coarse (design 2.6), so the engine is conservative itself: a dirty element is recomputed
     // with its whole subtree (attribute selectors with descendant or child combinators), and every following sibling with
-    // its subtree is recomputed too (sibling combinators look at preceding siblings). A changed element state (hover, focus)
-    // recomputes only as far as the sheets' selectors test the changed state flags: the element, its subtree, its following siblings.
-    private void UpdateChildren(Node parentNode, ComputedStyle? parentStyle, bool forced, RuleSet rules, StyleContext context)
+    // its subtree is recomputed too (sibling combinators look at preceding siblings). A changed element state (hover, focus,
+    // a form control's checkedness or value) recomputes only as far as the sheets' selectors test the changed state flags:
+    // the element, its subtree, its following siblings. :has() (#1234) is re-checked only on the elements whose descendants
+    // changed (the ancestors of a change, which carry ChildStyleDirty), and on their children when an argument looks at
+    // siblings; only where its result changed does it restyle the element, its subtree or its following siblings.
+    // Along the flat tree (CSS Scoping 2.2): a host's children are its shadow root's, styled in the shadow tree's scope (its
+    // children that sit in no slot are styled too, inheriting from the host, but not rendered); a slot's children are its
+    // assigned nodes, styled in the host's scope.
+    private void UpdateChildren(Node parentNode, ComputedStyle? parentStyle, bool forced, StyleScope scope, StyleContext context)
+    {
+        if (parentNode is Element { ShadowRoot: { } shadowRoot } host)
+        {
+            // The shadow root carries dirty flags like any parent (children inserted into it, ChildStyleDirty on the way up);
+            // they are cleared here, or the next change inside the shadow tree would stop at it.
+            var shadowScope = ShadowScope(shadowRoot, scope, context.Environment);
+            UpdateChildList(shadowRoot.ChildNodes.GetEnumerator(), parentStyle,
+                forced || (shadowRoot.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0,
+                shadowScope.Rules.HasLooksAtSiblings && (shadowRoot.Flags & NodeFlags.ChildStyleDirty) != 0, shadowScope, context);
+            shadowRoot.ClearStyleFlags();
+            var siblingDirty = false;
+            foreach (var child in host.ChildNodes)
+            {
+                if (child is Element { AssignedSlot: null } unslotted)
+                {
+                    var dirty = (unslotted.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+                    var hasChangedForSiblings = Update(unslotted, parentStyle, forced || siblingDirty, scope.Rules.HasLooksAtSiblings, scope, context);
+                    siblingDirty |= dirty || hasChangedForSiblings;
+                }
+            }
+
+            return;
+        }
+
+        if (parentNode is SlotElement { AssignedNodes.Count: > 0 } slot && scope.Outer is { } outer)
+        {
+            var siblingDirty = false;
+            foreach (var node in slot.AssignedNodes)
+            {
+                if (node is Element element)
+                {
+                    var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0;
+                    var hasChangedForSiblings = Update(element, parentStyle, forced || siblingDirty, outer.Rules.HasLooksAtSiblings, outer, context);
+                    siblingDirty |= dirty || hasChangedForSiblings;
+                }
+            }
+
+            return;
+        }
+
+        UpdateChildList(parentNode.ChildNodes.GetEnumerator(), parentStyle, forced,
+            scope.Rules.HasLooksAtSiblings && (parentNode.Flags & NodeFlags.ChildStyleDirty) != 0, scope, context);
+    }
+
+    private void UpdateChildList(ChildNodeEnumerator children, ComputedStyle? parentStyle, bool forced, bool checkHas, StyleScope scope,
+        StyleContext context)
     {
         var siblingDirty = false;
-        foreach (var child in parentNode.ChildNodes)
+        while (children.MoveNext())
         {
-            if (child is Element element)
+            if (children.Current is Element element)
             {
                 var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
-                    || (element.ChangedState & rules.SiblingStates) != ElementState.None;
-                Update(element, parentStyle, forced || siblingDirty, rules, context);
-                siblingDirty |= dirty;
+                    || (element.ChangedState & scope.SiblingStates) != ElementState.None;
+                var hasChangedForSiblings = Update(element, parentStyle, forced || siblingDirty, checkHas, scope, context);
+                siblingDirty |= dirty || hasChangedForSiblings;
             }
         }
     }
 
-    private void Update(Element element, ComputedStyle? parent, bool forced, RuleSet rules, StyleContext context)
+    // Returns true if a :has() result of the element changed that matters for its following siblings.
+    private bool Update(Element element, ComputedStyle? parent, bool forced, bool checkHas, StyleScope scope, StyleContext context)
     {
         var flags = element.Flags;
         var changedState = element.ChangedState;
-        var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
-            || (changedState & rules.AncestorStates) != ElementState.None;
         var old = ElementStyle.Of(element);
+        var has = scope.Rules.HasCompounds.Count > 0
+            && (forced || checkHas || old is null || (flags & (NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
+            ? CheckHas(element, scope.Rules)
+            : HasPositions.None;
+        var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
+            || (changedState & scope.AncestorStates) != ElementState.None
+            || (changedState != ElementState.None && element.ShadowRoot is not null) || (has & HasPositions.Subtree) != 0;
         var changed = false;
-        if (subtree || old is null || (changedState & rules.SubjectStates) != ElementState.None)
+        if (subtree || old is null || (changedState & scope.SubjectStates) != ElementState.None || (has & HasPositions.Subject) != 0)
         {
             RestyledElements++;
-            var style = Compute(element, parent, rules, context);
-            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After) || old.Selection != style.Selection;
+            var style = Compute(element, parent, scope, context);
+            if (style.Style.ContainerType != ContainerType.Normal)
+            {
+                context.QueryContainers?.Add(element);
+            }
+            else if (context.QueryContainers is { Count: > 0 } containers)
+            {
+                containers.Remove(element);
+            }
+
+            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After)
+                || old.Selection != style.Selection || !Equals(old.Placeholder, style.Placeholder) || !Equals(old.Backdrop, style.Backdrop);
             element.StyleData = changed ? style : old;
         }
 
         if (subtree || changed || (flags & NodeFlags.ChildStyleDirty) != 0)
         {
             // A changed parent style can change inherited values and em-based lengths of every child.
-            UpdateChildren(element, ElementStyle.Of(element)!.Style, subtree || changed, rules, context);
+            UpdateChildren(element, ElementStyle.Of(element)!.Style, subtree || changed, scope, context);
         }
 
         element.ClearStyleFlags();
         element.ClearChangedState();
+        return (has & HasPositions.Siblings) != 0;
     }
+
+    // Matches the rule set's :has() compounds against the element and returns the positions of those whose result changed
+    // since the last check (none on the first check: the element is styled then anyway).
+    private HasPositions CheckHas(Element element, RuleSet rules)
+    {
+        var compounds = rules.HasCompounds;
+        var matches = new bool[compounds.Count];
+        for (var i = 0; i < compounds.Count; i++)
+        {
+            matches[i] = SelectorMatcher.MatchesCompound(compounds[i].Compound, element);
+        }
+
+        var changed = HasPositions.None;
+        if (_hasMatches.TryGetValue(element, out var previous) && previous.Rules == rules)
+        {
+            for (var i = 0; i < matches.Length; i++)
+            {
+                if (matches[i] != previous.Matches[i])
+                {
+                    changed |= compounds[i].Positions;
+                }
+            }
+        }
+
+        _hasMatches.AddOrUpdate(element, new HasMatches(rules, matches));
+        return changed;
+    }
+
+    private sealed record HasMatches(RuleSet Rules, bool[] Matches);
 
     public IReadOnlyList<ComputedKeyframe> ResolveKeyframes(Element element, string name)
     {
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(name);
-        if (!_documents.TryGetValue(element.NodeDocument, out var state) || state.Rules is not { } rules
-            || !rules.Keyframes.TryGetValue(name, out var rule))
+        if (!_documents.TryGetValue(element.NodeDocument, out var state) || state.Rules is not { } rules)
+        {
+            return [];
+        }
+
+        // Keyframes are tree-scoped: a shadow tree's own @keyframes first, then the document's.
+        var scope = ScopeOf(element, rules, state.Environment);
+        if (!scope.Rules.Keyframes.TryGetValue(name, out var rule) && !rules.Keyframes.TryGetValue(name, out rule))
         {
             return [];
         }
@@ -228,7 +473,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var document = element.NodeDocument;
         var context = new StyleContext(state.Environment, document.DocumentElement is { } root ? root : null);
         var parent = element.ParentNode is Element parentElement ? ElementStyle.Of(parentElement)?.Style : null;
-        var matched = rules.Match(element);
+        var matched = MatchRules(element, scope, context);
         var styleAttribute = element.GetAttribute("style") is { } text && (element.IsHtml || element.NamespaceUri == Namespaces.Svg) && StyleAttributeAllowed(element, text)
             ? _parser.ParseDeclarations(text, new CssParseOptions(document.Url, CssOrigin.Author) { Mode = document.Mode })
             : null;
@@ -245,9 +490,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         return result;
     }
 
-    private ElementStyle Compute(Element element, ComputedStyle? parent, RuleSet rules, StyleContext context)
+    private ElementStyle Compute(Element element, ComputedStyle? parent, StyleScope scope, StyleContext context)
     {
-        var matched = rules.Match(element);
+        var matched = MatchRules(element, scope, context);
         var styleAttribute = StyleAttributeOf(element);
         var hints = PresentationalHints.Of(element, _parser, context.Environment);
         var style = ComputeWithVariables(element, parent, matched, PseudoElement.None, hints, styleAttribute, context);
@@ -255,7 +500,22 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             style,
             ComputePseudo(element, style, matched, PseudoElement.Before, context),
             ComputePseudo(element, style, matched, PseudoElement.After, context),
-            ComputeSelection(element, style, matched, context));
+            ComputeSelection(element, style, matched, context),
+            ComputePlaceholder(element, style, matched, context),
+            ComputeBackdrop(element, style, matched, context));
+    }
+
+    // ::backdrop (#1236): only of an element in the top layer; it needs no content.
+    private ComputedStyle? ComputeBackdrop(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context)
+    {
+        if (style.Display == Display.None || !element.NodeDocument.TopLayer.Contains(element)
+            || !matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Backdrop))
+        {
+            return null;
+        }
+
+        var computed = ComputeWithVariables(element, style, matched, PseudoElement.Backdrop, null, null, context);
+        return computed.Display == Display.None ? null : computed;
     }
 
     // ::selection (#1183): only the text colour and the background colour count, and only when a rule sets them.
@@ -271,6 +531,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             values.ContainsKey(PropertyId.Color) ? computed.Color : null,
             values.ContainsKey(PropertyId.BackgroundColor) ? computed.BackgroundColor : null);
     }
+
+    // ::placeholder (#1234): only for a text control with a placeholder attribute; inherits from the control.
+    private ComputedStyle? ComputePlaceholder(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context) =>
+        FormValidation.IsTextControl(element) && element.HasAttribute("placeholder")
+            && matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Placeholder)
+            ? ComputeWithVariables(element, style, matched, PseudoElement.Placeholder, null, null, context)
+            : null;
 
     private ComputedStyle? ComputePseudo(Element element, ComputedStyle style, List<MatchedRule> matched, PseudoElement pseudo, StyleContext context)
     {
@@ -317,10 +584,10 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     /// <summary>The declarations in cascade order, lowest precedence first; Source is the index in <paramref name="matched"/>.</summary>
-    private static List<(int Rank, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, int Source, Declaration Declaration)> CascadeEntries(
+    private static List<(int Rank, int Context, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, int Source, Declaration Declaration)> CascadeEntries(
         List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute)
     {
-        var entries = new List<(int Rank, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, int Source, Declaration Declaration)>();
+        var entries = new List<(int Rank, int Context, bool StyleAttribute, int Layer, Specificity Specificity, int Order, int Index, int Source, Declaration Declaration)>();
         for (var source = 0; source < matched.Count; source++)
         {
             var rule = matched[source];
@@ -335,7 +602,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
                 // Important declarations reverse the layer order: the first layer wins, unlayered rules lose (Cascade 5, 6.4).
                 var important = declarations[i].Important;
                 var layer = important ? -rule.Layer.Rank : rule.Layer.Rank;
-                entries.Add((Rank(rule.Origin, important), false, layer, rule.Selector.Specificity, rule.Order, i, source, declarations[i]));
+                // The cascade context (Cascade 5, 6.1): normal declarations of the outer context win, important ones of the inner.
+                var context = important ? rule.Context : -rule.Context;
+                entries.Add((Rank(rule.Origin, important), context, false, layer, rule.Selector.Specificity, rule.Order, i, source, declarations[i]));
             }
         }
 
@@ -344,7 +613,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var declarations = hints.Declarations;
             for (var i = 0; i < declarations.Count; i++)
             {
-                entries.Add((Rank(CssOrigin.Author, important: false), false, int.MinValue, default, -1, i, HintsSource, declarations[i]));
+                entries.Add((Rank(CssOrigin.Author, important: false), 0, false, int.MinValue, default, -1, i, HintsSource, declarations[i]));
             }
         }
 
@@ -353,13 +622,18 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             var declarations = styleAttribute.Declarations;
             for (var i = 0; i < declarations.Count; i++)
             {
-                entries.Add((Rank(CssOrigin.Author, declarations[i].Important), true, 0, default, int.MaxValue, i, StyleAttributeSource, declarations[i]));
+                entries.Add((Rank(CssOrigin.Author, declarations[i].Important), 0, true, 0, default, int.MaxValue, i, StyleAttributeSource, declarations[i]));
             }
         }
 
         entries.Sort((a, b) =>
         {
             var result = a.Rank.CompareTo(b.Rank);
+            if (result == 0)
+            {
+                result = a.Context.CompareTo(b.Context);
+            }
+
             if (result == 0)
             {
                 result = a.StyleAttribute.CompareTo(b.StyleAttribute);
@@ -402,11 +676,22 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         public RuleSet? Rules { get; set; }
 
+        /// <summary>The user-agent sheet's rules alone, for the elements of shadow trees (built on first use).</summary>
+        public RuleSet? UserAgentRules { get; set; }
+
         public StyleEnvironment Environment { get; set; }
 
         public bool Updated { get; set; }
 
         public Func<Element, string, bool>? StyleAttributeFilter { get; set; }
+
+        // Container queries (#1242): the query containers, their sizes from the last layout, and whether a container query
+        // unit was resolved since the sheets or the environment changed.
+        public HashSet<Element> QueryContainers { get; } = [];
+
+        public Dictionary<Element, Size> ContainerSizes { get; set; } = [];
+
+        public bool UsesContainerUnits { get; set; }
     }
 }
 
@@ -415,10 +700,67 @@ internal readonly record struct MatchedRule(ComplexSelector Selector, Declaratio
     /// <summary>The rule and sheet the selector came from, for the inspector.</summary>
     public StyleRule? Rule { get; init; }
 
-    public StyleSheet? Sheet { get; init; }
+    /// <summary>
+    /// The rule's cascade context (CSS Cascade 5, 6.1): 0 for the element's own tree, 1 for its shadow tree's :host rules and
+    /// its slot's ::slotted() rules. Normal declarations of the outer context win, important ones of the inner.
+    /// </summary>
+    public int Context { get; init; }
+
+    /// <summary>The sheet and @container rules the rule sits in, shared by all rules of one sheet and container context.</summary>
+    public RuleSource? Source { get; init; }
+
+    public StyleSheet? Sheet => Source?.Sheet;
+
+    /// <summary>The @container rules the rule sits in (#1242), outermost first; null outside any.</summary>
+    public IReadOnlyList<ContainerRule>? Containers => Source?.Containers;
 }
 
-internal sealed record StyleContext(StyleEnvironment Environment, Element? Root);
+/// <summary>
+/// Where rules come from: their sheet and the @container rules around them. One object per sheet and container context
+/// keeps <see cref="MatchedRule"/> as small as before container queries.
+/// </summary>
+internal sealed record RuleSource(StyleSheet Sheet, IReadOnlyList<ContainerRule>? Containers);
+
+internal sealed record StyleContext(StyleEnvironment Environment, Element? Root)
+{
+    /// <summary>The content-box sizes of the query containers from the last layout (#1242); null before the first.</summary>
+    public IReadOnlyDictionary<Element, Size>? ContainerSizes { get; init; }
+
+    /// <summary>The query containers of the document, kept up to date as elements are restyled; null outside UpdateStyles.</summary>
+    public HashSet<Element>? QueryContainers { get; init; }
+
+    /// <summary>
+    /// Where the search for the query container of the cq units starts for the style being computed: the element's parent,
+    /// or for a pseudo-element its element. Set by StyleComputer.Compute for each style.
+    /// </summary>
+    public Element? ContainerQueryStart { get; set; }
+
+    /// <summary>Set when a container query unit was resolved, so a container's new size restyles its subtree.</summary>
+    public bool UsesContainerUnits { get; set; }
+}
+
+/// <summary>
+/// The rules of one tree in the style traversal: the document's (user-agent and author rules in one set) or a shadow tree's
+/// (its author rules, plus the user-agent rules), with the scope of the host's tree around it.
+/// </summary>
+internal sealed record StyleScope(RuleSet Rules, RuleSet? UserAgent, ShadowRoot? Root, StyleScope? Outer)
+{
+    public ElementState SubjectStates => Rules.SubjectStates | (UserAgent?.SubjectStates ?? ElementState.None);
+
+    public ElementState AncestorStates => Rules.AncestorStates | (UserAgent?.AncestorStates ?? ElementState.None);
+
+    public ElementState SiblingStates => Rules.SiblingStates | (UserAgent?.SiblingStates ?? ElementState.None);
+}
+
+/// <summary>The style sheets of one shadow root and their rules for the last environment.</summary>
+internal sealed class ShadowState
+{
+    public IReadOnlyList<StyleSheet>? Sheets { get; set; }
+
+    public RuleSet? Rules { get; set; }
+
+    public StyleEnvironment Environment { get; set; }
+}
 
 /// <summary>The embedded user-agent style sheet.</summary>
 internal static class UserAgentStyleSheet

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Regenerates every image README.md shows, into docs/images/, and prints each file it writes:
+# - the gallery: the reference pages in the list below, rendered by the headless host in Release;
+# - the hero image: the demo window with the F12 inspector, taken by the demo's own screenshot test.
+# Run it when a ticket changes what a person sees, then check the changed images and commit them (CLAUDE.md, "README").
+# Needs no network, no Docker and no secrets. Exits non-zero when an image fails to render.
+# Usage: tests/update-readme-images.sh
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+dotnet build src/Hosts/ManagedWebEngine.Host.Headless -c Release -v quiet
+
+headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
+# WebGPU: the same adapter as the autotest run (a driver of the machine, or Playwright's SwiftShader).
+# shellcheck source=tests/webgpu-probe.sh
+source tests/webgpu-probe.sh
+echo "WebGPU adapter: ${webgpu_adapter:-none}"
+
+# The gallery: reference page (below tests/reference-pages), image name (in docs/images), render options.
+# Keep in step with the gallery in README.md.
+gallery=(
+  "backgrounds/gradient-hero.html|gradients.png|--width 1024 --height 100 --scale 2 --full-page"
+  "shadows/cards-button-heading.html|shadows.png|--width 1024 --height 100 --scale 2 --full-page"
+  "svg-images/svg-images.html|svg-images.png|--width 1024 --height 100 --scale 2 --full-page"
+  "svg-images/inline-svg.html|inline-svg.png|--width 1024 --height 100 --scale 2 --full-page"
+  "transforms/transforms.html|transforms.png|--width 1024 --height 100 --scale 2 --full-page"
+  "bidi/mixed.html|bidi.png|--width 680 --height 100 --scale 2 --full-page"
+  "grid/spanning-items.html|grid.png|--width 1024 --height 100 --scale 2 --full-page"
+  "canvas/chart.html|canvas.png|--width 1024 --height 100 --scale 2 --full-page"
+  "webgpu/cube.html|webgpu.png|--width 1024 --height 100 --scale 2 --full-page"
+)
+
+failed=0
+for entry in "${gallery[@]}"; do
+  IFS='|' read -r page image options <<< "$entry"
+  if [[ "$page" == webgpu/* ]] && [ -z "$webgpu_adapter" ]; then
+    echo "No WebGPU adapter on this machine: docs/images/$image left as it is." >&2
+    continue
+  fi
+  # shellcheck disable=SC2086 # the options are split into arguments on purpose
+  if timeout 120 dotnet "$headless" render "tests/reference-pages/$page" --out "docs/images/$image" $options > /dev/null; then
+    echo "docs/images/$image"
+  else
+    echo "Failed to render tests/reference-pages/$page" >&2
+    failed=1
+  fi
+done
+
+# The hero image: the demo window with the inspector docked, from its screenshot test on Avalonia's headless platform.
+screenshots=$(mktemp -d)
+trap 'rm -rf "$screenshots"' EXIT
+if MANAGEDWEBENGINE_SCREENSHOTS="$screenshots" dotnet test --project tests/ManagedWebEngine.Host.Demo.Tests -c Release \
+    --no-ansi --no-progress \
+    --filter-method "*.F12_docks_the_inspector_with_the_selected_heading_highlighted_and_its_styles" > "$screenshots/test.log" 2>&1 \
+  && [ -f "$screenshots/demo/inspector.png" ]; then
+  cp "$screenshots/demo/inspector.png" docs/images/demo-inspector.png
+  echo "docs/images/demo-inspector.png"
+else
+  cat "$screenshots/test.log" >&2
+  echo "Failed to take the demo window screenshot (demo/inspector.png)" >&2
+  failed=1
+fi
+exit "$failed"

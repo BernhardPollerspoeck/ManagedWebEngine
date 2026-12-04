@@ -21,8 +21,14 @@ public sealed record ComputedStyle
     private CustomPropertyMap _customProperties = new(NoCustomProperties);
     private LayerList _backgroundLayers = new([BackgroundLayer.Initial]);
     private TransformList _transform = new([]);
+    private FilterList _filter = new([]);
+    private FilterList _backdropFilter = new([]);
     private FeatureList _fontFeatureSettings = new([]);
     private ValueList<string> _transitionProperty = new(["all"]);
+
+    // container-type and container-name in one field, null for the initial values (normal, none): every style, and every
+    // copy the cascade makes of it, grows by one reference only.
+    private ContainerData? _container;
     private ValueList<float> _transitionDuration = new([0f]);
     private ValueList<EasingFunction> _transitionTimingFunction = new([EasingFunction.Ease]);
     private ValueList<float> _transitionDelay = new([0f]);
@@ -88,6 +94,7 @@ public sealed record ComputedStyle
             CustomProperties = parent.CustomProperties,
             Cursor = parent.Cursor,
             UserSelect = parent.UserSelect,
+            PointerEvents = parent.PointerEvents,
             Fill = parent.Fill,
             Stroke = parent.Stroke,
             StrokeWidth = parent.StrokeWidth,
@@ -112,7 +119,7 @@ public sealed record ComputedStyle
             or PropertyId.TextShadow or PropertyId.Cursor
             or PropertyId.FontStretch or PropertyId.FontVariantCaps or PropertyId.FontVariantNumeric
             or PropertyId.FontVariantLigatures or PropertyId.FontFeatureSettings or PropertyId.FontKerning
-            or PropertyId.UserSelect
+            or PropertyId.UserSelect or PropertyId.PointerEvents
             or PropertyId.Fill or PropertyId.Stroke or PropertyId.StrokeWidth or PropertyId.StrokeLinecap
             or PropertyId.StrokeLinejoin or PropertyId.StrokeDasharray or PropertyId.FillOpacity or PropertyId.StrokeOpacity
             or PropertyId.FillRule => true,
@@ -488,6 +495,37 @@ public sealed record ComputedStyle
         public override int GetHashCode() => HashCode.Combine(Items.Count, Items[0]);
     }
 
+    // Filter effects and compositing (#1238)
+
+    /// <summary>filter: the functions in the order written; empty = none (also for a url() reference, Filter Effects 1, §5).</summary>
+    public IReadOnlyList<FilterFunction> Filter
+    {
+        get => _filter.Items;
+        init => _filter = new FilterList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    /// <summary>backdrop-filter: the functions in the order written; empty = none.</summary>
+    public IReadOnlyList<FilterFunction> BackdropFilter
+    {
+        get => _backdropFilter.Items;
+        init => _backdropFilter = new FilterList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    public BlendMode MixBlendMode { get; init; }
+
+    public Isolation Isolation { get; init; }
+
+    private readonly struct FilterList(IReadOnlyList<FilterFunction> items) : IEquatable<FilterList>
+    {
+        public IReadOnlyList<FilterFunction> Items { get; } = items;
+
+        public bool Equals(FilterList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is FilterList other && Equals(other);
+
+        public override int GetHashCode() => Items.Count == 0 ? 0 : HashCode.Combine(Items.Count, Items[0]);
+    }
+
     // Transforms (2D)
 
     /// <summary>transform: the functions in the order written; empty = none. Applied after translate, rotate and scale.</summary>
@@ -565,6 +603,35 @@ public sealed record ComputedStyle
     /// inside user-select: none stays none unless a descendant sets text or all.
     /// </summary>
     public UserSelect UserSelect { get; init; }
+
+    /// <summary>
+    /// Inherited: none takes the box and its text out of hit testing (mouse events, hover, cursor, link clicks,
+    /// elementFromPoint), so the point goes to what is painted below; a descendant with auto is hit again. The SVG values
+    /// compute to auto (none stays none).
+    /// </summary>
+    public PointerEvents PointerEvents { get; init; }
+
+    // Containment (ticket #1242)
+
+    /// <summary>Normal, or a query container with size containment on the inline axis (InlineSize) or both axes (Size).</summary>
+    public ContainerType ContainerType
+    {
+        get => _container?.Type ?? ContainerType.Normal;
+        init => _container = ContainerData.Of(value, ContainerName);
+    }
+
+    /// <summary>The container's names for @container; empty for none.</summary>
+    public IReadOnlyList<string> ContainerName
+    {
+        get => _container?.Names.Items ?? [];
+        init => _container = ContainerData.Of(ContainerType, value);
+    }
+
+    private sealed record ContainerData(ContainerType Type, ValueList<string> Names)
+    {
+        public static ContainerData? Of(ContainerType type, IReadOnlyList<string> names) =>
+            type == ContainerType.Normal && names.Count == 0 ? null : new(type, new ValueList<string>(names));
+    }
 
     // SVG presentation properties (SVG 2 §13, ticket #1267): all inherited. Only inline SVG uses them; its serialisation
     // writes them back as attributes.
@@ -881,7 +948,8 @@ public enum UnicodeBidi : byte { Normal, Embed, Isolate, BidiOverride, IsolateOv
 
 public enum BackgroundRepeat : byte { Repeat, RepeatX, RepeatY, NoRepeat, Space, Round }
 
-public enum ListStyleType : byte { None, Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman }
+/// <summary>The list-style-type keywords; disclosure-open and disclosure-closed are the triangles of a details element's summary.</summary>
+public enum ListStyleType : byte { None, Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, DisclosureOpen, DisclosureClosed }
 
 public enum ListStylePosition : byte { Outside, Inside }
 
@@ -916,6 +984,34 @@ public enum Appearance : byte { Auto, None }
 
 /// <summary>user-select: auto and text make text selectable, none excludes it, all selects the element as a whole.</summary>
 public enum UserSelect : byte { Auto, Text, None, All }
+
+/// <summary>pointer-events: auto is hit as painted, none is never the target of a pointer.</summary>
+public enum PointerEvents : byte { Auto, None }
+
+/// <summary>mix-blend-mode (Compositing and Blending 1, §5.2): the separable and the non-separable modes.</summary>
+public enum BlendMode : byte
+{
+    Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,
+    Hue, Saturation, Color, Luminosity,
+}
+
+public enum Isolation : byte { Auto, Isolate }
+
+/// <summary>A filter function of filter and backdrop-filter (Filter Effects 1, §13).</summary>
+public enum FilterKind : byte { Blur, Brightness, Contrast, Grayscale, HueRotate, Invert, Opacity, Saturate, Sepia, DropShadow }
+
+/// <summary>
+/// One computed filter function. <see cref="Amount"/> is the blur's standard deviation in px, the hue-rotate angle in
+/// degrees, and the factor of the others (percentages divided by 100; grayscale, invert, opacity and sepia clamped to 0..1).
+/// A drop-shadow has its offset, blur and resolved colour in <see cref="Shadow"/> (Spread 0, Inset false) and Amount 0.
+/// </summary>
+public sealed record FilterFunction(FilterKind Kind, float Amount)
+{
+    public Shadow Shadow { get; init; }
+}
+
+/// <summary>container-type (CSS Conditional 5).</summary>
+public enum ContainerType : byte { Normal, Size, InlineSize }
 
 public enum StrokeLinecap : byte { Butt, Round, Square }
 

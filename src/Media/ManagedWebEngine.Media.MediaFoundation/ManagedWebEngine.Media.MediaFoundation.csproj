@@ -8,6 +8,10 @@
     <InternalsVisibleTo Include="ManagedWebEngine.Contracts.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The segment mode (#1205): the GStreamer backend's segment player over this backend's player, shared as source. -->
+    <Compile Include="..\ManagedWebEngine.Media.GStreamer\SegmentedPlayer.cs" Link="SegmentedPlayer.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
   </ItemGroup>
 </Project>

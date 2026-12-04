@@ -16,6 +16,10 @@ public sealed partial class BoxTreeBuilder
     private readonly ITextShaper _shaper;
     private readonly IFrameLookup? _frames;
     private readonly IMediaLookup? _media;
+    private Element? _topLayerElement;
+
+    /// <summary>The ::backdrop boxes of the top layer and the element each belongs to (#1236).</summary>
+    internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Box, Element> Backdrops = new();
 
     /// <param name="fonts">With <paramref name="shaper"/>: measures the intrinsic sizes of form controls.</param>
     /// <param name="frames">The nested documents of iframes; null leaves every iframe empty.</param>
@@ -44,6 +48,27 @@ public sealed partial class BoxTreeBuilder
         if (document.DocumentElement is { } root)
         {
             BuildNode(root, icbStyle, children, isRoot: true);
+        }
+
+        // The top layer (#1236): after the root, each element after its ::backdrop, laid out against the viewport.
+        foreach (var element in document.TopLayer)
+        {
+            if (!element.IsConnected || ElementStyle.Of(element) is not { } elementStyle || elementStyle.Style.Display == Display.None)
+            {
+                continue;
+            }
+
+            if (elementStyle.Backdrop is { } backdrop)
+            {
+                var backdropBox = CreateBlockContainer(null, backdrop, [], establishesBfc: true, ResolveBackground(backdrop));
+                Backdrops.AddOrUpdate(backdropBox, element);
+                children.Add(backdropBox);
+            }
+
+            _topLayerElement = element;
+            var parentStyle = element.ParentNode is Element parent ? ElementStyle.Of(parent)?.Style ?? icbStyle : icbStyle;
+            BuildElement(element, parentStyle, children, isRoot: false);
+            _topLayerElement = null;
         }
 
         return CreateBlockContainer(document, icbStyle, children, establishesBfc: true);
@@ -200,8 +225,20 @@ public sealed partial class BoxTreeBuilder
 
     private void BuildElement(Element element, ComputedStyle parentStyle, List<Box> output, bool isRoot)
     {
+        // A top-layer element is built after the root, not where it is in the tree.
+        if (element != _topLayerElement && element.NodeDocument.TopLayer.Count > 0 && element.NodeDocument.TopLayer.Contains(element))
+        {
+            return;
+        }
+
         // An element without computed style (the style engine did not run for it) inherits and is inline.
         var style = ElementStyle.Of(element)?.Style ?? ComputedStyle.InheritFrom(parentStyle);
+        if (element == _topLayerElement && style.Position is not (Position.Absolute or Position.Fixed))
+        {
+            // CSS Position 4, §3.2: an element in the top layer is absolutely positioned at least, fixed if it is not.
+            style = style with { Position = Position.Fixed };
+        }
+
         var display = style.Display;
         if (display.Outside == DisplayOutside.None)
         {
@@ -365,12 +402,60 @@ public sealed partial class BoxTreeBuilder
         output.Add(CreateBlockContainer(null, style, [text], style.Display.Outside == DisplayOutside.Inline, background));
     }
 
+    // The children in the flat tree (CSS Scoping 2.2): a shadow host's shadow tree, a slot's assigned nodes.
     private void BuildChildren(Node parent, ComputedStyle parentStyle, List<Box> output)
     {
-        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        if (parent is Element { IsHtml: true, LocalName: "details" } details)
+        {
+            BuildDetailsChildren(details, parentStyle, output);
+            return;
+        }
+
+        foreach (var child in parent.FlatTreeChildren)
         {
             BuildNode(child, parentStyle, output);
         }
+    }
+
+    // HTML 15.5.1: the details element shows its first summary child, or a "Details" legend without one; the rest of its
+    // content only while it is open.
+    private void BuildDetailsChildren(Element details, ComputedStyle style, List<Box> output)
+    {
+        var open = details.HasAttribute("open");
+        var summary = DetailsSummary(details);
+        if (summary is null)
+        {
+            var legendStyle = ComputedStyle.CreateAnonymous(style, new Display(DisplayOutside.Block, DisplayInside.Flow, true)) with
+            {
+                ListStyleType = open ? ListStyleType.DisclosureOpen : ListStyleType.DisclosureClosed,
+                ListStylePosition = ListStylePosition.Inside,
+            };
+            var legend = new List<Box>();
+            AddListMarker(details, legendStyle, legend);
+            legend.Add(new TextBox(null, ComputedStyle.InheritFrom(legendStyle), "Details"));
+            output.Add(CreateBlockContainer(null, legendStyle, legend, false, null));
+        }
+
+        for (var child = details.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (open || child == summary)
+            {
+                BuildNode(child, style, output);
+            }
+        }
+    }
+
+    private static Element? DetailsSummary(Element details)
+    {
+        for (var child = details.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            if (child.IsHtml && child.LocalName == "summary")
+            {
+                return child;
+            }
+        }
+
+        return null;
     }
 
     // An inline element; block-level descendants split it (CSS 2.2 §9.2.1.1): the parts before and after are
@@ -662,6 +747,12 @@ public sealed partial class BoxTreeBuilder
 
     private void AddListMarker(Element element, ComputedStyle style, List<Box> children)
     {
+        if (style.ListStyleType is ListStyleType.DisclosureOpen or ListStyleType.DisclosureClosed)
+        {
+            children.Add(DisclosureTriangle(style));
+            return;
+        }
+
         var text = MarkerText(element, style.ListStyleType);
         if (text is null)
         {
@@ -672,6 +763,28 @@ public sealed partial class BoxTreeBuilder
         children.Add(style.ListStylePosition == ListStylePosition.Inside
             ? new TextBox(null, markerStyle, text)
             : new ListMarkerBox(null, markerStyle, text));
+    }
+
+    // The disclosure triangle of a details element's summary (HTML 15.5.1), pointing right while closed and down while open:
+    // an empty inline-block in the marker's colour whose borders meet at the tip, as the embedded fonts have no triangle
+    // glyphs. It stands at the start of the summary's first line also for list-style-position: outside.
+    private BlockContainerBox DisclosureTriangle(ComputedStyle style)
+    {
+        var open = style.ListStyleType == ListStyleType.DisclosureOpen;
+        var (length, half) = (style.FontSize * 0.55f, style.FontSize * 0.3f);
+        var color = style.Color;
+        var clear = color with { A = 0 };
+        var triangle = ComputedStyle.CreateAnonymous(style, new Display(DisplayOutside.Inline, DisplayInside.FlowRoot, false)) with
+        {
+            Width = new LengthPercentageAuto(0, LengthKind.Length),
+            Height = new LengthPercentageAuto(0, LengthKind.Length),
+            MarginRight = new LengthPercentageAuto(style.FontSize * 0.4f, LengthKind.Length),
+            BorderTopWidth = open ? length : half, BorderTopStyle = BorderStyle.Solid, BorderTopColor = open ? color : clear,
+            BorderBottomWidth = open ? 0 : half, BorderBottomStyle = BorderStyle.Solid, BorderBottomColor = clear,
+            BorderLeftWidth = open ? half : length, BorderLeftStyle = BorderStyle.Solid, BorderLeftColor = open ? clear : color,
+            BorderRightWidth = open ? half : 0, BorderRightStyle = BorderStyle.Solid, BorderRightColor = clear,
+        };
+        return CreateBlockContainer(null, triangle, [], establishesBfc: true);
     }
 
     // Marker text with the space that separates it from the content. Decimal counts the preceding list items

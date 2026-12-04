@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Effects: a glass header, filtered images and blend modes</title>
+<style>
+  body { margin: 0; font-family: sans-serif; color: #222; background: #fff; }
+  .hero { position: relative; height: 220px; padding-top: 0;
+          background: linear-gradient(135deg, #ff6b6b 0%, #feca57 35%, #48dbfb 70%, #5f27cd 100%); }
+  .hero .dot { position: absolute; width: 90px; height: 90px; border-radius: 50%; background: #1e3799; }
+  .glass { position: absolute; left: 24px; right: 24px; top: 70px; padding: 18px 24px; border-radius: 14px;
+           background: rgba(255, 255, 255, 0.3); backdrop-filter: blur(8px) saturate(140%);
+           font-size: 26px; font-weight: bold; color: #102040; }
+  h2 { margin: 24px 24px 12px; font-size: 18px; }
+  .row { display: flex; gap: 24px; margin: 0 24px; align-items: center; }
+  .row figure { margin: 0; text-align: center; font-size: 13px; }
+  .row img { display: block; width: 160px; height: 96px; }
+  .gray { filter: grayscale(100%); }
+  .sepia { filter: sepia(1) contrast(1.2); }
+  .blur { filter: blur(3px); }
+  .chain { filter: hue-rotate(180deg) brightness(1.2) invert(0.1); }
+  .icon { width: 64px; height: 64px; filter: drop-shadow(4px 6px 3px rgba(0, 0, 0, 0.5)); }
+  .faded { filter: opacity(40%); }
+  .blends { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 24px 24px; isolation: isolate; }
+  .swatch { position: relative; width: 104px; height: 74px; background: linear-gradient(90deg, #2e86de, #ee5253); font-size: 11px; }
+  .swatch div { position: absolute; left: 22px; top: 14px; width: 60px; height: 46px; background: #feca57; }
+  .swatch span { position: absolute; left: 4px; bottom: 2px; color: #fff; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="dot" style="left: 80px; top: 40px"></div>
+  <div class="dot" style="left: 520px; top: 110px; background: #10ac84"></div>
+  <div class="glass">Glass header with backdrop-filter: blur(8px)</div>
+</div>
+
+<h2>filter on images</h2>
+<div class="row">
+  <figure><img src="landscape-200x120.png" alt="original">original</figure>
+  <figure><img class="gray" src="landscape-200x120.png" alt="greyscale">grayscale(100%)</figure>
+  <figure><img class="sepia" src="landscape-200x120.png" alt="sepia">sepia + contrast</figure>
+  <figure><img class="blur" src="landscape-200x120.png" alt="blurred">blur(3px)</figure>
+  <figure><img class="chain" src="landscape-200x120.png" alt="chained">hue-rotate, brightness, invert</figure>
+</div>
+<div class="row" style="margin-top: 16px">
+  <figure><img class="icon" src="icon.svg" alt="icon with a drop shadow">drop-shadow()</figure>
+  <figure><img class="icon faded" src="icon.svg" alt="faded icon">opacity(40%)</figure>
+</div>
+
+<h2>mix-blend-mode</h2>
+<div class="blends">
+  <div class="swatch"><div style="mix-blend-mode: normal"></div><span>normal</span></div>
+  <div class="swatch"><div style="mix-blend-mode: multiply"></div><span>multiply</span></div>
+  <div class="swatch"><div style="mix-blend-mode: screen"></div><span>screen</span></div>
+  <div class="swatch"><div style="mix-blend-mode: overlay"></div><span>overlay</span></div>
+  <div class="swatch"><div style="mix-blend-mode: darken"></div><span>darken</span></div>
+  <div class="swatch"><div style="mix-blend-mode: lighten"></div><span>lighten</span></div>
+  <div class="swatch"><div style="mix-blend-mode: color-dodge"></div><span>color-dodge</span></div>
+  <div class="swatch"><div style="mix-blend-mode: color-burn"></div><span>color-burn</span></div>
+  <div class="swatch"><div style="mix-blend-mode: hard-light"></div><span>hard-light</span></div>
+  <div class="swatch"><div style="mix-blend-mode: soft-light"></div><span>soft-light</span></div>
+  <div class="swatch"><div style="mix-blend-mode: difference"></div><span>difference</span></div>
+  <div class="swatch"><div style="mix-blend-mode: exclusion"></div><span>exclusion</span></div>
+  <div class="swatch"><div style="mix-blend-mode: hue"></div><span>hue</span></div>
+  <div class="swatch"><div style="mix-blend-mode: saturation"></div><span>saturation</span></div>
+  <div class="swatch"><div style="mix-blend-mode: color"></div><span>color</span></div>
+  <div class="swatch"><div style="mix-blend-mode: luminosity"></div><span>luminosity</span></div>
+</div>
+</body>
+</html>

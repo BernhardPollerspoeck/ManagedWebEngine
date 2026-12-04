@@ -72,11 +72,13 @@ internal sealed partial class GpuBindings : IDisposable
                     _engine.Call(onError, error.Type, error.Message);
                 }
             };
+            // A device lost from outside a script (its GPU process ended, #1222) resolves device.lost in a task of its own, so the
+            // promise's reactions run at that task's microtask checkpoint.
             device.Lost += (reason, message) =>
             {
                 if (!_disposed)
                 {
-                    _engine.Call(onLost, reason, message);
+                    _host.SetTimer(new JintRealm.JintCallback(onLost, [reason, message], null), 0, repeat: false);
                 }
             };
         });

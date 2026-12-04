@@ -16,7 +16,7 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (target is not (Gl.Texture2D or Gl.TextureCubeMap))
+        if (target is not (Gl.Texture2D or Gl.TextureCubeMap) && !(_webgl2 && Is3DTarget(target)))
         {
             Fail(Gl.InvalidEnum, "bindTexture", "invalid target");
             return;
@@ -33,13 +33,20 @@ internal sealed partial class WebGlContext
             texture.Target = target;
         }
 
-        if (target == Gl.Texture2D)
+        switch (target)
         {
-            _textureUnits[_activeUnit].Tex2D = texture;
-        }
-        else
-        {
-            _textureUnits[_activeUnit].Cube = texture;
+            case Gl.Texture2D:
+                _textureUnits[_activeUnit].Tex2D = texture;
+                break;
+            case Gl.TextureCubeMap:
+                _textureUnits[_activeUnit].Cube = texture;
+                break;
+            case Gl.Texture3D:
+                _textureUnits[_activeUnit].Tex3D = texture;
+                break;
+            default:
+                _textureUnits[_activeUnit].Array = texture;
+                break;
         }
 
         _gl.BindTexture(target, texture?.Name ?? 0);
@@ -49,6 +56,11 @@ internal sealed partial class WebGlContext
     private GlTexture? BoundTexture(int target, string function, bool faces)
     {
         var isFace = target is >= Gl.TextureCubeMapPositiveX and <= Gl.TextureCubeMapNegativeZ;
+        if (!faces && _webgl2 && Is3DTarget(target))
+        {
+            return Bound3DTexture(target, function);
+        }
+
         if (!(target == Gl.Texture2D || (faces ? isFace : target == Gl.TextureCubeMap)))
         {
             Fail(Gl.InvalidEnum, function, "invalid target");
@@ -66,17 +78,20 @@ internal sealed partial class WebGlContext
 
     private static int Components(int format) => format switch
     {
-        Gl.Alpha or Gl.Luminance => 1,
-        Gl.LuminanceAlpha => 2,
-        Gl.Rgb => 3,
+        Gl.Alpha or Gl.Luminance or Gl.Red or Gl.RedInteger or Gl.DepthComponent => 1,
+        Gl.LuminanceAlpha or Gl.Rg or Gl.RgInteger or Gl.DepthStencil => 2,
+        Gl.Rgb or Gl.RgbInteger => 3,
         _ => 4,
     };
 
     private static int BytesPerPixel(int format, int type) => type switch
     {
-        Gl.UnsignedByte => Components(format),
-        Gl.Float => Components(format) * 4,
-        _ => 2,
+        Gl.UnsignedByte or Gl.Byte => Components(format),
+        Gl.Short or Gl.UnsignedShort or Gl.HalfFloat or Gl.HalfFloatOes => Components(format) * 2,
+        Gl.Float or Gl.Int or Gl.UnsignedInt => Components(format) * 4,
+        Gl.UnsignedShort565 or Gl.UnsignedShort4444 or Gl.UnsignedShort5551 => 2,
+        Gl.Float32UnsignedInt248Rev => 8,
+        _ => 4,
     };
 
     // WebGL 1.0, section 5.14.8: format equals internalformat, and the types each format takes.
@@ -109,6 +124,11 @@ internal sealed partial class WebGlContext
 
     private bool CheckLevelAndSize(string function, int target, int level, int width, int height)
     {
+        if (_webgl2 && Is3DTarget(target))
+        {
+            return Fail(Gl.InvalidEnum, function, "invalid target");
+        }
+
         if (level < 0)
         {
             return Fail(Gl.InvalidValue, function, "level < 0");
@@ -125,7 +145,7 @@ internal sealed partial class WebGlContext
             return Fail(Gl.InvalidValue, function, "width != height for cube map");
         }
 
-        if (level > 0 && (!IsPowerOfTwo(width) || !IsPowerOfTwo(height)))
+        if (!_webgl2 && level > 0 && (!IsPowerOfTwo(width) || !IsPowerOfTwo(height)))
         {
             return Fail(Gl.InvalidValue, function, "level > 0 not power of 2");
         }
@@ -138,15 +158,20 @@ internal sealed partial class WebGlContext
     private static WebGlArrayType ArrayTypeFor(int type) => type switch
     {
         Gl.UnsignedByte => WebGlArrayType.Uint8,
+        Gl.Byte => WebGlArrayType.Int8,
+        Gl.Short => WebGlArrayType.Int16,
+        Gl.Int => WebGlArrayType.Int32,
         Gl.Float => WebGlArrayType.Float32,
+        Gl.UnsignedInt or Gl.UnsignedInt2101010Rev or Gl.UnsignedInt10F11F11FRev or Gl.UnsignedInt5999Rev or Gl.UnsignedInt248 => WebGlArrayType.Uint32,
+        Gl.Float32UnsignedInt248Rev => WebGlArrayType.None,
         _ => WebGlArrayType.Uint16,
     };
 
     private static string ArrayName(WebGlArrayType type) => type switch
     {
-        WebGlArrayType.Uint8 => "Uint8Array",
+        WebGlArrayType.None => "null",
         WebGlArrayType.Float32 => "Float32Array",
-        _ => "Uint16Array",
+        _ => type + "Array",
     };
 
     // The bytes an image of this size takes with the unpack alignment.
@@ -167,7 +192,7 @@ internal sealed partial class WebGlContext
     {
         const string function = "texImage2D";
         if (!Begin() || BoundTexture(target, function, faces: true) is not { } texture
-            || !CheckFormat(function, internalformat, format, type, checkInternal: true)
+            || !CheckTexImageFormat(function, texture, internalformat, format, type)
             || !CheckLevelAndSize(function, target, level, width, height))
         {
             return;
@@ -182,37 +207,30 @@ internal sealed partial class WebGlContext
         byte[]? data = null;
         if (hasPixels)
         {
-            if (arrayType != ArrayTypeFor(type))
+            if (!CheckClientPixels2D(function, pixels, width, height, format, type, arrayType, out var source))
             {
-                Fail(Gl.InvalidOperation, function, $"ArrayBufferView not {ArrayName(ArrayTypeFor(type))}");
                 return;
             }
 
-            if (pixels.Length < ImageSize(width, height, format, type, _unpackAlignment))
-            {
-                Fail(Gl.InvalidOperation, function, "ArrayBufferView not big enough for request");
-                return;
-            }
-
-            data = Unpack(pixels, width, height, format, type);
+            data = Unpack(source, width, height, format, type);
         }
         else
         {
             // No pixels: the image starts as zeros, not as whatever the driver's memory held (WebGL 1.0, section 4.1).
             ZeroTexImage(target, level, internalformat, width, height, format, type);
-            texture.Levels[(target, level)] = (width, height, format, type);
+            DefineImage(texture, target, level, width, height, internalformat, format, type);
             return;
         }
 
         _gl.TexImage2D(target, level, internalformat, width, height, 0, format, type, data);
-        texture.Levels[(target, level)] = (width, height, format, type);
+        DefineImage(texture, target, level, width, height, internalformat, format, type);
     }
 
     public void TexImage2D(int target, int level, int internalformat, int format, int type, WebGlPixels source)
     {
         const string function = "texImage2D";
         if (!Begin() || BoundTexture(target, function, faces: true) is not { } texture
-            || !CheckFormat(function, internalformat, format, type, checkInternal: true)
+            || !CheckTexImageFormat(function, texture, internalformat, format, type) || !CheckDomSourceFormat(function, format, type)
             || !CheckLevelAndSize(function, target, level, source.Width, source.Height))
         {
             return;
@@ -222,7 +240,7 @@ internal sealed partial class WebGlContext
         _gl.PixelStorei(Gl.UnpackAlignment, 1);
         _gl.TexImage2D(target, level, internalformat, source.Width, source.Height, 0, format, type, data);
         _gl.PixelStorei(Gl.UnpackAlignment, _unpackAlignment);
-        texture.Levels[(target, level)] = (source.Width, source.Height, format, type);
+        DefineImage(texture, target, level, source.Width, source.Height, internalformat, format, type);
     }
 
     public void TexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type,
@@ -234,25 +252,19 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (arrayType != ArrayTypeFor(type))
+        if (!CheckClientPixels2D(function, pixels, width, height, format, type, arrayType, out var source))
         {
-            Fail(Gl.InvalidOperation, function, $"ArrayBufferView not {ArrayName(ArrayTypeFor(type))}");
             return;
         }
 
-        if (pixels.Length < ImageSize(width, height, format, type, _unpackAlignment))
-        {
-            Fail(Gl.InvalidOperation, function, "ArrayBufferView not big enough for request");
-            return;
-        }
-
-        _gl.TexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, Unpack(pixels, width, height, format, type));
+        _gl.TexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, Unpack(source, width, height, format, type));
     }
 
     public void TexSubImage2D(int target, int level, int xoffset, int yoffset, int format, int type, WebGlPixels source)
     {
         const string function = "texSubImage2D";
-        if (!Begin() || !CheckSubImage(function, target, level, xoffset, yoffset, source.Width, source.Height, format, type))
+        if (!Begin() || !CheckDomSourceFormat(function, format, type)
+            || !CheckSubImage(function, target, level, xoffset, yoffset, source.Width, source.Height, format, type))
         {
             return;
         }
@@ -263,9 +275,11 @@ internal sealed partial class WebGlContext
         _gl.PixelStorei(Gl.UnpackAlignment, _unpackAlignment);
     }
 
-    private bool CheckSubImage(string function, int target, int level, int x, int y, int width, int height, int format, int type)
+    private bool CheckSubImage(string function, int target, int level, int x, int y, int width, int height, int format, int type,
+        bool fromBuffer = false)
     {
-        if (BoundTexture(target, function, faces: true) is not { } texture || !CheckFormat(function, format, format, type, checkInternal: false))
+        if (BoundTexture(target, function, faces: true) is not { } texture || (!_webgl2 && !CheckFormat(function, format, format, type, checkInternal: false))
+            || (_webgl2 && !fromBuffer && !CheckNoUnpackBuffer(function)))
         {
             return false;
         }
@@ -275,7 +289,8 @@ internal sealed partial class WebGlContext
             return Fail(Gl.InvalidOperation, function, "no previously defined texture image");
         }
 
-        if (image.Format != format || image.Type != type)
+        if (_webgl2 ? !CheckFormat2(function, texture.Images3.TryGetValue((target, level), out var image3) ? image3.InternalFormat : image.Format, format, type)
+            : image.Format != format || image.Type != type)
         {
             return Fail(Gl.InvalidOperation, function, "type and format do not match texture");
         }
@@ -331,6 +346,86 @@ internal sealed partial class WebGlContext
         return data;
     }
 
+    // One pixel (components 0 to 255) in a format and type: WebGL 1's, and WebGL 2's TexImageSource formats (WebGL 2.0,
+    // section 5.35): one to four components as bytes (the integer formats get the byte values), half floats or floats, and the
+    // packed types.
+    private static void Encode(Span<byte> target, int format, int type, float r, float g, float b, float a)
+    {
+        int R = (int)r, G = (int)g, B = (int)b, A = (int)a;
+        switch (type)
+        {
+            case Gl.UnsignedShort565:
+                BitConverter.TryWriteBytes(target, (ushort)(((R >> 3) << 11) | ((G >> 2) << 5) | (B >> 3)));
+                return;
+            case Gl.UnsignedShort4444:
+                BitConverter.TryWriteBytes(target, (ushort)(((R >> 4) << 12) | ((G >> 4) << 8) | ((B >> 4) << 4) | (A >> 4)));
+                return;
+            case Gl.UnsignedShort5551:
+                BitConverter.TryWriteBytes(target, (ushort)(((R >> 3) << 11) | ((G >> 3) << 6) | ((B >> 3) << 1) | (A >> 7)));
+                return;
+            case Gl.UnsignedInt2101010Rev:
+                BitConverter.TryWriteBytes(target, (uint)Math.Round(r * 1023 / 255) | ((uint)Math.Round(g * 1023 / 255) << 10)
+                    | ((uint)Math.Round(b * 1023 / 255) << 20) | ((uint)Math.Round(a * 3 / 255) << 30));
+                return;
+            case Gl.UnsignedInt10F11F11FRev:
+                // Unsigned 11- and 10-bit floats share half precision's exponent: its bits without the low mantissa bits.
+                BitConverter.TryWriteBytes(target, (uint)(HalfBits(r / 255) >> 4) | ((uint)(HalfBits(g / 255) >> 4) << 11)
+                    | ((uint)(HalfBits(b / 255) >> 5) << 22));
+                return;
+            case Gl.UnsignedInt5999Rev:
+                BitConverter.TryWriteBytes(target, Rgb9E5(r / 255, g / 255, b / 255));
+                return;
+        }
+
+        ReadOnlySpan<float> values = format switch
+        {
+            Gl.Alpha => [a],
+            Gl.Luminance or Gl.Red or Gl.RedInteger => [r],
+            Gl.LuminanceAlpha => [r, a],
+            Gl.Rg or Gl.RgInteger => [r, g],
+            Gl.Rgb or Gl.RgbInteger => [r, g, b],
+            _ => [r, g, b, a],
+        };
+        for (var i = 0; i < values.Length; i++)
+        {
+            switch (type)
+            {
+                case Gl.Float:
+                    BitConverter.TryWriteBytes(target[(i * 4)..], values[i] / 255);
+                    break;
+                case Gl.HalfFloat or Gl.HalfFloatOes:
+                    BitConverter.TryWriteBytes(target[(i * 2)..], HalfBits(values[i] / 255));
+                    break;
+                default:
+                    target[i] = (byte)(int)values[i];
+                    break;
+            }
+        }
+    }
+
+    private static ushort HalfBits(float value) => BitConverter.HalfToUInt16Bits((Half)value);
+
+    // RGB9_E5: three 9-bit mantissas with a shared 5-bit exponent (OpenGL ES 3.0, section 3.8.3.2).
+    private static uint Rgb9E5(float r, float g, float b)
+    {
+        var max = Math.Max(r, Math.Max(g, b));
+        if (max <= 0)
+        {
+            return 0;
+        }
+
+        var exponent = Math.Max(-16, (int)Math.Floor(Math.Log2(max))) + 1 + 15;
+        var denominator = Math.Pow(2, exponent - 15 - 9);
+        if ((int)Math.Round(max / denominator) == 512)
+        {
+            denominator *= 2;
+            exponent++;
+        }
+
+        uint Mantissa(float v) => (uint)Math.Clamp(Math.Round(v / denominator), 0, 511);
+        return Mantissa(r) | (Mantissa(g) << 9) | (Mantissa(b) << 18) | ((uint)exponent << 27);
+    }
+
     // A DOM source's RGBA8 pixels in the format and type asked for, tightly packed, after flipY and the alpha conversion.
     private byte[] Convert(WebGlPixels source, int format, int type)
     {
@@ -357,63 +452,7 @@ internal sealed partial class WebGlContext
                     b = b * a / 255;
                 }
 
-                var o = (y * width + x) * bpp;
-                if (type == Gl.Float)
-                {
-                    float[] values = format switch
-                    {
-                        Gl.Alpha => [a / 255],
-                        Gl.Luminance => [r / 255],
-                        Gl.LuminanceAlpha => [r / 255, a / 255],
-                        Gl.Rgb => [r / 255, g / 255, b / 255],
-                        _ => [r / 255, g / 255, b / 255, a / 255],
-                    };
-                    for (var i = 0; i < values.Length; i++)
-                    {
-                        BitConverter.TryWriteBytes(result.AsSpan(o + i * 4), values[i]);
-                    }
-
-                    continue;
-                }
-
-                int R = (int)r, G = (int)g, B = (int)b, A = (int)a;
-                switch (type)
-                {
-                    case Gl.UnsignedShort565:
-                        BitConverter.TryWriteBytes(result.AsSpan(o), (ushort)(((R >> 3) << 11) | ((G >> 2) << 5) | (B >> 3)));
-                        continue;
-                    case Gl.UnsignedShort4444:
-                        BitConverter.TryWriteBytes(result.AsSpan(o), (ushort)(((R >> 4) << 12) | ((G >> 4) << 8) | ((B >> 4) << 4) | (A >> 4)));
-                        continue;
-                    case Gl.UnsignedShort5551:
-                        BitConverter.TryWriteBytes(result.AsSpan(o), (ushort)(((R >> 3) << 11) | ((G >> 3) << 6) | ((B >> 3) << 1) | (A >> 7)));
-                        continue;
-                }
-
-                switch (format)
-                {
-                    case Gl.Alpha:
-                        result[o] = (byte)A;
-                        break;
-                    case Gl.Luminance:
-                        result[o] = (byte)R;
-                        break;
-                    case Gl.LuminanceAlpha:
-                        result[o] = (byte)R;
-                        result[o + 1] = (byte)A;
-                        break;
-                    case Gl.Rgb:
-                        result[o] = (byte)R;
-                        result[o + 1] = (byte)G;
-                        result[o + 2] = (byte)B;
-                        break;
-                    default:
-                        result[o] = (byte)R;
-                        result[o + 1] = (byte)G;
-                        result[o + 2] = (byte)B;
-                        result[o + 3] = (byte)A;
-                        break;
-                }
+                Encode(result.AsSpan((y * width + x) * bpp, bpp), format, type, r, g, b, a);
             }
         }
 
@@ -441,11 +480,13 @@ internal sealed partial class WebGlContext
     {
         const string function = "copyTexImage2D";
         if (!Begin() || BoundTexture(target, function, faces: true) is not { } texture
-            || !CheckFormat(function, internalformat, internalformat, Gl.UnsignedByte, checkInternal: false)
-            || !CheckLevelAndSize(function, target, level, width, height) || !CheckFramebuffer(function))
+            || !(_webgl2 ? CheckCopyFormat2(function, texture, internalformat) : CheckFormat(function, internalformat, internalformat, Gl.UnsignedByte, checkInternal: false))
+            || !CheckLevelAndSize(function, target, level, width, height) || !CheckFramebuffer(function, _readFramebuffer))
         {
             return;
         }
+
+        var (copyFormat, copyType) = _webgl2 ? ZeroFormat(internalformat) : (internalformat, Gl.UnsignedByte);
 
         if (border != 0)
         {
@@ -463,20 +504,20 @@ internal sealed partial class WebGlContext
         {
             // Texels whose source lies outside the framebuffer are zero (WebGL 1.0, section 5.14.12): a zero image, then
             // the part inside copied into it.
-            ZeroTexImage(target, level, internalformat, width, height, internalformat, Gl.UnsignedByte);
+            ZeroTexImage(target, level, internalformat, width, height, copyFormat, copyType);
             if (source.Width > 0 && source.Height > 0)
             {
                 _gl.CopyTexSubImage2D(target, level, offset.X, offset.Y, source.X, source.Y, source.Width, source.Height);
             }
         }
 
-        texture.Levels[(target, level)] = (width, height, internalformat, Gl.UnsignedByte);
+        DefineImage(texture, target, level, width, height, internalformat, copyFormat, copyType);
     }
 
     public void CopyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height)
     {
         const string function = "copyTexSubImage2D";
-        if (!Begin() || BoundTexture(target, function, faces: true) is not { } texture || !CheckFramebuffer(function))
+        if (!Begin() || BoundTexture(target, function, faces: true) is not { } texture || !CheckFramebuffer(function, _readFramebuffer))
         {
             return;
         }
@@ -529,7 +570,7 @@ internal sealed partial class WebGlContext
     // The part of a source rectangle inside the bound framebuffer, and where it starts relative to the rectangle.
     private (bool Inside, (int X, int Y, int Width, int Height) Source, (int X, int Y) Offset) InsideFramebuffer(int x, int y, int width, int height)
     {
-        var (fbWidth, fbHeight) = FramebufferSize();
+        var (fbWidth, fbHeight) = FramebufferSize(_readFramebuffer);
         int x0 = Math.Max(x, 0), y0 = Math.Max(y, 0);
         int x1 = (int)Math.Min((long)x + width, fbWidth), y1 = (int)Math.Min((long)y + height, fbHeight);
         var inside = x0 == x && y0 == y && x1 == (long)x + width && y1 == (long)y + height;
@@ -541,6 +582,12 @@ internal sealed partial class WebGlContext
         const string function = "generateMipmap";
         if (!Begin() || BoundTexture(target, function, faces: false) is not { } texture)
         {
+            return;
+        }
+
+        if (_webgl2)
+        {
+            GenerateMipmap2(function, target, texture);
             return;
         }
 
@@ -565,6 +612,11 @@ internal sealed partial class WebGlContext
         if (BoundTexture(target, function, faces: false) is null)
         {
             return false;
+        }
+
+        if (_webgl2)
+        {
+            return CheckSamplerParameter(function, pname, value, texture: true);
         }
 
         var param = (int)value;
@@ -619,7 +671,21 @@ internal sealed partial class WebGlContext
             return f[0];
         }
 
-        if (pname is not (Gl.TextureMinFilter or Gl.TextureMagFilter or Gl.TextureWrapS or Gl.TextureWrapT))
+        if (_webgl2 && pname is Gl.TextureMinLod or Gl.TextureMaxLod)
+        {
+            Span<float> lod = stackalloc float[1];
+            _gl.GetTexParameterfv(target, pname, lod);
+            return lod[0];
+        }
+
+        if (_webgl2 && pname == Gl.TextureImmutableFormat)
+        {
+            return BoundTexture(target, "getTexParameter", faces: false)!.Immutable;
+        }
+
+        if (pname is not (Gl.TextureMinFilter or Gl.TextureMagFilter or Gl.TextureWrapS or Gl.TextureWrapT)
+            && !(_webgl2 && pname is Gl.TextureWrapR or Gl.TextureBaseLevel or Gl.TextureMaxLevel or Gl.TextureCompareMode
+                or Gl.TextureCompareFunc or Gl.TextureImmutableLevels))
         {
             return Invalid(Gl.InvalidEnum, "getTexParameter", "invalid parameter name");
         }
