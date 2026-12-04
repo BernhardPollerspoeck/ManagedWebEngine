@@ -127,6 +127,9 @@ else
 fi
 phase_end
 
+# dotnet test has built the whole solution in Release, the console programs below included, so they run with
+# --no-build instead of checking the build again each time.
+
 # The html5lib tree-construction suite: its numbers go into report.md, its failures never change the exit code.
 # A step the changed paths of a ticket branch do not reach is left out; its status is "skipped".
 html5lib_status=skipped
@@ -210,6 +213,8 @@ fi
 # has cores. A page that fails to render is listed in report.md but does not change the exit code. On a ticket branch
 # whose changes reach only some reference pages, only their feature folders render.
 # With --timings the host prints one line of phase timings per page; they go into the "Render timings" table.
+# The shots are independent cold processes, so they run side by side, as many at a time as the machine has cores
+# (nproc); their results are collected in page order afterwards, so report.md and render.log keep the same order.
 headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
 rendered=()
 render_failed=()
