@@ -29,10 +29,23 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
   tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
   of every page (`--wpt-testharness-all`), not in the default one.
+- Shadow DOM (#1243), at the same commit: `shadow-dom/` and `css/css-shadow/` (the CSS Scoping tests, which upstream
+  moved from `css/css-scoping/` to `css/css-shadow/` in January 2026 with the spec; `css/css-scoping/` no longer exists
+  at this commit). Their testharness.js tests and reftests with their references, and all their non-test files
+  (`resources/` and `support/` folders, helper scripts, `WEB_FEATURES.yml`), with the files they name in `src`, `href`,
+  `data`, `url()`, `@import` and script imports, recursively, also outside the directories (`css/reference/green.html`;
+  the others, e.g. `/resources/testdriver.js`, `/html/resources/common.js`, were here already). Left out as above:
+  tentative (among them `shadow-dom/declarative/tentative/`, `shadow-dom/reference-target/tentative/` and
+  `shadow-dom/focus-navigation/tentative/`), `.sub.`, `-manual` and `-crash` tests and `shadow-dom/crashtests/`;
+  `META.yml` and READMEs. The directories have no `.any.js`, `.window.js` or `.worker.js` tests. Not upstream either,
+  so missing here: `/resources/WebIDLParser.js` (served by the WPT server, used by `css/css-shadow/idlharness.html`) and
+  `shadow-dom/focus/resources/shadow-dom.js` (a wrong path in `shadow-dom/focus/focus-method-with-delegatesFocus.html`).
+  Many `shadow-dom/` pages need `testdriver.js` (user input) to pass.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
-- The runner's reftest run takes the reftests of `css/`, of the JavaScript directories and of `html/canvas/`; its testharness run takes
+- The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
+  `html/canvas/` and of `shadow-dom/`; its testharness run takes
   every testharness.js page that is no reftest.
 - Left out: the `.any.js`, `.window.js` and `.worker.js` tests of the JavaScript directories (they need the WPT
   server's generated wrapper pages; listed in `needs-javascript.txt`, counted in the report); `-print`, `-manual` and `-crash` tests and paged-media
