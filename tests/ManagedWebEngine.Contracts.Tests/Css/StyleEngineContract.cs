@@ -51,6 +51,31 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Shadow_tree_sheets_style_the_shadow_tree_its_host_and_slotted_elements_and_document_sheets_stay_outside()
+    {
+        var (document, body) = Page();
+        var host = Add(document, body, "x-card");
+        var slotted = Add(document, host, "span");
+        var root = host.AttachShadow(ShadowRootMode.Open);
+        var title = document.CreateElement("h2");
+        root.AppendChild(title);
+        root.AppendChild(document.CreateElement("slot"));
+        var parser = CreateParser();
+        var engine = CreateEngine(parser);
+        engine.SetStyleSheets(document, [parser.ParseStyleSheet("h2 { color: red }", new CssParseOptions(PageUrl, CssOrigin.Author))]);
+        engine.SetShadowStyleSheets(root, [parser.ParseStyleSheet(
+            ":host { color: green } h2 { color: blue } ::slotted(span) { font-weight: 700 }", new CssParseOptions(PageUrl, CssOrigin.Author))]);
+
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), Style(host).Color);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(title).Color);
+        Assert.Equal(700, Style(slotted).FontWeight);
+        // Inherited along the flat tree: host, slot, slotted span.
+        Assert.Equal(new Color(0, 128, 0, 255), Style(slotted).Color);
+    }
+
+    [Fact]
     public void Higher_specificity_wins_over_source_order()
     {
         var (document, body) = Page();
