@@ -43,10 +43,10 @@ public sealed class LazyLoadTests
                     break;
             }
 
-            // The first two cards are in the 768 px viewport; once both loaded, the host scrolls to the last two.
+            // The first two cards are in the 768 px viewport; once both loaded (in either order), the host scrolls to the last two.
             if (beforeScroll is null && loaded.Count == 2)
             {
-                beforeScroll = [.. loaded];
+                beforeScroll = [.. loaded.Order()];
                 await connection.SendAsync(new ScrollTo(page, 0, 2000), cancellation);
             }
 
