@@ -244,6 +244,34 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     }
 
     /// <summary>
+    /// Esc (#1236; an open drop-down list takes it first): hides the topmost auto popover, or asks the topmost modal dialog
+    /// to close (cancel, then close). True when it did.
+    /// </summary>
+    private bool EscapeKey(BrowsingContext context, KeyInput key)
+    {
+        if (key.Action != KeyAction.Down || key.Key != "Escape" || _openSelect is not null
+            || context.Document is not { TopLayer: [.., var top] } document)
+        {
+            return false;
+        }
+
+        if (Popovers.IsShowing(top) && Popovers.State(top) == "auto" && Popovers.CloseTopmost(document))
+        {
+            UpdateCaret();
+            return true;
+        }
+
+        if (Dialogs.IsDialog(top) && Dialogs.IsModal(top))
+        {
+            Dialogs.RequestClose(top, null);
+            UpdateCaret();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Keys go to the focused context (the one clicked last). While a text field has the focus it takes them (Page.Forms.cs);
     /// otherwise the arrow, page, Home, End and space keys (DOM key names; Shift+Space pages up) scroll the focused or last
     /// clicked scroll container, else the context's viewport; Tab and Shift+Tab move its focus, Enter on a focused link
@@ -257,7 +285,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         var context = _focusedContext ?? _top;
-        if (!FireKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
+        if (!FireKey(context, key) || EscapeKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
         {
             return;
         }
@@ -528,6 +556,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         switch (pointer.Action)
         {
             case PointerAction.Down when pointer.Button == MouseButton.Left:
+                // Light dismiss (#1236): a press outside closes the auto popovers it is not inside.
+                if (context.Document is { } pressedDocument)
+                {
+                    Popovers.LightDismiss(pressedDocument, target);
+                }
+
                 context.KeyScrollTarget = target as Element ?? target?.ParentElement;
                 _pressedLink = link;
                 _pressedContext = context;

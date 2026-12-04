@@ -750,6 +750,11 @@ internal sealed class BrowsingContext : IDisposable
         ScrollContainers = [];
         KeyScrollTarget = null;
         Input = new InputState();
+        // The focus hooks of the dialog and popover steps (#1236).
+        var input = Input;
+        document.FocusedElement = () => input.Focused;
+        document.FocusRequested = element => input.Focus(element, visible: false);
+        document.IsFocusable = InputState.IsFocusable;
         Selection.Clear();
         LoadsDone = false;
         _scriptsReady = false;

@@ -22,7 +22,7 @@ public sealed class AccessibilitySnapshot(AccessibilityNode[] nodes, IReadOnlyDi
 /// <summary>
 /// Computes the accessibility tree of a document from the DOM, the computed style and the fragments of the last layout.
 /// Elements without a role of their own (generic, none, presentation) are left out and their children move up; content
-/// hidden by display: none, visibility: hidden or aria-hidden="true" is pruned. Node ids stay the same for a DOM node across
+/// hidden by display: none, visibility: hidden or aria-hidden="true" is pruned, and so is inert content (#1236). Node ids stay the same for a DOM node across
 /// builds. One per page, engine thread.
 /// </summary>
 public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
@@ -63,7 +63,7 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
             {
                 case Dom.Text text:
                     var data = Collapse(text.Data);
-                    if (data.Length == 0 || (text.ParentElement is { } owner && !IsVisible(owner)))
+                    if (data.Length == 0 || (text.ParentElement is { } owner && !IsVisible(owner)) || Document.IsInert(text))
                     {
                         break;
                     }
@@ -73,7 +73,8 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
                     break;
 
                 case Element element when !AccessibleNames.IsExcluded(element):
-                    var role = IsVisible(element) ? RoleOf(element) : null;
+                    // An inert element (#1236) is left out; its children are walked, since a modal dialog inside it is not inert.
+                    var role = IsVisible(element) && !Document.IsInert(element) ? RoleOf(element) : null;
                     if (role is null)
                     {
                         AddChildren(element, parentId, ref index, nodes, targets, bounds);

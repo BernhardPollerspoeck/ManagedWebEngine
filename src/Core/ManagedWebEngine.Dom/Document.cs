@@ -168,6 +168,15 @@ public sealed class Document : Node
 
     private readonly List<Element> _topLayer = [];
 
+    /// <summary>The engine's focus (#1236): the focused element of this document; set by the engine.</summary>
+    public Func<Element?>? FocusedElement { get; set; }
+
+    /// <summary>Moves the focus to the element (null: to the document); set by the engine.</summary>
+    public Action<Element?>? FocusRequested { get; set; }
+
+    /// <summary>Whether the element can take the focus; set by the engine.</summary>
+    public Func<Element, bool>? IsFocusable { get; set; }
+
     /// <summary>
     /// The top layer (CSS Position 4, §3; #1236): modal dialogs and showing popovers, the last one on top. They are laid out
     /// against the viewport and painted above everything else, each after its ::backdrop.

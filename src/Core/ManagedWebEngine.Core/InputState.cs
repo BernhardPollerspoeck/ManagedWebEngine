@@ -75,10 +75,16 @@ internal sealed class InputState
 
     /// <summary>
     /// Focusable (HTML 6.6.3, the part M1 needs): a and area with href, form controls that are not disabled (input
-    /// except type=hidden, button, select, textarea), and every element with a valid tabindex.
+    /// except type=hidden, button, select, textarea), an open dialog, and every element with a valid tabindex; never an inert one.
     /// </summary>
     internal static bool IsFocusable(Element element)
     {
+        // Inert elements (the inert attribute, or outside an open modal dialog; #1236) take no focus.
+        if (Document.IsInert(element))
+        {
+            return false;
+        }
+
         if (TabIndex(element) is not null)
         {
             return true;
@@ -95,6 +101,8 @@ internal sealed class InputState
             "input" => !element.HasAttribute("disabled")
                 && !string.Equals(element.GetAttribute("type")?.Trim(), "hidden", StringComparison.OrdinalIgnoreCase),
             "button" or "select" or "textarea" => !element.HasAttribute("disabled"),
+            // A dialog takes the focus of its focusing steps when nothing inside it can (#1236).
+            "dialog" => element.HasAttribute("open"),
             _ => false,
         };
     }
