@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Core.Animations;
 /// <summary>
 /// The animatable properties of the computed style (CSS Values 4, §3; CSS Transitions 1, §2) and how each interpolates:
 /// lengths and percentages (mixed ones as calc()), colours (premultiplied RGBA), numbers, transform lists (pairwise, or as
-/// decomposed 2D matrices), shadow lists, and visibility. Properties not listed here are not animated.
+/// decomposed 2D matrices), shadow lists, filter lists, and visibility. Properties not listed here are not animated.
 /// </summary>
 internal static class Interpolation
 {
@@ -69,6 +69,8 @@ internal static class Interpolation
                 (a, b, p, s) => s with { BoxShadow = Shadows(a.BoxShadow, b.BoxShadow, p) }, (a, b) => a.BoxShadow.SequenceEqual(b.BoxShadow)),
             new(PropertyId.TextShadow, "text-shadow", false,
                 (a, b, p, s) => s with { TextShadow = Shadows(a.TextShadow, b.TextShadow, p) }, (a, b) => a.TextShadow.SequenceEqual(b.TextShadow)),
+            new(PropertyId.Filter, "filter", true,
+                (a, b, p, s) => s with { Filter = Filters(a.Filter, b.Filter, p) }, (a, b) => a.Filter.SequenceEqual(b.Filter)),
             new(PropertyId.Transform, "transform", true,
                 (a, b, p, s) => s with { Transform = Transforms(a.Transform, b.Transform, p) }, (a, b) => a.Transform.SequenceEqual(b.Transform)),
             new(PropertyId.Translate, "translate", true,
@@ -234,6 +236,41 @@ internal static class Interpolation
     }
 
     private static Shadow Transparent(Shadow like) => new(0, 0, 0, 0, new Color(0, 0, 0, 0), like.Inset);
+
+    /// <summary>
+    /// Filter lists (Filter Effects 1, §15): function by function where the kinds match; the shorter list (or none) is
+    /// padded with the initial values of the other list's functions. Lists whose kinds differ change at the midpoint.
+    /// </summary>
+    public static IReadOnlyList<FilterFunction> Filters(IReadOnlyList<FilterFunction> a, IReadOnlyList<FilterFunction> b, double p)
+    {
+        var count = Math.Max(a.Count, b.Count);
+        var result = new FilterFunction[count];
+        for (var i = 0; i < count; i++)
+        {
+            var from = i < a.Count ? a[i] : InitialFilter(b[i]);
+            var to = i < b.Count ? b[i] : InitialFilter(a[i]);
+            if (from.Kind != to.Kind)
+            {
+                return p < 0.5 ? a : b;
+            }
+
+            var amount = Lerp(from.Amount, to.Amount, p);
+            result[i] = new FilterFunction(from.Kind, (float)(from.Kind is FilterKind.Blur or FilterKind.Brightness or FilterKind.Contrast
+                or FilterKind.Saturate ? Math.Max(0, amount) : from.Kind == FilterKind.HueRotate ? amount : Math.Clamp(amount, 0, 1)))
+            {
+                Shadow = Shadows([from.Shadow], [to.Shadow], p)[0],
+            };
+        }
+
+        return result;
+    }
+
+    // The value of a filter function that leaves the image unchanged (its initial value for interpolation).
+    private static FilterFunction InitialFilter(FilterFunction like) => new(like.Kind,
+        like.Kind is FilterKind.Brightness or FilterKind.Contrast or FilterKind.Opacity or FilterKind.Saturate ? 1 : 0)
+    {
+        Shadow = Transparent(like.Shadow),
+    };
 
     public static IReadOnlyList<TransformFunction> Transforms(IReadOnlyList<TransformFunction> a, IReadOnlyList<TransformFunction> b, double p)
     {

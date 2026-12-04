@@ -193,7 +193,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     }
 
     // Which elements get a layer in the next paint, and whether the next frame can be composited: when no layout since the
-    // last frame ran (it was skipped each time) and every paint-only change touched only the transform or opacity of an
+    // last frame ran (it was skipped each time) and every paint-only change touched only the transform, opacity or filter of an
     // element that already has a layer. The new styles of the layers add up over the layouts, the latest wins.
     private void NoteLayerChanges(TimelineUpdate animated, bool laidOutAgain)
     {
@@ -225,6 +225,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         Equals(now with
         {
             Opacity = old.Opacity,
+            Filter = old.Filter,
             Transform = old.Transform,
             Translate = old.Translate,
             Rotate = old.Rotate,

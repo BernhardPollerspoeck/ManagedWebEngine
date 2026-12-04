@@ -125,6 +125,61 @@ public sealed class StackingContextTests
     }
 
     [Fact]
+    public void Filter_blend_isolation_and_backdrop_group_their_stacking_contexts()
+    {
+        var page = new LayoutHarness();
+        var filtered = page.Add(page.Body, "div", Card(Red) with
+        {
+            Filter = [new FilterFunction(FilterKind.Grayscale, 1), new FilterFunction(FilterKind.Blur, 4)],
+            Opacity = 0.5f,
+            MixBlendMode = BlendMode.Multiply,
+        });
+        page.Add(filtered, "div", Relative(Green, zIndex: 5));
+        var isolated = page.Add(page.Body, "div", Card(Blue) with { Isolation = Isolation.Isolate });
+        page.Add(isolated, "div", Card(Yellow) with { MixBlendMode = BlendMode.Screen });
+        page.Add(page.Body, "div", Card(Gray) with { BackdropFilter = [new FilterFunction(FilterKind.Invert, 1)] });
+
+        var items = Paint(page);
+
+        // Blend outermost, then opacity, then the filter; the positioned child stays inside its context's groups.
+        Assert.Equal(new PushBlend(PaintBlendMode.Multiply), items[0]);
+        Assert.Equal(new PushOpacity(0.5f), items[1]);
+        var filter = Assert.IsType<PushFilter>(items[2]);
+        Assert.Equal([new(FilterOperationKind.Grayscale, 1), new(FilterOperationKind.Blur, 4)], filter.Filters);
+        Assert.Equal<DisplayItem>([Fill(0, 0, Red), Fill(0, 0, Green), new PopFilter(), new PopOpacity(), new PopBlend()], items[3..8]);
+
+        // isolation: isolate is a normal blend group around the blended child.
+        Assert.Equal<DisplayItem>(
+        [
+            new PushBlend(PaintBlendMode.Normal), Fill(0, 40, Blue),
+            new PushBlend(PaintBlendMode.Screen), Fill(0, 40, Yellow), new PopBlend(),
+            new PopBlend(),
+        ], items[8..14]);
+
+        // backdrop-filter: the backdrop before the element's own items.
+        var backdrop = Assert.IsType<DrawBackdrop>(items[14]);
+        Assert.Equal(new Rect(0, 80, 100, 40), backdrop.Rect);
+        Assert.Equal([new FilterOperation(FilterOperationKind.Invert, 1)], backdrop.Filters);
+        Assert.Equal(Fill(0, 80, Gray), items[15]);
+        Assert.Equal(16, items.Count);
+    }
+
+    [Fact]
+    public void A_stacking_context_with_a_blended_child_is_isolated()
+    {
+        var page = new LayoutHarness();
+        var context = page.Add(page.Body, "div", Relative(Blue, zIndex: 1));
+        page.Add(context, "div", Card(Yellow) with { MixBlendMode = BlendMode.Difference });
+
+        Assert.Equal<DisplayItem>(
+        [
+            new PushBlend(PaintBlendMode.Normal), Fill(0, 0, Blue),
+            new PushBlend(PaintBlendMode.Difference), Fill(0, 0, Yellow), new PopBlend(),
+            new PopBlend(),
+        ], Paint(page));
+    }
+
+    [Fact]
     public void Flex_items_with_z_index_create_stacking_contexts_without_being_positioned()
     {
         var page = new LayoutHarness();

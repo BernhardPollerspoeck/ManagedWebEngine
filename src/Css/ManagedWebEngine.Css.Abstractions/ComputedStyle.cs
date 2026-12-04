@@ -21,6 +21,8 @@ public sealed record ComputedStyle
     private CustomPropertyMap _customProperties = new(NoCustomProperties);
     private LayerList _backgroundLayers = new([BackgroundLayer.Initial]);
     private TransformList _transform = new([]);
+    private FilterList _filter = new([]);
+    private FilterList _backdropFilter = new([]);
     private FeatureList _fontFeatureSettings = new([]);
     private ValueList<string> _transitionProperty = new(["all"]);
     private ValueList<float> _transitionDuration = new([0f]);
@@ -477,6 +479,37 @@ public sealed record ComputedStyle
         public override int GetHashCode() => HashCode.Combine(Items.Count, Items[0]);
     }
 
+    // Filter effects and compositing (#1238)
+
+    /// <summary>filter: the functions in the order written; empty = none (also for a url() reference, Filter Effects 1, §5).</summary>
+    public IReadOnlyList<FilterFunction> Filter
+    {
+        get => _filter.Items;
+        init => _filter = new FilterList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    /// <summary>backdrop-filter: the functions in the order written; empty = none.</summary>
+    public IReadOnlyList<FilterFunction> BackdropFilter
+    {
+        get => _backdropFilter.Items;
+        init => _backdropFilter = new FilterList(value ?? throw new ArgumentNullException(nameof(value)));
+    }
+
+    public BlendMode MixBlendMode { get; init; }
+
+    public Isolation Isolation { get; init; }
+
+    private readonly struct FilterList(IReadOnlyList<FilterFunction> items) : IEquatable<FilterList>
+    {
+        public IReadOnlyList<FilterFunction> Items { get; } = items;
+
+        public bool Equals(FilterList other) => ReferenceEquals(Items, other.Items) || Items.SequenceEqual(other.Items);
+
+        public override bool Equals(object? obj) => obj is FilterList other && Equals(other);
+
+        public override int GetHashCode() => Items.Count == 0 ? 0 : HashCode.Combine(Items.Count, Items[0]);
+    }
+
     // Transforms (2D)
 
     /// <summary>transform: the functions in the order written; empty = none. Applied after translate, rotate and scale.</summary>
@@ -892,3 +925,25 @@ public enum UserSelect : byte { Auto, Text, None, All }
 
 /// <summary>pointer-events: auto is hit as painted, none is never the target of a pointer.</summary>
 public enum PointerEvents : byte { Auto, None }
+
+/// <summary>mix-blend-mode (Compositing and Blending 1, §5.2): the separable and the non-separable modes.</summary>
+public enum BlendMode : byte
+{
+    Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,
+    Hue, Saturation, Color, Luminosity,
+}
+
+public enum Isolation : byte { Auto, Isolate }
+
+/// <summary>A filter function of filter and backdrop-filter (Filter Effects 1, §13).</summary>
+public enum FilterKind : byte { Blur, Brightness, Contrast, Grayscale, HueRotate, Invert, Opacity, Saturate, Sepia, DropShadow }
+
+/// <summary>
+/// One computed filter function. <see cref="Amount"/> is the blur's standard deviation in px, the hue-rotate angle in
+/// degrees, and the factor of the others (percentages divided by 100; grayscale, invert, opacity and sepia clamped to 0..1).
+/// A drop-shadow has its offset, blur and resolved colour in <see cref="Shadow"/> (Spread 0, Inset false) and Amount 0.
+/// </summary>
+public sealed record FilterFunction(FilterKind Kind, float Amount)
+{
+    public Shadow Shadow { get; init; }
+}

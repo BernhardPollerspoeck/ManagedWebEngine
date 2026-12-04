@@ -37,7 +37,7 @@ internal static partial class StyleComputer
         bool[] borderCurrentColor = [true, true, true, true];
         var decorationCurrentColor = true;
         var backgroundCurrentColor = false;
-        CssValue? boxShadow = null, textShadow = null;
+        CssValue? boxShadow = null, textShadow = null, filter = null, backdropFilter = null;
         Dictionary<PropertyId, CssValue>? layerValues = null;
         var outlineWidth = MediumBorder;
         var outlineCurrentColor = true;
@@ -142,6 +142,12 @@ internal static partial class StyleComputer
                 case PropertyId.TextShadow:
                     textShadow = value;
                     break;
+                case PropertyId.Filter:
+                    filter = value;
+                    break;
+                case PropertyId.BackdropFilter:
+                    backdropFilter = value;
+                    break;
                 case PropertyId.OutlineWidth:
                     if (BorderWidth(value, lengths) is { } outline)
                     {
@@ -176,6 +182,17 @@ internal static partial class StyleComputer
         if (textShadow is not null && Shadows(textShadow, lengths, style.Color) is { } textShadows)
         {
             style = style with { TextShadow = textShadows };
+        }
+
+        // Filters too: currentcolor in drop-shadow() is the element's computed color.
+        if (filter is not null && Filters(filter, lengths, style.Color) is { } filters)
+        {
+            style = style with { Filter = filters };
+        }
+
+        if (backdropFilter is not null && Filters(backdropFilter, lengths, style.Color) is { } backdropFilters)
+        {
+            style = style with { BackdropFilter = backdropFilters };
         }
 
         // currentcolor inherits as the keyword (CSS Color 4, §6.4): inherited shadows take this element's own color.
@@ -535,6 +552,10 @@ internal static partial class StyleComputer
                 return Enum<UserSelect>(value) is { } userSelect ? s with { UserSelect = userSelect } : s;
             case PropertyId.PointerEvents:
                 return Enum<PointerEvents>(value) is { } pointerEvents ? s with { PointerEvents = pointerEvents } : s;
+            case PropertyId.MixBlendMode:
+                return Enum<BlendMode>(value) is { } blendMode ? s with { MixBlendMode = blendMode } : s;
+            case PropertyId.Isolation:
+                return Enum<Isolation>(value) is { } isolation ? s with { Isolation = isolation } : s;
             case >= PropertyId.TransitionProperty and <= PropertyId.AnimationDelay when value is CssList { Items.Count: > 0 } list:
                 return ApplyAnimationProperty(s, property, list.Items);
             default:
@@ -752,6 +773,10 @@ internal static partial class StyleComputer
         PropertyId.Appearance => s with { Appearance = source.Appearance },
         PropertyId.UserSelect => s with { UserSelect = source.UserSelect },
         PropertyId.PointerEvents => s with { PointerEvents = source.PointerEvents },
+        PropertyId.Filter => s with { Filter = source.Filter },
+        PropertyId.BackdropFilter => s with { BackdropFilter = source.BackdropFilter },
+        PropertyId.MixBlendMode => s with { MixBlendMode = source.MixBlendMode },
+        PropertyId.Isolation => s with { Isolation = source.Isolation },
         PropertyId.TransitionProperty => s with { TransitionProperty = source.TransitionProperty },
         PropertyId.TransitionDuration => s with { TransitionDuration = source.TransitionDuration },
         PropertyId.TransitionTimingFunction => s with { TransitionTimingFunction = source.TransitionTimingFunction },
@@ -1415,6 +1440,82 @@ internal static partial class StyleComputer
         }
 
         return [.. shadows.Select(shadow => shadow.IsCurrentColor ? shadow with { Color = color } : shadow)];
+    }
+
+    /// <summary>
+    /// The functions of filter or backdrop-filter (Filter Effects 1, §13): lengths in px, angles in degrees, percentages as
+    /// factors; grayscale, invert, opacity and sepia clamp to 1. Null if one cannot be computed.
+    /// </summary>
+    private static FilterFunction[]? Filters(CssValue value, Lengths lengths, Color currentColor)
+    {
+        if (value is CssKeyword { Value: Keyword.None })
+        {
+            return [];
+        }
+
+        var items = value is CssList { Separator: ListSeparator.Space } list ? list.Items : [value];
+        var filters = new FilterFunction[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] is not CssFunction { Name: var name, Arguments: var arguments })
+            {
+                return null;
+            }
+
+            FilterFunction? filter = (name, arguments) switch
+            {
+                ("blur", [var radius]) when lengths.Px(radius) is { } px => new FilterFunction(FilterKind.Blur, px),
+                ("hue-rotate", [var angle]) when Degrees(angle) is { } degrees => new FilterFunction(FilterKind.HueRotate, degrees),
+                ("drop-shadow", { Count: 3 or 4 }) => DropShadow(arguments, lengths, currentColor),
+                (_, [var amount]) when FilterAmount(name) is { } kind && Factor(amount) is { } factor =>
+                    new FilterFunction(kind, kind is FilterKind.Grayscale or FilterKind.Invert or FilterKind.Opacity or FilterKind.Sepia
+                        ? Math.Clamp(factor, 0, 1)
+                        : factor),
+                _ => null,
+            };
+            if (filter is null)
+            {
+                return null;
+            }
+
+            filters[i] = filter;
+        }
+
+        return filters;
+    }
+
+    private static FilterKind? FilterAmount(string name) => name switch
+    {
+        "brightness" => FilterKind.Brightness,
+        "contrast" => FilterKind.Contrast,
+        "grayscale" => FilterKind.Grayscale,
+        "invert" => FilterKind.Invert,
+        "opacity" => FilterKind.Opacity,
+        "saturate" => FilterKind.Saturate,
+        "sepia" => FilterKind.Sepia,
+        _ => null,
+    };
+
+    // drop-shadow's arguments: two or three lengths, then the colour.
+    private static FilterFunction? DropShadow(IReadOnlyList<CssValue> arguments, Lengths lengths, Color currentColor)
+    {
+        var px = new float[3];
+        var color = arguments[^1];
+        for (var i = 0; i < arguments.Count - 1; i++)
+        {
+            if (lengths.Px(arguments[i]) is not { } length)
+            {
+                return null;
+            }
+
+            px[i] = length;
+        }
+
+        var (resolved, isCurrentColor) = color is CssColorValue given ? (given.Value, false) : (currentColor, true);
+        return new FilterFunction(FilterKind.DropShadow, 0)
+        {
+            Shadow = new Shadow(px[0], px[1], Math.Max(0, px[2]), 0, resolved, false, isCurrentColor),
+        };
     }
 
     /// <summary>The functions of transform with lengths in px and angles in degrees; null if one cannot be computed.</summary>

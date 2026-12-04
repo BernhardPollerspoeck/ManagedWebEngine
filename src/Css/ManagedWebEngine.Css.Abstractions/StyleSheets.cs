@@ -199,4 +199,7 @@ public enum PropertyId : ushort
     TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay,
     AnimationName, AnimationDuration, AnimationTimingFunction, AnimationIterationCount, AnimationDirection,
     AnimationFillMode, AnimationPlayState, AnimationDelay,
+
+    // Filter effects and compositing (ticket #1238)
+    Filter, BackdropFilter, MixBlendMode, Isolation,
 }
