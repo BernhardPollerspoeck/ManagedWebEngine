@@ -418,6 +418,24 @@ public interface IScriptHost
     /// <summary><c>canPlayType</c>: "probably", "maybe" or "" as the media backend answers; "" without one.</summary>
     string CanPlayMediaType(string type) => string.Empty;
 
+    /// <summary><c>MediaSource.isTypeSupported</c> (#1205): true if the media backend takes segments of the MIME type.</summary>
+    bool IsMediaSourceTypeSupported(string type) => false;
+
+    /// <summary>
+    /// <c>new MediaSource()</c> (#1205): the host's media source, closed until a media element attaches it through an object
+    /// URL. Its events ("sourceopen", "sourceended", "sourceclose") reach <paramref name="onEvent"/> as tasks, with the event
+    /// type as the argument. Null where the host has no media elements (then MediaSource is still constructible but never opens).
+    /// </summary>
+    IScriptMediaSource? CreateMediaSource(ScriptCallback onEvent) => null;
+
+    /// <summary><c>URL.createObjectURL(mediaSource)</c> (#1205): a new blob: URL a media element's src attaches the source with.</summary>
+    string CreateObjectUrl(IScriptMediaSource source) => throw new NotSupportedException("Object URLs are not available.");
+
+    /// <summary><c>URL.revokeObjectURL(url)</c>: the URL no longer attaches its object; unknown URLs are ignored.</summary>
+    void RevokeObjectUrl(string url)
+    {
+    }
+
     /// <summary><c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm): clamped by the engine.</summary>
     void ScrollViewport(double x, double y);
 
@@ -678,6 +696,52 @@ public enum ScriptConsoleLevel
 public sealed record ScriptMediaState(int NetworkState, int ReadyState, bool Paused, bool Ended, bool Seeking, string CurrentSrc,
     double CurrentTime, double Duration, double PlaybackRate, double DefaultPlaybackRate, double Volume, bool Muted,
     int ErrorCode, string ErrorMessage, int VideoWidth, int VideoHeight, IReadOnlyList<double> Buffered);
+
+/// <summary>
+/// A MediaSource of <see cref="IScriptHost.CreateMediaSource"/> (#1205), used on the engine thread. The realm checks the
+/// states the standard names (InvalidStateError) before it calls; the host throws <see cref="NotSupportedException"/> for a
+/// type its backend does not take and <see cref="InvalidOperationException"/> for a call in the wrong state.
+/// </summary>
+public interface IScriptMediaSource
+{
+    /// <summary>"closed", "open" or "ended".</summary>
+    string ReadyState { get; }
+
+    /// <summary>NaN while closed or unknown.</summary>
+    double Duration { get; set; }
+
+    /// <summary>
+    /// <c>addSourceBuffer(type)</c>: a source buffer whose events ("update", "updateend", "error") reach
+    /// <paramref name="onEvent"/> as tasks, with the event type as the argument.
+    /// </summary>
+    IScriptSourceBuffer AddSourceBuffer(string type, ScriptCallback onEvent);
+
+    void RemoveSourceBuffer(IScriptSourceBuffer buffer);
+
+    /// <summary><c>endOfStream(error)</c>: <paramref name="error"/> is null, "network" or "decode".</summary>
+    void EndOfStream(string? error);
+}
+
+/// <summary>A SourceBuffer of <see cref="IScriptMediaSource.AddSourceBuffer"/> (#1205), used on the engine thread.</summary>
+public interface IScriptSourceBuffer
+{
+    /// <summary>True from an append or remove until its "updateend".</summary>
+    bool Updating { get; }
+
+    double TimestampOffset { get; set; }
+
+    /// <summary>The buffered ranges as start, end pairs in seconds.</summary>
+    IReadOnlyList<double> Buffered { get; }
+
+    /// <summary><c>appendBuffer(data)</c>: "update" (or "error") and "updateend" follow as tasks.</summary>
+    void AppendBuffer(byte[] data);
+
+    /// <summary><c>remove(start, end)</c>: "update" and "updateend" follow as tasks.</summary>
+    void Remove(double start, double end);
+
+    /// <summary><c>abort()</c>: a running append stops without its events (the realm fires "abort" and "updateend").</summary>
+    void Abort();
+}
 
 /// <summary>The methods and setters of HTMLMediaElement that reach the host.</summary>
 public enum ScriptMediaCommand : byte { Load, Play, Pause, Seek, Volume, Muted, PlaybackRate, DefaultPlaybackRate }

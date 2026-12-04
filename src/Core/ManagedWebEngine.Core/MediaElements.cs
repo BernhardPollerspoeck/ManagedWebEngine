@@ -24,6 +24,9 @@ internal sealed class MediaElements(Page page, IMediaBackend? backend) : IMediaL
 
     public IMediaBackend? Backend => backend;
 
+    /// <summary>The object URLs of the page's MediaSources (#1205, <c>URL.createObjectURL</c>), until revoked.</summary>
+    public Dictionary<string, ScriptRunner.ScriptMediaSource> ObjectUrls { get; } = new(StringComparer.Ordinal);
+
     /// <summary>True if a backend presented a frame since the last frame of the page.</summary>
     public bool HasNewFrame => _newFrame;
 
@@ -126,6 +129,7 @@ internal sealed class MediaElements(Page page, IMediaBackend? backend) : IMediaL
         }
 
         _elements.Clear();
+        ObjectUrls.Clear();
         lock (_bySurface)
         {
             _bySurface.Clear();
@@ -181,6 +185,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private double _startTime;
     private (Url Url, string? Type)? _selected;
     private MediaNotice? _notice;
+    private ScriptRunner.ScriptMediaSource? _mediaSource;
 
     // Cancels the reads of the current load's byte source (a new load, removal of its document, the page's end).
     private CancellationTokenSource _reads = new();
@@ -273,6 +278,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         _generation++;
         _player?.Dispose();
         _player = null;
+        DetachMediaSource();
         CancelReads();
         _deferred = false;
         lock (_frameLock)
@@ -491,7 +497,17 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         _generation++;
         _player?.Dispose();
         _player = null;
+        DetachMediaSource();
         CancelReads();
+    }
+
+    /// <summary><c>endOfStream('network' | 'decode')</c> of the attached MediaSource (#1205): the element fails with that error.</summary>
+    public void FailMediaSource(int code, string message) => Fail(code, message);
+
+    private void DetachMediaSource()
+    {
+        _mediaSource?.Detach();
+        _mediaSource = null;
     }
 
     private bool _connected = true;
@@ -599,8 +615,24 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         }
 
         var generation = _generation;
-        var source = _context.CreateMediaSource(document, _element, url, type, _reads.Token);
-        var player = backend.CreatePlayer(source, this);
+        IMediaPlayer player;
+        ScriptRunner.ScriptMediaSource? mediaSource = null;
+        if (url.Scheme == "blob")
+        {
+            // A MediaSource's object URL (#1205): a segment player the source's buffers feed; an unknown or used one fails.
+            if (!_owner.ObjectUrls.TryGetValue(url.Href, out mediaSource) || mediaSource.ReadyState != "closed")
+            {
+                Fail(4, "MEDIA_ELEMENT_ERROR: The object URL names no MediaSource.");
+                return;
+            }
+
+            player = backend.CreateSegmentPlayer(this);
+        }
+        else
+        {
+            player = backend.CreatePlayer(_context.CreateMediaSource(document, _element, url, type, _reads.Token), this);
+        }
+
         _player = player;
         player.Volume = Volume;
         player.Muted = Muted;
@@ -613,6 +645,11 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
             }
         });
         player.Load();
+        if (mediaSource is not null)
+        {
+            _mediaSource = mediaSource;
+            mediaSource.Attach(this, (IMediaSegmentPlayer)player);
+        }
     }
 
     private void OnPlayerEvent(IMediaPlayer player, MediaPlayerEvent @event)

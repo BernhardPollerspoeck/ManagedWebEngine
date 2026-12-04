@@ -774,8 +774,19 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
     private void Parse()
     {
         var offset = 0;
-        while (TryBox(_pending, offset, _pending.Length, out var type, out var size))
+        while (true)
         {
+            if (_pending.Length - offset >= 8 && Encoding.ASCII.GetString(_pending, offset + 4, 4) is not
+                ("ftyp" or "moov" or "moof" or "mdat" or "styp" or "sidx" or "emsg" or "prft" or "free" or "skip" or "uuid"))
+            {
+                throw new InvalidDataException("Not a segment of fragmented MP4.");
+            }
+
+            if (!TryBox(_pending, offset, _pending.Length, out var type, out var size))
+            {
+                break;
+            }
+
             var box = _pending.AsSpan(offset, size);
             switch (type)
             {
