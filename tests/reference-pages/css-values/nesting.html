@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CSS values: native nesting</title>
+<style>
+  body { margin: 0; background: #f4f4f8; font-family: sans-serif; }
+  .page {
+    max-width: 900px; margin: 0 auto; padding: 24px;
+    h1 { font-size: 28px; margin: 0 0 16px; }
+    > p { color: #335; }
+  }
+  .menu {
+    display: flex; gap: 8px; padding: 8px; background: #fff; border: 1px solid #ccd;
+    a { color: #224; padding: 6px 12px; text-decoration: none; }
+    & a.active { background: #36c; color: #fff; }
+    a + a { border-left: 2px solid #ccd; }
+  }
+  .card {
+    margin-top: 16px; padding: 16px; background: #fff; border: 2px solid #ccd;
+    &.warning { border-color: #c63; background: #fff4ec; }
+    .title { font-weight: bold; color: #224; }
+    aside & { border-style: dashed; }
+    @media (min-width: 600px) {
+      border-left-width: 12px;
+      .title { color: #36c; }
+    }
+    @supports (display: grid) {
+      .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 8px; }
+      .grid div { height: 40px; background: #9c6; }
+    }
+  }
+  /* & weighs as :is(#lead, .lead): (1,0,0), so the nested rule beats div.lead p.note. */
+  #lead, .lead { & p { color: #090; } }
+  div.lead p.note { color: #c00; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Nested style rules</h1>
+  <p>A direct child paragraph of the page (&gt; p).</p>
+  <nav class="menu"><a href="#">Home</a><a class="active" href="#">Docs</a><a href="#">Blog</a></nav>
+  <div class="card"><div class="title">Card title (blue at 600px and wider)</div>
+    <div class="grid"><div></div><div></div><div></div></div></div>
+  <div class="card warning"><div class="title">Warning card (&amp;.warning)</div></div>
+  <aside><div class="card"><div class="title">Card in an aside (aside &amp;): dashed border</div></div></aside>
+  <div class="lead"><p class="note">Green: &amp; p weighs (1,0,0) and beats div.lead p.note.</p></div>
+</div>
+</body>
+</html>

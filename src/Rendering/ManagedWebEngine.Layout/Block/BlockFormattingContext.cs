@@ -254,6 +254,12 @@ public sealed class BlockFormattingContext : IFormattingContext
             contentHeight = Math.Max(contentHeight, floatBottom);
         }
 
+        // container-type: size applies size containment (CSS Containment 2, 3.2): the box is sized as if it were empty.
+        if (style.ContainerType == ContainerType.Size)
+        {
+            contentHeight = 0;
+        }
+
         var borderHeight = LayoutHelpers.ResolveOwnBlockSize(box, edges, space, contentHeight + legendExtra, borderWidth);
         if (marker is not null)
         {

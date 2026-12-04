@@ -199,6 +199,8 @@ public sealed class LayoutDispatcher : ILayoutContext
             case ListMarkerBox marker:
                 var markerWidth = LayoutMarker(marker).Fragment.Size.Width;
                 return new IntrinsicSizes(markerWidth, markerWidth);
+            case { Style: { ContainerType: not ContainerType.Normal, Width.Kind: LengthKind.Auto } }:
+                return ContainedIntrinsicSizes(child);
             default:
                 var sizes = ContextOf(child).ComputeIntrinsicSizes(child, this);
                 // overflow-y: scroll always has its vertical scrollbar, which adds to the box's width.
@@ -221,9 +223,20 @@ public sealed class LayoutDispatcher : ILayoutContext
                 return new IntrinsicSizes(width, width);
             case ListMarkerBox:
                 return GetIntrinsicSizes(child);
+            case { Style.ContainerType: not ContainerType.Normal }:
+                return new IntrinsicSizes(0, 0);
             default:
                 return ContextOf(child).ComputeContentIntrinsicSizes(child, this);
         }
+    }
+
+    // A query container (container-type size or inline-size) has inline-size containment (CSS Containment 2, 3.3): its
+    // content contributes nothing to its min- and max-content widths, only its padding and border do.
+    private static IntrinsicSizes ContainedIntrinsicSizes(Box box)
+    {
+        var edges = BoxModel.ResolveEdges(box.Style, 0);
+        var width = edges.Border.Left + edges.Border.Right + edges.Padding.Left + edges.Padding.Right;
+        return new IntrinsicSizes(width, width);
     }
 
     // CSS Sizing 3 §5.2.2: a percentage width or max-width of a replaced element behaves as auto/none for the

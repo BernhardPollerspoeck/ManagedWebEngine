@@ -101,6 +101,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         if (laidOutAgain)
         {
             fragments = layoutEngine.Layout(document, new LayoutEnvironment(viewport, devicePixelRatio));
+            fragments = ApplyContainerQueries(document, environment, devicePixelRatio, fragments);
         }
         else
         {
@@ -127,6 +128,66 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
         return new LaidOutDocument(fragments, containers, Stopwatch.GetElapsedTime(start, styled), Stopwatch.GetElapsedTime(styled, laidOut),
             laidOutAgain);
+    }
+
+    // A container's size can depend on the container queries of the containers around it: one more pass per nesting level.
+    private const int MaxContainerPasses = 4;
+
+    // Container queries (#1242): the descendants of a query container are styled once its size is known. After a layout the
+    // containers' content-box sizes go to the cascade; where one changed and styles depend on it, the containers' subtrees are
+    // styled and the document laid out again, until the sizes settle. A page without containers pays one empty lookup.
+    private FragmentTree ApplyContainerQueries(Document document, StyleEnvironment environment, float devicePixelRatio, FragmentTree fragments)
+    {
+        for (var pass = 0; pass < MaxContainerPasses; pass++)
+        {
+            var containers = styleEngine.GetQueryContainers(document);
+            if (containers.Count == 0)
+            {
+                break;
+            }
+
+            var set = containers as IReadOnlySet<Element> ?? containers.ToHashSet();
+            var sizes = new Dictionary<Element, Size>();
+            CollectContainerSizes(fragments.Root, set, sizes);
+            if (!styleEngine.SetContainerSizes(document, sizes))
+            {
+                break;
+            }
+
+            styleEngine.UpdateStyles(document, environment);
+            fragments = layoutEngine.Layout(document, new LayoutEnvironment(environment.ViewportCssPx, devicePixelRatio));
+        }
+
+        return fragments;
+    }
+
+    // The content-box size of the first box fragment of every container.
+    private static void CollectContainerSizes(Fragment fragment, IReadOnlySet<Element> containers, Dictionary<Element, Size> sizes)
+    {
+        switch (fragment)
+        {
+            case BoxFragment box:
+                if (box.Node is Element element && containers.Contains(element) && !sizes.ContainsKey(element))
+                {
+                    sizes[element] = new Size(
+                        Math.Max(0, box.Size.Width - box.Border.Left - box.Border.Right - box.Padding.Left - box.Padding.Right - box.VerticalScrollbarWidth),
+                        Math.Max(0, box.Size.Height - box.Border.Top - box.Border.Bottom - box.Padding.Top - box.Padding.Bottom - box.HorizontalScrollbarHeight));
+                }
+
+                foreach (var child in box.Children)
+                {
+                    CollectContainerSizes(child, containers, sizes);
+                }
+
+                break;
+            case LineFragment line:
+                foreach (var child in line.Children)
+                {
+                    CollectContainerSizes(child, containers, sizes);
+                }
+
+                break;
+        }
     }
 
     /// <summary>

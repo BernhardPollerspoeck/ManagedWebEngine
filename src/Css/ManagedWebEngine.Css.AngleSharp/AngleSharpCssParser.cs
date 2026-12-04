@@ -109,6 +109,13 @@ public sealed partial class AngleSharpCssParser : ICssParser
                 case ICssContainerRule container:
                     var containerName = string.IsNullOrWhiteSpace(container.ContainerName) ? null : container.ContainerName.Trim();
                     var query = container.ContainerQuery?.Trim() ?? string.Empty;
+                    if (containerName is not null && containerName.Equals("not", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // AngleSharp takes the "not" of "@container not (...)" for a container name.
+                        query = containerName + " " + query;
+                        containerName = null;
+                    }
+
                     result.Add(new ContainerRule(containerName, MapContainerCondition(query), MapRules(container.Rules, baseUrl, importLayers, ref importIndex, lines))
                     {
                         ConditionText = container.ConditionText?.Trim() ?? query,
