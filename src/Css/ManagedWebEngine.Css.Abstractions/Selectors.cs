@@ -22,7 +22,7 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
         }
     }
 
-    /// <summary>None, Before, After (design Q7), Selection (#1183), Backdrop (#1236), Placeholder (#1234); set by the parser for a trailing pseudo-element.</summary>
+    /// <summary>None, Before, After (design Q7), Selection (#1183), Backdrop (#1236), Placeholder (#1234), Marker (#1237); set by the parser for a trailing pseudo-element.</summary>
     public PseudoElement PseudoElement { get; init; }
 
     /// <summary>
@@ -151,7 +151,7 @@ public readonly record struct Specificity(int Ids, int Classes, int Types) : ICo
     }
 }
 
-public enum PseudoElement : byte { None, Before, After, Selection, Backdrop, Unknown, Placeholder }
+public enum PseudoElement : byte { None, Before, After, Selection, Backdrop, Unknown, Placeholder, Marker }
 
 /// <summary>Empty = all.</summary>
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);

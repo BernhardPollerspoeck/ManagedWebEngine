@@ -392,7 +392,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             }
 
             changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After)
-                || old.Selection != style.Selection || !Equals(old.Placeholder, style.Placeholder) || !Equals(old.Backdrop, style.Backdrop);
+                || old.Selection != style.Selection || !Equals(old.Placeholder, style.Placeholder) || !Equals(old.Backdrop, style.Backdrop)
+                || !Equals(old.Marker, style.Marker);
             element.StyleData = changed ? style : old;
         }
 
@@ -502,7 +503,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             ComputePseudo(element, style, matched, PseudoElement.After, context),
             ComputeSelection(element, style, matched, context),
             ComputePlaceholder(element, style, matched, context),
-            ComputeBackdrop(element, style, matched, context));
+            ComputeBackdrop(element, style, matched, context),
+            ComputeMarker(element, style, matched, context));
     }
 
     // ::backdrop (#1236): only of an element in the top layer; it needs no content.
@@ -517,6 +519,12 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var computed = ComputeWithVariables(element, style, matched, PseudoElement.Backdrop, null, null, context);
         return computed.Display == Display.None ? null : computed;
     }
+
+    // ::marker (#1237): the style of a list item's marker, its content included, when a ::marker rule matches.
+    private ComputedStyle? ComputeMarker(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context) =>
+        style.Display.ListItem && matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Marker)
+            ? ComputeWithVariables(element, style, matched, PseudoElement.Marker, null, null, context)
+            : null;
 
     // ::selection (#1183): only the text colour and the background colour count, and only when a rule sets them.
     private SelectionStyle? ComputeSelection(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context)
@@ -547,7 +555,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         }
 
         var computed = ComputeWithVariables(element, style, matched, pseudo, null, null, context);
-        return computed.Content is null || computed.Display == Display.None ? null : computed;
+        return computed.Content is null or { Count: 0 } || computed.Display == Display.None ? null : computed;
     }
 
     // Custom properties and var() (#1144): the custom properties first, then var() substituted into the cascaded values.

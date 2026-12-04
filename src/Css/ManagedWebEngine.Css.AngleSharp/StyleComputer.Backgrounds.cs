@@ -7,21 +7,65 @@ internal static partial class StyleComputer
 {
     private static bool IsLayerProperty(PropertyId property) => property is PropertyId.BackgroundImage or PropertyId.BackgroundRepeat
         or PropertyId.BackgroundPositionX or PropertyId.BackgroundPositionY or PropertyId.BackgroundSize
-        or PropertyId.BackgroundClip or PropertyId.BackgroundOrigin or PropertyId.BackgroundAttachment;
+        or PropertyId.BackgroundClip or PropertyId.BackgroundOrigin or PropertyId.BackgroundAttachment
+        || IsMaskLayerProperty(property);
+
+    private static bool IsMaskLayerProperty(PropertyId property) => property is PropertyId.MaskImage or PropertyId.MaskRepeat
+        or PropertyId.MaskPositionX or PropertyId.MaskPositionY or PropertyId.MaskSize or PropertyId.MaskClip or PropertyId.MaskOrigin
+        or PropertyId.MaskMode or PropertyId.MaskComposite;
+
+    /// <summary>The mask layers (CSS Masking 1, §7): one layer per mask-image value, the other longhands' lists repeated.</summary>
+    private static IReadOnlyList<MaskLayer> MaskLayers(Dictionary<PropertyId, CssValue> values, ComputedStyle parent, Lengths lengths, Color color)
+    {
+        var images = LayerValues(values, PropertyId.MaskImage, () => parent.MaskLayers.Select(layer => layer.Image), value => Image(value, lengths, color));
+        var repeats = LayerValues(values, PropertyId.MaskRepeat, () => parent.MaskLayers.Select(layer => layer.Repeat), value => Wrap(RepeatOf(value)));
+        var xs = LayerValues(values, PropertyId.MaskPositionX, () => parent.MaskLayers.Select(layer => layer.PositionX),
+            value => Wrap(BackgroundPosition(value, lengths, Keyword.Left, Keyword.Right)));
+        var ys = LayerValues(values, PropertyId.MaskPositionY, () => parent.MaskLayers.Select(layer => layer.PositionY),
+            value => Wrap(BackgroundPosition(value, lengths, Keyword.Top, Keyword.Bottom)));
+        var sizes = LayerValues(values, PropertyId.MaskSize, () => parent.MaskLayers.Select(layer => layer.Size), value => Wrap(BackgroundSizeOf(value, lengths)));
+        var clips = LayerValues(values, PropertyId.MaskClip, () => parent.MaskLayers.Select(layer => layer.Clip), value => Wrap(Enum<MaskBox>(value)));
+        var origins = LayerValues(values, PropertyId.MaskOrigin, () => parent.MaskLayers.Select(layer => layer.Origin),
+            value => Wrap(Enum<MaskBox>(value) is { } box and not MaskBox.NoClip ? box : (MaskBox?)null));
+        var modes = LayerValues(values, PropertyId.MaskMode, () => parent.MaskLayers.Select(layer => layer.Mode), value => Wrap(Enum<MaskMode>(value)));
+        var composites = LayerValues(values, PropertyId.MaskComposite, () => parent.MaskLayers.Select(layer => layer.Composite),
+            value => Wrap(Enum<MaskComposite>(value)));
+
+        var count = images?.Count ?? 1;
+        var layers = new MaskLayer[count];
+        var initial = MaskLayer.Initial;
+        for (var i = 0; i < count; i++)
+        {
+            layers[i] = initial with
+            {
+                Image = images is null ? null : images[i],
+                Repeat = Pick(repeats, i, initial.Repeat),
+                PositionX = Pick(xs, i, initial.PositionX),
+                PositionY = Pick(ys, i, initial.PositionY),
+                Size = Pick(sizes, i, initial.Size),
+                Clip = Pick(clips, i, initial.Clip),
+                Origin = Pick(origins, i, initial.Origin),
+                Mode = Pick(modes, i, initial.Mode),
+                Composite = Pick(composites, i, initial.Composite),
+            };
+        }
+
+        return layers;
+    }
 
     private static IReadOnlyList<BackgroundLayer> BackgroundLayers(Dictionary<PropertyId, CssValue> values, ComputedStyle parent, Lengths lengths, Color color)
     {
-        var images = LayerValues(values, PropertyId.BackgroundImage, parent, layer => layer.Image, value => Image(value, lengths, color));
-        var repeats = LayerValues(values, PropertyId.BackgroundRepeat, parent, layer => layer.Repeat, value => Wrap(RepeatOf(value)));
-        var xs = LayerValues(values, PropertyId.BackgroundPositionX, parent, layer => layer.PositionX,
+        var images = LayerValues(values, PropertyId.BackgroundImage, () => parent.BackgroundLayers.Select(layer => layer.Image), value => Image(value, lengths, color));
+        var repeats = LayerValues(values, PropertyId.BackgroundRepeat, () => parent.BackgroundLayers.Select(layer => layer.Repeat), value => Wrap(RepeatOf(value)));
+        var xs = LayerValues(values, PropertyId.BackgroundPositionX, () => parent.BackgroundLayers.Select(layer => layer.PositionX),
             value => Wrap(BackgroundPosition(value, lengths, Keyword.Left, Keyword.Right)));
-        var ys = LayerValues(values, PropertyId.BackgroundPositionY, parent, layer => layer.PositionY,
+        var ys = LayerValues(values, PropertyId.BackgroundPositionY, () => parent.BackgroundLayers.Select(layer => layer.PositionY),
             value => Wrap(BackgroundPosition(value, lengths, Keyword.Top, Keyword.Bottom)));
-        var sizes = LayerValues(values, PropertyId.BackgroundSize, parent, layer => layer.Size, value => Wrap(BackgroundSizeOf(value, lengths)));
-        var clips = LayerValues(values, PropertyId.BackgroundClip, parent, layer => layer.Clip, value => Wrap(Box(value)));
-        var origins = LayerValues(values, PropertyId.BackgroundOrigin, parent, layer => layer.Origin,
+        var sizes = LayerValues(values, PropertyId.BackgroundSize, () => parent.BackgroundLayers.Select(layer => layer.Size), value => Wrap(BackgroundSizeOf(value, lengths)));
+        var clips = LayerValues(values, PropertyId.BackgroundClip, () => parent.BackgroundLayers.Select(layer => layer.Clip), value => Wrap(Box(value)));
+        var origins = LayerValues(values, PropertyId.BackgroundOrigin, () => parent.BackgroundLayers.Select(layer => layer.Origin),
             value => Wrap(Box(value) is { } box and not BackgroundBox.Text ? box : (BackgroundBox?)null));
-        var attachments = LayerValues(values, PropertyId.BackgroundAttachment, parent, layer => layer.Attachment, value => Wrap(Attachment(value)));
+        var attachments = LayerValues(values, PropertyId.BackgroundAttachment, () => parent.BackgroundLayers.Select(layer => layer.Attachment), value => Wrap(Attachment(value)));
 
         var count = images?.Count ?? 1;
         var layers = new BackgroundLayer[count];
@@ -53,8 +97,8 @@ internal static partial class StyleComputer
     /// The computed list of one longhand; null = its initial value (not declared, initial, unset, or a value that does not compute).
     /// The background longhands are not inherited, so unset is initial.
     /// </summary>
-    private static List<T>? LayerValues<T>(Dictionary<PropertyId, CssValue> values, PropertyId property, ComputedStyle parent,
-        Func<BackgroundLayer, T> fromParent, Func<CssValue, (bool Ok, T Value)> compute)
+    private static List<T>? LayerValues<T>(Dictionary<PropertyId, CssValue> values, PropertyId property,
+        Func<IEnumerable<T>> fromParent, Func<CssValue, (bool Ok, T Value)> compute)
     {
         if (!values.TryGetValue(property, out var value))
         {
@@ -63,7 +107,7 @@ internal static partial class StyleComputer
 
         if (value is CssWideKeyword wide)
         {
-            return wide.Value == WideKeyword.Inherit ? parent.BackgroundLayers.Select(fromParent).ToList() : null;
+            return wide.Value == WideKeyword.Inherit ? fromParent().ToList() : null;
         }
 
         var items = value is CssList { Separator: ListSeparator.Comma } list ? list.Items : [value];
