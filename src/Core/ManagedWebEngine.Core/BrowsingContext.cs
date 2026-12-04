@@ -633,7 +633,12 @@ internal sealed class BrowsingContext : IDisposable
 
             if (srcdoc is { } inline)
             {
-                // The document of an iframe's srcdoc: about:srcdoc, with the base URL of the iframe's document.
+                // The document of an iframe's srcdoc: about:srcdoc, with the base URL of the iframe's document. It loads as a
+                // task of its own (HTML: navigating a navigable queues its tasks), so it never runs inside the parent's load:
+                // a small srcdoc parses fast enough that the await below would otherwise go on at once and run the frame's
+                // scripts before the parent's own parser-blocking scripts.
+                await Task.Yield();
+                cancellationToken.ThrowIfCancellationRequested();
                 Url.TryParse("about:srcdoc", null, out var srcdocUrl);
                 var bytes = Encoding.UTF8.GetBytes(inline.Html);
                 var (inlineParsed, inlineTime) = await Task.Run(() => TimedParse(bytes,
@@ -1890,6 +1895,21 @@ internal sealed class BrowsingContext : IDisposable
                     if (layer.Image is UrlImage { Url: var background })
                     {
                         urls.TryAdd(background, null);
+                    }
+                }
+
+                // The image of a list item's marker (#1237).
+                if (style.Display.ListItem && style.ListStyleImage is UrlImage { Url: var marker })
+                {
+                    urls.TryAdd(marker, null);
+                }
+
+                // The mask layers' url images (#1239).
+                foreach (var layer in style.MaskLayers)
+                {
+                    if (layer.Image is UrlImage { Url: var mask })
+                    {
+                        urls.TryAdd(mask, null);
                     }
                 }
             }

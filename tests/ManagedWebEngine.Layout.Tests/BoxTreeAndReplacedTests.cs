@@ -77,7 +77,8 @@ public sealed class BoxTreeTests
     public void List_items_get_markers_of_their_type()
     {
         var page = new LayoutHarness();
-        var list = page.Add(page.Body, "ol", BlockStyle);
+        // start="4" reaches layout as the presentational hint counter-reset: list-item 3 (#1237).
+        var list = page.Add(page.Body, "ol", BlockStyle with { CounterReset = [new CounterChange("list-item", 3)] });
         list.SetAttribute("start", "4");
         page.Add(list, "li", ListItemStyle with { ListStyleType = ListStyleType.Decimal });
         page.Add(list, "li", ListItemStyle with { ListStyleType = ListStyleType.Decimal });
@@ -155,8 +156,8 @@ public sealed class BoxTreeTests
         var page = new LayoutHarness();
         var quote = page.Element("q", InlineStyle);
         quote.StyleData = new ElementStyle(InlineStyle,
-            before: ComputedStyle.InheritFrom(InlineStyle) with { Content = "<" },
-            after: ComputedStyle.InheritFrom(InlineStyle) with { Content = ">", Display = BlockStyle.Display });
+            before: ComputedStyle.InheritFrom(InlineStyle) with { Content = [new ContentString("<")] },
+            after: ComputedStyle.InheritFrom(InlineStyle) with { Content = [new ContentString(">")], Display = BlockStyle.Display });
         page.Body.AppendChild(quote);
         page.AddText(quote, "q");
 

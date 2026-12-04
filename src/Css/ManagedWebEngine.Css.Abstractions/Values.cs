@@ -198,6 +198,13 @@ public enum Keyword : ushort
     Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,
     Hue, Saturation, Color, Luminosity,
 
+    // content quotes
+    OpenQuote, CloseQuote, NoOpenQuote, NoCloseQuote,
+
+    // clip-path and masks (border-box, padding-box and content-box above)
+    MarginBox, FillBox, StrokeBox, ViewBox, NoClip, ClosestSide, FarthestSide, NonZero, EvenOdd, Alpha, Luminance, MatchSource,
+    Add, Subtract, Intersect, Exclude,
+
     // multi-column layout: column-fill, break-before, break-after, break-inside (ticket #1241; auto, all, column, left
     // and right above)
     Balance, BalanceAll, Avoid, AvoidPage, AvoidColumn, Page, Recto, Verso,
