@@ -14,6 +14,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Headless\ManagedWebEngine.Host.Headless.csproj" />
+    <!-- The WebAssembly compiler's benchmark (WasmBenchmarks.cs) and the binary module builder it builds its module with. -->
+    <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" />
