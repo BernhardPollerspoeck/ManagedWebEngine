@@ -78,4 +78,22 @@ public sealed class TreeTests
         Assert.Equal(first, second);
         Assert.Equal(first.Length, first.Distinct().Count());
     }
+
+    [Fact]
+    public void The_summary_of_a_details_element_is_expanded_while_it_is_open_and_collapsed_while_closed()
+    {
+        var document = Fixture.Parse("""
+            <details><summary id="closed">Closed</summary><p>Hidden</p></details>
+            <details open><summary id="open">Open</summary><summary id="second">Second</summary></details>
+            """);
+        // Core makes the summary of a details element focusable.
+        var snapshot = new AccessibilityTreeBuilder(element => element.LocalName == "summary").Build(document, null);
+
+        AccessibilityStates StateOf(string id) =>
+            snapshot.Nodes.Single(n => snapshot.Targets[n.Id] == document.GetElementById(id)).States;
+
+        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Collapsed, StateOf("closed"));
+        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Expanded, StateOf("open"));
+        Assert.Equal(AccessibilityStates.Focusable, StateOf("second"));
+    }
 }
