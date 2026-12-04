@@ -96,6 +96,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
             Worker = worker is null ? null : new ScriptWorkerScope(worker.WorkerPort, worker.Name),
             Cancellation = worker?.Cancellation ?? default,
             Debugger = debugger,
+            SecureContext = MixedContent.IsPotentiallyTrustworthy(document.Url),
         });
     }
 
