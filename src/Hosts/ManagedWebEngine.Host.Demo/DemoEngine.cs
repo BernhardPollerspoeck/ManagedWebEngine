@@ -34,6 +34,9 @@ namespace ManagedWebEngine.Host.Demo;
 /// </summary>
 internal static class DemoEngine
 {
+    /// <summary>How the demo's engines name themselves (#1274): the engine's own identity, in process and out of process.</summary>
+    public static UserAgentOptions UserAgent { get; } = new();
+
     /// <summary>
     /// Starts an in-process engine with the first implementations of every contract and the system fonts. <paramref name="urlCheck"/>
     /// is the host's URL check (a web view's <c>UrlCheck</c>); the repository has none, so the demo starts without one.
@@ -44,8 +47,9 @@ internal static class DemoEngine
         var paint = new SkiaPaintBackend();
         return InProcessEngine.Start(new EngineServices
         {
-            Http = new HttpClientTransport(),
-            WebSockets = new ClientWebSocketTransport(),
+            Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
+            WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
+            UserAgent = UserAgent,
             Cookies = new InMemoryCookieStore(),
             Storage = new FileStorageBackend(StorageFolder),
             IndexedDb = new FileIndexedDbBackend(IndexedDbFolder),
@@ -97,6 +101,7 @@ internal static class DemoEngine
         new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"], new RendererProcessOptions
         {
             HeartbeatInterval = TimeSpan.FromSeconds(1),
+            UserAgent = UserAgent,
             Sandbox = sandbox && OperatingSystem.IsWindowsVersionAtLeast(10) ? new AppContainerSandbox() : null,
         });
 }

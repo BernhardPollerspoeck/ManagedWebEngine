@@ -38,9 +38,10 @@ internal static class RendererEngine
     /// makes cross-site iframes remote frames (the process manager runs them in renderers of their own).
     /// </summary>
     /// <param name="gpu">The proxies of the engine's GPU process (#1222); null keeps WebGPU and WebGL in this process.</param>
+    /// <param name="userAgent">How the engine names itself (#1274); null takes the default options.</param>
     /// <param name="filesThroughNetwork">The sandboxed renderer: file: URLs are read by the network process, not here.</param>
     public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null,
-        bool filesThroughNetwork = false, bool siteIsolation = false, GpuClient? gpu = null)
+        bool filesThroughNetwork = false, bool siteIsolation = false, GpuClient? gpu = null, UserAgentOptions? userAgent = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var paint = new SkiaPaintBackend();
@@ -80,6 +81,8 @@ internal static class RendererEngine
             Script = new JintScriptEngine(),
             AnimationTime = animationTime,
             SiteIsolation = siteIsolation,
+            // The host's identity options (#1274), from --user-agent.
+            UserAgent = userAgent ?? new UserAgentOptions(),
         };
         return InProcessEngine.Start(caretBlinks ? engine : engine with { CaretBlinkInterval = null });
     }

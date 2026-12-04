@@ -1,3 +1,4 @@
+using ManagedWebEngine.Host;
 using ManagedWebEngine.Sandbox;
 
 namespace ManagedWebEngine.Ipc;
@@ -40,4 +41,10 @@ public sealed record RendererProcessOptions
     /// where a GPU process is not wanted. Off by default: the renderers reach the GPU only through the GPU process.
     /// </summary>
     public bool GpuInProcess { get; init; }
+
+    /// <summary>
+    /// How the engine names itself (#1274): the renderer gets it as its engine's identity (<c>--user-agent</c>), and the network
+    /// process the connection starts as its transports' fallback.
+    /// </summary>
+    public UserAgentOptions UserAgent { get; init; } = new();
 }

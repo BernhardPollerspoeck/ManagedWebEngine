@@ -34,6 +34,12 @@ namespace ManagedWebEngine.Host.Headless;
 public static class HeadlessEngine
 {
     /// <summary>
+    /// How the headless host's engines name themselves (#1274): the engine's own identity without a host product, in process,
+    /// in the renderer and network processes and in the CDP server's /json/version.
+    /// </summary>
+    public static UserAgentOptions UserAgent { get; } = new();
+
+    /// <summary>
     /// Starts an in-process engine with the first implementations of every contract. By default only the embedded fonts
     /// are used, so a page renders the same on every machine (CLAUDE.md, test rules); <paramref name="useSystemFonts"/>
     /// adds the system fonts, with the embedded ones as fallback (the MCP server's option). <paramref name="timings"/>, if
@@ -49,8 +55,9 @@ public static class HeadlessEngine
         var inline = new InlineFormattingContext();
         return InProcessEngine.Start(new EngineServices
         {
-            Http = new HttpClientTransport(),
-            WebSockets = new ClientWebSocketTransport(),
+            Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
+            WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
+            UserAgent = UserAgent,
             Cookies = new InMemoryCookieStore(),
             Storage = new MemoryStorageBackend(),
             IndexedDb = new MemoryIndexedDbBackend(),
@@ -104,7 +111,7 @@ public static class HeadlessEngine
             arguments.AddRange(["--animation-time", time.TotalMilliseconds.ToString(CultureInfo.InvariantCulture)]);
         }
 
-        return IpcEngineConnection.Start(RendererPath, arguments);
+        return IpcEngineConnection.Start(RendererPath, arguments, options: new RendererProcessOptions { UserAgent = UserAgent });
     }
 
     /// <summary>The renderer program, copied next to the headless host by the build.</summary>

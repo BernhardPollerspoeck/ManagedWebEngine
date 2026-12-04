@@ -55,7 +55,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _rendererArguments = [.. rendererArguments ?? [], "--site-isolation"];
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };
         _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"),
-            allowedIdentity: _options.Sandbox?.ChannelIdentity);
+            allowedIdentity: _options.Sandbox?.ChannelIdentity, userAgent: _options.UserAgent);
         _gpu = _options.GpuInProcess
             ? null
             : new GpuProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.GpuProcess.dll"),
@@ -129,6 +129,13 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
                 case SetInitScripts scripts:
                     page.InitScripts = scripts;
+                    break;
+                case SetUserAgentMasks masks:
+                    page.Masks = masks;
+                    break;
+                case SetUserAgentMaskTest test:
+                    page.MaskTest = test.Enabled;
+                    UpdateFrameMasks(page);
                     break;
                 case Navigate navigate:
                     page.Url = navigate.Url;
@@ -275,12 +282,16 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         page.Current = renderer;
         page.Crashed = false;
         page.CrashMessage = null;
+        // A new engine reports the mask again once its document commits.
+        page.MaskActive = false;
         HostMessage[] restore =
         [
             .. page.InspectorEnabled ? [new SetInspectorEnabled(id, true)] : Array.Empty<HostMessage>(),
             .. page.InspectMode ? [new SetInspectMode(id, true)] : Array.Empty<HostMessage>(),
             .. page.NetworkEnabled ? [new SetNetworkEnabled(id, true)] : Array.Empty<HostMessage>(),
             .. page.InitScripts is { } initScripts ? [initScripts] : Array.Empty<HostMessage>(),
+            .. page.Masks is { } masks ? [masks] : Array.Empty<HostMessage>(),
+            .. page.MaskTest ? [new SetUserAgentMaskTest(id, true)] : Array.Empty<HostMessage>(),
         ];
         foreach (var message in (HostMessage[])[page.Create, .. restore, .. first])
         {
@@ -391,6 +402,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     case NavigationCommitted committed:
                         page.Url = committed.Url;
                         break;
+                    case UserAgentMaskActive or UserAgentMaskEnded:
+                        // The page's mask goes on to its remote frames (#1274); the host hears it too.
+                        page.MaskActive = message is UserAgentMaskActive;
+                        UpdateFrameMasks(page);
+                        break;
                 }
 
                 if (page.Owner is not null)
@@ -450,6 +466,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 Owner = page,
                 OwnerFrame = changed.Frame,
                 Url = changed.Url,
+                // A masked page's remote frame is masked for all its requests, without events of its own (#1274).
+                MaskTest = page.MaskTest || page.MaskActive,
             };
             _pages.Add(id, child);
             page.Frames.Add(changed.Frame, new FrameState(child, changed));
@@ -468,6 +486,27 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
 
         Compose(page);
+    }
+
+    // Called under _lock: the frame pages of a masked page (the test page, or one whose site is on the mask list) are masked
+    // for all their requests (#1274), through the test flag, which sends no events; so are theirs.
+    private void UpdateFrameMasks(PageState page)
+    {
+        var masked = page.MaskTest || page.MaskActive;
+        foreach (var frame in page.Frames.Values)
+        {
+            var child = frame.Child;
+            if (child.MaskTest != masked)
+            {
+                child.MaskTest = masked;
+                if (!child.Crashed)
+                {
+                    Send(child, new SetUserAgentMaskTest(child.Create.Page, masked));
+                }
+
+                UpdateFrameMasks(child);
+            }
+        }
     }
 
     // The device size of a remote frame's frame page: its iframe's content box (CSS px) at the page's scale. The frame page
@@ -675,6 +714,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The host's scripts for every new document (<see cref="SetInitScripts"/>).</summary>
         public SetInitScripts? InitScripts { get; set; }
+
+        /// <summary>The host's mask list for the page (<see cref="SetUserAgentMasks"/>, #1274).</summary>
+        public SetUserAgentMasks? Masks { get; set; }
+
+        /// <summary>The page is masked for all its requests: the host's test page, or a frame page of a masked page.</summary>
+        public bool MaskTest { get; set; }
+
+        /// <summary>The page's renderer reported its mask active (<see cref="UserAgentMaskActive"/>) and not ended since.</summary>
+        public bool MaskActive { get; set; }
 
         /// <summary>The page around a frame page (whose remote frame it shows); null for a page of the host.</summary>
         public PageState? Owner { get; init; }

@@ -14,6 +14,12 @@ public sealed class ClientWebSocketTransport : IWebSocketTransport
     /// <summary>The time the opening handshake may take.</summary>
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// The User-Agent of a handshake that names none: the composition root passes the engine's own identity (#1274; Core sets
+    /// one on every handshake itself, so this is only a fallback). Null sends none.
+    /// </summary>
+    public string? UserAgent { get; init; }
+
     /// <inheritdoc/>
     public async Task<IWebSocketConnection> ConnectAsync(WebSocketRequest request, CancellationToken cancellationToken)
     {
@@ -37,9 +43,9 @@ public sealed class ClientWebSocketTransport : IWebSocketTransport
             options.SetRequestHeader(name, value);
         }
 
-        if (request.Headers.Get("User-Agent") is null)
+        if (request.Headers.Get("User-Agent") is null && UserAgent is { } userAgent)
         {
-            options.SetRequestHeader("User-Agent", HttpClientTransport.UserAgent);
+            options.SetRequestHeader("User-Agent", userAgent);
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

@@ -250,6 +250,9 @@ public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
 }
 
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>
+/// <summary>The identity values of <c>navigator</c> (<see cref="IScriptHost.Navigator"/>).</summary>
+public sealed record ScriptNavigator(string UserAgent, string AppVersion, string Platform, string? Oscpu);
+
 public interface IScriptHost
 {
     /// <summary>A console call: the arguments formatted to one text, and the script position of the call (0 if unknown).</summary>
@@ -562,6 +565,12 @@ public interface IScriptHost
 
     /// <summary><c>history.state</c> serialized as JSON, null for none.</summary>
     string? HistoryState { get; }
+
+    /// <summary>
+    /// The identity <c>navigator</c> shows (#1274): <c>userAgent</c> is exactly the User-Agent header of the document's
+    /// requests, with <c>appVersion</c>, <c>platform</c> and <c>oscpu</c> (null: no <c>navigator.oscpu</c>) of that identity.
+    /// </summary>
+    ScriptNavigator Navigator { get; }
 
     /// <summary>
     /// <c>fetch</c> and <c>XMLHttpRequest</c>: sends <paramref name="request"/> through the page's resource loader (its

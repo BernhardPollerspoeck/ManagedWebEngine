@@ -97,6 +97,17 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// <summary>True during a reload: requests carry <c>Cache-Control: max-age=0</c>, so cached responses are revalidated.</summary>
     public bool Revalidate { get; set; }
 
+    /// <summary>
+    /// The User-Agent of each http hop (#1274), asked with the hop's URL and destination (redirects included), so the
+    /// identity is always Core's decision and never a transport default. Without one every request carries the own
+    /// identity of the default <see cref="UserAgentOptions"/>.
+    /// </summary>
+    public Func<Url, RequestDestination, string>? UserAgent { get; set; }
+
+    private static readonly string DefaultUserAgent = UserAgents.Own(new UserAgentOptions()).UserAgent;
+
+    private string UserAgentFor(Url url, RequestDestination destination) => UserAgent?.Invoke(url, destination) ?? DefaultUserAgent;
+
     /// <param name="cookieContext">The SameSite context: a top-level navigation or a subresource of a document.</param>
     /// <param name="request">The method and body of a document navigation; null (and for every scheme but http and https) is GET.</param>
     /// <param name="beforeRedirect">
@@ -226,13 +237,20 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             var headers = new HeaderList();
             foreach (var (name, value) in extraHeaders)
             {
-                headers.Add(name, value);
+                // The identity is Core's (#1274): a script cannot set its own User-Agent.
+                if (!string.Equals(name, "User-Agent", StringComparison.OrdinalIgnoreCase))
+                {
+                    headers.Add(name, value);
+                }
             }
 
             if (cors)
             {
                 await PreflightIfNeededAsync(url, method, headers, contentType, origin!, referrer, policy!, cancellationToken);
             }
+
+            // After the preflight check: the browser's own User-Agent is no author header (Fetch, CORS-unsafe request-header names).
+            headers.Add("User-Agent", UserAgentFor(url, destination));
 
             var requestCookies = credentials ? cookies.GetCookies(url, cookieContext) : [];
             if (requestCookies.Count > 0)
@@ -375,6 +393,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         }
 
         var preflightHeaders = new HeaderList();
+        preflightHeaders.Add("User-Agent", UserAgentFor(url, RequestDestination.Other));
         preflightHeaders.Add("Accept", "*/*");
         preflightHeaders.Add("Access-Control-Request-Method", method);
         if (names.Count > 0)
@@ -447,7 +466,9 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     // A plain GET without cookies, cache or redirects: the transport (the network process) reads the file or refuses it.
     private async Task<LoadedResource> LoadFileThroughHttpAsync(Url url, RequestDestination destination, CancellationToken cancellationToken)
     {
-        var request = new HttpRequest(url, "GET", new HeaderList()) { Destination = destination };
+        var headers = new HeaderList();
+        headers.Add("User-Agent", UserAgentFor(url, destination));
+        var request = new HttpRequest(url, "GET", headers) { Destination = destination };
         await using var response = await http.SendAsync(request, cancellationToken);
         using var body = new MemoryStream();
         await response.Body.CopyToAsync(body, cancellationToken);

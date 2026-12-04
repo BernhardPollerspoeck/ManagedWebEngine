@@ -48,6 +48,34 @@ public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, 
 /// </summary>
 public sealed record ContinueToUnsafeUrl(PageId Page, string Url) : HostMessage(Page);
 
+/// <summary>
+/// The engine-wide mask list the host keeps (#1274): the sites (scheme-less registrable domains, e.g. "example.com") whose
+/// pages are sent the masked (Firefox) identity. The complete list, sent to each page at creation and on every change. A page
+/// whose top-level document belongs to a listed site sends the masked User-Agent with every request (subresources, iframes and
+/// third-party hosts too) and reports <see cref="UserAgentMaskActive"/>; a site that leaves the list ends it
+/// (<see cref="UserAgentMaskEnded"/>). A page that shows the mask warning page for a site that enters the list loads the warning
+/// page's URL masked.
+/// </summary>
+public sealed record SetUserAgentMasks(PageId Page, string[] Sites) : HostMessage(Page)
+{
+    public bool Equals(SetUserAgentMasks? other) => other is not null && base.Equals(other) && Sites.AsSpan().SequenceEqual(other.Sites);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Sites.Length);
+}
+
+/// <summary>
+/// Marks the page as the split view's mask test page (#1274): while Enabled, every request of the page carries the masked
+/// identity, whatever its site, and the page sends none of the mask events. Set before its first navigation.
+/// </summary>
+public sealed record SetUserAgentMaskTest(PageId Page, bool Enabled) : HostMessage(Page);
+
+/// <summary>
+/// Shows the engine's mask warning page (#1274) in the top-level frame for the current document's URL and site, in place:
+/// no navigation, the host's history entry stays. Its buttons send <see cref="UserAgentMaskRequested"/> ("Continue as
+/// Firefox") or load the URL again with the own identity ("Cancel").
+/// </summary>
+public sealed record ShowUserAgentMaskWarning(PageId Page) : HostMessage(Page);
+
 /// <summary>Navigates to the current URL again; a document loaded by a POST is posted again with the same body.</summary>
 public sealed record Reload(PageId Page, NavigationId Navigation) : HostMessage(Page);
 
@@ -255,6 +283,21 @@ public sealed record UnsafeUrlContinueRequested(PageId Page, string Url, UrlThre
 /// about:blank in place of the current entry. In an iframe the engine shows about:blank in the frame itself and sends nothing.
 /// </summary>
 public sealed record UnsafeUrlBackRequested(PageId Page, string Url) : EngineMessage(Page);
+
+/// <summary>
+/// "Continue as Firefox" was clicked on the mask warning page for Site (#1274), with both identities the page showed. The
+/// engine does not mask on its own: the host decides and answers by adding Site to the mask list (<see cref="SetUserAgentMasks"/>).
+/// </summary>
+public sealed record UserAgentMaskRequested(PageId Page, string Site, string OwnUserAgent, string MaskUserAgent) : EngineMessage(Page);
+
+/// <summary>A top-level document of the listed Site committed in the page: its requests carry MaskUserAgent from now on (#1274).</summary>
+public sealed record UserAgentMaskActive(PageId Page, string Site, string MaskUserAgent) : EngineMessage(Page);
+
+/// <summary>
+/// The masked page committed a document of another site, or Site left the mask list (#1274): requests from now on carry the
+/// own identity. The shown document is not loaded again.
+/// </summary>
+public sealed record UserAgentMaskEnded(PageId Page, string Site) : EngineMessage(Page);
 
 /// <summary>What the host's URL check found at a URL the engine blocked.</summary>
 public enum UrlThreat : byte { Malware, Phishing, UnwantedSoftware }
