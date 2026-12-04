@@ -53,7 +53,9 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - **Accessibility:** an accessibility tree with roles (HTML-AAM, ARIA), accessible names (accname 1.2), states and bounds.
 - **Process model:** the engine can run out of process in its own renderer program (named pipe or Unix domain socket, frames in shared memory).
 - **Tooling:** a headless host that renders pages to PNG, a minimal Chrome DevTools Protocol (CDP) server, an MCP server so AI agents can use the engine as their browser, and a test browser as a web host.
-- **Avalonia controls:** `WebView` (navigation, history, events, zoom) and `DevToolsView` (the F12 inspector), both as NuGet packages, plus a demo desktop app.
+- **Host core:** `WebViewCore` (`ManagedWebEngine.Host.Core`, NuGet), the framework-neutral logic of a web view (connection, frames, navigation and history, zoom, scrolling, input, crash page state, accessibility mirror), so any UI framework embeds the engine with a thin wrapper; new web view features land there.
+- **Skia host:** `ManagedWebEngine.Host.Skia` (NuGet) draws a `WebViewCore`'s frame, scrollbar and crash page into an `SKCanvas`, for custom integrations.
+- **Avalonia controls:** `WebView` (navigation, history, events, zoom; a wrapper of `WebViewCore`, reachable as `Core`) and `DevToolsView` (the F12 inspector), both as NuGet packages, plus a demo desktop app.
 
 ## Quick start
 

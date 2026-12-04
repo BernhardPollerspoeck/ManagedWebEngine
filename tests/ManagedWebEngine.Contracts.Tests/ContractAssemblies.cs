@@ -36,6 +36,8 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Gpu.WebGpu.WgpuGpu).Assembly,
         typeof(ManagedWebEngine.Gpu.WebGl.WebGlBackend).Assembly,
         typeof(ManagedWebEngine.WebApi.Storage.MemoryStorageBackend).Assembly,
+        typeof(ManagedWebEngine.Host.WebViewCore).Assembly,
+        typeof(ManagedWebEngine.Host.Skia.WebViewSkiaPainter).Assembly,
     ];
 
     public static string RepositoryRoot()
