@@ -19,6 +19,8 @@
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
+    <!-- The key system contract of Encrypted Media Extensions (#1206). -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Drm.Abstractions\ManagedWebEngine.Drm.Abstractions.csproj" />
     <ProjectReference Include="..\..\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />
     <!-- The web API contracts: the localStorage backend (#1195) and the Cache API's cache store (#1199). -->
     <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />

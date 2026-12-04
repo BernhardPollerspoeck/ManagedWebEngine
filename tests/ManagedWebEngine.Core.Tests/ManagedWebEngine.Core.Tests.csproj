@@ -33,5 +33,8 @@
     <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
     <Compile Include="..\ManagedWebEngine.Gpu.WebGl.Tests\FakeGles.cs" Link="FakeGles.cs" />
     <ProjectReference Include="..\..\src\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
+    <!-- Clear Key and the test-time CENC encryptor of the media contract tests, for the EME tests (#1206). -->
+    <ProjectReference Include="..\..\src\Media\ManagedWebEngine.Drm.ClearKey\ManagedWebEngine.Drm.ClearKey.csproj" />
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Media\CencEncryptor.cs" Link="CencEncryptor.cs" />
   </ItemGroup>
 </Project>

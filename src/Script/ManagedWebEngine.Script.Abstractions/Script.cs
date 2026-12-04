@@ -443,6 +443,23 @@ public interface IScriptHost
     {
     }
 
+    /// <summary>
+    /// <c>navigator.requestMediaKeySystemAccess</c> (EME, #1206): the first of the configurations the host's key system of
+    /// that name supports, as EME's "get supported configuration" narrows it; null if there is no such key system or none fits.
+    /// </summary>
+    ScriptKeySystemConfiguration? RequestMediaKeySystemAccess(string keySystem, IReadOnlyList<ScriptKeySystemConfiguration> configurations) => null;
+
+    /// <summary><c>MediaKeySystemAccess.createMediaKeys()</c>: the MediaKeys of the key system; null without one.</summary>
+    IScriptMediaKeys? CreateMediaKeys(string keySystem) => null;
+
+    /// <summary>
+    /// <c>HTMLMediaElement.setMediaKeys</c>: the MediaKeys the element decrypts with, or null. <see cref="InvalidOperationException"/>
+    /// if the MediaKeys are already used by another element (a QuotaExceededError for the page).
+    /// </summary>
+    void SetMediaKeys(Element media, IScriptMediaKeys? keys)
+    {
+    }
+
     /// <summary><c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm): clamped by the engine.</summary>
     void ScrollViewport(double x, double y);
 
@@ -853,6 +870,55 @@ public interface IScriptSourceBuffer
     /// <summary><c>abort()</c>: a running append stops without its events (the realm fires "abort" and "updateend").</summary>
     void Abort();
 }
+
+/// <summary>A media capability of a key system configuration (MediaKeySystemMediaCapability).</summary>
+public sealed record ScriptMediaCapability(string ContentType, string Robustness);
+
+/// <summary>A key system configuration (MediaKeySystemConfiguration) of EME, as the page passes it and as it is accepted.</summary>
+public sealed record ScriptKeySystemConfiguration(string Label, IReadOnlyList<string> InitDataTypes,
+    IReadOnlyList<ScriptMediaCapability> AudioCapabilities, IReadOnlyList<ScriptMediaCapability> VideoCapabilities,
+    string DistinctiveIdentifier, string PersistentState, IReadOnlyList<string>? SessionTypes);
+
+/// <summary>The MediaKeys of <see cref="IScriptHost.CreateMediaKeys"/> (EME, #1206), used on the engine thread.</summary>
+public interface IScriptMediaKeys
+{
+    /// <summary>
+    /// <c>createSession(type)</c>: a session whose events reach <paramref name="onEvent"/> as tasks, with the arguments type
+    /// ("message", "keystatuseschange"), the message type and the message as a binary string; <see cref="NotSupportedException"/>
+    /// for a session type the key system does not have.
+    /// </summary>
+    IScriptKeySession CreateSession(string sessionType, ScriptCallback onEvent);
+
+    /// <summary><c>setServerCertificate</c>: false if the key system uses no server certificate.</summary>
+    bool SetServerCertificate(byte[] certificate);
+}
+
+/// <summary>A MediaKeySession of <see cref="IScriptMediaKeys.CreateSession"/>, used on the engine thread.</summary>
+public interface IScriptKeySession
+{
+    string SessionId { get; }
+
+    /// <summary>The key ids and their MediaKeyStatus ("usable", "released", ...).</summary>
+    IReadOnlyList<ScriptKeyStatus> KeyStatuses { get; }
+
+    /// <summary>
+    /// <c>generateRequest</c>: the license request follows as a "message" event. <see cref="ArgumentException"/> for
+    /// initialization data that does not parse (a TypeError), <see cref="NotSupportedException"/> for an unsupported type.
+    /// </summary>
+    void GenerateRequest(string initDataType, byte[] initData);
+
+    /// <summary><c>update</c>: the keys of the response; "keystatuseschange" follows. <see cref="ArgumentException"/> if it does not parse.</summary>
+    void Update(byte[] response);
+
+    /// <summary><c>close</c>: the keys are gone.</summary>
+    void Close();
+
+    /// <summary><c>remove</c>: the keys are dropped; "keystatuseschange" follows.</summary>
+    void Remove();
+}
+
+/// <summary>A key id and its MediaKeyStatus.</summary>
+public sealed record ScriptKeyStatus(byte[] KeyId, string Status);
 
 /// <summary>The methods and setters of HTMLMediaElement that reach the host.</summary>
 public enum ScriptMediaCommand : byte { Load, Play, Pause, Seek, Volume, Muted, PlaybackRate, DefaultPlaybackRate }

@@ -74,6 +74,7 @@ internal static class DemoEngine
             // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
             // it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
+            KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             Script = new JintScriptEngine(),
             UrlCheck = urlCheck,
         });

@@ -78,6 +78,7 @@ public static class HeadlessEngine
             VectorImages = new SvgImageDecoder(),
             // GStreamer on Linux where it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = GStreamerMediaBackend.TryCreate(),
+            KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             Script = new JintScriptEngine(),
             Timings = timings,
             // Frames of the headless host are screenshots: the caret of a focused field stays on.

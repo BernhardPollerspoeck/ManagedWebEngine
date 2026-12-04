@@ -36,6 +36,7 @@ internal sealed partial class DomBindings
 
     private readonly ConditionalWeakTable<ObjectInstance, ScriptListener> _listeners = new();
     private readonly ConditionalWeakTable<EventTarget, Dictionary<string, EventHandler>> _handlers = new();
+    private JsValue? _arrayBufferOf;
 
     /// <summary>The window of the realm's document: the global object stands for it in script.</summary>
     public EventTarget Window { get; }
@@ -72,6 +73,7 @@ internal sealed partial class DomBindings
             PopStateEvent => "PopStateEvent",
             HashChangeEvent => "HashChangeEvent",
             ToggleEvent => "ToggleEvent",
+            MediaEncryptedEvent => "MediaEncryptedEvent",
             _ => "Event",
         };
         var wrapper = new EventWrapper(this, @event, _prototypes[name]);
@@ -205,6 +207,26 @@ internal sealed partial class DomBindings
         }));
         Accessor(hashChange, "oldURL", t => ThisEvent<HashChangeEvent>(t).OldUrl);
         Accessor(hashChange, "newURL", t => ThisEvent<HashChangeEvent>(t).NewUrl);
+
+        // The encrypted event of media elements (EME, #1206): the engine's bytes become an ArrayBuffer on first read.
+        var encrypted = Interface("MediaEncryptedEvent", "Event", (prototype, args) => NewEvent(prototype, new MediaEncryptedEvent(Text(args, 0, "MediaEncryptedEvent"))
+        {
+            Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
+            InitDataType = Member(args, "initDataType") is { } initDataType && !initDataType.IsUndefined() ? TypeConverter.ToString(initDataType) : string.Empty,
+            InitData = Member(args, "initData") is { } initData && !initData.IsUndefined() ? initData : JsValue.Null,
+        }));
+        Accessor(encrypted, "initDataType", t => ThisEvent<MediaEncryptedEvent>(t).InitDataType);
+        Accessor(encrypted, "initData", t =>
+        {
+            var @event = ThisEvent<MediaEncryptedEvent>(t);
+            if (@event.InitData is byte[] bytes)
+            {
+                _arrayBufferOf ??= Engine.Evaluate("(s) => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b.buffer; }");
+                @event.InitData = Engine.Invoke(_arrayBufferOf, System.Text.Encoding.Latin1.GetString(bytes));
+            }
+
+            return @event.InitData as JsValue ?? JsValue.Null;
+        });
 
         // toggle of details elements (#1235), beforetoggle and toggle of popovers (#1236).
         var toggle = Interface("ToggleEvent", "Event", (prototype, args) => NewEvent(prototype, new ToggleEvent(Text(args, 0, "ToggleEvent"))
