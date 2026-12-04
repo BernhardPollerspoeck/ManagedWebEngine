@@ -87,6 +87,25 @@ public sealed class TransformTests
     }
 
     [Fact]
+    public void Hidden_back_face_outside_a_3D_context_is_neither_painted_nor_hit()
+    {
+        var page = new LayoutHarness();
+        var scene = page.Add(page.Body, "div", BlockStyle with { Width = Px(200), Height = Px(100), Perspective = 600 });
+        var face = BlockStyle with { Width = Px(100), Height = Px(50), BackfaceVisibility = BackfaceVisibility.Hidden };
+        var turned = page.Add(scene, "div", face with { BackgroundColor = new Color(255, 0, 0, 255), Transform = [new RotateTransform(180, 0, 1, 0)] });
+        var shown = page.Add(scene, "div", face with { BackgroundColor = new Color(0, 0, 255, 255), Transform = [new RotateTransform(30, 0, 1, 0)] });
+        var engine = new LayoutEngine(page.Services());
+        var tree = engine.Layout(page.Document, new LayoutEnvironment(new Size(800, 600), 1));
+
+        var list = new PaintPhase().BuildDisplayList(tree, new Rect(0, 0, 800, 600));
+
+        Assert.DoesNotContain(list.Items.OfType<FillRect>(), fill => fill.Color == new Color(255, 0, 0, 255));
+        Assert.Contains(list.Items.OfType<FillRect>(), fill => fill.Color == new Color(0, 0, 255, 255));
+        Assert.NotEqual(turned, engine.HitTest(tree, new Point(50, 25)));
+        Assert.Equal(shown, engine.HitTest(tree, new Point(50, 75)));
+    }
+
+    [Fact]
     public void Paint_draws_a_rotated_child_of_a_perspective_parent_through_a_3D_item_and_translateZ_0_as_2D()
     {
         var page = new LayoutHarness();

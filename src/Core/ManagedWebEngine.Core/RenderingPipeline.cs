@@ -231,6 +231,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
             Scale = old.Scale,
             TransformOriginX = old.TransformOriginX,
             TransformOriginY = old.TransformOriginY,
+            TransformOriginZ = old.TransformOriginZ,
         }, old);
 
     private static KeyValuePair<Node, Point>[] Snapshot(IReadOnlyDictionary<Node, Point>? offsets) =>

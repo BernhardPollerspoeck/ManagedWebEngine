@@ -260,16 +260,15 @@ internal sealed partial class ScriptRunner
     /// </summary>
     private readonly record struct PlacedBox(BoxFragment Fragment, Rect Layout, Rect Scrolled, bool InFixed);
 
-    // toDocument: the accumulated transform of the parent box; parentPerspective: the perspective it gives its children;
-    // parentPreserves3D: its children stay in its 3D space instead of being flattened into its plane.
+    // toDocument: the matrix the parent box hands its children: its accumulated transform, kept in 3D inside a 3D rendering
+    // context (preserve-3d) and flattened where the context ends; parentPerspective: the perspective it gives its children.
     private void CollectBoxes(Fragment fragment, Point layoutOrigin, Point scrolledOrigin, Element element, List<PlacedBox> boxes,
-        bool inFixed, Matrix3D toDocument, Matrix3D? parentPerspective = null, bool parentPreserves3D = false)
+        bool inFixed, Matrix3D toDocument, Matrix3D? parentPerspective = null)
     {
         var layout = new Point(layoutOrigin.X + fragment.Offset.X, layoutOrigin.Y + fragment.Offset.Y);
         var scrolled = new Point(scrolledOrigin.X + fragment.Offset.X, scrolledOrigin.Y + fragment.Offset.Y);
         IReadOnlyList<Fragment> children;
         Matrix3D? perspective = null;
-        var preserves3D = false;
         switch (fragment)
         {
             case BoxFragment box:
@@ -282,19 +281,21 @@ internal sealed partial class ScriptRunner
                         local = Matrix3D.Then(local, parentMatrix);
                     }
 
-                    if (!local.IsIdentity)
+                    var accumulated = local.IsIdentity ? toDocument : Matrix3D.Then(local, toDocument);
+                    if (box.Node == element)
                     {
-                        toDocument = Matrix3D.Then(parentPreserves3D ? local : local.Flatten(), toDocument);
+                        boxes.Add(new PlacedBox(box, new Rect(layout.X, layout.Y, box.Size.Width, box.Size.Height),
+                            accumulated.IsIdentity ? borderBox : Bounds(accumulated, borderBox), inFixed));
                     }
 
+                    // The children stay in this box's 3D space only if it preserves 3D; else they are flattened into its plane.
+                    toDocument = box.Style.TransformStyle == TransformStyle.Preserve3D ? accumulated : accumulated.Flatten();
                     perspective = TransformMatrices.PerspectiveOf(box.Style, borderBox);
-                    preserves3D = box.Style.TransformStyle == TransformStyle.Preserve3D;
                 }
-
-                if (box.Node == element)
+                else if (box.Node == element)
                 {
                     boxes.Add(new PlacedBox(box, new Rect(layout.X, layout.Y, box.Size.Width, box.Size.Height),
-                        toDocument.IsIdentity ? borderBox : Bounds(toDocument.Flatten(), borderBox), inFixed));
+                        toDocument.IsIdentity ? borderBox : Bounds(toDocument, borderBox), inFixed));
                 }
 
                 inFixed |= box.Style.Position == Position.Fixed;
@@ -306,10 +307,9 @@ internal sealed partial class ScriptRunner
                 children = box.Children;
                 break;
             case LineFragment line:
-                // A line passes its box's perspective and 3D space on to the boxes in it.
+                // A line passes its box's perspective on to the boxes in it.
                 children = line.Children;
                 perspective = parentPerspective;
-                preserves3D = parentPreserves3D;
                 break;
             default:
                 return;
@@ -317,7 +317,7 @@ internal sealed partial class ScriptRunner
 
         foreach (var child in children)
         {
-            CollectBoxes(child, layout, scrolled, element, boxes, inFixed, toDocument, perspective, preserves3D);
+            CollectBoxes(child, layout, scrolled, element, boxes, inFixed, toDocument, perspective);
         }
     }
 

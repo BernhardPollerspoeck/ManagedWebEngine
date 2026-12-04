@@ -274,6 +274,12 @@ internal static class StackingContexts
                 matrix = Matrix3D.Then(matrix ?? Matrix3D.Identity, perspective);
             }
 
+            // A hidden back face is not hit, as it is not painted.
+            if (Transforms.HidesBackFace(box, matrix))
+            {
+                return null;
+            }
+
             if (Transforms.Preserves3D(box))
             {
                 return Hit3DContext(box, position, point, scroll, offsets, view, matrix ?? Matrix3D.Identity);
@@ -330,8 +336,7 @@ internal static class StackingContexts
         CollectPlanes(box, position, [], null, scroll, offsets, view, matrix, planes);
         foreach (var plane in BackToFront(planes).Reverse())
         {
-            if ((plane.Box.Style.BackfaceVisibility == BackfaceVisibility.Hidden && plane.Matrix.IsBackFacing)
-                || Transforms.Unproject(plane.Matrix, point) is not { } local)
+            if (Transforms.HidesBackFace(plane.Box, plane.Matrix) || Transforms.Unproject(plane.Matrix, point) is not { } local)
             {
                 continue;
             }

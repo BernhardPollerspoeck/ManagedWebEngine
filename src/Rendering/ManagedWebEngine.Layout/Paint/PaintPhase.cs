@@ -128,7 +128,7 @@ public sealed class PaintPhase : IPaintPhase
             var transform = Transforms.Of(style, layer.Bounds);
             var opacity = Math.Clamp(style.Opacity, 0, 1);
             if (transform.HasValue != (layer.Transform.HasValue || layer.Transform3D.HasValue) || opacity < 1 != layer.Opacity < 1
-                || style.TransformStyle == TransformStyle.Preserve3D)
+                || style.TransformStyle == TransformStyle.Preserve3D || style.BackfaceVisibility == BackfaceVisibility.Hidden)
             {
                 return null;
             }
@@ -219,6 +219,13 @@ public sealed class PaintPhase : IPaintPhase
                 inPerspective = true;
             }
 
+            // backface-visibility: hidden leaves out a box whose back faces the viewer, also outside a 3D rendering context
+            // (its own transform and its parent's perspective).
+            if (plane == Plane.None && Transforms.HidesBackFace(box, transform))
+            {
+                return;
+            }
+
             // A 3D rendering context: its planes are drawn back to front, each through its accumulated matrix.
             if (plane == Plane.None && Transforms.Preserves3D(box))
             {
@@ -228,8 +235,9 @@ public sealed class PaintPhase : IPaintPhase
 
             // A layer of its own: its items go into the layer, its transform and opacity become the layer's properties, and
             // the compositor draws them around its items in the place of the DrawLayer. A box in its parent's perspective or
-            // in a 3D rendering context paints inline: its matrix depends on more than its own style.
-            var layer = plane == Plane.None && !inPerspective && layerIds is not null && box.Box is not InlineBox && box.Node is { } node
+            // in a 3D rendering context paints inline: its matrix depends on more than its own style. So does a box with a hidden
+            // back face, which a new transform can hide or show.
+            var layer = plane == Plane.None && !inPerspective && box.Style.BackfaceVisibility != BackfaceVisibility.Hidden && layerIds is not null && box.Box is not InlineBox && box.Node is { } node
                 && layerIds.TryGetValue(node, out var id)
                 ? id
                 : (LayerId?)null;
@@ -333,7 +341,7 @@ public sealed class PaintPhase : IPaintPhase
             _perspective = null;
             foreach (var plane in StackingContexts.BackToFront(planes))
             {
-                if (plane.Box.Style.BackfaceVisibility == BackfaceVisibility.Hidden && plane.Matrix.IsBackFacing)
+                if (Transforms.HidesBackFace(plane.Box, plane.Matrix))
                 {
                     continue;
                 }

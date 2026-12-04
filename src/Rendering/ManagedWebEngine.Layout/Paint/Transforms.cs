@@ -24,6 +24,13 @@ internal static class Transforms
         box.Style.TransformStyle == TransformStyle.Preserve3D && box.Box is not InlineBox && box.Style.Opacity >= 1
         && box.Style.OverflowX == Overflow.Visible && box.Style.OverflowY == Overflow.Visible;
 
+    /// <summary>
+    /// True if <paramref name="box"/> has backface-visibility: hidden and its back faces the viewer through
+    /// <paramref name="matrix"/>, its accumulated 3D matrix (CSS Transforms 2, §11); a box without a matrix faces the viewer.
+    /// </summary>
+    public static bool HidesBackFace(BoxFragment box, Matrix3D? matrix) =>
+        box.Style.BackfaceVisibility == BackfaceVisibility.Hidden && box.Box is not InlineBox && matrix is { IsBackFacing: true };
+
     /// <summary>True if <paramref name="child"/> is a child box of <paramref name="parent"/> (also inside its lines).</summary>
     public static bool IsChild(BoxFragment parent, BoxFragment child)
     {

@@ -83,8 +83,23 @@ internal static class Interpolation
                 (a, b, p, s) => s with { Scale = a.Scale is null && b.Scale is null ? null : new ScaleTransform((float)Lerp(a.Scale?.X ?? 1, b.Scale?.X ?? 1, p), (float)Lerp(a.Scale?.Y ?? 1, b.Scale?.Y ?? 1, p), (float)Lerp(a.Scale?.Z ?? 1, b.Scale?.Z ?? 1, p)) },
                 (a, b) => Equals(a.Scale, b.Scale)),
             new(PropertyId.TransformOrigin, "transform-origin", true,
-                (a, b, p, s) => s with { TransformOriginX = Lerp(a.TransformOriginX, b.TransformOriginX, p), TransformOriginY = Lerp(a.TransformOriginY, b.TransformOriginY, p) },
-                (a, b) => a.TransformOriginX == b.TransformOriginX && a.TransformOriginY == b.TransformOriginY),
+                (a, b, p, s) => s with
+                {
+                    TransformOriginX = Lerp(a.TransformOriginX, b.TransformOriginX, p),
+                    TransformOriginY = Lerp(a.TransformOriginY, b.TransformOriginY, p),
+                    TransformOriginZ = (float)Lerp(a.TransformOriginZ, b.TransformOriginZ, p),
+                },
+                (a, b) => a.TransformOriginX == b.TransformOriginX && a.TransformOriginY == b.TransformOriginY && a.TransformOriginZ == b.TransformOriginZ),
+            // perspective: two lengths interpolate; none against a length is discrete (CSS Transforms 2, §8).
+            new(PropertyId.Perspective, "perspective", true,
+                (a, b, p, s) => s with
+                {
+                    Perspective = a.Perspective is { } from && b.Perspective is { } to ? (float)Math.Max(0, Lerp(from, to, p)) : p < 0.5 ? a.Perspective : b.Perspective,
+                },
+                (a, b) => a.Perspective == b.Perspective),
+            new(PropertyId.PerspectiveOrigin, "perspective-origin", true,
+                (a, b, p, s) => s with { PerspectiveOriginX = Lerp(a.PerspectiveOriginX, b.PerspectiveOriginX, p), PerspectiveOriginY = Lerp(a.PerspectiveOriginY, b.PerspectiveOriginY, p) },
+                (a, b) => a.PerspectiveOriginX == b.PerspectiveOriginX && a.PerspectiveOriginY == b.PerspectiveOriginY),
         ];
         ById = properties.ToDictionary(p => p.Id);
         ByName = properties.ToDictionary(p => p.Name, p => new[] { p.Id }, StringComparer.Ordinal);
@@ -434,7 +449,14 @@ internal static class Interpolation
             }
         }
 
-        var perspectiveMatrix = matrix with { M14 = 0, M24 = 0, M34 = 0, M44 = 1 };
+        // The perspective matrix of the normalised matrix: its last row (here the w components) set to 0, 0, 0, 1.
+        Span<float> normalised = stackalloc float[16];
+        for (var i = 0; i < 16; i++)
+        {
+            normalised[i] = (float)m[i / 4, i % 4];
+        }
+
+        var perspectiveMatrix = Matrix3D.FromSpan(normalised) with { M14 = 0, M24 = 0, M34 = 0, M44 = 1 };
         if (!perspectiveMatrix.TryInvert(out var inverse))
         {
             return null;
