@@ -213,6 +213,17 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Defined_pseudo_class()
+    {
+        var defined = (PseudoClassSelector)Single(CreateParser().ParseSelector("x-item:defined")).Compounds[0].Simple[1];
+        var not = (PseudoClassSelector)Single(CreateParser().ParseSelector(":not(:defined)")).Compounds[0].Simple[0];
+
+        Assert.Equal(PseudoClass.Defined, defined.Kind);
+        Assert.Equal(PseudoClass.Not, not.Kind);
+        Assert.Equal(PseudoClass.Defined, ((PseudoClassSelector)Single(not.Argument).Compounds[0].Simple[0]).Kind);
+    }
+
+    [Fact]
     public void Nth_child_carries_its_pattern()
     {
         var odd = (PseudoClassSelector)Single(CreateParser().ParseSelector("li:nth-child(odd)")).Compounds[0].Simple[1];

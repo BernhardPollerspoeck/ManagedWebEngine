@@ -32,11 +32,14 @@ internal sealed partial class DomBindings
 
     private void DefineHtmlElements()
     {
-        var html = Interface("HTMLElement", "Element");
+        var html = Interface("HTMLElement", "Element", constructHtml: newTarget => ConstructHtmlElement(newTarget, null));
         Reflected(html, ("title", Reflect.Text), ("lang", Reflect.Text), ("dir", Reflect.Text), ("hidden", Reflect.Bool),
             ("inert", Reflect.Bool));
         DefineStyleAndDataset(html);
         DefinePopover(html);
+
+        // HTMLUnknownElement (no constructor): here only the result of a custom element constructor that threw in createElement.
+        Interface("HTMLUnknownElement", "HTMLElement");
 
         // Interfaces without own members here (their members come with later tickets).
         foreach (var (name, localNames) in new (string, string[])[]
@@ -196,7 +199,7 @@ internal sealed partial class DomBindings
 
     private ObjectInstance HtmlInterface(string name, string parent, params string[] localNames)
     {
-        var prototype = Interface(name, parent);
+        var prototype = Interface(name, parent, constructHtml: newTarget => ConstructHtmlElement(newTarget, localNames));
         foreach (var localName in localNames)
         {
             _htmlPrototypeByLocalName[localName] = prototype;

@@ -291,6 +291,7 @@ internal static class SelectorMapper
                     "modal" => Css.PseudoClass.Modal,
                     "popover-open" => Css.PseudoClass.PopoverOpen,
                     "host" => Css.PseudoClass.Host,
+                    "defined" => Css.PseudoClass.Defined,
                     _ => Css.PseudoClass.Unknown,
                 };
                 Result = kind == Css.PseudoClass.Unknown ? null : Simple(new PseudoClassSelector(kind, null, null));

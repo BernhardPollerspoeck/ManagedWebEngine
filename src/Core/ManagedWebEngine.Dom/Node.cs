@@ -295,6 +295,7 @@ public abstract partial class Node : EventTarget
             case Element element:
             {
                 var clone = document.CreateElementCore(element.NamespaceUri, element.Prefix, element.LocalName);
+                clone.IsValue = element.IsValue;
                 foreach (var attribute in element.Attributes)
                 {
                     clone.AppendAttribute(attribute);
@@ -651,6 +652,11 @@ public abstract partial class Node : EventTarget
         {
             _document.DetailsGroupChanged?.Invoke(node);
         }
+
+        if (_document.CustomElementReactions is { } reactions && IsConnected)
+        {
+            reactions.Connected(node);
+        }
     }
 
     private void RemoveCore(Node child, bool suppressObservers = false)
@@ -702,6 +708,11 @@ public abstract partial class Node : EventTarget
             {
                 MutationRecords.QueueChildList(this, [], [child], previous, next);
             }
+        }
+
+        if (wasConnected && _document.CustomElementReactions is { } reactions)
+        {
+            reactions.Disconnected(child);
         }
     }
 

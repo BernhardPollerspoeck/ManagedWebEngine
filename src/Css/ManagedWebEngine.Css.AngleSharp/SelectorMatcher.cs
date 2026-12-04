@@ -343,6 +343,8 @@ internal static class SelectorMatcher
         PseudoClass.Is or PseudoClass.Where => pseudo.Argument is { } list && MatchesAny(list, element),
         PseudoClass.Link or PseudoClass.AnyLink => IsLink(element),
         PseudoClass.Hover => (element.State & ElementState.Hover) != 0,
+        // :defined (HTML 4.16.3): a built-in or uncustomized element, or a custom element after its constructor ran.
+        PseudoClass.Defined => element.CustomElementState is CustomElementState.Uncustomized or CustomElementState.Custom,
         PseudoClass.Active => (element.State & ElementState.Active) != 0,
         PseudoClass.Focus => (element.State & ElementState.Focus) != 0,
         PseudoClass.FocusVisible => (element.State & ElementState.FocusVisible) != 0,

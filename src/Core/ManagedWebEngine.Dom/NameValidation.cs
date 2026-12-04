@@ -23,6 +23,44 @@ internal static class NameValidation
 
     // "valid element local name": an ASCII alpha start followed by no whitespace, NUL, '/' or '>';
     // or a start of ':', '_' or a non-ASCII character followed by name characters.
+    private static readonly string[] ReservedCustomElementNames =
+    [
+        "annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri", "font-face-format",
+        "font-face-name", "missing-glyph",
+    ];
+
+    // "valid custom element name" (HTML 4.13.2): a lower-case ASCII letter, then PCENChars with at least one '-', no ASCII
+    // upper alpha, and not one of the reserved names of SVG and MathML.
+    internal static bool IsValidCustomElementName(string name)
+    {
+        if (name.Length == 0 || name[0] is < 'a' or > 'z' || !name.Contains('-') || Array.IndexOf(ReservedCustomElementNames, name) >= 0)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < name.Length; i++)
+        {
+            int c = name[i];
+            if (char.IsHighSurrogate(name[i]) && i + 1 < name.Length && char.IsLowSurrogate(name[i + 1]))
+            {
+                c = char.ConvertToUtf32(name[i], name[i + 1]);
+                i++;
+            }
+
+            var pcen = c is '-' or '.' or '_' or 0xB7 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
+                || (c >= 0xC0 && c <= 0xD6) || (c >= 0xD8 && c <= 0xF6) || (c >= 0xF8 && c <= 0x37D)
+                || (c >= 0x37F && c <= 0x1FFF) || (c >= 0x200C && c <= 0x200D) || (c >= 0x203F && c <= 0x2040)
+                || (c >= 0x2070 && c <= 0x218F) || (c >= 0x2C00 && c <= 0x2FEF) || (c >= 0x3001 && c <= 0xD7FF)
+                || (c >= 0xF900 && c <= 0xFDCF) || (c >= 0xFDF0 && c <= 0xFFFD) || (c >= 0x10000 && c <= 0xEFFFF);
+            if (!pcen)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     internal static bool IsValidElementLocalName(string name)
     {
         if (name.Length == 0)
@@ -119,29 +157,6 @@ internal static class NameValidation
         }
 
         return (ns, prefix, DomNames.Intern(localName));
-    }
-
-    /// <summary>
-    /// HTML's "valid custom element name": starts with an ASCII lower alpha, contains a hyphen, has no ASCII upper alpha
-    /// (PCENChar, approximated as no ASCII outside lower alpha, digits, '-', '.', '_'), and is not a reserved name.
-    /// </summary>
-    internal static bool IsValidCustomElementName(string name)
-    {
-        if (name.Length == 0 || name[0] is < 'a' or > 'z' || !name.Contains('-'))
-        {
-            return false;
-        }
-
-        foreach (var c in name)
-        {
-            if (c < 0x80 && !(c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '.' or '_'))
-            {
-                return false;
-            }
-        }
-
-        return name is not ("annotation-xml" or "color-profile" or "font-face" or "font-face-src" or "font-face-uri"
-            or "font-face-format" or "font-face-name" or "missing-glyph");
     }
 
     internal static bool IsAsciiWhitespace(char c) => c is '\t' or '\n' or '\f' or '\r' or ' ';

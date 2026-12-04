@@ -15,7 +15,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// of the DOM becomes a JS <c>DOMException</c> with the same name. The interface members live in the partial files per
 /// interface group; everything runs on the engine thread, so nothing here locks.
 /// </summary>
-internal sealed partial class DomBindings
+internal sealed partial class DomBindings : ICustomElementReactions
 {
     private readonly Dictionary<string, ObjectInstance> _prototypes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ObjectInstance> _htmlPrototypeByLocalName = new(StringComparer.Ordinal);
@@ -58,10 +58,12 @@ internal sealed partial class DomBindings
         DefineShadowDom();
         DefineCollections();
         DefineMutationObserver();
+        DefineCustomElements();
 
         DefineEventHandlers();
         DefineWindow();
         engine.SetValue("document", Wrap(document));
+        document.CustomElementReactions = this;
     }
 
     /// <summary>The script URL of the bindings' own JS parts (DOMException, collection iteration); never a page position.</summary>
@@ -116,19 +118,31 @@ internal sealed partial class DomBindings
     /// <param name="construct">
     /// For an interface with a constructor: creates the object from the prototype <c>new.target</c> names and the arguments.
     /// </param>
-    private ObjectInstance Interface(string name, string? parent, Func<ObjectInstance, JsValue[], ObjectInstance>? construct = null)
+    /// <param name="constructHtml">
+    /// For an HTML element interface: the HTML element constructor of custom elements (<c>super()</c> of a class that extends
+    /// it), given <c>new.target</c>.
+    /// </param>
+    private ObjectInstance Interface(string name, string? parent, Func<ObjectInstance, JsValue[], ObjectInstance>? construct = null,
+        Func<ObjectInstance, ObjectInstance>? constructHtml = null)
     {
         var prototype = new JsObject(Engine);
         prototype.Prototype = parent is null ? Engine.Intrinsics.Object.PrototypeObject : _prototypes[parent];
-        var constructor = construct is null
+        var constructor = construct is null && constructHtml is null
             ? new ClrFunction(Engine, name, (_, _) => throw TypeError("Illegal constructor"))
             : (ObjectInstance)Engine.Call(_constructorFactory, JsValue.Undefined, [new JsString(name),
                 new ClrFunction(Engine, name, (_, args) => Guard(() =>
                 {
+                    if (constructHtml is not null)
+                    {
+                        return args.Length > 0 && args[0] is ObjectInstance htmlTarget
+                            ? constructHtml(htmlTarget)
+                            : throw TypeError("Illegal constructor");
+                    }
+
                     var target = args.Length > 0 && args[0] is ObjectInstance newTarget && newTarget.Get("prototype") is ObjectInstance own
                         ? own
                         : prototype;
-                    return construct(target, args.Length > 1 ? args[1..] : []);
+                    return construct!(target, args.Length > 1 ? args[1..] : []);
                 }))]);
         constructor.DefineOwnProperty("prototype", new PropertyDescriptor(prototype, writable: false, enumerable: false, configurable: false));
         if (parent is not null && Engine.GetValue(parent) is ObjectInstance parentConstructor)
@@ -166,7 +180,9 @@ internal sealed partial class DomBindings
         target.DefineOwnProperty(name, new PropertyDescriptor(value, writable: false, enumerable: true, configurable: false));
 
     /// <summary>Runs a binding body; a <see cref="DomException"/> of the DOM or the script host becomes a JS DOMException.</summary>
-    private JsValue Guard(Func<JsValue> body)
+    private JsValue Guard(Func<JsValue> body) => _definitionsByName.Count == 0 ? GuardCore(body) : WithReactions(() => GuardCore(body));
+
+    private JsValue GuardCore(Func<JsValue> body)
     {
         try
         {

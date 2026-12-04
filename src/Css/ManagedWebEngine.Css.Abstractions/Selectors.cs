@@ -119,7 +119,7 @@ public enum PseudoClass : byte
 {
     Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus,
-    FocusVisible, FocusWithin, Modal, PopoverOpen,
+    FocusVisible, FocusWithin, Modal, PopoverOpen, Defined,
 
     /// <summary><c>:host</c> and <c>:host(compound)</c> (CSS Scoping 3.2.1): the shadow host, from its shadow tree's rules.</summary>
     Host,
