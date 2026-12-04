@@ -430,6 +430,75 @@ public interface IScriptHost
     /// <summary><c>cancelAnimationFrame</c>; unknown ids are ignored.</summary>
     void CancelAnimationFrame(int id);
 
+    // The observers of the rendering update (#1245): IntersectionObserver and ResizeObserver keep their observations in the
+    // host, which computes them in every rendering update after layout (HTML, "update the rendering") and calls the
+    // observer's callback with the entries. Hosts without layout keep the defaults: nothing is ever observed.
+
+    /// <summary>
+    /// <c>new IntersectionObserver(callback, options)</c>: an observer with its root, root margin and thresholds (sorted,
+    /// each 0 to 1). In every rendering update after layout the host computes each observed target's intersection with the
+    /// root and calls <paramref name="callback"/> with one argument, the <see cref="ScriptIntersectionEntry"/> list (in the
+    /// order the targets were observed), when a target crossed a threshold or started or stopped intersecting; the first
+    /// update after <see cref="ObserveIntersection"/> always reports the target. Returns the observer's id (above 0).
+    /// </summary>
+    int CreateIntersectionObserver(ScriptIntersectionOptions options, ScriptCallback callback) => 0;
+
+    /// <summary><c>observe(target)</c>; a target observed already is ignored.</summary>
+    void ObserveIntersection(int observer, Element target)
+    {
+    }
+
+    /// <summary><c>unobserve(target)</c>: its observation and its queued entries go.</summary>
+    void UnobserveIntersection(int observer, Element target)
+    {
+    }
+
+    /// <summary><c>disconnect()</c>: every observation and every queued entry of the observer go; it can observe again.</summary>
+    void DisconnectIntersectionObserver(int observer)
+    {
+    }
+
+    /// <summary><c>takeRecords()</c>: the observer's queued entries, which its callback then no longer gets.</summary>
+    IReadOnlyList<ScriptIntersectionEntry> TakeIntersectionRecords(int observer) => [];
+
+    /// <summary>
+    /// <c>new ResizeObserver(callback)</c>. In every rendering update after layout the host gathers the observations whose
+    /// box size changed since they last reported (a new observation always reports once) and calls
+    /// <paramref name="callback"/> with one argument, the <see cref="ScriptResizeEntry"/> list, observer by observer in the
+    /// order they were created; then it lays out again and repeats for the targets deeper in the tree than the shallowest
+    /// one reported, as the Resize Observer spec does, and reports "ResizeObserver loop completed with undelivered
+    /// notifications." to the console when changes remain. Returns the observer's id (above 0).
+    /// </summary>
+    int CreateResizeObserver(ScriptCallback callback) => 0;
+
+    /// <summary><c>observe(target, { box })</c>; observing a target again replaces its box option.</summary>
+    void ObserveResize(int observer, Element target, ScriptResizeBox box)
+    {
+    }
+
+    /// <summary><c>unobserve(target)</c>.</summary>
+    void UnobserveResize(int observer, Element target)
+    {
+    }
+
+    /// <summary><c>disconnect()</c>: every observation of the observer goes.</summary>
+    void DisconnectResizeObserver(int observer)
+    {
+    }
+
+    /// <summary>
+    /// <c>requestIdleCallback(callback, { timeout })</c>: the callback runs once, when the event loop has no other task
+    /// before the next frame, with two arguments: false and the idle time left in ms (at most 50); or, once
+    /// <paramref name="timeoutMilliseconds"/> passed (0 or less: no timeout), as a task of its own with true and 0. Returns
+    /// the id (above 0).
+    /// </summary>
+    int RequestIdleCallback(ScriptCallback callback, double timeoutMilliseconds) => 0;
+
+    /// <summary><c>cancelIdleCallback</c>; unknown ids are ignored.</summary>
+    void CancelIdleCallback(int id)
+    {
+    }
+
     /// <summary>
     /// <c>matchMedia(query).matches</c>: true if the media query list matches the viewport now, evaluated as the cascade
     /// evaluates <c>@media</c>; a query that does not parse is <c>not all</c> (false).
@@ -630,6 +699,41 @@ public sealed record ElementLayout(Primitives.Rect[] ClientRects, Element? Offse
 
     public override int GetHashCode() => HashCode.Combine(ClientRects.Length, OffsetParent, Offset, Client, ScrollLeft, ScrollTop);
 }
+
+/// <summary>A length of IntersectionObserver's <c>rootMargin</c>: CSS px, or a percentage of the root's width or height.</summary>
+public readonly record struct ScriptMarginLength(double Value, bool Percent);
+
+/// <summary>
+/// The options of an IntersectionObserver (#1245): its root (null for the implicit root, the top-level viewport; else the
+/// document, whose viewport is the root, or an element), its root margin (top, right, bottom, left) and its thresholds,
+/// sorted ascending, each from 0 to 1.
+/// </summary>
+public sealed record ScriptIntersectionOptions(Node? Root, ScriptMarginLength[] RootMargin, double[] Thresholds);
+
+/// <summary>
+/// An IntersectionObserverEntry: the target, the time (ms since the document's time origin), the root's intersection
+/// rectangle with the root margin (null for the implicit root when the target's document is not same origin with the
+/// top-level one), the target's border box and the visible part of it, all in the viewport coordinates of the target's
+/// document, whether it intersects (also edge-adjacent), and the visible share of its area.
+/// </summary>
+public sealed record ScriptIntersectionEntry(Element Target, double Time, Rect? RootBounds, Rect BoundingClientRect,
+    Rect IntersectionRect, bool IsIntersecting, double IntersectionRatio);
+
+/// <summary>The box a ResizeObserver observation watches (the <c>box</c> option of <c>observe</c>).</summary>
+public enum ScriptResizeBox
+{
+    ContentBox,
+    BorderBox,
+    DevicePixelContentBox,
+}
+
+/// <summary>
+/// A ResizeObserverEntry: the target, its content rectangle (the content box, its origin at the padding's top left), and
+/// the sizes of its border box, content box and content box in device pixels (CSS px, horizontal writing mode: width is
+/// the inline size).
+/// </summary>
+public sealed record ScriptResizeEntry(Element Target, Rect ContentRect, Size BorderBoxSize, Size ContentBoxSize,
+    Size DevicePixelContentBoxSize);
 
 /// <summary>The viewport for script, CSS px: its size, the device pixel ratio and the scroll position.</summary>
 public readonly record struct ScriptViewport(double InnerWidth, double InnerHeight, double DevicePixelRatio, double ScrollX, double ScrollY);
