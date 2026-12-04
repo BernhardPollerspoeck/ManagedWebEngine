@@ -56,8 +56,8 @@ internal sealed class ModuleInfo
 
     /// <summary>
     /// The canonical key of each type index (set by the validator): equal keys are equivalent types, within the module
-    /// and across modules. Without recursion groups each type is its own group (iso-recursive equivalence of WebAssembly
-    /// 3.0): a reference to an earlier type is its key, a reference to the type itself is "rec.0".
+    /// and across modules (iso-recursive equivalence of WebAssembly 3.0, see <see cref="ModuleTypes.ComputeTypes"/>);
+    /// equal keys of one module are one string.
     /// </summary>
     public string[] TypeKeys { get; set; } = [];
 
