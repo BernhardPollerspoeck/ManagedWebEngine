@@ -10,7 +10,7 @@ main { margin: 32px auto; max-width: 720px; padding: 24px 32px; background-color
 h1 { margin: 0 0 8px 0; font-size: 24px; }
 p { margin: 8px 0; line-height: 1.5; }
 label { display: block; margin: 8px 0 4px 0; font-size: 14px; }
-input { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 13px; padding: 4px; }
+input { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 13px; padding: 4px; overflow: hidden; }
 button { margin: 12px 8px 12px 0; padding: 6px 12px; }
 video { display: block; width: 640px; height: 360px; background-color: #111111; }
 #status { font-family: monospace; font-size: 13px; white-space: pre-wrap; color: #3f3f46; }
@@ -87,6 +87,7 @@ Foundation (Windows), and the network.</p>
   }
   document.getElementById('start').addEventListener('click', () => start().catch((error) => log('Failed: ' + error.message)));
   document.getElementById('middle').addEventListener('click', () => { video.currentTime = (video.duration || 0) / 2; });
+  console.log('media-source-sample: ready');
 })();
 </script>
 </body>

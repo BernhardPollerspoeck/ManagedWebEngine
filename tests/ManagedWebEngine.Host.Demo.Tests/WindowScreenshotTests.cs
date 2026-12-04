@@ -259,12 +259,34 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
-    public void The_start_page_links_the_media_source_sample_which_the_build_puts_next_to_it()
+    public async Task The_media_source_sample_of_the_start_page_shows_its_form_video_box_and_log()
     {
-        // #1205: the sample fetches a public fragmented MP4 and appends it segment by segment; it needs the network and a
-        // media backend, so only its place is checked here (its MSE path is covered by the Core and contract tests).
+        // The start page links the sample, which the demo's build puts next to it (#1205). Its initial state needs neither
+        // the network nor a media backend: the fields with the public fragmented MP4 and its type, the buttons, the empty
+        // video box and the log. Loading it is covered by the Core and contract tests of the MSE path.
         Assert.Contains("href=\"MediaSourceSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
-        Assert.Contains("new MediaSource()", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "MediaSourceSample.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "MediaSourceSample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 900 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1) && lines.Contains("media-source-sample: ready"));
+            var file = Save(window, "media-source-sample.png");
+            var title = window.Title;
+            window.Close();
+            return (File: file, Lines: lines, Title: title, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.Contains("media-source-sample: ready", result.Lines);
+        Assert.Equal("Media Source Extensions sample - ManagedWebEngine Demo", result.Title);
     }
 
     [Fact]
