@@ -705,7 +705,9 @@ internal static partial class DeclarationMapper
         {
             var end = text.IndexOf(')', StringComparison.Ordinal);
             var reference = end < 0 ? string.Empty : text[4..end].Trim().Trim('"', '\'').Trim();
-            return reference.StartsWith('#') && reference.Length > 1 ? new CssFunction("url", [new CssString(reference[1..])]) : null;
+            // The parser may hand the URL over resolved against the document; only the fragment counts.
+            var hash = reference.IndexOf('#', StringComparison.Ordinal);
+            return hash >= 0 && hash < reference.Length - 1 ? new CssFunction("url", [new CssString(reference[(hash + 1)..])]) : null;
         }
 
         return MapKeyword(text) is { Value: Keyword.None } none ? none : GradientParser.ParseColor(text);
