@@ -7,7 +7,7 @@ namespace ManagedWebEngine.Contracts.Tests.Wasm;
 /// The contract of <see cref="IWasmEngine"/> (design section 9.68): modules built in code with
 /// <see cref="WasmModuleBuilder"/>, run through compile, instantiate and call.
 /// </summary>
-public abstract class WasmEngineContract
+public abstract partial class WasmEngineContract
 {
     private static readonly WasmValueType I32 = WasmValueType.I32;
     private static readonly WasmValueType I64 = WasmValueType.I64;
@@ -1103,8 +1103,6 @@ public abstract class WasmEngineContract
         { "shared-memory", "threads" },
         { "exception-tag", "exception handling" },
         { "throw", "exception handling" },
-        { "gc-type", "GC" },
-        { "gc-opcode", "GC" },
     };
 
     [Theory]
@@ -1121,9 +1119,7 @@ public abstract class WasmEngineContract
             "atomics" => [.. header, .. typeVoid, .. Body(0xFE, 0x03, 0x00)],
             "shared-memory" => [.. header, 0x05, 0x04, 0x01, 0x03, 0x01, 0x01],
             "exception-tag" => [.. header, .. typeVoid, 0x0D, 0x03, 0x01, 0x00, 0x00],
-            "throw" => [.. header, .. typeVoid, .. Body(0x08, 0x00)],
-            "gc-type" => [.. header, 0x01, 0x03, 0x01, 0x5E, 0x7F],
-            _ => [.. header, .. typeVoid, .. Body(0xFB, 0x1C)],
+            _ => [.. header, .. typeVoid, .. Body(0x08, 0x00)],
         };
 
         var error = Assert.Throws<WasmCompileError>(() => CreateEngine().Compile(bytes));

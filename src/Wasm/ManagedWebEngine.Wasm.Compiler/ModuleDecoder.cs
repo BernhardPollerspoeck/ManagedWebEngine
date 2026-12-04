@@ -368,7 +368,7 @@ internal static class ModuleDecoder
                 definition = new TypeDefinition(CompositeKind.Array, Placeholder, [ReadFieldType(reader)], final, super, recStart, recSize);
                 break;
             default:
-                throw WasmReader.Malformed("malformed definition type", offset);
+                throw WasmReader.Malformed("malformed function type", offset);
         }
 
         module.Definitions.Add(definition);

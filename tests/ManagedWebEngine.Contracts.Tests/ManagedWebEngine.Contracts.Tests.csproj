@@ -29,6 +29,8 @@
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+    <!-- The WebAssembly text format: the GC contract tests write their modules as WAT (WasmEngineContract.Gc.cs). -->
+    <ProjectReference Include="..\ManagedWebEngine.Wasm.Text\ManagedWebEngine.Wasm.Text.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations whose derived contract classes live here. -->
