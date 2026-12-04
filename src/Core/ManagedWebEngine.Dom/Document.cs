@@ -60,6 +60,12 @@ public sealed class Document : Node
     /// </summary>
     public Action<Element, string, string?>? EventHandlerAttributeChanged { get; set; }
 
+    /// <summary>
+    /// Called after the src attribute of an HTML &lt;video&gt; or &lt;audio&gt; element of this document was set or changed
+    /// (not removed): the engine runs the media element load algorithm (#1205). One callback per document, engine thread.
+    /// </summary>
+    public Action<Element>? MediaSrcChanged { get; set; }
+
     /// <summary>WHATWG encoding name, e.g. "UTF-8"; set by the parser.</summary>
     public string CharacterSet { get; set; } = "UTF-8";
 

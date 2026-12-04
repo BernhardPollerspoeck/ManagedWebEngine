@@ -292,6 +292,12 @@ public class Element : Node
         {
             NodeDocument.EventHandlerAttributeChanged?.Invoke(this, attribute.LocalName, newValue);
         }
+
+        if (attribute.NamespaceUri is null && newValue is not null && attribute.LocalName == "src" && IsHtml
+            && LocalName is HtmlNames.Video or HtmlNames.Audio)
+        {
+            NodeDocument.MediaSrcChanged?.Invoke(this);
+        }
     }
 
     private void UpdateId(string? newValue)

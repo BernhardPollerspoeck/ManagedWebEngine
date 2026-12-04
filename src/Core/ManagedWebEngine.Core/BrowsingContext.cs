@@ -791,6 +791,10 @@ internal sealed class BrowsingContext : IDisposable
         // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them.
         CreateChildren(document, baseUrl);
 
+        // From now on, setting a media element's src runs its load algorithm (HTML §4.8.11.2; #1205: a MediaSource attached
+        // through its object URL by a script, during the load or later).
+        document.MediaSrcChanged = element => _page.Media.Get(element, this).Load();
+
         // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
         // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);

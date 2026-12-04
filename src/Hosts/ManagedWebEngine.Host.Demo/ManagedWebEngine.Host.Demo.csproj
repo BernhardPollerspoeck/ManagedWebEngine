@@ -55,5 +55,7 @@
     <None Include="StartPage.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The WebGPU sample (#1219), linked from the start page. -->
     <None Include="WebGpuSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Media Source Extensions sample (#1205), linked from the start page. -->
+    <None Include="MediaSourceSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
