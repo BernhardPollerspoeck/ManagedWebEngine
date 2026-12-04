@@ -245,7 +245,12 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     {
         if (parentNode is Element { ShadowRoot: { } shadowRoot } host)
         {
-            UpdateChildList(shadowRoot.ChildNodes.GetEnumerator(), parentStyle, forced, ShadowScope(shadowRoot, scope, context.Environment), context);
+            // The shadow root carries dirty flags like any parent (children inserted into it, ChildStyleDirty on the way up);
+            // they are cleared here, or the next change inside the shadow tree would stop at it.
+            UpdateChildList(shadowRoot.ChildNodes.GetEnumerator(), parentStyle,
+                forced || (shadowRoot.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0,
+                ShadowScope(shadowRoot, scope, context.Environment), context);
+            shadowRoot.ClearStyleFlags();
             var siblingDirty = false;
             foreach (var child in host.ChildNodes)
             {

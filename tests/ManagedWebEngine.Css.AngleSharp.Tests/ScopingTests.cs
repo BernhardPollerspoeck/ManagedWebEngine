@@ -47,6 +47,33 @@ public sealed class ScopingTests
         Assert.Equal(DisplayOutside.Inline, StyledDocument.Of(host).Display.Outside);
     }
 
+    [Fact]
+    public void Every_change_inside_a_shadow_tree_restyles_not_only_the_first()
+    {
+        var (page, _, root, inner, _, _) = Card();
+        var parser = new AngleSharpCssParser();
+        var engine = new AngleSharpStyleEngine(parser);
+        Url.TryParse("https://example.test/page.html", null, out var url);
+        engine.SetShadowStyleSheets(root, [parser.ParseStyleSheet(".a { color: green } .b { color: blue } .c span { color: red }",
+            new CssParseOptions(url!, CssOrigin.Author))]);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        inner.SetAttribute("class", "a");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(Green, StyledDocument.Of(inner).Color);
+
+        inner.SetAttribute("class", "b");
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(Blue, StyledDocument.Of(inner).Color);
+
+        // A child inserted into a nested element of the shadow tree (a re-render) gets its style too.
+        inner.SetAttribute("class", "c");
+        var span = page.Document.CreateElement("span");
+        inner.AppendChild(span);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(Red, StyledDocument.Of(span).Color);
+    }
+
     [Theory]
     [InlineData(":host { color: green }", true)]
     [InlineData(":host(#card) { color: green }", true)]
