@@ -27,7 +27,7 @@ internal static class PaintFixture
     }
 
     /// <summary>Renders the list, writes <c>screenshots/paint/&lt;name&gt;.png</c> and returns the decoded PNG.</summary>
-    public static SKBitmap RenderToPng(string name, DisplayList list, float devicePixelRatio, TestImages resources)
+    public static SKBitmap RenderToPng(string name, DisplayList list, float devicePixelRatio, IPaintResources resources)
     {
         using var backend = new SkiaPaintBackend();
         var size = new PixelSize((int)MathF.Ceiling(list.ViewportCssPx.Width * devicePixelRatio),

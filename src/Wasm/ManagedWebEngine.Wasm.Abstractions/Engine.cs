@@ -31,6 +31,12 @@ public interface IWasmEngine
 
     /// <summary>A standalone global.</summary>
     IWasmGlobal CreateGlobal(WasmGlobalType type, WasmValue value);
+
+    /// <summary>
+    /// A standalone exception tag (WebAssembly.Tag in JS): a new identity, so it matches only itself in a catch clause.
+    /// Throws <see cref="ArgumentException"/> when the type has results or a parameter type the engine does not support.
+    /// </summary>
+    IWasmTag CreateTag(WasmTagType type);
 }
 
 /// <summary>Resolves one import of a module; null when the import is missing (a link error).</summary>
