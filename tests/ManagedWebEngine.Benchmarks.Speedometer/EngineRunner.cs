@@ -141,7 +141,7 @@ internal static class EngineRunner
                 switch (message)
                 {
                     case ConsoleMessage { Level: ConsoleLevel.Error } console when firstError is null:
-                        firstError = $"{console.Text} ({console.Source}:{console.Line})";
+                        firstError = $"{console.Text.Trim()} ({console.Source}:{console.Line})";
                         await reportFirstError(firstError);
                         break;
                     case LoadStateChanged { State: LoadState.Complete } state when state.Navigation == navigation:

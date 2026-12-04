@@ -86,6 +86,7 @@ tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML
 tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt
 tests/ManagedWebEngine.Benchmarks     BenchmarkDotNet suite of the pipeline phases (a console program, not part of the autotest run)
 tests/ManagedWebEngine.Benchmarks.Speedometer   Speedometer 3 in the engine and in Playwright's Chromium (a console program; only with --speedometer, nightly)
+tests/ManagedWebEngine.Benchmarks.Speedometer.Tests   unit tests of the Speedometer program (default workloads, score, result, page URL)
 tests/data/speedometer                vendored Speedometer 3.1 (runner and built default workloads) with LICENSE and upstream commit (README)
 tests/data/html5lib-tests             vendored html5lib tree-construction .dat files with LICENSE and upstream commit (README)
 tests/ManagedWebEngine.Conformance.Wpt   WPT reftest runner (a console program) and its baseline.txt; also runs the testharness.js pages (--testharness, baseline-testharness.txt and baseline-testharness-all.txt) and the Acid2 step (--acid2)
