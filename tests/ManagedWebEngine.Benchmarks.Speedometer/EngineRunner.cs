@@ -1,0 +1,182 @@
+using System.Diagnostics;
+using System.Text.Json;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Host.Headless;
+
+namespace ManagedWebEngine.Benchmarks.Speedometer;
+
+/// <summary>
+/// Runs each workload in ManagedWebEngine: a fresh headless engine and page in a child process of this program
+/// (<c>--engine-worker</c>), so a workload that hangs the engine thread can be stopped by killing the child at its timeout.
+/// </summary>
+internal static class EngineRunner
+{
+    private const int Width = 1024;
+    private const int Height = 768;
+
+    public static async Task<WorkloadResult> RunAsync(string baseUrl, string workload, TimeSpan timeout)
+    {
+        var self = Environment.ProcessPath!;
+        var start = new ProcessStartInfo(self)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        if (Path.GetFileNameWithoutExtension(self) == "dotnet")
+        {
+            start.ArgumentList.Add(typeof(EngineRunner).Assembly.Location);
+        }
+
+        start.ArgumentList.Add("--engine-worker");
+        start.ArgumentList.Add(Workloads.PageUrl(baseUrl, workload));
+        start.ArgumentList.Add(workload);
+
+        var stopwatch = Stopwatch.StartNew();
+        using var process = Process.Start(start)!;
+        process.ErrorDataReceived += (_, _) => { };
+        process.BeginErrorReadLine();
+        using var cancel = new CancellationTokenSource(timeout);
+        string? firstError = null;
+        try
+        {
+            while (await process.StandardOutput.ReadLineAsync(cancel.Token) is { } line)
+            {
+                var seconds = stopwatch.Elapsed.TotalSeconds;
+                if (line.StartsWith("error\t", StringComparison.Ordinal))
+                {
+                    firstError ??= line[6..];
+                    continue;
+                }
+
+                if (line.StartsWith("ok\t", StringComparison.Ordinal))
+                {
+                    await StopAsync(process);
+                    return new WorkloadResult(workload, WorkloadStatus.Passed, double.Parse(line[3..], System.Globalization.CultureInfo.InvariantCulture), seconds, null);
+                }
+
+                if (line.StartsWith("fail\t", StringComparison.Ordinal))
+                {
+                    await StopAsync(process);
+                    return new WorkloadResult(workload, WorkloadStatus.Failed, null, seconds, line[5..]);
+                }
+            }
+
+            return new WorkloadResult(workload, WorkloadStatus.Failed, null, stopwatch.Elapsed.TotalSeconds,
+                $"the engine process ended (exit code {(process.WaitForExit(5000) ? process.ExitCode : -1)})");
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            await StopAsync(process);
+            return new WorkloadResult(workload, WorkloadStatus.TimedOut, null, stopwatch.Elapsed.TotalSeconds,
+                $"no result within {timeout.TotalSeconds:0} s" + (firstError is null ? "" : $"; first console error: {firstError}"));
+        }
+    }
+
+    private static async Task StopAsync(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// The child side: loads the workload's page, asks every half second for the result and answers on stdout with
+    /// "ok\t&lt;total ms&gt;" or "fail\t&lt;reason&gt;". A failure names the first console error of the page; that error is also
+    /// written at once ("error\t&lt;text&gt;"), so a workload that times out can name it too.
+    /// </summary>
+    public static async Task<int> RunWorkerAsync(string url, string workload)
+    {
+        var output = Console.Out;
+        Console.SetOut(Console.Error);
+        string line;
+        try
+        {
+            line = await RunPageAsync(url, workload, async error =>
+            {
+                await output.WriteLineAsync("error\t" + error.ReplaceLineEndings(" "));
+                await output.FlushAsync();
+            });
+        }
+        catch (Exception exception)
+        {
+            line = $"fail\texception: {exception.GetType().Name}: {exception.Message}";
+        }
+
+        await output.WriteLineAsync(line.ReplaceLineEndings(" "));
+        await output.FlushAsync();
+        return 0;
+    }
+
+    private static async Task<string> RunPageAsync(string url, string workload, Func<string, Task> reportFirstError)
+    {
+        await using var connection = HeadlessEngine.Start();
+        var page = new PageId(1);
+        var navigation = new NavigationId(1);
+        // No network during the run: every request goes to a proxy on a closed port, except the loopback ones (the local
+        // server), which always connect directly.
+        await connection.SendAsync(new CreatePage(page, Width, Height, 1f, new ProxySettings(ProxyScheme.Http, "127.0.0.1", 9)));
+        await connection.SendAsync(new Navigate(page, navigation, url));
+        var script = Workloads.ResultScript(workload);
+        string? firstError = null;
+        var loaded = false;
+        using var stop = new CancellationTokenSource();
+        var polling = Task.Run(async () =>
+        {
+            for (long request = 1; !stop.IsCancellationRequested; request++)
+            {
+                await Task.Delay(500, stop.Token);
+                await connection.SendAsync(new EvaluateScript(page, request, script, ReturnByValue: true, AwaitPromise: false, null));
+            }
+        });
+        try
+        {
+            await foreach (var message in connection.ReadMessagesAsync())
+            {
+                switch (message)
+                {
+                    case ConsoleMessage { Level: ConsoleLevel.Error } console when firstError is null:
+                        firstError = $"{console.Text.Trim()} ({console.Source}:{console.Line})";
+                        await reportFirstError(firstError);
+                        break;
+                    case LoadStateChanged { State: LoadState.Complete } state when state.Navigation == navigation:
+                        loaded = true;
+                        break;
+                    // Before the document has loaded there may be no realm to evaluate in yet.
+                    case ScriptEvaluated { Exception: { } exception } when loaded:
+                        return $"fail\treading the result failed: {exception.Text}";
+                    case ScriptEvaluated { Result.Json: { } json } when json != "null":
+                        var total = Workloads.ParseTotal(JsonSerializer.Deserialize<string>(json)!);
+                        return total is { } value
+                            ? "ok\t" + value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                            : "fail\t" + (firstError ?? "Speedometer stopped without a result and without a console error");
+                    case NavigationFailed failed when failed.Navigation == navigation:
+                        return $"fail\t{failed.Error}: {failed.Message}";
+                    case EngineFault fault:
+                        return $"fail\tEngine fault: {fault.Message}";
+                    case FrameReady frame:
+                        await connection.SendAsync(new FrameAck(page, frame.FrameId));
+                        break;
+                }
+            }
+
+            return "fail\tthe engine closed the connection before the page reported a result";
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try
+            {
+                await polling;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+    }
+}
