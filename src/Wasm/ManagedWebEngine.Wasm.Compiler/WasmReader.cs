@@ -164,7 +164,7 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
             0x7E => WasmValueType.I64,
             0x7D => WasmValueType.F32,
             0x7C => WasmValueType.F64,
-            0x7B => throw Unsupported("SIMD", offset),
+            0x7B => WasmValueType.V128,
             0x70 => WasmValueType.FuncRef,
             0x6F => WasmValueType.ExternRef,
             0x69 => throw Unsupported("exception handling", offset),

@@ -1,12 +1,13 @@
 using System.Reflection.Emit;
+using System.Runtime.Intrinsics;
 
 namespace ManagedWebEngine.Wasm.Compiler;
 
 /// <summary>
 /// The WebAssembly engine on an own compiler to IL: each function becomes a <see cref="DynamicMethod"/> (collected with
 /// its module) that RyuJIT compiles to machine code on its first call. WebAssembly 2.0 (MVP, bulk memory, reference
-/// types, multi-value, sign extension, non-trapping float-to-int); SIMD, exceptions, threads, GC and tail calls are
-/// rejected with a <see cref="WasmCompileError"/> of kind <see cref="WasmCompileErrorKind.Unsupported"/>.
+/// types, multi-value, sign extension, non-trapping float-to-int, fixed-width SIMD on <c>Vector128</c>); exceptions,
+/// threads, GC and tail calls are rejected with a <see cref="WasmCompileError"/> of kind <see cref="WasmCompileErrorKind.Unsupported"/>.
 /// </summary>
 public sealed class WasmCompilerEngine : IWasmEngine
 {
@@ -145,6 +146,7 @@ public sealed class WasmCompilerEngine : IWasmEngine
             var definition = info.Globals[i - info.ImportedGlobals];
             var global = new Global(definition.Type);
             (global.Bits, global.Reference) = Evaluate(definition.Init, globals, functions);
+            global.Vector = EvaluateV128(definition.Init, globals);
             globals[i] = global;
         }
 
@@ -253,11 +255,18 @@ public sealed class WasmCompilerEngine : IWasmEngine
 
     private static void CheckSupported(WasmValueType type)
     {
-        if (type.Kind == WasmValueKind.V128 || (type.IsReference && type != WasmValueType.FuncRef && type != WasmValueType.ExternRef))
+        if (type.IsReference && type != WasmValueType.FuncRef && type != WasmValueType.ExternRef)
         {
             throw new ArgumentException($"The type {type} is not supported yet.", nameof(type));
         }
     }
+
+    private static Vector128<byte> EvaluateV128(ConstExpr expr, Global[] globals) => expr.Opcode switch
+    {
+        0x23 => globals[expr.Index].Vector,
+        0xFD => Vector128.Create(expr.Value, expr.High).AsByte(),
+        _ => default,
+    };
 
     private static WasmLinkError Incompatible(WasmImportDescriptor import) =>
         new($"Incompatible import type for {import.Module}.{import.Name}: {import.Type} expected.");
