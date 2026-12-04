@@ -62,6 +62,7 @@ tests/update-readme-images.sh
 - **Storage:** `localStorage` and `sessionStorage` with storage events, `document.cookie`, IndexedDB and the Cache API; in memory, or in files per origin (the demo keeps them in its app-data folder).
 - **Accessibility:** an accessibility tree with roles (HTML-AAM, ARIA), accessible names (accname 1.2), states and bounds; the Avalonia `WebView` exposes it to screen readers.
 - **Process model and sandbox:** the engine can run out of process: one renderer process per page (named pipe or Unix domain socket, frames in shared memory) and one shared network process; a crashed or hung renderer shows a crash page with Reload. Renderers are sandboxed: on Windows in an AppContainer and a job object, on Linux in their own namespaces with a seccomp-bpf filter. Site isolation puts cross-site iframes into renderer processes of their own.
+- **WebAssembly (in the engine library, not yet reachable from pages):** an own compiler from WebAssembly to IL with the 2.0 core, tail calls (`return_call`, `return_call_indirect`, `return_call_ref` as IL tail calls, so deep tail recursion keeps a constant stack), typed function references and GC: recursive types and subtyping, structs, arrays, i31, casts and `ref.eq`, for modules from Kotlin/Wasm, Dart, J2Wasm or OCaml; structs and arrays are .NET objects that the .NET GC collects. The JS API that lets pages use it is its own ticket.
 - **Tooling:** a headless host that renders pages to PNG, a Chrome DevTools Protocol (CDP) server that Playwright attaches to (`connectOverCDP`), an MCP server so AI agents can use the engine as their browser, a test browser as a web host, and the native F12 inspector with the Elements, Console, Network and Sources (JavaScript debugger with breakpoints and steps) tabs.
 - **Avalonia controls:** `WebView` (navigation, history, events, zoom, screen readers, crash page) and `DevToolsView` (the F12 inspector), both as NuGet packages, plus a demo desktop app.
 
@@ -159,7 +160,7 @@ Not done yet, from [browser-engine-plan.md](browser-engine-plan.md) and the open
 - **Media and DRM:** Media Source Extensions (MSE); Encrypted Media Extensions with Clear Key, then PlayReady through Media Foundation on Windows; Widevine later, if Google agrees.
 - **Process model:** a GPU process, next to the renderer and network processes.
 - **Own building blocks:** a JavaScript engine of our own that compiles to IL, our own HTTP/1.1, HTTP/2 and TLS, our own HTML and CSS parsers, each behind the existing contracts.
-- **WebAssembly:** in progress: an own compiler from WebAssembly to IL (the 2.0 core, tail calls and typed function references are in; SIMD, exceptions, threads, GC and the JS API follow).
+- **WebAssembly:** SIMD, exceptions, threads and the JS API (the compiler of "What works today" is not wired into the engine yet).
 - **Web APIs:** WebRTC (libdatachannel), passkeys (WebAuthn, with the Windows system API and libfido2 on Linux).
 - **Internationalization.**
 - **DevTools and agents:** the Performance and Memory tabs of F12, the engine rendering the Chrome DevTools frontend itself; per-domain permissions and confirmation before actions for agents.
