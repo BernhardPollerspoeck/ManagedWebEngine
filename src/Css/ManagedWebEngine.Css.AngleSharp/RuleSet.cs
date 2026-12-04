@@ -223,21 +223,23 @@ internal sealed class RuleSet
     // :has() inside another selector's argument counts for every position.
     private void NoteHas(ComplexSelector selector, bool nested)
     {
+        // Index loops: the rule set is built for every sheet change, and an enumerator of an IReadOnlyList allocates.
         var last = selector.Compounds.Count - 1;
         for (var i = 0; i <= last; i++)
         {
-            foreach (var simple in selector.Compounds[i].Simple)
+            var simples = selector.Compounds[i].Simple;
+            for (var s = 0; s < simples.Count; s++)
             {
-                if (simple is not PseudoClassSelector { Argument: { } argument } pseudo)
+                if (simples[s] is not PseudoClassSelector { Argument: { } argument } pseudo)
                 {
                     continue;
                 }
 
                 if (pseudo.Kind != PseudoClass.Has)
                 {
-                    foreach (var inner in argument.Selectors)
+                    for (var a = 0; a < argument.Selectors.Count; a++)
                     {
-                        NoteHas(inner, nested: true);
+                        NoteHas(argument.Selectors[a], nested: true);
                     }
 
                     continue;
