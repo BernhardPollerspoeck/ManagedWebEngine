@@ -79,7 +79,7 @@ internal sealed class MessagingBindings
         {
             // structuredClone: StructuredSerializeWithTransfer, then StructuredDeserializeWithTransfer in the same realm.
             var transfer = args.Length > 1 && args[1] is JsArray list ? list.ToArray() : [];
-            return _realm.DeserializeValue(_realm.SerializeValue(args.Length > 0 ? args[0] : JsValue.Undefined, transfer), out _);
+            return _realm.DeserializeValue(_realm.SerializeValue(args.Length > 0 ? args[0] : JsValue.Undefined, transfer), out JsValue[] ports);
         }));
         native.Set("openChannel", Function("openChannel", OpenChannel));
         native.Set("postChannel", Function("postChannel", (_, args) =>
