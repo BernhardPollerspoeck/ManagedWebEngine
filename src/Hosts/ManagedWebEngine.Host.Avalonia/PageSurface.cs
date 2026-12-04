@@ -11,32 +11,27 @@ namespace ManagedWebEngine.Host.Avalonia;
 
 /// <summary>
 /// The page surface of a <see cref="WebView"/>: shows the engine's frames (BGRA8 premultiplied, in device pixels) through
-/// Avalonia's renderer at the window's scale factor and turns pointer, wheel and key events into input messages (Tab stays
-/// in the page: the engine moves the focus between the page's links). Positions are sent in device pixels (the window's
-/// scale, without zoom); the engine divides them by the device scale it got. While a screen reader follows the page, an
+/// Avalonia's renderer at the window's scale factor and maps pointer, wheel and key events onto the core's neutral input
+/// (Tab stays in the page: the engine moves the focus between the page's links). Positions go to the core in DIPs; it sends
+/// them in device pixels. While a screen reader follows the page, an
 /// invisible focus proxy (a child of the surface) takes the keyboard focus for the page's focused node, so the window raises
 /// the platform's focus event with that node's peer; its keys and text bubble up to the surface and go to the engine as before.
 /// </summary>
 internal sealed class PageSurface : Control
 {
-    private readonly Action<HostMessage> _send;
-    private readonly Action _paste;
+    private readonly WebViewCore _core;
     private WriteableBitmap? _bitmap;
     private Control? _automationAnchor;
     private AutomationPeer? _focusedNode;
     private FocusProxy? _focusProxy;
 
-    /// <param name="send">Sends an input message to the engine.</param>
-    /// <param name="paste">Ctrl+V: the web view reads its clipboard and sends the text as <see cref="PasteText"/>.</param>
-    public PageSurface(Action<HostMessage> send, Action paste)
+    /// <param name="core">The web view's core: the input goes to it (Ctrl+V raises its PasteRequested).</param>
+    public PageSurface(WebViewCore core)
     {
-        _send = send;
-        _paste = paste;
+        _core = core;
         Focusable = true;
         ClipToBounds = true;
     }
-
-    public PageId Page { get; set; }
 
     /// <summary>The empty owner control of the web view's node automation peers, a visual child of the surface.</summary>
     public Control? AutomationAnchor
@@ -82,8 +77,8 @@ internal sealed class PageSurface : Control
     /// <summary>Device pixels per DIP of the window (its render scaling); zoom is not part of it.</summary>
     public float Scale => (float)(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
 
-    /// <summary>Copies a frame into the bitmap and redraws.</summary>
-    public void ShowFrame(FrameReady frame, ReadOnlySpan<byte> pixels)
+    /// <summary>Copies the core's frame into the bitmap and redraws.</summary>
+    public void ShowFrame(WebViewFrame frame)
     {
         var size = new PixelSize(frame.Width, frame.Height);
         if (_bitmap is null || _bitmap.PixelSize != size)
@@ -99,7 +94,7 @@ internal sealed class PageSurface : Control
                 var rowBytes = frame.Width * 4;
                 for (var y = 0; y < frame.Height; y++)
                 {
-                    var source = pixels.Slice(y * frame.Buffer.Stride, rowBytes);
+                    var source = frame.Pixels.AsSpan(y * frame.Stride, rowBytes);
                     source.CopyTo(new Span<byte>((byte*)target.Address + y * target.RowBytes, rowBytes));
                 }
             }
@@ -191,10 +186,9 @@ internal sealed class PageSurface : Control
     {
         base.OnPointerWheelChanged(e);
         var point = e.GetPosition(this);
-        var scale = Scale;
         // Avalonia's wheel delta is in lines with positive Y meaning up; the DOM's positive DeltaY scrolls down.
-        Send(new WheelInput(Page, (float)point.X * scale, (float)point.Y * scale, (float)-e.Delta.X, (float)-e.Delta.Y,
-            WheelDeltaMode.Line, ModifiersOf(e.KeyModifiers), (long)e.Timestamp));
+        _core.SendWheel(new WebViewWheelInput(point.X, point.Y, -e.Delta.X, -e.Delta.Y, WheelDeltaMode.Line, ModifiersOf(e.KeyModifiers),
+            (long)e.Timestamp));
         e.Handled = true;
     }
 
@@ -203,12 +197,8 @@ internal sealed class PageSurface : Control
         base.OnKeyDown(e);
         if (DomKeyOf(e.Key, e.KeyModifiers) is { } key)
         {
-            Send(new KeyInput(Page, KeyAction.Down, key, key, ModifiersOf(e.KeyModifiers), false, 0));
+            _core.SendKey(new WebViewKeyInput(KeyAction.Down, key, key, ModifiersOf(e.KeyModifiers)));
             e.Handled = true;
-            if (key == "v")
-            {
-                _paste();
-            }
         }
     }
 
@@ -217,7 +207,7 @@ internal sealed class PageSurface : Control
         base.OnKeyUp(e);
         if (DomKeyOf(e.Key, e.KeyModifiers) is { } key)
         {
-            Send(new KeyInput(Page, KeyAction.Up, key, key, ModifiersOf(e.KeyModifiers), false, 0));
+            _core.SendKey(new WebViewKeyInput(KeyAction.Up, key, key, ModifiersOf(e.KeyModifiers)));
             e.Handled = true;
         }
     }
@@ -228,7 +218,7 @@ internal sealed class PageSurface : Control
         base.OnTextInput(e);
         if (!string.IsNullOrEmpty(e.Text))
         {
-            Send(new TextInput(Page, e.Text));
+            _core.SendText(e.Text);
             e.Handled = true;
         }
     }
@@ -279,16 +269,13 @@ internal sealed class PageSurface : Control
     private void SendPointer(PointerAction action, PointerEventArgs e, MouseButton button)
     {
         var point = e.GetCurrentPoint(this);
-        var scale = Scale;
         var properties = point.Properties;
         var buttons = (properties.IsLeftButtonPressed ? MouseButtons.Left : 0)
             | (properties.IsRightButtonPressed ? MouseButtons.Right : 0)
             | (properties.IsMiddleButtonPressed ? MouseButtons.Middle : 0);
-        Send(new PointerInput(Page, action, (float)point.Position.X * scale, (float)point.Position.Y * scale, button, buttons,
-            ModifiersOf(e.KeyModifiers), (long)e.Timestamp));
+        _core.SendPointer(new WebViewPointerInput(action, point.Position.X, point.Position.Y, button, buttons, ModifiersOf(e.KeyModifiers),
+            (long)e.Timestamp));
     }
-
-    private void Send(HostMessage message) => _send(message);
 
     private static MouseButton ButtonOf(PointerUpdateKind kind) => kind switch
     {

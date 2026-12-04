@@ -1,4 +1,4 @@
-namespace ManagedWebEngine.Host.Avalonia;
+namespace ManagedWebEngine.Host;
 
 /// <summary>A navigation of a <see cref="WebView"/> started or committed.</summary>
 public class WebViewNavigationEventArgs(string url) : EventArgs
@@ -75,4 +75,10 @@ public sealed class WebViewCrashedEventArgs(PageCrashReason reason, string messa
 
     /// <summary>The reason as the engine connection reported it (the exit code or the heartbeat timeout).</summary>
     public string Message { get; } = message;
+}
+
+/// <summary>The engine copied text to the clipboard (a copy in the page): the wrapper puts it on its window's clipboard.</summary>
+public sealed class WebViewClipboardEventArgs(string text) : EventArgs
+{
+    public string Text { get; } = text;
 }

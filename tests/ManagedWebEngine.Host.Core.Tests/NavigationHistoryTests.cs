@@ -1,4 +1,4 @@
-namespace ManagedWebEngine.Host.Avalonia.Tests;
+namespace ManagedWebEngine.Host.Core.Tests;
 
 public sealed class NavigationHistoryTests
 {
