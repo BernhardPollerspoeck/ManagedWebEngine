@@ -117,10 +117,10 @@ internal sealed class Engine : IAsyncDisposable
 
             case SetUserAgentMasks masks:
                 // The list is engine-wide (the host keeps it): service workers follow it by the site of their scope.
-                _serviceWorkers?.SetUserAgentMasks(masks.Sites);
+                _serviceWorkers?.SetUserAgentMasks(masks.Sites.Select(site => site.Site));
                 if (_pages.TryGetValue(masks.Page, out var masked))
                 {
-                    masked.SetUserAgentMasks(masks.Sites);
+                    masked.SetUserAgentMasks(masks.Sites.Select(site => site.Site));
                 }
 
                 break;

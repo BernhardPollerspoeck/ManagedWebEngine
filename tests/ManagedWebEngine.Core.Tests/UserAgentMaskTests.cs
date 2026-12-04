@@ -90,7 +90,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
     public async Task A_listed_site_is_masked_for_all_requests_until_the_page_leaves_it_and_other_pages_stay_own()
     {
         await StartAsync();
-        await SendAsync(new SetUserAgentMasks(Page, ["a.test"]));
+        await SendAsync(new SetUserAgentMasks(Page, [new("a.test")]));
 
         var messages = await NavigateAsync(Page, "https://a.test/index.html");
         await _network.WaitForAsync(RichRequests);
@@ -109,7 +109,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
 
         // Another page of the engine on another site, with the same list: own.
         await SendAsync(new CreatePage(OtherPage, 400, 300, 1));
-        await SendAsync(new SetUserAgentMasks(OtherPage, ["a.test"]));
+        await SendAsync(new SetUserAgentMasks(OtherPage, [new("a.test")]));
         _network.ClearRequests();
         await SendAsync(new Navigate(OtherPage, Navigation, "https://b.test/index.html"));
         await _network.WaitForAsync(["https://cdn.other.test/b.css"]);
@@ -149,7 +149,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         var ownTitle = await TitleOfAsync(Page, "https://a.test/navigator.html");
         Assert.Equal($"{own.UserAgent}|Netscape|Mozilla|Gecko|{own.AppVersion}|{own.Platform}|\"\"|20100101|undefined|false|undefined", ownTitle);
 
-        await SendAsync(new SetUserAgentMasks(Page, ["a.test"]));
+        await SendAsync(new SetUserAgentMasks(Page, [new("a.test")]));
         var maskedTitle = await TitleOfAsync(Page, "https://a.test/navigator.html");
         Assert.Equal($"{masked.UserAgent}|Netscape|Mozilla|Gecko|{masked.AppVersion}|{masked.Platform}|\"\"|20100101|{masked.Oscpu}|true|undefined",
             maskedTitle);
@@ -178,7 +178,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         Assert.Equal([Own], _network.UserAgentsOf("https://a.test/plain.html"));
 
         // The host adds the site: the warning page's URL loads masked, in place, and the mask is active.
-        var loaded = await SendUntilAsync(new SetUserAgentMasks(Page, ["a.test"]), m => m is UserAgentMaskActive);
+        var loaded = await SendUntilAsync(new SetUserAgentMasks(Page, [new("a.test")]), m => m is UserAgentMaskActive);
         Assert.Contains(new NavigationCommitted(Page, Navigation, "https://a.test/plain.html", 200), loaded);
         Assert.Equal(new UserAgentMaskActive(Page, "a.test", Masked), loaded[^1]);
         Assert.Equal([Own, Masked], _network.UserAgentsOf("https://a.test/plain.html"));

@@ -56,12 +56,15 @@ public sealed record ContinueToUnsafeUrl(PageId Page, string Url) : HostMessage(
 /// (<see cref="UserAgentMaskEnded"/>). A page that shows the mask warning page for a site that enters the list loads the warning
 /// page's URL masked.
 /// </summary>
-public sealed record SetUserAgentMasks(PageId Page, string[] Sites) : HostMessage(Page)
+public sealed record SetUserAgentMasks(PageId Page, UserAgentMaskSite[] Sites) : HostMessage(Page)
 {
     public bool Equals(SetUserAgentMasks? other) => other is not null && base.Equals(other) && Sites.AsSpan().SequenceEqual(other.Sites);
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Sites.Length);
 }
+
+/// <summary>A site of <see cref="SetUserAgentMasks"/>: a scheme-less registrable domain, e.g. "example.com".</summary>
+public readonly record struct UserAgentMaskSite(string Site);
 
 /// <summary>
 /// Marks the page as the split view's mask test page (#1274): while Enabled, every request of the page carries the masked
