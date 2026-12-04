@@ -94,6 +94,26 @@ public sealed class CustomElementTests
     }
 
     [Fact]
+    public void Moving_into_another_document_runs_disconnected_then_adopted()
+    {
+        var log = Run("""
+            const template = document.createElement('template');
+            class XMoved extends HTMLElement {
+              disconnectedCallback() { log('disconnected'); }
+              adoptedCallback(oldDocument, newDocument) {
+                log('adopted', oldDocument === document, newDocument === template.content.ownerDocument);
+              }
+            }
+            customElements.define('x-moved', XMoved);
+            const moved = document.body.appendChild(document.createElement('x-moved'));
+            template.content.appendChild(moved);
+            log('moved', moved.ownerDocument === document);
+            """);
+
+        Assert.Equal(["disconnected", "adopted true true", "moved false"], log);
+    }
+
+    [Fact]
     public void Customized_built_ins_are_upgraded_from_the_parser_and_created_with_is()
     {
         var log = Run("""
