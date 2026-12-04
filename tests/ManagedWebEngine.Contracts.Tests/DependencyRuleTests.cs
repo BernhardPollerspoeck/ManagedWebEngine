@@ -157,13 +157,23 @@ public sealed class DependencyRuleTests
     // check contract, which its UrlCheck property hands to the host's composition root (#1194).
     [Theory]
     [InlineData("ManagedWebEngine.Host.Avalonia", new[] { "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.UrlCheck.Abstractions" })]
-    [InlineData("ManagedWebEngine.Host.Avalonia.DevTools", new[] { "ManagedWebEngine.Host.Abstractions" })]
+    [InlineData("ManagedWebEngine.Host.Avalonia.DevTools", new[] { "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.DevTools.Core" })]
     public void Avalonia_controls_reference_only_host_abstractions_and_avalonia(string name, string[] references)
     {
         var project = Projects[name];
 
         Assert.Equal(references, project.ProjectReferences.Order());
         Assert.Equal(["Avalonia"], project.PackageReferences);
+    }
+
+    // #1262: the inspector's logic is framework-neutral, so Avalonia, WPF and WinForms views share it: Host.Abstractions only.
+    [Fact]
+    public void The_devtools_core_references_only_host_abstractions_and_no_package()
+    {
+        var core = Projects["ManagedWebEngine.Host.DevTools.Core"];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions"], core.ProjectReferences);
+        Assert.Empty(core.PackageReferences);
     }
 
     // Section 6 (#1217): the process boundary starts the renderer in the platform's sandbox, so Ipc names it.

@@ -5,8 +5,11 @@ namespace ManagedWebEngine.Contracts.Tests;
 /// <summary>No type of a third-party library appears in a public contract or implementation signature (design principle 2).</summary>
 public sealed class PublicSurfaceTests
 {
+    // System.ComponentModel and System.Collections.ObjectModel: the DevTools core's observable models (INotifyPropertyChanged,
+    // ObservableCollection), which Avalonia, WPF and WinForms bind to (#1262).
     private static readonly string[] AllowedNamespaces =
-        ["System", "System.Collections.Generic", "System.Threading", "System.Threading.Tasks", "System.IO"];
+        ["System", "System.Collections.Generic", "System.Threading", "System.Threading.Tasks", "System.IO", "System.ComponentModel",
+         "System.Collections.ObjectModel"];
 
     public static TheoryData<string> AssemblyNames() =>
         [.. ContractAssemblies.All.Concat(ContractAssemblies.Implementations).Select(a => a.GetName().Name!)];

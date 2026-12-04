@@ -54,6 +54,7 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - **Process model:** the engine can run out of process in its own renderer program (named pipe or Unix domain socket, frames in shared memory).
 - **Tooling:** a headless host that renders pages to PNG, a minimal Chrome DevTools Protocol (CDP) server, an MCP server so AI agents can use the engine as their browser, and a test browser as a web host.
 - **Avalonia controls:** `WebView` (navigation, history, events, zoom) and `DevToolsView` (the F12 inspector), both as NuGet packages, plus a demo desktop app.
+- **DevTools core:** the F12 inspector's logic without a UI framework (`ManagedWebEngine.Host.DevTools.Core`, NuGet): observable models and commands of the Elements, Console, Network and Sources tabs over the host messages; `DevToolsView` is a view over it, and WPF and WinForms inspectors can build on it.
 
 ## Quick start
 
