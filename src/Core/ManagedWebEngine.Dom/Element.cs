@@ -119,6 +119,7 @@ public class Element : Node
         var root = new ShadowRoot(this, mode, delegatesFocus, slotAssignment);
         ShadowRoot = root;
         NodeDocument.HasShadowRoots = true;
+        root.MarkStyleSheetsDirty();
         SlotAssignment.AssignSlottablesForTree(root);
         MarkSubtreeStyleDirty();
         NodeDocument.MarkLayoutDirty();

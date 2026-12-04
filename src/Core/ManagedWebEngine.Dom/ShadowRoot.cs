@@ -29,7 +29,6 @@ public sealed class ShadowRoot : DocumentFragment
         Mode = mode;
         DelegatesFocus = delegatesFocus;
         SlotAssignment = slotAssignment;
-        StyleSheetsDirty = true;
     }
 
     public Element Host { get; }
@@ -51,37 +50,21 @@ public sealed class ShadowRoot : DocumentFragment
         {
             ArgumentNullException.ThrowIfNull(value);
             NodeDocument.VerifyAccess();
+            foreach (var sheet in _adoptedStyleSheets)
+            {
+                sheet.Adopters.Remove(this);
+            }
+
             _adoptedStyleSheets = [.. value];
+            foreach (var sheet in _adoptedStyleSheets)
+            {
+                sheet.Adopters.Add(this);
+            }
+
             MarkStyleSheetsDirty();
         }
     }
 
-    /// <summary>
-    /// True when the shadow root's style sheets may have changed (a style or link element inside it, or its adopted sheets);
-    /// Core collects them again before the next style update and clears it.
-    /// </summary>
-    public bool StyleSheetsDirty { get; private set; }
-
-    /// <summary>The versions of the adopted sheets when Core last collected them (a replaced sheet text changes its version).</summary>
-    public bool AdoptedSheetsChangedSince(IReadOnlyList<int> versions)
-    {
-        if (versions.Count != _adoptedStyleSheets.Count)
-        {
-            return true;
-        }
-
-        for (var i = 0; i < versions.Count; i++)
-        {
-            if (versions[i] != _adoptedStyleSheets[i].Version)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    public void ClearStyleSheetsDirty() => StyleSheetsDirty = false;
 
     /// <summary>The first element with the id in this shadow tree, in tree order.</summary>
     public Element? GetElementById(string id)
@@ -90,9 +73,13 @@ public sealed class ShadowRoot : DocumentFragment
         return id.Length == 0 ? null : FindById(this, id);
     }
 
-    internal void MarkStyleSheetsDirty()
+    /// <summary>
+    /// The shadow root's style sheets may have changed (a style or link element inside it, a loaded linked sheet, its adopted
+    /// sheets): it joins the document's list that Core collects again before the next style update.
+    /// </summary>
+    public void MarkStyleSheetsDirty()
     {
-        StyleSheetsDirty = true;
+        NodeDocument.ShadowRootsWithDirtySheets.Add(this);
         Host.MarkSubtreeStyleDirty();
         NodeDocument.MarkLayoutDirty();
     }
@@ -135,8 +122,15 @@ public sealed class ConstructedStyleSheet
             ArgumentNullException.ThrowIfNull(value);
             _text = value;
             Version++;
+            foreach (var root in Adopters)
+            {
+                root.MarkStyleSheetsDirty();
+            }
         }
     }
+
+    /// <summary>The shadow roots that adopt this sheet.</summary>
+    internal List<ShadowRoot> Adopters { get; } = [];
 
     /// <summary>Counts the replacements of <see cref="Text"/>.</summary>
     public int Version { get; private set; }
@@ -407,6 +401,9 @@ internal static class SlotAssignment
         }
 
         document.SignalSlots.Add(slot);
-        document.SlotChangeNeeded?.Invoke();
+        if (document.SignalSlots.Count == 1)
+        {
+            document.SlotChangeNeeded?.Invoke();
+        }
     }
 }

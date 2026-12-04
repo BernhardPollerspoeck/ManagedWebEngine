@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using ManagedWebEngine.Core.Animations;
 using ManagedWebEngine.Css;
@@ -71,7 +72,87 @@ internal sealed class BrowsingContext : IDisposable
             _loader.Intercept = InterceptAsync;
         }
         _styleEngine = services.StyleEngine(services.CssParser);
-        Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images);
+        Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images,
+            UpdateShadowStyleSheets);
+    }
+
+    // The linked sheets of shadow trees per document, by URL; null while one loads.
+    private readonly ConditionalWeakTable<Document, Dictionary<string, List<StyleSheet>?>> _shadowLinkedSheets = [];
+
+    /// <summary>
+    /// Hands the style engine the sheets of every shadow tree whose sheets changed (CSS Scoping 3): its style elements and
+    /// linked sheets in tree order, then its adopted sheets. A linked sheet loads once per document and URL; when it arrives
+    /// the shadow root's sheets are collected again.
+    /// </summary>
+    internal void UpdateShadowStyleSheets(Document document)
+    {
+        if (!document.HasShadowRoots)
+        {
+            return;
+        }
+
+        foreach (var root in document.TakeShadowRootsWithDirtySheets())
+        {
+            var sheets = new List<StyleSheet>();
+            CollectShadowSheets(document, root, root, sheets);
+            foreach (var adopted in root.AdoptedStyleSheets)
+            {
+                if (adopted.EngineData is not (int version, StyleSheet parsed) || version != adopted.Version)
+                {
+                    parsed = ParseSheet(adopted.Text, BaseUrl ?? document.Url, document.Mode);
+                    adopted.EngineData = (adopted.Version, parsed);
+                }
+
+                sheets.Add(parsed);
+            }
+
+            _styleEngine.SetShadowStyleSheets(root, sheets);
+        }
+    }
+
+    private void CollectShadowSheets(Document document, ShadowRoot root, Node parent, List<StyleSheet> sheets)
+    {
+        var baseUrl = BaseUrl ?? document.Url;
+        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is not Element element)
+            {
+                continue;
+            }
+
+            if (element.IsHtml && element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
+            {
+                if (!Refused(CspOf(document).CheckInline(CspInline.Style, element.TextContent ?? string.Empty, element.GetAttribute("nonce")),
+                    document))
+                {
+                    sheets.Add(ParseSheet(element.TextContent ?? string.Empty, baseUrl, document.Mode));
+                }
+            }
+            else if (element.IsHtml && element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)
+                && element.GetAttribute("href") is { Length: > 0 } href && Url.TryParse(href, baseUrl, out var url))
+            {
+                var loaded = _shadowLinkedSheets.GetOrCreateValue(document);
+                if (loaded.TryGetValue(url!.Href, out var linked))
+                {
+                    sheets.AddRange(linked ?? []);
+                }
+                else
+                {
+                    loaded[url.Href] = null;
+                    _ = LoadShadowLinkedSheetAsync(document, root, element, url, loaded);
+                }
+            }
+
+            CollectShadowSheets(document, root, element, sheets);
+        }
+    }
+
+    private async Task LoadShadowLinkedSheetAsync(Document document, ShadowRoot root, Element link, Url url,
+        Dictionary<string, List<StyleSheet>?> loaded)
+    {
+        var sheets = await LoadSheetAsync(url, document, link, 0, _loading?.Token ?? CancellationToken.None);
+        loaded[url.Href] = sheets;
+        root.MarkStyleSheetsDirty();
     }
 
     /// <summary>The page the context belongs to.</summary>
@@ -781,6 +862,7 @@ internal sealed class BrowsingContext : IDisposable
 
         // The computed styles name the background images; the first rendering update runs while the images load.
         var styleStart = Stopwatch.GetTimestamp();
+        UpdateShadowStyleSheets(document);
         _styleEngine.UpdateStyles(document, new StyleEnvironment(Viewport, _page.DeviceScale));
         _page.AddStyleTime(Stopwatch.GetElapsedTime(styleStart));
         _page.Autofocus(this, document);

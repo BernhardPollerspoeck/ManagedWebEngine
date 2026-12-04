@@ -320,6 +320,21 @@ public sealed class Document : Node
     /// <summary>True once an element of this document got a shadow root: only then do mutations look at slots (fine seam).</summary>
     public bool HasShadowRoots { get; internal set; }
 
+    internal HashSet<ShadowRoot> ShadowRootsWithDirtySheets { get; } = [];
+
+    /// <summary>The shadow roots whose style sheets changed since the last call (Core parses them again), in no order.</summary>
+    public IReadOnlyList<ShadowRoot> TakeShadowRootsWithDirtySheets()
+    {
+        if (ShadowRootsWithDirtySheets.Count == 0)
+        {
+            return [];
+        }
+
+        var roots = ShadowRootsWithDirtySheets.ToArray();
+        ShadowRootsWithDirtySheets.Clear();
+        return roots;
+    }
+
     /// <summary>The DOM standard's "signal slots": the slots whose assigned nodes changed, fired as slotchange.</summary>
     internal List<SlotElement> SignalSlots { get; } = [];
 

@@ -1,0 +1,161 @@
+using Jint;
+using Jint.Native;
+using Jint.Native.Object;
+using Jint.Runtime;
+using ManagedWebEngine.Dom;
+
+namespace ManagedWebEngine.Script.Jint.Bindings;
+
+/// <summary>
+/// Shadow DOM (DOM standard 4.8, HTML slot, CSSOM constructable sheets): attachShadow, shadowRoot, ShadowRoot (mode, host,
+/// innerHTML, adoptedStyleSheets), HTMLSlotElement (assignedNodes, assignedElements, assign), assignedSlot, getRootNode
+/// and CSSStyleSheet with its constructor and replace/replaceSync. slotchange fires from a microtask, as mutation observers.
+/// </summary>
+internal sealed partial class DomBindings
+{
+    private void DefineShadowDom()
+    {
+        var element = _prototypes["Element"];
+        Method(element, "attachShadow", 1, (t, args) =>
+        {
+            var host = This<Element>(t);
+            if (args.Length == 0 || args[0] is not ObjectInstance init)
+            {
+                throw TypeError("Failed to execute 'attachShadow': parameter 1 is not of type 'ShadowRootInit'.");
+            }
+
+            var mode = TypeConverter.ToString(init.Get("mode")) switch
+            {
+                "open" => ShadowRootMode.Open,
+                "closed" => ShadowRootMode.Closed,
+                _ => throw TypeError("Failed to execute 'attachShadow': the mode must be 'open' or 'closed'."),
+            };
+            var slotAssignment = init.Get("slotAssignment") is { IsUndefined: false } assignment
+                ? TypeConverter.ToString(assignment) switch
+                {
+                    "named" => SlotAssignmentMode.Named,
+                    "manual" => SlotAssignmentMode.Manual,
+                    _ => throw TypeError("Failed to execute 'attachShadow': the slotAssignment must be 'named' or 'manual'."),
+                }
+                : SlotAssignmentMode.Named;
+            return Wrap(host.AttachShadow(mode, TypeConverter.ToBoolean(init.Get("delegatesFocus")), slotAssignment));
+        });
+        Accessor(element, "shadowRoot", t => Wrap(This<Element>(t).ShadowRoot is { Mode: ShadowRootMode.Open } root ? root : null));
+        Accessor(element, "assignedSlot", t => Wrap(OpenSlot(This<Element>(t))));
+        Accessor(element, "slot", t => This<Element>(t).GetAttribute("slot") ?? string.Empty,
+            (t, value) => This<Element>(t).SetAttribute("slot", TypeConverter.ToString(value)));
+        Accessor(_prototypes["Text"], "assignedSlot", t => Wrap(OpenSlot(This<Dom.Text>(t))));
+
+        Method(_prototypes["Node"], "getRootNode", 0, (t, args) =>
+        {
+            var composed = args.Length > 0 && args[0] is ObjectInstance options && TypeConverter.ToBoolean(options.Get("composed"));
+            return Wrap(This<Node>(t).GetRootNode(composed));
+        });
+
+        var shadowRoot = Interface("ShadowRoot", "DocumentFragment");
+        Accessor(shadowRoot, "mode", t => This<ShadowRoot>(t).Mode == ShadowRootMode.Open ? "open" : "closed");
+        Accessor(shadowRoot, "host", t => Wrap(This<ShadowRoot>(t).Host));
+        Accessor(shadowRoot, "delegatesFocus", t => This<ShadowRoot>(t).DelegatesFocus);
+        Accessor(shadowRoot, "slotAssignment", t => This<ShadowRoot>(t).SlotAssignment == SlotAssignmentMode.Named ? "named" : "manual");
+        Accessor(shadowRoot, "innerHTML", t => Host.SerializeNode(This<ShadowRoot>(t), includeNode: false), (t, value) =>
+        {
+            var root = This<ShadowRoot>(t);
+            var fragment = Host.ParseFragment(value.IsNull() ? string.Empty : TypeConverter.ToString(value), root.Host);
+            while (root.FirstChild is { } child)
+            {
+                root.RemoveChild(child);
+            }
+
+            root.AppendChild(fragment);
+        });
+        Accessor(shadowRoot, "adoptedStyleSheets", t =>
+            Engine.Intrinsics.Array.ConstructFast(This<ShadowRoot>(t).AdoptedStyleSheets
+                .Select(sheet => (JsValue)(sheet.ScriptWrapper as StyleSheetWrapper)!).ToArray()),
+            (t, value) =>
+            {
+                var root = This<ShadowRoot>(t);
+                if (value is not ObjectInstance list)
+                {
+                    throw TypeError("Failed to set 'adoptedStyleSheets': the value is not a sequence.");
+                }
+
+                var sheets = new List<ConstructedStyleSheet>();
+                var length = (int)TypeConverter.ToLength(list.Get("length"));
+                for (var i = 0; i < length; i++)
+                {
+                    sheets.Add(list.Get(i) is StyleSheetWrapper wrapper && wrapper.Bindings == this
+                        ? wrapper.Sheet
+                        : throw TypeError("Failed to set 'adoptedStyleSheets': an item is not a constructed CSSStyleSheet."));
+                }
+
+                root.AdoptedStyleSheets = sheets;
+            });
+
+        var slot = HtmlInterface("HTMLSlotElement", "HTMLElement", HtmlNames.Slot);
+        Accessor(slot, "name", t => This<SlotElement>(t).SlotName,
+            (t, value) => This<SlotElement>(t).SetAttribute("name", TypeConverter.ToString(value)));
+        Method(slot, "assignedNodes", 0, (t, args) =>
+            Engine.Intrinsics.Array.ConstructFast(AssignedNodes(This<SlotElement>(t), args).Select(Wrap).ToArray()));
+        Method(slot, "assignedElements", 0, (t, args) =>
+            Engine.Intrinsics.Array.ConstructFast(AssignedNodes(This<SlotElement>(t), args).OfType<Element>().Select(Wrap).ToArray()));
+        Method(slot, "assign", 0, (t, args) =>
+        {
+            var nodes = new List<Node>();
+            for (var i = 0; i < args.Length; i++)
+            {
+                nodes.Add(ToNode(args, i, "assign"));
+            }
+
+            This<SlotElement>(t).Assign(nodes);
+            return JsValue.Undefined;
+        });
+
+        var styleSheet = Interface("CSSStyleSheet", null, (prototype, _) =>
+            new StyleSheetWrapper(this, new ConstructedStyleSheet(), prototype));
+        Method(styleSheet, "replaceSync", 1, (t, args) =>
+        {
+            ThisSheet(t).Text = Text(args, 0, "replaceSync");
+            return JsValue.Undefined;
+        });
+        Method(styleSheet, "replace", 1, (t, args) =>
+        {
+            var wrapper = (StyleSheetWrapper)t;
+            ThisSheet(t).Text = Text(args, 0, "replace");
+            return Engine.Call(Engine.Intrinsics.Promise.Get("resolve"), Engine.Intrinsics.Promise, [wrapper]);
+        });
+
+        Document.SlotChangeNeeded = () => _queueMicrotask(new ClrFunction(Engine, "fireSlotChanges", (_, _) =>
+        {
+            Document.FireSlotChanges();
+            return JsValue.Undefined;
+        }));
+    }
+
+    // "Find a slot" with the open flag: the assigned slot, if its shadow root is open.
+    private static SlotElement? OpenSlot(Node node) =>
+        node.AssignedSlot is { ContainingShadowRoot.Mode: ShadowRootMode.Open } slot ? slot : null;
+
+    private static IReadOnlyList<Node> AssignedNodes(SlotElement slot, JsValue[] args) =>
+        args.Length > 0 && args[0] is ObjectInstance options && TypeConverter.ToBoolean(options.Get("flatten"))
+            ? slot.FlattenedAssignedNodes()
+            : slot.AssignedNodes;
+
+    private ConstructedStyleSheet ThisSheet(JsValue thisObject) =>
+        thisObject is StyleSheetWrapper wrapper && wrapper.Bindings == this ? wrapper.Sheet : throw TypeError("Illegal invocation");
+}
+
+/// <summary>The script object of a constructed style sheet (<c>new CSSStyleSheet()</c>).</summary>
+internal sealed class StyleSheetWrapper : ObjectInstance
+{
+    public StyleSheetWrapper(DomBindings bindings, ConstructedStyleSheet sheet, ObjectInstance prototype) : base(bindings.Engine)
+    {
+        Bindings = bindings;
+        Sheet = sheet;
+        Prototype = prototype;
+        sheet.ScriptWrapper = this;
+    }
+
+    public DomBindings Bindings { get; }
+
+    public ConstructedStyleSheet Sheet { get; }
+}

@@ -13,7 +13,7 @@ namespace ManagedWebEngine.Core;
 /// Frame delivery and input are the page's (<see cref="Page"/>); the pipeline paints the viewport at the scroll position.
 /// </summary>
 internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine layoutEngine, IPaintPhase paintPhase,
-    ICompositor compositor, IPaintResources resources, ImageCache? images = null)
+    ICompositor compositor, IPaintResources resources, ImageCache? images = null, Action<Document>? beforeStyle = null)
 {
     // The compositor layers (#1201): the elements whose transform or opacity alone changed since the last frame get a layer
     // of their own in the next paint, so the following frames that change only these values composite the last display list
@@ -81,6 +81,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var dirty = NeedsUpdate(document);
         var environment = new StyleEnvironment(viewport, devicePixelRatio);
         animations?.RestoreBaseStyles();
+        beforeStyle?.Invoke(document);
         styleEngine.UpdateStyles(document, environment);
         var animated = TimelineUpdate.None;
         if (animations is not null)

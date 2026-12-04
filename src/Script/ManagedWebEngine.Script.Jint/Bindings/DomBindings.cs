@@ -55,6 +55,7 @@ internal sealed partial class DomBindings
         DefineCharacterData();
         DefineElement();
         DefineHtmlElements();
+        DefineShadowDom();
         DefineCollections();
         DefineMutationObserver();
 
@@ -100,6 +101,7 @@ internal sealed partial class DomBindings
         Comment => _prototypes["Comment"],
         ProcessingInstruction => _prototypes["ProcessingInstruction"],
         DocumentType => _prototypes["DocumentType"],
+        ShadowRoot => _prototypes["ShadowRoot"],
         DocumentFragment => _prototypes["DocumentFragment"],
         Document document => string.Equals(document.ContentType, "text/html", StringComparison.Ordinal)
             ? _prototypes["HTMLDocument"]

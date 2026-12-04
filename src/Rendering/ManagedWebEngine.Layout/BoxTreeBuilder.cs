@@ -293,9 +293,10 @@ public sealed partial class BoxTreeBuilder
         output.Add(CreateBlockContainer(null, style, [text], style.Display.Outside == DisplayOutside.Inline, background));
     }
 
+    // The children in the flat tree (CSS Scoping 2.2): a shadow host's shadow tree, a slot's assigned nodes.
     private void BuildChildren(Node parent, ComputedStyle parentStyle, List<Box> output)
     {
-        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        foreach (var child in parent.FlatTreeChildren)
         {
             BuildNode(child, parentStyle, output);
         }

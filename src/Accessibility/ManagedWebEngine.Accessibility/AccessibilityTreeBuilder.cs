@@ -57,7 +57,7 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
     private void AddChildren(Node parent, int parentId, ref int index, List<AccessibilityNode> nodes, Dictionary<int, Node> targets,
         Dictionary<Node, Rect> bounds)
     {
-        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        foreach (var child in parent.FlatTreeChildren)
         {
             switch (child)
             {
@@ -237,8 +237,8 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
         var bounds = new Dictionary<Node, Rect>(direct);
         foreach (var (node, rect) in direct)
         {
-            for (var ancestor = node.ParentNode; ancestor is not null and not Document && !boxed.Contains(ancestor);
-                 ancestor = ancestor.ParentNode)
+            for (var ancestor = node.FlatTreeParent; ancestor is not null and not Document && !boxed.Contains(ancestor);
+                 ancestor = ancestor.FlatTreeParent)
             {
                 bounds[ancestor] = bounds.TryGetValue(ancestor, out var old) ? Union(old, rect) : rect;
             }
