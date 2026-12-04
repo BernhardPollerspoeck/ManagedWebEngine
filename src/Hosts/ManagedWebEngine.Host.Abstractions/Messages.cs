@@ -103,6 +103,24 @@ public sealed record GetAccessibilityTree(PageId Page, long RequestId) : HostMes
 public sealed record PerformAccessibilityAction(PageId Page, int Node, AccessibilityAction Action) : HostMessage(Page);
 
 /// <summary>
+/// Chooses options of the select node <paramref name="Node"/> (an <see cref="AccessibilityNode.Id"/>) as a user does: every
+/// choice names an option by its value or, when no option has that value, by its label (its text); a single select takes the
+/// one choice, a multiple select exactly the options chosen. The engine fires <c>input</c> and <c>change</c> at the select
+/// when its selection changed and answers with <see cref="OptionsSelected"/> and the same RequestId.
+/// </summary>
+public sealed record SelectOptions(PageId Page, long RequestId, int Node, OptionChoice[] Choices) : HostMessage(Page)
+{
+    public bool Equals(SelectOptions? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Node == other.Node
+        && Choices.AsSpan().SequenceEqual(other.Choices);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Node, Choices.Length);
+}
+
+/// <summary>An option of a select, named by <paramref name="Text"/>: its value, or else its label.</summary>
+public readonly record struct OptionChoice(string Text);
+
+/// <summary>
 /// Evaluates an expression in the page's script realm for a tool (CDP Runtime.evaluate); answered by
 /// <see cref="ScriptEvaluated"/> with the same request id. <paramref name="AwaitPromise"/> waits for a returned promise.
 /// </summary>
@@ -357,6 +375,13 @@ public sealed record AccessibilityTree(PageId Page, long RequestId, Accessibilit
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Nodes.Length);
 }
+
+/// <summary>
+/// The answer to <see cref="SelectOptions"/>: <paramref name="Error"/> is null when the options were chosen; otherwise the
+/// reason nothing changed (the node is no select, the select or an option is disabled, a choice matches no option or more
+/// than one for a single select).
+/// </summary>
+public sealed record OptionsSelected(PageId Page, long RequestId, string? Error) : EngineMessage(Page);
 
 /// <summary>
 /// The accessibility tree changed since the last <see cref="AccessibilityTree"/> or <see cref="AccessibilityTreeChanged"/>:

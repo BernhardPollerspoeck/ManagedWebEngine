@@ -18,6 +18,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     private static readonly string FirstPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "first.html")).AbsoluteUri;
     private static readonly string SecondPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "second.html")).AbsoluteUri;
     private static readonly string HistoryPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "history.html")).AbsoluteUri;
+    private static readonly string SelectPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "select.html")).AbsoluteUri;
     private static readonly string FormPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "form.html")).AbsoluteUri;
 
     private readonly CancellationTokenSource _stop = new();
@@ -64,7 +65,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     {
         var tools = await _client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal(["back", "click", "focus", "forward", "navigate", "read_page", "read_tree", "reload", "screenshot", "scroll", "type"],
+        Assert.Equal(["back", "click", "focus", "forward", "navigate", "read_page", "read_tree", "reload", "screenshot", "scroll", "select_option", "type"],
             tools.Select(t => t.Name).Order());
     }
 
@@ -199,6 +200,84 @@ public sealed class BrowserToolsTests : IAsyncLifetime
         var notFocusable = await CallAsync("focus", new() { ["ref"] = heading });
         Assert.True(notFocusable.IsError);
         Assert.Contains("cannot take the focus", TextOf(notFocusable));
+    }
+
+    [Fact]
+    public async Task Select_option_chooses_by_value_and_by_label_in_a_single_select()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = SelectPage });
+        var colour = RefOf(await CallTextAsync("read_tree"), "combobox \"Colour\" value=\"Red\"");
+
+        var green = await CallTextAsync("select_option", new() { ["ref"] = colour, ["values"] = new[] { "g" } });
+        Assert.Contains($"[{colour}] combobox \"Colour\" value=\"Green\"", green);
+        Assert.Matches(@"(?m)^  \[\d+\] option ""Green"" selected$", green);
+        Assert.Matches(@"(?m)^  \[\d+\] option ""Red""$", green);
+        // The page's handlers saw the choice, input before change.
+        Assert.Contains("Title: input colour=g; change colour=g", await CallTextAsync("read_page"));
+
+        // The label of an option is what its label attribute says, the text otherwise.
+        var sky = await CallTextAsync("select_option", new() { ["ref"] = colour, ["values"] = new[] { "Sky" } });
+        Assert.Contains("value=\"Blue\"", sky);
+        var red = await CallTextAsync("select_option", new() { ["ref"] = colour, ["values"] = new[] { "Red" } });
+        Assert.Contains("value=\"Red\"", red);
+        Assert.Contains("Title: input colour=g; change colour=g; input colour=b; change colour=b; input colour=r; change colour=r",
+            await CallTextAsync("read_page"));
+
+        // The same choice again changes nothing, so no event fires.
+        await CallTextAsync("select_option", new() { ["ref"] = colour, ["values"] = new[] { "r" } });
+        Assert.DoesNotContain("change colour=r; input", await CallTextAsync("read_page"));
+    }
+
+    [Fact]
+    public async Task Select_option_chooses_exactly_the_given_options_of_a_multiple_select()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = SelectPage });
+        var tags = RefOf(await CallTextAsync("read_tree"), "listbox \"Tags\"");
+
+        var chosen = await CallTextAsync("select_option", new() { ["ref"] = tags, ["values"] = new[] { "a", "Gamma" } });
+
+        Assert.Matches(@"(?m)^  \[\d+\] option ""Alpha"" selected$", chosen);
+        Assert.Matches(@"(?m)^  \[\d+\] option ""Gamma"" selected$", chosen);
+        Assert.Matches(@"(?m)^  \[\d+\] option ""Beta""$", chosen);
+        Assert.Matches(@"(?m)^  \[\d+\] option ""Delta""$", chosen);
+        Assert.Contains("Title: input tags=a+Gamma; change tags=a+Gamma", await CallTextAsync("read_page"));
+
+        var cleared = await CallTextAsync("select_option", new() { ["ref"] = tags, ["values"] = Array.Empty<string>() });
+        Assert.DoesNotContain("selected", cleared.Split('\n', 2)[1]);
+    }
+
+    [Fact]
+    public async Task Select_option_reports_a_disabled_select_an_unknown_value_and_a_ref_that_is_no_select_as_tool_errors()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = SelectPage });
+        var tree = await CallTextAsync("read_tree");
+        var colour = RefOf(tree, "combobox \"Colour\"");
+        var locked = RefOf(tree, "combobox \"Locked\"");
+        var heading = RefOf(tree, "heading \"Order\"");
+
+        var disabled = await CallAsync("select_option", new() { ["ref"] = locked, ["values"] = new[] { "1" } });
+        Assert.True(disabled.IsError);
+        Assert.Contains("select is disabled", TextOf(disabled));
+
+        var unknown = await CallAsync("select_option", new() { ["ref"] = colour, ["values"] = new[] { "purple" } });
+        Assert.True(unknown.IsError);
+        Assert.Contains("No option has the value or label \"purple\"", TextOf(unknown));
+
+        var disabledOption = await CallAsync("select_option", new() { ["ref"] = colour, ["values"] = new[] { "x" } });
+        Assert.True(disabledOption.IsError);
+        Assert.Contains("option \"x\" is disabled", TextOf(disabledOption));
+
+        var two = await CallAsync("select_option", new() { ["ref"] = colour, ["values"] = new[] { "r", "g" } });
+        Assert.True(two.IsError);
+        Assert.Contains("exactly one option", TextOf(two));
+
+        var notSelect = await CallAsync("select_option", new() { ["ref"] = heading, ["values"] = new[] { "r" } });
+        Assert.True(notSelect.IsError);
+        Assert.Contains("is not a select", TextOf(notSelect));
+
+        // None of it changed the selection or fired an event.
+        Assert.Contains("Title: Select page", await CallTextAsync("read_page"));
+        Assert.Contains("value=\"Red\"", await CallTextAsync("read_tree"));
     }
 
     [Fact]

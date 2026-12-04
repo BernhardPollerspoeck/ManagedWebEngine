@@ -188,6 +188,11 @@ internal sealed class Engine : IAsyncDisposable
                 page.PerformAccessibilityAction(action.Node, action.Action);
                 break;
 
+            case SelectOptions select when _pages.TryGetValue(select.Page, out var page):
+                page.ChooseOptions(select);
+                page.RunMicrotasks();
+                break;
+
             case SetNetworkEnabled network when _pages.TryGetValue(network.Page, out var page):
                 page.Network.Enabled = network.Enabled;
                 break;
