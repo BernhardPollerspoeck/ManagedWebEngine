@@ -108,7 +108,7 @@ input[disabled], select[disabled], textarea[disabled], button[disabled] { color:
 input[disabled], select[disabled], textarea[disabled] { background-color: #fafafa; }
 button[disabled], input[type=submit][disabled], input[type=reset][disabled], input[type=button][disabled] { background-color: #f4f4f4; }
 /* The placeholder text of a text control (#1234) */
-::placeholder { color: #757575; }
+input::placeholder, textarea::placeholder { color: #757575; }
 
 /* 15.3.5 Bidirectional text (dir="auto" and bdi without dir: plaintext isolates find their direction from their content) */
 [dir=ltr] { direction: ltr; }
