@@ -147,6 +147,7 @@ Snapshot of the committed baselines as of 2026-12-04:
 | [WPT testharness.js](tests/data/wpt), `dom/events` (its `.any.js` and `.window.js` tests included) | **0 of 176** subtests (0.0 %) | every run |
 | [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone and BroadcastChannel | **0 of 5240** subtests (0.0 %) | nightly only |
 | [test262](tests/data/test262) (`language` and `built-ins`) | **44859 of 46373** (96.7 %) | nightly only |
+| [WebAssembly spec tests](tests/data/wasm-spec) (core 3.0 with SIMD, exceptions, GC and tail calls; threads) | **23075 of 49731** assertions (46.4 %) | every run |
 | [Acid2](tests/data/acid/acid2) | **not passed** (288047 of 480000 pixels differ, autotest run of 2026-12-04) | every run |
 
 `tests/run-autotest.sh` runs the suites of every run and writes the numbers to `artifacts/autotest/report.md`; the rows marked "nightly only" come from `tests/run-autotest.sh --test262 --wpt-testharness-all`, which the nightly workflow ([ci/github-actions/nightly.yml](ci/github-actions/nightly.yml), daily once the owner has activated it, see [ci/github-actions/README.md](ci/github-actions/README.md)) runs. The nightly run also adds the conformance history: the passed share of each suite over time, drawn from the history of the baseline files, as `conformance-history.csv` and one SVG chart per suite.
@@ -164,7 +165,7 @@ Not done yet, from [browser-engine-plan.md](browser-engine-plan.md) and the open
 - **Internationalization.**
 - **DevTools and agents:** the Performance and Memory tabs of F12, the engine rendering the Chrome DevTools frontend itself; per-domain permissions and confirmation before actions for agents.
 - **Built in natively:** an ad blocker and a password manager (no WebExtensions API).
-- **More conformance:** Acid1 and Acid3, WebAssembly spec tests, Speedometer, JetStream and MotionMark.
+- **More conformance:** Acid1 and Acid3, Speedometer, JetStream and MotionMark.
 
 ## Contributing
 

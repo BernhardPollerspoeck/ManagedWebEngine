@@ -91,6 +91,13 @@ dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
   2>&1 | tee "$results/wpt-testharness.log"
 testharness_status=${PIPESTATUS[0]}
 
+# The WebAssembly spec tests (every .wast file of tests/data/wasm-spec) against IWasmEngine (the own compiler), in every
+# run: numbers into report.md, never the exit code.
+dotnet run --project tests/ManagedWebEngine.Conformance.WasmSpec -c Release -- \
+  tests/data/wasm-spec "$results/wasm-spec" tests/ManagedWebEngine.Conformance.WasmSpec/baseline.txt \
+  2>&1 | tee "$results/wasm-spec.log"
+wasmspec_status=${PIPESTATUS[0]}
+
 # test262 against IScriptEngine (Jint), only with --test262: numbers into report.md, never the exit code.
 test262_status=0
 if [ "$run_test262" -eq 1 ]; then
@@ -231,6 +238,14 @@ report="$results/report.md"
     echo "The WPT testharness.js pages did not run (exit code $testharness_status). See \`wpt-testharness.log\`."
   fi
   echo
+  if [ "$wasmspec_status" -eq 0 ] && [ -f "$results/wasm-spec/report-section.md" ]; then
+    cat "$results/wasm-spec/report-section.md"
+  else
+    echo "## WebAssembly spec tests"
+    echo
+    echo "The WebAssembly spec tests did not run (exit code $wasmspec_status). See \`wasm-spec.log\`."
+  fi
+  echo
   if [ "$run_test262" -eq 1 ]; then
     if [ "$test262_status" -eq 0 ] && [ -f "$results/test262/report-section.md" ]; then
       cat "$results/test262/report-section.md"
@@ -278,7 +293,7 @@ report="$results/report.md"
     echo "Left out by name: \`WebGlIntegrationTests\` (skipped: clear, triangle, textured quad, depth test, read back pixels) and \`WebGl2IntegrationTests\` (skipped: VAO draw, uniform buffer, instanced draw, multiple render targets, 3D texture sample, transform feedback capture): this machine has no Mesa EGL and GLES (\`libEGL.so.1\`, \`libGLESv2.so.2\`; the agent container's image does not bring them), so WebGL is off and \`getContext('webgl')\` and \`getContext('webgl2')\` return null, also on the \`webgl\` and \`webgl2\` reference pages. The validation layer's unit tests run against a fake GL. The integration tests run in the Linux CI job (Mesa installed) and on ANGLE in the Windows CI job."
   fi
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
-  echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\` and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
+  echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\`, the WebAssembly spec tests and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
   echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."
   echo
   echo "## Rendered reference pages"
