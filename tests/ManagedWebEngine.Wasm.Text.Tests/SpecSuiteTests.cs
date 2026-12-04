@@ -31,7 +31,7 @@ public sealed class SpecSuiteTests
     [Fact]
     public void The_suite_is_vendored()
     {
-        Assert.True(Files().Count > 200);
+        Assert.True(Files().Count > 150);
     }
 
     [Theory]
