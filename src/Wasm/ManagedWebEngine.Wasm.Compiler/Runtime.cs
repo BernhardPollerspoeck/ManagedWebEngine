@@ -1,0 +1,347 @@
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+
+namespace ManagedWebEngine.Wasm.Compiler;
+
+/// <summary>
+/// A linear memory in native memory (so it may grow beyond 2 GiB up to the 4 GiB of a 32-bit memory). Compiled code reads
+/// <see cref="Base"/> and <see cref="Length"/> on every access and checks the bounds before it touches a byte.
+/// </summary>
+internal sealed unsafe class Memory : IWasmMemory
+{
+    private readonly ulong _maximumPages;
+
+    public Memory(WasmMemoryType type)
+    {
+        Type = type;
+        _maximumPages = Math.Min(type.Limits.Maximum ?? WasmMemoryType.MaximumPages, WasmMemoryType.MaximumPages);
+        var length = checked((long)type.Limits.Minimum * WasmMemoryType.PageSize);
+        Base = (byte*)NativeMemory.AllocZeroed((nuint)Math.Max(length, 1));
+        Length = length;
+        GC.AddMemoryPressure(Math.Max(length, 1));
+    }
+
+    ~Memory()
+    {
+        NativeMemory.Free(Base);
+        GC.RemoveMemoryPressure(Math.Max(Length, 1));
+    }
+
+    internal byte* Base;
+
+    internal long Length;
+
+    public WasmMemoryType Type { get; }
+
+    public WasmExternType ExternType => Type;
+
+    public uint Pages => (uint)(Length / WasmMemoryType.PageSize);
+
+    long IWasmMemory.Length => Length;
+
+    public long Grow(uint deltaPages)
+    {
+        var old = (ulong)Pages;
+        var pages = old + deltaPages;
+        if (pages > _maximumPages)
+        {
+            return -1;
+        }
+
+        if (deltaPages == 0)
+        {
+            return (long)old;
+        }
+
+        var length = (long)pages * WasmMemoryType.PageSize;
+        try
+        {
+            var grown = (byte*)NativeMemory.Realloc(Base, (nuint)length);
+            NativeMemory.Clear(grown + Length, (nuint)(length - Length));
+            GC.AddMemoryPressure(length - Math.Max(Length, 1));
+            Base = grown;
+            Length = length;
+            return (long)old;
+        }
+        catch (OutOfMemoryException)
+        {
+            return -1;
+        }
+    }
+
+    public Span<byte> GetSpan(long offset, int length)
+    {
+        if (offset < 0 || length < 0 || offset + length > Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(offset), "The range is outside the memory.");
+        }
+
+        return new Span<byte>(Base + offset, length);
+    }
+}
+
+/// <summary>A table of references (functions as <see cref="WasmFunction"/>, external references as host objects).</summary>
+internal sealed class Table(WasmTableType type, object? initial) : IWasmTable
+{
+    // An implementation limit, so a module cannot ask for an absurd table.
+    public const uint MaximumElements = 10_000_000;
+
+    internal object?[] Elements = Filled(checked((int)Math.Min(type.Limits.Minimum, MaximumElements + 1)), initial);
+
+    public WasmTableType Type { get; } = type;
+
+    public WasmExternType ExternType => Type;
+
+    public uint Size => (uint)Elements.Length;
+
+    public WasmValue Get(uint index) =>
+        index < Elements.Length ? WasmValue.Reference(Type.ElementType, Elements[index]) : throw new ArgumentOutOfRangeException(nameof(index));
+
+    public void Set(uint index, WasmValue value)
+    {
+        if (index >= Elements.Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        Elements[index] = Values.ToReference(value, Type.ElementType);
+    }
+
+    public long Grow(uint delta, WasmValue initial) => Grow(delta, Values.ToReference(initial, Type.ElementType));
+
+    internal long Grow(uint delta, object? initial)
+    {
+        var old = (ulong)Elements.Length;
+        var size = old + delta;
+        if (size > Math.Min(Type.Limits.Maximum ?? uint.MaxValue, MaximumElements))
+        {
+            return -1;
+        }
+
+        var grown = new object?[size];
+        Array.Copy(Elements, grown, Elements.Length);
+        Array.Fill(grown, initial, (int)old, (int)delta);
+        Elements = grown;
+        return (long)old;
+    }
+
+    private static object?[] Filled(int length, object? initial)
+    {
+        var elements = new object?[length];
+        Array.Fill(elements, initial);
+        return elements;
+    }
+}
+
+/// <summary>A global: numbers in <see cref="Bits"/> (floats as their bit pattern), references in <see cref="Reference"/>.</summary>
+internal sealed class Global(WasmGlobalType type) : IWasmGlobal
+{
+    internal long Bits;
+
+    internal object? Reference;
+
+    public WasmGlobalType Type { get; } = type;
+
+    public WasmExternType ExternType => Type;
+
+    public WasmValue Value
+    {
+        get => Values.FromBoxed(Type.ValueType, Type.ValueType.IsReference ? Reference : Values.Box(Type.ValueType, Bits));
+        set
+        {
+            if (!Type.Mutable)
+            {
+                throw new InvalidOperationException("The global is immutable.");
+            }
+
+            SetValue(value);
+        }
+    }
+
+    internal void SetValue(WasmValue value)
+    {
+        if (value.Type != Type.ValueType)
+        {
+            throw new ArgumentException($"The value is {value.Type}, the global is {Type.ValueType}.", nameof(value));
+        }
+
+        if (Type.ValueType.IsReference)
+        {
+            Reference = Values.ToReference(value, Type.ValueType);
+        }
+        else
+        {
+            Bits = value.Bits;
+        }
+    }
+}
+
+/// <summary>
+/// A function: <see cref="Typed"/> is a delegate of the function type's delegate type (see <see cref="Signatures"/>), closed
+/// over its instance or its host thunk. Compiled code calls imports and call_indirect through it.
+/// </summary>
+internal sealed class WasmFunction(WasmFunctionType type, Delegate typed, Instance? owner) : IWasmFunction
+{
+    internal readonly Delegate Typed = typed;
+
+    public WasmFunctionType Type { get; } = type;
+
+    public WasmExternType ExternType => Type;
+
+    public WasmValue[] Invoke(params ReadOnlySpan<WasmValue> arguments)
+    {
+        if (arguments.Length != Type.Parameters.Count)
+        {
+            throw new ArgumentException($"The function takes {Type.Parameters.Count} arguments, not {arguments.Length}.", nameof(arguments));
+        }
+
+        var boxed = new object?[arguments.Length];
+        for (var i = 0; i < arguments.Length; i++)
+        {
+            if (arguments[i].Type != Type.Parameters[i])
+            {
+                throw new ArgumentException($"Argument {i} is {arguments[i].Type}, not {Type.Parameters[i]}.", nameof(arguments));
+            }
+
+            boxed[i] = Type.Parameters[i].IsReference ? Values.ToReference(arguments[i], Type.Parameters[i]) : Values.Box(Type.Parameters[i], arguments[i].Bits);
+        }
+
+        var depth = owner?.Depth ?? 0;
+        object? result;
+        try
+        {
+            result = Typed.DynamicInvoke(boxed);
+        }
+        catch (System.Reflection.TargetInvocationException e) when (e.InnerException is not null)
+        {
+            ExceptionDispatchInfo.Throw(e.InnerException);
+            throw;
+        }
+        finally
+        {
+            if (owner is not null)
+            {
+                owner.Depth = depth;
+            }
+        }
+
+        return Values.Unpack(Type.Results, result);
+    }
+}
+
+/// <summary>The bridge from compiled code to a host callback: arguments and results as boxed CLR values.</summary>
+internal sealed class HostThunk(WasmFunctionType type, WasmHostCallback callback)
+{
+    public object? Call(object?[] arguments)
+    {
+        var values = new WasmValue[arguments.Length];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = Values.FromBoxed(type.Parameters[i], arguments[i]);
+        }
+
+        var results = new WasmValue[type.Results.Count];
+        for (var i = 0; i < results.Length; i++)
+        {
+            results[i] = WasmValue.Default(type.Results[i]);
+        }
+
+        callback(values, results);
+        if (results.Length == 1)
+        {
+            return ToBoxed(results[0], type.Results[0]);
+        }
+
+        if (results.Length == 0)
+        {
+            return null;
+        }
+
+        var packed = new object?[results.Length];
+        for (var i = 0; i < results.Length; i++)
+        {
+            packed[i] = ToBoxed(results[i], type.Results[i]);
+        }
+
+        return packed;
+    }
+
+    private static object? ToBoxed(WasmValue value, WasmValueType type)
+    {
+        if (value.Type != type)
+        {
+            throw new InvalidOperationException($"The host function returned {value.Type} where {type} is declared.");
+        }
+
+        return type.IsReference ? Values.ToReference(value, type) : Values.Box(type, value.Bits);
+    }
+}
+
+/// <summary>Conversions between <see cref="WasmValue"/> and the CLR values of compiled code.</summary>
+internal static class Values
+{
+    public static Type ClrType(WasmValueType type) => type.Kind switch
+    {
+        WasmValueKind.I32 => typeof(int),
+        WasmValueKind.I64 => typeof(long),
+        WasmValueKind.F32 => typeof(float),
+        WasmValueKind.F64 => typeof(double),
+        _ => typeof(object),
+    };
+
+    public static object Box(WasmValueType type, long bits) => type.Kind switch
+    {
+        WasmValueKind.I32 => (int)bits,
+        WasmValueKind.I64 => bits,
+        WasmValueKind.F32 => BitConverter.Int32BitsToSingle((int)bits),
+        WasmValueKind.F64 => BitConverter.Int64BitsToDouble(bits),
+        _ => throw new InvalidOperationException(),
+    };
+
+    public static WasmValue FromBoxed(WasmValueType type, object? value) => type.Kind switch
+    {
+        WasmValueKind.I32 => WasmValue.I32((int)value!),
+        WasmValueKind.I64 => WasmValue.I64((long)value!),
+        WasmValueKind.F32 => WasmValue.F32((float)value!),
+        WasmValueKind.F64 => WasmValue.F64((double)value!),
+        _ => WasmValue.Reference(type, value),
+    };
+
+    public static object? ToReference(WasmValue value, WasmValueType type)
+    {
+        if (value.Type != type)
+        {
+            throw new ArgumentException($"The value is {value.Type}, not {type}.", nameof(value));
+        }
+
+        var reference = value.AsReference();
+        if (type.Heap.Kind == WasmHeapKind.Func && reference is not null and not WasmFunction)
+        {
+            throw new ArgumentException("A function reference must be a function of this engine.", nameof(value));
+        }
+
+        return reference;
+    }
+
+    public static WasmValue[] Unpack(IReadOnlyList<WasmValueType> types, object? result)
+    {
+        if (types.Count == 0)
+        {
+            return [];
+        }
+
+        if (types.Count == 1)
+        {
+            return [FromBoxed(types[0], result)];
+        }
+
+        var packed = (object?[])result!;
+        var values = new WasmValue[types.Count];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = FromBoxed(types[i], packed[i]);
+        }
+
+        return values;
+    }
+}

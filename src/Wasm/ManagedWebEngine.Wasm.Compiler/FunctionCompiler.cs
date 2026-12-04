@@ -1,0 +1,1336 @@
+using System.Reflection;
+using System.Reflection.Emit;
+
+namespace ManagedWebEngine.Wasm.Compiler;
+
+/// <summary>
+/// Validates one function body (WebAssembly 2.0 validation algorithm, with the type stack and control frames) and, when
+/// given an IL generator, emits its IL in the same pass. Every operand stack slot is an IL local (one per height and CLR
+/// type), so the IL evaluation stack is empty between instructions and branches only copy the label's values into the
+/// target slots; RyuJIT keeps those locals in registers.
+/// </summary>
+internal sealed class FunctionCompiler
+{
+    private enum FrameKind
+    {
+        Function,
+        Block,
+        Loop,
+        If,
+        Else,
+    }
+
+    private sealed class Frame
+    {
+        public FrameKind Kind;
+        public WasmValueType[] Params = [];
+        public WasmValueType[] Results = [];
+        public int Height;
+        public Label Label;
+        public Label ElseLabel;
+        public bool Live;
+        public bool Unreachable;
+        public LocalBuilder[]? SavedParams;
+
+        public WasmValueType[] LabelTypes => Kind == FrameKind.Loop ? Params : Results;
+    }
+
+    private static readonly WasmValueType I32 = WasmValueType.I32;
+    private static readonly WasmValueType I64 = WasmValueType.I64;
+    private static readonly WasmValueType F32 = WasmValueType.F32;
+    private static readonly WasmValueType F64 = WasmValueType.F64;
+    private static readonly Dictionary<string, MethodInfo> OpsMethods =
+        typeof(Ops).GetMethods(BindingFlags.Public | BindingFlags.Static).ToDictionary(m => m.Name);
+    private static readonly FieldInfo FunctionsField = InstanceField(nameof(Instance.Functions));
+    private static readonly FieldInfo TablesField = InstanceField(nameof(Instance.Tables));
+    private static readonly FieldInfo GlobalsField = InstanceField(nameof(Instance.Globals));
+    private static readonly FieldInfo TypesField = InstanceField(nameof(Instance.Types));
+    private static readonly FieldInfo MemoryField = InstanceField(nameof(Instance.Memory0));
+    private static readonly FieldInfo TypedField = typeof(WasmFunction).GetField(nameof(WasmFunction.Typed), BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+    private readonly ModuleInfo _module;
+    private readonly HashSet<uint> _declaredReferences;
+    private readonly int _functionIndex;
+    private readonly ILGenerator? _il;
+    private readonly IReadOnlyList<MethodInfo?>? _methods;
+    private readonly List<WasmValueType?> _stack = [];
+    private readonly List<Frame> _frames = [];
+    private readonly Dictionary<(int, Type), LocalBuilder> _slots = [];
+    private WasmValueType[] _locals = [];
+    private LocalBuilder[] _localVariables = [];
+    private int _parameterCount;
+    private LocalBuilder? _results;
+    private WasmReader _reader = null!;
+    private int _offset;
+
+    public FunctionCompiler(ModuleInfo module, HashSet<uint> declaredReferences, int functionIndex, ILGenerator? il, IReadOnlyList<MethodInfo?>? methods)
+    {
+        _module = module;
+        _declaredReferences = declaredReferences;
+        _functionIndex = functionIndex;
+        _il = il;
+        _methods = methods;
+    }
+
+    private Frame Top => _frames[^1];
+
+    private bool Emitting => _il is not null && Top.Live && !Top.Unreachable;
+
+    private ILGenerator IL => _il!;
+
+    public void Compile()
+    {
+        var body = _module.Bodies[_functionIndex - _module.ImportedFunctions];
+        var type = _module.Functions[_functionIndex];
+        _parameterCount = type.Parameters.Count;
+        _locals = [.. type.Parameters, .. body.Locals];
+        _reader = new WasmReader(_module.Bytes, body.Start, body.End);
+        if (_il is not null)
+        {
+            _localVariables = [.. body.Locals.Select(t => _il.DeclareLocal(Values.ClrType(t)))];
+            _il.Emit(OpCodes.Ldarg_0);
+            Call(nameof(Ops.Enter));
+        }
+
+        var frame = new Frame { Kind = FrameKind.Function, Results = [.. type.Results], Live = _il is not null };
+        if (_il is not null)
+        {
+            frame.Label = _il.DefineLabel();
+        }
+
+        _frames.Add(frame);
+        while (_frames.Count > 0)
+        {
+            Instruction();
+        }
+
+        if (!_reader.AtEnd)
+        {
+            throw WasmReader.Malformed("section size mismatch", _reader.Position);
+        }
+    }
+
+    private static FieldInfo InstanceField(string name) =>
+        typeof(Instance).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+    private WasmCompileError Invalid(string message) => WasmReader.Invalid(message, _offset);
+
+    // The type stack.
+
+    private void Push(WasmValueType? type) => _stack.Add(type);
+
+    private WasmValueType? PopAny()
+    {
+        if (_stack.Count == Top.Height)
+        {
+            return Top.Unreachable ? null : throw Invalid("type mismatch");
+        }
+
+        var type = _stack[^1];
+        _stack.RemoveAt(_stack.Count - 1);
+        return type;
+    }
+
+    private WasmValueType Pop(WasmValueType expected)
+    {
+        var actual = PopAny();
+        if (actual is { } known && known != expected)
+        {
+            throw Invalid("type mismatch");
+        }
+
+        return expected;
+    }
+
+    private void SetUnreachable()
+    {
+        _stack.RemoveRange(Top.Height, _stack.Count - Top.Height);
+        Top.Unreachable = true;
+    }
+
+    // IL helpers.
+
+    private LocalBuilder Slot(int height, WasmValueType type)
+    {
+        var clr = Values.ClrType(type);
+        if (!_slots.TryGetValue((height, clr), out var local))
+        {
+            local = IL.DeclareLocal(clr);
+            _slots[(height, clr)] = local;
+        }
+
+        return local;
+    }
+
+    private void Load(int height, WasmValueType type) => IL.Emit(OpCodes.Ldloc, Slot(height, type));
+
+    private void Store(int height, WasmValueType type) => IL.Emit(OpCodes.Stloc, Slot(height, type));
+
+    private void Call(string name) => IL.Emit(OpCodes.Call, OpsMethods[name]);
+
+    private void Emit(OpCode code) => IL.Emit(code);
+
+    private void LoadMemory()
+    {
+        IL.Emit(OpCodes.Ldarg_0);
+        IL.Emit(OpCodes.Ldfld, MemoryField);
+    }
+
+    private void LoadElement(FieldInfo field, uint index)
+    {
+        IL.Emit(OpCodes.Ldarg_0);
+        IL.Emit(OpCodes.Ldfld, field);
+        IL.Emit(OpCodes.Ldc_I4, (int)index);
+        IL.Emit(OpCodes.Ldelem_Ref);
+    }
+
+    private void LoadInstanceAnd(uint immediate)
+    {
+        IL.Emit(OpCodes.Ldarg_0);
+        IL.Emit(OpCodes.Ldc_I4, (int)immediate);
+    }
+
+    /// <summary>The generic instruction: pops the operands, emits the prefix, the operand loads and the body, pushes the result.</summary>
+    private void Op(WasmValueType[] operands, WasmValueType? result, Action? prefix, Action? body)
+    {
+        var emit = Emitting;
+        var baseHeight = _stack.Count - operands.Length;
+        for (var i = operands.Length - 1; i >= 0; i--)
+        {
+            Pop(operands[i]);
+        }
+
+        if (emit)
+        {
+            prefix?.Invoke();
+            for (var i = 0; i < operands.Length; i++)
+            {
+                Load(baseHeight + i, operands[i]);
+            }
+
+            body?.Invoke();
+        }
+
+        if (result is { } type)
+        {
+            Push(type);
+            if (emit)
+            {
+                Store(_stack.Count - 1, type);
+            }
+        }
+    }
+
+    private void Binary(WasmValueType type, OpCode code) => Op([type, type], type, null, () => Emit(code));
+
+    private void BinaryCall(WasmValueType type, string name) => Op([type, type], type, null, () => Call(name));
+
+    private void UnaryCall(WasmValueType type, string name) => Op([type], type, null, () => Call(name));
+
+    private void Compare(WasmValueType type, params OpCode[] codes) => Op([type, type], I32, null, () =>
+    {
+        foreach (var code in codes)
+        {
+            if (code == OpCodes.Ldc_I4_0)
+            {
+                Emit(OpCodes.Ldc_I4_0);
+                Emit(OpCodes.Ceq);
+            }
+            else
+            {
+                Emit(code);
+            }
+        }
+    });
+
+    private void Convert(WasmValueType from, WasmValueType to, params OpCode[] codes) =>
+        Op([from], to, null, () => Array.ForEach(codes, Emit));
+
+    private void ConvertCall(WasmValueType from, WasmValueType to, string name) => Op([from], to, null, () => Call(name));
+
+    // Locals, globals, tables, memories and functions of the module.
+
+    private WasmValueType Local(uint index) => index < _locals.Length ? _locals[index] : throw Invalid("unknown local");
+
+    private void LoadLocal(uint index)
+    {
+        if (index < _parameterCount)
+        {
+            IL.Emit(OpCodes.Ldarg, (int)index + 1);
+        }
+        else
+        {
+            IL.Emit(OpCodes.Ldloc, _localVariables[index - _parameterCount]);
+        }
+    }
+
+    private void StoreLocal(uint index)
+    {
+        if (index < _parameterCount)
+        {
+            IL.Emit(OpCodes.Starg, (int)index + 1);
+        }
+        else
+        {
+            IL.Emit(OpCodes.Stloc, _localVariables[index - _parameterCount]);
+        }
+    }
+
+    private WasmGlobalType GlobalType(uint index) =>
+        index < _module.GlobalTypes.Count ? _module.GlobalTypes[(int)index] : throw Invalid("unknown global");
+
+    private WasmTableType TableType(uint index) =>
+        index < _module.Tables.Count ? _module.Tables[(int)index] : throw Invalid("unknown table");
+
+    private void RequireMemory()
+    {
+        if (_module.Memories.Count == 0)
+        {
+            throw Invalid("unknown memory 0");
+        }
+    }
+
+    private uint ElementSegment(uint index) => index < _module.Elements.Count ? index : throw Invalid("unknown elem segment");
+
+    private uint DataSegment(uint index)
+    {
+        if (_module.DataCount is not { } count)
+        {
+            throw WasmReader.Malformed("data count section required", _offset);
+        }
+
+        return index < count ? index : throw Invalid("unknown data segment");
+    }
+
+    private void ZeroByte()
+    {
+        var offset = _reader.Position;
+        if (_reader.Byte() != 0)
+        {
+            throw WasmReader.Malformed("zero byte expected", offset);
+        }
+    }
+
+    private static string Kind(WasmValueType type) => type.Kind switch
+    {
+        WasmValueKind.I32 => "I32",
+        WasmValueKind.I64 => "I64",
+        WasmValueKind.F32 => "F32",
+        WasmValueKind.F64 => "F64",
+        _ => "Ref",
+    };
+
+    // Control.
+
+    private (WasmValueType[] Params, WasmValueType[] Results) BlockType()
+    {
+        var b = _reader.Peek();
+        if (b == 0x40)
+        {
+            _reader.Byte();
+            return ([], []);
+        }
+
+        if ((b & 0xC0) == 0x40)
+        {
+            return ([], [_reader.ValueType()]);
+        }
+
+        var index = _reader.S33();
+        if (index < 0 || index >= _module.Types.Count)
+        {
+            throw Invalid("unknown type");
+        }
+
+        var type = _module.Types[(int)index];
+        return ([.. type.Parameters], [.. type.Results]);
+    }
+
+    private Frame PushFrame(FrameKind kind, WasmValueType[] parameters, WasmValueType[] results)
+    {
+        var live = Emitting;
+        for (var i = parameters.Length - 1; i >= 0; i--)
+        {
+            Pop(parameters[i]);
+        }
+
+        var frame = new Frame { Kind = kind, Params = parameters, Results = results, Height = _stack.Count, Live = live };
+        foreach (var type in parameters)
+        {
+            Push(type);
+        }
+
+        if (live)
+        {
+            frame.Label = IL.DefineLabel();
+        }
+
+        _frames.Add(frame);
+        return frame;
+    }
+
+    private void CheckFrameEnd(Frame frame)
+    {
+        for (var i = frame.Results.Length - 1; i >= 0; i--)
+        {
+            Pop(frame.Results[i]);
+        }
+
+        if (_stack.Count != frame.Height)
+        {
+            throw Invalid("type mismatch");
+        }
+    }
+
+    private Frame Target(uint depth) => depth < _frames.Count ? _frames[_frames.Count - 1 - (int)depth] : throw Invalid("unknown label");
+
+    private void PopLabel(Frame target)
+    {
+        var types = target.LabelTypes;
+        for (var i = types.Length - 1; i >= 0; i--)
+        {
+            Pop(types[i]);
+        }
+    }
+
+    /// <summary>Copies the label's values from the top of the stack (ending at <paramref name="top"/>) into the target's slots.</summary>
+    private void CopyToLabel(Frame target, int top)
+    {
+        var types = target.LabelTypes;
+        for (var i = 0; i < types.Length; i++)
+        {
+            var from = top - types.Length + i;
+            var to = target.Height + i;
+            if (from != to)
+            {
+                Load(from, types[i]);
+                Store(to, types[i]);
+            }
+        }
+    }
+
+    private void Epilogue(WasmValueType[] results)
+    {
+        IL.Emit(OpCodes.Ldarg_0);
+        Call(nameof(Ops.Leave));
+        if (results.Length == 1)
+        {
+            Load(0, results[0]);
+        }
+        else if (results.Length > 1)
+        {
+            IL.Emit(OpCodes.Ldc_I4, results.Length);
+            IL.Emit(OpCodes.Newarr, typeof(object));
+            for (var i = 0; i < results.Length; i++)
+            {
+                IL.Emit(OpCodes.Dup);
+                IL.Emit(OpCodes.Ldc_I4, i);
+                Load(i, results[i]);
+                var clr = Values.ClrType(results[i]);
+                if (clr.IsValueType)
+                {
+                    IL.Emit(OpCodes.Box, clr);
+                }
+
+                IL.Emit(OpCodes.Stelem_Ref);
+            }
+        }
+
+        IL.Emit(OpCodes.Ret);
+    }
+
+    private void CallFunction(WasmFunctionType type, Action prefix, Action invoke)
+    {
+        var emit = Emitting;
+        var parameters = type.Parameters;
+        var baseHeight = _stack.Count - parameters.Count;
+        for (var i = parameters.Count - 1; i >= 0; i--)
+        {
+            Pop(parameters[i]);
+        }
+
+        if (emit)
+        {
+            prefix();
+            for (var i = 0; i < parameters.Count; i++)
+            {
+                Load(baseHeight + i, parameters[i]);
+            }
+
+            invoke();
+        }
+
+        foreach (var result in type.Results)
+        {
+            Push(result);
+        }
+
+        if (!emit)
+        {
+            return;
+        }
+
+        if (type.Results.Count == 1)
+        {
+            Store(baseHeight, type.Results[0]);
+        }
+        else if (type.Results.Count > 1)
+        {
+            _results ??= IL.DeclareLocal(typeof(object[]));
+            IL.Emit(OpCodes.Stloc, _results);
+            for (var i = 0; i < type.Results.Count; i++)
+            {
+                IL.Emit(OpCodes.Ldloc, _results);
+                IL.Emit(OpCodes.Ldc_I4, i);
+                IL.Emit(OpCodes.Ldelem_Ref);
+                var clr = Values.ClrType(type.Results[i]);
+                if (clr.IsValueType)
+                {
+                    IL.Emit(OpCodes.Unbox_Any, clr);
+                }
+
+                Store(baseHeight + i, type.Results[i]);
+            }
+        }
+    }
+
+    private void Instruction()
+    {
+        _offset = _reader.Position;
+        var op = _reader.Byte();
+        switch (op)
+        {
+            case 0x00:
+                if (Emitting)
+                {
+                    IL.Emit(OpCodes.Ldc_I4, (int)WasmTrapKind.Unreachable);
+                    Call(nameof(Ops.Trap));
+                }
+
+                SetUnreachable();
+                break;
+            case 0x01:
+                break;
+            case 0x02:
+            {
+                var (p, r) = BlockType();
+                PushFrame(FrameKind.Block, p, r);
+                break;
+            }
+
+            case 0x03:
+            {
+                var (p, r) = BlockType();
+                var frame = PushFrame(FrameKind.Loop, p, r);
+                if (frame.Live)
+                {
+                    IL.MarkLabel(frame.Label);
+                    IL.Emit(OpCodes.Ldarg_0);
+                    Call(nameof(Ops.LoopCheck));
+                }
+
+                break;
+            }
+
+            case 0x04:
+            {
+                var (p, r) = BlockType();
+                var conditionHeight = _stack.Count - 1;
+                Pop(I32);
+                var frame = PushFrame(FrameKind.If, p, r);
+                if (frame.Live)
+                {
+                    frame.ElseLabel = IL.DefineLabel();
+                    if (p.Length > 0)
+                    {
+                        frame.SavedParams = [.. p.Select(t => IL.DeclareLocal(Values.ClrType(t)))];
+                        for (var i = 0; i < p.Length; i++)
+                        {
+                            Load(frame.Height + i, p[i]);
+                            IL.Emit(OpCodes.Stloc, frame.SavedParams[i]);
+                        }
+                    }
+
+                    Load(conditionHeight, I32);
+                    IL.Emit(OpCodes.Brfalse, frame.ElseLabel);
+                }
+
+                break;
+            }
+
+            case 0x05:
+            {
+                var frame = Top;
+                if (frame.Kind != FrameKind.If)
+                {
+                    throw Invalid("else without if");
+                }
+
+                CheckFrameEnd(frame);
+                if (Emitting)
+                {
+                    IL.Emit(OpCodes.Br, frame.Label);
+                }
+
+                if (frame.Live)
+                {
+                    IL.MarkLabel(frame.ElseLabel);
+                    for (var i = 0; i < (frame.SavedParams?.Length ?? 0); i++)
+                    {
+                        IL.Emit(OpCodes.Ldloc, frame.SavedParams![i]);
+                        Store(frame.Height + i, frame.Params[i]);
+                    }
+                }
+
+                foreach (var type in frame.Params)
+                {
+                    Push(type);
+                }
+
+                frame.Kind = FrameKind.Else;
+                frame.Unreachable = false;
+                break;
+            }
+
+            case 0x0B:
+            {
+                var frame = Top;
+                CheckFrameEnd(frame);
+                if (frame.Kind == FrameKind.If && !frame.Params.SequenceEqual(frame.Results))
+                {
+                    throw Invalid("type mismatch");
+                }
+
+                if (frame.Live)
+                {
+                    if (frame.Kind == FrameKind.If)
+                    {
+                        IL.MarkLabel(frame.ElseLabel);
+                    }
+
+                    if (frame.Kind != FrameKind.Loop)
+                    {
+                        IL.MarkLabel(frame.Label);
+                    }
+                }
+
+                _frames.RemoveAt(_frames.Count - 1);
+                foreach (var type in frame.Results)
+                {
+                    Push(type);
+                }
+
+                if (frame.Kind == FrameKind.Function && frame.Live)
+                {
+                    Epilogue(frame.Results);
+                }
+
+                break;
+            }
+
+            case 0x0C:
+            {
+                var target = Target(_reader.U32());
+                var emit = Emitting;
+                var top = _stack.Count;
+                PopLabel(target);
+                if (emit)
+                {
+                    CopyToLabel(target, top);
+                    IL.Emit(OpCodes.Br, target.Label);
+                }
+
+                SetUnreachable();
+                break;
+            }
+
+            case 0x0D:
+            {
+                var target = Target(_reader.U32());
+                var emit = Emitting;
+                var conditionHeight = _stack.Count - 1;
+                Pop(I32);
+                var top = _stack.Count;
+                PopLabel(target);
+                foreach (var type in target.LabelTypes)
+                {
+                    Push(type);
+                }
+
+                if (emit)
+                {
+                    var skip = IL.DefineLabel();
+                    Load(conditionHeight, I32);
+                    IL.Emit(OpCodes.Brfalse, skip);
+                    CopyToLabel(target, top);
+                    IL.Emit(OpCodes.Br, target.Label);
+                    IL.MarkLabel(skip);
+                }
+
+                break;
+            }
+
+            case 0x0E:
+            {
+                var count = _reader.U32();
+                var depths = new List<uint>();
+                for (var i = 0u; i < count; i++)
+                {
+                    depths.Add(_reader.U32());
+                }
+
+                var defaultDepth = _reader.U32();
+                var emit = Emitting;
+                var indexHeight = _stack.Count - 1;
+                Pop(I32);
+                var top = _stack.Count;
+                var arity = Target(defaultDepth).LabelTypes.Length;
+                foreach (var depth in depths)
+                {
+                    var target = Target(depth);
+                    if (target.LabelTypes.Length != arity)
+                    {
+                        throw Invalid("type mismatch");
+                    }
+
+                    PopLabel(target);
+                    foreach (var type in target.LabelTypes)
+                    {
+                        Push(type);
+                    }
+                }
+
+                PopLabel(Target(defaultDepth));
+                if (emit)
+                {
+                    var trampolines = new Dictionary<uint, Label>();
+                    Label Trampoline(uint depth) => trampolines.TryGetValue(depth, out var label) ? label : trampolines[depth] = IL.DefineLabel();
+                    var labels = depths.Select(Trampoline).ToArray();
+                    var defaultLabel = Trampoline(defaultDepth);
+                    Load(indexHeight, I32);
+                    IL.Emit(OpCodes.Switch, labels);
+                    IL.Emit(OpCodes.Br, defaultLabel);
+                    foreach (var (depth, label) in trampolines)
+                    {
+                        IL.MarkLabel(label);
+                        var target = Target(depth);
+                        CopyToLabel(target, top);
+                        IL.Emit(OpCodes.Br, target.Label);
+                    }
+                }
+
+                SetUnreachable();
+                break;
+            }
+
+            case 0x0F:
+            {
+                var target = _frames[0];
+                var emit = Emitting;
+                var top = _stack.Count;
+                PopLabel(target);
+                if (emit)
+                {
+                    CopyToLabel(target, top);
+                    IL.Emit(OpCodes.Br, target.Label);
+                }
+
+                SetUnreachable();
+                break;
+            }
+
+            case 0x10:
+            {
+                var index = _reader.U32();
+                if (index >= _module.Functions.Count)
+                {
+                    throw Invalid("unknown function");
+                }
+
+                var type = _module.Functions[(int)index];
+                if (index < _module.ImportedFunctions)
+                {
+                    var delegateType = Signatures.DelegateType(type);
+                    CallFunction(type, () =>
+                    {
+                        LoadElement(FunctionsField, index);
+                        IL.Emit(OpCodes.Ldfld, TypedField);
+                        IL.Emit(OpCodes.Castclass, delegateType);
+                    }, () => IL.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!));
+                }
+                else
+                {
+                    CallFunction(type, () => IL.Emit(OpCodes.Ldarg_0), () => IL.Emit(OpCodes.Call, _methods![(int)index]!));
+                }
+
+                break;
+            }
+
+            case 0x11:
+            {
+                var typeIndex = _reader.U32();
+                var tableIndex = _reader.U32();
+                var table = TableType(tableIndex);
+                if (typeIndex >= _module.Types.Count)
+                {
+                    throw Invalid("unknown type");
+                }
+
+                if (table.ElementType != WasmValueType.FuncRef)
+                {
+                    throw Invalid("type mismatch");
+                }
+
+                var type = _module.Types[(int)typeIndex];
+                var indexHeight = _stack.Count - 1;
+                Pop(I32);
+                var delegateType = Signatures.DelegateType(type);
+                CallFunction(type, () =>
+                {
+                    LoadElement(TablesField, tableIndex);
+                    Load(indexHeight, I32);
+                    LoadElement(TypesField, typeIndex);
+                    Call(nameof(Ops.ResolveIndirect));
+                    IL.Emit(OpCodes.Castclass, delegateType);
+                }, () => IL.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!));
+                break;
+            }
+
+            case 0x06 or 0x07 or 0x08 or 0x09 or 0x0A or 0x18 or 0x19 or 0x1F:
+                throw WasmReader.Unsupported("exception handling", _offset);
+            case 0x12 or 0x13 or 0x15:
+                throw WasmReader.Unsupported("tail calls", _offset);
+            case 0x14 or 0xD3 or 0xD4 or 0xD5 or 0xD6 or 0xFB:
+                throw WasmReader.Unsupported("GC", _offset);
+            case 0xFD:
+                throw WasmReader.Unsupported("SIMD", _offset);
+            case 0xFE:
+                throw WasmReader.Unsupported("threads (atomics)", _offset);
+
+            case 0x1A:
+                PopAny();
+                break;
+            case 0x1B:
+                Select(null);
+                break;
+            case 0x1C:
+            {
+                if (_reader.U32() != 1)
+                {
+                    throw Invalid("invalid result arity");
+                }
+
+                Select(_reader.ValueType());
+                break;
+            }
+
+            case 0x20:
+            {
+                var index = _reader.U32();
+                Op([], Local(index), null, () => LoadLocal(index));
+                break;
+            }
+
+            case 0x21:
+            {
+                var index = _reader.U32();
+                Op([Local(index)], null, null, () => StoreLocal(index));
+                break;
+            }
+
+            case 0x22:
+            {
+                var index = _reader.U32();
+                var type = Local(index);
+                Op([type], type, null, () =>
+                {
+                    Emit(OpCodes.Dup);
+                    StoreLocal(index);
+                });
+                break;
+            }
+
+            case 0x23:
+            {
+                var index = _reader.U32();
+                var type = GlobalType(index);
+                Op([], type.ValueType, () => LoadElement(GlobalsField, index), () => Call("GlobalGet" + Kind(type.ValueType)));
+                break;
+            }
+
+            case 0x24:
+            {
+                var index = _reader.U32();
+                var type = GlobalType(index);
+                if (!type.Mutable)
+                {
+                    throw Invalid("global is immutable");
+                }
+
+                Op([type.ValueType], null, () => LoadElement(GlobalsField, index), () => Call("GlobalSet" + Kind(type.ValueType)));
+                break;
+            }
+
+            case 0x25:
+            {
+                var index = _reader.U32();
+                var table = TableType(index);
+                Op([I32], table.ElementType, () => LoadElement(TablesField, index), () => Call(nameof(Ops.TableGet)));
+                break;
+            }
+
+            case 0x26:
+            {
+                var index = _reader.U32();
+                var table = TableType(index);
+                Op([I32, table.ElementType], null, () => LoadElement(TablesField, index), () => Call(nameof(Ops.TableSet)));
+                break;
+            }
+
+            case >= 0x28 and <= 0x3E:
+                MemoryAccess(op);
+                break;
+            case 0x3F:
+                ZeroByte();
+                RequireMemory();
+                Op([], I32, LoadMemory, () => Call(nameof(Ops.MemorySize)));
+                break;
+            case 0x40:
+                ZeroByte();
+                RequireMemory();
+                Op([I32], I32, LoadMemory, () => Call(nameof(Ops.MemoryGrow)));
+                break;
+            case 0x41:
+            {
+                var value = _reader.S32();
+                Op([], I32, null, () => IL.Emit(OpCodes.Ldc_I4, value));
+                break;
+            }
+
+            case 0x42:
+            {
+                var value = _reader.S64();
+                Op([], I64, null, () => IL.Emit(OpCodes.Ldc_I8, value));
+                break;
+            }
+
+            case 0x43:
+            {
+                var value = BitConverter.Int32BitsToSingle(_reader.F32Bits());
+                Op([], F32, null, () => IL.Emit(OpCodes.Ldc_R4, value));
+                break;
+            }
+
+            case 0x44:
+            {
+                var value = BitConverter.Int64BitsToDouble(_reader.F64Bits());
+                Op([], F64, null, () => IL.Emit(OpCodes.Ldc_R8, value));
+                break;
+            }
+
+            case >= 0x45 and <= 0xC4:
+                Numeric(op);
+                break;
+
+            case 0xD0:
+            {
+                var type = _reader.HeapType();
+                Op([], type, null, () => Emit(OpCodes.Ldnull));
+                break;
+            }
+
+            case 0xD1:
+            {
+                var emit = Emitting;
+                var height = _stack.Count - 1;
+                var type = PopAny();
+                if (type is { IsReference: false })
+                {
+                    throw Invalid("type mismatch");
+                }
+
+                Push(I32);
+                if (emit)
+                {
+                    Load(height, WasmValueType.FuncRef);
+                    Emit(OpCodes.Ldnull);
+                    Emit(OpCodes.Ceq);
+                    Store(height, I32);
+                }
+
+                break;
+            }
+
+            case 0xD2:
+            {
+                var index = _reader.U32();
+                if (index >= _module.Functions.Count)
+                {
+                    throw Invalid("unknown function");
+                }
+
+                if (!_declaredReferences.Contains(index))
+                {
+                    throw Invalid("undeclared function reference");
+                }
+
+                Op([], WasmValueType.FuncRef, null, () => LoadElement(FunctionsField, index));
+                break;
+            }
+
+            case 0xFC:
+                Prefixed();
+                break;
+            default:
+                throw WasmReader.Malformed("illegal opcode", _offset);
+        }
+    }
+
+    private void Select(WasmValueType? declared)
+    {
+        var emit = Emitting;
+        var height = _stack.Count;
+        Pop(I32);
+        WasmValueType? type;
+        if (declared is { } t)
+        {
+            Pop(t);
+            Pop(t);
+            type = t;
+        }
+        else
+        {
+            var second = PopAny();
+            var first = PopAny();
+            if (first is { IsReference: true } || second is { IsReference: true } || first is { Kind: WasmValueKind.V128 })
+            {
+                throw Invalid("type mismatch");
+            }
+
+            if (first is { } a && second is { } b && a != b)
+            {
+                throw Invalid("type mismatch");
+            }
+
+            type = first ?? second;
+        }
+
+        Push(type);
+        if (emit)
+        {
+            var keep = IL.DefineLabel();
+            Load(height - 1, I32);
+            IL.Emit(OpCodes.Brtrue, keep);
+            Load(height - 2, type!.Value);
+            Store(height - 3, type.Value);
+            IL.MarkLabel(keep);
+        }
+    }
+
+    private void MemoryAccess(byte op)
+    {
+        var (type, size, name, store) = op switch
+        {
+            0x28 => (I32, 4, "I32Load", false),
+            0x29 => (I64, 8, "I64Load", false),
+            0x2A => (F32, 4, "F32Load", false),
+            0x2B => (F64, 8, "F64Load", false),
+            0x2C => (I32, 1, "I32Load8S", false),
+            0x2D => (I32, 1, "I32Load8U", false),
+            0x2E => (I32, 2, "I32Load16S", false),
+            0x2F => (I32, 2, "I32Load16U", false),
+            0x30 => (I64, 1, "I64Load8S", false),
+            0x31 => (I64, 1, "I64Load8U", false),
+            0x32 => (I64, 2, "I64Load16S", false),
+            0x33 => (I64, 2, "I64Load16U", false),
+            0x34 => (I64, 4, "I64Load32S", false),
+            0x35 => (I64, 4, "I64Load32U", false),
+            0x36 => (I32, 4, "I32Store", true),
+            0x37 => (I64, 8, "I64Store", true),
+            0x38 => (F32, 4, "F32Store", true),
+            0x39 => (F64, 8, "F64Store", true),
+            0x3A => (I32, 1, "I32Store8", true),
+            0x3B => (I32, 2, "I32Store16", true),
+            0x3C => (I64, 1, "I64Store8", true),
+            0x3D => (I64, 2, "I64Store16", true),
+            _ => (I64, 4, "I64Store32", true),
+        };
+        var alignOffset = _reader.Position;
+        var align = _reader.U32();
+        var offset = (long)_reader.U32();
+        if (align >= 32)
+        {
+            throw WasmReader.Malformed("malformed memop flags", alignOffset);
+        }
+
+        RequireMemory();
+        if ((1L << (int)align) > size)
+        {
+            throw Invalid("alignment must not be larger than natural");
+        }
+
+        if (store)
+        {
+            Op([I32, type], null, LoadMemory, () =>
+            {
+                IL.Emit(OpCodes.Ldc_I8, offset);
+                Call(name);
+            });
+        }
+        else
+        {
+            Op([I32], type, LoadMemory, () =>
+            {
+                IL.Emit(OpCodes.Ldc_I8, offset);
+                Call(name);
+            });
+        }
+    }
+
+    private void Numeric(byte op)
+    {
+        var zero = OpCodes.Ldc_I4_0;
+        switch (op)
+        {
+            case 0x45: Op([I32], I32, null, () => { Emit(OpCodes.Ldc_I4_0); Emit(OpCodes.Ceq); }); break;
+            case 0x46: Compare(I32, OpCodes.Ceq); break;
+            case 0x47: Compare(I32, OpCodes.Ceq, zero); break;
+            case 0x48: Compare(I32, OpCodes.Clt); break;
+            case 0x49: Compare(I32, OpCodes.Clt_Un); break;
+            case 0x4A: Compare(I32, OpCodes.Cgt); break;
+            case 0x4B: Compare(I32, OpCodes.Cgt_Un); break;
+            case 0x4C: Compare(I32, OpCodes.Cgt, zero); break;
+            case 0x4D: Compare(I32, OpCodes.Cgt_Un, zero); break;
+            case 0x4E: Compare(I32, OpCodes.Clt, zero); break;
+            case 0x4F: Compare(I32, OpCodes.Clt_Un, zero); break;
+            case 0x50: Op([I64], I32, null, () => { IL.Emit(OpCodes.Ldc_I8, 0L); Emit(OpCodes.Ceq); }); break;
+            case 0x51: Compare(I64, OpCodes.Ceq); break;
+            case 0x52: Compare(I64, OpCodes.Ceq, zero); break;
+            case 0x53: Compare(I64, OpCodes.Clt); break;
+            case 0x54: Compare(I64, OpCodes.Clt_Un); break;
+            case 0x55: Compare(I64, OpCodes.Cgt); break;
+            case 0x56: Compare(I64, OpCodes.Cgt_Un); break;
+            case 0x57: Compare(I64, OpCodes.Cgt, zero); break;
+            case 0x58: Compare(I64, OpCodes.Cgt_Un, zero); break;
+            case 0x59: Compare(I64, OpCodes.Clt, zero); break;
+            case 0x5A: Compare(I64, OpCodes.Clt_Un, zero); break;
+            case 0x5B: Compare(F32, OpCodes.Ceq); break;
+            case 0x5C: Compare(F32, OpCodes.Ceq, zero); break;
+            case 0x5D: Compare(F32, OpCodes.Clt); break;
+            case 0x5E: Compare(F32, OpCodes.Cgt); break;
+            case 0x5F: Compare(F32, OpCodes.Cgt_Un, zero); break;
+            case 0x60: Compare(F32, OpCodes.Clt_Un, zero); break;
+            case 0x61: Compare(F64, OpCodes.Ceq); break;
+            case 0x62: Compare(F64, OpCodes.Ceq, zero); break;
+            case 0x63: Compare(F64, OpCodes.Clt); break;
+            case 0x64: Compare(F64, OpCodes.Cgt); break;
+            case 0x65: Compare(F64, OpCodes.Cgt_Un, zero); break;
+            case 0x66: Compare(F64, OpCodes.Clt_Un, zero); break;
+            case 0x67: UnaryCall(I32, "I32Clz"); break;
+            case 0x68: UnaryCall(I32, "I32Ctz"); break;
+            case 0x69: UnaryCall(I32, "I32Popcnt"); break;
+            case 0x6A: Binary(I32, OpCodes.Add); break;
+            case 0x6B: Binary(I32, OpCodes.Sub); break;
+            case 0x6C: Binary(I32, OpCodes.Mul); break;
+            case 0x6D: BinaryCall(I32, "I32DivS"); break;
+            case 0x6E: BinaryCall(I32, "I32DivU"); break;
+            case 0x6F: BinaryCall(I32, "I32RemS"); break;
+            case 0x70: BinaryCall(I32, "I32RemU"); break;
+            case 0x71: Binary(I32, OpCodes.And); break;
+            case 0x72: Binary(I32, OpCodes.Or); break;
+            case 0x73: Binary(I32, OpCodes.Xor); break;
+            case 0x74: BinaryCall(I32, "I32Shl"); break;
+            case 0x75: BinaryCall(I32, "I32ShrS"); break;
+            case 0x76: BinaryCall(I32, "I32ShrU"); break;
+            case 0x77: BinaryCall(I32, "I32Rotl"); break;
+            case 0x78: BinaryCall(I32, "I32Rotr"); break;
+            case 0x79: UnaryCall(I64, "I64Clz"); break;
+            case 0x7A: UnaryCall(I64, "I64Ctz"); break;
+            case 0x7B: UnaryCall(I64, "I64Popcnt"); break;
+            case 0x7C: Binary(I64, OpCodes.Add); break;
+            case 0x7D: Binary(I64, OpCodes.Sub); break;
+            case 0x7E: Binary(I64, OpCodes.Mul); break;
+            case 0x7F: BinaryCall(I64, "I64DivS"); break;
+            case 0x80: BinaryCall(I64, "I64DivU"); break;
+            case 0x81: BinaryCall(I64, "I64RemS"); break;
+            case 0x82: BinaryCall(I64, "I64RemU"); break;
+            case 0x83: Binary(I64, OpCodes.And); break;
+            case 0x84: Binary(I64, OpCodes.Or); break;
+            case 0x85: Binary(I64, OpCodes.Xor); break;
+            case 0x86: BinaryCall(I64, "I64Shl"); break;
+            case 0x87: BinaryCall(I64, "I64ShrS"); break;
+            case 0x88: BinaryCall(I64, "I64ShrU"); break;
+            case 0x89: BinaryCall(I64, "I64Rotl"); break;
+            case 0x8A: BinaryCall(I64, "I64Rotr"); break;
+            case 0x8B: UnaryCall(F32, "F32Abs"); break;
+            case 0x8C: UnaryCall(F32, "F32Neg"); break;
+            case 0x8D: UnaryCall(F32, "F32Ceil"); break;
+            case 0x8E: UnaryCall(F32, "F32Floor"); break;
+            case 0x8F: UnaryCall(F32, "F32Trunc"); break;
+            case 0x90: UnaryCall(F32, "F32Nearest"); break;
+            case 0x91: UnaryCall(F32, "F32Sqrt"); break;
+            case 0x92: Binary(F32, OpCodes.Add); break;
+            case 0x93: Binary(F32, OpCodes.Sub); break;
+            case 0x94: Binary(F32, OpCodes.Mul); break;
+            case 0x95: Binary(F32, OpCodes.Div); break;
+            case 0x96: BinaryCall(F32, "F32Min"); break;
+            case 0x97: BinaryCall(F32, "F32Max"); break;
+            case 0x98: BinaryCall(F32, "F32Copysign"); break;
+            case 0x99: UnaryCall(F64, "F64Abs"); break;
+            case 0x9A: UnaryCall(F64, "F64Neg"); break;
+            case 0x9B: UnaryCall(F64, "F64Ceil"); break;
+            case 0x9C: UnaryCall(F64, "F64Floor"); break;
+            case 0x9D: UnaryCall(F64, "F64Trunc"); break;
+            case 0x9E: UnaryCall(F64, "F64Nearest"); break;
+            case 0x9F: UnaryCall(F64, "F64Sqrt"); break;
+            case 0xA0: Binary(F64, OpCodes.Add); break;
+            case 0xA1: Binary(F64, OpCodes.Sub); break;
+            case 0xA2: Binary(F64, OpCodes.Mul); break;
+            case 0xA3: Binary(F64, OpCodes.Div); break;
+            case 0xA4: BinaryCall(F64, "F64Min"); break;
+            case 0xA5: BinaryCall(F64, "F64Max"); break;
+            case 0xA6: BinaryCall(F64, "F64Copysign"); break;
+            case 0xA7: Convert(I64, I32, OpCodes.Conv_I4); break;
+            case 0xA8: ConvertCall(F32, I32, "I32TruncF32S"); break;
+            case 0xA9: ConvertCall(F32, I32, "I32TruncF32U"); break;
+            case 0xAA: ConvertCall(F64, I32, "I32TruncF64S"); break;
+            case 0xAB: ConvertCall(F64, I32, "I32TruncF64U"); break;
+            case 0xAC: Convert(I32, I64, OpCodes.Conv_I8); break;
+            case 0xAD: Convert(I32, I64, OpCodes.Conv_U8); break;
+            case 0xAE: ConvertCall(F32, I64, "I64TruncF32S"); break;
+            case 0xAF: ConvertCall(F32, I64, "I64TruncF32U"); break;
+            case 0xB0: ConvertCall(F64, I64, "I64TruncF64S"); break;
+            case 0xB1: ConvertCall(F64, I64, "I64TruncF64U"); break;
+            case 0xB2: Convert(I32, F32, OpCodes.Conv_R4); break;
+            case 0xB3: ConvertCall(I32, F32, "F32ConvertI32U"); break;
+            case 0xB4: Convert(I64, F32, OpCodes.Conv_R4); break;
+            case 0xB5: ConvertCall(I64, F32, "F32ConvertI64U"); break;
+            case 0xB6: Convert(F64, F32, OpCodes.Conv_R4); break;
+            case 0xB7: Convert(I32, F64, OpCodes.Conv_R8); break;
+            case 0xB8: ConvertCall(I32, F64, "F64ConvertI32U"); break;
+            case 0xB9: Convert(I64, F64, OpCodes.Conv_R8); break;
+            case 0xBA: ConvertCall(I64, F64, "F64ConvertI64U"); break;
+            case 0xBB: Convert(F32, F64, OpCodes.Conv_R8); break;
+            case 0xBC: ConvertCall(F32, I32, "I32ReinterpretF32"); break;
+            case 0xBD: ConvertCall(F64, I64, "I64ReinterpretF64"); break;
+            case 0xBE: ConvertCall(I32, F32, "F32ReinterpretI32"); break;
+            case 0xBF: ConvertCall(I64, F64, "F64ReinterpretI64"); break;
+            case 0xC0: Convert(I32, I32, OpCodes.Conv_I1); break;
+            case 0xC1: Convert(I32, I32, OpCodes.Conv_I2); break;
+            case 0xC2: Convert(I64, I64, OpCodes.Conv_I1, OpCodes.Conv_I8); break;
+            case 0xC3: Convert(I64, I64, OpCodes.Conv_I2, OpCodes.Conv_I8); break;
+            default: Convert(I64, I64, OpCodes.Conv_I4, OpCodes.Conv_I8); break;
+        }
+    }
+
+    private void Prefixed()
+    {
+        var sub = _reader.U32();
+        switch (sub)
+        {
+            case 0: ConvertCall(F32, I32, "I32TruncSatF32S"); break;
+            case 1: ConvertCall(F32, I32, "I32TruncSatF32U"); break;
+            case 2: ConvertCall(F64, I32, "I32TruncSatF64S"); break;
+            case 3: ConvertCall(F64, I32, "I32TruncSatF64U"); break;
+            case 4: ConvertCall(F32, I64, "I64TruncSatF32S"); break;
+            case 5: ConvertCall(F32, I64, "I64TruncSatF32U"); break;
+            case 6: ConvertCall(F64, I64, "I64TruncSatF64S"); break;
+            case 7: ConvertCall(F64, I64, "I64TruncSatF64U"); break;
+            case 8:
+            {
+                var segment = DataSegment(_reader.U32());
+                ZeroByte();
+                RequireMemory();
+                Op([I32, I32, I32], null, () => LoadInstanceAnd(segment), () => Call(nameof(Ops.MemoryInit)));
+                break;
+            }
+
+            case 9:
+            {
+                var segment = DataSegment(_reader.U32());
+                Op([], null, () => LoadInstanceAnd(segment), () => Call(nameof(Ops.DataDrop)));
+                break;
+            }
+
+            case 10:
+                ZeroByte();
+                ZeroByte();
+                RequireMemory();
+                Op([I32, I32, I32], null, LoadMemory, () => Call(nameof(Ops.MemoryCopy)));
+                break;
+            case 11:
+                ZeroByte();
+                RequireMemory();
+                Op([I32, I32, I32], null, LoadMemory, () => Call(nameof(Ops.MemoryFill)));
+                break;
+            case 12:
+            {
+                var segment = ElementSegment(_reader.U32());
+                var tableIndex = _reader.U32();
+                var table = TableType(tableIndex);
+                if (_module.Elements[(int)segment].Type != table.ElementType)
+                {
+                    throw Invalid("type mismatch");
+                }
+
+                Op([I32, I32, I32], null, () =>
+                {
+                    LoadInstanceAnd(tableIndex);
+                    IL.Emit(OpCodes.Ldc_I4, (int)segment);
+                }, () => Call(nameof(Ops.TableInit)));
+                break;
+            }
+
+            case 13:
+            {
+                var segment = ElementSegment(_reader.U32());
+                Op([], null, () => LoadInstanceAnd(segment), () => Call(nameof(Ops.ElemDrop)));
+                break;
+            }
+
+            case 14:
+            {
+                var destination = _reader.U32();
+                var source = _reader.U32();
+                if (TableType(destination).ElementType != TableType(source).ElementType)
+                {
+                    throw Invalid("type mismatch");
+                }
+
+                Op([I32, I32, I32], null, () =>
+                {
+                    LoadElement(TablesField, destination);
+                    LoadElement(TablesField, source);
+                }, () => Call(nameof(Ops.TableCopy)));
+                break;
+            }
+
+            case 15:
+            {
+                var index = _reader.U32();
+                var table = TableType(index);
+                Op([table.ElementType, I32], I32, () => LoadElement(TablesField, index), () => Call(nameof(Ops.TableGrow)));
+                break;
+            }
+
+            case 16:
+            {
+                var index = _reader.U32();
+                TableType(index);
+                Op([], I32, () => LoadElement(TablesField, index), () => Call(nameof(Ops.TableSize)));
+                break;
+            }
+
+            case 17:
+            {
+                var index = _reader.U32();
+                var table = TableType(index);
+                Op([I32, table.ElementType, I32], null, () => LoadElement(TablesField, index), () => Call(nameof(Ops.TableFill)));
+                break;
+            }
+
+            default:
+                throw WasmReader.Malformed("illegal opcode", _offset);
+        }
+    }
+}

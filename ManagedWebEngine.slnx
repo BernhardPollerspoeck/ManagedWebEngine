@@ -48,6 +48,10 @@
     <Project Path="src/WebApi/ManagedWebEngine.WebApi.Abstractions/ManagedWebEngine.WebApi.Abstractions.csproj" />
     <Project Path="src/WebApi/ManagedWebEngine.WebApi.Storage/ManagedWebEngine.WebApi.Storage.csproj" />
   </Folder>
+  <Folder Name="/src/Wasm/">
+    <Project Path="src/Wasm/ManagedWebEngine.Wasm.Abstractions/ManagedWebEngine.Wasm.Abstractions.csproj" />
+    <Project Path="src/Wasm/ManagedWebEngine.Wasm.Compiler/ManagedWebEngine.Wasm.Compiler.csproj" />
+  </Folder>
   <Folder Name="/src/Media/">
     <Project Path="src/Media/ManagedWebEngine.Media.Abstractions/ManagedWebEngine.Media.Abstractions.csproj" />
     <Project Path="src/Media/ManagedWebEngine.Media.GStreamer/ManagedWebEngine.Media.GStreamer.csproj" />

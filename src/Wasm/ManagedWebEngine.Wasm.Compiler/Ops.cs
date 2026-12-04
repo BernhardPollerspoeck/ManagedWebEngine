@@ -1,0 +1,439 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+
+namespace ManagedWebEngine.Wasm.Compiler;
+
+/// <summary>
+/// The helpers compiled code calls: traps, the call depth and interrupt checks, bounds-checked memory and table access,
+/// segments, and the numeric operations whose semantics the CLR's opcodes do not give directly. Small ones are inlined
+/// by RyuJIT into the compiled functions.
+/// </summary>
+internal static unsafe class Ops
+{
+    /// <summary>The deepest WebAssembly call stack; the CLR stack is also checked every few calls.</summary>
+    public const int MaximumDepth = 20000;
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Trap(WasmTrapKind kind) => throw new WasmRuntimeError(kind);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Enter(Instance instance)
+    {
+        var depth = ++instance.Depth;
+        if ((depth & 7) == 0 || instance.Interrupt.IsRequested)
+        {
+            CheckEnter(instance, depth);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CheckEnter(Instance instance, int depth)
+    {
+        if (depth > MaximumDepth || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw new WasmExhaustionError();
+        }
+
+        if (instance.Interrupt.IsRequested)
+        {
+            throw new WasmInterruptedError();
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Leave(Instance instance) => instance.Depth--;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void LoopCheck(Instance instance)
+    {
+        if (instance.Interrupt.IsRequested)
+        {
+            throw new WasmInterruptedError();
+        }
+    }
+
+    // Memory access: the effective address is a 33-bit number (u32 address + u32 offset), checked against the length.
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static byte* Address(Memory memory, int address, long offset, int size)
+    {
+        var effective = (uint)address + (ulong)offset;
+        if (effective + (ulong)size > (ulong)memory.Length)
+        {
+            Trap(WasmTrapKind.MemoryOutOfBounds);
+        }
+
+        return memory.Base + effective;
+    }
+
+    public static int I32Load(Memory m, int a, long o) => Unsafe.ReadUnaligned<int>(Address(m, a, o, 4));
+    public static long I64Load(Memory m, int a, long o) => Unsafe.ReadUnaligned<long>(Address(m, a, o, 8));
+    public static float F32Load(Memory m, int a, long o) => Unsafe.ReadUnaligned<float>(Address(m, a, o, 4));
+    public static double F64Load(Memory m, int a, long o) => Unsafe.ReadUnaligned<double>(Address(m, a, o, 8));
+    public static int I32Load8S(Memory m, int a, long o) => *(sbyte*)Address(m, a, o, 1);
+    public static int I32Load8U(Memory m, int a, long o) => *Address(m, a, o, 1);
+    public static int I32Load16S(Memory m, int a, long o) => Unsafe.ReadUnaligned<short>(Address(m, a, o, 2));
+    public static int I32Load16U(Memory m, int a, long o) => Unsafe.ReadUnaligned<ushort>(Address(m, a, o, 2));
+    public static long I64Load8S(Memory m, int a, long o) => *(sbyte*)Address(m, a, o, 1);
+    public static long I64Load8U(Memory m, int a, long o) => *Address(m, a, o, 1);
+    public static long I64Load16S(Memory m, int a, long o) => Unsafe.ReadUnaligned<short>(Address(m, a, o, 2));
+    public static long I64Load16U(Memory m, int a, long o) => Unsafe.ReadUnaligned<ushort>(Address(m, a, o, 2));
+    public static long I64Load32S(Memory m, int a, long o) => Unsafe.ReadUnaligned<int>(Address(m, a, o, 4));
+    public static long I64Load32U(Memory m, int a, long o) => Unsafe.ReadUnaligned<uint>(Address(m, a, o, 4));
+    public static void I32Store(Memory m, int a, int v, long o) => Unsafe.WriteUnaligned(Address(m, a, o, 4), v);
+    public static void I64Store(Memory m, int a, long v, long o) => Unsafe.WriteUnaligned(Address(m, a, o, 8), v);
+    public static void F32Store(Memory m, int a, float v, long o) => Unsafe.WriteUnaligned(Address(m, a, o, 4), v);
+    public static void F64Store(Memory m, int a, double v, long o) => Unsafe.WriteUnaligned(Address(m, a, o, 8), v);
+    public static void I32Store8(Memory m, int a, int v, long o) => *Address(m, a, o, 1) = (byte)v;
+    public static void I32Store16(Memory m, int a, int v, long o) => Unsafe.WriteUnaligned(Address(m, a, o, 2), (short)v);
+    public static void I64Store8(Memory m, int a, long v, long o) => *Address(m, a, o, 1) = (byte)v;
+    public static void I64Store16(Memory m, int a, long v, long o) => Unsafe.WriteUnaligned(Address(m, a, o, 2), (short)v);
+    public static void I64Store32(Memory m, int a, long v, long o) => Unsafe.WriteUnaligned(Address(m, a, o, 4), (int)v);
+
+    public static int MemorySize(Memory m) => (int)m.Pages;
+
+    public static int MemoryGrow(Memory m, int delta) => (int)m.Grow((uint)delta);
+
+    private static void CheckRange(ulong start, uint length, ulong size, WasmTrapKind kind)
+    {
+        if (start + length > size)
+        {
+            Trap(kind);
+        }
+    }
+
+    public static void MemoryInit(Instance instance, int segment, int destination, int source, int length)
+    {
+        var data = instance.Data[segment];
+        var memory = instance.Memory0!;
+        CheckRange((uint)source, (uint)length, (ulong)data.Length, WasmTrapKind.MemoryOutOfBounds);
+        CheckRange((uint)destination, (uint)length, (ulong)memory.Length, WasmTrapKind.MemoryOutOfBounds);
+        data.AsSpan((int)(uint)source, (int)(uint)length).CopyTo(new Span<byte>(memory.Base + (uint)destination, (int)(uint)length));
+    }
+
+    public static void DataDrop(Instance instance, int segment) => instance.Data[segment] = [];
+
+    public static void MemoryCopy(Memory m, int destination, int source, int length)
+    {
+        CheckRange((uint)source, (uint)length, (ulong)m.Length, WasmTrapKind.MemoryOutOfBounds);
+        CheckRange((uint)destination, (uint)length, (ulong)m.Length, WasmTrapKind.MemoryOutOfBounds);
+        Buffer.MemoryCopy(m.Base + (uint)source, m.Base + (uint)destination, (uint)length, (uint)length);
+    }
+
+    public static void MemoryFill(Memory m, int destination, int value, int length)
+    {
+        CheckRange((uint)destination, (uint)length, (ulong)m.Length, WasmTrapKind.MemoryOutOfBounds);
+        NativeMemoryFill(m.Base + (uint)destination, (uint)length, (byte)value);
+    }
+
+    private static void NativeMemoryFill(byte* start, uint length, byte value) =>
+        System.Runtime.InteropServices.NativeMemory.Fill(start, length, value);
+
+    // Tables.
+
+    public static object? TableGet(Table t, int index)
+    {
+        var elements = t.Elements;
+        if ((uint)index >= (uint)elements.Length)
+        {
+            Trap(WasmTrapKind.TableOutOfBounds);
+        }
+
+        return elements[index];
+    }
+
+    public static void TableSet(Table t, int index, object? value)
+    {
+        var elements = t.Elements;
+        if ((uint)index >= (uint)elements.Length)
+        {
+            Trap(WasmTrapKind.TableOutOfBounds);
+        }
+
+        elements[index] = value;
+    }
+
+    public static int TableSize(Table t) => t.Elements.Length;
+
+    public static int TableGrow(Table t, object? initial, int delta) => (int)t.Grow((uint)delta, initial);
+
+    public static void TableFill(Table t, int index, object? value, int length)
+    {
+        CheckRange((uint)index, (uint)length, (ulong)t.Elements.Length, WasmTrapKind.TableOutOfBounds);
+        Array.Fill(t.Elements, value, index, length);
+    }
+
+    public static void TableCopy(Table destination, Table source, int d, int s, int length)
+    {
+        CheckRange((uint)s, (uint)length, (ulong)source.Elements.Length, WasmTrapKind.TableOutOfBounds);
+        CheckRange((uint)d, (uint)length, (ulong)destination.Elements.Length, WasmTrapKind.TableOutOfBounds);
+        Array.Copy(source.Elements, s, destination.Elements, d, length);
+    }
+
+    public static void TableInit(Instance instance, int table, int segment, int d, int s, int length)
+    {
+        var elements = instance.Elements[segment];
+        var target = instance.Tables[table];
+        CheckRange((uint)s, (uint)length, (ulong)elements.Length, WasmTrapKind.TableOutOfBounds);
+        CheckRange((uint)d, (uint)length, (ulong)target.Elements.Length, WasmTrapKind.TableOutOfBounds);
+        Array.Copy(elements, s, target.Elements, d, length);
+    }
+
+    public static void ElemDrop(Instance instance, int segment) => instance.Elements[segment] = [];
+
+    /// <summary>call_indirect: the element must be in the table, not null, and of the expected (canonical) type.</summary>
+    public static Delegate ResolveIndirect(Table t, int index, WasmFunctionType expected)
+    {
+        var elements = t.Elements;
+        if ((uint)index >= (uint)elements.Length)
+        {
+            Trap(WasmTrapKind.TableOutOfBounds);
+        }
+
+        var function = elements[index] as WasmFunction;
+        if (function is null)
+        {
+            Trap(WasmTrapKind.NullReference);
+        }
+
+        if (!ReferenceEquals(function.Type, expected))
+        {
+            Trap(WasmTrapKind.IndirectCallTypeMismatch);
+        }
+
+        return function.Typed;
+    }
+
+    // Globals.
+
+    public static int GlobalGetI32(Global g) => (int)g.Bits;
+    public static long GlobalGetI64(Global g) => g.Bits;
+    public static float GlobalGetF32(Global g) => BitConverter.Int32BitsToSingle((int)g.Bits);
+    public static double GlobalGetF64(Global g) => BitConverter.Int64BitsToDouble(g.Bits);
+    public static object? GlobalGetRef(Global g) => g.Reference;
+    public static void GlobalSetI32(Global g, int v) => g.Bits = v;
+    public static void GlobalSetI64(Global g, long v) => g.Bits = v;
+    public static void GlobalSetF32(Global g, float v) => g.Bits = BitConverter.SingleToInt32Bits(v);
+    public static void GlobalSetF64(Global g, double v) => g.Bits = BitConverter.DoubleToInt64Bits(v);
+    public static void GlobalSetRef(Global g, object? v) => g.Reference = v;
+
+    // Integer operations.
+
+    public static int I32Clz(int x) => BitOperations.LeadingZeroCount((uint)x);
+    public static int I32Ctz(int x) => BitOperations.TrailingZeroCount(x);
+    public static int I32Popcnt(int x) => BitOperations.PopCount((uint)x);
+    public static int I32Rotl(int x, int n) => (int)BitOperations.RotateLeft((uint)x, n);
+    public static int I32Rotr(int x, int n) => (int)BitOperations.RotateRight((uint)x, n);
+    public static long I64Clz(long x) => BitOperations.LeadingZeroCount((ulong)x);
+    public static long I64Ctz(long x) => BitOperations.TrailingZeroCount(x);
+    public static long I64Popcnt(long x) => BitOperations.PopCount((ulong)x);
+    public static long I64Rotl(long x, long n) => (long)BitOperations.RotateLeft((ulong)x, (int)n);
+    public static long I64Rotr(long x, long n) => (long)BitOperations.RotateRight((ulong)x, (int)n);
+    public static int I32Shl(int x, int n) => x << n;
+    public static int I32ShrS(int x, int n) => x >> n;
+    public static int I32ShrU(int x, int n) => (int)((uint)x >> n);
+    public static long I64Shl(long x, long n) => x << (int)n;
+    public static long I64ShrS(long x, long n) => x >> (int)n;
+    public static long I64ShrU(long x, long n) => (long)((ulong)x >> (int)n);
+
+    public static int I32DivS(int a, int b)
+    {
+        if (b == 0)
+        {
+            Trap(WasmTrapKind.IntegerDivideByZero);
+        }
+
+        if (b == -1 && a == int.MinValue)
+        {
+            Trap(WasmTrapKind.IntegerOverflow);
+        }
+
+        return a / b;
+    }
+
+    public static int I32DivU(int a, int b)
+    {
+        if (b == 0)
+        {
+            Trap(WasmTrapKind.IntegerDivideByZero);
+        }
+
+        return (int)((uint)a / (uint)b);
+    }
+
+    public static int I32RemS(int a, int b)
+    {
+        if (b == 0)
+        {
+            Trap(WasmTrapKind.IntegerDivideByZero);
+        }
+
+        return b == -1 ? 0 : a % b;
+    }
+
+    public static int I32RemU(int a, int b)
+    {
+        if (b == 0)
+        {
+            Trap(WasmTrapKind.IntegerDivideByZero);
+        }
+
+        return (int)((uint)a % (uint)b);
+    }
+
+    public static long I64DivS(long a, long b)
+    {
+        if (b == 0)
+        {
+            Trap(WasmTrapKind.IntegerDivideByZero);
+        }
+
+        if (b == -1 && a == long.MinValue)
+        {
+            Trap(WasmTrapKind.IntegerOverflow);
+        }
+
+        return a / b;
+    }
+
+    public static long I64DivU(long a, long b)
+    {
+        if (b == 0)
+        {
+            Trap(WasmTrapKind.IntegerDivideByZero);
+        }
+
+        return (long)((ulong)a / (ulong)b);
+    }
+
+    public static long I64RemS(long a, long b)
+    {
+        if (b == 0)
+        {
+            Trap(WasmTrapKind.IntegerDivideByZero);
+        }
+
+        return b == -1 ? 0 : a % b;
+    }
+
+    public static long I64RemU(long a, long b)
+    {
+        if (b == 0)
+        {
+            Trap(WasmTrapKind.IntegerDivideByZero);
+        }
+
+        return (long)((ulong)a % (ulong)b);
+    }
+
+    // Float operations: min and max propagate NaN (as an arithmetic NaN) and order -0 below +0; nearest rounds half to even.
+
+    public static float F32Min(float a, float b) => float.IsNaN(a) || float.IsNaN(b) ? a + b : MathF.Min(a, b);
+    public static float F32Max(float a, float b) => float.IsNaN(a) || float.IsNaN(b) ? a + b : MathF.Max(a, b);
+    public static double F64Min(double a, double b) => double.IsNaN(a) || double.IsNaN(b) ? a + b : Math.Min(a, b);
+    public static double F64Max(double a, double b) => double.IsNaN(a) || double.IsNaN(b) ? a + b : Math.Max(a, b);
+    public static float F32Abs(float x) => MathF.Abs(x);
+    public static double F64Abs(double x) => Math.Abs(x);
+    public static float F32Neg(float x) => BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(x) ^ int.MinValue);
+    public static double F64Neg(double x) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) ^ long.MinValue);
+    public static float F32Ceil(float x) => MathF.Ceiling(x);
+    public static float F32Floor(float x) => MathF.Floor(x);
+    public static float F32Trunc(float x) => MathF.Truncate(x);
+    public static float F32Nearest(float x) => MathF.Round(x, MidpointRounding.ToEven);
+    public static float F32Sqrt(float x) => MathF.Sqrt(x);
+    public static float F32Copysign(float a, float b) => MathF.CopySign(a, b);
+    public static double F64Ceil(double x) => Math.Ceiling(x);
+    public static double F64Floor(double x) => Math.Floor(x);
+    public static double F64Trunc(double x) => Math.Truncate(x);
+    public static double F64Nearest(double x) => Math.Round(x, MidpointRounding.ToEven);
+    public static double F64Sqrt(double x) => Math.Sqrt(x);
+    public static double F64Copysign(double a, double b) => Math.CopySign(a, b);
+
+    // Conversions. The trapping truncations trap on NaN (invalid conversion) and outside the target range (overflow).
+
+    private static void CheckTruncation(double x, double lowerExclusive, double upperExclusive)
+    {
+        if (double.IsNaN(x))
+        {
+            Trap(WasmTrapKind.InvalidConversionToInteger);
+        }
+
+        if (!(x > lowerExclusive && x < upperExclusive))
+        {
+            Trap(WasmTrapKind.IntegerOverflow);
+        }
+    }
+
+    public static int I32TruncF32S(float x)
+    {
+        CheckTruncation(x, -2147483904.0, 2147483648.0);
+        return (int)x;
+    }
+
+    public static int I32TruncF32U(float x)
+    {
+        CheckTruncation(x, -1.0, 4294967296.0);
+        return (int)(uint)x;
+    }
+
+    public static int I32TruncF64S(double x)
+    {
+        CheckTruncation(x, -2147483649.0, 2147483648.0);
+        return (int)x;
+    }
+
+    public static int I32TruncF64U(double x)
+    {
+        CheckTruncation(x, -1.0, 4294967296.0);
+        return (int)(uint)x;
+    }
+
+    public static long I64TruncF32S(float x)
+    {
+        CheckTruncation(x, -9223373136366403584.0, 9223372036854775808.0);
+        return (long)x;
+    }
+
+    public static long I64TruncF32U(float x)
+    {
+        CheckTruncation(x, -1.0, 18446744073709551616.0);
+        return (long)(ulong)x;
+    }
+
+    public static long I64TruncF64S(double x)
+    {
+        CheckTruncation(x, -9223372036854777856.0, 9223372036854775808.0);
+        return (long)x;
+    }
+
+    public static long I64TruncF64U(double x)
+    {
+        CheckTruncation(x, -1.0, 18446744073709551616.0);
+        return (long)(ulong)x;
+    }
+
+    public static int I32TruncSatF32S(float x) => float.IsNaN(x) ? 0 : x <= -2147483648f ? int.MinValue : x >= 2147483648f ? int.MaxValue : (int)x;
+    public static int I32TruncSatF32U(float x) => float.IsNaN(x) || x <= 0 ? 0 : x >= 4294967296f ? -1 : (int)(uint)x;
+    public static int I32TruncSatF64S(double x) => double.IsNaN(x) ? 0 : x <= -2147483648.0 ? int.MinValue : x >= 2147483647.0 ? int.MaxValue : (int)x;
+    public static int I32TruncSatF64U(double x) => double.IsNaN(x) || x <= 0 ? 0 : x >= 4294967295.0 ? -1 : (int)(uint)x;
+    public static long I64TruncSatF32S(float x) => float.IsNaN(x) ? 0 : x <= -9223372036854775808f ? long.MinValue : x >= 9223372036854775808f ? long.MaxValue : (long)x;
+    public static long I64TruncSatF32U(float x) => float.IsNaN(x) || x <= 0 ? 0 : x >= 18446744073709551616f ? -1 : (long)(ulong)x;
+    public static long I64TruncSatF64S(double x) => double.IsNaN(x) ? 0 : x <= -9223372036854775808.0 ? long.MinValue : x >= 9223372036854775808.0 ? long.MaxValue : (long)x;
+    public static long I64TruncSatF64U(double x) => double.IsNaN(x) || x <= 0 ? 0 : x >= 18446744073709551616.0 ? -1 : (long)(ulong)x;
+
+    public static float F32ConvertI32U(int x) => (uint)x;
+
+    public static double F64ConvertI32U(int x) => (uint)x;
+
+    // u64 to float with one rounding: halve with the lost bit kept sticky when the top bit is set.
+    public static float F32ConvertI64U(long x) => x >= 0 ? x : (float)((x >>> 1) | (x & 1)) * 2f;
+
+    public static double F64ConvertI64U(long x) => x >= 0 ? x : (double)((x >>> 1) | (x & 1)) * 2.0;
+
+    public static int I32ReinterpretF32(float x) => BitConverter.SingleToInt32Bits(x);
+    public static long I64ReinterpretF64(double x) => BitConverter.DoubleToInt64Bits(x);
+    public static float F32ReinterpretI32(int x) => BitConverter.Int32BitsToSingle(x);
+    public static double F64ReinterpretI64(long x) => BitConverter.Int64BitsToDouble(x);
+}
