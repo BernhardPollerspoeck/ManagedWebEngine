@@ -153,8 +153,10 @@ internal sealed class DeviceProxy : GpuObjectProxy, IGpuDevice
         Limits = limits;
         Queue = new QueueProxy(this);
         channel.Event += OnEvent;
-        channel.Broken += () => OnLost("unknown", "The GPU process ended.");
+        channel.Broken += OnBroken;
     }
+
+    private void OnBroken() => OnLost("unknown", "The GPU process ended.");
 
     public IGpuQueue Queue { get; }
 
@@ -410,6 +412,7 @@ internal sealed class DeviceProxy : GpuObjectProxy, IGpuDevice
         if (!IsDisposed)
         {
             Channel.Event -= OnEvent;
+            Channel.Broken -= OnBroken;
         }
 
         base.Dispose();

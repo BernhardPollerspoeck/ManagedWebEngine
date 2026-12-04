@@ -121,24 +121,35 @@ public static partial class GpuServer
             while (reader.BaseStream.Position < reader.BaseStream.Length)
             {
                 var op = (GpuOp)reader.ReadUInt16();
-                var last = false;
+                var length = reader.ReadInt32();
+                var end = reader.BaseStream.Position + length;
+                if (length < 0 || end > reader.BaseStream.Length)
+                {
+                    throw new InvalidDataException($"A GPU command of {length} bytes in a batch of {reader.BaseStream.Length}.");
+                }
+
+                var last = end == reader.BaseStream.Length;
                 try
                 {
                     // The last command's result goes to the reply; the reply's data goes behind the batch's uploads.
                     _shared?.Start(replyOffset);
                     Execute(op, reader, resultWriter);
-                    last = reader.BaseStream.Position >= reader.BaseStream.Length;
+                    if (reader.BaseStream.Position != end)
+                    {
+                        throw new InvalidDataException($"The GPU command {op} read {reader.BaseStream.Position - end + length} of its {length} bytes.");
+                    }
                 }
                 catch (Exception exception) when (exception is not (InvalidDataException or EndOfStreamException))
                 {
-                    // The command's arguments were read before it ran, so the batch goes on; a failed call with a result fails.
-                    last = reader.BaseStream.Position >= reader.BaseStream.Length;
+                    // The batch goes on behind the failed command's arguments (it may have failed before it read them all);
+                    // a failed call with a result fails.
                     if (last && wantResult)
                     {
                         error = exception.Message;
                     }
                 }
 
+                reader.BaseStream.Position = end;
                 if (!last)
                 {
                     result.SetLength(0);

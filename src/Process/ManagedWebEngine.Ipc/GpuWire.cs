@@ -175,8 +175,8 @@ internal enum WebGlStateCall : byte
 
 /// <summary>
 /// The wire format between a renderer and the GPU process (#1222): binary messages on the stream as the network process's
-/// (a 4-byte little-endian length, then the kind and the payload). A Run carries a batch of commands, each a <see cref="GpuOp"/>
-/// and its arguments, objects by the handles the renderer gave them; bytes of uploads and read-backs of at least
+/// (a 4-byte little-endian length, then the kind and the payload). A Run carries a batch of commands, each a <see cref="GpuOp"/>,
+/// the length of its arguments (so a command that failed halfway is skipped whole) and its arguments, objects by the handles the renderer gave them; bytes of uploads and read-backs of at least
 /// <see cref="SharedThreshold"/> bytes travel through the connection's shared memory segment, smaller ones inline.
 /// </summary>
 internal static class GpuWire

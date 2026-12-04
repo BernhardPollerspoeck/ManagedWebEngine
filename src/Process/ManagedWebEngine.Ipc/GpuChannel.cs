@@ -27,6 +27,9 @@ internal sealed class GpuChannel : IDisposable
     private readonly Task _reading;
     private readonly Lock _lock = new();
     private TaskCompletionSource<byte[]?>? _pending;
+
+    // Where the open command of the batch starts (its op), or -1: its length is filled in when the next one starts or the batch goes.
+    private long _commandStart = -1;
     private GpuSharedMemory? _shared;
     private int _segments;
     private int _nextId;
@@ -88,7 +91,11 @@ internal sealed class GpuChannel : IDisposable
             return _discard;
         }
 
+        EndCommand();
+        _commandStart = _batch.Length;
         _writer.Write((ushort)op);
+        // The arguments' length, filled in by EndCommand: the GPU process skips a failed command's arguments whole.
+        _writer.Write(0);
         return _writer;
     }
 
@@ -125,8 +132,22 @@ internal sealed class GpuChannel : IDisposable
         _discard.Dispose();
     }
 
+    private void EndCommand()
+    {
+        if (_commandStart >= 0)
+        {
+            var arguments = _commandStart + CommandHeader;
+            BinaryPrimitives.WriteInt32LittleEndian(_batch.GetBuffer().AsSpan((int)_commandStart + 2), (int)(_batch.Length - arguments));
+            _commandStart = -1;
+        }
+    }
+
+    // A command's op (2 bytes) and its arguments' length (4 bytes).
+    private const int CommandHeader = 6;
+
     private BinaryReader? Run(bool wantResult)
     {
+        EndCommand();
         var replyOffset = _shared?.Next ?? 0;
         var body = new byte[4 + 1 + 1 + 8 + _batch.Length];
         BinaryPrimitives.WriteInt32LittleEndian(body, body.Length - 4);

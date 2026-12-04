@@ -24,10 +24,10 @@ public static partial class GpuServer
 
         // An object argument: 0 is null; a handle the connection does not know (an object of a context lost with an earlier
         // GPU process) is a foreign object, which the context refuses with INVALID_OPERATION.
-        private IWebGlObject? Obj(BinaryReader r)
+        private IWebGlObject? Obj(BinaryReader r) => Obj(r.ReadInt32(), (WebGlObjectKind)r.ReadByte());
+
+        private IWebGlObject? Obj(int id, WebGlObjectKind kind)
         {
-            var id = r.ReadInt32();
-            var kind = (WebGlObjectKind)r.ReadByte();
             return id == 0 ? null : _objects.TryGetValue(id, out var value) && value is IWebGlObject obj ? obj : new ForeignObject(kind);
         }
 
@@ -238,8 +238,20 @@ public static partial class GpuServer
                     break;
                 }
                 case GpuOp.WebGlDelete:
-                    gl.Delete(Obj(r));
+                {
+                    // The renderer sends no release for WebGL objects: a deleted one is forgotten here (a later use of its
+                    // handle is a foreign object, refused like the deleted one).
+                    var id = r.ReadInt32();
+                    var kind = (WebGlObjectKind)r.ReadByte();
+                    var deleted = Obj(id, kind);
+                    gl.Delete(deleted);
+                    if (deleted is not null and not ForeignObject && _objects.Remove(id))
+                    {
+                        Forget(deleted);
+                    }
+
                     break;
+                }
                 case GpuOp.WebGlIsObject:
                     w.Write(gl.IsObject(Obj(r)));
                     break;

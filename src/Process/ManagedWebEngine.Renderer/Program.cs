@@ -4,14 +4,15 @@ using ManagedWebEngine.Renderer;
 
 // ManagedWebEngine.Renderer (--endpoint <pipe-name-or-socket-path> | --endpoint-handle <handle>) --frames <directory>
 //   --network <pipe-name-or-socket-path> [--broker <socket-path> --frames-socket <socket-path> --sandbox full|filter]
-//   [--gpu-broker <socket-path-or-pipe-name>] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--test-hooks]
+//   [--gpu-broker <socket-path-or-pipe-name> | --gpu-broker-handle <handle>] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--test-hooks]
 // Started by the host (IpcEngineConnection.Start), not by people: connects to the host's endpoint, serves one connection
 // and ends when the host closes it. It has no network of its own: requests, cookies and cache go to the engine's network
 // process at --network. In the Windows sandbox it may not open the host's pipe by name: it inherits the connected pipe and
 // gets its handle with --endpoint-handle instead. Sandboxed on Linux (--sandbox): it connects to the host and its broker first,
 // then installs its seccomp filter and creates no socket after that; each connection to the network process comes from the
 // host over the broker, and the frames' shared memory goes to the host as descriptors over the frames socket. With --gpu-broker
-// WebGPU and WebGL run in the engine's GPU process (#1222), reached through the host; without it in this process.
+// (or, in the Windows sandbox, the inherited pipe of --gpu-broker-handle) WebGPU and WebGL run in the engine's GPU process
+// (#1222), reached through the host; without it in this process.
 string? endpoint = null;
 long? endpointHandle = null;
 string? frames = null;
@@ -20,6 +21,7 @@ string? broker = null;
 string? framesSocket = null;
 string? sandbox = null;
 string? gpuBroker = null;
+long? gpuBrokerHandle = null;
 var systemFonts = false;
 var caretBlinks = true;
 TimeSpan? animationTime = null;
@@ -54,6 +56,10 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--gpu-broker" when hasValue:
             gpuBroker = args[++i];
+            break;
+        case "--gpu-broker-handle" when hasValue && OperatingSystem.IsWindows() && long.TryParse(args[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var gpuHandle):
+            gpuBrokerHandle = gpuHandle;
+            i++;
             break;
         case "--system-fonts":
             systemFonts = true;
@@ -103,12 +109,17 @@ try
         framesStream = await IpcTransport.ConnectAsync(framesSocket!, timeout.Token);
     }
 
-    if (gpuBroker is not null)
+    if (gpuBrokerHandle is { } inheritedGpu && OperatingSystem.IsWindows())
+    {
+        gpuStream = IpcTransport.FromInheritedHandle((nint)inheritedGpu);
+    }
+    else if (gpuBroker is not null)
     {
         gpuStream = await IpcTransport.ConnectAsync(gpuBroker, timeout.Token);
     }
 }
-catch (Exception exception) when (exception is IOException or OperationCanceledException or System.Net.Sockets.SocketException)
+catch (Exception exception) when (exception is IOException or OperationCanceledException or System.Net.Sockets.SocketException
+    or UnauthorizedAccessException)
 {
     Console.Error.WriteLine($"Failed to connect to the host: {exception.Message}");
     return 1;

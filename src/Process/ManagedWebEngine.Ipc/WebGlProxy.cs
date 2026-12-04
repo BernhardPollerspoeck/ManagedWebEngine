@@ -20,6 +20,9 @@ internal sealed class WebGlContextProxy : IWebGlContext
     private (int Width, int Height) _askedSize;
     private bool _lostByScript;
     private bool _lostByProcess;
+
+    // WebGL 1.0 5.14.12: the first getError after the context was lost answers CONTEXT_LOST_WEBGL, as WebGlContext does.
+    private bool _lostReported;
     private bool _disposed;
     private readonly Dictionary<int, WebGlObjectProxy> _known = [];
 
@@ -74,6 +77,7 @@ internal sealed class WebGlContextProxy : IWebGlContext
             if (channel == _channel && !_disposed && !_lostByProcess)
             {
                 _lostByProcess = true;
+                _lostReported = false;
                 Lost?.Invoke();
             }
         };
@@ -96,6 +100,8 @@ internal sealed class WebGlContextProxy : IWebGlContext
 
         SupportedExtensions = extensions;
     }
+
+    private const int ContextLostWebGl = 0x9242;
 
     public int Width { get; private set; }
 
@@ -300,6 +306,17 @@ internal sealed class WebGlContextProxy : IWebGlContext
 
     public int GetError()
     {
+        if (_lostByProcess && !_disposed)
+        {
+            if (_lostReported)
+            {
+                return 0;
+            }
+
+            _lostReported = true;
+            return ContextLostWebGl;
+        }
+
         Command(GpuOp.WebGlGetError);
         return Call()?.ReadInt32() ?? 0;
     }
@@ -452,7 +469,21 @@ internal sealed class WebGlContextProxy : IWebGlContext
 
     public IWebGlObject? CreateTexture() => Create(WebGlObjectKind.Texture);
 
-    public void Delete(IWebGlObject? obj) => WriteObject(Command(GpuOp.WebGlDelete), obj);
+    public void Delete(IWebGlObject? obj)
+    {
+        // The GPU process forgets a deleted object, so deleting it again (a no-op in WebGL) stays here.
+        var own = obj as WebGlObjectProxy is { } proxy && proxy.Context == this && proxy.Generation == _generation ? proxy : null;
+        if (own is { Deleted: true })
+        {
+            return;
+        }
+
+        WriteObject(Command(GpuOp.WebGlDelete), obj);
+        if (own is not null && !_lostByScript)
+        {
+            own.Deleted = true;
+        }
+    }
 
     public bool IsObject(IWebGlObject? obj)
     {
@@ -904,4 +935,7 @@ internal sealed class WebGlObjectProxy(WebGlContextProxy context, int generation
     public int Id { get; } = id;
 
     public WebGlObjectKind Kind { get; } = kind;
+
+    /// <summary>Deleted by the script: the GPU process no longer knows its handle.</summary>
+    public bool Deleted { get; set; }
 }
