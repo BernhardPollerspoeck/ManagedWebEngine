@@ -26,6 +26,8 @@
     <None Include="..\ManagedWebEngine.Host.Demo\WebGpuSample.html" Link="WebGpuSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The demo's Media Source Extensions sample (#1205), linked from the start page. -->
     <None Include="..\ManagedWebEngine.Host.Demo\MediaSourceSample.html" Link="MediaSourceSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The demo's WebGL 2 sample (#1221), linked from the start page. -->
+    <None Include="..\ManagedWebEngine.Host.Demo\WebGl2Sample.html" Link="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The client: one static page, served from the assembly. -->
     <EmbeddedResource Include="wwwroot\*" LogicalName="ManagedWebEngine.Host.Web.wwwroot.%(Filename)%(Extension)" />
   </ItemGroup>

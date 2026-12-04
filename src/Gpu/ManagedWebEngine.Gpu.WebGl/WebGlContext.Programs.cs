@@ -20,7 +20,7 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (GlslValidator.Validate(shader!.Source, _enabledExtensions) is { } log)
+        if (GlslValidator.Validate(shader!.Source, _enabledExtensions, _webgl2) is { } log)
         {
             shader.Compiled = false;
             shader.Log = log;
@@ -150,9 +150,17 @@ internal sealed partial class WebGlContext
             return;
         }
 
+        if (_webgl2 && CurrentTransformFeedback.Active && CurrentTransformFeedback.Program == program)
+        {
+            Fail(Gl.InvalidOperation, "linkProgram", "program is used by the active transform feedback");
+            return;
+        }
+
         program!.Linked = false;
         program.AttribLocations.Clear();
         program.Uniforms.Clear();
+        program.UniformBlocks.Clear();
+        program.TransformFeedbackVaryingCount = 0;
         if (program.Shaders.Count != 2 || program.Shaders.Any(s => !s.Compiled))
         {
             program.Log = program.Shaders.Count != 2 ? "Missing shader." : "Attached shader is not compiled.";
@@ -170,6 +178,7 @@ internal sealed partial class WebGlContext
 
         program.Linked = true;
         program.LinkCount++;
+        ReadProgramInterface2(program);
         _gl.GetProgramiv(program.Name, Gl.ActiveAttributes, status);
         for (var i = 0u; i < status[0]; i++)
         {
@@ -233,6 +242,12 @@ internal sealed partial class WebGlContext
             return;
         }
 
+        if (TransformFeedbackRunning)
+        {
+            Fail(Gl.InvalidOperation, "useProgram", "transform feedback is active and not paused");
+            return;
+        }
+
         _program = program;
         _gl.UseProgram(program?.Name ?? 0);
     }
@@ -265,6 +280,12 @@ internal sealed partial class WebGlContext
                 Span<int> count = stackalloc int[1];
                 _gl.GetProgramiv(program.Name, pname, count);
                 return count[0];
+            case Gl.ActiveUniformBlocks when _webgl2:
+                return program!.Linked ? program.UniformBlocks.Count : 0;
+            case Gl.TransformFeedbackVaryings when _webgl2:
+                return program!.Linked ? program.TransformFeedbackVaryingCount : 0;
+            case Gl.TransformFeedbackBufferMode when _webgl2:
+                return program!.TransformFeedbackBufferMode;
             default:
                 return Invalid(Gl.InvalidEnum, "getProgramParameter", "invalid parameter name");
         }
@@ -353,6 +374,13 @@ internal sealed partial class WebGlContext
             return components == 1 ? values[0] : values[..components].ToArray();
         }
 
+        if (kind == 'u')
+        {
+            Span<uint> uints = stackalloc uint[4];
+            _gl.GetUniformuiv(program.Name, location.Uniform.Location, uints);
+            return components == 1 ? uints[0] : uints[..components].ToArray();
+        }
+
         Span<int> ints = stackalloc int[4];
         _gl.GetUniformiv(program.Name, location.Uniform.Location, ints);
         if (kind == 'b')
@@ -381,6 +409,13 @@ internal sealed partial class WebGlContext
         Gl.FloatMat2 => ('m', 4),
         Gl.FloatMat3 => ('m', 9),
         Gl.FloatMat4 => ('m', 16),
+        Gl.UnsignedInt => ('u', 1),
+        Gl.UnsignedIntVec2 => ('u', 2),
+        Gl.UnsignedIntVec3 => ('u', 3),
+        Gl.UnsignedIntVec4 => ('u', 4),
+        Gl.FloatMat2x3 or Gl.FloatMat3x2 => ('m', 6),
+        Gl.FloatMat2x4 or Gl.FloatMat4x2 => ('m', 8),
+        Gl.FloatMat3x4 or Gl.FloatMat4x3 => ('m', 12),
         _ => ('s', 1),
     };
 
@@ -409,6 +444,7 @@ internal sealed partial class WebGlContext
         {
             'f' => uniformKind is 'f' or 'b',
             'i' => uniformKind is 'i' or 'b' or 's',
+            'u' => uniformKind is 'u' or 'b',
             _ => uniformKind == 'm',
         };
         if (!fits)
@@ -494,6 +530,13 @@ internal sealed partial class WebGlContext
 
     public void UniformMatrix(IWebGlObject? value, int dimension, bool transpose, ReadOnlySpan<float> values)
     {
+        if (_webgl2)
+        {
+            // WebGL 2 takes transpose and checks the exact matrix type.
+            UniformMatrix(value, dimension, dimension, transpose, values);
+            return;
+        }
+
         var function = $"uniformMatrix{dimension}fv";
         if (CheckUniform(function, value, 'm', dimension * dimension, values.Length) is not { } location)
         {

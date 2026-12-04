@@ -329,6 +329,38 @@ public sealed class WindowScreenshotTests
             string.Join("\n", result.Lines));
     }
 
+    [Fact]
+    public async Task The_webgl2_sample_of_the_start_page_draws_or_says_webgl2_is_not_available()
+    {
+        // The start page links the sample, which the demo's build puts next to it (#1221).
+        Assert.Contains("href=\"WebGl2Sample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "WebGl2Sample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 700 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+
+            // With GLES 3 (ANGLE, Mesa) the sample draws and logs "drawn"; without it, it says WebGL 2 is not available.
+            // The inline script runs while the page parses, so the frame after the load shows its status line.
+            RunUntil(window, () => lines.Any(l => l.StartsWith("webgl2-sample:", StringComparison.Ordinal)) && !view.IsLoading
+                && view.LastFrame is not null);
+            var file = Save(window, "webgl2-sample.png");
+            window.Close();
+            return (File: file, Lines: lines, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.True(result.Lines.Contains("webgl2-sample: drawn") || result.Lines.Contains("webgl2-sample: not available"),
+            string.Join("\n", result.Lines));
+    }
+
     private static string Save(global::Avalonia.Controls.Window window, string name)
     {
         var frame = window.CaptureRenderedFrame();

@@ -38,31 +38,45 @@ internal sealed partial class WebGlContext : IWebGlContext
     /// <summary>The most pixels a drawing buffer gets (4096×4096, 64 MiB of RGBA): read back every frame it is drawn.</summary>
     public const long MaxDrawingBufferPixels = 4096L * 4096;
 
-    public WebGlContext(Gles gl, int width, int height, WebGlContextAttributes requested, Action makeCurrent, Action destroy)
+    public WebGlContext(Gles gl, int width, int height, WebGlContextAttributes requested, Action makeCurrent, Action destroy, bool webgl2 = false)
     {
         _gl = gl;
+        _webgl2 = webgl2;
         _makeCurrent = makeCurrent;
         _destroy = destroy;
         _requested = (width, height);
         Attributes = requested with { Antialias = false };
         _makeCurrent();
         var driver = gl.Extensions.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
-        if (driver.Contains("GL_OES_texture_float"))
+        if (webgl2)
+        {
+            // WebGL 2: float textures, 32-bit indices, derivatives and instancing are core; these three stay extensions.
+            if (driver.Contains("GL_EXT_color_buffer_float"))
+            {
+                _supported.Add("EXT_color_buffer_float");
+            }
+
+            if (driver.Contains("GL_OES_texture_float_linear"))
+            {
+                _supported.Add("OES_texture_float_linear");
+            }
+        }
+        else if (driver.Contains("GL_OES_texture_float"))
         {
             _supported.Add("OES_texture_float");
         }
 
-        if (driver.Contains("GL_OES_element_index_uint"))
+        if (!webgl2 && driver.Contains("GL_OES_element_index_uint"))
         {
             _supported.Add("OES_element_index_uint");
         }
 
-        if (driver.Contains("GL_OES_standard_derivatives"))
+        if (!webgl2 && driver.Contains("GL_OES_standard_derivatives"))
         {
             _supported.Add("OES_standard_derivatives");
         }
 
-        if (gl.HasInstancing)
+        if (!webgl2 && gl.HasInstancing)
         {
             _supported.Add("ANGLE_instanced_arrays");
         }
@@ -73,8 +87,8 @@ internal sealed partial class WebGlContext : IWebGlContext
             _supported.Add("EXT_texture_filter_anisotropic");
         }
 
-        _packedDepthStencil = driver.Contains("GL_OES_packed_depth_stencil");
-        _rgba8 = driver.Contains("GL_OES_rgb8_rgba8") || driver.Contains("GL_ARM_rgba8");
+        _packedDepthStencil = webgl2 || driver.Contains("GL_OES_packed_depth_stencil");
+        _rgba8 = webgl2 || driver.Contains("GL_OES_rgb8_rgba8") || driver.Contains("GL_ARM_rgba8");
         Initialize();
     }
 
@@ -117,7 +131,7 @@ internal sealed partial class WebGlContext : IWebGlContext
             _attribs[i] = new VertexAttrib();
         }
 
-        _textureUnits = new (GlTexture? Tex2D, GlTexture? Cube)[_maxTextureUnits];
+        _textureUnits = new (GlTexture? Tex2D, GlTexture? Cube, GlTexture? Tex3D, GlTexture? Array)[_maxTextureUnits];
         _activeUnit = 0;
         _arrayBuffer = _elementBuffer = null;
         _framebuffer = null;
@@ -127,6 +141,7 @@ internal sealed partial class WebGlContext : IWebGlContext
         _unpackAlignment = _packAlignment = 4;
         _colorspaceConversion = Gl.BrowserDefaultWebGl;
         _enabledExtensions.Clear();
+        InitializeWebGl2();
         CreateDrawingBuffer();
     }
 
@@ -209,7 +224,7 @@ internal sealed partial class WebGlContext : IWebGlContext
         _requested = (width, height);
         DestroyDrawingBuffer();
         CreateDrawingBuffer();
-        _gl.BindFramebuffer(Gl.Framebuffer, _framebuffer?.Name ?? _fbo);
+        RestoreFramebufferBindings();
         _gl.BindRenderbuffer(Gl.Renderbuffer, _renderbuffer?.Name ?? 0);
         return true;
     }
@@ -272,7 +287,7 @@ internal sealed partial class WebGlContext : IWebGlContext
             _gl.Enable(Gl.ScissorTest);
         }
 
-        _gl.BindFramebuffer(Gl.Framebuffer, _framebuffer?.Name ?? _fbo);
+        RestoreFramebufferBindings();
     }
 
     // Before a call that draws into the default framebuffer: the buffer the last frame showed is cleared first, unless
@@ -324,10 +339,20 @@ internal sealed partial class WebGlContext : IWebGlContext
 
         var rgba = new byte[(long)Width * Height * 4];
         _gl.BindFramebuffer(Gl.Framebuffer, _fbo);
+        if (_webgl2 && _defaultReadBuffer != Gl.BackName)
+        {
+            _gl.ReadBuffer(Gl.ColorAttachment0);
+        }
+
         _gl.PixelStorei(Gl.PackAlignment, 4);
         _gl.ReadPixels(0, 0, Width, Height, Gl.Rgba, Gl.UnsignedByte, rgba);
         _gl.PixelStorei(Gl.PackAlignment, _packAlignment);
-        _gl.BindFramebuffer(Gl.Framebuffer, _framebuffer?.Name ?? _fbo);
+        if (_webgl2 && _defaultReadBuffer != Gl.BackName)
+        {
+            _gl.ReadBuffer(Gl.NoneName);
+        }
+
+        RestoreFramebufferBindings();
         var bgra = new byte[rgba.Length];
         var row = Width * 4;
         for (var y = 0; y < Height; y++)
@@ -376,7 +401,9 @@ internal sealed partial class WebGlContext : IWebGlContext
         return true;
     }
 
-    private bool Has(string extension) => _enabledExtensions.Contains(extension);
+    // In WebGL 2 the features of these WebGL 1 extensions are core.
+    private bool Has(string extension) => _enabledExtensions.Contains(extension)
+        || (_webgl2 && extension is "OES_texture_float" or "OES_element_index_uint" or "OES_standard_derivatives" or "ANGLE_instanced_arrays");
 
     public void LoseContext()
     {
