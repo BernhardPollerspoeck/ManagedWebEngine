@@ -3,7 +3,8 @@
 # - With HUAIBRIDGE_TEST_SCOPE=ticket and HUAIBRIDGE_CHANGED_FILES (a file with one changed path per line) only the parts
 #   the changed paths reach run: a test project runs when a changed path lies in its own folder, in the folder of a
 #   project it references (directly or through other projects) or is a file it links in from elsewhere
-#   (<Compile Include="..\...">). The html5lib suite runs when its runner's projects or its data change, the WPT runs
+#   (<Compile Include="..\...">), or is a file its tests read at run time (scope_data_rules below: the reference
+#   pages, the WebAssembly spec suite, the test262 harness, THIRD-PARTY-NOTICES.md, the src project files). The html5lib suite runs when its runner's projects or its data change, the WPT runs
 #   (reftests, testharness.js pages, Acid2) only when the WPT runner's own folder or the WPT or Acid data change (they
 #   never fail the run, take most of a full run and would otherwise run for almost every change), and the render
 #   step with its comparison when the headless host's projects change (every reference page) or only reference pages
@@ -88,6 +89,33 @@ scope_touches() {
   return 1
 }
 
+# True when a changed path matches the pattern: the path itself, a folder below which it lies, or a glob (* also
+# matches /).
+scope_touches_glob() {
+  local path
+  for path in "${changed_files[@]}"; do
+    # shellcheck disable=SC2254
+    case "$path" in $1 | $1/*) return 0 ;; esac
+  done
+  return 1
+}
+
+# The files tests read from the repository at run time, as "<path pattern>|<test project that reads them>":
+# - the reference pages: the interaction and state screenshot tests of the headless host load them (dialog/modal.html,
+#   selectors/form-states.html, ...), and the demo's inspector test loads web-components/shadow-dom.html;
+# - the WebAssembly spec suite (SpecSuiteTests), the test262 harness (Test262RunnerTests) and the WPT media-source clip
+#   (SegmentedPlayerTests);
+# - THIRD-PARTY-NOTICES.md (ThirdPartyNoticesTests) and every project file under src (DependencyRuleTests).
+scope_data_rules=(
+  "tests/reference-pages|tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj"
+  "tests/reference-pages|tests/ManagedWebEngine.Host.Demo.Tests/ManagedWebEngine.Host.Demo.Tests.csproj"
+  "tests/data/wasm-spec|tests/ManagedWebEngine.Wasm.Text.Tests/ManagedWebEngine.Wasm.Text.Tests.csproj"
+  "tests/data/test262/harness|tests/ManagedWebEngine.Conformance.Test262.Tests/ManagedWebEngine.Conformance.Test262.Tests.csproj"
+  "tests/data/wpt/media-source/mp4/test.mp4|tests/ManagedWebEngine.Media.GStreamer.Tests/ManagedWebEngine.Media.GStreamer.Tests.csproj"
+  "THIRD-PARTY-NOTICES.md|tests/ManagedWebEngine.Contracts.Tests/ManagedWebEngine.Contracts.Tests.csproj"
+  "src/*.csproj|tests/ManagedWebEngine.Contracts.Tests/ManagedWebEngine.Contracts.Tests.csproj"
+)
+
 # True when a changed path reaches the project: its folder, the folders of the projects it references (all of them, or
 # only the direct ones with "direct") and the files they link in.
 scope_reaches() {
@@ -118,6 +146,13 @@ else
     if [ "$scope_mode" = "narrow" ]; then depth=direct; else depth=all; fi
     for csproj in "${all_test_projects[@]}"; do
       if scope_reaches "$csproj" "$depth"; then selected_tests+=("$csproj"); fi
+    done
+    # Files tests read from the repository while they run (no project reference shows them), in ticket and narrow
+    # runs alike (scope_data_rules above).
+    for rule in "${scope_data_rules[@]}"; do
+      pattern=${rule%%|*}
+      csproj=${rule#*|}
+      if scope_touches_glob "$pattern" && [[ " ${selected_tests[*]} " != *" $csproj "* ]]; then selected_tests+=("$csproj"); fi
     done
     html5lib_project=tests/ManagedWebEngine.Conformance.Html5Lib/ManagedWebEngine.Conformance.Html5Lib.csproj
     wpt_project=tests/ManagedWebEngine.Conformance.Wpt/ManagedWebEngine.Conformance.Wpt.csproj

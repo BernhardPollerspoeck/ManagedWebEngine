@@ -252,12 +252,20 @@ fi
 # Render comparison: every rendered page against its committed reference tests/reference-pages/<feature>/<page>.png.
 # A changed page makes the run fail (a changed rendering must be accepted on purpose with tests/update-references.sh);
 # a page without a reference is reported as new and does not. Diff images go to <results>/screenshots/diff/.
+# When only some feature folders rendered (a ticket run), only those are compared: a copy of them is handed over.
 compare_status=0
 if [ "$render_ran" -eq 1 ]; then
   phase_begin "Render comparison"
+  compare_pages=tests/reference-pages
+  if [ ${#render_features[@]} -gt 0 ]; then
+    compare_pages="$results/render-compare-pages"
+    mkdir -p "$compare_pages"
+    for feature in "${render_features[@]}"; do cp -r "tests/reference-pages/$feature" "$compare_pages/"; done
+  fi
   dotnet run --project tests/ManagedWebEngine.RenderCompare -c Release --no-build -- \
-    tests/reference-pages "$results/screenshots" "$results/screenshots/diff" "$results/render-compare" \
+    "$compare_pages" "$results/screenshots" "$results/screenshots/diff" "$results/render-compare" \
     2>&1 | tee "$results/render-compare.log"
+  if [ ${#render_features[@]} -gt 0 ]; then rm -rf "$compare_pages"; fi
   compare_status=${PIPESTATUS[0]}
   if [ "$status" -eq 0 ] && [ "$compare_status" -ne 0 ]; then status=$compare_status; fi
   phase_end
@@ -326,7 +334,10 @@ report="$results/report.md"
     echo "$failed_names" | sed 's/&quot;/"/g; s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g'
     echo
   fi
-  if [ ${#trx_files[@]} -eq 0 ]; then
+  if [ "$build_status" -eq 0 ] && [ ${#selected_tests[@]} -eq 0 ]; then
+    echo "No test project ran: the changed paths of this partial run reach none (see \"Scope\")."
+    echo
+  elif [ ${#trx_files[@]} -eq 0 ]; then
     echo "No test results: the build or the test run failed before any test ran. See \`dotnet-test.log\`."
     echo
   fi
@@ -487,6 +498,10 @@ report="$results/report.md"
       echo "No page failed to render."
     fi
     echo
+    if [ ${#render_features[@]} -gt 0 ]; then
+      echo "This partial run rendered and compared only the feature folders \`${render_features[*]}\`; the other reference pages were left out on purpose (see \"Scope\")."
+      echo
+    fi
     if [ -f "$results/render-compare/report-section.md" ]; then
       cat "$results/render-compare/report-section.md"
     else
