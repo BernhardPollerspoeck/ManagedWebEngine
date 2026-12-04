@@ -25,7 +25,7 @@ internal static class Forms
         "text", "search", "url", "tel", "email", "password", "date", "month", "week", "time", "datetime-local", "number",
     };
 
-    public static string InputType(Element element) => (element.GetAttribute("type") ?? "text").Trim().ToLowerInvariant();
+    public static string InputType(Element element) => FormValidation.InputType(element);
 
     private static bool IsInput(Element element, string type) => element.LocalName == "input" && InputType(element) == type;
 
@@ -45,101 +45,17 @@ internal static class Forms
     public static bool IsSelect(Element element) => element.IsHtml && element.LocalName == "select";
 
     /// <summary>A select drawn as a drop-down (no multiple, size 1 or none); otherwise a list box.</summary>
-    public static bool IsDropDown(Element select) => !select.HasAttribute("multiple")
-        && !(int.TryParse(select.GetAttribute("size")?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var size) && size > 1);
+    public static bool IsDropDown(Element select) => FormValidation.IsDropDown(select);
 
-    /// <summary>
-    /// Disabled (HTML 4.10.18.5): the disabled attribute, or a disabled fieldset around it (outside the fieldset's first legend);
-    /// an option also through its disabled optgroup.
-    /// </summary>
-    public static bool IsDisabled(Element element)
-    {
-        if (element.HasAttribute("disabled"))
-        {
-            return true;
-        }
+    /// <summary>Disabled (HTML 4.10.18.5), see <see cref="FormValidation.IsDisabled"/>.</summary>
+    public static bool IsDisabled(Element element) => FormValidation.IsDisabled(element);
 
-        if (element.LocalName == "option")
-        {
-            return element.ParentElement is { LocalName: "optgroup" } group && group.HasAttribute("disabled");
-        }
+    /// <summary>The form owner (HTML 4.10.17.3), see <see cref="FormValidation.FormOwner"/>.</summary>
+    public static Element? FormOwner(Element control) => FormValidation.FormOwner(control);
 
-        Element? child = element;
-        for (var ancestor = element.ParentElement; ancestor is not null; child = ancestor, ancestor = ancestor.ParentElement)
-        {
-            if (ancestor.LocalName == "fieldset" && ancestor.HasAttribute("disabled")
-                && !(child.LocalName == "legend" && FirstLegend(ancestor) == child))
-            {
-                return true;
-            }
-        }
+    public static Element? FindById(Document document, string id) => FormValidation.FindById(document, id);
 
-        return false;
-    }
-
-    private static Element? FirstLegend(Element fieldset)
-    {
-        for (var child = fieldset.FirstElementChild; child is not null; child = child.NextElementSibling)
-        {
-            if (child.LocalName == "legend")
-            {
-                return child;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>The form owner (HTML 4.10.17.3): the form the form attribute names by id, else the nearest form ancestor.</summary>
-    public static Element? FormOwner(Element control)
-    {
-        if (control.GetAttribute("form") is { } id)
-        {
-            return id.Length > 0 && FindById(control.NodeDocument, id) is { LocalName: "form" } named ? named : null;
-        }
-
-        for (var ancestor = control.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
-        {
-            if (ancestor.IsHtml && ancestor.LocalName == "form")
-            {
-                return ancestor;
-            }
-        }
-
-        return null;
-    }
-
-    public static Element? FindById(Document document, string id) =>
-        Descendants(document).FirstOrDefault(e => e.GetAttribute("id") == id);
-
-    public static IEnumerable<Element> Descendants(Node root)
-    {
-        for (var node = root.FirstChild; node is not null; node = Next(node, root))
-        {
-            if (node is Element element)
-            {
-                yield return element;
-            }
-        }
-    }
-
-    private static Node? Next(Node node, Node root)
-    {
-        if (node.FirstChild is { } child)
-        {
-            return child;
-        }
-
-        for (var current = node; current != root; current = current.ParentNode!)
-        {
-            if (current.NextSibling is { } sibling)
-            {
-                return sibling;
-            }
-        }
-
-        return null;
-    }
+    public static IEnumerable<Element> Descendants(Node root) => FormValidation.Descendants(root);
 
     /// <summary>The listed elements (input, select, textarea, button) whose form owner is <paramref name="form"/>, in tree order.</summary>
     public static List<Element> Controls(Element form) =>
@@ -187,46 +103,17 @@ internal static class Forms
             {
                 StateOf(other).Checked = false;
             }
+
+            // :indeterminate, :valid and :invalid of a radio button follow its whole group (#1234).
+            other.NoteFormStateChanged();
         }
     }
 
-    /// <summary>The radio button group (HTML 4.10.5.1.18): radio buttons with the same non-empty name and form owner.</summary>
-    public static List<Element> RadioGroup(Element radio)
-    {
-        var name = radio.GetAttribute("name");
-        if (string.IsNullOrEmpty(name))
-        {
-            return [radio];
-        }
-
-        var owner = FormOwner(radio);
-        return [.. Descendants(radio.NodeDocument).Where(e => IsRadio(e) && e.GetAttribute("name") == name && FormOwner(e) == owner)];
-    }
+    /// <summary>The radio button group (HTML 4.10.5.1.18), see <see cref="FormValidation.RadioGroup"/>.</summary>
+    public static List<Element> RadioGroup(Element radio) => FormValidation.RadioGroup(radio);
 
     /// <summary>The options of a select in tree order (its option children and those of its optgroup children).</summary>
-    public static List<Element> Options(Element select)
-    {
-        var result = new List<Element>();
-        for (var child = select.FirstElementChild; child is not null; child = child.NextElementSibling)
-        {
-            if (child.LocalName == "option")
-            {
-                result.Add(child);
-            }
-            else if (child.LocalName == "optgroup")
-            {
-                for (var option = child.FirstElementChild; option is not null; option = option.NextElementSibling)
-                {
-                    if (option.LocalName == "option")
-                    {
-                        result.Add(option);
-                    }
-                }
-            }
-        }
-
-        return result;
-    }
+    public static List<Element> Options(Element select) => FormValidation.Options(select);
 
     /// <summary>
     /// The select's state and the states of its options, created on first use from the selected attributes, then the
@@ -315,10 +202,7 @@ internal static class Forms
     }
 
     /// <summary>The option's value: its value attribute, else its text with white space stripped and collapsed.</summary>
-    public static string OptionValue(Element option) => option.GetAttribute("value") ?? CollapseWhiteSpace(option.TextContent ?? string.Empty);
-
-    private static string CollapseWhiteSpace(string text) =>
-        string.Join(' ', text.Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries));
+    public static string OptionValue(Element option) => FormValidation.OptionValue(option);
 
     /// <summary>The reset algorithm of every control of the form (HTML 4.10.21.4): back to the attributes and the text.</summary>
     public static void Reset(Element form)
@@ -550,156 +434,12 @@ internal static class Forms
     /// <summary>The message of the first constraint the control breaks, null if it is valid or barred from validation.</summary>
     public static string? ValidationMessage(Element control)
     {
-        if (IsDisabled(control) || control.HasAttribute("readonly") && control.LocalName != "select")
-        {
-            return null;
-        }
-
-        var required = control.HasAttribute("required");
-        if (IsCheckbox(control))
-        {
-            return required && !FormControlState.IsChecked(control) ? "Please tick this box if you want to proceed." : null;
-        }
-
-        if (IsRadio(control))
-        {
-            return required && !RadioGroup(control).Any(FormControlState.IsChecked) ? "Please select one of these options." : null;
-        }
-
         if (IsSelect(control))
         {
-            if (!required)
-            {
-                return null;
-            }
-
+            // Run the selectedness setting algorithm first, so the check sees the options the select shows.
             SelectStateOf(control);
-            var options = Options(control);
-            var selected = options.Where(o => o.FormState!.Selected).ToList();
-            // The placeholder label option: the first option of a required drop-down, with an empty value, directly in the select.
-            var placeholder = IsDropDown(control) && options.Count > 0 && options[0].ParentElement == control && OptionValue(options[0]).Length == 0
-                ? options[0]
-                : null;
-            return selected.Count == 0 || selected.All(o => o == placeholder) ? "Please select an item in the list." : null;
         }
 
-        if (!TextFields.IsTextControl(control))
-        {
-            return null;
-        }
-
-        var value = ValueOf(control);
-        if (value.Length == 0)
-        {
-            return required ? "Please fill in this field." : null;
-        }
-
-        if (TextFields.IsMultiline(control))
-        {
-            return null;
-        }
-
-        switch (InputType(control))
-        {
-            case "email":
-                var addresses = control.HasAttribute("multiple") ? value.Split(',').Select(a => a.Trim()) : [value];
-                if (!addresses.All(IsValidEmail))
-                {
-                    return "Please enter an email address.";
-                }
-
-                break;
-            case "url":
-                // The own URL parser without a base: a path like "/foo" is no absolute URL (Uri would take it as a file path).
-                if (!Url.TryParse(value, null, out _))
-                {
-                    return "Please enter a URL.";
-                }
-
-                break;
-            case "number" or "range":
-                if (NumberMessage(control, value) is { } numberMessage)
-                {
-                    return numberMessage;
-                }
-
-                break;
-        }
-
-        if (control.GetAttribute("pattern") is { Length: > 0 } pattern && !MatchesPattern(pattern, value))
-        {
-            return control.GetAttribute("title") is { Length: > 0 } title
-                ? "Please match the requested format: " + title
-                : "Please match the requested format.";
-        }
-
-        return null;
+        return FormValidation.ValidationMessage(control);
     }
-
-    // HTML 4.10.5.1.5: a valid email address (the standard's own expression).
-    private static readonly Regex Email = new(
-        @"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
-        RegexOptions.CultureInvariant);
-
-    private static bool IsValidEmail(string address) => Email.IsMatch(address);
-
-    // The pattern must match the whole value (HTML: ^(?:pattern)$, here with .NET's regex syntax and a time limit).
-    private static bool MatchesPattern(string pattern, string value)
-    {
-        try
-        {
-            return Regex.IsMatch(value, "^(?:" + pattern + ")$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        }
-        catch (ArgumentException)
-        {
-            // An invalid pattern is ignored.
-            return true;
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return true;
-        }
-    }
-
-    private static string? NumberMessage(Element control, string value)
-    {
-        if (!TryNumber(value, out var number))
-        {
-            return "Please enter a number.";
-        }
-
-        var hasMin = TryNumber(control.GetAttribute("min"), out var min);
-        if (hasMin && number < min)
-        {
-            return "Value must be greater than or equal to " + Format(min) + ".";
-        }
-
-        if (TryNumber(control.GetAttribute("max"), out var max) && number > max)
-        {
-            return "Value must be less than or equal to " + Format(max) + ".";
-        }
-
-        var stepText = control.GetAttribute("step")?.Trim();
-        if (string.Equals(stepText, "any", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        var step = TryNumber(stepText, out var parsed) && parsed > 0 ? parsed : 1;
-        var stepBase = hasMin ? min : TryNumber(control.GetAttribute("value"), out var initial) ? initial : 0;
-        var steps = (number - stepBase) / step;
-        if (Math.Abs(steps - Math.Round(steps)) > 1e-9)
-        {
-            var lower = stepBase + Math.Floor(steps) * step;
-            return "Please enter a valid value. The two nearest valid values are " + Format(lower) + " and " + Format(lower + step) + ".";
-        }
-
-        return null;
-    }
-
-    private static bool TryNumber(string? text, out double number) =>
-        double.TryParse(text?.Trim(), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent,
-            CultureInfo.InvariantCulture, out number) && double.IsFinite(number);
-
-    private static string Format(double number) => number.ToString("0.##########", CultureInfo.InvariantCulture);
 }

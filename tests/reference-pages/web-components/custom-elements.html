@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Web components: custom elements</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #f4f4f8; }
+  /* Before its definition the counter is red; once upgraded, blue; after a click, green. */
+  click-counter { position: absolute; left: 20px; top: 20px; width: 200px; height: 100px; display: flex;
+                  align-items: center; justify-content: center; color: white; background: rgb(0, 0, 255); }
+  click-counter:not(:defined) { background: rgb(255, 0, 0); }
+  click-counter.clicked { background: rgb(0, 128, 0); }
+  /* A customized built-in button: red until upgraded, purple with :defined. */
+  button[is="fancy-button"] { position: absolute; left: 260px; top: 20px; width: 200px; height: 100px; border: none;
+                              font: 16px sans-serif; color: white; background: rgb(255, 0, 0); }
+  button[is="fancy-button"]:defined { background: rgb(128, 0, 128); }
+  #log { position: absolute; left: 20px; top: 140px; margin: 0; color: #444; }
+</style>
+</head>
+<body>
+<!-- An interactive page for testers: the counter is a custom element (an autonomous one, upgraded when its class is
+     defined); each click on it counts and turns it green. The button is a customized built-in button. Red means the
+     element was not upgraded. -->
+<click-counter count="0">not upgraded</click-counter>
+<button is="fancy-button">not upgraded</button>
+<p id="log">whenDefined pending</p>
+<script>
+  class ClickCounter extends HTMLElement {
+    static observedAttributes = ['count'];
+    constructor() {
+      super();
+      this.addEventListener('click', () => this.setAttribute('count', String(Number(this.getAttribute('count')) + 1)));
+    }
+    connectedCallback() { this.render(); }
+    attributeChangedCallback() { this.render(); }
+    render() {
+      const count = Number(this.getAttribute('count') || 0);
+      this.textContent = 'click me – clicks: ' + count;
+      if (count > 0) {
+        this.classList.add('clicked');
+      }
+    }
+  }
+  class FancyButton extends HTMLButtonElement {
+    connectedCallback() { this.textContent = 'fancy button (is="fancy-button")'; }
+  }
+  customElements.whenDefined('click-counter').then(() => {
+    document.getElementById('log').textContent = 'whenDefined resolved: click-counter and fancy-button are defined';
+  });
+  customElements.define('click-counter', ClickCounter);
+  customElements.define('fancy-button', FancyButton, { extends: 'button' });
+</script>
+</body>
+</html>

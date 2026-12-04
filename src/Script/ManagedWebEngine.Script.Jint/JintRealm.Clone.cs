@@ -164,6 +164,11 @@ internal sealed partial class JintRealm
             return seen;
         }
 
+        if (obj.GetType() == typeof(JsObject) && _crypto?.Serialize(obj, item => Write(item, memo)) is { } cryptoKey)
+        {
+            return memo[obj] = cryptoKey;
+        }
+
         switch (obj)
         {
             case JsDate date:
@@ -329,6 +334,9 @@ internal sealed partial class JintRealm
                 ReadProperties(result, array.Properties, memo);
                 return result;
             }
+
+            case ClonedCryptoKey cryptoKey:
+                return memo[value] = _crypto?.Deserialize(cryptoKey, item => Read(item, memo)) ?? throw CloneError("A CryptoKey could not be recreated.");
 
             case ClonedObject plain:
             {

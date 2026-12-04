@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Wasm.Text\ManagedWebEngine.Wasm.Text.csproj" />
+  </ItemGroup>
+</Project>

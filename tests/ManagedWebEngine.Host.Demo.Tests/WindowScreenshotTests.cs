@@ -155,6 +155,70 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_elements_tab_shows_a_shadow_host_with_its_shadow_root_opened()
+    {
+        var page = new Uri(Path.Combine(RepositoryRoot(), "tests", "reference-pages", "web-components", "shadow-dom.html")).AbsoluteUri;
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, page) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            var devTools = window.DevTools;
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+            window.ToggleDevTools();
+            RunUntil(window, () => IsDone(view, 1));
+
+            var html = Expand(window, () => devTools.Tree.Items.OfType<global::Avalonia.Controls.TreeViewItem>()
+                .FirstOrDefault(i => HeaderText(i).StartsWith("<html", StringComparison.Ordinal)));
+            var body = Expand(window, () => html.Items.OfType<global::Avalonia.Controls.TreeViewItem>()
+                .FirstOrDefault(i => HeaderText(i).StartsWith("<body", StringComparison.Ordinal)));
+            var card = Expand(window, () => body.Items.OfType<global::Avalonia.Controls.TreeViewItem>()
+                .FirstOrDefault(i => HeaderText(i).StartsWith("<demo-card", StringComparison.Ordinal)));
+            // The shadow root comes first, before the card's light DOM children (the slotted spans and paragraph).
+            var shadowRoot = card.Items.OfType<global::Avalonia.Controls.TreeViewItem>().First();
+            Assert.Equal("#shadow-root (open)", HeaderText(shadowRoot));
+            Expand(window, () => shadowRoot);
+            Assert.Contains(shadowRoot.Items.OfType<global::Avalonia.Controls.TreeViewItem>(), i => HeaderText(i).StartsWith("<slot", StringComparison.Ordinal)
+                || HeaderText(i).StartsWith("<h2", StringComparison.Ordinal));
+            // The shadow tree's heading selected (highlighted in the page): the tree scrolls the card, its shadow root and the
+            // shadow tree's elements into view.
+            var before = view.LastFrame!.FrameId;
+            var last = shadowRoot.Items.OfType<global::Avalonia.Controls.TreeViewItem>().First(i => HeaderText(i).StartsWith("<h2", StringComparison.Ordinal));
+            devTools.Tree.SelectedItem = last;
+            RunUntil(window, () => view.LastFrame!.FrameId > before && IsDone(view, 1) && devTools.SelectedNodeId == (long)last.Tag!);
+            var file = Save(window, "inspector-shadow-root.png");
+            window.Close();
+            return (File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    // The text of a DOM tree item's header: the element's runs (<tag attributes>) or the text of any other node.
+    private static string HeaderText(global::Avalonia.Controls.TreeViewItem item) =>
+        item.Header is global::Avalonia.Controls.Border { Child: global::Avalonia.Controls.TextBlock text }
+            ? text.Inlines is { Count: > 0 } inlines
+                ? string.Concat(inlines.OfType<global::Avalonia.Controls.Documents.Run>().Select(r => r.Text))
+                : text.Text ?? string.Empty
+            : string.Empty;
+
+    private static string RepositoryRoot()
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            if (File.Exists(Path.Combine(folder.FullName, "ManagedWebEngine.slnx")))
+            {
+                return folder.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("The repository root was not found.");
+    }
+
+    [Fact]
     public async Task The_console_tab_evaluates_with_an_object_preview_and_the_network_tab_lists_the_requests_of_a_reload()
     {
         var result = await Session.Dispatch(() =>
@@ -259,6 +323,37 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_media_source_sample_of_the_start_page_shows_its_form_video_box_and_log()
+    {
+        // The start page links the sample, which the demo's build puts next to it (#1205). Its initial state needs neither
+        // the network nor a media backend: the fields with the public fragmented MP4 and its type, the buttons, the empty
+        // video box and the log. Loading it is covered by the Core and contract tests of the MSE path.
+        Assert.Contains("href=\"MediaSourceSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "MediaSourceSample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 900 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1) && lines.Contains("media-source-sample: ready"));
+            var file = Save(window, "media-source-sample.png");
+            var title = window.Title;
+            window.Close();
+            return (File: file, Lines: lines, Title: title, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.Contains("media-source-sample: ready", result.Lines);
+        Assert.Equal("Media Source Extensions sample - ManagedWebEngine Demo", result.Title);
+    }
+
+    [Fact]
     public async Task The_webgpu_sample_of_the_start_page_draws_its_cube_and_shows_the_compute_result()
     {
         // The start page links the sample, which the demo's build puts next to it (#1219).
@@ -295,6 +390,38 @@ public sealed class WindowScreenshotTests
         Assert.True(result.Lines.Contains("webgpu-sample: no adapter")
             || (result.Lines.Contains("webgpu-sample: compute 1, 2, 5, 10, 17, 26, 37, 50, 65, 82, 101, 122, 145, 170, 197, 226")
                 && result.Lines.Contains("webgpu-sample: drawn")),
+            string.Join("\n", result.Lines));
+    }
+
+    [Fact]
+    public async Task The_webgl2_sample_of_the_start_page_draws_or_says_webgl2_is_not_available()
+    {
+        // The start page links the sample, which the demo's build puts next to it (#1221).
+        Assert.Contains("href=\"WebGl2Sample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "WebGl2Sample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 700 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+
+            // With GLES 3 (ANGLE, Mesa) the sample draws and logs "drawn"; without it, it says WebGL 2 is not available.
+            // The inline script runs while the page parses, so the frame after the load shows its status line.
+            RunUntil(window, () => lines.Any(l => l.StartsWith("webgl2-sample:", StringComparison.Ordinal)) && !view.IsLoading
+                && view.LastFrame is not null);
+            var file = Save(window, "webgl2-sample.png");
+            window.Close();
+            return (File: file, Lines: lines, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.True(result.Lines.Contains("webgl2-sample: drawn") || result.Lines.Contains("webgl2-sample: not available"),
             string.Join("\n", result.Lines));
     }
 

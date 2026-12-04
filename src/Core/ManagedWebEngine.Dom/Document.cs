@@ -60,6 +60,32 @@ public sealed class Document : Node
     /// </summary>
     public Action<Element, string, string?>? EventHandlerAttributeChanged { get; set; }
 
+    /// <summary>
+    /// Called after the src attribute of an HTML &lt;video&gt; or &lt;audio&gt; element of this document was set or changed
+    /// (not removed): the engine runs the media element load algorithm (#1205). One callback per document, engine thread.
+    /// </summary>
+    public Action<Element>? MediaSrcChanged { get; set; }
+
+    /// <summary>
+    /// Called after the open attribute of an HTML details element was added or removed (the element, open now): the engine
+    /// closes the other details elements of its name group and queues the toggle event. One callback per document,
+    /// engine thread.
+    /// </summary>
+    public Action<Element, bool>? DetailsOpenChanged { get; set; }
+
+    /// <summary>
+    /// Called after a node was inserted into a node of this document (the inserted node) and after the name attribute of an
+    /// HTML details element changed (the element): the engine closes an open details element that joins a name group with
+    /// another open one. One callback per document, engine thread.
+    /// </summary>
+    public Action<Node>? DetailsGroupChanged { get; set; }
+
+    /// <summary>
+    /// Called after the src or srcset attribute of an HTML img element of this document was set, changed or removed (#1245):
+    /// Core loads the new image and fires load or error at the element. One callback per document, engine thread.
+    /// </summary>
+    public Action<Element>? ImageSourceChanged { get; set; }
+
     /// <summary>WHATWG encoding name, e.g. "UTF-8"; set by the parser.</summary>
     public string CharacterSet { get; set; } = "UTF-8";
 
@@ -68,6 +94,12 @@ public sealed class Document : Node
 
     /// <summary>Set by the parser (quirks).</summary>
     public DocumentMode Mode { get; set; }
+
+    /// <summary>
+    /// The language of the HTTP Content-Language header when it names exactly one (the pragma-set default language, HTML
+    /// 3.2.6.2), for :lang() on elements without a lang attribute (#1234); null otherwise. Set by Core when it loads the document.
+    /// </summary>
+    public string? ContentLanguage { get; set; }
 
     public DocumentType? Doctype
     {
@@ -147,6 +179,9 @@ public sealed class Document : Node
         }
     }
 
+    /// <summary>The custom element reactions of the document's window (the script bindings); null without script.</summary>
+    public ICustomElementReactions? CustomElementReactions { get; set; }
+
     /// <summary>True while a node of this document has a registered mutation observer (the cheap check of every mutation).</summary>
     internal bool HasMutationObservers => ObservedNodes > 0;
 
@@ -165,6 +200,104 @@ public sealed class Document : Node
 
     /// <summary>Sets LayoutDirty on the document; DOM mutations call it, Core calls it e.g. after an image finished loading.</summary>
     public void MarkLayoutDirty() => SetFlag(NodeFlags.LayoutDirty);
+
+    private readonly List<Element> _topLayer = [];
+
+    /// <summary>The engine's focus (#1236): the focused element of this document; set by the engine.</summary>
+    public Func<Element?>? FocusedElement { get; set; }
+
+    /// <summary>Moves the focus to the element (null: to the document); set by the engine.</summary>
+    public Action<Element?>? FocusRequested { get; set; }
+
+    /// <summary>Whether the element can take the focus; set by the engine.</summary>
+    public Func<Element, bool>? IsFocusable { get; set; }
+
+    /// <summary>
+    /// The top layer (CSS Position 4, §3; #1236): modal dialogs and showing popovers, the last one on top. They are laid out
+    /// against the viewport and painted above everything else, each after its ::backdrop.
+    /// </summary>
+    public IReadOnlyList<Element> TopLayer => _topLayer;
+
+    /// <summary>Adds <paramref name="element"/> to the top of the top layer (it moves there if it was in it already).</summary>
+    public void AddToTopLayer(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        _topLayer.Remove(element);
+        _topLayer.Add(element);
+        element.MarkSubtreeStyleDirty();
+        MarkLayoutDirty();
+    }
+
+    /// <summary>Removes <paramref name="element"/> from the top layer; false if it was not in it.</summary>
+    public bool RemoveFromTopLayer(Element element)
+    {
+        if (!_topLayer.Remove(element))
+        {
+            return false;
+        }
+
+        element.MarkSubtreeStyleDirty();
+        MarkLayoutDirty();
+        return true;
+    }
+
+    /// <summary>The topmost modal dialog of the top layer that is connected, or null: it blocks the rest of the document.</summary>
+    public Element? BlockingModal
+    {
+        get
+        {
+            for (var i = _topLayer.Count - 1; i >= 0; i--)
+            {
+                var element = _topLayer[i];
+                if ((element.State & ElementState.Modal) != 0 && element.IsConnected)
+                {
+                    return element;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="node"/> is inert (HTML 6.3; #1236): it or an ancestor has the inert attribute, or a modal
+    /// dialog is open and the node is neither inside it nor inside a top-layer element above it. Inert nodes take no
+    /// clicks, no focus, no selection and are left out of the accessibility tree.
+    /// </summary>
+    public static bool IsInert(Node node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        for (Node? current = node; current is not null; current = current.ParentNode)
+        {
+            if (current is Element { IsHtml: true } element && element.HasAttribute("inert"))
+            {
+                return true;
+            }
+        }
+
+        var document = node as Document ?? node.OwnerDocument;
+        if (document?.BlockingModal is not { } modal)
+        {
+            return false;
+        }
+
+        // The document itself stays the target of what the blocked page receives.
+        if (node is Document)
+        {
+            return false;
+        }
+
+        var topLayer = document._topLayer;
+        for (var i = topLayer.IndexOf(modal); i < topLayer.Count; i++)
+        {
+            if (topLayer[i].Contains(node))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>Called by Core after a layout pass.</summary>
     public void ClearLayoutDirty() => ClearFlag(NodeFlags.LayoutDirty);
@@ -250,7 +383,9 @@ public sealed class Document : Node
         node.DetachFromParent();
         if (node.NodeDocument != this)
         {
+            var oldDocument = node.NodeDocument;
             node.SetNodeDocumentRecursive(this);
+            (oldDocument.CustomElementReactions ?? CustomElementReactions)?.Adopted(node, oldDocument);
         }
     }
 
@@ -312,9 +447,48 @@ public sealed class Document : Node
     }
 
     internal Element CreateElementCore(string? namespaceUri, string? prefix, string localName) =>
-        namespaceUri == Namespaces.Html && localName == HtmlNames.Template
-            ? new TemplateElement(this, prefix)
-            : new Element(this, namespaceUri, prefix, localName);
+        namespaceUri != Namespaces.Html ? new Element(this, namespaceUri, prefix, localName)
+        : localName == HtmlNames.Template ? new TemplateElement(this, prefix)
+        : localName == HtmlNames.Slot ? new SlotElement(this, prefix)
+        : new Element(this, namespaceUri, prefix, localName);
+
+    /// <summary>True once an element of this document got a shadow root: only then do mutations look at slots (fine seam).</summary>
+    public bool HasShadowRoots { get; internal set; }
+
+    internal HashSet<ShadowRoot> ShadowRootsWithDirtySheets { get; } = [];
+
+    /// <summary>The shadow roots whose style sheets changed since the last call (Core parses them again), in no order.</summary>
+    public IReadOnlyList<ShadowRoot> TakeShadowRootsWithDirtySheets()
+    {
+        if (ShadowRootsWithDirtySheets.Count == 0)
+        {
+            return [];
+        }
+
+        var roots = ShadowRootsWithDirtySheets.ToArray();
+        ShadowRootsWithDirtySheets.Clear();
+        return roots;
+    }
+
+    /// <summary>The DOM standard's "signal slots": the slots whose assigned nodes changed, fired as slotchange.</summary>
+    internal List<SlotElement> SignalSlots { get; } = [];
+
+    /// <summary>
+    /// Called when a slot joins the signal slots and none were pending: the script layer queues a mutation observer
+    /// microtask that calls <see cref="FireSlotChanges"/>.
+    /// </summary>
+    public Action? SlotChangeNeeded { get; set; }
+
+    /// <summary>Fires slotchange (bubbling) at every signalled slot, in order, and empties the list.</summary>
+    public void FireSlotChanges()
+    {
+        var slots = SignalSlots.ToArray();
+        SignalSlots.Clear();
+        foreach (var slot in slots)
+        {
+            slot.DispatchEvent(new Event("slotchange") { Bubbles = true, IsTrusted = true });
+        }
+    }
 
     private Document CreateTemplateContentsOwner()
     {
@@ -446,7 +620,7 @@ public sealed class DocumentType : Node
 }
 
 /// <summary>A document fragment; inserting it moves its children.</summary>
-public sealed class DocumentFragment : Node
+public class DocumentFragment : Node
 {
     internal DocumentFragment(Document document) : base(document, NodeType.DocumentFragment)
     {

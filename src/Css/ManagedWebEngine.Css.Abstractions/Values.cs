@@ -101,8 +101,8 @@ public sealed record CssCustomIdent(string Value) : CssValue;
 public sealed record CssFlex(float Value) : CssValue;
 
 /// <summary>
-/// A function with its comma-separated arguments: minmax() and repeat() of grid track lists, and the transform functions
-/// (name in lower case, e.g. "translatex").
+/// A function with its comma-separated arguments: minmax() and repeat() of grid track lists, the transform functions
+/// (name in lower case, e.g. "translatex") and the filter functions (e.g. "drop-shadow").
 /// </summary>
 public sealed record CssFunction(string Name, IReadOnlyList<CssValue> Arguments) : CssValue;
 
@@ -113,7 +113,8 @@ public enum WideKeyword : byte { Initial, Inherit, Unset }
 
 public enum ListSeparator : byte { Space, Comma, Slash }
 
-public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q }
+/// <summary>The length units; Cqw to CqMax are the container query units (#1242), resolved by the style engine.</summary>
+public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q, Cqw, Cqh, Cqi, Cqb, CqMin, CqMax }
 
 public enum AngleUnit : byte { Deg, Rad, Grad, Turn }
 
@@ -189,6 +190,13 @@ public enum Keyword : ushort
 
     // animations (none, normal, both and all above)
     Infinite, Reverse, Alternate, AlternateReverse, Forwards, Backwards, Running, Paused,
+
+    // list-style-type of the details element's summary (ticket #1235)
+    DisclosureOpen, DisclosureClosed,
+
+    // mix-blend-mode (normal above), isolation (auto and isolate above)
+    Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,
+    Hue, Saturation, Color, Luminosity,
 
     // clip-path and masks (border-box, padding-box and content-box above)
     MarginBox, FillBox, StrokeBox, ViewBox, NoClip, ClosestSide, FarthestSide, NonZero, EvenOdd, Alpha, Luminance, MatchSource,

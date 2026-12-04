@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- The stack bounds test reads the address of a local. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
+    <!-- The binary module builder (WasmModuleBuilder.cs). -->
+    <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+  </ItemGroup>
+</Project>

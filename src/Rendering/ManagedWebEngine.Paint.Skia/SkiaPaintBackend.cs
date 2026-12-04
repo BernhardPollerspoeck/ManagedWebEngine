@@ -90,6 +90,26 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 
                         open.Push(null);
                         break;
+                    case PushFilter filter:
+                        using (var imageFilter = EffectPainter.Filter(filter.Filters, SKShaderTileMode.Decal))
+                        using (var layerPaint = new SKPaint { ImageFilter = imageFilter })
+                        {
+                            canvas.SaveLayer(layerPaint);
+                        }
+
+                        open.Push(null);
+                        break;
+                    case PushBlend blend:
+                        using (var layerPaint = new SKPaint { BlendMode = EffectPainter.Blend(blend.Mode) })
+                        {
+                            canvas.SaveLayer(layerPaint);
+                        }
+
+                        open.Push(null);
+                        break;
+                    case DrawBackdrop backdrop:
+                        EffectPainter.DrawBackdrop(canvas, backdrop);
+                        break;
                     case PushTransform transform:
                         canvas.Save();
                         var m = transform.Matrix;
@@ -97,7 +117,7 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
                         canvas.Concat(in matrix);
                         open.Push(null);
                         break;
-                    case PopClip or PopOpacity or PopTransform or PopMask:
+                    case PopClip or PopOpacity or PopTransform or PopFilter or PopBlend or PopMask:
                         // A display list is always renderable: a pop without a push is ignored.
                         if (open.TryPop(out var popped))
                         {

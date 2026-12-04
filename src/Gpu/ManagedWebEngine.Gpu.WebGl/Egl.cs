@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Gpu.WebGl;
 /// </summary>
 internal sealed unsafe class Egl
 {
-    private const int EglNone = 0x3038, EglExtensions = 0x3055, EglRenderableType = 0x3040, EglOpenGlEs2Bit = 4, EglSurfaceType = 0x3033,
+    private const int EglNone = 0x3038, EglExtensions = 0x3055, EglRenderableType = 0x3040, EglOpenGlEs2Bit = 4, EglOpenGlEs3Bit = 0x40, EglSurfaceType = 0x3033,
         EglPbufferBit = 1, EglRedSize = 0x3024, EglGreenSize = 0x3023, EglBlueSize = 0x3022, EglAlphaSize = 0x3021, EglWidth = 0x3057,
         EglHeight = 0x3056, EglContextClientVersion = 0x3098, EglOpenGlEsApi = 0x30A0, EglPlatformSurfacelessMesa = 0x31DD,
         EglPlatformAngle = 0x3202, EglPlatformAngleType = 0x3203, EglPlatformAngleTypeD3D11 = 0x3208;
@@ -22,6 +22,9 @@ internal sealed unsafe class Egl
     private readonly bool _angleNames;
     private readonly nint _display;
     private readonly nint _config;
+
+    // A config that also renders OpenGL ES 3 (WebGL 2, #1221); zero where the display has none.
+    private readonly nint _config3;
     private readonly bool _surfaceless;
 
     private readonly delegate* unmanaged<byte*, nint> _getProcAddress;
@@ -86,6 +89,11 @@ internal sealed unsafe class Egl
         }
 
         _config = config;
+        configAttributes[1] = EglOpenGlEs2Bit | EglOpenGlEs3Bit;
+        if (chooseConfig(_display, configAttributes, &config, 1, &count) != 0 && count > 0)
+        {
+            _config3 = config;
+        }
     }
 
     /// <summary>The platform's EGL, or null if it does not load or has no display (then WebGL is off).</summary>
@@ -133,11 +141,19 @@ internal sealed unsafe class Egl
     public nint GlProcAddress(string name) =>
         NativeLibrary.TryGetExport(_gles, name, out var address) ? address : ProcAddress(name);
 
-    /// <summary>A new GLES 2 context that shares nothing (WebGL objects never cross contexts), with its surface.</summary>
-    public (nint Context, nint Surface)? CreateContext()
+    /// <summary>
+    /// A new GLES 2 context, or GLES 3 for WebGL 2, that shares nothing (WebGL objects never cross contexts), with its surface.
+    /// </summary>
+    public (nint Context, nint Surface)? CreateContext(int clientVersion = 2)
     {
-        int* attributes = stackalloc int[] { EglContextClientVersion, 2, EglNone };
-        var context = _createContext(_display, _config, 0, attributes);
+        var config = clientVersion == 3 ? _config3 : _config;
+        if (config == 0)
+        {
+            return null;
+        }
+
+        int* attributes = stackalloc int[] { EglContextClientVersion, clientVersion, EglNone };
+        var context = _createContext(_display, config, 0, attributes);
         if (context == 0)
         {
             return null;
@@ -147,7 +163,7 @@ internal sealed unsafe class Egl
         if (!_surfaceless)
         {
             int* pbuffer = stackalloc int[] { EglWidth, 1, EglHeight, 1, EglNone };
-            surface = _createPbufferSurface(_display, _config, pbuffer);
+            surface = _createPbufferSurface(_display, config, pbuffer);
             if (surface == 0)
             {
                 _destroyContext(_display, context);

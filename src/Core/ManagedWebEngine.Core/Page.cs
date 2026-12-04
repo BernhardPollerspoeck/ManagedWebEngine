@@ -244,6 +244,41 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     }
 
     /// <summary>
+    /// Esc (#1236; an open drop-down list takes it first): hides the topmost auto popover, or asks the topmost modal dialog
+    /// to close (cancel, then close). True when it did.
+    /// </summary>
+    private bool EscapeKey(BrowsingContext context, KeyInput key)
+    {
+        if (key.Action != KeyAction.Down || key.Key != "Escape" || _openSelect is not null || context.Document is not { } document)
+        {
+            return false;
+        }
+
+        // Manual popovers have no close watcher: Esc goes to the topmost auto popover or modal dialog below them.
+        var topLayer = document.TopLayer;
+        for (var i = topLayer.Count - 1; i >= 0; i--)
+        {
+            var top = topLayer[i];
+            if (Popovers.IsShowing(top) && Popovers.State(top) == "auto")
+            {
+                // The topmost auto popover of the top layer is the top of the auto popover stack.
+                Popovers.CloseTopmost(document);
+                UpdateCaret();
+                return true;
+            }
+
+            if (Dialogs.IsDialog(top) && Dialogs.IsModal(top))
+            {
+                Dialogs.RequestClose(top, null);
+                UpdateCaret();
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Keys go to the focused context (the one clicked last). While a text field has the focus it takes them (Page.Forms.cs);
     /// otherwise the arrow, page, Home, End and space keys (DOM key names; Shift+Space pages up) scroll the focused or last
     /// clicked scroll container, else the context's viewport; Tab and Shift+Tab move its focus, Enter on a focused link
@@ -257,7 +292,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         var context = _focusedContext ?? _top;
-        if (!FireKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
+        if (!FireKey(context, key) || EscapeKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
         {
             return;
         }
@@ -528,6 +563,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         switch (pointer.Action)
         {
             case PointerAction.Down when pointer.Button == MouseButton.Left:
+                // Light dismiss (#1236): a press outside closes the auto popovers it is not inside.
+                if (context.Document is { } pressedDocument)
+                {
+                    Popovers.LightDismiss(pressedDocument, target);
+                }
+
                 context.KeyScrollTarget = target as Element ?? target?.ParentElement;
                 _pressedLink = link;
                 _pressedContext = context;
@@ -707,10 +748,13 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         return LinkElement(node) is not null ? CursorKind.Pointer : node is Dom.Text ? CursorKind.Text : CursorKind.Default;
     }
 
-    /// <summary>The nearest <c>&lt;a href&gt;</c> or <c>&lt;area href&gt;</c> of <paramref name="node"/> or its ancestors.</summary>
+    /// <summary>
+    /// The nearest <c>&lt;a href&gt;</c> or <c>&lt;area href&gt;</c> of <paramref name="node"/> or its ancestors in the flat tree
+    /// (slotted content inside a shadow tree's link is part of that link).
+    /// </summary>
     internal static Element? LinkElement(Node? node)
     {
-        for (var current = node; current is not null; current = current.ParentNode)
+        for (var current = node; current is not null; current = current.FlatTreeParent)
         {
             if (current is Element { IsHtml: true } element && element.LocalName is HtmlNames.A or HtmlNames.Area
                 && element.HasAttribute(AttributeNames.Href))
@@ -952,6 +996,17 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var idsChanged = Canvases.Flush(_top.Descendants().Select(context => context.Document).OfType<Document>().ToHashSet());
         var reuseLayout = !requested && !_needsFrame && !idsChanged && !DocumentsNeedUpdate();
         LayOut(_top, Viewport, reuseLayout);
+        if (RunObservationSteps())
+        {
+            // An observer callback changed a document: the frame shows the change.
+            LayOut(_top, Viewport);
+        }
+
+        if (_top.Document is null || _top.Fragments is null)
+        {
+            return;
+        }
+
         var fragments = _top.Fragments!;
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);

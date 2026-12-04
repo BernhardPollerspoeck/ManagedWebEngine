@@ -5,7 +5,7 @@
 
 ![The demo window with the F12 inspector open: the start page rendered by ManagedWebEngine, the h1 selected in the DOM tree, highlighted in the page, and its matched CSS rules on the right](docs/images/demo-inspector.png)
 
-*The demo window (Avalonia) with the built-in F12 inspector: DOM tree, highlight in the page and matched CSS rules. Screenshot taken by the demo's own test on Avalonia's headless platform.*
+*The demo window (Avalonia) with the built-in F12 inspector: DOM tree, highlight in the page and matched CSS rules. Screenshot taken by the demo's own test on Avalonia's headless platform, through `tests/update-readme-images.sh`.*
 
 ManagedWebEngine is delivered as an SDK (NuGet packages) for embedding into .NET applications. It is not a finished browser.
 
@@ -20,15 +20,13 @@ ManagedWebEngine is delivered as an SDK (NuGet packages) for embedding into .NET
 
 ## Gallery
 
-Every image below was rendered by ManagedWebEngine itself from a reference page of the test suite, with the headless host, the embedded fonts and no manual editing:
+Every image below was rendered by ManagedWebEngine itself from a reference page of the test suite, with the headless host, the embedded fonts and no manual editing. One script regenerates all README images (the gallery and the demo window above) into `docs/images/`:
 
-```
-dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll \
-  render tests/reference-pages/backgrounds/gradient-hero.html --out docs/images/gradients.png \
-  --width 1024 --height 100 --scale 2 --full-page
+```bash
+tests/update-readme-images.sh
 ```
 
-(`--full-page` grows the viewport to the document's height, so each image ends where the page ends; the bidi page uses `--width 680`.)
+(It renders each page with `--width 1024 --height 100 --scale 2 --full-page`, the bidi page with `--width 680`; `--full-page` grows the viewport to the document's height, so each image ends where the page ends. The WebGPU page renders on the adapter the engine finds, SwiftShader where the machine has no GPU driver.)
 
 | | |
 |---|---|
@@ -38,22 +36,36 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 | **SVG images** as `<img>` and CSS background, rasterised at the size they are drawn (`svg-images/svg-images`) | **2D transforms:** rotate, translate, scale and skew (`transforms/transforms`) |
 | ![Mixed-direction Hebrew, Arabic and English text](docs/images/bidi.png) | ![CSS grid with explicit lines, spans and dense auto-placement](docs/images/grid.png) |
 | **Bidirectional text:** Hebrew and Arabic shaped with HarfBuzz, own UAX #9 bidi, `dir`, `bdo` and `bdi` (`bidi/mixed`) | **CSS grid:** explicit lines, spans, sparse and dense auto-placement, item alignment (`grid/spanning-items`) |
+| ![A bar chart and a line chart drawn on a 2D canvas](docs/images/canvas.png) | ![A textured cube rendered with WebGPU](docs/images/webgpu.png) |
+| **2D canvas:** a bar, a line and a doughnut chart drawn by a script, with gradients, dashed lines, shadows and text (`canvas/chart`) | **WebGPU:** a textured cube with a depth buffer, its matrix filled by a compute pass, through wgpu-native (`webgpu/cube`) |
+| ![clip-path shapes and masks](docs/images/clip-and-mask.png) | |
+| **clip-path and masks:** circle, polygon, inset, ellipse, path, xywh and rect shapes, a slanted hero, fade-out text, SVG icon masks, PNG alpha, luminance and composited masks (`effects/clip-and-mask`) | |
 
 ## What works today
 
-- **HTML:** parsing with AngleSharp into the engine's own DOM (WHATWG names and semantics), encoding sniffing, iframes (`src` and `srcdoc`, nested) in the same process.
-- **CSS cascade and values:** user-agent style sheet, author style sheets (inline and external), selectors and the dynamic pseudo-classes (`:hover`, `:focus`, ...), custom properties and `var()`, `calc()`, `min()`, `max()`, `clamp()`, `@media`, `@supports` and `@layer`, presentational hints of legacy HTML.
-- **Layout:** block and inline, flexbox, grid, tables (including collapsed borders and spans), floats, absolute and fixed positioning, stacking contexts and `z-index`, sizing keywords, inner scroll containers with scrollbars.
-- **Text:** HarfBuzz shaping, font fallback with embedded Noto fonts (Latin, Hebrew, Arabic, Mono), own UAX #14 line breaking and UAX #9 bidi, font variants and features, web fonts via `@font-face` (TTF, OTF, WOFF 1.0), text selection.
-- **Images and paint:** PNG, JPEG, GIF and WebP, SVG images, layered backgrounds and `background-clip: text`, linear, radial and conic gradients, box and text shadows, outlines, 2D transforms, `clip-path` with the basic shapes (`inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`, `xywh()`, `rect()`, with a reference box; it clips hit testing too), masks (`mask-image` with gradients, PNG and SVG images, `mask-size`, `-position`, `-repeat`, `-mode`, `-composite`, `-clip`, `-origin`, the `mask` shorthand and the `-webkit-mask-*` aliases), all painted with a SkiaSharp backend.
+- **HTML:** parsing with AngleSharp into the engine's own DOM (WHATWG names and semantics), encoding sniffing, iframes (`src` and `srcdoc`, nested; the `sandbox` attribute turns their scripts off).
+- **CSS cascade and values:** user-agent style sheet, author style sheets (inline and external), selectors and the dynamic pseudo-classes (`:hover`, `:focus`, ...), the form pseudo-classes (`:checked`, `:indeterminate`, `:default`, `:disabled`, `:enabled`, `:required`, `:optional`, `:read-only`, `:read-write`, `:placeholder-shown`, `:valid`, `:invalid`, `:in-range`, `:out-of-range`, `:user-valid`, `:user-invalid`), `:target`, `:lang()`, `:dir()`, `:has()` with relative selectors and `::placeholder`, custom properties and `var()`, `calc()`, `min()`, `max()`, `clamp()`, `@media`, `@supports` and `@layer`, native CSS nesting (`&`, implicit nesting, nested at-rules), container queries (`container-type`, `container-name`, `@container` with size conditions, the `cq*` units), presentational hints of legacy HTML.
+- **Shadow DOM:** `attachShadow` (open and closed, `delegatesFocus`, named and manual slot assignment), slots with `slotchange`, `assignedNodes`/`assignedElements`/`assign`, event retargeting with `composed` and `composedPath()`, `getRootNode`, style sheets per shadow root (`<style>`, `<link rel=stylesheet>` and constructable `CSSStyleSheet`s in `adoptedStyleSheets`), `:host`, `:host()`, `:host-context()` and `::slotted()` in the scoping cascade; style, layout, focus and the accessibility tree follow the flat tree. Not yet: declarative shadow DOM, `::part`.
+- **Layout:** block and inline, flexbox, grid, tables (including collapsed borders and spans), floats, absolute, fixed and sticky positioning, stacking contexts and `z-index`, sizing keywords, inner scroll containers with scrollbars.
+- **Text:** HarfBuzz shaping, font fallback with embedded Noto fonts (Latin, Hebrew, Arabic, Mono), own UAX #14 line breaking and UAX #9 bidi, font variants and features, web fonts via `@font-face` (TTF, OTF, WOFF 1.0), text selection with copy.
+- **Images and paint:** PNG, JPEG, GIF and WebP, SVG images, layered backgrounds and `background-clip: text`, linear, radial and conic gradients, box and text shadows, outlines, 2D transforms, CSS filters (`filter` and `backdrop-filter` with blur, brightness, contrast, grayscale, hue-rotate, invert, opacity, saturate, sepia and drop-shadow; no SVG `<filter>` references), `mix-blend-mode` (all blend modes) and `isolation`, `clip-path` with the basic shapes (`inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`, `xywh()`, `rect()`, with a reference box; it clips hit testing too), masks (`mask-image` with gradients, PNG and SVG images, `mask-size`, `-position`, `-repeat`, `-mode`, `-composite`, `-clip`, `-origin`, the `mask` shorthand and the `-webkit-mask-*` aliases; no references to SVG `<clipPath>` or `<mask>` elements), all painted with a SkiaSharp backend; a compositor that recomposes layers (transform, opacity, clip) without repainting.
 - **Animations:** CSS transitions and `@keyframes` animations (`clip-path` shapes of the same kind interpolate).
-- **Forms:** form controls are rendered, text fields can be edited (caret, selection, clipboard).
-- **Scripting:** Jint runs classic scripts (inline, external, `defer`, `async`) and ES modules (`import`, dynamic `import()`, inline import maps) with time, statement, memory and recursion limits; `console`, timers, `queueMicrotask`; first DOM bindings for `document`, nodes, elements, text and selector queries (`querySelector`, `getElementById`, ...). No events and no Window APIs for scripts yet.
-- **Networking:** HTTP and HTTPS on the runtime's `HttpClient`, an in-memory cookie jar (RFC 6265bis), an in-memory HTTP cache (RFC 9111 subset), a proxy per page.
-- **Accessibility:** an accessibility tree with roles (HTML-AAM, ARIA), accessible names (accname 1.2), states and bounds.
-- **Process model:** the engine can run out of process in its own renderer program (named pipe or Unix domain socket, frames in shared memory).
-- **Tooling:** a headless host that renders pages to PNG, a minimal Chrome DevTools Protocol (CDP) server, an MCP server so AI agents can use the engine as their browser, and a test browser as a web host.
-- **Avalonia controls:** `WebView` (navigation, history, events, zoom) and `DevToolsView` (the F12 inspector), both as NuGet packages, plus a demo desktop app.
+- **Forms:** text fields, text areas, checkboxes, radio buttons, buttons and selects are rendered (or styled freely with `appearance: none`); text fields can be edited (caret, selection, clipboard); forms are submitted (GET and POST).
+- **Interaction:** `pointer-events: none` lets clicks, hover, the cursor and `elementFromPoint` go through to what is below; `<details>`/`<summary>` open and close by click, Enter and Space, with the `open` attribute, the `toggle` event, the disclosure triangle and exclusive accordions by `name`.
+- **Dialogs and popovers:** `<dialog>` with `show()`, `showModal()`, `close()`, `requestClose()`, `returnValue` and the `cancel` and `close` events; `form method=dialog`; the popover API (`popover=auto` and `manual`, `showPopover()`, `hidePopover()`, `togglePopover()`, `beforetoggle` and `toggle`, `popovertarget` buttons, light dismiss and Esc); a top layer painted above everything with `::backdrop`; the `inert` attribute and the inert page behind a modal dialog (no clicks, no focus, no selection, not in the accessibility tree); `:modal` and `:popover-open`.
+- **Graphics:** the 2D canvas (paths, `Path2D`, gradients, patterns, shadows, composite operations, text, `ImageData`, `ImageBitmap`, `toDataURL`/`toBlob`); WebGL 1 on OpenGL ES through EGL (Mesa on Linux, ANGLE on Windows) with WebGL's own validation layer in front of the driver; WebGPU on wgpu-native (Vulkan, or GL as fallback) with render and compute pipelines. Without a driver WebGL and WebGPU are off and everything else works.
+- **Media:** `<video>` and `<audio>` with their JavaScript API and the engine's own controls, played by the operating system's player: GStreamer on Linux, Media Foundation on Windows (hardware decoding, A/V sync). A missing GStreamer codec plugin shows a hint with the installation page of the distribution.
+- **Scripting and DOM bindings:** Jint runs classic scripts (inline, external, `defer`, `async`) and ES modules (`import`, dynamic `import()`, inline import maps) with time, statement, memory and recursion limits; `console`, timers, `queueMicrotask`; the DOM bindings for `document`, nodes, elements, text, selector queries, `innerHTML`/`outerHTML`, `insertAdjacentHTML`, `element.style`, `dataset`, `MutationObserver` and `DOMException`.
+- **Custom elements:** `customElements` (`define`, `get`, `getName`, `whenDefined`, `upgrade`), autonomous custom elements (`class extends HTMLElement`) and customized built-in elements (`extends: 'button'`, `is`, `document.createElement(name, {is})`), upgrades in document order, `connectedCallback`, `disconnectedCallback`, `adoptedCallback` and `attributeChangedCallback` with `observedAttributes`, and the `:defined` pseudo-class. A throwing constructor is reported to the console and leaves the element failed. Not yet: form-associated custom elements (`ElementInternals`) and scoped registries.
+- **Events:** `EventTarget`, the event interfaces and `on*` handlers and attributes; mouse, keyboard, focus, input and loading events (`DOMContentLoaded`, `load`) fired from the host's input and the page's load.
+- **Window APIs and web APIs:** `getComputedStyle`, element geometry, scrolling, `requestAnimationFrame`, `matchMedia`, `navigator`, `location` and `history`; `fetch` with `Headers`, `Request`, `Response`, `FormData`, `URLSearchParams`, `URL`, `Blob` and `File`, `TextEncoder`/`TextDecoder`, `XMLHttpRequest` (asynchronous), `WebSocket`; dedicated workers, `MessageChannel` and service workers; `IntersectionObserver` (root element, document or viewport, `rootMargin`, thresholds, through scroll containers, clipping boxes and same-process iframes), `ResizeObserver` (content, border and device-pixel content box, the loop limit error in the console) and `requestIdleCallback` with `timeout`, so lazy loading, infinite scrolling and scroll-triggered effects work; an `<img>` whose `src` a script sets loads and fires `load` or `error`.
+- **Web Crypto:** `crypto.getRandomValues` and `crypto.randomUUID` everywhere; in secure contexts (https, loopback, file) `crypto.subtle` with SHA-1/256/384/512, HMAC, AES-GCM/CBC/CTR/KW, PBKDF2, HKDF, ECDSA and ECDH (P-256, P-384, P-521), RSASSA-PKCS1-v1_5, RSA-PSS and RSA-OAEP: generate, import and export (raw, JWK, SPKI, PKCS #8), encrypt and decrypt, sign and verify, derive, wrap and unwrap, on the runtime's cryptography; keys survive `postMessage` and IndexedDB, in windows and workers.
+- **Networking and security:** HTTP and HTTPS on the runtime's `HttpClient`, an in-memory cookie jar (RFC 6265bis), an in-memory HTTP cache (RFC 9111 subset), a proxy per page; the same-origin policy, referrer policies, CORS (preflights and their cache, credentials, exposed headers), Content Security Policy (CSP Level 3), mixed content blocking and upgrading, HSTS, and a URL check the host plugs in (for example Safe Browsing) with a warning page.
+- **Storage:** `localStorage` and `sessionStorage` with storage events, `document.cookie`, IndexedDB and the Cache API; in memory, or in files per origin (the demo keeps them in its app-data folder).
+- **Accessibility:** an accessibility tree with roles (HTML-AAM, ARIA), accessible names (accname 1.2), states and bounds; the Avalonia `WebView` exposes it to screen readers.
+- **Process model and sandbox:** the engine can run out of process: one renderer process per page (named pipe or Unix domain socket, frames in shared memory) and one shared network process; a crashed or hung renderer shows a crash page with Reload. Renderers are sandboxed: on Windows in an AppContainer and a job object, on Linux in their own namespaces with a seccomp-bpf filter. Site isolation puts cross-site iframes into renderer processes of their own.
+- **Tooling:** a headless host that renders pages to PNG, a Chrome DevTools Protocol (CDP) server that Playwright attaches to (`connectOverCDP`), an MCP server so AI agents can use the engine as their browser, a test browser as a web host, and the native F12 inspector with the Elements, Console, Network and Sources (JavaScript debugger with breakpoints and steps) tabs.
+- **Avalonia controls:** `WebView` (navigation, history, events, zoom, screen readers, crash page) and `DevToolsView` (the F12 inspector), both as NuGet packages, plus a demo desktop app.
 
 ## Quick start
 
@@ -107,10 +119,11 @@ flowchart LR
         direction TB
         Net[Net] ~~~ Html[Html] ~~~ Css[Css] ~~~ Script[Script]
         Text[Text] ~~~ Images[Images] ~~~ Layout[Layout] ~~~ Paint[Paint]
+        Gpu[Gpu] ~~~ Media[Media] ~~~ WebApi[WebApi] ~~~ UrlCheck[UrlCheck] ~~~ Sandbox[Sandbox]
     end
     Dom[(Own DOM)]
     Core[Core: pipeline and event loop]
-    Impl["Implementations: HttpClient, Cookies, Cache, AngleSharp, Jint, HarfBuzz, Unicode, Skia, Svg, Layout"]
+    Impl["Implementations: HttpClient, Cookies, Cache, AngleSharp, Jint, HarfBuzz, Unicode, Skia, Svg, Layout, Compositor, WebGPU (wgpu), WebGL (EGL), Storage, GStreamer, Media Foundation, Security, Accessibility, Ipc, Sandbox (Windows, Linux)"]
     HostMsg[[Host messages]]
     Hosts["Hosts: Headless and CDP, Avalonia WebView and DevTools, Demo, Web host, MCP"]
 
@@ -119,35 +132,41 @@ flowchart LR
     Impl -. implement .-> Contracts
     Core --> HostMsg
     Hosts --> HostMsg
-    HostMsg -. optional .- Renderer[Renderer process over IPC]
+    HostMsg -. optional .- Renderer["Renderer processes over IPC (sandboxed, one per page or cross-site frame)"]
+    Renderer --> Network[Network process]
 ```
 
 The full design, the contracts and the dependency graph are in [docs/architecture/contracts.md](docs/architecture/contracts.md).
 
 ## Conformance
 
-Snapshot of the committed baselines as of 2026-12-02:
+Snapshot of the committed baselines as of 2026-12-04:
 
-| Suite | Passed |
-|---|---|
-| [html5lib tree construction](tests/data/html5lib-tests) | **1704 of 1784** (95.5 %) |
-| [WPT reftests](tests/data/wpt) (CSS2, backgrounds, flexbox, grid, text decoration, values; without JavaScript) | **2372 of 6728** (35.3 %) |
+| Suite | Passed | Runs in |
+|---|---|---|
+| [html5lib tree construction](tests/data/html5lib-tests) | **1704 of 1784** (95.5 %) | every run |
+| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, values, nesting, container queries, masking; the reftests of `dom/` and `html/dom`, scripts included) | **3575 of 9334** (38.3 %) | every run |
+| [WPT testharness.js](tests/data/wpt), `dom/events` (its `.any.js` and `.window.js` tests included) | **0 of 176** subtests (0.0 %) | every run |
+| [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone and BroadcastChannel | **0 of 5240** subtests (0.0 %) | nightly only |
+| [test262](tests/data/test262) (`language` and `built-ins`) | **44859 of 46373** (96.7 %) | nightly only |
+| [Acid2](tests/data/acid/acid2) | **not passed** (288047 of 480000 pixels differ, autotest run of 2026-12-04) | every run |
 
-`tests/run-autotest.sh` runs all suites and writes the numbers to `artifacts/autotest/report.md`. The nightly workflow ([ci/github-actions/nightly.yml](ci/github-actions/nightly.yml), daily once the owner has activated it, see [ci/github-actions/README.md](ci/github-actions/README.md)) runs them with the full git history and adds the conformance history: the passed share of each suite over time, drawn from the history of the baseline files, as `conformance-history.csv` and one SVG chart per suite.
+`tests/run-autotest.sh` runs the suites of every run and writes the numbers to `artifacts/autotest/report.md`; the rows marked "nightly only" come from `tests/run-autotest.sh --test262 --wpt-testharness-all`, which the nightly workflow ([ci/github-actions/nightly.yml](ci/github-actions/nightly.yml), daily once the owner has activated it, see [ci/github-actions/README.md](ci/github-actions/README.md)) runs. The nightly run also adds the conformance history: the passed share of each suite over time, drawn from the history of the baseline files, as `conformance-history.csv` and one SVG chart per suite.
 
 ## Roadmap
 
-Not done yet, being worked on:
+Not done yet, from [browser-engine-plan.md](browser-engine-plan.md) and the open epics:
 
-- DOM events and the rest of the DOM bindings (`addEventListener`, `innerHTML`, `element.style`, ...)
-- Window APIs for scripts
-- `fetch` and `XMLHttpRequest`
-- Playwright via CDP (`connectOverCDP`)
-- Security: same-origin policy, CORS, CSP
-- Web APIs: storage, workers, WebSockets
-- Graphics: canvas, WebGL, WebGPU
-- Media and DRM
-- Sandboxing of the renderer process
+- **Graphics:** WebGL 2.
+- **Media and DRM:** Media Source Extensions (MSE); Encrypted Media Extensions with Clear Key, then PlayReady through Media Foundation on Windows; Widevine later, if Google agrees.
+- **Process model:** a GPU process, next to the renderer and network processes.
+- **Own building blocks:** a JavaScript engine of our own that compiles to IL, our own HTTP/1.1, HTTP/2 and TLS, our own HTML and CSS parsers, each behind the existing contracts.
+- **WebAssembly:** in progress: an own compiler from WebAssembly to IL (the 2.0 core is in; SIMD, exceptions, threads, GC, tail calls and the JS API follow).
+- **Web APIs:** WebRTC (libdatachannel), passkeys (WebAuthn, with the Windows system API and libfido2 on Linux).
+- **Internationalization.**
+- **DevTools and agents:** the Performance and Memory tabs of F12, the engine rendering the Chrome DevTools frontend itself; per-domain permissions and confirmation before actions for agents.
+- **Built in natively:** an ad blocker and a password manager (no WebExtensions API).
+- **More conformance:** Acid1 and Acid3, WebAssembly spec tests, Speedometer, JetStream and MotionMark.
 
 ## Contributing
 

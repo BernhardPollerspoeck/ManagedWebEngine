@@ -63,6 +63,9 @@ internal sealed class NodeWrapper : TargetWrapper
 
     public Node Node { get; }
 
+    /// <summary>Gives the wrapper the prototype of a custom element's class (its upgrade, HTML 4.13.5).</summary>
+    public void SetInterfacePrototype(ObjectInstance prototype) => Prototype = prototype;
+
     public NodeListWrapper? ChildNodes { get; set; }
 
     public HtmlCollectionWrapper? Children { get; set; }

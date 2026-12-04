@@ -1,5 +1,6 @@
 using Jint;
 using Jint.Native;
+using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
@@ -10,7 +11,9 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// HTMLMediaElement, HTMLVideoElement and HTMLAudioElement of a realm with a document (#1202): the attributes, methods and
 /// constants of the standard on the host's media state (<see cref="IScriptHost.GetMediaState"/>,
 /// <see cref="IScriptHost.MediaCommand"/>), with MediaError and TimeRanges. The interfaces are written in JavaScript
-/// (<see cref="Source"/>); the events come from the host as tasks.
+/// (<see cref="Source"/>); the events come from the host as tasks. Media Source Extensions (#1205): MediaSource, SourceBuffer,
+/// SourceBufferList and <c>URL.createObjectURL(mediaSource)</c> over the host's media source
+/// (<see cref="IScriptHost.CreateMediaSource"/>, <see cref="IScriptHost.CreateObjectUrl"/>); bytes cross as binary strings.
 /// </summary>
 internal sealed class MediaBindings
 {
@@ -166,6 +169,200 @@ internal sealed class MediaBindings
           };
           Audio.prototype = HTMLAudioElement.prototype;
           define('Audio', Audio);
+
+          // Media Source Extensions (#1205): MediaSource, SourceBuffer and SourceBufferList over the host's media source.
+          const secret = {};
+          const handlers = (C, names) => {
+            for (const name of names) {
+              const slot = Symbol(name);
+              Object.defineProperty(C.prototype, 'on' + name, {
+                get() { return this[slot] ? this[slot].handler : null; },
+                set(value) {
+                  if (this[slot]) this.removeEventListener(name, this[slot].listener);
+                  if (typeof value !== 'function') { this[slot] = null; return; }
+                  const listener = function (e) { if (value.call(this, e) === false) e.preventDefault(); };
+                  this[slot] = { handler: value, listener };
+                  this.addEventListener(name, listener);
+                },
+                enumerable: true, configurable: true,
+              });
+            }
+          };
+          const fire = (target, type) => target.dispatchEvent(new Event(type));
+          const later = (action) => setTimeout(action, 0);
+          const invalid = (iface, what, why) => new DOMException(`Failed to ${what} on '${iface}': ${why}`, 'InvalidStateError');
+
+          const lists = new WeakMap();
+          class SourceBufferList extends EventTarget {
+            constructor(token) { if (token !== secret) throw new TypeError('Illegal constructor'); super(); lists.set(this, []); }
+            get length() { return L(this).length; }
+            [Symbol.iterator]() { return L(this).slice()[Symbol.iterator](); }
+          }
+          const L = (list) => { const l = lists.get(list); if (l === undefined) throw new TypeError('Illegal invocation'); return l; };
+          const relist = (list, items) => {
+            const old = L(list).length;
+            lists.set(list, items);
+            for (let i = 0; i < Math.max(old, items.length); i++) {
+              if (i < items.length) Object.defineProperty(list, i, { value: items[i], enumerable: true, configurable: true });
+              else delete list[i];
+            }
+          };
+          tag(SourceBufferList, 'SourceBufferList');
+          handlers(SourceBufferList, ['addsourcebuffer', 'removesourcebuffer']);
+          define('SourceBufferList', SourceBufferList);
+
+          const sources = new WeakMap();
+          const M = (o) => { const s = sources.get(o); if (s === undefined) throw new TypeError('Illegal invocation'); return s; };
+          const anyUpdating = (s) => L(s.list).some((b) => B(b).h.updating());
+          class MediaSource extends EventTarget {
+            constructor() {
+              super();
+              const s = { h: null, list: new SourceBufferList(secret), active: new SourceBufferList(secret) };
+              sources.set(this, s);
+              s.h = native.createMediaSource((type) => {
+                if (type === 'sourceclose') {
+                  for (const b of L(s.list)) B(b).removed = true;
+                  relist(s.list, []);
+                  relist(s.active, []);
+                }
+                fire(this, type);
+              });
+            }
+            static isTypeSupported(type) { return native.isTypeSupported(String(type)); }
+            get sourceBuffers() { return M(this).list; }
+            get activeSourceBuffers() { return M(this).active; }
+            get readyState() { const h = M(this).h; return h ? h.readyState() : 'closed'; }
+            get duration() { const h = M(this).h; return h ? h.duration() : NaN; }
+            set duration(value) {
+              const s = M(this);
+              value = +value;
+              if (Number.isNaN(value) || value < 0) throw new TypeError(`Failed to set the 'duration' property on 'MediaSource': The value provided (${value}) is negative or NaN.`);
+              if (this.readyState !== 'open') throw invalid('MediaSource', "set the 'duration' property", "The MediaSource's readyState is not 'open'.");
+              if (anyUpdating(s)) throw invalid('MediaSource', "set the 'duration' property", 'The \'updating\' attribute is true on one or more of this MediaSource\'s SourceBuffers.');
+              s.h.setDuration(value);
+            }
+            addSourceBuffer(type) {
+              const s = M(this);
+              type = String(type);
+              if (type === '') throw new TypeError("Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is empty.");
+              if (!native.isTypeSupported(type)) throw new DOMException(`Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided ('${type}') is unsupported.`, 'NotSupportedError');
+              if (this.readyState !== 'open') throw invalid('MediaSource', "execute 'addSourceBuffer'", "The MediaSource's readyState is not 'open'.");
+              const buffer = make(SourceBuffer, null);
+              const h = s.h.addSourceBuffer(type, (eventType) => fire(buffer, eventType));
+              if (typeof h === 'string') throw new DOMException(`Failed to execute 'addSourceBuffer' on 'MediaSource': ${type}`, h);
+              buffers.set(buffer, { h, source: this, removed: false, mode: 'segments' });
+              relist(s.list, [...L(s.list), buffer]);
+              relist(s.active, [...L(s.active), buffer]);
+              later(() => { fire(s.list, 'addsourcebuffer'); fire(s.active, 'addsourcebuffer'); });
+              return buffer;
+            }
+            removeSourceBuffer(buffer) {
+              const s = M(this);
+              if (!(buffer instanceof SourceBuffer)) throw new TypeError("Failed to execute 'removeSourceBuffer' on 'MediaSource': parameter 1 is not of type 'SourceBuffer'.");
+              if (!L(s.list).includes(buffer)) throw new DOMException("Failed to execute 'removeSourceBuffer' on 'MediaSource': The SourceBuffer provided is not contained in this MediaSource.", 'NotFoundError');
+              const b = B(buffer);
+              const wasUpdating = b.h.updating();
+              s.h.removeSourceBuffer(b.h);
+              b.removed = true;
+              if (wasUpdating) { fire(buffer, 'abort'); fire(buffer, 'updateend'); }
+              relist(s.list, L(s.list).filter((x) => x !== buffer));
+              relist(s.active, L(s.active).filter((x) => x !== buffer));
+              later(() => { fire(s.list, 'removesourcebuffer'); fire(s.active, 'removesourcebuffer'); });
+            }
+            endOfStream(error = undefined) {
+              const s = M(this);
+              if (error !== undefined && error !== 'network' && error !== 'decode') throw new TypeError(`Failed to execute 'endOfStream' on 'MediaSource': The provided value '${error}' is not a valid enum value of type EndOfStreamError.`);
+              if (this.readyState !== 'open') throw invalid('MediaSource', "execute 'endOfStream'", "The MediaSource's readyState is not 'open'.");
+              if (anyUpdating(s)) throw invalid('MediaSource', "execute 'endOfStream'", 'The \'updating\' attribute is true on one or more of this MediaSource\'s SourceBuffers.');
+              s.h.endOfStream(error === undefined ? null : error);
+            }
+          }
+          tag(MediaSource, 'MediaSource');
+          handlers(MediaSource, ['sourceopen', 'sourceended', 'sourceclose']);
+          define('MediaSource', MediaSource);
+
+          const buffers = new WeakMap();
+          const B = (o) => { const b = buffers.get(o); if (b === undefined) throw new TypeError('Illegal invocation'); return b; };
+          const usable = (buffer, what) => {
+            const b = B(buffer);
+            if (b.removed) throw invalid('SourceBuffer', what, 'This SourceBuffer has been removed from the parent media source.');
+            if (b.h.updating()) throw invalid('SourceBuffer', what, 'This SourceBuffer is still processing an \'appendBuffer\' or \'remove\' operation.');
+            return b;
+          };
+          const toBinary = (data) => {
+            let bytes;
+            if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+            else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            else throw new TypeError("Failed to execute 'appendBuffer' on 'SourceBuffer': No function was found that matched the signature provided.");
+            let text = '';
+            for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+            return text;
+          };
+          class SourceBuffer extends EventTarget {
+            constructor() { if (!internal) throw new TypeError('Illegal constructor'); super(); }
+            get mode() { return B(this).mode; }
+            set mode(value) {
+              value = String(value);
+              if (value !== 'segments' && value !== 'sequence') return;
+              const b = usable(this, "set the 'mode' property");
+              b.mode = value;
+            }
+            get updating() { const b = B(this); return !b.removed && b.h.updating(); }
+            get buffered() {
+              const b = B(this);
+              if (b.removed) throw invalid('SourceBuffer', "read the 'buffered' property", 'This SourceBuffer has been removed from the parent media source.');
+              return make(TimeRanges, b.h.buffered());
+            }
+            get timestampOffset() { return B(this).h.timestampOffset(); }
+            set timestampOffset(value) {
+              value = +value;
+              if (!Number.isFinite(value)) throw new TypeError("Failed to set the 'timestampOffset' property on 'SourceBuffer': The provided double value is non-finite.");
+              const b = usable(this, "set the 'timestampOffset' property");
+              b.h.setTimestampOffset(value);
+            }
+            appendBuffer(data) {
+              const b = usable(this, "execute 'appendBuffer'");
+              b.h.append(toBinary(data));
+            }
+            remove(start, end) {
+              const b = usable(this, "execute 'remove'");
+              start = +start;
+              end = +end;
+              const duration = b.source.duration;
+              if (Number.isNaN(duration) || !(start >= 0) || start > duration) throw new TypeError(`Failed to execute 'remove' on 'SourceBuffer': The start provided (${start}) is outside the range (0, ${duration}).`);
+              if (!(end > start) || Number.isNaN(end)) throw new TypeError(`Failed to execute 'remove' on 'SourceBuffer': The end value provided (${end}) must be greater than the start value provided (${start}).`);
+              b.h.remove(start, end);
+            }
+            abort() {
+              const b = B(this);
+              if (b.removed) throw invalid('SourceBuffer', "execute 'abort'", 'This SourceBuffer has been removed from the parent media source.');
+              if (b.source.readyState !== 'open') throw invalid('SourceBuffer', "execute 'abort'", "The parent media source's readyState is not 'open'.");
+              // Reset parser state always; abort and updateend only for a running append.
+              const updating = b.h.updating();
+              b.h.abort();
+              if (updating) { fire(this, 'abort'); fire(this, 'updateend'); }
+            }
+          }
+          tag(SourceBuffer, 'SourceBuffer');
+          handlers(SourceBuffer, ['updatestart', 'update', 'updateend', 'error', 'abort']);
+          define('SourceBuffer', SourceBuffer);
+
+          // URL.createObjectURL(mediaSource) and URL.revokeObjectURL(url).
+          if (typeof g.URL === 'function') {
+            Object.defineProperty(g.URL, 'createObjectURL', {
+              value: function createObjectURL(obj) {
+                if (!(obj instanceof MediaSource)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+                const url = native.createObjectURL(M(obj).h);
+                if (url === null) throw new DOMException("Failed to execute 'createObjectURL' on 'URL': Object URLs are not available.", 'NotSupportedError');
+                return url;
+              },
+              writable: true, enumerable: true, configurable: true,
+            });
+            Object.defineProperty(g.URL, 'revokeObjectURL', {
+              value: function revokeObjectURL(url) { native.revokeObjectURL(String(url)); },
+              writable: true, enumerable: true, configurable: true,
+            });
+          }
         })
         """;
 
@@ -212,7 +409,114 @@ internal sealed class MediaBindings
             return JsValue.Undefined;
         }));
         native.Set("canPlayType", new ClrFunction(engine, "canPlayType", (_, args) => host.CanPlayMediaType(TypeConverter.ToString(args[0]))));
+        native.Set("isTypeSupported", new ClrFunction(engine, "isTypeSupported", (_, args) => host.IsMediaSourceTypeSupported(TypeConverter.ToString(args[0]))));
+        native.Set("createMediaSource", new ClrFunction(engine, "createMediaSource", (_, args) =>
+            host.CreateMediaSource(new JintRealm.JintCallback(args[0], [], null)) is { } source ? MediaSourceHandle(engine, source) : JsValue.Null));
+        native.Set("createObjectURL", new ClrFunction(engine, "createObjectURL", (_, args) =>
+        {
+            if (args[0] is not ObjectInstance handle || !Sources.TryGetValue(handle, out var source))
+            {
+                return JsValue.Null;
+            }
+
+            try
+            {
+                return host.CreateObjectUrl(source);
+            }
+            catch (NotSupportedException)
+            {
+                return JsValue.Null;
+            }
+        }));
+        native.Set("revokeObjectURL", new ClrFunction(engine, "revokeObjectURL", (_, args) =>
+        {
+            host.RevokeObjectUrl(TypeConverter.ToString(args[0]));
+            return JsValue.Undefined;
+        }));
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
+    }
+
+    // The host's media sources by their handles (a handle is a plain object of functions, so createObjectURL finds its source).
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ObjectInstance, IScriptMediaSource> Sources = new();
+
+    /// <summary>{ readyState(), duration(), setDuration(v), addSourceBuffer(type, onEvent), removeSourceBuffer(h), endOfStream(error) }.</summary>
+    private static JsObject MediaSourceHandle(Engine engine, IScriptMediaSource source)
+    {
+        var handle = new JsObject(engine);
+        var buffers = new System.Runtime.CompilerServices.ConditionalWeakTable<ObjectInstance, IScriptSourceBuffer>();
+        handle.Set("readyState", new ClrFunction(engine, "readyState", (_, _) => source.ReadyState));
+        handle.Set("duration", new ClrFunction(engine, "duration", (_, _) => source.Duration));
+        handle.Set("setDuration", new ClrFunction(engine, "setDuration", (_, args) =>
+        {
+            source.Duration = TypeConverter.ToNumber(args[0]);
+            return JsValue.Undefined;
+        }));
+        handle.Set("addSourceBuffer", new ClrFunction(engine, "addSourceBuffer", (_, args) =>
+        {
+            IScriptSourceBuffer buffer;
+            try
+            {
+                buffer = source.AddSourceBuffer(TypeConverter.ToString(args[0]), new JintRealm.JintCallback(args[1], [], null));
+            }
+            catch (NotSupportedException)
+            {
+                return "NotSupportedError";
+            }
+            catch (InvalidOperationException)
+            {
+                return "InvalidStateError";
+            }
+
+            var bufferHandle = SourceBufferHandle(engine, buffer);
+            buffers.Add(bufferHandle, buffer);
+            return bufferHandle;
+        }));
+        handle.Set("removeSourceBuffer", new ClrFunction(engine, "removeSourceBuffer", (_, args) =>
+        {
+            if (args[0] is ObjectInstance bufferHandle && buffers.TryGetValue(bufferHandle, out var buffer))
+            {
+                source.RemoveSourceBuffer(buffer);
+            }
+
+            return JsValue.Undefined;
+        }));
+        handle.Set("endOfStream", new ClrFunction(engine, "endOfStream", (_, args) =>
+        {
+            source.EndOfStream(args[0].IsNull() || args[0].IsUndefined() ? null : TypeConverter.ToString(args[0]));
+            return JsValue.Undefined;
+        }));
+        Sources.Add(handle, source);
+        return handle;
+    }
+
+    /// <summary>{ updating(), buffered(), timestampOffset(), setTimestampOffset(v), append(binary), remove(start, end), abort() }.</summary>
+    private static JsObject SourceBufferHandle(Engine engine, IScriptSourceBuffer buffer)
+    {
+        var handle = new JsObject(engine);
+        handle.Set("updating", new ClrFunction(engine, "updating", (_, _) => buffer.Updating));
+        handle.Set("buffered", new ClrFunction(engine, "buffered", (_, _) => new JsArray(engine, [.. buffer.Buffered.Select(value => (JsValue)value)])));
+        handle.Set("timestampOffset", new ClrFunction(engine, "timestampOffset", (_, _) => buffer.TimestampOffset));
+        handle.Set("setTimestampOffset", new ClrFunction(engine, "setTimestampOffset", (_, args) =>
+        {
+            buffer.TimestampOffset = TypeConverter.ToNumber(args[0]);
+            return JsValue.Undefined;
+        }));
+        handle.Set("append", new ClrFunction(engine, "append", (_, args) =>
+        {
+            buffer.AppendBuffer(System.Text.Encoding.Latin1.GetBytes(TypeConverter.ToString(args[0])));
+            return JsValue.Undefined;
+        }));
+        handle.Set("remove", new ClrFunction(engine, "remove", (_, args) =>
+        {
+            buffer.Remove(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
+            return JsValue.Undefined;
+        }));
+        handle.Set("abort", new ClrFunction(engine, "abort", (_, _) =>
+        {
+            buffer.Abort();
+            return JsValue.Undefined;
+        }));
+        return handle;
     }
 }

@@ -77,7 +77,12 @@ internal sealed partial class DomBindings
         Method(node, "replaceChild", 2, (t, args) =>
             Wrap(This<Node>(t).ReplaceChild(ToNode(args, 0, "replaceChild"), ToNode(args, 1, "replaceChild"))));
         Method(node, "cloneNode", 0, (t, args) =>
-            Wrap(This<Node>(t).CloneNode(args.Length > 0 && TypeConverter.ToBoolean(args[0]))));
+        {
+            var clone = This<Node>(t).CloneNode(args.Length > 0 && TypeConverter.ToBoolean(args[0]));
+            // The copies are created without the synchronous custom elements flag: a defined one is upgraded afterwards.
+            EnqueueUpgrades(clone);
+            return Wrap(clone);
+        });
         Method(node, "contains", 1, (t, args) => This<Node>(t).Contains(ToNullableNode(args, 0, "contains")));
         Method(node, "isSameNode", 1, (t, args) => This<Node>(t) == ToNullableNode(args, 0, "isSameNode"));
     }

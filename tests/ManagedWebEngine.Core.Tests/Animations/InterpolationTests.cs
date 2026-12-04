@@ -93,6 +93,26 @@ public sealed class InterpolationTests
     }
 
     [Fact]
+    public void Filter_lists_interpolate_per_function_and_none_as_initial_values()
+    {
+        IReadOnlyList<FilterFunction> from = [new FilterFunction(FilterKind.Blur, 0), new FilterFunction(FilterKind.Brightness, 1)];
+        IReadOnlyList<FilterFunction> to = [new FilterFunction(FilterKind.Blur, 10), new FilterFunction(FilterKind.Brightness, 2)];
+
+        Assert.Equal([new FilterFunction(FilterKind.Blur, 5), new FilterFunction(FilterKind.Brightness, 1.5f)],
+            Interpolation.Filters(from, to, 0.5));
+
+        // none against grayscale(1) and opacity(0): the initial values grayscale(0) and opacity(1).
+        Assert.Equal([new FilterFunction(FilterKind.Grayscale, 0.25f), new FilterFunction(FilterKind.Opacity, 0.75f)],
+            Interpolation.Filters([], [new FilterFunction(FilterKind.Grayscale, 1), new FilterFunction(FilterKind.Opacity, 0)], 0.25));
+
+        // Different kinds change at the midpoint.
+        IReadOnlyList<FilterFunction> sepia = [new FilterFunction(FilterKind.Sepia, 1)];
+        Assert.Same(from, Interpolation.Filters(from, sepia, 0.4));
+        Assert.Same(sepia, Interpolation.Filters(from, sepia, 0.6));
+        Assert.True(Interpolation.IsPaintOnly(PropertyId.Filter));
+    }
+
+    [Fact]
     public void Clip_path_shapes_of_one_kind_interpolate_and_others_are_discrete()
     {
         LengthPercentage Px(float v) => new(v, false);

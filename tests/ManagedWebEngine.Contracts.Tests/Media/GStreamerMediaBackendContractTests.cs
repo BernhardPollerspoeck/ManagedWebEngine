@@ -11,17 +11,28 @@ namespace ManagedWebEngine.Contracts.Tests.Media;
 /// fixture: 2 s of red 64×48 frames at 30 fps, Motion JPEG in AVI. The resource it lacks a plugin for is the same clip with
 /// its codec renamed to a FourCC no plugin decodes. Needs GStreamer with its base and good plugins (playbin, appsrc, appsink,
 /// videotestsrc, jpegenc, avimux, avidemux, jpegdec); tests/run-autotest.sh leaves this class out by name where they are
-/// missing, and ci.yml leaves it out on Windows (no GStreamer backend there).
+/// missing, and ci.yml leaves it out on Windows (no GStreamer backend there). The segment mode (#1205) plays a fragmented
+/// QuickTime file of qtmux, so the class also needs qtmux and qtdemux (the good plugins' isomp4).
 /// </summary>
 public sealed class GStreamerMediaBackendContractTests : MediaBackendContract
 {
-    private static readonly Lazy<byte[]> Clip = new(GenerateClip);
+    private static readonly Lazy<byte[]> Clip = new(() => Generate(
+        "videotestsrc num-buffers=60 pattern=red ! video/x-raw,width=64,height=48,framerate=30/1 ! jpegenc ! avimux", "avi"));
 
     protected override IMediaBackend CreateBackend() =>
         GStreamerMediaBackend.TryCreate() ?? throw new InvalidOperationException("GStreamer (libgstreamer-1.0, libgstapp-1.0, playbin) is not installed.");
 
     protected override (byte[] Bytes, string MimeType, MediaSize Size, double Duration) Resource() =>
         (Clip.Value, "video/x-msvideo", new MediaSize(64, 48), 2);
+
+    // The segment mode (#1205): 2 s of red 64×48 frames at 10 fps, Motion JPEG in a fragmented QuickTime file (qtmux with
+    // one-second fragments), split into the initialization segment and two media segments.
+    private static readonly Lazy<(byte[] Init, byte[] First, byte[] Second)> Fragmented = new(() => FragmentedMp4.Split(Generate(
+        "videotestsrc num-buffers=20 pattern=red ! video/x-raw,width=64,height=48,framerate=10/1 ! jpegenc ! qtmux fragment-duration=1000",
+        "mov")));
+
+    protected override (string MimeType, byte[] Init, byte[] First, byte[] Second, MediaSize Size, double Duration) Segments() =>
+        ("video/mp4", Fragmented.Value.Init, Fragmented.Value.First, Fragmented.Value.Second, new MediaSize(64, 48), 2);
 
     protected override Task AdvanceAsync(IMediaPlayer player, double seconds) =>
         Task.Delay(TimeSpan.FromSeconds(seconds), TestContext.Current.CancellationToken);
@@ -78,14 +89,12 @@ public sealed class GStreamerMediaBackendContractTests : MediaBackendContract
         Assert.True(r > 200 && g < 60 && b < 60, $"The middle pixel is ({r}, {g}, {b}), not red.");
     }
 
-    // 60 red frames at 30 fps, 64×48, Motion JPEG in AVI, written by a GStreamer pipeline to a temporary file.
-    private static byte[] GenerateClip()
+    // The clip of a GStreamer pipeline (without its sink), written to a temporary file.
+    private static byte[] Generate(string pipelineText, string extension)
     {
         Assert.True(GStreamerMediaBackend.TryCreate() is not null, "GStreamer (libgstreamer-1.0, libgstapp-1.0, playbin) is not installed.");
-        var path = Path.Combine(Path.GetTempPath(), $"mwe-gst-{Guid.NewGuid():N}.avi");
-        var pipeline = Native.gst_parse_launch(
-            $"videotestsrc num-buffers=60 pattern=red ! video/x-raw,width=64,height=48,framerate=30/1 ! jpegenc ! avimux ! filesink location=\"{path}\"",
-            out var error);
+        var path = Path.Combine(Path.GetTempPath(), $"mwe-gst-{Guid.NewGuid():N}.{extension}");
+        var pipeline = Native.gst_parse_launch($"{pipelineText} ! filesink location=\"{path}\"", out var error);
         var (_, _, message) = Native.TakeError(error);
         Assert.True(pipeline != 0, $"The clip pipeline could not be built: {message}");
         try

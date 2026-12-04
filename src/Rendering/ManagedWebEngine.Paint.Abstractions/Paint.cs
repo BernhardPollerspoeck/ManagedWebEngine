@@ -160,6 +160,53 @@ public sealed record PushOpacity(float Opacity) : DisplayItem;
 public sealed record PopOpacity : DisplayItem;
 
 /// <summary>
+/// CSS filter (#1238): the items up to the matching <see cref="PopFilter"/> are drawn into a group, and the group is drawn
+/// through <paramref name="Filters"/>, the first operation applied first. The result may reach beyond the items' bounds
+/// (blur, drop-shadow): nothing is clipped but the clips around the group.
+/// </summary>
+public sealed record PushFilter(IReadOnlyList<FilterOperation> Filters) : DisplayItem;
+
+public sealed record PopFilter : DisplayItem;
+
+/// <summary>
+/// CSS mix-blend-mode (#1238): the items up to the matching <see cref="PopBlend"/> are drawn into a group, and the group
+/// is blended with what is drawn below it with <paramref name="Mode"/>. With <see cref="PaintBlendMode.Normal"/> it is an
+/// isolated group (isolation: isolate): blended items inside it blend only with the group's own content.
+/// </summary>
+public sealed record PushBlend(PaintBlendMode Mode) : DisplayItem;
+
+public sealed record PopBlend : DisplayItem;
+
+/// <summary>
+/// CSS backdrop-filter (#1238): what is drawn below this item within the innermost group around it (the backdrop root:
+/// an opacity, filter or blend group, or the whole list) is drawn again through <paramref name="Filters"/>, clipped to
+/// the rounded rectangle <paramref name="Rect"/> with <paramref name="Radii"/> (the element's border box). The element's
+/// own items follow it.
+/// </summary>
+public sealed record DrawBackdrop(Rect Rect, CornerRadii Radii, IReadOnlyList<FilterOperation> Filters) : DisplayItem;
+
+/// <summary>
+/// One filter operation (Filter Effects 1, §13). <see cref="Amount"/>: Blur, the standard deviation in CSS px; HueRotate,
+/// degrees; the others, the factor (1 is no change, except Grayscale, Invert and Sepia, where 0 is). DropShadow: the
+/// shadow of the group's alpha moved by <see cref="Offset"/> in <see cref="Color"/>, blurred with a Gaussian of
+/// sigma <see cref="Amount"/> / 2 (as box-shadow), drawn below the group.
+/// </summary>
+public readonly record struct FilterOperation(FilterOperationKind Kind, float Amount)
+{
+    public Point Offset { get; init; }
+    public Color Color { get; init; }
+}
+
+public enum FilterOperationKind : byte { Blur, Brightness, Contrast, Grayscale, HueRotate, Invert, Opacity, Saturate, Sepia, DropShadow }
+
+/// <summary>The blend modes of Compositing and Blending 1 (§10): the separable, then the non-separable ones.</summary>
+public enum PaintBlendMode : byte
+{
+    Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,
+    Hue, Saturation, Color, Luminosity,
+}
+
+/// <summary>
 /// The items up to the matching <see cref="PopTransform"/> are drawn through <paramref name="Matrix"/>: their coordinates
 /// are mapped by it into the coordinates of the items around it (CSS transform, already composed with its origin).
 /// </summary>

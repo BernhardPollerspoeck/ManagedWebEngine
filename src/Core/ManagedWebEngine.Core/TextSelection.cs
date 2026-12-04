@@ -71,7 +71,7 @@ internal sealed class TextSelection
 
     /// <summary>True if the text node's text can be selected: its user-select is not none.</summary>
     public static bool IsSelectable(Node node) =>
-        node.ParentNode is not Element parent || ElementStyle.Of(parent)?.Style.UserSelect != UserSelect.None;
+        node.FlatTreeParent is not Element parent || ElementStyle.Of(parent)?.Style.UserSelect != UserSelect.None;
 
     /// <summary>
     /// The text of the nearest block around the position, for a triple click: from the first text node to the last one inside
@@ -79,7 +79,7 @@ internal sealed class TextSelection
     /// </summary>
     public static (TextPosition Start, TextPosition End)? ParagraphAt(TextPosition position)
     {
-        for (var element = position.Node.ParentNode as Element; element is not null; element = element.ParentNode as Element)
+        for (var element = position.Node.FlatTreeParent as Element; element is not null; element = element.FlatTreeParent as Element)
         {
             if (ElementStyle.Of(element)?.Style.Display is { } display && display.Outside is not (DisplayOutside.Inline or DisplayOutside.Contents or DisplayOutside.None))
             {
@@ -238,7 +238,7 @@ internal sealed class TextSelection
     private static Element? SelectAllRoot(Node node)
     {
         Element? root = null;
-        for (var current = node.ParentNode; current is Element element; current = element.ParentNode)
+        for (var current = node.FlatTreeParent; current is Element element; current = element.FlatTreeParent)
         {
             if (ElementStyle.Of(element)?.Style.UserSelect == UserSelect.All)
             {
@@ -263,9 +263,10 @@ internal sealed class TextSelection
         return first is null || last is null ? null : (new TextPosition(first, 0), new TextPosition(last, last.Data.Length));
     }
 
+    // The text nodes in flat tree order: a host's shadow tree with its slotted content, not its light DOM children.
     private static IEnumerable<Dom.Text> TextNodes(Node root)
     {
-        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        foreach (var child in root.FlatTreeChildren)
         {
             if (child is Dom.Text text)
             {

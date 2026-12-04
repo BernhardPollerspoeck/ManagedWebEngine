@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Web Crypto: PKCE challenge and AES-GCM round trip</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #f4f4f8; }
+  #status { position: absolute; left: 20px; top: 20px; width: 260px; height: 80px; background: rgb(255, 0, 0); color: white;
+            display: flex; align-items: center; justify-content: center; text-align: center; }
+  #status.done { background: rgb(0, 128, 0); }
+  #result { position: absolute; left: 20px; top: 120px; margin: 0; padding: 0; list-style: none; font: 14px monospace; }
+  #result li { margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<!-- A console page for testers (#1246): the PKCE challenge of the example verifier of RFC 7636 (appendix B), computed with
+     crypto.subtle.digest, and an AES-GCM round trip with a fixed key and iv (so the image stays the same), printed into
+     the page. The box turns green when the challenge matches the RFC's and the round trip gives the text back. -->
+<div id="status">not computed yet</div>
+<ul id="result"></ul>
+<script>
+  const status = document.getElementById('status');
+  const result = document.getElementById('result');
+  const line = (text) => { result.appendChild(document.createElement('li')).textContent = text; };
+  const hex = (buffer) => Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, '0')).join('');
+  const base64url = (buffer) => {
+    const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    let bits = '';
+    for (const b of new Uint8Array(buffer)) bits += b.toString(2).padStart(8, '0');
+    return bits.match(/.{1,6}/g).map((chunk) => abc[parseInt(chunk.padEnd(6, '0'), 2)]).join('');
+  };
+
+  async function run() {
+    line('isSecureContext: ' + isSecureContext + ', randomUUID: ' + (crypto.randomUUID().length === 36 ? 'ok' : 'wrong'));
+    const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+    const challenge = base64url(digest);
+    const pkceOk = challenge === 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
+    line('PKCE verifier: ' + verifier);
+    line('PKCE challenge (S256): ' + challenge + (pkceOk ? ' = RFC 7636' : ' (wrong)'));
+
+    const keyBytes = new Uint8Array(16).map((_, i) => i);
+    const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    const iv = new Uint8Array(12).fill(7);
+    const plain = 'Hello, Web Crypto!';
+    const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plain));
+    const opened = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, sealed);
+    const text = new TextDecoder().decode(opened);
+    line('AES-GCM plaintext: ' + plain);
+    line('AES-GCM ciphertext + tag: ' + hex(sealed));
+    line('AES-GCM decrypted: ' + text);
+    if (pkceOk && text === plain) {
+      status.textContent = 'Web Crypto works';
+      status.className = 'done';
+    } else {
+      status.textContent = 'Web Crypto failed';
+    }
+  }
+  run().catch((e) => { status.textContent = 'failed: ' + e.name + ' ' + e.message; });
+</script>
+</body>
+</html>
