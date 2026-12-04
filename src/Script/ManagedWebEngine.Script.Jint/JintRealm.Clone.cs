@@ -25,11 +25,13 @@ internal sealed partial class JintRealm
     private JsValue _transferBuffer = JsValue.Undefined;
     private JsValue _mapSet = JsValue.Undefined;
     private JsValue _setAdd = JsValue.Undefined;
+    private JsValue _setPrototypeOf = JsValue.Undefined;
 
     /// <summary>Takes the realm's own constructors and methods the clone uses; called before any page script runs.</summary>
     private void CaptureCloneIntrinsics()
     {
-        foreach (var name in TypedArrayNames.Concat(["Date", "RegExp", "Map", "Set", "ArrayBuffer", "Array"]))
+        // SharedArrayBuffer is taken before a realm that is not cross-origin isolated loses it from its global.
+        foreach (var name in TypedArrayNames.Concat(["Date", "RegExp", "Map", "Set", "ArrayBuffer", "SharedArrayBuffer", "Array", "Object"]))
         {
             if (_engine.Global.Get(name) is ObjectInstance constructor)
             {
@@ -40,6 +42,7 @@ internal sealed partial class JintRealm
         _transferBuffer = ((ObjectInstance)_constructors["ArrayBuffer"].Get("prototype")).Get("transfer");
         _mapSet = ((ObjectInstance)_constructors["Map"].Get("prototype")).Get("set");
         _setAdd = ((ObjectInstance)_constructors["Set"].Get("prototype")).Get("add");
+        _setPrototypeOf = _constructors["Object"].Get("setPrototypeOf");
     }
 
     public StructuredData Serialize(ScriptArgument value, IReadOnlyList<ScriptArgument>? transfer = null)
@@ -177,13 +180,11 @@ internal sealed partial class JintRealm
             case JsRegExp regExp:
                 return memo[obj] = new ClonedRegExp(regExp.Source, regExp.Flags);
 
-            case JsArrayBuffer shared when shared.GetType().Name == "JsSharedArrayBuffer":
-                // Jint's SharedArrayBuffer type and its IsSharedArrayBuffer are internal: the type's name tells it. As Chrome: only a cross-origin isolated realm may post a SharedArrayBuffer. Sharing its memory with the
-                // realm of another thread needs a SharedArrayBuffer over the same bytes there, which Jint's public API
-                // cannot create yet; so it is refused too rather than silently copied.
-                throw CloneError(_crossOriginIsolated
-                    ? "A SharedArrayBuffer cannot be shared with another realm yet."
-                    : "SharedArrayBuffer transfer requires self.crossOriginIsolated.");
+            case JsArrayBuffer shared when JintSharedBuffers.IsShared(shared):
+                // As Chrome: only a cross-origin isolated realm may post a SharedArrayBuffer; its memory itself goes along.
+                return _crossOriginIsolated
+                    ? memo[obj] = new ClonedArrayBuffer(JintSharedBuffers.Bytes(shared), shared: true)
+                    : throw CloneError("SharedArrayBuffer transfer requires self.crossOriginIsolated.");
 
             case JsArrayBuffer buffer:
                 if (IsDetached(buffer))
@@ -300,6 +301,11 @@ internal sealed partial class JintRealm
             case ClonedRegExp regExp:
                 return memo[value] = _engine.Construct(_constructors["RegExp"], new JsString(regExp.Source), new JsString(regExp.Flags));
 
+            case ClonedArrayBuffer { Shared: true } shared:
+                return memo[value] = _crossOriginIsolated
+                    ? CreateSharedBuffer(shared.Data)
+                    : throw CloneError("A SharedArrayBuffer cannot be received without self.crossOriginIsolated.");
+
             case ClonedArrayBuffer buffer:
                 return memo[value] = CreateBuffer(buffer.Data);
 
@@ -382,6 +388,14 @@ internal sealed partial class JintRealm
         }
 
         return bytes;
+    }
+
+    /// <summary>A SharedArrayBuffer of this realm over <paramref name="data"/>, the memory of one in another realm.</summary>
+    private ObjectInstance CreateSharedBuffer(byte[] data)
+    {
+        var buffer = JintSharedBuffers.Create(_engine, data);
+        _engine.Call(_setPrototypeOf, JsValue.Undefined, [buffer, _constructors["SharedArrayBuffer"].Get("prototype")]);
+        return buffer;
     }
 
     internal ObjectInstance CreateBuffer(byte[] data)

@@ -5,6 +5,7 @@ using ManagedWebEngine.Net;
 using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Security;
+using ManagedWebEngine.WebApi.Storage;
 using ManagedWebEngine.Script.Jint;
 
 namespace ManagedWebEngine.Core.Tests;
@@ -34,6 +35,7 @@ public sealed class CrossOriginIsolationTests
             Http = new HttpClientTransport(),
             Html = new AngleSharpHtmlParser(),
             Script = new JintScriptEngine(),
+            IndexedDb = new MemoryIndexedDbBackend(),
         };
         await using var connection = InProcessEngine.Start(services);
         var token = TestContext.Current.CancellationToken;
@@ -85,6 +87,45 @@ public sealed class CrossOriginIsolationTests
             """);
 
         Assert.Equal(["page true function", "page wait TypeError", "worker true function timed-out"], lines);
+    }
+
+    [Fact]
+    public async Task A_shared_memory_reaches_a_worker_that_waits_and_gets_notified()
+    {
+        // IndexedDB refuses to store it. The worker waits on cell 0; the page notifies until one waiter woke (it may not have started waiting yet), after
+        // writing 42 into cell 1, which the worker reads through the same memory.
+        var lines = await RunAsync("""
+            const cells = new Int32Array(new SharedArrayBuffer(8));
+            const open = indexedDB.open('db', 1);
+            open.onupgradeneeded = () => open.result.createObjectStore('s');
+            open.onsuccess = () => {
+              try { open.result.transaction('s', 'readwrite').objectStore('s').put(cells, 1); log('stored'); } catch (e) { log('store', e.name); }
+              start();
+            };
+            function start() {
+            const w = new Worker('/worker.js');
+            w.onmessage = e => {
+              log(e.data);
+              if (e.data === 'waiting') {
+                Atomics.store(cells, 1, 42);
+                const poke = () => { const woken = Atomics.notify(cells, 0, 1); if (woken === 0) setTimeout(poke, 5); else log('notified', woken); };
+                poke();
+              } else {
+                console.log('done');
+              }
+            };
+            w.postMessage(cells);
+            }
+            """, Isolating, """
+            onmessage = e => {
+              const cells = e.data;
+              postMessage('waiting');
+              const result = Atomics.wait(cells, 0, 0, 10000);
+              postMessage(['woke', result, Atomics.load(cells, 1), cells.buffer instanceof SharedArrayBuffer].join(' '));
+            };
+            """);
+
+        Assert.Equal(["store DataCloneError", "waiting", "notified 1", "woke ok 42 true"], lines);
     }
 
     [Fact]
