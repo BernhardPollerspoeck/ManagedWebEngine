@@ -17,10 +17,10 @@ internal static class WptFiles
     public static bool IsLeftOut(string relative) =>
         relative.Contains(".sub.", StringComparison.Ordinal) || relative.Contains("tentative", StringComparison.Ordinal);
 
-    // css/CSS2/<chapter> for CSS 2, css/<spec> for the other specs.
+    // css/CSS2/<chapter> for CSS 2, css/<spec> for the other specs, the top folder for a test directly in it (url, IndexedDB).
     public static string Area(string test)
     {
         var parts = test.Split('/');
-        return string.Join('/', parts.Take(parts.Length > 3 && parts[1] == "CSS2" ? 3 : 2));
+        return string.Join('/', parts.Take(Math.Min(parts.Length - 1, parts.Length > 3 && parts[1] == "CSS2" ? 3 : 2)));
     }
 }

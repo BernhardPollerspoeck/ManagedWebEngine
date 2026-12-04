@@ -4,7 +4,8 @@ namespace ManagedWebEngine.Conformance.Wpt;
 
 /// <summary>
 /// Serves the vendored WPT folder over HTTP on a free loopback port, so root-relative URLs (/css/support/..., /fonts/...)
-/// resolve as on the WPT server. GET only, files only, with the content type of the WPT server for the extensions used.
+/// resolve as on the WPT server. GET only, files only, with the content type of the WPT server for the extensions used,
+/// and the generated wrapper pages of the .any.js and .window.js tests (<c>name.any.html</c>, <c>name.window.html</c>).
 /// </summary>
 internal sealed class StaticFileServer : IDisposable
 {
@@ -60,8 +61,23 @@ internal sealed class StaticFileServer : IDisposable
         var response = context.Response;
         try
         {
-            var path = Path.GetFullPath(Path.Combine(_root, Uri.UnescapeDataString(context.Request.Url!.AbsolutePath).TrimStart('/')));
-            if (!path.StartsWith(_root, StringComparison.Ordinal) || !File.Exists(path))
+            var urlPath = Uri.UnescapeDataString(context.Request.Url!.AbsolutePath);
+            var path = Path.GetFullPath(Path.Combine(_root, urlPath.TrimStart('/')));
+            var script = ScriptTest.ScriptOf(path);
+            if (!path.StartsWith(_root, StringComparison.Ordinal))
+            {
+                response.StatusCode = 404;
+            }
+            else if (!File.Exists(path) && script is not null && File.Exists(script))
+            {
+                // The wrapper page wptserve generates for an .any.js or .window.js test.
+                var wrapper = ScriptTest.Wrapper(ScriptTest.ScriptOf(urlPath)!, ScriptTest.ParseMetadata(await File.ReadAllTextAsync(script)));
+                var body = System.Text.Encoding.UTF8.GetBytes(wrapper);
+                response.ContentType = "text/html";
+                response.ContentLength64 = body.Length;
+                await response.OutputStream.WriteAsync(body);
+            }
+            else if (!File.Exists(path))
             {
                 response.StatusCode = 404;
             }

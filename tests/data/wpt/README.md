@@ -26,9 +26,8 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   Left out as above: tentative, `.sub.`, `-manual` and the `.worker.js` tests. Their testharness.js pages run in the
   nightly run of every page (`--wpt-testharness-all`), not in the default one.
 - IndexedDB (#1196), at the same commit: the testharness.js pages of `IndexedDB/` (`.html` and `.htm`) and all of
-  `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
-  tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
-  of every page (`--wpt-testharness-all`), not in the default one.
+  `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages. Its `.any.js` and `.window.js` tests came with
+  #1249 (below). Their pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
 - Media Source Extensions (#1205), at the same commit: a subset of `media-source/`, the API pages that need no playback
   through a codec of their own (`URL-createObjectURL*.html`, `mediasource-is-type-supported.html`, `mediasource-closed.html`,
   `mediasource-addsourcebuffer.html`, `mediasource-sourcebufferlist.html`, `mediasource-removesourcebuffer.html`,
@@ -92,17 +91,29 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   three reftests (`resize-observer/`) in the reftest run.
 - WebCryptoAPI (#1246), at the same commit: the directory has no runnable `.html` page (its only page,
   `secure_context/crypto-subtle-secure-context-available.https.sub.html`, is a `.sub.` page and left out as above), so
-  nothing of it is copied; its `.any.js` and `.window.js` tests, all of the directory's tests, are listed in
-  `needs-javascript.txt`.
+  nothing of it is copied; its `.any.js` and `.window.js` tests, all of the directory's tests, came with
+  #1249 (below).
+- Script tests (#1249), at the same commit: the `.any.js` and `.window.js` tests of `dom/nodes`, `dom/events`, `html/dom`,
+  `IndexedDB`, `url`, `encoding`, `WebCryptoAPI`, `html/webappapis/structured-clone` and `webmessaging/broadcastchannel`
+  that have a window variant (every `.window.js`; an `.any.js` without `// META: global=` or with `window` or `default`
+  in it), the scripts their `// META: script=` lines name (recursively through their META lines, also outside the
+  directories, e.g. `/common/`, `/storage/buckets/resources/`), and all files of the `resources/` folders of `url`,
+  `encoding`, `WebCryptoAPI`, `html/webappapis/structured-clone` and `webmessaging/broadcastchannel` except the WPT
+  server's Python handlers. Left out as above: tentative and `.sub.` tests and `crashtests/`. Not vendored:
+  `/resources/WebIDLParser.js`, which is only an alias of the WPT server (the `idlharness.any.js` tests that name it fail).
+  The runner's static server generates the page wptserve generates for them (`<name>.any.html`, `<name>.window.html`:
+  testharness.js, testharnessreport.js, the META scripts, title and timeout, the test script), one page per
+  `// META: variant=`. Only the `dom/events` ones run in the default run; all run in the nightly run of every page.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
   `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/` and
-  `resize-observer/`; its testharness run takes
-  every testharness.js page that is no reftest.
-- Left out: the `.any.js`, `.window.js` and `.worker.js` tests of the JavaScript directories (they need the WPT
-  server's generated wrapper pages; listed in `needs-javascript.txt`, counted in the report); `-print`, `-manual` and `-crash` tests and paged-media
+  `resize-observer/`; its testharness run takes every testharness.js page that is no reftest and the generated window
+  pages of the `.any.js` and `.window.js` tests.
+- Left out: the `.worker.js` tests and the worker variants of the `.any.js` tests (an `.any.js` test whose globals have
+  no window is left out whole); with the tentative, `.sub.` and crashtest script tests of the directories above they are
+  listed in `needs-javascript.txt` and counted in the report; `-print`, `-manual` and `-crash` tests and paged-media
   tests; tentative tests (`tentative` in the file name or a `tentative/` folder: behaviour not specified yet);
   `.sub.` tests (they need the WPT server's template substitution such as `{{host}}` or `?pipe=`, which the runner's
   static server does not do); and every other WPT directory. A tentative file can still be here as the reference of a
