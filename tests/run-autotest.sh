@@ -66,14 +66,17 @@ dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress 
   "${left_out[@]}" 2>&1 | tee "$results/dotnet-test.log"
 status=${PIPESTATUS[0]}
 
+# dotnet test has built the whole solution in Release, the console programs below included, so they run with
+# --no-build instead of checking the build again each time.
+
 # The html5lib tree-construction suite: its numbers go into report.md, its failures never change the exit code.
-dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release -- \
+dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release --no-build -- \
   tests/data/html5lib-tests/tree-construction "$results/html5lib" tests/ManagedWebEngine.Conformance.Html5Lib/baseline.txt \
   2>&1 | tee "$results/html5lib.log"
 html5lib_status=${PIPESTATUS[0]}
 
 # The WPT reftests (with and without scripts): rendered by the headless host, numbers into report.md, never the exit code.
-dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
+dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
   tests/data/wpt "$results/wpt" tests/ManagedWebEngine.Conformance.Wpt/baseline.txt \
   2>&1 | tee "$results/wpt.log"
 wpt_status=${PIPESTATUS[0]}
@@ -86,7 +89,7 @@ if [ "$testharness_all" -eq 1 ]; then
 else
   testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness.txt dom/events/)
 fi
-dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
+dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
   --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
   2>&1 | tee "$results/wpt-testharness.log"
 testharness_status=${PIPESTATUS[0]}
@@ -94,7 +97,7 @@ testharness_status=${PIPESTATUS[0]}
 # test262 against IScriptEngine (Jint), only with --test262: numbers into report.md, never the exit code.
 test262_status=0
 if [ "$run_test262" -eq 1 ]; then
-  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release -- \
+  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- \
     tests/data/test262 "$results/test262" tests/ManagedWebEngine.Conformance.Test262/baseline.txt \
     2>&1 | tee "$results/test262.log"
   test262_status=${PIPESTATUS[0]}
@@ -103,7 +106,7 @@ fi
 # Acid2: test.html#top and reference.html of tests/data/acid/acid2 from the WPT runner's local server, compared pixel by
 # pixel; both PNGs go to <results>/screenshots/acid/, the line "Acid2: passed" or "failed (N differing pixels)" into
 # report.md, never the exit code.
-dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
+dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
   --acid2 tests/data/acid/acid2 "$results/acid2" "$results/screenshots/acid" \
   2>&1 | tee "$results/acid2.log"
 acid2_status=${PIPESTATUS[0]}
@@ -112,6 +115,8 @@ acid2_status=${PIPESTATUS[0]}
 # <results>/screenshots/<feature>/<page>.png (1024x768, full page). A page that fails to render is listed in report.md
 # but does not change the exit code.
 # With --timings the host prints one line of phase timings per page; they go into the "Render timings" table.
+# The shots are independent cold processes, so they run side by side, as many at a time as the machine has cores
+# (nproc); their results are collected in page order afterwards, so report.md and render.log keep the same order.
 headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
 rendered=()
 render_failed=()
@@ -120,6 +125,9 @@ render_ran=0
 if [ -f "$headless" ]; then
   render_ran=1
   : > "$results/render.log"
+  render_jobs=$(nproc 2> /dev/null || echo 1)
+  render_work=$(mktemp -d)
+  render_shots=()
   while IFS= read -r page; do
     feature=$(basename "$(dirname "$page")")
     name=$(basename "$page" .html)
@@ -137,17 +145,31 @@ if [ -f "$headless" ]; then
       out="$results/screenshots/$feature/$shot_name.png"
       extra=()
       if [ -n "$time" ]; then extra=(--animation-time "$time"); fi
-      if message=$(timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page --timings "${extra[@]}" 2>&1); then
-        rendered+=("$feature/$shot_name")
-        # "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3" -> "| page | 1.2 | 3.4 | 5.6 | 0.7 | 2.1 | 40.3 |"
-        timings=$(echo "$message" | grep -m1 '^timings ' | sed -E 's/^timings parse=([^ ]*) style=([^ ]*) layout=([^ ]*) paint=([^ ]*) raster=([^ ]*) total=([^ ]*)$/| \1 | \2 | \3 | \4 | \5 | \6 |/')
-        if [ -n "$timings" ]; then render_timings+=("| $feature/$shot_name $timings"); fi
-      else
-        render_failed+=("$feature/$shot_name: $(echo "$message" | head -1)")
-      fi
-      echo "$message" >> "$results/render.log"
+      index=${#render_shots[@]}
+      render_shots+=("$feature/$shot_name")
+      while [ "$(jobs -rp | wc -l)" -ge "$render_jobs" ]; do wait -n; done
+      (
+        message=$(timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page --timings "${extra[@]}" 2>&1)
+        echo "$?" > "$render_work/$index.status"
+        echo "$message" > "$render_work/$index.log"
+      ) &
     done
   done < <(find tests/reference-pages -mindepth 2 -maxdepth 2 -name '*.html' | sort)
+  wait
+  for index in "${!render_shots[@]}"; do
+    shot_id=${render_shots[$index]}
+    message=$(cat "$render_work/$index.log" 2> /dev/null)
+    if [ "$(cat "$render_work/$index.status" 2> /dev/null)" = "0" ]; then
+      rendered+=("$shot_id")
+      # "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3" -> "| page | 1.2 | 3.4 | 5.6 | 0.7 | 2.1 | 40.3 |"
+      timings=$(echo "$message" | grep -m1 '^timings ' | sed -E 's/^timings parse=([^ ]*) style=([^ ]*) layout=([^ ]*) paint=([^ ]*) raster=([^ ]*) total=([^ ]*)$/| \1 | \2 | \3 | \4 | \5 | \6 |/')
+      if [ -n "$timings" ]; then render_timings+=("| $shot_id $timings"); fi
+    else
+      render_failed+=("$shot_id: $(echo "$message" | head -1)")
+    fi
+    echo "$message" >> "$results/render.log"
+  done
+  rm -rf "$render_work"
 fi
 
 # Render comparison: every rendered page against its committed reference tests/reference-pages/<feature>/<page>.png.
@@ -155,7 +177,7 @@ fi
 # a page without a reference is reported as new and does not. Diff images go to <results>/screenshots/diff/.
 compare_status=0
 if [ "$render_ran" -eq 1 ]; then
-  dotnet run --project tests/ManagedWebEngine.RenderCompare -c Release -- \
+  dotnet run --project tests/ManagedWebEngine.RenderCompare -c Release --no-build -- \
     tests/reference-pages "$results/screenshots" "$results/screenshots/diff" "$results/render-compare" \
     2>&1 | tee "$results/render-compare.log"
   compare_status=${PIPESTATUS[0]}
@@ -165,7 +187,7 @@ fi
 # Conformance history: the passed share of every suite over time, from the git history of tests/*/baseline.txt, to
 # <results>/conformance-history.csv and <results>/conformance-history/<suite>.svg. Without history (a shallow clone) it
 # says so in report.md; it never changes the exit code.
-dotnet run --project tests/ManagedWebEngine.Conformance.History -c Release -- . "$results" \
+dotnet run --project tests/ManagedWebEngine.Conformance.History -c Release --no-build -- . "$results" \
   2>&1 | tee "$results/conformance-history.log"
 history_status=${PIPESTATUS[0]}
 
@@ -312,7 +334,7 @@ report="$results/report.md"
     echo
     echo "## Render timings"
     echo
-    echo "Phase durations of each rendered page in ms, from the host's \`--timings\` (one cold process per page, so the numbers include warm-up)."
+    echo "Phase durations of each rendered page in ms, from the host's \`--timings\` (one cold process per page, so the numbers include warm-up; the pages render side by side, one per core)."
     echo "Parse: HTML to DOM; style: cascade and computed values; layout; paint: fragments to display list; raster: Skia; total: from the start of the navigation to the written frame (with loading, so more than the sum)."
     echo
     if [ ${#render_timings[@]} -gt 0 ]; then
