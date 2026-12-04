@@ -308,27 +308,65 @@ public sealed class WgpuGpuWithoutAdapterTests
 public sealed class IpcWgpuGpuContract : GpuContract
 {
     protected override IGpu CreateGpu() => new ProxiedGpu(new WgpuGpu(), null);
+
+    [Fact]
+    public async Task Ending_the_gpu_process_loses_the_device_and_a_new_connection_works_again()
+    {
+        using var gpu = new ProxiedGpu(new WgpuGpu(), null);
+        using var adapter = gpu.RequestAdapter(new GpuRequestAdapterOptions())!;
+        using var device = adapter.RequestDevice("lost");
+        var lost = new TaskCompletionSource<(string Reason, string Message)>();
+        device.Lost += (reason, message) => lost.TrySetResult((reason, message));
+
+        gpu.EndConnections();
+
+        var (reason, _) = await lost.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal("unknown", reason);
+        // The lost device's calls are dropped, not thrown; a new adapter connects anew.
+        device.Queue.Submit([]);
+        Assert.NotNull(gpu.RequestAdapter(new GpuRequestAdapterOptions()));
+    }
 }
 
 /// <summary>A GPU process's server on a socket of its own and the renderer's client connected to it; disposing ends both.</summary>
 internal sealed class ProxiedGpu : IGpu, IWebGlBackend, IDisposable
 {
-    private readonly CancellationTokenSource _stop = new();
+    private readonly IGpu? _gpu;
+    private readonly IWebGlBackend? _webGl;
+    private readonly string _endpoint;
+    private CancellationTokenSource _stop = new();
     private readonly string _directory = Directory.CreateTempSubdirectory("mwe-gpu-").FullName;
     private readonly IDisposable? _backend;
-    private readonly Task _serving;
+    private Task _serving;
 
     public ProxiedGpu(IGpu? gpu, IWebGlBackend? webGl)
     {
         _backend = gpu as IDisposable;
-        var endpoint = ManagedWebEngine.Ipc.IpcTransport.NewEndpoint(_directory, "gpu.sock");
+        (_gpu, _webGl) = (gpu, webGl);
+        _endpoint = ManagedWebEngine.Ipc.IpcTransport.NewEndpoint(_directory, "gpu.sock");
+        _serving = Serve();
+        Client = new ManagedWebEngine.Ipc.GpuClient(() => ManagedWebEngine.Ipc.IpcTransport.ConnectAsync(_endpoint).GetAwaiter().GetResult(), _directory);
+    }
+
+    private Task Serve()
+    {
         var listening = new TaskCompletionSource();
-        _serving = ManagedWebEngine.Ipc.GpuServer.ServeAsync(gpu, webGl, endpoint, () => listening.TrySetResult(), _stop.Token);
+        var serving = ManagedWebEngine.Ipc.GpuServer.ServeAsync(_gpu, _webGl, _endpoint, () => listening.TrySetResult(), _stop.Token);
         listening.Task.Wait(TimeSpan.FromSeconds(10));
-        Client = new ManagedWebEngine.Ipc.GpuClient(() => ManagedWebEngine.Ipc.IpcTransport.ConnectAsync(endpoint).GetAwaiter().GetResult(), _directory);
+        return serving;
     }
 
     public ManagedWebEngine.Ipc.GpuClient Client { get; }
+
+    /// <summary>Breaks the client's connection, as when the GPU process ends; the server serves the next one.</summary>
+    public void EndConnections()
+    {
+        _stop.Cancel();
+        _serving.Wait(TimeSpan.FromSeconds(10));
+        _stop.Dispose();
+        _stop = new CancellationTokenSource();
+        _serving = Serve();
+    }
 
     public string PreferredCanvasFormat => Client.PreferredCanvasFormat;
 
