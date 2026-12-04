@@ -130,7 +130,7 @@ internal static class ModuleTypes
                     text.Append(';');
                 }
 
-                Describe(text, definitions[i], keys, start, size, definitions.Count);
+                Describe(text, definitions[i], keys, start, size);
             }
 
             var group = text.ToString();
@@ -171,7 +171,7 @@ internal static class ModuleTypes
     public static string HostKey(WasmFunctionType type)
     {
         var text = new StringBuilder();
-        Describe(text, new TypeDefinition(CompositeKind.Func, type, [], true, -1, 0, 1), null, 0, 1, 0);
+        Describe(text, new TypeDefinition(CompositeKind.Func, type, [], true, -1, 0, 1), null, 0, 1);
         return Hash(text.ToString());
     }
 
@@ -317,14 +317,14 @@ internal static class ModuleTypes
 
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)), 0, 16);
 
-    private static void Describe(StringBuilder key, TypeDefinition definition, string[]? keys, int start, int size, int count)
+    private static void Describe(StringBuilder key, TypeDefinition definition, string[]? keys, int start, int size)
     {
         if (!definition.Final || definition.SuperType >= 0)
         {
             key.Append(definition.Final ? "sub final " : "sub ");
             if (definition.SuperType >= 0)
             {
-                AppendIndex(key, (uint)definition.SuperType, keys, start, size, count);
+                AppendIndex(key, (uint)definition.SuperType, keys, start, size);
                 key.Append(' ');
             }
         }
@@ -333,9 +333,9 @@ internal static class ModuleTypes
         {
             case CompositeKind.Func:
                 key.Append("func[");
-                AppendAll(key, definition.Function.Parameters, keys, start, size, count);
+                AppendAll(key, definition.Function.Parameters, keys, start, size);
                 key.Append("]->[");
-                AppendAll(key, definition.Function.Results, keys, start, size, count);
+                AppendAll(key, definition.Function.Results, keys, start, size);
                 key.Append(']');
                 break;
             default:
@@ -350,7 +350,7 @@ internal static class ModuleTypes
                     }
                     else
                     {
-                        Append(key, field.Type, keys, start, size, count);
+                        Append(key, field.Type, keys, start, size);
                     }
                 }
 
@@ -359,7 +359,7 @@ internal static class ModuleTypes
         }
     }
 
-    private static void AppendAll(StringBuilder key, IReadOnlyList<WasmValueType> types, string[]? keys, int start, int size, int count)
+    private static void AppendAll(StringBuilder key, IReadOnlyList<WasmValueType> types, string[]? keys, int start, int size)
     {
         for (var i = 0; i < types.Count; i++)
         {
@@ -368,11 +368,11 @@ internal static class ModuleTypes
                 key.Append(' ');
             }
 
-            Append(key, types[i], keys, start, size, count);
+            Append(key, types[i], keys, start, size);
         }
     }
 
-    private static void Append(StringBuilder key, WasmValueType type, string[]? keys, int start, int size, int count)
+    private static void Append(StringBuilder key, WasmValueType type, string[]? keys, int start, int size)
     {
         if (!type.IsReference)
         {
@@ -383,7 +383,7 @@ internal static class ModuleTypes
         key.Append(type.Nullable ? "(ref null " : "(ref ");
         if (type.Heap.Kind == WasmHeapKind.Concrete)
         {
-            AppendIndex(key, type.Heap.TypeIndex, keys, start, size, count);
+            AppendIndex(key, type.Heap.TypeIndex, keys, start, size);
         }
         else
         {
@@ -393,7 +393,7 @@ internal static class ModuleTypes
         key.Append(')');
     }
 
-    private static void AppendIndex(StringBuilder key, uint index, string[]? keys, int start, int size, int count)
+    private static void AppendIndex(StringBuilder key, uint index, string[]? keys, int start, int size)
     {
         if (keys is null)
         {
