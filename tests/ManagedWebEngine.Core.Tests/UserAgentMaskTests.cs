@@ -14,6 +14,7 @@ using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
+using SkiaSharp;
 
 namespace ManagedWebEngine.Core.Tests;
 
@@ -56,6 +57,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
     };
 
     private IEngineConnection? _connection;
+    private (FrameReady Frame, byte[] Pixels)? _lastFrame;
     private IAsyncEnumerator<EngineMessage>? _messages;
 
     private static readonly string[] RichRequests =
@@ -170,6 +172,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         Assert.Contains("data-slot=\"mask-name\">Firefox<", html, StringComparison.Ordinal);
         Assert.Contains($"data-slot=\"own-ua\">{Own}<", html, StringComparison.Ordinal);
         Assert.Contains($"data-slot=\"mask-ua\">{Masked}<", html, StringComparison.Ordinal);
+        SaveScreenshot("warning-page.png");
 
         // "Continue as Firefox" by mouse: the engine asks the host and does not mask on its own.
         var accept = await ButtonsAsync();
@@ -290,6 +293,21 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         await SendAsync(new KeyInput(Page, KeyAction.Up, key, key, Modifiers.None, false, 0));
     }
 
+    /// <summary>Writes the last frame as PNG to <c>screenshots/user-agent-mask/</c> (MANAGEDWEBENGINE_SCREENSHOTS, else the output folder).</summary>
+    private void SaveScreenshot(string name)
+    {
+        var (frame, pixels) = _lastFrame ?? throw new InvalidOperationException("No frame yet.");
+        var root = Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
+            ? folder
+            : Path.Combine(AppContext.BaseDirectory, "screenshots");
+        var target = Path.Combine(root, "user-agent-mask");
+        Directory.CreateDirectory(target);
+        var info = new SKImageInfo(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var image = SKImage.FromPixelCopy(info, pixels, frame.Buffer.Stride);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(Path.Combine(target, name), png.ToArray());
+    }
+
     private async Task SendAsync(HostMessage message) => await _connection!.SendAsync(message, TestContext.Current.CancellationToken);
 
     private async Task<List<EngineMessage>> SendUntilAsync(HostMessage command, Func<EngineMessage, bool> until)
@@ -316,6 +334,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
             messages.Add(message);
             if (message is FrameReady frame)
             {
+                _lastFrame = (frame, _connection!.Frames.GetPixels(frame.Buffer).ToArray());
                 await _connection!.SendAsync(new FrameAck(message.Page, frame.FrameId), TestContext.Current.CancellationToken);
             }
 
