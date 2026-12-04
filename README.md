@@ -126,12 +126,15 @@ The full design, the contracts and the dependency graph are in [docs/architectur
 
 ## Conformance
 
-Snapshot of the committed baselines as of 2026-12-02:
+Snapshot of the committed baselines as of 2026-12-04:
 
 | Suite | Passed |
 |---|---|
 | [html5lib tree construction](tests/data/html5lib-tests) | **1704 of 1784** (95.5 %) |
-| [WPT reftests](tests/data/wpt) (CSS2, backgrounds, flexbox, grid, text decoration, values; without JavaScript) | **2372 of 6728** (35.3 %) |
+| [WPT reftests](tests/data/wpt) (CSS2, backgrounds, flexbox, grid, text decoration, values; DOM, HTML DOM and canvas reftests, with and without scripts) | **3206 of 8423** (38.1 %) |
+| [WPT testharness.js](tests/data/wpt), subtests of `dom/events` (default run) | **0 of 176** (0.0 %) |
+| [WPT testharness.js](tests/data/wpt), subtests of every page incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone and BroadcastChannel (nightly) | **0 of 3795** (0.0 %) |
+| [test262](tests/data/test262) (nightly) | **44859 of 46373** (96.7 %) |
 
 `tests/run-autotest.sh` runs all suites and writes the numbers to `artifacts/autotest/report.md`. The nightly workflow ([ci/github-actions/nightly.yml](ci/github-actions/nightly.yml), daily once the owner has activated it, see [ci/github-actions/README.md](ci/github-actions/README.md)) runs them with the full git history and adds the conformance history: the passed share of each suite over time, drawn from the history of the baseline files, as `conformance-history.csv` and one SVG chart per suite.
 
