@@ -1,3 +1,4 @@
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 
 namespace ManagedWebEngine.Accessibility.Tests;
@@ -21,6 +22,24 @@ public sealed class TreeTests
         Assert.Equal((root.Id, 0, 1), (heading.Parent, heading.Index, heading.Level));
         Assert.Equal((root.Id, 1), (paragraph.Parent, paragraph.Index));
         Assert.Equal((paragraph.Id, 1), (nodes[5].Parent, nodes[5].Index));
+    }
+
+    [Fact]
+    public void Inert_content_and_the_page_behind_a_modal_dialog_are_left_out()
+    {
+        var document = Fixture.Parse("""
+            <button>Page</button>
+            <div inert><button>Inert</button></div>
+            <dialog id="t"><button>Dialog</button></dialog>
+            """);
+        string[] Tree() => [.. Fixture.Builder().Build(document, null).Nodes.Select(n => n.Role == "document" ? n.Role : $"{n.Role}:{n.Name}")];
+
+        // No style here: the closed dialog is not display: none.
+        Assert.Equal(["document", "button:Page", "text:Page", "dialog:", "button:Dialog", "text:Dialog"], Tree());
+
+        Dialogs.ShowModal(document.GetElementById("t")!);
+
+        Assert.Equal(["document", "dialog:", "button:Dialog", "text:Dialog"], Tree());
     }
 
     [Fact]

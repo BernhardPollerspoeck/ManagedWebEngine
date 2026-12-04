@@ -11,7 +11,11 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// </summary>
 internal static class SelectorMapper
 {
-    private static readonly CssSelectorParser Parser = new();
+    // The selector parser of the style sheet parser's CSS configuration: only that one knows :modal, :popover-open and
+    // ::backdrop (#1236).
+    private static readonly ICssSelectorParser Parser = global::AngleSharp.BrowsingContext
+        .New(global::AngleSharp.CssConfigurationExtensions.WithCss(global::AngleSharp.Configuration.Default))
+        .GetService<ICssSelectorParser>()!;
 
     public static SelectorList? Parse(string text)
     {

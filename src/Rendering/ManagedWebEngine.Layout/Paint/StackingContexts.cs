@@ -65,12 +65,13 @@ internal static class StackingContexts
             && (box.Style.Position != Position.Static || parent?.Box is FlexContainerBox or GridContainerBox));
 
     /// <summary>
-    /// A box of the top layer (#1236): a child of the initial containing block that is an element of the document's top
-    /// layer, or a ::backdrop (the only fixed anonymous box there). Each one is a stacking context above all others.
+    /// A box of the top layer (#1236): the box of an element of the document's top layer, or a ::backdrop box. Each one is
+    /// a stacking context above all others.
     /// </summary>
     public static bool IsTopLayer(BoxFragment box, BoxFragment? parent) =>
-        parent?.Node is Document document && document.TopLayer.Count > 0
-        && (box.Node is Element element ? document.TopLayer.Contains(element) : box.Node is null && box.Style.Position == Position.Fixed);
+        box.Node is Element element
+            ? element.NodeDocument.TopLayer.Count > 0 && element.NodeDocument.TopLayer.Contains(element)
+            : box.Node is null && box.Box is { } anonymous && BoxTreeBuilder.Backdrops.TryGetValue(anonymous, out _);
 
     /// <summary>How <paramref name="box"/> paints; <paramref name="parent"/> is its parent box, or null inside a line or inline box.</summary>
     public static StackingKind Classify(BoxFragment box, BoxFragment? parent)
@@ -184,7 +185,9 @@ internal static class StackingContexts
                             view)
                         {
                             TopLayer = topLayer,
-                            BackdropOf = topLayer && box.Node is null ? BackdropOwner(children, child) : null,
+                            BackdropOf = topLayer && box.Box is { } anonymous && BoxTreeBuilder.Backdrops.TryGetValue(anonymous, out var owner)
+                                ? owner
+                                : null,
                         });
                     }
 
@@ -226,20 +229,6 @@ internal static class StackingContexts
 
     // Inert nodes (#1236) are not hit: the hit test goes on to what is painted below them.
     private static Node? Hittable(Node? node) => node is not null && Document.IsInert(node) ? null : node;
-
-    // The element of a ::backdrop box: the box after it among the initial containing block's children.
-    private static Node? BackdropOwner(IReadOnlyList<Fragment> children, Fragment backdrop)
-    {
-        for (var i = 0; i < children.Count - 1; i++)
-        {
-            if (ReferenceEquals(children[i], backdrop))
-            {
-                return children[i + 1].Node;
-            }
-        }
-
-        return null;
-    }
 
     private static Node? HitStackingContext(BoxFragment box, Point position, Point point, Point? scroll,
         IReadOnlyDictionary<Node, Point>? offsets, Rect view)

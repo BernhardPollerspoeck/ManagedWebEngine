@@ -18,6 +18,9 @@ public sealed partial class BoxTreeBuilder
     private readonly IMediaLookup? _media;
     private Element? _topLayerElement;
 
+    /// <summary>The ::backdrop boxes of the top layer and the element each belongs to (#1236).</summary>
+    internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Box, Element> Backdrops = new();
+
     /// <param name="fonts">With <paramref name="shaper"/>: measures the intrinsic sizes of form controls.</param>
     /// <param name="frames">The nested documents of iframes; null leaves every iframe empty.</param>
     /// <param name="media">The state of video and audio elements; null shows them with their poster and initial controls.</param>
@@ -57,7 +60,9 @@ public sealed partial class BoxTreeBuilder
 
             if (elementStyle.Backdrop is { } backdrop)
             {
-                children.Add(CreateBlockContainer(null, backdrop, [], establishesBfc: true, ResolveBackground(backdrop)));
+                var backdropBox = CreateBlockContainer(null, backdrop, [], establishesBfc: true, ResolveBackground(backdrop));
+                Backdrops.AddOrUpdate(backdropBox, element);
+                children.Add(backdropBox);
             }
 
             _topLayerElement = element;
