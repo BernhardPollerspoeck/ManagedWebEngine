@@ -249,23 +249,30 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     private bool EscapeKey(BrowsingContext context, KeyInput key)
     {
-        if (key.Action != KeyAction.Down || key.Key != "Escape" || _openSelect is not null
-            || context.Document is not { TopLayer: [.., var top] } document)
+        if (key.Action != KeyAction.Down || key.Key != "Escape" || _openSelect is not null || context.Document is not { } document)
         {
             return false;
         }
 
-        if (Popovers.IsShowing(top) && Popovers.State(top) == "auto" && Popovers.CloseTopmost(document))
+        // Manual popovers have no close watcher: Esc goes to the topmost auto popover or modal dialog below them.
+        var topLayer = document.TopLayer;
+        for (var i = topLayer.Count - 1; i >= 0; i--)
         {
-            UpdateCaret();
-            return true;
-        }
+            var top = topLayer[i];
+            if (Popovers.IsShowing(top) && Popovers.State(top) == "auto")
+            {
+                // The topmost auto popover of the top layer is the top of the auto popover stack.
+                Popovers.CloseTopmost(document);
+                UpdateCaret();
+                return true;
+            }
 
-        if (Dialogs.IsDialog(top) && Dialogs.IsModal(top))
-        {
-            Dialogs.RequestClose(top, null);
-            UpdateCaret();
-            return true;
+            if (Dialogs.IsDialog(top) && Dialogs.IsModal(top))
+            {
+                Dialogs.RequestClose(top, null);
+                UpdateCaret();
+                return true;
+            }
         }
 
         return false;

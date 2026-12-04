@@ -527,22 +527,30 @@ internal sealed partial class Page
         }
         else if (PopoverTarget(control) is { } popover)
         {
-            // popovertarget and popovertargetaction (#1236): toggle (the default), show or hide.
-            switch (control.GetAttribute("popovertargetaction")?.Trim().ToLowerInvariant())
+            // popovertarget and popovertargetaction (#1236): toggle (the default), show or hide. An invoker runs the steps
+            // without exceptions (HTML: throwExceptions false): a popover that cannot change (a modal dialog, removed by a
+            // beforetoggle listener) just stays as it is.
+            try
             {
-                case "show":
-                    if (!Popovers.IsShowing(popover))
-                    {
-                        Popovers.Show(popover, control);
-                    }
+                switch (control.GetAttribute("popovertargetaction")?.Trim().ToLowerInvariant())
+                {
+                    case "show":
+                        if (!Popovers.IsShowing(popover))
+                        {
+                            Popovers.Show(popover, control);
+                        }
 
-                    break;
-                case "hide":
-                    Popovers.Hide(popover);
-                    break;
-                default:
-                    Popovers.Toggle(popover, null, control);
-                    break;
+                        break;
+                    case "hide":
+                        Popovers.Hide(popover);
+                        break;
+                    default:
+                        Popovers.Toggle(popover, null, control);
+                        break;
+                }
+            }
+            catch (DomException)
+            {
             }
         }
         else if (Forms.IsResetButton(control) && Forms.FormOwner(control) is { } resetForm)

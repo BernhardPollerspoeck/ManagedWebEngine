@@ -38,7 +38,7 @@ internal sealed record StackingEntry(BoxFragment Box, Point Position, PushClip[]
     /// <summary>A box of the top layer (#1236): painted after every layer of the root stacking context, in top-layer order.</summary>
     public bool TopLayer { get; init; }
 
-    /// <summary>For a ::backdrop box, the element it belongs to: a hit on the backdrop hits that element.</summary>
+    /// <summary>For a ::backdrop box, the element it belongs to: a hit on a modal dialog's backdrop hits that dialog.</summary>
     public Node? BackdropOf { get; init; }
 
     public int ZIndex => TopLayer ? int.MaxValue : IsStackingContext ? Box.Style.ZIndex ?? 0 : 0;
@@ -274,9 +274,12 @@ internal static class StackingContexts
                 continue;
             }
 
+            // Only the ::backdrop of a modal dialog takes the hit (for its dialog); a popover's backdrop lets every hit
+            // through (the HTML style sheet's pointer-events: none), so a click outside the popover reaches the page.
             if (entry.BackdropOf is { } owner)
             {
-                if (Contains(entry.Position, entry.Box.Size, point))
+                if (owner is Element { State: var state } && (state & ElementState.Modal) != 0
+                    && Contains(entry.Position, entry.Box.Size, point))
                 {
                     return owner;
                 }
