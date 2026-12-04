@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Core.Tests;
 
 /// <summary>
 /// Web Crypto (#1246) on real pages of a local (loopback, so secure) server: known answers of the RFC and NIST vectors
-/// (RSA's from an independent computation), round trips of every algorithm and format, the DOMException names, and keys
+/// (RSA's from Wycheproof), round trips of every algorithm and format, the DOMException names, and keys
 /// through postMessage, IndexedDB and a worker; each page logs what it saw.
 /// </summary>
 public sealed class CryptoTests
@@ -23,12 +23,16 @@ public sealed class CryptoTests
         const name = (p) => p.then(() => 'resolved', (e) => e.name);
         """;
 
-    private const string RsaJwk = """{"kty": "RSA", "n": "yushLcQXbXBJI39kYXlIuIQ9zW5k1F8ccYL_A6TL7TTzirhRNGak6qpFJCsYAE2f5HdHCvNjkupruasULDDNkJezJTis1xz-hrp5gH22l2F04qxF6MW76vwDp9ExF-ibF9ZSaLcexmxFsmaCsQA2WUV5MrQxlhSJlvhbDZt1lHu-pSvGVanE_T2POl0JEQ5R-Ni1X9kEOqbEP2WGbrkwOoKbycieR13nydfr7sHZki_cUgqM6d-qc9ql_8KhtsMMpe6TE1quDcPEh70y7SZKcU5UW0TD04Z86F_R9uSA6tkLDHdUJqHUqHLOTdr5Fg8AfG4yAWI6oP2GrQOjS-GmVw", "e": "AQAB", "d": "KBffPWCyVFBMUzQ3jD7fjH2sjGuUhpWoVBFS-9BS7rJ4sF8MxHLHgQpVkPjmzCCKSCT9J3_Bm-SvlkbkPHsEEt62adNR60ryS4KKwUWVj0GVS7hIM97l618SBdWCgrvV8RbKv5_297Oq7b3tcrWdB3R_pvINnh6-tNKrgvvFdqnGVbsBr2VlIuu8Zh7s7JdQbBtMF1PwvO4I360LEx02bK3yTS-Dr3xMIMT7Uw9Nn4-HOdhyTBUFs1b7tPyaT0v_0b_TF7SL4fRDHrcC2OyBEZPDE5NPoe4vcRM8lx8riQaaVM5wNe_Q2VucTym5b-1KXU1JdzcF3aEeVyAt_gbKeQ", "p": "81mDXTW0xYoEcCYQWM-9_4xckwn7UKuYhzvvuNuHcw4YxerpG8LfrU8ywjK98hKB25tDA8QIpKwprXBnOccIKKVgXSREktH_kSUfFUhyz1oH5Ou_-yXAT8T6Hd_jd4eUPB63f2xYXkQ0g0V7GURXGyMvtm2kigLBKr_VpkpoHm0", "q": "1XePWqAkrBgWKXYYPPeCFRvtoQcze0bNHsqGS8hemxy1dJ65N9jFuVI7v4y2nEHgSCKXS2BVKJt9-8h3ULBmqzBEabNjdElsrZVOE4XBGjeK-_kR24jT7cVMkBTz5YBoJlfMqUku20EGLEuINnUpRTNzc2b46zkNzTkGvic9TVM", "dp": "4F0_iMjjit3diakOmVOwUdUP5WHmnFIZp1XTiBSfpazxmkkj87yQjjHfEr3F81Ks99UGzIoJjgpNwuNHyTWAiDkxx66Qqu2DPEeFiRHrCNJxRNc3gk8kKGfsU28BQkt2mJeZh5pVP1STNhTxkjI4PYULkJ82fShdARUt3svrg2E", "dq": "SLyLiUrGFCnE623FBokjtwOkLdlhTmEqpZJGvm3Q5rOalNk8rW3cua_uke9ljcrYnFvFB7cUbVjGTdPZ7BGfejdhKE8q1UXrlR4p03cg_Ejuv7r3vcFazUsMMpAhJxNg6afDIe_A2o7GhrNZ_4xeeqj0bt8odCYlsMb8qDCAr-c", "qi": "7Hnt0WgTIQGHw93BoOxSPqcFJ5kpeI3rnNnVp7KIu7taNW065dZ5tCdXx3HFjnRmivwWcnOcVMsV02CcYcfRba3pMm0PjHEhUGvTB1-2emon7hZvyE_gJ7HBKASk4rnG2T-0H6QMHuEwEKYtMVVP4qTX7rNNtFxXlD3apZewmUM"}""";
+    // Wycheproof (github.com/C2SP/wycheproof, testvectors_v1): one RSA 2048 key of rsa_signature_2048_sha256_test.json,
+    // rsa_pss_2048_sha256_mgf1_32_test.json and rsa_oaep_2048_sha256_mgf1sha256_test.json, as its private JWK and its SPKI.
+    private const string RsaJwk = """{"kty": "RSA", "n": "orRRoH0KpfluRVZxUTVQUUqKW0YuvvcXCU-h_ugiJOY3-XRtP3yv0xh42AMltu9aFwD2WQO0aUKeidbqyIRQl7WrOTGJ25JRLtincRoSU_rNIPecFegkfz0-QuRuSMmOJUov6XZTE6A-_48X4aApOXofomqNzib0kO2BKZYV2YFMItphBCjgnH2WWFlCZvXAIdD87KCNlFoSvoLeTR7Oa0wDFFtdNJXU7VQR64eNrwX9evw-Ca2g8RJkIvWQl1oZaYFvSGmLy7obTZyuedRg2Pn4Xnl1AF2bwixOWsD3waRdElaaYoB9O5oC5aUw53MGb0U9H1tMLpz3ggKD90K51Q", "e": "AQAB", "d": "JM3GIxf11ypva6bMljKJmwHR_yiGfXL2FoiZW8hVpOQgqEBSUAib2xPPjglUOCe3SLnSf7srTZ4gr4xaaoYnltGkzBitFupni8G9SoO7vpxeV0U7XOc4jkGjukzit3tEOKIp6VT3INrgNT3AiKyKdrJtwnb44beFHd1jmK0W_y54GVEjubA26UXDjJ0SQ09t92_iI1nrPhrJwBFnj8km-tOuR1pP__9V_rLRR-nIlPTA4ppZnnYkYkgtlov0J4CUX8DSwxxXPEQxuPT-i4xnvsgVq9RPeobtyhwjCHNzWNLCrl4uDi2t9zCYAmI3flixO32ZkgYKC8hwzP20qTGe4Q", "p": "3EMQUPeC6JT7UkgkfZjLfVi40eJPO1XQQcVuTeCGsNW7AovaQu610jTVaB5YCdQV5qKJrUz794-Xj2w1gU9Q7r_xxbgKafeI6B5rq13ap4Np1lnRQ-xvF-eYE6V1z62cVpFWuQET4ukRCtnntIock0im5lMyEZEpDqNs-zpbGPE", "q": "vRqB55d_mJgSInOuMiK1mOpfsZ606rw4MIpeMhlmA7LlAP-3n1uIaBZhHevEcvrEVUQHC-sFfJQTeKaGivO3oD0_mIDsR9XgiblPveVCq6mujXLFcIjXq_WxMfOQmPe8Fg-QU2q8lJL9Tgbz7XKZ1Ll7sDZ3IH2VZp8UDPvCDyU", "dp": "qUtSiyjykVmRIdkZUv_Rx_IdfBR52Z1HiIX7Fhhw7hIYvwhHJhLb5Ul-jZxlBojgnHhpYa4-LDVNxIrjRRR1nEwjxFiEiJYdwGtBTmHA4ef7vSkj0xUy_iifltoiBxHljBQBmAjgBBQnaTO7B-TvubSps3ZWkXIFIJ8z8JUV18E", "dq": "OvDnKpM67wn_JQPfeLr-1THAL_GivEN8VAzcvUrTVDXPURdjWWVDSAYpsRTKf3gP9--jLqDLbgANbZ6h8u9x_Zz5lIQioWVVfjfnVe3-cNkLkgUC60eLyYpj94jOOg-FbW7eclGjg7-o-kgKgaklr3s8xTjEurjJ91l_-2gBHY0", "qi": "JkD7-8_vsWPueoe2SDpm7kH5VtkPqKeTm_wELuCSSxt5k9BEX3WNUZM-hRecAyCwyWi0ipHDi1vpI-EJfAxWL4jUIpS2onWbr6VCinTxJwh05F9vzGDyFgLeXszRQ88xJB9ZIbWtOYP7VO8XvjsoU2flDJmcZyR7VS_kv86UX3s"}""";
+
+    private const string RsaSpki = "30820122300d06092a864886f70d01010105000382010f003082010a0282010100a2b451a07d0aa5f96e455671513550514a8a5b462ebef717094fa1fee82224e637f9746d3f7cafd31878d80325b6ef5a1700f65903b469429e89d6eac8845097b5ab393189db92512ed8a7711a1253facd20f79c15e8247f3d3e42e46e48c98e254a2fe9765313a03eff8f17e1a029397a1fa26a8dce26f490ed81299615d9814c22da610428e09c7d9658594266f5c021d0fceca08d945a12be82de4d1ece6b4c03145b5d3495d4ed5411eb878daf05fd7afc3e09ada0f1126422f590975a1969816f48698bcbba1b4d9cae79d460d8f9f85e7975005d9bc22c4e5ac0f7c1a45d12569a62807d3b9a02e5a530e773066f453d1f5b4c2e9cf7820283f742b9d50203010001";
 
     [Fact]
     public async Task Every_algorithm_matches_its_known_answer()
     {
-        var log = await Run("const jwk = " + RsaJwk + ";\n" + """
+        var log = await Run("const jwk = " + RsaJwk + ";\nconst spki = '" + RsaSpki + "';\n" + """
             for (const h of ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512']) log(h, hex(await s.digest(h, text('abc'))));
             const hk = await s.importKey('raw', text('Jefe'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
             log('hmac', hex(await s.sign('HMAC', hk, text('what do ya want for nothing?'))));
@@ -61,13 +65,20 @@ public sealed class CryptoTests
             const ecdsa = await s.importKey('raw', unhex('0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299'), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
             const rfc6979 = unhex('efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8');
             log('ecdsa', await s.verify({ name: 'ECDSA', hash: 'SHA-256' }, ecdsa, rfc6979, text('sample')), await s.verify({ name: 'ECDSA', hash: 'SHA-256' }, ecdsa, rfc6979, text('samplE')));
+            // RSA: Wycheproof vectors (tcId in brackets); PKCS #1 v1.5 signatures are deterministic, so signing must give the vector.
             const rsa = await s.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
-            log('pkcs1', hex(await s.sign('RSASSA-PKCS1-v1_5', rsa, text('hello'))) === '505a14f31f6715e53589612df6d9843cd5434909355af34f8f51cb95c2060fa9b6319edb1a73fd51ad3983770e2eeba72bde8c1491c8956fd7c39d62e1f03ac4db929a3a34ec07205d7f42feabb457765692eb4451c0b1a4cd6f86f1e7528fa850bf5b7f11f280abf6f5f8102e948a43d71ff9c3a9b0d9f7cd12d36975bb09ea38a121b83942d12222fa7d4b58ee9ae501361d177382439bdc239a8b660e5613266be4af8485ac55efbffd713694c99fa8c408bba3c71153d2e0572e53a1400a95aa0b262d5e2427ff503dfc0f3193d22764f8a5275cba29f2e2b55bf00a29fbfb6729d89ce12ed7c66fad47d7740c2e7be53d99fc5775e80251be3bc23d063d');
-            const pub = { kty: 'RSA', n: jwk.n, e: jwk.e };
-            const pss = await s.importKey('jwk', pub, { name: 'RSA-PSS', hash: 'SHA-256' }, false, ['verify']);
-            log('pss', await s.verify({ name: 'RSA-PSS', saltLength: 32 }, pss, unhex('8b239dee977bb3fffb2d6fb3cbecbce5c58e58a8a8f229990f14c72a25d5f8f23f2efb00a135edf841ada1873a553706ea67caad67a0354af4536946e170afa2bdc08c1becaec047400e3cb2d9f003b1a7e1cc923220c451f8919570b15caf0b0765bd2e331bd214bd6e9ea894b5be8c33be934c0bd19fd21a01f23dbc63003ecc157ad32d31f35c8f2cd309133934b083d9a94f7c95f0888e83610c5523d0f4106dfa7ad7ca464004e61823524eb9546207231f6f13ab03c447c1ddfc6f1dff0bacc44a126ca7813a326864429a7ebf88d40d3132bfa8f25c4d98a15418255217c7658bdf1400d0c119b744d547cf3de84e1515560d3e4b23df10ed544bbe42'), text('hello')));
+            const pkcs1Sig = await s.sign('RSASSA-PKCS1-v1_5', rsa, unhex('0000000000000000000000000000000000000000'));
+            const rsaPub = await s.importKey('spki', unhex(spki), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+            const pkcs1Good = await s.verify('RSASSA-PKCS1-v1_5', rsaPub, unhex('8a1b220cb2ab415dc760eb7f5bb10335a3cca269d7dbbf7d0962ba79f9cf7b43a5fc09c99a1584f07403473d6c189a836897a5b6f8ea9fa22d601e6ba5f7411fe27c638b81b1a22363583a80fce8c7df3e40fb51bd0e60d0a6653f79f3bcb7ec3e9dc14cfb5b31ab1735bca692d50ac03f979dda92747c6430f8045efa3513ba6e0ce3e9e35570e1c30c8ebe589b44192e1344ca83dfa576fc6fdc7bf1cd7cee875b001c8c02ce8d602769e4bd9d241c4857182a0089a8b67644e73eef105c550efa47a40874289395ac0c4e02fd4ba98e130a4c2d1b95521c6af4a002ac3bdc6e52122ae4c08cc3da1c896e059acbddec574ac0432f6103dd97273d8803c102'), unhex('0000000000000000000000000000000000000000'));
+            const pkcs1Bad = await s.verify('RSASSA-PKCS1-v1_5', rsaPub, unhex('8a0e82d4f334aca72a718b6f8f643f69c6048d619d5eba71263a5d2d3ac7a7af133b780c7595ca2c982c006e861948f543cd0210c758691f9626842c25de2843ea314ca8eff285d47e0cffa54180af416004017034962a80a5959c3d3f1bfc154a4824462a93c014f6dfe920824f414a6e30e0e5944d480b99949ec7bf64c4a7461575933b17d7d6b0178b5192392ace3ed8469e8ac1dacae51ad5d3ad73dcb213e056d04596e64d8c0703def3110c7cecc93ba8ac8059f0f3d66b89d8712c62b41d407e4b4a104f4569558b0290c213cad6d0653898b9df8f4a453ab07d13bfb7598d505abbd0c4987e4f1ac66e1a523e113e370ab7cf990f0cc63f50f4f0a4'), unhex('313233343030'));
+            log('pkcs1 [2, 9]', hex(pkcs1Sig) === '8a1b220cb2ab415dc760eb7f5bb10335a3cca269d7dbbf7d0962ba79f9cf7b43a5fc09c99a1584f07403473d6c189a836897a5b6f8ea9fa22d601e6ba5f7411fe27c638b81b1a22363583a80fce8c7df3e40fb51bd0e60d0a6653f79f3bcb7ec3e9dc14cfb5b31ab1735bca692d50ac03f979dda92747c6430f8045efa3513ba6e0ce3e9e35570e1c30c8ebe589b44192e1344ca83dfa576fc6fdc7bf1cd7cee875b001c8c02ce8d602769e4bd9d241c4857182a0089a8b67644e73eef105c550efa47a40874289395ac0c4e02fd4ba98e130a4c2d1b95521c6af4a002ac3bdc6e52122ae4c08cc3da1c896e059acbddec574ac0432f6103dd97273d8803c102', pkcs1Good, pkcs1Bad);
+            const pss = await s.importKey('spki', unhex(spki), { name: 'RSA-PSS', hash: 'SHA-256' }, false, ['verify']);
+            const pssGood = await s.verify({ name: 'RSA-PSS', saltLength: 32 }, pss, unhex('0658c68fe0895646056d9bca422a64fe48813b4e14f0c8c4122e56d345b6813dc6286ffde014617e351c7af0a0d2c0f285def79cb734e1e055a25fa6fddc1c07da17b4b235c637413b1849c24311fa72331f4c0458c364a4916de8619b884d7e37288fad12926fc091f4851686a04fd0a504dbce3db370663a6ea6128fea86c2ca94c63e0d34d7f2c845b5d71d9a5e544451f524a451acb85c49bba7864e0a34a48613a819caf3dfd0d510c940f1df21c3373915be1f3509a557fa4d5a4e9f273e85467961133e2482c0907386454228fb0246638616fc31bbb6fa7c2361b8035994eec69a923f4c0bb0ba8696dfe8b1400c2398d7b343fdf498b1116c8de602'), unhex('0000000000000000000000000000000000000000'));
+            const pssBad = await s.verify({ name: 'RSA-PSS', saltLength: 32 }, pss, unhex('67d1d1c0a398148625317c3f5e44b738bdf461c27a59594b39ebb2aebef233c7809379e54411411b82d2e7ac88f989b58373d532c758baea121878ce9759441738d121881c1fa2d04421f02dd565b12770d844611ed1873a0b64d822709a6b78d6d3892b294404bce6711001d6c3a54546c76a1d17819674b0be904497a233b466fe4becc832dee740f9ab79e5b9f5db0b0f9aac0084ba05cebf42303b5ca2ad95e3d61b29ed6475545c02e93e7b0e118af92f5cddb1faeb2cbc23c9e69c120e29df7fe31991e887b3b29e77688c60e80be65cccf3d7861a7a14c39e6a6e5645568e2cc5e4a17b75db1dd415aadb45e112a9b582b2ff6e82a43d7a7347b7b56d'), unhex('313233343030'));
+            log('pss [2, 62]', pssGood, pssBad);
             const oaep = await s.importKey('jwk', jwk, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['decrypt']);
-            log('oaep', new TextDecoder().decode(await s.decrypt('RSA-OAEP', oaep, unhex('c92c2e1d1c12a92fb98c721fcab55b68d709d3cbd58c62eafceb5fcf43b6f5e392ea8e29185c780959063104be044ee9468cfe5058a813d72ad5626fbe77d77f9f7ba897c93a4ec3d7c317957ab86fc6a1245915a8264d7d9e3bf1297ee5f224c5c7c0ba70cefe74e0fc465365b2e4ae03e7cd93ee4134ddd9d75baf46286fdd98bd088c5be0cc666a1b2aee6ba50c3689b4ec9b2edfde46eb19cffaac10d43800fb33dd8f7873508613d9b5eb31822af588d562cabfd91a16344257e59b3cc638775b16dd92bdcd89742a7a9d7534d97d97a20a3aca27d452ed1c8e94cfc5c610ba6b31837fccb4acded820b0630e6f0fbb5ae0d685fe487292793d79d7dfc3'))));
+            const oaepPlain = await s.decrypt('RSA-OAEP', oaep, unhex('207180c340658b5154ae45d2e4e7326a0997c683a26b595e536a29333c4b66149af85e029d5419a39e3a147b221516ffd86b6b4b66c3e0c4c49fe8c57a2f5c37b8704b9b592b80db9cd788a4ed51ab4f0a1cbed63bd18d1f06a22f225866b0c2c417cb23473b7ba4250b1353bd2e5b4f0f937cd2efe5fa38db3c295f7748b970088657db4aa9a76e1ee6fbff166ec1861d00d085326c7384bdd1bc2f400d4f74dbdfadaf3fdc46073e668573e02030b9eb5af58eb540c66677a771194479ec0098d858a2ea45d0ba1e6b32440dfbac745000554d51a17684ca964b02a74d479f1d432ef763ef4059715a4348cfe36a215359712f25b6977903be4adb92febbf6'));
+            log('oaep [2]', hex(oaepPlain) === '0000000000000000000000000000000000000000');
             """);
 
         Assert.Equal([
@@ -84,9 +95,9 @@ public sealed class CryptoTests
             "kw 1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5",
             "ecdh d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de",
             "ecdsa true false",
-            "pkcs1 true",
-            "pss true",
-            "oaep hello",
+            "pkcs1 [2, 9] true true false",
+            "pss [2, 62] true false",
+            "oaep [2] true",
         ], log);
     }
 
@@ -153,6 +164,18 @@ public sealed class CryptoTests
               await name(s.importKey('raw', new Uint8Array(5), 'AES-GCM', false, ['encrypt'])),
               await name(s.generateKey({ name: 'AES-GCM', length: 128 }, false, ['sign'])),
               await name(s.digest('SHA-256')));
+            const verifyOnly = await s.importKey('raw', text('mac key'), { name: 'HMAC', hash: 'SHA-256' }, true, ['verify']);
+            try { verifyOnly.usages.push('sign'); } catch (e) { log('usages frozen', e.name); }
+            verifyOnly.algorithm.name = 'AES-GCM';
+            verifyOnly.algorithm.hash.name = 'SHA-1';
+            const cachedSlots = verifyOnly.usages === verifyOnly.usages && verifyOnly.algorithm === verifyOnly.algorithm;
+            const tamperedJwk = await s.exportKey('jwk', verifyOnly);
+            const tamperedPort = new MessageChannel();
+            const tamperedClone = new Promise((ok) => { tamperedPort.port2.onmessage = (e) => ok(e.data); });
+            tamperedPort.port1.postMessage(verifyOnly);
+            const clonedKey = await tamperedClone;
+            log('tampered', cachedSlots, await name(s.sign('HMAC', verifyOnly, msg)), tamperedJwk.alg, tamperedJwk.key_ops.join(),
+              clonedKey.algorithm.name, clonedKey.algorithm.hash.name, clonedKey.usages.join());
             log('random', crypto.getRandomValues(new Uint8Array(16)).length, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID()));
             try { crypto.getRandomValues(new Uint8Array(65537)); } catch (e) { log('quota', e.name); }
             try { crypto.getRandomValues(new Float32Array(4)); } catch (e) { log('type', e.name); }
@@ -172,6 +195,8 @@ public sealed class CryptoTests
             "AES-KW true",
             "PBKDF2 HMAC 512 false",
             "errors NotSupportedError InvalidAccessError OperationError DataError SyntaxError TypeError",
+            "usages frozen TypeError",
+            "tampered true InvalidAccessError HS256 verify HMAC SHA-256 verify",
             "random 16 true",
             "quota QuotaExceededError",
             "type TypeMismatchError",
@@ -220,6 +245,27 @@ public sealed class CryptoTests
         ], log);
     }
 
+    [Fact]
+    public async Task A_page_over_plain_http_and_its_srcdoc_frame_have_crypto_without_subtle()
+    {
+        var page = """
+            <!DOCTYPE html><script>
+            console.log('page', isSecureContext, typeof crypto.getRandomValues, typeof crypto.randomUUID, typeof crypto.subtle, typeof CryptoKey);
+            </script>
+            <iframe srcdoc="<script>console.log('frame', isSecureContext, typeof crypto.subtle); console.log('end');</script>"></iframe>
+            """;
+        await using var connection = InProcessEngine.Start(Fakes.Services() with
+        {
+            Http = new OnePage(page),
+            Html = new AngleSharpHtmlParser(),
+            Script = new JintScriptEngine(),
+        });
+
+        var log = await Collect(connection, "http://example.test/");
+
+        Assert.Equal(["page false function function undefined undefined", "frame false undefined"], log);
+    }
+
     private static async Task<List<string>> Run(string script, string worker = "")
     {
         var page = "<!DOCTYPE html><script>" + Helpers + "(async () => { try {\n" + script + "\n} catch (e) { log('failed', e && e.name, e && e.message); } log('end'); })();</script>";
@@ -233,9 +279,15 @@ public sealed class CryptoTests
             Script = new JintScriptEngine(),
             IndexedDb = new MemoryIndexedDbBackend(),
         });
+        return await Collect(connection, server.Url("/"));
+    }
+
+    /// <summary>Opens <paramref name="url"/> and collects the page's console lines until it logs "end".</summary>
+    private static async Task<List<string>> Collect(IEngineConnection connection, string url)
+    {
         var token = TestContext.Current.CancellationToken;
         await connection.SendAsync(new CreatePage(new PageId(1), 400, 300, 1), token);
-        await connection.SendAsync(new Navigate(new PageId(1), new NavigationId(1), server.Url("/")), token);
+        await connection.SendAsync(new Navigate(new PageId(1), new NavigationId(1), url), token);
         var log = new List<string>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
@@ -262,5 +314,23 @@ public sealed class CryptoTests
         }
 
         throw new TimeoutException("The page did not finish: " + string.Join(" | ", log));
+    }
+
+    private sealed class OnePage(string html) : Net.IHttpTransport
+    {
+        public Task<Net.HttpResponse> SendAsync(Net.HttpRequest request, CancellationToken cancellationToken)
+        {
+            var headers = new Net.HeaderList();
+            headers.Add("Content-Type", "text/html; charset=utf-8");
+            return Task.FromResult(new Net.HttpResponse
+            {
+                Url = request.Url,
+                Status = 200,
+                StatusText = "OK",
+                Headers = headers,
+                Protocol = Net.HttpProtocol.Http11,
+                Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)),
+            });
+        }
     }
 }

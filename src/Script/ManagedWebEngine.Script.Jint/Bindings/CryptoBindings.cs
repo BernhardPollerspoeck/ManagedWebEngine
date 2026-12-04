@@ -721,13 +721,30 @@ internal sealed class CryptoBindings
             constructor() { illegal(); }
             get type() { return K(this).type; }
             get extractable() { return K(this).extractable; }
-            get algorithm() { return K(this).algorithm; }
-            get usages() { return K(this).usages; }
+            get algorithm() { return K(this).algorithmView; }
+            get usages() { return K(this).usagesView; }
           }
           tag(CryptoKey, 'CryptoKey');
+          // A deep copy of a key algorithm dictionary (hash as { name }, publicExponent as a Uint8Array of its own).
+          function copyAlgorithm(algorithm) {
+            const copy = {};
+            for (const name of Object.keys(algorithm)) {
+              const value = algorithm[name];
+              copy[name] = value instanceof Uint8Array ? new Uint8Array(value) : value !== null && typeof value === 'object' ? copyAlgorithm(value) : value;
+            }
+            return copy;
+          }
+          // The record holds the key's internal slots ([[algorithm]], [[usages]]) as copies of its own, which the operations
+          // and the structured clone read; script sees only the cached views, so changing them changes nothing.
           function makeKey(type, extractable, algorithm, usages, data) {
             const key = Object.create(CryptoKey.prototype);
-            keys.set(key, { type, extractable, algorithm, usages, data });
+            keys.set(key, {
+              type, extractable, data,
+              algorithm: copyAlgorithm(algorithm),
+              usages: Array.from(usages, String),
+              algorithmView: copyAlgorithm(algorithm),
+              usagesView: Object.freeze(Array.from(usages, String)),
+            });
             return key;
           }
 
