@@ -197,4 +197,7 @@ public enum Keyword : ushort
     // mix-blend-mode (normal above), isolation (auto and isolate above)
     Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,
     Hue, Saturation, Color, Luminosity,
+
+    // content quotes
+    OpenQuote, CloseQuote, NoOpenQuote, NoCloseQuote,
 }

@@ -1892,6 +1892,12 @@ internal sealed class BrowsingContext : IDisposable
                         urls.TryAdd(background, null);
                     }
                 }
+
+                // The image of a list item's marker (#1237).
+                if (style.Display.ListItem && style.ListStyleImage is UrlImage { Url: var marker })
+                {
+                    urls.TryAdd(marker, null);
+                }
             }
         }
 

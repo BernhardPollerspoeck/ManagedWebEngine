@@ -232,4 +232,7 @@ public enum PropertyId : ushort
 
     // Filter effects and compositing (ticket #1238)
     Filter, BackdropFilter, MixBlendMode, Isolation,
+
+    // Counters, list-style-image and quotes (ticket #1237)
+    CounterReset, CounterIncrement, CounterSet, ListStyleImage, Quotes,
 }

@@ -614,7 +614,7 @@ public sealed record SelectorList(IReadOnlyList<ComplexSelector> Selectors);
 public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, IReadOnlyList<Combinator> Combinators)
 {
     public Specificity Specificity { get; }
-    public PseudoElement PseudoElement { get; init; }          // None, Before, After (see Q7), Selection (#1183); set by the parser, no simple selector carries it
+    public PseudoElement PseudoElement { get; init; }          // None, Before, After (see Q7), Selection (#1183), Marker (#1237); set by the parser, no simple selector carries it
 }
 public sealed record CompoundSelector(IReadOnlyList<SimpleSelector> Simple);
 public enum Combinator : byte { Descendant, Child, NextSibling, SubsequentSibling }
@@ -689,7 +689,8 @@ public sealed class ElementStyle                                // the content o
     public SelectionStyle? Selection { get; }                   // ::selection, null if no ::selection rule matches (#1183)
     public ComputedStyle? Placeholder { get; }                  // ::placeholder of a text control with a placeholder attribute (#1234)
     public ComputedStyle? Backdrop { get; }                     // ::backdrop of an element in the top layer, else null (#1236)
-    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null, ComputedStyle? placeholder = null, ComputedStyle? backdrop = null);
+    public ComputedStyle? Marker { get; }                       // ::marker of a list item, only when a ::marker rule matches (#1237)
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null, ComputedStyle? placeholder = null, ComputedStyle? backdrop = null, ComputedStyle? marker = null);
     public static ElementStyle? Of(Element element);            // typed read of the slot, no interface call
 }
 
@@ -810,7 +811,10 @@ public sealed record ComputedStyle
     public int ColumnSpan { get; init; } /* RowSpan: from the colspan/rowspan attributes, carried here so layout does not read attributes */
 
     // Generated content (only on Before/After styles)
-    public string? Content { get; init; }                         // M1: string content only (see Q7)
+    public IReadOnlyList<ContentItem>? Content { get; init; }     // strings, counter(), counters() and quotes (#1237); empty = none, null = normal
+    public IReadOnlyList<CounterChange> CounterReset, CounterIncrement, CounterSet { get; init; }   // as written, empty = none (#1237)
+    public StyleImage? ListStyleImage { get; init; }               // url() or gradient, inherited (#1237)
+    public IReadOnlyList<string>? Quotes { get; init; }            // open/close pairs; empty = none; null = auto (from lang), inherited (#1237)
 
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }
@@ -1067,7 +1071,7 @@ public sealed class TableBox : Box { }                // Internal: the grid, lai
 public sealed class TableRowGroupBox : Box { } /* TableRowBox, TableColumnBox, TableColumnGroupBox: Internal */
 public sealed class TableCellBox : Box { public TableCellBox(Node? node, ComputedStyle style, bool childrenAreInline, BackgroundImage? background = null); public bool ChildrenAreInline { get; } }   // Block or Inline by ChildrenAreInline, like a block container; the table context lays out its contents through LayoutChild
 public sealed class TableCaptionBox : Box { public TableCaptionBox(Node? node, ComputedStyle style, bool childrenAreInline, BackgroundImage? background = null); public bool ChildrenAreInline { get; } }   // Block or Inline by ChildrenAreInline; the table context lays it out through LayoutChild
-public sealed class ListMarkerBox : Box { public string Text { get; } }   // Atom: outside marker ("•", "1."); inside markers are generated as TextBox
+public sealed class ListMarkerBox : Box { public string Text { get; } public Size? ImageSize { get; init; } }   // Atom: outside marker ("•", "1.", or a list-style-image painted as its background, #1237); inside markers are generated as TextBox (an image as ReplacedBox)
 
 // The formatting contexts the dispatcher may use, one per kind. The host's composition root (WP 17) fills it
 // through EngineServices with the real contexts; a test fills the kinds it does not test with stubs from tests/ManagedWebEngine.TestDoubles.
