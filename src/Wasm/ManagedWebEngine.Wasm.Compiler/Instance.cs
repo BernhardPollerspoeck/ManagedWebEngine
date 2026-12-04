@@ -14,6 +14,7 @@ internal sealed class Instance(CompiledModule module, WasmInterrupt interrupt) :
     internal byte[][] Data = [];
     internal object?[][] Elements = [];
     internal WasmFunctionType[] Types = [];
+    internal IWasmTag[] Tags = [];
 
     public IWasmModule Module => module;
 

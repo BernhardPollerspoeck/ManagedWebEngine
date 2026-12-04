@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Speedometer 3 (tests/data/speedometer) in ManagedWebEngine and in Playwright's Chromium: a console program, not an
+    xUnit project, and not part of the default autotest run. tests/run-autotest.sh runs it only with speedometer option
+    (the nightly workflow); its numbers go into report.md and never change the exit code. Its own logic is unit-tested
+    in tests/ManagedWebEngine.Benchmarks.Speedometer.Tests.
+  -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Benchmarks.Speedometer</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3.mtp-v2" />
+    <Using Remove="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Benchmarks.Speedometer.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Headless\ManagedWebEngine.Host.Headless.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The WPT runner's local static file server, shared as source. -->
+    <Compile Include="..\ManagedWebEngine.Conformance.Wpt\StaticFileServer.cs" Link="StaticFileServer.cs" />
+    <!-- The server's wrapper pages of the WPT .any.js and .window.js tests (unused here, but the server calls it). -->
+    <Compile Include="..\ManagedWebEngine.Conformance.Wpt\ScriptTest.cs" Link="ScriptTest.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Playwright for .NET (Apache-2.0), as in the Cdp tests: launches the Chromium Playwright installed, if any. -->
+    <PackageReference Include="Microsoft.Playwright" />
+  </ItemGroup>
+</Project>
