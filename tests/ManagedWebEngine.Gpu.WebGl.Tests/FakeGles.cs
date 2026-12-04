@@ -119,4 +119,15 @@ internal sealed class FakeGles : Gles
     }
 
     public override void Uniform4fv(int location, int count, ReadOnlySpan<float> value) => Calls.Add("uniform4fv");
+
+    /// <summary>The byte readPixels fills its pixels with; 0 leaves them as they are.</summary>
+    public byte PixelValue { get; set; }
+
+    public override void ReadPixels(int x, int y, int width, int height, int format, int type, Span<byte> data)
+    {
+        if (PixelValue != 0)
+        {
+            data.Fill(PixelValue);
+        }
+    }
 }

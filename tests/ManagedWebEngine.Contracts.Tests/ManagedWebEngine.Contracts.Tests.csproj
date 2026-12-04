@@ -51,4 +51,8 @@
   <ItemGroup>
     <None Include="Images\Fixtures\*" CopyToOutputDirectory="PreserveNewest" LinkBase="Images\Fixtures" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The fake GL of the WebGL validation layer's tests, behind the GPU process's WebGL proxies (Gpu/IpcWebGlTests.cs, #1222). -->
+    <Compile Include="..\ManagedWebEngine.Gpu.WebGl.Tests\FakeGles.cs" Link="Gpu\FakeGles.cs" />
+  </ItemGroup>
 </Project>
