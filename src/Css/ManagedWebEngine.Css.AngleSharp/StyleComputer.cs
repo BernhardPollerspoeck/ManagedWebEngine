@@ -533,6 +533,30 @@ internal static partial class StyleComputer
                 return Enum<Appearance>(value) is { } appearance ? s with { Appearance = appearance } : s;
             case PropertyId.UserSelect:
                 return Enum<UserSelect>(value) is { } userSelect ? s with { UserSelect = userSelect } : s;
+            case PropertyId.Fill:
+                return SvgPaintOf(value) is { } fill ? s with { Fill = fill } : s;
+            case PropertyId.Stroke:
+                return SvgPaintOf(value) is { } stroke ? s with { Stroke = stroke } : s;
+            case PropertyId.StrokeWidth:
+                return (value is CssNumber userUnits ? userUnits.Value : lengths.Px(value)) is { } strokeWidth && strokeWidth >= 0
+                    ? s with { StrokeWidth = strokeWidth }
+                    : s;
+            case PropertyId.StrokeLinecap:
+                return Enum<StrokeLinecap>(value) is { } linecap ? s with { StrokeLinecap = linecap } : s;
+            case PropertyId.StrokeLinejoin:
+                return Enum<StrokeLinejoin>(value) is { } linejoin ? s with { StrokeLinejoin = linejoin } : s;
+            case PropertyId.StrokeDasharray:
+                return DashArray(value, lengths) is { } dashes ? s with { StrokeDasharray = dashes.Length == 0 ? null : dashes } : s;
+            case PropertyId.FillOpacity or PropertyId.StrokeOpacity:
+                float? alpha = value switch
+                {
+                    CssNumber alphaNumber => Math.Clamp(alphaNumber.Value, 0, 1),
+                    CssPercentage alphaPercentage => Math.Clamp(alphaPercentage.Value / 100, 0, 1),
+                    _ => null,
+                };
+                return alpha is not { } a ? s : property == PropertyId.FillOpacity ? s with { FillOpacity = a } : s with { StrokeOpacity = a };
+            case PropertyId.FillRule:
+                return Enum<FillRule>(value) is { } fillRule ? s with { FillRule = fillRule } : s;
             case >= PropertyId.TransitionProperty and <= PropertyId.AnimationDelay when value is CssList { Items.Count: > 0 } list:
                 return ApplyAnimationProperty(s, property, list.Items);
             default:
@@ -749,6 +773,15 @@ internal static partial class StyleComputer
         PropertyId.FontKerning => s with { FontKerning = source.FontKerning },
         PropertyId.Appearance => s with { Appearance = source.Appearance },
         PropertyId.UserSelect => s with { UserSelect = source.UserSelect },
+        PropertyId.Fill => s with { Fill = source.Fill },
+        PropertyId.Stroke => s with { Stroke = source.Stroke },
+        PropertyId.StrokeWidth => s with { StrokeWidth = source.StrokeWidth },
+        PropertyId.StrokeLinecap => s with { StrokeLinecap = source.StrokeLinecap },
+        PropertyId.StrokeLinejoin => s with { StrokeLinejoin = source.StrokeLinejoin },
+        PropertyId.StrokeDasharray => s with { StrokeDasharray = source.StrokeDasharray },
+        PropertyId.FillOpacity => s with { FillOpacity = source.FillOpacity },
+        PropertyId.StrokeOpacity => s with { StrokeOpacity = source.StrokeOpacity },
+        PropertyId.FillRule => s with { FillRule = source.FillRule },
         PropertyId.TransitionProperty => s with { TransitionProperty = source.TransitionProperty },
         PropertyId.TransitionDuration => s with { TransitionDuration = source.TransitionDuration },
         PropertyId.TransitionTimingFunction => s with { TransitionTimingFunction = source.TransitionTimingFunction },
@@ -1088,6 +1121,40 @@ internal static partial class StyleComputer
         }
 
         return number is not null || name is not null ? new GridLine(GridLineKind.Line, number ?? 0, name) : null;
+    }
+
+    // fill and stroke (SVG 2 §13.2): none, currentcolor (kept as the keyword), a color, or url(#id).
+    private static SvgPaint? SvgPaintOf(CssValue value) => value switch
+    {
+        CssKeyword { Value: Keyword.None } => SvgPaint.None,
+        CssKeyword { Value: Keyword.CurrentColor } => new SvgPaint(SvgPaintKind.CurrentColor, default),
+        CssKeyword { Value: Keyword.Transparent } => new SvgPaint(SvgPaintKind.Color, default),
+        CssColorValue color => new SvgPaint(SvgPaintKind.Color, color.Value),
+        CssFunction { Name: "url", Arguments: [CssString { Value: var reference }] } => new SvgPaint(SvgPaintKind.Reference, default, reference),
+        _ => null,
+    };
+
+    // stroke-dasharray: none (empty) or lengths and numbers in px, joined by spaces; null if an item is not a length.
+    private static string? DashArray(CssValue value, Lengths lengths)
+    {
+        if (value is CssKeyword { Value: Keyword.None })
+        {
+            return string.Empty;
+        }
+
+        var items = value is CssList list ? list.Items : [value];
+        var dashes = new List<string>(items.Count);
+        foreach (var item in items)
+        {
+            if ((item is CssNumber number ? number.Value : lengths.Px(item)) is not { } px || px < 0)
+            {
+                return null;
+            }
+
+            dashes.Add(px.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        return string.Join(' ', dashes);
     }
 
     private static T? Enum<T>(CssValue value)

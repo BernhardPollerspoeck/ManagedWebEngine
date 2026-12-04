@@ -88,6 +88,15 @@ public sealed record ComputedStyle
             CustomProperties = parent.CustomProperties,
             Cursor = parent.Cursor,
             UserSelect = parent.UserSelect,
+            Fill = parent.Fill,
+            Stroke = parent.Stroke,
+            StrokeWidth = parent.StrokeWidth,
+            StrokeLinecap = parent.StrokeLinecap,
+            StrokeLinejoin = parent.StrokeLinejoin,
+            StrokeDasharray = parent.StrokeDasharray,
+            FillOpacity = parent.FillOpacity,
+            StrokeOpacity = parent.StrokeOpacity,
+            FillRule = parent.FillRule,
         };
     }
 
@@ -103,7 +112,10 @@ public sealed record ComputedStyle
             or PropertyId.TextShadow or PropertyId.Cursor
             or PropertyId.FontStretch or PropertyId.FontVariantCaps or PropertyId.FontVariantNumeric
             or PropertyId.FontVariantLigatures or PropertyId.FontFeatureSettings or PropertyId.FontKerning
-            or PropertyId.UserSelect => true,
+            or PropertyId.UserSelect
+            or PropertyId.Fill or PropertyId.Stroke or PropertyId.StrokeWidth or PropertyId.StrokeLinecap
+            or PropertyId.StrokeLinejoin or PropertyId.StrokeDasharray or PropertyId.FillOpacity or PropertyId.StrokeOpacity
+            or PropertyId.FillRule => true,
         _ => false,
     };
 
@@ -554,6 +566,30 @@ public sealed record ComputedStyle
     /// </summary>
     public UserSelect UserSelect { get; init; }
 
+    // SVG presentation properties (SVG 2 §13, ticket #1267): all inherited. Only inline SVG uses them; its serialisation
+    // writes them back as attributes.
+
+    /// <summary>Black by default; currentcolor stays a keyword, so it inherits as such and resolves to each element's color.</summary>
+    public SvgPaint Fill { get; init; } = SvgPaint.Black;
+
+    public SvgPaint Stroke { get; init; } = SvgPaint.None;
+
+    /// <summary>In px (a number is user units, the same in the outer coordinate system).</summary>
+    public float StrokeWidth { get; init; } = 1;
+
+    public StrokeLinecap StrokeLinecap { get; init; }
+
+    public StrokeLinejoin StrokeLinejoin { get; init; }
+
+    /// <summary>The dash lengths in px, separated by spaces; null = none.</summary>
+    public string? StrokeDasharray { get; init; }
+
+    public float FillOpacity { get; init; } = 1;
+
+    public float StrokeOpacity { get; init; } = 1;
+
+    public FillRule FillRule { get; init; }
+
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
         public IReadOnlyList<string> Items { get; } = items;
@@ -880,3 +916,22 @@ public enum Appearance : byte { Auto, None }
 
 /// <summary>user-select: auto and text make text selectable, none excludes it, all selects the element as a whole.</summary>
 public enum UserSelect : byte { Auto, Text, None, All }
+
+public enum StrokeLinecap : byte { Butt, Round, Square }
+
+public enum StrokeLinejoin : byte { Miter, Round, Bevel }
+
+public enum FillRule : byte { Nonzero, Evenodd }
+
+public enum SvgPaintKind : byte { None, Color, CurrentColor, Reference }
+
+/// <summary>
+/// The value of fill or stroke (SVG 2 §13.2): none, a color, currentcolor, or a paint server (url(#id), its fragment in
+/// <see cref="Reference"/>, the fallback dropped).
+/// </summary>
+public readonly record struct SvgPaint(SvgPaintKind Kind, Color Color, string? Reference = null)
+{
+    public static SvgPaint None { get; } = new(SvgPaintKind.None, default);
+
+    public static SvgPaint Black { get; } = new(SvgPaintKind.Color, new Color(0, 0, 0, 255));
+}

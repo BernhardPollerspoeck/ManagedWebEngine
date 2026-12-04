@@ -189,4 +189,7 @@ public enum Keyword : ushort
 
     // animations (none, normal, both and all above)
     Infinite, Reverse, Alternate, AlternateReverse, Forwards, Backwards, Running, Paused,
+
+    // SVG stroke-linecap, stroke-linejoin and fill-rule (round, square and none above)
+    Butt, Miter, Bevel, Nonzero, Evenodd,
 }

@@ -196,4 +196,7 @@ public enum PropertyId : ushort
     TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay,
     AnimationName, AnimationDuration, AnimationTimingFunction, AnimationIterationCount, AnimationDirection,
     AnimationFillMode, AnimationPlayState, AnimationDelay,
+
+    // SVG presentation properties of inline SVG (ticket #1267); opacity, display, visibility and color are above.
+    Fill, Stroke, StrokeWidth, StrokeLinecap, StrokeLinejoin, StrokeDasharray, FillOpacity, StrokeOpacity, FillRule,
 }
