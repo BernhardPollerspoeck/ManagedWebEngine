@@ -202,6 +202,49 @@ public abstract class MediaBackendContract
         Assert.Equal(buffered, Assert.Single(track.Buffered));
     }
 
+    /// <summary>
+    /// EME (#1206): the segments, encrypted at test time with CENC (cenc, AES-CTR), decrypted with Clear Key by the engine's
+    /// own CENC parsing of the SourceBuffer path, play like the clear ones. Only the real backends call it: their segments are MP4.
+    /// </summary>
+    protected async Task EncryptedSegmentsPlayAfterClearKeyDecryptionAsync()
+    {
+        var (type, init, first, second, size, duration) = Segments();
+        var keyId = Convert.FromHexString("2f05477fc24bb4faefd86517156daffc");
+        var key = Convert.FromHexString("b50d1b25559be9bd0a3cbe8ab59232fc");
+        var (encryptedInit, encrypted) = CencEncryptor.Encrypt(init, [first, second], keyId, key);
+        Assert.NotEqual(first.Length, encrypted[0].Length);
+
+        var session = new Drm.ClearKey.ClearKeySystem().CreateSession(Drm.KeySessionType.Temporary);
+        var decryption = new ManagedWebEngine.Core.Mp4Decryption();
+        var initStep = decryption.Process(encryptedInit, session.TryDecrypt);
+        Assert.NotNull(initStep.InitData);
+        var request = System.Text.Encoding.UTF8.GetString(session.GenerateRequest("cenc", initStep.InitData).Message);
+        Assert.Contains(Drm.ClearKey.ClearKeyLicense.Base64Url(keyId), request, StringComparison.Ordinal);
+        Assert.True(decryption.Process(encrypted[0], session.TryDecrypt).WaitingForKey);
+        session.Update(System.Text.Encoding.UTF8.GetBytes(
+            $$"""{"keys":[{"kty":"oct","k":"{{Drm.ClearKey.ClearKeyLicense.Base64Url(key)}}","kid":"{{Drm.ClearKey.ClearKeyLicense.Base64Url(keyId)}}"}]}"""));
+        var firstClear = decryption.Process([], session.TryDecrypt);
+        var secondClear = decryption.Process(encrypted[1], session.TryDecrypt);
+        Assert.False(firstClear.WaitingForKey || secondClear.WaitingForKey);
+
+        var frames = new RecordingFrameSink();
+        using var player = CreateBackend().CreateSegmentPlayer(frames);
+        var events = Collect(player);
+        var track = player.AddTrack(type);
+        await track.AppendAsync(initStep.Output, TestContext.Current.CancellationToken);
+        await track.AppendAsync(firstClear.Output, TestContext.Current.CancellationToken);
+        await track.AppendAsync(secondClear.Output, TestContext.Current.CancellationToken);
+        await WaitFor(events, MediaPlayerEventKind.CanPlay);
+        player.EndOfStream();
+        player.Play();
+        await AdvanceAsync(player, duration);
+        await WaitFor(events, MediaPlayerEventKind.Ended);
+
+        Assert.Equal(size, player.VideoSize);
+        Assert.DoesNotContain(events, e => e.Kind == MediaPlayerEventKind.Error);
+        Assert.True(frames.Last!.Time > duration / 2, $"The last frame ({frames.Last.Time:0.###} s) is not from the second segment.");
+    }
+
     [Fact]
     public async Task Segments_play_across_both_segments_with_a_seek_and_end_after_EndOfStream()
     {
