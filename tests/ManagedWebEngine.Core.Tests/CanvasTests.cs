@@ -130,6 +130,40 @@ public sealed class CanvasTests
     }
 
     [Fact]
+    public async Task WebGL2_context_has_its_interface_objects_and_validation()
+    {
+        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend());
+
+        await session.SendAsync(new EvaluateScript(Page, 1, """
+            const c = document.createElement('canvas');
+            const gl = c.getContext('webgl2');
+            const r = [gl instanceof WebGL2RenderingContext, !(gl instanceof WebGLRenderingContext), c.getContext('webgl') === null,
+              gl === c.getContext('webgl2'), document.createElement('canvas').getContext('webgl') instanceof WebGLRenderingContext,
+              WebGL2RenderingContext.UNIFORM_BUFFER, gl.TRIANGLES];
+            const vao = gl.createVertexArray();
+            gl.bindVertexArray(vao);
+            r.push(vao instanceof WebGLVertexArrayObject, gl.isVertexArray(vao), gl.getParameter(gl.VERTEX_ARRAY_BINDING) === vao);
+            r.push(gl.createSampler() instanceof WebGLSampler, gl.createQuery() instanceof WebGLQuery,
+              gl.createTransformFeedback() instanceof WebGLTransformFeedback, gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) instanceof WebGLSync);
+            const indices = gl.createBuffer();
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
+            gl.bindBuffer(gl.ARRAY_BUFFER, indices);
+            r.push(gl.getError() === gl.INVALID_OPERATION);
+            const b = gl.createBuffer();
+            gl.bindBuffer(gl.COPY_READ_BUFFER, b);
+            gl.bufferData(gl.COPY_READ_BUFFER, new Uint8Array([1, 2, 3, 4, 5, 6]), gl.STATIC_DRAW, 2, 3);
+            r.push(gl.getBufferParameter(gl.COPY_READ_BUFFER, gl.BUFFER_SIZE), gl.getParameter(gl.VERSION).startsWith('WebGL 2.0'));
+            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+            r.push(gl.getError() === gl.INVALID_OPERATION, String(gl.getExtension('ANGLE_instanced_arrays')));
+            r.join(' ')
+            """, true, false, null));
+        var answer = await session.AnswerAsync(1);
+
+        Assert.Null(answer.Exception);
+        Assert.Equal("\"true true true true true 35345 4 true true true true true true true true 3 true true null\"", answer.Result?.Json);
+    }
+
+    [Fact]
     public async Task A_page_keeps_at_most_16_WebGL_contexts_and_the_oldest_is_lost()
     {
         await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend());
@@ -151,6 +185,9 @@ public sealed class CanvasTests
     {
         public IWebGlContext? CreateContext(int width, int height, WebGlContextAttributes attributes) =>
             new WebGlContext(new FakeGles(), width, height, attributes, () => { }, () => { });
+
+        public IWebGl2Context? CreateContext2(int width, int height, WebGlContextAttributes attributes) =>
+            new WebGlContext(new FakeGles(), width, height, attributes, () => { }, () => { }, webgl2: true);
     }
 
     private sealed class Session : IAsyncDisposable
