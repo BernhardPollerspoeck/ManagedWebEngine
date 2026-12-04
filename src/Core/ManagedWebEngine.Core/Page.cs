@@ -707,10 +707,13 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         return LinkElement(node) is not null ? CursorKind.Pointer : node is Dom.Text ? CursorKind.Text : CursorKind.Default;
     }
 
-    /// <summary>The nearest <c>&lt;a href&gt;</c> or <c>&lt;area href&gt;</c> of <paramref name="node"/> or its ancestors.</summary>
+    /// <summary>
+    /// The nearest <c>&lt;a href&gt;</c> or <c>&lt;area href&gt;</c> of <paramref name="node"/> or its ancestors in the flat tree
+    /// (slotted content inside a shadow tree's link is part of that link).
+    /// </summary>
     internal static Element? LinkElement(Node? node)
     {
-        for (var current = node; current is not null; current = current.ParentNode)
+        for (var current = node; current is not null; current = current.FlatTreeParent)
         {
             if (current is Element { IsHtml: true } element && element.LocalName is HtmlNames.A or HtmlNames.Area
                 && element.HasAttribute(AttributeNames.Href))
