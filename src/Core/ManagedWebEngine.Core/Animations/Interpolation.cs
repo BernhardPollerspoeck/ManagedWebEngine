@@ -80,6 +80,8 @@ internal static class Interpolation
             new(PropertyId.Scale, "scale", true,
                 (a, b, p, s) => s with { Scale = a.Scale is null && b.Scale is null ? null : new ScaleTransform((float)Lerp(a.Scale?.X ?? 1, b.Scale?.X ?? 1, p), (float)Lerp(a.Scale?.Y ?? 1, b.Scale?.Y ?? 1, p)) },
                 (a, b) => Equals(a.Scale, b.Scale)),
+            new(PropertyId.ClipPath, "clip-path", true,
+                (a, b, p, s) => s with { ClipPath = ClipPaths(a.ClipPath, b.ClipPath, p) }, (a, b) => Equals(a.ClipPath, b.ClipPath)),
             new(PropertyId.TransformOrigin, "transform-origin", true,
                 (a, b, p, s) => s with { TransformOriginX = Lerp(a.TransformOriginX, b.TransformOriginX, p), TransformOriginY = Lerp(a.TransformOriginY, b.TransformOriginY, p) },
                 (a, b) => a.TransformOriginX == b.TransformOriginX && a.TransformOriginY == b.TransformOriginY),
@@ -405,6 +407,48 @@ internal static class Interpolation
     private static AnimatableProperty Length(PropertyId id, string name, Func<ComputedStyle, LengthPercentage> get,
         Func<ComputedStyle, LengthPercentage, ComputedStyle> set) =>
         new(id, name, false, (a, b, p, s) => set(s, Lerp(get(a), get(b), p)), (a, b) => get(a) == get(b));
+
+    /// <summary>
+    /// clip-path (CSS Masking 1, §5.1, CSS Shapes 1, §3.2): shapes of the same kind with the same reference box (and
+    /// polygons with the same fill rule and number of vertices) interpolate value by value; anything else is discrete.
+    /// </summary>
+    internal static ClipPath? ClipPaths(ClipPath? a, ClipPath? b, double p)
+    {
+        if (a is null || b is null || a.Box != b.Box || Shape(a.Shape, b.Shape, p) is not { } shape)
+        {
+            return p < 0.5 ? a : b;
+        }
+
+        return new ClipPath(shape, a.Box);
+    }
+
+    private static BasicShape? Shape(BasicShape? a, BasicShape? b, double p)
+    {
+        static ShapeRadius? Radius(ShapeRadius x, ShapeRadius y, double p) =>
+            x.Kind == ShapeRadiusKind.Length && y.Kind == ShapeRadiusKind.Length ? new ShapeRadius(ShapeRadiusKind.Length, Lerp(x.Length, y.Length, p))
+            : x == y ? x : null;
+        static CornerRadius Corner(CornerRadius x, CornerRadius y, double p) => new(Lerp(x.Horizontal, y.Horizontal, p), Lerp(x.Vertical, y.Vertical, p));
+        switch (a, b)
+        {
+            case (InsetShape x, InsetShape y):
+                return new InsetShape(Lerp(x.Top, y.Top, p), Lerp(x.Right, y.Right, p), Lerp(x.Bottom, y.Bottom, p), Lerp(x.Left, y.Left, p))
+                {
+                    TopLeft = Corner(x.TopLeft, y.TopLeft, p),
+                    TopRight = Corner(x.TopRight, y.TopRight, p),
+                    BottomRight = Corner(x.BottomRight, y.BottomRight, p),
+                    BottomLeft = Corner(x.BottomLeft, y.BottomLeft, p),
+                };
+            case (CircleShape x, CircleShape y) when Radius(x.Radius, y.Radius, p) is { } radius:
+                return new CircleShape(radius, Lerp(x.CenterX, y.CenterX, p), Lerp(x.CenterY, y.CenterY, p));
+            case (EllipseShape x, EllipseShape y) when Radius(x.RadiusX, y.RadiusX, p) is { } rx && Radius(x.RadiusY, y.RadiusY, p) is { } ry:
+                return new EllipseShape(rx, ry, Lerp(x.CenterX, y.CenterX, p), Lerp(x.CenterY, y.CenterY, p));
+            case (PolygonShape x, PolygonShape y) when x.FillRule == y.FillRule && x.Points.Count == y.Points.Count:
+                return new PolygonShape(x.FillRule,
+                    [.. x.Points.Zip(y.Points, (u, v) => new ShapePoint(Lerp(u.X, v.X, p), Lerp(u.Y, v.Y, p)))]);
+            default:
+                return null;
+        }
+    }
 
     private static AnimatableProperty Radius(PropertyId id, string name, Func<ComputedStyle, CornerRadius> get,
         Func<ComputedStyle, CornerRadius, ComputedStyle> set) =>

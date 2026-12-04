@@ -1648,6 +1648,14 @@ internal sealed class BrowsingContext : IDisposable
                         urls.TryAdd(background, null);
                     }
                 }
+
+                foreach (var layer in style.MaskLayers)
+                {
+                    if (layer.Image is UrlImage { Url: var mask })
+                    {
+                        urls.TryAdd(mask, null);
+                    }
+                }
             }
         }
 

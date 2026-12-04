@@ -159,9 +159,101 @@ public abstract class PaintBackendContract
     }
 
     [Fact]
+    public void Path_clip_clips_to_the_outline_by_its_fill_rule()
+    {
+        // A square ring as two subpaths: even-odd leaves the inner square out, non-zero (same direction) keeps it.
+        PaintPathCommand[] ring =
+        [
+            new PathMoveTo(new Point(0, 0)), new PathLineTo(new Point(20, 0)), new PathLineTo(new Point(20, 20)), new PathLineTo(new Point(0, 20)), new PathClose(),
+            new PathMoveTo(new Point(5, 5)), new PathLineTo(new Point(15, 5)), new PathLineTo(new Point(15, 15)), new PathLineTo(new Point(5, 15)), new PathClose(),
+        ];
+
+        var evenOdd = Render(new PixelSize(20, 20), 1,
+            new PushPathClip(new PaintPath(ring, PaintFillRule.EvenOdd)), new FillRect(new Rect(0, 0, 20, 20), Red), new PopClip());
+        var nonZero = Render(new PixelSize(20, 20), 1,
+            new PushPathClip(new PaintPath(ring, PaintFillRule.NonZero)), new FillRect(new Rect(0, 0, 20, 20), Red), new PopClip());
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(evenOdd, 20, 2, 2));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(evenOdd, 20, 10, 10));
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(nonZero, 20, 10, 10));
+    }
+
+    [Fact]
+    public void Path_clip_follows_arcs()
+    {
+        // A circle of radius 10 around (10, 10) from two half arcs: the corners stay empty.
+        var circle = new PaintPath(
+        [
+            new PathMoveTo(new Point(20, 10)),
+            new PathArcTo(new Size(10, 10), 0, false, true, new Point(0, 10)),
+            new PathArcTo(new Size(10, 10), 0, false, true, new Point(20, 10)),
+            new PathClose(),
+        ], PaintFillRule.NonZero);
+
+        var pixels = Render(new PixelSize(20, 20), 1, new PushPathClip(circle), new FillRect(new Rect(0, 0, 20, 20), Red), new PopClip());
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 20, 10, 10));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 20, 1, 1));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 20, 18, 18));
+    }
+
+    [Fact]
+    public void Mask_keeps_the_group_where_the_mask_is_opaque()
+    {
+        // Alpha mask: the left half of the gradient tile opaque, the right half transparent.
+        var mask = new MaskLayerPaint(new DrawGradient(new Rect(0, 0, 20, 10), new Rect(0, 0, 20, 10), TileRepeat.None,
+            new GradientPaint(GradientPaintKind.Linear, [new(0, Blue), new(0.5f, Blue), new(0.5f, new Color(0, 0, 0, 0)), new(1, new Color(0, 0, 0, 0))], false)
+            {
+                Start = new Point(0, 0), End = new Point(20, 0),
+            }), MaskLayerMode.Alpha, MaskCompositeMode.Add);
+
+        var pixels = Render(new PixelSize(20, 10), 1, new PushMask([mask]), new FillRect(new Rect(0, 0, 20, 10), Red), new PopMask());
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 20, 3, 5));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 20, 17, 5));
+    }
+
+    [Fact]
+    public void Luminance_mask_uses_the_brightness_and_composites_layers()
+    {
+        var white = new Color(255, 255, 255, 255);
+        var black = new Color(0, 0, 0, 255);
+        DisplayItem Solid(float x, Color color) => new DrawGradient(new Rect(x, 0, 10, 10), new Rect(x, 0, 10, 10), TileRepeat.None,
+            new GradientPaint(GradientPaintKind.Linear, [new(0, color), new(1, color)], false) { End = new Point(10, 0) });
+
+        // Luminance: white keeps, black removes, even though both are opaque.
+        var luminance = Render(new PixelSize(20, 10), 1,
+            new PushMask([new MaskLayerPaint(Solid(0, white), MaskLayerMode.Luminance, MaskCompositeMode.Add),
+                new MaskLayerPaint(Solid(10, black), MaskLayerMode.Luminance, MaskCompositeMode.Add)]),
+            new FillRect(new Rect(0, 0, 20, 10), Red), new PopMask());
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(luminance, 20, 5, 5));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(luminance, 20, 15, 5));
+
+        // Exclude: the top layer (left half) cuts itself out of the bottom layer (whole width).
+        var exclude = Render(new PixelSize(20, 10), 1,
+            new PushMask([new MaskLayerPaint(Solid(0, black), MaskLayerMode.Alpha, MaskCompositeMode.Exclude),
+                new MaskLayerPaint(new DrawGradient(new Rect(0, 0, 20, 10), new Rect(0, 0, 20, 10), TileRepeat.None,
+                    new GradientPaint(GradientPaintKind.Linear, [new(0, black), new(1, black)], false) { End = new Point(20, 0) }), MaskLayerMode.Alpha, MaskCompositeMode.Add)]),
+            new FillRect(new Rect(0, 0, 20, 10), Red), new PopMask());
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(exclude, 20, 5, 5));
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(exclude, 20, 15, 5));
+    }
+
+    [Fact]
+    public void Mask_without_an_image_hides_the_group()
+    {
+        var pixels = Render(new PixelSize(10, 10), 1,
+            new PushMask([new MaskLayerPaint(null, MaskLayerMode.Alpha, MaskCompositeMode.Add)]), new FillRect(new Rect(0, 0, 10, 10), Red), new PopMask(),
+            new FillRect(new Rect(0, 0, 5, 10), Blue));
+
+        Assert.Equal((byte[])[255, 0, 0, 255], Pixel(pixels, 10, 2, 5));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 10, 7, 5));
+    }
+
+    [Fact]
     public void Unbalanced_pops_are_still_renderable()
     {
-        var pixels = Render(new PixelSize(10, 10), 1, new PopClip(), new PopOpacity(), new FillRect(new Rect(0, 0, 10, 10), Red));
+        var pixels = Render(new PixelSize(10, 10), 1, new PopClip(), new PopOpacity(), new PopMask(), new FillRect(new Rect(0, 0, 10, 10), Red));
 
         Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 10, 5, 5));
     }

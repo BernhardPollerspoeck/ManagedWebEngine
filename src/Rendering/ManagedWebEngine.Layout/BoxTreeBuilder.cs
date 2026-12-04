@@ -61,7 +61,16 @@ public sealed partial class BoxTreeBuilder
 
                 break;
             case Element element:
+                var first = output.Count;
                 BuildElement(element, parentStyle, output, isRoot);
+                if (ElementStyle.Of(element)?.Style is { HasMask: true } masked && ResolveMask(masked) is { } mask)
+                {
+                    for (var i = first; i < output.Count; i++)
+                    {
+                        SetMask(output[i], element, mask);
+                    }
+                }
+
                 break;
         }
     }
@@ -635,6 +644,38 @@ public sealed partial class BoxTreeBuilder
 
         // Alphabetic and roman counters are not in this ticket; they fall back to decimal.
         return ordinal.ToString(CultureInfo.InvariantCulture) + ". ";
+    }
+
+    /// <summary>The url images of the mask layers, resolved like the background's; null when none is loaded.</summary>
+    private IReadOnlyList<BackgroundImage?>? ResolveMask(ComputedStyle style)
+    {
+        var layers = style.MaskLayers;
+        BackgroundImage?[]? resolved = null;
+        for (var i = 0; i < layers.Count; i++)
+        {
+            if (layers[i].Image is UrlImage { Url: var url } && _images.TryGetImage(url, out var size, out var image))
+            {
+                resolved ??= new BackgroundImage?[layers.Count];
+                resolved[i] = new BackgroundImage(image, size, size is { Width: > 0, Height: > 0 } ? null : _images.GetNaturalRatio(image));
+            }
+        }
+
+        return resolved;
+    }
+
+    /// <summary>Gives the element's boxes (a table wrapper and its table, for example) their mask images.</summary>
+    private static void SetMask(Box box, Element element, IReadOnlyList<BackgroundImage?> mask)
+    {
+        if (box.Node != element)
+        {
+            return;
+        }
+
+        box.Mask = mask;
+        foreach (var child in box.Children)
+        {
+            SetMask(child, element, mask);
+        }
     }
 
     private IReadOnlyList<BackgroundImage?>? ResolveBackground(ComputedStyle style)

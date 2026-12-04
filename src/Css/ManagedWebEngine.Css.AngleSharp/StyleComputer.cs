@@ -199,7 +199,15 @@ internal static partial class StyleComputer
 
         if (layerValues is not null)
         {
-            style = style with { BackgroundLayers = BackgroundLayers(layerValues, parentStyle, lengths, style.Color) };
+            if (layerValues.Keys.Any(property => !IsMaskLayerProperty(property)))
+            {
+                style = style with { BackgroundLayers = BackgroundLayers(layerValues, parentStyle, lengths, style.Color) };
+            }
+
+            if (layerValues.Keys.Any(IsMaskLayerProperty))
+            {
+                style = style with { MaskLayers = MaskLayers(layerValues, parentStyle, lengths, style.Color) };
+            }
         }
 
         if (!isPseudo && element.IsHtml && element.LocalName is "td" or "th")
@@ -501,6 +509,9 @@ internal static partial class StyleComputer
             case PropertyId.Transform:
                 return value is CssKeyword { Value: Keyword.None } ? s with { Transform = [] }
                     : TransformList(value, lengths) is { } functions ? s with { Transform = functions } : s;
+            case PropertyId.ClipPath:
+                return value is CssKeyword { Value: Keyword.None } ? s with { ClipPath = null }
+                    : ClipPathOf(value, lengths) is { } clipPath ? s with { ClipPath = clipPath } : s;
             case PropertyId.TransformOrigin:
                 return Origin(value, lengths) is var (originX, originY) ? s with { TransformOriginX = originX, TransformOriginY = originY } : s;
             case PropertyId.Translate:
@@ -733,6 +744,7 @@ internal static partial class StyleComputer
         PropertyId.ObjectPosition => s with { ObjectPositionX = source.ObjectPositionX, ObjectPositionY = source.ObjectPositionY },
         PropertyId.TextOverflow => s with { TextOverflow = source.TextOverflow },
         PropertyId.Transform => s with { Transform = source.Transform },
+        PropertyId.ClipPath => s with { ClipPath = source.ClipPath },
         PropertyId.TransformOrigin => s with { TransformOriginX = source.TransformOriginX, TransformOriginY = source.TransformOriginY },
         PropertyId.Translate => s with { Translate = source.Translate },
         PropertyId.Rotate => s with { Rotate = source.Rotate },

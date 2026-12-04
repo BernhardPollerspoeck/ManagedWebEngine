@@ -40,7 +40,8 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
         {
             canvas.Clear(SKColors.Transparent);
             canvas.Scale(devicePixelRatio);
-            var open = 0;
+            // One entry per open push; a mask entry holds the mask drawn over its group when it is popped.
+            var open = new Stack<PushMask?>();
             foreach (var item in list.Items)
             {
                 switch (item)
@@ -57,7 +58,20 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
                             canvas.ClipRoundRect(rounded, SKClipOperation.Intersect, true);
                         }
 
-                        open++;
+                        open.Push(null);
+                        break;
+                    case PushPathClip pathClip:
+                        canvas.Save();
+                        using (var path = MaskPainter.ToSkPath(pathClip.Path))
+                        {
+                            canvas.ClipPath(path, SKClipOperation.Intersect, true);
+                        }
+
+                        open.Push(null);
+                        break;
+                    case PushMask mask:
+                        canvas.SaveLayer();
+                        open.Push(mask);
                         break;
                     case PushGlyphClip glyphClip:
                         canvas.Save();
@@ -66,7 +80,7 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
                             canvas.ClipPath(path, SKClipOperation.Intersect, true);
                         }
 
-                        open++;
+                        open.Push(null);
                         break;
                     case PushOpacity opacity:
                         using (var layerPaint = new SKPaint { Color = new SKColor(0, 0, 0, ToByte(opacity.Opacity)) })
@@ -74,21 +88,25 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
                             canvas.SaveLayer(layerPaint);
                         }
 
-                        open++;
+                        open.Push(null);
                         break;
                     case PushTransform transform:
                         canvas.Save();
                         var m = transform.Matrix;
                         var matrix = new SKMatrix(m.A, m.C, m.E, m.B, m.D, m.F, 0, 0, 1);
                         canvas.Concat(in matrix);
-                        open++;
+                        open.Push(null);
                         break;
-                    case PopClip or PopOpacity or PopTransform:
+                    case PopClip or PopOpacity or PopTransform or PopMask:
                         // A display list is always renderable: a pop without a push is ignored.
-                        if (open > 0)
+                        if (open.TryPop(out var popped))
                         {
+                            if (popped is not null)
+                            {
+                                MaskPainter.Apply(canvas, popped, layer => Draw(canvas, layer, resources));
+                            }
+
                             canvas.Restore();
-                            open--;
                         }
 
                         break;
