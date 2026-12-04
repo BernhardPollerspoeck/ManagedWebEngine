@@ -115,3 +115,15 @@ button[disabled], input[type=submit][disabled], input[type=reset][disabled], inp
 [dir=auto], bdi { unicode-bidi: plaintext; }
 bdi[dir=ltr], bdi[dir=rtl] { unicode-bidi: isolate; }
 bdo, bdo[dir] { unicode-bidi: isolate-override; }
+
+/* 15.3.12 The dialog element, 15.3.13 the popover attribute and the top layer (#1236), with left/right/top/bottom for the
+   logical insets. Canvas and CanvasText are white and black here. */
+dialog:not([open]) { display: none; }
+dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em; background-color: white; color: black; }
+dialog:modal { position: fixed; overflow: auto; top: 0; bottom: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
+dialog::backdrop { background-color: rgba(0, 0, 0, 0.1); }
+[popover]:not(:popover-open):not(dialog[open]) { display: none; }
+dialog:popover-open { display: block; }
+[popover] { position: fixed; left: 0; right: 0; top: 0; bottom: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: black; background-color: white; }
+:popover-open::backdrop { position: fixed; left: 0; right: 0; top: 0; bottom: 0; background-color: transparent; }
+::backdrop { position: fixed; left: 0; right: 0; top: 0; bottom: 0; }

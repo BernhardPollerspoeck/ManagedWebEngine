@@ -180,6 +180,8 @@ internal static class SelectorMatcher
         PseudoClass.Focus => (element.State & ElementState.Focus) != 0,
         PseudoClass.FocusVisible => (element.State & ElementState.FocusVisible) != 0,
         PseudoClass.FocusWithin => (element.State & ElementState.FocusWithin) != 0,
+        PseudoClass.Modal => (element.State & ElementState.Modal) != 0,
+        PseudoClass.PopoverOpen => (element.State & ElementState.PopoverOpen) != 0,
         _ => false,
     };
 

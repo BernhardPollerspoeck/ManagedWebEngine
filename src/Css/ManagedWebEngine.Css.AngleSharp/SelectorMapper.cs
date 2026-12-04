@@ -108,6 +108,8 @@ internal static class SelectorMapper
                     "focus" => Css.PseudoClass.Focus,
                     "focus-visible" => Css.PseudoClass.FocusVisible,
                     "focus-within" => Css.PseudoClass.FocusWithin,
+                    "modal" => Css.PseudoClass.Modal,
+                    "popover-open" => Css.PseudoClass.PopoverOpen,
                     _ => Css.PseudoClass.Unknown,
                 };
                 Result = kind == Css.PseudoClass.Unknown ? null : Simple(new PseudoClassSelector(kind, null, null));
@@ -134,6 +136,7 @@ internal static class SelectorMapper
                 "before" => Css.PseudoElement.Before,
                 "after" => Css.PseudoElement.After,
                 "selection" => Css.PseudoElement.Selection,
+                "backdrop" => Css.PseudoElement.Backdrop,
                 _ => Css.PseudoElement.Unknown,
             };
             Result = kind == Css.PseudoElement.Unknown ? null : new CompoundNode([], kind);

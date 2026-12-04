@@ -61,6 +61,12 @@ public enum ElementState : byte
 
     /// <summary>:focus-within: the element or one of its descendants has the focus.</summary>
     FocusWithin = 1 << 4,
+
+    /// <summary>:modal: a dialog shown with showModal() (#1236).</summary>
+    Modal = 1 << 5,
+
+    /// <summary>:popover-open: a popover in the showing state (#1236).</summary>
+    PopoverOpen = 1 << 6,
 }
 
 /// <summary>The namespaces of the DOM standard.</summary>

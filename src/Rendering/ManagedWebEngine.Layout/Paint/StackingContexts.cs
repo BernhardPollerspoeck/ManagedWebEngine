@@ -35,7 +35,13 @@ internal enum StackingKind
 internal sealed record StackingEntry(BoxFragment Box, Point Position, PushClip[] Clips, Decoration[] Decorations, bool IsStackingContext,
     Point? Scroll, Rect View)
 {
-    public int ZIndex => IsStackingContext ? Box.Style.ZIndex ?? 0 : 0;
+    /// <summary>A box of the top layer (#1236): painted after every layer of the root stacking context, in top-layer order.</summary>
+    public bool TopLayer { get; init; }
+
+    /// <summary>For a ::backdrop box, the element it belongs to: a hit on the backdrop hits that element.</summary>
+    public Node? BackdropOf { get; init; }
+
+    public int ZIndex => TopLayer ? int.MaxValue : IsStackingContext ? Box.Style.ZIndex ?? 0 : 0;
 }
 
 /// <summary>The layers of one stacking context: negative z-index, z-index auto and 0 (tree order), positive z-index.</summary>
@@ -52,10 +58,19 @@ internal static class StackingContexts
     /// item with a z-index other than auto, an opacity below 1, and a transform (not on a non-atomic inline box).
     /// </summary>
     public static bool CreatesStackingContext(BoxFragment box, BoxFragment? parent) =>
-        box.Style.Opacity < 1
+        IsTopLayer(box, parent)
+        || box.Style.Opacity < 1
         || (box.Style.HasTransform && box.Box is not InlineBox)
         || (box.Style.ZIndex is not null
             && (box.Style.Position != Position.Static || parent?.Box is FlexContainerBox or GridContainerBox));
+
+    /// <summary>
+    /// A box of the top layer (#1236): a child of the initial containing block that is an element of the document's top
+    /// layer, or a ::backdrop (the only fixed anonymous box there). Each one is a stacking context above all others.
+    /// </summary>
+    public static bool IsTopLayer(BoxFragment box, BoxFragment? parent) =>
+        parent?.Node is Document document && document.TopLayer.Count > 0
+        && (box.Node is Element element ? document.TopLayer.Contains(element) : box.Node is null && box.Style.Position == Position.Fixed);
 
     /// <summary>How <paramref name="box"/> paints; <paramref name="parent"/> is its parent box, or null inside a line or inline box.</summary>
     public static StackingKind Classify(BoxFragment box, BoxFragment? parent)
@@ -164,8 +179,13 @@ internal static class StackingContexts
                                 break;
                         }
 
+                        var topLayer = IsTopLayer(box, parent);
                         entries.Add(new StackingEntry(box, position, boxClips, boxDecorations, kind == StackingKind.StackingContext, boxScroll,
-                            view));
+                            view)
+                        {
+                            TopLayer = topLayer,
+                            BackdropOf = topLayer && box.Node is null ? BackdropOwner(children, child) : null,
+                        });
                     }
 
                     if (kind == StackingKind.StackingContext)
@@ -204,6 +224,23 @@ internal static class StackingContexts
         }
     }
 
+    // Inert nodes (#1236) are not hit: the hit test goes on to what is painted below them.
+    private static Node? Hittable(Node? node) => node is not null && Document.IsInert(node) ? null : node;
+
+    // The element of a ::backdrop box: the box after it among the initial containing block's children.
+    private static Node? BackdropOwner(IReadOnlyList<Fragment> children, Fragment backdrop)
+    {
+        for (var i = 0; i < children.Count - 1; i++)
+        {
+            if (ReferenceEquals(children[i], backdrop))
+            {
+                return children[i + 1].Node;
+            }
+        }
+
+        return null;
+    }
+
     private static Node? HitStackingContext(BoxFragment box, Point position, Point point, Point? scroll,
         IReadOnlyDictionary<Node, Point>? offsets, Rect view)
     {
@@ -235,7 +272,7 @@ internal static class StackingContexts
             return below;
         }
 
-        return inside ? box.Node : null;
+        return inside ? Hittable(box.Node) : null;
     }
 
     private static Node? HitEntries(IReadOnlyList<StackingEntry> entries, Point point, IReadOnlyDictionary<Node, Point>? offsets)
@@ -245,6 +282,16 @@ internal static class StackingContexts
             var entry = entries[i];
             if (!entry.Clips.All(c => Contains(new Point(c.Rect.X, c.Rect.Y), new Size(c.Rect.Width, c.Rect.Height), point)))
             {
+                continue;
+            }
+
+            if (entry.BackdropOf is { } owner)
+            {
+                if (Contains(entry.Position, entry.Box.Size, point))
+                {
+                    return owner;
+                }
+
                 continue;
             }
 
@@ -269,7 +316,7 @@ internal static class StackingContexts
             return node;
         }
 
-        return inside ? box.Node : null;
+        return inside ? Hittable(box.Node) : null;
     }
 
     private static Node? HitChildren(IReadOnlyList<Fragment> children, BoxFragment? parent, Point origin, Point point,
@@ -283,7 +330,7 @@ internal static class StackingContexts
                 // Positioned boxes and stacking contexts are hit through the layers of their stacking context.
                 BoxFragment box when Classify(box, parent) is StackingKind.StackingContext or StackingKind.Positioned => null,
                 BoxFragment box => HitBox(box, Add(origin, box.Offset), point, offsets),
-                var leaf => Contains(Add(origin, leaf.Offset), leaf.Size, point) ? leaf.Node : null,
+                var leaf => Contains(Add(origin, leaf.Offset), leaf.Size, point) ? Hittable(leaf.Node) : null,
             };
             if (node is not null)
             {

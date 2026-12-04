@@ -17,7 +17,7 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
         }
     }
 
-    /// <summary>None, Before, After (design Q7), Selection (#1183); set by the parser for a trailing pseudo-element.</summary>
+    /// <summary>None, Before, After (design Q7), Selection (#1183), Backdrop (#1236); set by the parser for a trailing pseudo-element.</summary>
     public PseudoElement PseudoElement { get; init; }
 
     private static Specificity SpecificityOf(IReadOnlyList<CompoundSelector> compounds)
@@ -94,7 +94,7 @@ public enum PseudoClass : byte
 {
     Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus,
-    FocusVisible, FocusWithin, Unknown,
+    FocusVisible, FocusWithin, Modal, PopoverOpen, Unknown,
 }
 
 /// <summary>an+b.</summary>
@@ -114,7 +114,7 @@ public readonly record struct Specificity(int Ids, int Classes, int Types) : ICo
     }
 }
 
-public enum PseudoElement : byte { None, Before, After, Selection, Unknown }
+public enum PseudoElement : byte { None, Before, After, Selection, Backdrop, Unknown }
 
 /// <summary>Empty = all.</summary>
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);

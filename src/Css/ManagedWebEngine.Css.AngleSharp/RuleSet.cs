@@ -228,6 +228,8 @@ internal sealed class RuleSet
                 PseudoClass.Focus => ElementState.Focus,
                 PseudoClass.FocusVisible => ElementState.FocusVisible,
                 PseudoClass.FocusWithin => ElementState.FocusWithin,
+                PseudoClass.Modal => ElementState.Modal,
+                PseudoClass.PopoverOpen => ElementState.PopoverOpen,
                 _ => ElementState.None,
             };
             if (pseudo.Argument is { } argument)

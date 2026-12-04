@@ -183,7 +183,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             RestyledElements++;
             var style = Compute(element, parent, rules, context);
-            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After) || old.Selection != style.Selection;
+            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After) || old.Selection != style.Selection
+                || !Equals(old.Backdrop, style.Backdrop);
             element.StyleData = changed ? style : old;
         }
 
@@ -255,7 +256,21 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             style,
             ComputePseudo(element, style, matched, PseudoElement.Before, context),
             ComputePseudo(element, style, matched, PseudoElement.After, context),
-            ComputeSelection(element, style, matched, context));
+            ComputeSelection(element, style, matched, context),
+            ComputeBackdrop(element, style, matched, context));
+    }
+
+    // ::backdrop (#1236): only of an element in the top layer; it needs no content.
+    private ComputedStyle? ComputeBackdrop(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context)
+    {
+        if (style.Display == Display.None || !element.NodeDocument.TopLayer.Contains(element)
+            || !matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Backdrop))
+        {
+            return null;
+        }
+
+        var computed = ComputeWithVariables(element, style, matched, PseudoElement.Backdrop, null, null, context);
+        return computed.Display == Display.None ? null : computed;
     }
 
     // ::selection (#1183): only the text colour and the background colour count, and only when a rule sets them.
