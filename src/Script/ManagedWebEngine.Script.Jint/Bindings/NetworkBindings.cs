@@ -192,7 +192,7 @@ internal sealed class NetworkBindings
                 var kind = (string)arguments[0]!;
                 JsValue[] values = kind switch
                 {
-                    "response" => [kind, JsNumber.Create((int)arguments[1]!), arguments[2] is string type ? new JsString(type) : JsValue.Null],
+                    "response" => [kind, JsNumber.Create(Convert.ToDouble(arguments[1], System.Globalization.CultureInfo.InvariantCulture)), arguments[2] is string type ? new JsString(type) : JsValue.Null],
                     "data" => [kind, Decode(decoder, (string)arguments[1]!)],
                     "error" => [kind, new JsString((string)arguments[1]!)],
                     _ => [kind],
