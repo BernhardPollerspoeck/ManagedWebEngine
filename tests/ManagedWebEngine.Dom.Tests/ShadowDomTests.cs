@@ -130,6 +130,54 @@ public sealed class ShadowDomTests
         Assert.Same(host, seenFromBody![0]);
     }
 
+    private sealed class RelatedRecorder(List<string> log, string name) : IEventListener
+    {
+        public void HandleEvent(Event @event) =>
+            log.Add($"{name}:{((@event as FocusEvent)?.RelatedTarget as Element)?.Id ?? "null"}");
+    }
+
+    [Fact]
+    public void The_related_target_is_retargeted_so_a_closed_shadow_tree_does_not_leak_through_it()
+    {
+        var (document, _, _, body) = TestDocuments.CreateHtml();
+        var outside = document.CreateElement("input");
+        outside.SetAttribute("id", "outside");
+        body.AppendChild(outside);
+        var host = document.CreateElement("x-field");
+        host.SetAttribute("id", "host");
+        body.AppendChild(host);
+        var root = host.AttachShadow(ShadowRootMode.Closed);
+        var first = document.CreateElement("input");
+        first.SetAttribute("id", "first");
+        var second = document.CreateElement("input");
+        second.SetAttribute("id", "second");
+        root.AppendChild(first);
+        root.AppendChild(second);
+        var log = new List<string>();
+        body.AddEventListener("focusin", new RelatedRecorder(log, "body"));
+        root.AddEventListener("focusin", new RelatedRecorder(log, "root"));
+
+        // From the inner input to an outside one: the document sees the host as the related target, not the inner input.
+        var leaving = new FocusEvent("focusin") { Bubbles = true, Composed = true, RelatedTarget = first };
+        outside.DispatchEvent(leaving);
+        Assert.Equal(["body:host"], log);
+        Assert.Same(host, leaving.RelatedTarget);
+
+        // From one inner input to the other: inside the shadow tree both are seen, and the event does not leave it.
+        log.Clear();
+        var inside = new FocusEvent("focusin") { Bubbles = true, Composed = true, RelatedTarget = first };
+        second.DispatchEvent(inside);
+        Assert.Equal(["root:first"], log);
+        Assert.Null(inside.RelatedTarget);
+        Assert.Null(inside.Target);
+
+        // Into the shadow tree from outside: the document sees the host as the target and the outside input as related.
+        log.Clear();
+        var entering = new FocusEvent("focusin") { Bubbles = true, Composed = true, RelatedTarget = outside };
+        first.DispatchEvent(entering);
+        Assert.Equal(["root:outside", "body:outside"], log);
+    }
+
     [Fact]
     public void An_event_that_is_not_composed_stops_at_the_shadow_root_and_loses_its_target()
     {
