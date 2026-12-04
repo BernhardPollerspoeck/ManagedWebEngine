@@ -135,6 +135,10 @@ Snapshot of the committed baselines as of 2026-12-02:
 
 `tests/run-autotest.sh` runs all suites and writes the numbers to `artifacts/autotest/report.md`. The nightly workflow ([ci/github-actions/nightly.yml](ci/github-actions/nightly.yml), daily once the owner has activated it, see [ci/github-actions/README.md](ci/github-actions/README.md)) runs them with the full git history and adds the conformance history: the passed share of each suite over time, drawn from the history of the baseline files, as `conformance-history.csv` and one SVG chart per suite.
 
+## Performance
+
+Speedometer 3.1 ([tests/data/speedometer](tests/data/speedometer), 2026-12-04, agent container): ManagedWebEngine **no score yet** (0 of 20 workloads finish: the benchmark runner stops at `performance.mark`), Playwright's Chromium **4.15** in the same run (each workload in a fresh page, one iteration). The nightly workflow measures both with `tests/run-autotest.sh --speedometer`.
+
 ## Roadmap
 
 Not done yet, being worked on:
