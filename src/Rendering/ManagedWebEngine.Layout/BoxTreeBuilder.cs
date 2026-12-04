@@ -1,4 +1,3 @@
-using System.Globalization;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Text;
@@ -41,6 +40,7 @@ public sealed partial class BoxTreeBuilder
         ArgumentNullException.ThrowIfNull(document);
         var icbStyle = ComputedStyle.CreateAnonymous(ComputedStyle.Initial, new Display(DisplayOutside.Block, DisplayInside.Flow, false));
         var children = new List<Box>();
+        ResetCounters();
         if (document.DocumentElement is { } root)
         {
             BuildNode(root, icbStyle, children, isRoot: true);
@@ -140,11 +140,26 @@ public sealed partial class BoxTreeBuilder
     {
         // An element without computed style (the style engine did not run for it) inherits and is inline.
         var style = ElementStyle.Of(element)?.Style ?? ComputedStyle.InheritFrom(parentStyle);
-        var display = style.Display;
-        if (display.Outside == DisplayOutside.None)
+        if (style.Display.Outside == DisplayOutside.None)
         {
+            // An element that generates no box neither changes nor uses counters (CSS Lists 3, §4.5).
             return;
         }
+
+        EnterCounters(element, style, element.ParentNode ?? (Node)element.NodeDocument);
+        try
+        {
+            BuildElementBoxes(element, style, parentStyle, output, isRoot);
+        }
+        finally
+        {
+            LeaveCounters(element);
+        }
+    }
+
+    private void BuildElementBoxes(Element element, ComputedStyle style, ComputedStyle parentStyle, List<Box> output, bool isRoot)
+    {
+        var display = style.Display;
 
         if (display.Outside == DisplayOutside.Contents)
         {
@@ -260,9 +275,9 @@ public sealed partial class BoxTreeBuilder
     private void BuildContent(Element element, ComputedStyle style, List<Box> output)
     {
         var pseudo = ElementStyle.Of(element);
-        AddGenerated(pseudo?.Before, output);
+        AddGenerated(element, pseudo?.Before, output);
         BuildChildren(element, style, output);
-        AddGenerated(pseudo?.After, output);
+        AddGenerated(element, pseudo?.After, output);
     }
 
     private List<Box> BuildContentList(Element element, ComputedStyle style)
@@ -272,14 +287,17 @@ public sealed partial class BoxTreeBuilder
         return children;
     }
 
-    // A ::before/::after box (string content only, design Q7): anonymous, by its display, holding the content as text.
-    private void AddGenerated(ComputedStyle? style, List<Box> output)
+    // A ::before/::after box: anonymous, by its display, holding the content (strings, counters and quotes, #1237) as text.
+    private void AddGenerated(Element element, ComputedStyle? style, List<Box> output)
     {
-        if (style?.Content is not { } content || style.Display.Outside is DisplayOutside.None or DisplayOutside.Contents)
+        if (style?.Content is not { } items || style.Display.Outside is DisplayOutside.None or DisplayOutside.Contents)
         {
             return;
         }
 
+        // The pseudo-element is a child of its element for the counters: its resets last to the element's end.
+        EnterCounters(null, style, element);
+        var content = ResolveContent(element, style, items);
         var text = new TextBox(null, ComputedStyle.InheritFrom(style), content);
         var background = ResolveBackground(style);
         if (style.Display.Outside == DisplayOutside.Inline && style.Display.Inside == DisplayInside.Flow)
@@ -586,55 +604,6 @@ public sealed partial class BoxTreeBuilder
         }
 
         run.Clear();
-    }
-
-    private void AddListMarker(Element element, ComputedStyle style, List<Box> children)
-    {
-        var text = MarkerText(element, style.ListStyleType);
-        if (text is null)
-        {
-            return;
-        }
-
-        var markerStyle = ComputedStyle.CreateAnonymous(style, new Display(DisplayOutside.Inline, DisplayInside.Flow, false));
-        children.Add(style.ListStylePosition == ListStylePosition.Inside
-            ? new TextBox(null, markerStyle, text)
-            : new ListMarkerBox(null, markerStyle, text));
-    }
-
-    // Marker text with the space that separates it from the content. Decimal counts the preceding list items
-    // of the parent, starting at the parent's start attribute (1 if none).
-    private static string? MarkerText(Element element, ListStyleType type)
-    {
-        switch (type)
-        {
-            case ListStyleType.None:
-                return null;
-            case ListStyleType.Disc:
-                return "• ";
-            case ListStyleType.Circle:
-                return "◦ ";
-            case ListStyleType.Square:
-                return "▪ ";
-        }
-
-        var ordinal = 1;
-        if (element.ParentElement?.GetAttribute(AttributeNames.Start) is { } start
-            && int.TryParse(start, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var startValue))
-        {
-            ordinal = startValue;
-        }
-
-        for (var sibling = element.PreviousElementSibling; sibling is not null; sibling = sibling.PreviousElementSibling)
-        {
-            if (ElementStyle.Of(sibling)?.Style.Display is { ListItem: true, Outside: not DisplayOutside.None })
-            {
-                ordinal++;
-            }
-        }
-
-        // Alphabetic and roman counters are not in this ticket; they fall back to decimal.
-        return ordinal.ToString(CultureInfo.InvariantCulture) + ". ";
     }
 
     private IReadOnlyList<BackgroundImage?>? ResolveBackground(ComputedStyle style)

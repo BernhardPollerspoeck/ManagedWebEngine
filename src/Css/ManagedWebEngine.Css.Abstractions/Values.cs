@@ -189,4 +189,7 @@ public enum Keyword : ushort
 
     // animations (none, normal, both and all above)
     Infinite, Reverse, Alternate, AlternateReverse, Forwards, Backwards, Running, Paused,
+
+    // content quotes
+    OpenQuote, CloseQuote, NoOpenQuote, NoCloseQuote,
 }

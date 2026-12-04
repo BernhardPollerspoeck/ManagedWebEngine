@@ -23,6 +23,11 @@ public sealed record ComputedStyle
     private TransformList _transform = new([]);
     private FeatureList _fontFeatureSettings = new([]);
     private ValueList<string> _transitionProperty = new(["all"]);
+    private ValueList<CounterChange> _counterReset = new([]);
+    private ValueList<CounterChange> _counterIncrement = new([]);
+    private ValueList<CounterChange> _counterSet = new([]);
+    private ValueList<string>? _quotes;
+    private ValueList<ContentItem>? _content;
     private ValueList<float> _transitionDuration = new([0f]);
     private ValueList<EasingFunction> _transitionTimingFunction = new([EasingFunction.Ease]);
     private ValueList<float> _transitionDelay = new([0f]);
@@ -79,6 +84,8 @@ public sealed record ComputedStyle
             Direction = parent.Direction,
             ListStyleType = parent.ListStyleType,
             ListStylePosition = parent.ListStylePosition,
+            ListStyleImage = parent.ListStyleImage,
+            Quotes = parent.Quotes,
             BorderCollapse = parent.BorderCollapse,
             BorderSpacingHorizontal = parent.BorderSpacingHorizontal,
             BorderSpacingVertical = parent.BorderSpacingVertical,
@@ -98,7 +105,8 @@ public sealed record ComputedStyle
             or PropertyId.LineHeight or PropertyId.Color or PropertyId.TextAlign or PropertyId.TextTransform
             or PropertyId.TextIndent or PropertyId.WhiteSpaceCollapse or PropertyId.TextWrapMode or PropertyId.WordBreak
             or PropertyId.OverflowWrap or PropertyId.LetterSpacing or PropertyId.WordSpacing or PropertyId.Direction
-            or PropertyId.ListStyleType or PropertyId.ListStylePosition or PropertyId.BorderCollapse
+            or PropertyId.ListStyleType or PropertyId.ListStylePosition or PropertyId.ListStyleImage or PropertyId.Quotes
+            or PropertyId.BorderCollapse
             or PropertyId.BorderSpacing or PropertyId.CaptionSide or PropertyId.EmptyCells
             or PropertyId.TextShadow or PropertyId.Cursor
             or PropertyId.FontStretch or PropertyId.FontVariantCaps or PropertyId.FontVariantNumeric
@@ -252,6 +260,37 @@ public sealed record ComputedStyle
     public ListStyleType ListStyleType { get; init; } = ListStyleType.Disc;
     public ListStylePosition ListStylePosition { get; init; }
 
+    /// <summary>list-style-image (#1237): a url() or a gradient; null = none. Inherited.</summary>
+    public StyleImage? ListStyleImage { get; init; }
+
+    // Counters (CSS Lists 3, §4; not inherited): the changes as written, empty = none.
+
+    public IReadOnlyList<CounterChange> CounterReset
+    {
+        get => _counterReset.Items;
+        init => _counterReset = new(value);
+    }
+
+    public IReadOnlyList<CounterChange> CounterIncrement
+    {
+        get => _counterIncrement.Items;
+        init => _counterIncrement = new(value);
+    }
+
+    public IReadOnlyList<CounterChange> CounterSet
+    {
+        get => _counterSet.Items;
+        init => _counterSet = new(value);
+    }
+
+    /// <summary>quotes (CSS Generated Content 3, §2): open and close strings in pairs, outermost first; empty = none; null = auto
+    /// (from the content language). Inherited.</summary>
+    public IReadOnlyList<string>? Quotes
+    {
+        get => _quotes?.Items;
+        init => _quotes = value is null ? null : new(value);
+    }
+
     // Flexbox
     public FlexDirection FlexDirection { get; init; }
     public FlexWrap FlexWrap { get; init; }
@@ -302,8 +341,15 @@ public sealed record ComputedStyle
 
     // Generated content (only on Before/After styles)
 
-    /// <summary>M1: string content only (design Q7); null = none.</summary>
-    public string? Content { get; init; }
+    /// <summary>
+    /// The content items (strings, counter(), counters() and quotes, #1237); null = none or normal. Only on pseudo-element
+    /// styles (::before, ::after, ::marker).
+    /// </summary>
+    public IReadOnlyList<ContentItem>? Content
+    {
+        get => _content?.Items;
+        init => _content = value is null ? null : new(value);
+    }
 
     // Replaced elements
     public ObjectFit ObjectFit { get; init; }

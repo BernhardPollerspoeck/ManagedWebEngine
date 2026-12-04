@@ -64,6 +64,11 @@ ul dir, ul dl, ul menu, ul ol, ul ul { margin-top: 0; margin-bottom: 0; }
 dd { margin-left: 40px; }
 dir, menu, ol, ul { padding-left: 40px; }
 ol { list-style-type: decimal; }
+/* The list-item counter (CSS Lists 3, §4.6; HTML §15.3.8); start and value are presentational hints. */
+ol, ul, menu { counter-reset: list-item; }
+ol[reversed] { counter-reset: reversed(list-item); }
+q::before { content: open-quote; }
+q::after { content: close-quote; }
 dir, menu, ul { list-style-type: disc; }
 dir dir, dir menu, dir ul, menu dir, menu menu, menu ul, ol dir, ol menu, ol ul, ul dir, ul menu, ul ul { list-style-type: circle; }
 dir dir dir, dir dir menu, dir dir ul, dir menu dir, dir menu menu, dir menu ul, dir ol dir, dir ol menu, dir ol ul, dir ul dir, dir ul menu, dir ul ul,

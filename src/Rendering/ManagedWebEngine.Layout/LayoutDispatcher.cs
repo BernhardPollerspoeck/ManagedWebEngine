@@ -395,6 +395,14 @@ public sealed class LayoutDispatcher : ILayoutContext
     private LayoutResult LayoutMarker(ListMarkerBox box)
     {
         var style = box.Style;
+        if (box.ImageSize is { } image)
+        {
+            // An image marker sits on the baseline, a space's width before the content.
+            var gap = Shaper.Shape(" ", LayoutHelpers.ShapeOptionsOf(style)).Width;
+            var imageFragment = new BoxFragment(default, new Size(image.Width + gap, image.Height), box, style, default, default, [], false, box.Background);
+            return new LayoutResult(imageFragment) { FirstBaseline = image.Height, LastBaseline = image.Height };
+        }
+
         var shaped = Shaper.Shape(box.Text, LayoutHelpers.ShapeOptionsOf(style));
         var metrics = LayoutHelpers.MetricsOf(style, Fonts);
         var height = metrics.Ascent + metrics.Descent;

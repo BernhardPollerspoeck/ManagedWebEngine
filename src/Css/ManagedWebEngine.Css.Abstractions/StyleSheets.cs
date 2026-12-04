@@ -196,4 +196,7 @@ public enum PropertyId : ushort
     TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay,
     AnimationName, AnimationDuration, AnimationTimingFunction, AnimationIterationCount, AnimationDirection,
     AnimationFillMode, AnimationPlayState, AnimationDelay,
+
+    // Counters, list-style-image and quotes (ticket #1237)
+    CounterReset, CounterIncrement, CounterSet, ListStyleImage, Quotes,
 }

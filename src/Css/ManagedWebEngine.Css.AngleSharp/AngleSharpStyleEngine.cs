@@ -183,7 +183,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             RestyledElements++;
             var style = Compute(element, parent, rules, context);
-            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After) || old.Selection != style.Selection;
+            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After) || !Equals(old.Marker, style.Marker) || old.Selection != style.Selection;
             element.StyleData = changed ? style : old;
         }
 
@@ -255,8 +255,15 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             style,
             ComputePseudo(element, style, matched, PseudoElement.Before, context),
             ComputePseudo(element, style, matched, PseudoElement.After, context),
-            ComputeSelection(element, style, matched, context));
+            ComputeSelection(element, style, matched, context),
+            ComputeMarker(element, style, matched, context));
     }
+
+    // ::marker (#1237): the style of a list item's marker, its content included, when a ::marker rule matches.
+    private ComputedStyle? ComputeMarker(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context) =>
+        style.Display.ListItem && matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Marker)
+            ? ComputeWithVariables(element, style, matched, PseudoElement.Marker, null, null, context)
+            : null;
 
     // ::selection (#1183): only the text colour and the background colour count, and only when a rule sets them.
     private SelectionStyle? ComputeSelection(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context)
