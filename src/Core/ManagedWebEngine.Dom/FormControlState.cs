@@ -96,6 +96,8 @@ public sealed class FormControlState
             {
                 _selected = value;
                 Changed(style: true);
+                // The select's own :valid, :invalid and :user-* follow the selectedness of its options (#1234).
+                SelectOf(_owner)?.NoteFormStateChanged();
             }
         }
     }
@@ -198,6 +200,13 @@ public sealed class FormControlState
         _selectionEnd = end;
         SelectionDirection = direction;
         Changed();
+    }
+
+    // The select an option belongs to: its parent, or the parent of its optgroup.
+    private static Element? SelectOf(Element option)
+    {
+        var parent = option.ParentElement is { LocalName: "optgroup" } group ? group.ParentElement : option.ParentElement;
+        return parent is { LocalName: "select" } ? parent : null;
     }
 
     // A changed checkedness, selectedness or value can change what the form pseudo-classes match (#1234).

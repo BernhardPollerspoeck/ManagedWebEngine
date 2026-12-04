@@ -317,16 +317,40 @@ public sealed class SelectorStateTests
     public void Placeholder_pseudo_element_styles_the_placeholder_text()
     {
         var page = new StyledDocument();
-        var input = page.Add("input", ("placeholder", "Name"));
-        var plain = page.Add("input", ("placeholder", "Other"));
-        var div = page.Add("div");
-        page.Style("#x::placeholder { color: green } input:first-child::placeholder { color: red }");
-        input.SetAttribute("id", "x");
-        page.Style("#x::placeholder { color: green }");
+        var styled = page.Add("input", ("id", "x"), ("placeholder", "Name"));
+        var plain = page.Add("textarea", ("placeholder", "Other"));
+        var noPlaceholder = page.Add("input");
+        var checkbox = page.Add("input", ("type", "checkbox"), ("placeholder", "Not a text control"));
+        var div = page.Add("div", ("placeholder", "Not a control"));
 
-        Assert.Equal(Green, ElementStyle.Of(input)!.Placeholder!.Color);
+        page.Style("input::placeholder { color: green } ::placeholder { font-size: 20px }");
+
+        // An author rule beats the user-agent colour; the user-agent colour stays where no author rule sets one.
+        Assert.Equal(Green, ElementStyle.Of(styled)!.Placeholder!.Color);
         Assert.Equal(new Color(117, 117, 117, 255), ElementStyle.Of(plain)!.Placeholder!.Color);
+        Assert.Equal(20, ElementStyle.Of(plain)!.Placeholder!.FontSize);
+        // Only a text control with a placeholder attribute has a placeholder style.
+        Assert.Null(ElementStyle.Of(noPlaceholder)!.Placeholder);
+        Assert.Null(ElementStyle.Of(checkbox)!.Placeholder);
         Assert.Null(ElementStyle.Of(div)!.Placeholder);
+    }
+
+    [Fact]
+    public void Picking_an_option_restyles_a_required_select()
+    {
+        var page = new StyledDocument();
+        var select = page.Add("select", ("required", ""));
+        var placeholder = page.Add(select, "option", ("value", ""));
+        var real = page.Add(select, "option", ("value", "a"));
+        var (engine, _) = Styled(page, "select:invalid { color: red } select:valid { color: green }");
+        Assert.Equal(Red, StyledDocument.Of(select).Color);
+
+        // As Core's selection does it: the old option off, the new one on, the select itself untouched.
+        placeholder.GetOrCreateFormState(string.Empty).Selected = false;
+        real.GetOrCreateFormState(string.Empty).Selected = true;
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        Assert.Equal(Green, StyledDocument.Of(select).Color);
     }
 
     [Fact]

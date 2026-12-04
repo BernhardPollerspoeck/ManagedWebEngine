@@ -91,6 +91,12 @@ internal sealed partial class ScriptRunner
         var old = _document.Url;
         _document.Url = parsed!;
         _historyState = state;
+        // :target follows the fragment of the entry gone back or forward to (#1234).
+        if (old.Fragment != parsed!.Fragment)
+        {
+            TargetElement.Update(_document);
+        }
+
         _document.DefaultView?.DispatchEvent(new PopStateEvent("popstate") { State = state, IsTrusted = true });
         if (old.Fragment != parsed!.Fragment && WithoutFragment(old.Href) == WithoutFragment(parsed.Href))
         {
