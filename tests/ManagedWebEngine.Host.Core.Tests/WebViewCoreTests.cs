@@ -101,22 +101,195 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
-    public async Task A_clicked_link_navigates_unless_a_handler_takes_it_and_unsafe_urls_continue_unless_handled()
+    public async Task Every_message_of_the_page_is_passed_on_and_other_pages_are_not()
+    {
+        await using var harness = CoreHarness.Start();
+        var received = new List<EngineMessage>();
+        harness.Core.EngineMessageReceived += (_, message) => received.Add(message);
+
+        harness.Engine.Deliver(new DomDocumentReplaced(new PageId(2)));
+        harness.Deliver(new DomChildren(Page, 7, 0, [], []));
+        harness.Deliver(new TitleChanged(Page, "Passed on"));
+
+        Assert.Equal([typeof(DomChildren), typeof(TitleChanged)], received.Select(m => m.GetType()));
+        Assert.Equal("Passed on", harness.Core.Title);
+    }
+
+    [Fact]
+    public async Task A_clicked_link_navigates_unless_a_handler_takes_it()
     {
         await using var harness = CoreHarness.Start();
         var core = harness.Core;
-        core.LinkClicked += (_, e) => e.Handled = e.Url.StartsWith("mailto:", StringComparison.Ordinal);
-        core.UnsafeUrlContinueRequested += (_, e) => e.Handled = e.Threat == UrlThreat.Phishing;
+        var clicked = new List<string>();
+        core.LinkClicked += (_, e) =>
+        {
+            clicked.Add(e.Url);
+            e.Handled = e.Url.StartsWith("mailto:", StringComparison.Ordinal);
+        };
 
         harness.Deliver(new LinkClicked(Page, "https://start.test/next.html"));
         Assert.Equal("https://start.test/next.html", harness.LastNavigate.Url);
+        Assert.Equal(["https://start.test/", "https://start.test/next.html"], core.History.Entries);
+        Assert.True(core.CanGoBack);
+
         var sent = harness.Engine.Sent.Count;
         harness.Deliver(new LinkClicked(Page, "mailto:someone@a.test"));
         Assert.Equal(sent, harness.Engine.Sent.Count);
+        Assert.Equal("https://start.test/next.html", core.Source);
+        Assert.Equal(2, core.History.Entries.Count);
+        Assert.Equal(["https://start.test/next.html", "mailto:someone@a.test"], clicked);
+    }
+
+    [Fact]
+    public async Task Continue_anyway_on_the_warning_page_goes_on_unless_a_handler_takes_it()
+    {
+        await using var harness = CoreHarness.Start();
+        var requested = new List<string>();
+        harness.Core.UnsafeUrlContinueRequested += (_, e) =>
+        {
+            requested.Add(e.Url);
+            e.Handled = e.Threat == UrlThreat.Phishing;
+        };
 
         harness.Deliver(new UnsafeUrlContinueRequested(Page, "https://bad.test/", UrlThreat.Malware));
         harness.Deliver(new UnsafeUrlContinueRequested(Page, "https://phish.test/", UrlThreat.Phishing));
+
         Assert.Equal(new ContinueToUnsafeUrl(Page, "https://bad.test/"), Assert.Single(harness.Engine.Sent.OfType<ContinueToUnsafeUrl>()));
+        Assert.Equal(["https://bad.test/", "https://phish.test/"], requested);
+    }
+
+    [Fact]
+    public async Task Back_to_safety_goes_back_when_the_history_allows_it_and_otherwise_replaces_the_entry_with_about_blank()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+
+        // The flagged page is the first entry: nothing to go back to, so about:blank takes its place.
+        harness.Deliver(new UnsafeUrlBackRequested(Page, "https://start.test/"));
+        Assert.Equal("about:blank", harness.LastNavigate.Url);
+        Assert.Equal(["about:blank"], core.History.Entries);
+        Assert.False(core.CanGoBack);
+
+        core.Navigate("https://bad.test/");
+        Assert.True(core.CanGoBack);
+        harness.Deliver(new UnsafeUrlBackRequested(Page, "https://bad.test/"));
+        Assert.False(core.CanGoBack);
+        Assert.Equal("about:blank", harness.LastNavigate.Url);
+        Assert.Equal(["about:blank", "https://bad.test/"], core.History.Entries);
+    }
+
+    [Fact]
+    public async Task Push_state_and_back_follow_in_the_history_and_address_and_location_assigns_and_replaces()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+
+        // The page pushed an entry with state, then replaced it: no load, the address follows.
+        var navigations = harness.Engine.Sent.OfType<Navigate>().Count();
+        harness.Deliver(new HistoryEntryChanged(Page, "https://start.test/p1", "{\"n\":1}", false));
+        harness.Deliver(new HistoryEntryChanged(Page, "https://start.test/p1?x", "{\"n\":2}", true));
+        Assert.Equal("https://start.test/p1?x", core.Source);
+        Assert.Equal(["https://start.test/", "https://start.test/p1?x"], core.History.Entries);
+        Assert.True(core.CanGoBack);
+        Assert.Equal(new SetHistoryLength(Page, 2), harness.Engine.Sent.OfType<SetHistoryLength>().Last());
+
+        // Back (the page's history.back()) goes to the first entry of the same document: popstate without state, no load.
+        harness.Deliver(new HistoryTraversalRequested(Page, -1));
+        Assert.Equal("https://start.test/", core.Source);
+        Assert.Equal(new PopState(Page, "https://start.test/", null), harness.Engine.Sent.OfType<PopState>().Last());
+        core.GoForward();
+        Assert.Equal(new PopState(Page, "https://start.test/p1?x", "{\"n\":2}"), harness.Engine.Sent.OfType<PopState>().Last());
+        Assert.Equal(navigations, harness.Engine.Sent.OfType<Navigate>().Count());
+
+        // location.assign loads a new document; back from it to a pushed entry of the old document loads that document.
+        harness.Deliver(new NavigationRequested(Page, "https://other.test/", false));
+        Assert.Equal("https://other.test/", harness.LastNavigate.Url);
+        core.GoBack();
+        Assert.Equal("https://start.test/p1?x", harness.LastNavigate.Url);
+
+        // location.replace replaces the current entry.
+        harness.Deliver(new NavigationRequested(Page, "https://start.test/replaced", true));
+        Assert.Equal("https://start.test/replaced", harness.LastNavigate.Url);
+        Assert.Equal(["https://start.test/", "https://start.test/replaced", "https://other.test/"], core.History.Entries);
+
+        // history.go(0) reloads.
+        harness.Deliver(new HistoryTraversalRequested(Page, 0));
+        Assert.IsType<Reload>(harness.Engine.Sent[^1]);
+    }
+
+    [Fact]
+    public async Task After_going_back_a_pushed_entry_drops_the_forward_entries_and_the_engine_gets_the_length_again()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+
+        // Entries A, B, C of one document (pushState), then back to B and pushState(D): C goes, the length stays 3, and the
+        // engine (which counted D on top) is told 3 again.
+        harness.Deliver(new HistoryEntryChanged(Page, "https://start.test/b", null, false));
+        harness.Deliver(new HistoryEntryChanged(Page, "https://start.test/c", null, false));
+        harness.Deliver(new HistoryTraversalRequested(Page, -1));
+        Assert.Equal("https://start.test/b", core.Source);
+        var sent = harness.Engine.Sent.Count;
+
+        harness.Deliver(new HistoryEntryChanged(Page, "https://start.test/d", "{\"d\":1}", false));
+
+        Assert.Equal(["https://start.test/", "https://start.test/b", "https://start.test/d"], core.History.Entries);
+        Assert.Equal(new SetHistoryLength(Page, 3), Assert.Single(harness.Engine.Sent.Skip(sent).OfType<SetHistoryLength>()));
+        Assert.False(core.CanGoForward);
+    }
+
+    [Fact]
+    public async Task A_submitted_form_navigates_with_its_method_and_body_into_a_new_history_entry()
+    {
+        await using var harness = CoreHarness.Start();
+
+        harness.Deliver(new FormSubmitted(Page, "https://start.test/echo", "POST", [97, 61, 49], "application/x-www-form-urlencoded"));
+
+        var navigate = harness.LastNavigate;
+        Assert.Equal(("https://start.test/echo", "POST", "a=1", "application/x-www-form-urlencoded"),
+            (navigate.Url, navigate.Method, System.Text.Encoding.ASCII.GetString(navigate.Body!), navigate.ContentType));
+        Assert.Equal(["https://start.test/", "https://start.test/echo"], harness.Core.History.Entries);
+    }
+
+    [Fact]
+    public async Task Reload_stop_and_engine_faults()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+        string? error = null;
+        core.Error += (_, e) => error = e.Message;
+
+        core.Reload();
+        Assert.IsType<Reload>(harness.Engine.Sent[^1]);
+        Assert.True(core.IsLoading);
+        core.Stop();
+        Assert.Equal(new Stop(Page), harness.Engine.Sent[^1]);
+        Assert.False(core.IsLoading);
+
+        core.Reload();
+        harness.Deliver(new EngineFault(Page, "boom"));
+        Assert.Contains("boom", error);
+        Assert.False(core.IsLoading);
+    }
+
+    [Fact]
+    public async Task Before_the_page_exists_reload_and_stop_send_nothing_and_a_navigation_waits()
+    {
+        var context = new QueueContext();
+        var engine = new TestDoubles.ScriptedEngineConnection();
+        var core = new WebViewCore(context) { Connection = engine };
+
+        core.Reload();
+        core.Stop();
+        core.Navigate("https://later.test/");
+        Assert.Empty(engine.Sent);
+        Assert.Equal("https://later.test/", core.Source);
+
+        core.SetViewport(0, 300, 1);
+        Assert.Empty(engine.Sent);
+        core.SetViewport(400, 300, 1);
+        Assert.Equal("https://later.test/", Assert.IsType<Navigate>(engine.Sent[^1]).Url);
+        await engine.DisposeAsync();
     }
 
     [Fact]
@@ -132,16 +305,26 @@ public sealed class WebViewCoreTests
         core.ZoomFactor = 2;
         Assert.Equal(new Resize(Page, created.Width, created.Height, 2), harness.Engine.Sent[^1]);
         Assert.Equal((2000 - 150, 150), (core.Scrollbar.Maximum, core.Scrollbar.ViewportSize));
+
+        // A frame still at the old scale changes nothing; the first one at the new scale brings the new document height.
+        var old = harness.Engine.DeliverFrame(Page, 1, 1, new byte[4]);
+        harness.Pump(() => harness.Engine.Sent.Contains(new FrameAck(Page, old.FrameId)));
+        Assert.Empty(harness.Engine.Sent.OfType<ScrollTo>());
         harness.Deliver(new DocumentSizeChanged(Page, 200, 3000));
-        harness.Engine.DeliverFrame(Page, 1, 1, new byte[4], deviceScale: 2);
+        var zoomed = harness.Engine.DeliverFrame(Page, 1, 1, new byte[4], deviceScale: 2);
         harness.Pump(() => harness.Engine.Sent.OfType<ScrollTo>().Any());
         Assert.Equal(new ScrollTo(Page, 0, 750), Assert.Single(harness.Engine.Sent.OfType<ScrollTo>()));
+        Assert.Contains(new FrameAck(Page, zoomed.FrameId), harness.Engine.Sent);
+        Assert.Equal(zoomed, core.LastFrame);
 
         core.ZoomFactor = 10;
         Assert.Equal(WebViewCore.MaxZoomFactor, core.ZoomFactor);
         core.ZoomFactor = 0.1;
         Assert.Equal(WebViewCore.MinZoomFactor, core.ZoomFactor);
         Assert.Equal(new Resize(Page, created.Width, created.Height, 0.25f), harness.Engine.Sent[^1]);
+        var sent = harness.Engine.Sent.Count;
+        core.ZoomFactor = 0.2;
+        Assert.Equal(sent, harness.Engine.Sent.Count);
     }
 
     [Fact]
@@ -186,6 +369,36 @@ public sealed class WebViewCoreTests
         Assert.Equal(new SetHistoryLength(Page, 1), harness.Engine.Sent[^1]);
         Assert.False(core.IsCrashed);
         Assert.True(core.IsLoading);
+    }
+
+    [Fact]
+    public async Task Reload_of_a_crashed_page_without_url_restarts_it_without_loading()
+    {
+        await using var harness = CoreHarness.Start(startUrl: null);
+        var core = harness.Core;
+        harness.Deliver(new PageCrashed(Page, PageCrashReason.Exited, "The renderer process ended unexpectedly (exit code 137)."));
+        Assert.Equal("This page crashed", core.CrashHeading);
+
+        core.Reload();
+
+        Assert.IsType<Reload>(harness.Engine.Sent[^2]);
+        Assert.Equal(new SetHistoryLength(Page, 1), harness.Engine.Sent[^1]);
+        Assert.False(core.IsCrashed);
+        Assert.False(core.IsLoading);
+    }
+
+    [Fact]
+    public async Task A_navigation_ends_the_crash_state_and_tells_the_new_renderer_the_history_length()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+        harness.Deliver(new PageCrashed(Page, PageCrashReason.Exited, "Gone."));
+
+        core.Navigate("https://after.test/");
+
+        Assert.Equal("https://after.test/", Assert.IsType<Navigate>(harness.Engine.Sent[^2]).Url);
+        Assert.Equal(new SetHistoryLength(Page, 2), harness.Engine.Sent[^1]);
+        Assert.False(core.IsCrashed);
     }
 
     [Fact]
