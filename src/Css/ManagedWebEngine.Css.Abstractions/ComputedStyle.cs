@@ -20,6 +20,7 @@ public sealed record ComputedStyle
     private ShadowList _textShadow = new([]);
     private CustomPropertyMap _customProperties = new(NoCustomProperties);
     private LayerList _backgroundLayers = new([BackgroundLayer.Initial]);
+    private ValueList<MaskLayer> _maskLayers = new([MaskLayer.Initial]);
     private TransformList _transform = new([]);
     private FilterList _filter = new([]);
     private FilterList _backdropFilter = new([]);
@@ -262,6 +263,26 @@ public sealed record ComputedStyle
             : value.Count == 0 ? throw new ArgumentException("A style has at least one background layer.", nameof(value))
             : new LayerList(value);
     }
+
+    // Clipping and masking (CSS Masking 1)
+
+    /// <summary>clip-path; null = none.</summary>
+    public ClipPath? ClipPath { get; init; }
+
+    /// <summary>
+    /// The mask layers, top first (as written in CSS), at least one: as many as mask-image values, the other mask longhands
+    /// repeat their lists to that count. Compared by content.
+    /// </summary>
+    public IReadOnlyList<MaskLayer> MaskLayers
+    {
+        get => _maskLayers.Items;
+        init => _maskLayers = value is null ? throw new ArgumentNullException(nameof(value))
+            : value.Count == 0 ? throw new ArgumentException("A style has at least one mask layer.", nameof(value))
+            : new ValueList<MaskLayer>(value);
+    }
+
+    /// <summary>True when a mask layer has an image: the element is painted through its mask.</summary>
+    public bool HasMask => _maskLayers.Items.Any(layer => layer.Image is not null);
 
     // Lists
     public ListStyleType ListStyleType { get; init; } = ListStyleType.Disc;

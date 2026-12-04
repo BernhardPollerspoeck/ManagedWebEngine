@@ -281,6 +281,11 @@ internal static partial class DeclarationMapper
                     continue;
             }
 
+            if (AddMasking(result, name, text, property.IsImportant, baseUrl))
+            {
+                continue;
+            }
+
             if (AnimationProperties.TryGetValue(name, out var animationId))
             {
                 if (MapAnimationLonghand(animationId, text) is { } animationValue)
@@ -339,6 +344,13 @@ internal static partial class DeclarationMapper
                 result.Add(new Declaration(PropertyId.ListStylePosition, value, important));
                 result.Add(new Declaration(PropertyId.ListStyleImage, value, important));
                 break;
+            case "mask" or "-webkit-mask":
+                result.AddRange(MaskLonghands.Select(longhand => new Declaration(longhand, value, important)));
+                break;
+            case "mask-position" or "-webkit-mask-position":
+                result.Add(new Declaration(PropertyId.MaskPositionX, value, important));
+                result.Add(new Declaration(PropertyId.MaskPositionY, value, important));
+                break;
             case "white-space":
                 result.Add(new Declaration(PropertyId.WhiteSpaceCollapse, value, important));
                 result.Add(new Declaration(PropertyId.TextWrapMode, value, important));
@@ -352,7 +364,7 @@ internal static partial class DeclarationMapper
                 result.Add(new Declaration(PropertyId.ContainerType, value, important));
                 break;
             default:
-                if (Properties.TryGetValue(name, out var id) || AnimationProperties.TryGetValue(name, out id))
+                if (Properties.TryGetValue(name, out var id) || AnimationProperties.TryGetValue(name, out id) || MaskProperties.TryGetValue(name, out id))
                 {
                     result.Add(new Declaration(id, value, important));
                 }

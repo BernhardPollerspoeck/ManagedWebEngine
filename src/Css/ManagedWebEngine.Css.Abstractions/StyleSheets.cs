@@ -225,6 +225,9 @@ public enum PropertyId : ushort
     // CssList of CssCustomIdent or the keyword none.
     ContainerType, ContainerName,
 
+    // Clipping and masking (ticket #1239)
+    ClipPath, MaskImage, MaskPositionX, MaskPositionY, MaskSize, MaskRepeat, MaskMode, MaskComposite, MaskClip, MaskOrigin,
+
     // Transitions and animations (ticket #1184); every value is a comma-separated CssList, also with one item.
     TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay,
     AnimationName, AnimationDuration, AnimationTimingFunction, AnimationIterationCount, AnimationDirection,

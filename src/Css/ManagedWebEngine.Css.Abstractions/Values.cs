@@ -200,4 +200,8 @@ public enum Keyword : ushort
 
     // content quotes
     OpenQuote, CloseQuote, NoOpenQuote, NoCloseQuote,
+
+    // clip-path and masks (border-box, padding-box and content-box above)
+    MarginBox, FillBox, StrokeBox, ViewBox, NoClip, ClosestSide, FarthestSide, NonZero, EvenOdd, Alpha, Luminance, MatchSource,
+    Add, Subtract, Intersect, Exclude,
 }

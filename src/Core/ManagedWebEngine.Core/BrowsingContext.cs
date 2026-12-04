@@ -1903,6 +1903,15 @@ internal sealed class BrowsingContext : IDisposable
                 {
                     urls.TryAdd(marker, null);
                 }
+
+                // The mask layers' url images (#1239).
+                foreach (var layer in style.MaskLayers)
+                {
+                    if (layer.Image is UrlImage { Url: var mask })
+                    {
+                        urls.TryAdd(mask, null);
+                    }
+                }
             }
         }
 

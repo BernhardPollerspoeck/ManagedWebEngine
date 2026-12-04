@@ -51,6 +51,13 @@ public sealed partial class AngleSharpCssParser : ICssParser
         {
             factory.Unregister(name);
         }
+
+        // clip-path and the mask properties are parsed by DeclarationMapper (#1239).
+        foreach (var name in DeclarationMapper.MaskingPropertyNames)
+        {
+            factory.Unregister(name);
+        }
+
         return factory;
     }
 

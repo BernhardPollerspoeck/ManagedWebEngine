@@ -38,6 +38,8 @@ tests/update-readme-images.sh
 | **Bidirectional text:** Hebrew and Arabic shaped with HarfBuzz, own UAX #9 bidi, `dir`, `bdo` and `bdi` (`bidi/mixed`) | **CSS grid:** explicit lines, spans, sparse and dense auto-placement, item alignment (`grid/spanning-items`) |
 | ![A bar chart and a line chart drawn on a 2D canvas](docs/images/canvas.png) | ![A textured cube rendered with WebGPU](docs/images/webgpu.png) |
 | **2D canvas:** a bar, a line and a doughnut chart drawn by a script, with gradients, dashed lines, shadows and text (`canvas/chart`) | **WebGPU:** a textured cube with a depth buffer, its matrix filled by a compute pass, through wgpu-native (`webgpu/cube`) |
+| ![clip-path shapes and masks](docs/images/clip-and-mask.png) | |
+| **clip-path and masks:** circle, polygon, inset, ellipse, path, xywh and rect shapes, a slanted hero, fade-out text, SVG icon masks, PNG alpha, luminance and composited masks (`effects/clip-and-mask`) | |
 
 ## What works today
 
@@ -47,8 +49,8 @@ tests/update-readme-images.sh
 - **Layout:** block and inline, flexbox, grid, tables (including collapsed borders and spans), floats, absolute, fixed and sticky positioning, stacking contexts and `z-index`, sizing keywords, inner scroll containers with scrollbars.
 - **Lists and generated content:** `::before`, `::after` and `::marker` with `content` (strings, `counter()`, `counters()`, `open-quote`, `close-quote`), CSS counters (`counter-reset`, `counter-increment`, `counter-set`, nested scopes) and the `list-item` counter behind `<ol>`/`<li>` numbering (`start`, `reversed`, `value`), decimal, alphabetic and roman list styles, `list-style-image` (`url()` and gradients, falling back to `list-style-type`), `quotes` (nested, `auto` from the language).
 - **Text:** HarfBuzz shaping, font fallback with embedded Noto fonts (Latin, Hebrew, Arabic, Mono), own UAX #14 line breaking and UAX #9 bidi, font variants and features, web fonts via `@font-face` (TTF, OTF, WOFF 1.0), text selection with copy.
-- **Images and paint:** PNG, JPEG, GIF and WebP, SVG images, layered backgrounds and `background-clip: text`, linear, radial and conic gradients, box and text shadows, outlines, 2D transforms, CSS filters (`filter` and `backdrop-filter` with blur, brightness, contrast, grayscale, hue-rotate, invert, opacity, saturate, sepia and drop-shadow; no SVG `<filter>` references), `mix-blend-mode` (all blend modes) and `isolation`, all painted with a SkiaSharp backend; a compositor that recomposes layers (transform, opacity, clip) without repainting.
-- **Animations:** CSS transitions and `@keyframes` animations.
+- **Images and paint:** PNG, JPEG, GIF and WebP, SVG images, layered backgrounds and `background-clip: text`, linear, radial and conic gradients, box and text shadows, outlines, 2D transforms, CSS filters (`filter` and `backdrop-filter` with blur, brightness, contrast, grayscale, hue-rotate, invert, opacity, saturate, sepia and drop-shadow; no SVG `<filter>` references), `mix-blend-mode` (all blend modes) and `isolation`, `clip-path` with the basic shapes (`inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`, `xywh()`, `rect()`, with a reference box; it clips hit testing too), masks (`mask-image` with gradients, PNG and SVG images, `mask-size`, `-position`, `-repeat`, `-mode`, `-composite`, `-clip`, `-origin`, the `mask` shorthand and the `-webkit-mask-*` aliases; no references to SVG `<clipPath>` or `<mask>` elements), all painted with a SkiaSharp backend; a compositor that recomposes layers (transform, opacity, clip) without repainting.
+- **Animations:** CSS transitions and `@keyframes` animations (`clip-path` shapes of the same kind interpolate).
 - **Forms:** text fields, text areas, checkboxes, radio buttons, buttons and selects are rendered (or styled freely with `appearance: none`); text fields can be edited (caret, selection, clipboard); forms are submitted (GET and POST).
 - **Interaction:** `pointer-events: none` lets clicks, hover, the cursor and `elementFromPoint` go through to what is below; `<details>`/`<summary>` open and close by click, Enter and Space, with the `open` attribute, the `toggle` event, the disclosure triangle and exclusive accordions by `name`.
 - **Dialogs and popovers:** `<dialog>` with `show()`, `showModal()`, `close()`, `requestClose()`, `returnValue` and the `cancel` and `close` events; `form method=dialog`; the popover API (`popover=auto` and `manual`, `showPopover()`, `hidePopover()`, `togglePopover()`, `beforetoggle` and `toggle`, `popovertarget` buttons, light dismiss and Esc); a top layer painted above everything with `::backdrop`; the `inert` attribute and the inert page behind a modal dialog (no clicks, no focus, no selection, not in the accessibility tree); `:modal` and `:popover-open`.
@@ -145,9 +147,9 @@ Snapshot of the committed baselines as of 2026-12-04:
 | Suite | Passed | Runs in |
 |---|---|---|
 | [html5lib tree construction](tests/data/html5lib-tests) | **1704 of 1784** (95.5 %) | every run |
-| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, values; the reftests of `dom/` and `html/dom`, scripts included) | **3575 of 9334** (38.3 %) | every run |
+| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, values, nesting, container queries, masking; the reftests of `dom/` and `html/dom`, scripts included) | **3745 of 9728** (38.5 %) | every run |
 | [WPT testharness.js](tests/data/wpt), `dom/events` (its `.any.js` and `.window.js` tests included) | **0 of 176** subtests (0.0 %) | every run |
-| [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone and BroadcastChannel | **0 of 5240** subtests (0.0 %) | nightly only |
+| [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone and BroadcastChannel | **0 of 5310** subtests (0.0 %) | nightly only |
 | [test262](tests/data/test262) (`language` and `built-ins`) | **44859 of 46373** (96.7 %) | nightly only |
 | [Acid2](tests/data/acid/acid2) | **not passed** (288047 of 480000 pixels differ, autotest run of 2026-12-04) | every run |
 

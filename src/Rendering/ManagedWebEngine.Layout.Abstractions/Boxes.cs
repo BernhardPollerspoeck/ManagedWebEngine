@@ -29,6 +29,12 @@ public abstract class Box
     /// </summary>
     public IReadOnlyList<BackgroundImage?> Background { get; }
 
+    /// <summary>
+    /// One entry per layer of Style.MaskLayers, resolved like <see cref="Background"/> (null for none, a gradient, or an
+    /// image still loading or broken); empty when no mask layer has an image. Set by the box tree builder.
+    /// </summary>
+    public IReadOnlyList<BackgroundImage?> Mask { get; set; } = [];
+
     public Box? Parent { get; private set; }
 
     public IReadOnlyList<Box> Children => _children;
