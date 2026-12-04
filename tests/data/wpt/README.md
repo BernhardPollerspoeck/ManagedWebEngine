@@ -7,7 +7,7 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
 - Commit: `b6236071138fb49388597e12e1cbe5352bcd3e0e` (2026-12-01).
 - Directories: `css/CSS2/` (normal-flow, margin-padding-clear, box-display, floats, floats-clear, positioning, zindex,
   borders, backgrounds, colors, fonts, text, linebox, tables, visuren, visudet), `css/css-flexbox`, `css/css-grid`,
-  `css/css-backgrounds`, `css/css-values`, `css/css-text-decor`.
+  `css/css-backgrounds`, `css/css-values`, `css/css-text-decor`, `css/css-nesting`, `css/css-conditional/container-queries`.
 - Copied, unchanged and at their upstream paths: every reftest of these directories (a page with `<link rel=match>` or
   `<link rel=mismatch>`) whose page and whole reference chain contain no `<script>` and no testharness.js, its
   references, and the files they use (style sheets, images, fonts found in `href`, `src`, `url()` and `@import`,
@@ -29,6 +29,11 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
   tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
   of every page (`--wpt-testharness-all`), not in the default one.
+- Nesting and container queries (#1242), at the same commit: every file of `css/css-nesting/` and
+  `css/css-conditional/container-queries/` (reftests, testharness.js pages, their references and support files), left out
+  as above (tentative, `.sub.`, `-manual`, `-print`, `-crash` and the `crashtests/` folders), with the files they name
+  outside these directories, recursively (e.g. `/css/css-transitions/support/helper.js`, `/media/white.webm`).
+  `/resources/WebIDLParser.js`, which some pages name, does not exist upstream at this commit.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
