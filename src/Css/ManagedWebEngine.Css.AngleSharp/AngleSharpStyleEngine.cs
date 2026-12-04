@@ -16,6 +16,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     private readonly StyleSheet _userAgentSheet;
     private readonly ConditionalWeakTable<Document, DocumentState> _documents = [];
 
+    // Per element, which of the rule set's :has() compounds it matched when it was last checked (#1234).
+    private readonly ConditionalWeakTable<Element, HasMatches> _hasMatches = [];
+
     public AngleSharpStyleEngine(ICssParser parser)
     {
         ArgumentNullException.ThrowIfNull(parser);
@@ -154,36 +157,46 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     // The DOM's dirty flags are coarse (design 2.6), so the engine is conservative itself: a dirty element is recomputed
     // with its whole subtree (attribute selectors with descendant or child combinators), and every following sibling with
-    // its subtree is recomputed too (sibling combinators look at preceding siblings). A changed element state (hover, focus)
-    // recomputes only as far as the sheets' selectors test the changed state flags: the element, its subtree, its following siblings.
+    // its subtree is recomputed too (sibling combinators look at preceding siblings). A changed element state (hover, focus,
+    // a form control's checkedness or value) recomputes only as far as the sheets' selectors test the changed state flags:
+    // the element, its subtree, its following siblings. :has() (#1234) is re-checked only on the elements whose descendants
+    // changed (the ancestors of a change, which carry ChildStyleDirty), and on their children when an argument looks at
+    // siblings; only where its result changed does it restyle the element, its subtree or its following siblings.
     private void UpdateChildren(Node parentNode, ComputedStyle? parentStyle, bool forced, RuleSet rules, StyleContext context)
     {
         var siblingDirty = false;
+        var checkHas = rules.HasLooksAtSiblings && (parentNode.Flags & NodeFlags.ChildStyleDirty) != 0;
         foreach (var child in parentNode.ChildNodes)
         {
             if (child is Element element)
             {
                 var dirty = (element.Flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
                     || (element.ChangedState & rules.SiblingStates) != ElementState.None;
-                Update(element, parentStyle, forced || siblingDirty, rules, context);
-                siblingDirty |= dirty;
+                var hasChangedForSiblings = Update(element, parentStyle, forced || siblingDirty, checkHas, rules, context);
+                siblingDirty |= dirty || hasChangedForSiblings;
             }
         }
     }
 
-    private void Update(Element element, ComputedStyle? parent, bool forced, RuleSet rules, StyleContext context)
+    // Returns true if a :has() result of the element changed that matters for its following siblings.
+    private bool Update(Element element, ComputedStyle? parent, bool forced, bool checkHas, RuleSet rules, StyleContext context)
     {
         var flags = element.Flags;
         var changedState = element.ChangedState;
-        var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
-            || (changedState & rules.AncestorStates) != ElementState.None;
         var old = ElementStyle.Of(element);
+        var has = rules.HasCompounds.Count > 0
+            && (forced || checkHas || old is null || (flags & (NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
+            ? CheckHas(element, rules)
+            : HasPositions.None;
+        var subtree = forced || (flags & (NodeFlags.StyleDirty | NodeFlags.SubtreeStyleDirty)) != 0
+            || (changedState & rules.AncestorStates) != ElementState.None || (has & HasPositions.Subtree) != 0;
         var changed = false;
-        if (subtree || old is null || (changedState & rules.SubjectStates) != ElementState.None)
+        if (subtree || old is null || (changedState & rules.SubjectStates) != ElementState.None || (has & HasPositions.Subject) != 0)
         {
             RestyledElements++;
             var style = Compute(element, parent, rules, context);
-            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After) || old.Selection != style.Selection;
+            changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After)
+                || old.Selection != style.Selection || !Equals(old.Placeholder, style.Placeholder);
             element.StyleData = changed ? style : old;
         }
 
@@ -195,7 +208,37 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         element.ClearStyleFlags();
         element.ClearChangedState();
+        return (has & HasPositions.Siblings) != 0;
     }
+
+    // Matches the rule set's :has() compounds against the element and returns the positions of those whose result changed
+    // since the last check (none on the first check: the element is styled then anyway).
+    private HasPositions CheckHas(Element element, RuleSet rules)
+    {
+        var compounds = rules.HasCompounds;
+        var matches = new bool[compounds.Count];
+        for (var i = 0; i < compounds.Count; i++)
+        {
+            matches[i] = SelectorMatcher.MatchesCompound(compounds[i].Compound, element);
+        }
+
+        var changed = HasPositions.None;
+        if (_hasMatches.TryGetValue(element, out var previous) && previous.Rules == rules)
+        {
+            for (var i = 0; i < matches.Length; i++)
+            {
+                if (matches[i] != previous.Matches[i])
+                {
+                    changed |= compounds[i].Positions;
+                }
+            }
+        }
+
+        _hasMatches.AddOrUpdate(element, new HasMatches(rules, matches));
+        return changed;
+    }
+
+    private sealed record HasMatches(RuleSet Rules, bool[] Matches);
 
     public IReadOnlyList<ComputedKeyframe> ResolveKeyframes(Element element, string name)
     {
@@ -255,7 +298,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             style,
             ComputePseudo(element, style, matched, PseudoElement.Before, context),
             ComputePseudo(element, style, matched, PseudoElement.After, context),
-            ComputeSelection(element, style, matched, context));
+            ComputeSelection(element, style, matched, context),
+            ComputePlaceholder(element, style, matched, context));
     }
 
     // ::selection (#1183): only the text colour and the background colour count, and only when a rule sets them.
@@ -271,6 +315,13 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             values.ContainsKey(PropertyId.Color) ? computed.Color : null,
             values.ContainsKey(PropertyId.BackgroundColor) ? computed.BackgroundColor : null);
     }
+
+    // ::placeholder (#1234): only for a text control with a placeholder attribute; inherits from the control.
+    private ComputedStyle? ComputePlaceholder(Element element, ComputedStyle style, List<MatchedRule> matched, StyleContext context) =>
+        FormValidation.IsTextControl(element) && element.HasAttribute("placeholder")
+            && matched.Exists(m => m.Selector.PseudoElement == PseudoElement.Placeholder)
+            ? ComputeWithVariables(element, style, matched, PseudoElement.Placeholder, null, null, context)
+            : null;
 
     private ComputedStyle? ComputePseudo(Element element, ComputedStyle style, List<MatchedRule> matched, PseudoElement pseudo, StyleContext context)
     {

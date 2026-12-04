@@ -10,17 +10,8 @@ namespace ManagedWebEngine.Core;
 /// </summary>
 internal static class TextFields
 {
-    // HTML 4.10.5: the input types edited as one line of text. A missing or unknown type is the text state.
-    private static readonly HashSet<string> NonTextTypes = new(StringComparer.Ordinal)
-    {
-        "hidden", "checkbox", "radio", "submit", "reset", "button", "image", "file", "color", "range", "date", "time",
-        "datetime-local", "month", "week",
-    };
-
     /// <summary>An input edited as one line of text, or a textarea.</summary>
-    public static bool IsTextControl(Element element) =>
-        element.IsHtml && (element.LocalName == "textarea"
-            || (element.LocalName == "input" && !NonTextTypes.Contains(InputType(element))));
+    public static bool IsTextControl(Element element) => FormValidation.IsTextControl(element);
 
     public static bool IsMultiline(Element element) => element.LocalName == "textarea";
 

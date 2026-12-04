@@ -119,6 +119,18 @@ public class Element : Node
     /// <summary>The state flags that differ from the last time the style engine looked (a flag turned on and off again cancels out).</summary>
     public ElementState ChangedState { get; private set; }
 
+    /// <summary>
+    /// Notes that the form control's checkedness, selectedness or value changed (#1234): <see cref="ElementState.FormState"/>
+    /// goes into <see cref="ChangedState"/> (never into <see cref="State"/>) and the element is marked like a state change, so the
+    /// style engine restyles only as far as the sheets' form pseudo-classes reach.
+    /// </summary>
+    public void NoteFormStateChanged()
+    {
+        NodeDocument.VerifyAccess();
+        ChangedState |= ElementState.FormState;
+        MarkStateStyleDirty();
+    }
+
     /// <summary>Called by the style engine after it handled the state changes.</summary>
     public void ClearChangedState() => ChangedState = ElementState.None;
 

@@ -624,14 +624,17 @@ public sealed record TypeSelector(string? NamespaceUri, string LocalName) : Simp
 public sealed record IdSelector(string Id) : SimpleSelector;
 public sealed record ClassSelector(string ClassName) : SimpleSelector;
 public sealed record AttributeSelector(string LocalName, AttributeMatch Match, string? Value, bool CaseInsensitive) : SimpleSelector;
-public sealed record PseudoClassSelector(PseudoClass Kind, NthPattern? Nth, SelectorList? Argument) : SimpleSelector;   // :not(), :is(), :where(), :nth-child(an+b of S)
+public sealed record PseudoClassSelector(PseudoClass Kind, NthPattern? Nth, SelectorList? Argument) : SimpleSelector   // :not(), :is(), :where(), :has(), :nth-child(an+b of S)
+{
+    public IReadOnlyList<string>? Values { get; init; }        // the ranges of :lang(), the direction of :dir() (#1234)
+}
 
 public enum AttributeMatch : byte { Exists, Equals, Includes, DashMatch, Prefix, Suffix, Substring }
 public enum PseudoClass : byte { Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus, Unknown }
 public readonly record struct NthPattern(int A, int B);
 public readonly record struct Specificity(int Ids, int Classes, int Types) : IComparable<Specificity>;
-public enum PseudoElement : byte { None, Before, After, Selection, Unknown }
+public enum PseudoElement : byte { None, Before, After, Selection, Unknown, Placeholder }   // Placeholder: #1234
 
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);       // empty = all
 public sealed record MediaQuery(bool Not, string MediaType, IReadOnlyList<MediaFeature> Features);
@@ -679,7 +682,8 @@ public sealed class ElementStyle                                // the content o
     public ComputedStyle? Before { get; }                       // ::before, null if content is none (see Q7)
     public ComputedStyle? After { get; }
     public SelectionStyle? Selection { get; }                   // ::selection, null if no ::selection rule matches (#1183)
-    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null);
+    public ComputedStyle? Placeholder { get; }                  // ::placeholder of a text control with a placeholder attribute (#1234)
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null, ComputedStyle? placeholder = null);
     public static ElementStyle? Of(Element element);            // typed read of the slot, no interface call
 }
 
@@ -2675,3 +2679,16 @@ Not done: the CDP server does not map these messages to the CDP `Debugger` domai
 | — | — | not done: the vertex attribute base type check against the shader (integer vs float), transform feedback overflow counting, compressed 3D textures (none offered); query availability and sync status come from the driver at once, not only after the current task (WebGL 2.0, sections 5.24 and 5.27) | each is a separate rule of WebGL 2.0 |
 | Hosts | — | review of #1221: `WebGl2Sample.html` (the scene of the reference page, with `webgl2-sample: drawn` or `not available` console lines) next to `StartPage.html` in the demo window and the test browser, linked from the start page; `WindowScreenshotTests` opens it in the demo window and saves `screenshots/demo/webgl2-sample.png` | a tester sees the scene in the Windows demo bundle (ANGLE), where the agent image has no Mesa EGL |
 | tests | — | `WebGl2ValidationTests` (fake GL: buffer kinds, copyBufferSubData, VAO state, core instancing, uniform block sizes, transform feedback conflicts, the format/type table and immutable textures, texImage3D, readPixels into a pack buffer, GLSL ES 3.00 only in WebGL 2, queries, sync); `WebGl2IntegrationTests` on llvmpipe or ANGLE (VAO draw, UBO, instanced draw, MRT, 3D texture sample, transform feedback capture, each read back; skipped without EGL and GLES); `CanvasTests.WebGL2_context_has_its_interface_objects_and_validation`; the reference page `tests/reference-pages/webgl/webgl2.html` (instanced quads coloured from a uniform buffer; a 3D texture drawn into two targets and blitted) | — |
+
+### 9.60 Selectors: form states, :target, :lang(), :dir(), :has() and ::placeholder (#1234)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 4.3.1 | `PseudoClass` up to FocusWithin, Unknown | new `PseudoClass` values after Unknown: Checked, Indeterminate, Default, Disabled, Enabled, Required, Optional, ReadOnly, ReadWrite, PlaceholderShown, Valid, Invalid, InRange, OutOfRange, UserValid, UserInvalid, Target, Lang, Dir, Has; `PseudoClassSelector.Values` (init) for the ranges of :lang() and the direction of :dir(); `ComplexSelector.Leading` (init, `Combinator?`) for the leading combinator of a relative selector in :has(); `PseudoElement.Placeholder`. Specificity: :has() as :is() (its most specific argument), the others one class | Selectors 4; the values go after Unknown so the existing ones keep their numbers |
+| 4.3.1 | the visitor maps AngleSharp's selector | AngleSharp.Css 1.6 drops `:user-valid`, `:user-invalid`, `::placeholder` and `:lang()` with several ranges, and serialises `:has()` without the combinators of its relative selectors. The adapter hides them first (`SelectorEncoding`): each becomes a class `._mwe_<hex of the original text>` in the style rules' preludes (a small scan that skips strings, comments and declaration blocks) and in selector strings; the mapper parses such a class back, and the rule's `SelectorText` shows the original | a limit of AngleSharp.Css |
+| 2.4, 2.6 | `ElementState` Hover … FocusWithin | new flags `FormState` (only ever in `ChangedState`: the checkedness, selectedness or value changed, set by `FormControlState` through the new `Element.NoteFormStateChanged()`; a changed selectedness also notes it on the option's select), `Target` and `UserInteracted` (both set by Core); `Document.ContentLanguage` (the Content-Language header when it names one language) | the style engine restyles only as far as the sheets' selectors test them, as for :hover |
+| 2.4 | form facts in Core | new public `FormValidation` in Dom: input types, disabledness, form owner, radio groups, options, the value of a text control without creating its state, and the static constraint validation of #1180 (now also minlength/maxlength of a value the user edited); Core's `Forms` and `TextFields` call it | the style engine (Css → Dom only) and Core need the same answers |
+| 4.3.2 | — | :has() is re-checked only on elements whose descendants changed (ChildStyleDirty) and, when an argument looks at siblings, on the children of such an element; the engine keeps per element which :has() compounds it matched and restyles the element, its subtree or its following siblings only where that result changed (by where the compound sits in the selectors). A :has() inside :is()/:not()/:where() counts for all three | no full restyle on DOM changes |
+| 4.8 | — | Core sets `Target` on the element the URL's fragment names when a document is shown, on every fragment navigation and when going back or forward changes the fragment (PopState), and `UserInteracted` when the user types into, clicks or picks in a control (a radio button's whole group) and on every control of a form whose submission was refused as invalid | :target, :user-valid, :user-invalid |
+| 9.3 | — | UA rule `input::placeholder, textarea::placeholder { color: #757575 }` (by tag, so it is no candidate for every element); layout draws the placeholder text in the colour of `ElementStyle.Placeholder` | the earlier fixed placeholder colour, now styleable |
+| — | known limits | :valid/:invalid do not match form and fieldset elements; :indeterminate does not see a checkbox's indeterminate IDL attribute (a script API, out of scope); :dir(auto) looks at the first strong character of the text only (Hebrew and Arabic blocks are right-to-left) | left for later tickets |

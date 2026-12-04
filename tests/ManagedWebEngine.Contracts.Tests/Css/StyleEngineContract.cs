@@ -463,6 +463,66 @@ public abstract class StyleEngineContract
         Assert.Equal(new Color(0, 0, 255, 255), Style(refused).Color);
     }
 
+    [Fact]
+    public void Placeholder_style_is_computed_for_text_controls_with_a_placeholder()
+    {
+        var (document, body) = Page();
+        var input = Add(document, body, "input", ("placeholder", "Name"));
+        var textarea = Add(document, body, "textarea", ("placeholder", "Text"));
+        var without = Add(document, body, "input");
+        var p = Add(document, body, "p");
+
+        Update(document, "input { font-size: 10px } input::placeholder { color: rgb(0, 128, 0) }");
+
+        // The placeholder inherits from its control and takes what the ::placeholder rules set.
+        Assert.Equal(new Color(0, 128, 0, 255), ElementStyle.Of(input)!.Placeholder!.Color);
+        Assert.Equal(10, ElementStyle.Of(input)!.Placeholder!.FontSize);
+        // The user-agent default colour of the placeholder text.
+        Assert.Equal(new Color(117, 117, 117, 255), ElementStyle.Of(textarea)!.Placeholder!.Color);
+        Assert.Null(ElementStyle.Of(without)!.Placeholder);
+        Assert.Null(ElementStyle.Of(p)!.Placeholder);
+    }
+
+    [Fact]
+    public void Form_state_pseudo_classes_follow_the_form_state_after_an_update()
+    {
+        var (document, body) = Page();
+        var box = Add(document, body, "input", ("type", "checkbox"));
+        var label = Add(document, body, "label");
+        var field = Add(document, body, "input", ("type", "email"), ("placeholder", "Mail"));
+        var parser = CreateParser();
+        var engine = CreateEngine(parser);
+        engine.SetStyleSheets(document, [parser.ParseStyleSheet(
+            "label, input { color: rgb(255, 0, 0) } :checked + label, input:invalid { color: rgb(0, 128, 0) }",
+            new CssParseOptions(PageUrl, CssOrigin.Author))]);
+        engine.UpdateStyles(document, Environment);
+
+        box.GetOrCreateFormState(string.Empty).Checked = true;
+        field.GetOrCreateFormState(string.Empty).SetValue("no-address", 10);
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), Style(label).Color);
+        Assert.Equal(new Color(0, 128, 0, 255), Style(field).Color);
+        Assert.True(engine.Matches(parser.ParseSelector("input:checked")!, box));
+        Assert.True(engine.Matches(parser.ParseSelector("body:has(> input:checked)")!, body));
+        Assert.False(engine.Matches(parser.ParseSelector("input:placeholder-shown")!, field));
+    }
+
+    [Fact]
+    public void Target_lang_and_dir_match_in_the_cascade()
+    {
+        var (document, body) = Page();
+        var section = Add(document, body, "section", ("id", "s"), ("lang", "de"), ("dir", "rtl"));
+        var other = Add(document, body, "p");
+        section.SetState(ElementState.Target, on: true);
+        document.ContentLanguage = "fr";
+
+        Update(document, ":target:lang(de):dir(rtl) { color: rgb(0, 128, 0) } p:lang(fr) { color: rgb(0, 0, 255) }");
+
+        Assert.Equal(new Color(0, 128, 0, 255), Style(section).Color);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(other).Color);
+    }
+
     private void Update(Document document, string css) => Engine(document, css).UpdateStyles(document, Environment);
 
     private IStyleEngine Engine(Document document, string css)

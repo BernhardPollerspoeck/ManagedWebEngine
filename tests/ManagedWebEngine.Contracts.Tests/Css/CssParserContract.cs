@@ -151,6 +151,68 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Form_target_lang_and_dir_pseudo_classes()
+    {
+        var list = CreateParser().ParseSelector(
+            ":checked, :indeterminate, :default, :disabled, :enabled, :required, :optional, :read-only, :read-write, "
+            + ":placeholder-shown, :valid, :invalid, :in-range, :out-of-range, :user-valid, :user-invalid, :target");
+
+        Assert.NotNull(list);
+        Assert.Equal(
+            [PseudoClass.Checked, PseudoClass.Indeterminate, PseudoClass.Default, PseudoClass.Disabled, PseudoClass.Enabled,
+                PseudoClass.Required, PseudoClass.Optional, PseudoClass.ReadOnly, PseudoClass.ReadWrite, PseudoClass.PlaceholderShown,
+                PseudoClass.Valid, PseudoClass.Invalid, PseudoClass.InRange, PseudoClass.OutOfRange, PseudoClass.UserValid,
+                PseudoClass.UserInvalid, PseudoClass.Target],
+            list.Selectors.Select(s => ((PseudoClassSelector)s.Compounds[0].Simple[0]).Kind));
+        Assert.All(list.Selectors, s => Assert.Equal(new Specificity(0, 1, 0), s.Specificity));
+    }
+
+    [Fact]
+    public void Lang_and_dir_carry_their_values()
+    {
+        var lang = (PseudoClassSelector)Single(CreateParser().ParseSelector(":lang(de, \"en-US\")")).Compounds[0].Simple[0];
+        var dir = (PseudoClassSelector)Single(CreateParser().ParseSelector(":dir(rtl)")).Compounds[0].Simple[0];
+
+        Assert.Equal(PseudoClass.Lang, lang.Kind);
+        Assert.Equal(["de", "en-US"], lang.Values);
+        Assert.Equal(PseudoClass.Dir, dir.Kind);
+        Assert.Equal(["rtl"], dir.Values);
+    }
+
+    [Fact]
+    public void Has_carries_relative_selectors_with_their_leading_combinators_and_specificity()
+    {
+        var selector = Single(CreateParser().ParseSelector(".card:has(img, > .badge, + p, ~ h2 em)"));
+
+        var has = Assert.IsType<PseudoClassSelector>(selector.Compounds[0].Simple[1]);
+        Assert.Equal(PseudoClass.Has, has.Kind);
+        Assert.Equal(
+            [Combinator.Descendant, Combinator.Child, Combinator.NextSibling, Combinator.SubsequentSibling],
+            has.Argument!.Selectors.Select(s => s.Leading!.Value));
+        Assert.Equal([Combinator.Descendant], has.Argument.Selectors[3].Combinators);
+        Assert.Null(selector.Leading);
+        // :has() counts as its most specific argument (.badge), plus .card.
+        Assert.Equal(new Specificity(0, 2, 0), selector.Specificity);
+        Assert.Null(CreateParser().ParseSelector(":has(:has(img))"));
+    }
+
+    [Fact]
+    public void Placeholder_pseudo_element_and_new_selectors_in_style_rules()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "input::placeholder { color: red } .a:has(> b) { color: blue } x:user-invalid, :lang(de, fr) { color: green }",
+            new CssParseOptions(Base, CssOrigin.Author));
+
+        var rules = sheet.Rules.Cast<StyleRule>().ToList();
+        Assert.Equal(3, rules.Count);
+        var placeholder = Single(rules[0].Selectors);
+        Assert.Equal(PseudoElement.Placeholder, placeholder.PseudoElement);
+        Assert.Equal(new Specificity(0, 0, 2), placeholder.Specificity);
+        Assert.Equal(".a:has(> b)", rules[1].SelectorText);
+        Assert.Equal(2, rules[2].Selectors.Selectors.Count);
+    }
+
+    [Fact]
     public void Nth_child_carries_its_pattern()
     {
         var odd = (PseudoClassSelector)Single(CreateParser().ParseSelector("li:nth-child(odd)")).Compounds[0].Simple[1];

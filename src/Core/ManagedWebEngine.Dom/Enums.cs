@@ -61,6 +61,19 @@ public enum ElementState : byte
 
     /// <summary>:focus-within: the element or one of its descendants has the focus.</summary>
     FocusWithin = 1 << 4,
+
+    /// <summary>
+    /// Never part of <see cref="Element.State"/>, only of <see cref="Element.ChangedState"/>: the checkedness, selectedness or
+    /// value of the form control changed (#1234), which the form pseudo-classes (:checked, :placeholder-shown, :valid,
+    /// :in-range, ...) read from <see cref="Element.FormState"/> and the attributes.
+    /// </summary>
+    FormState = 1 << 5,
+
+    /// <summary>:target: the element is the document's target element (the fragment of its URL names it).</summary>
+    Target = 1 << 6,
+
+    /// <summary>:user-valid and :user-invalid: the user changed the control, or tried to submit its form.</summary>
+    UserInteracted = 1 << 7,
 }
 
 /// <summary>The namespaces of the DOM standard.</summary>

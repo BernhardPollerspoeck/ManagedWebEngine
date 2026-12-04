@@ -44,6 +44,8 @@ public sealed partial class AngleSharpCssParser : ICssParser
 
         // AngleSharp does not know layer() in @import and turns such an import into "not all"; take it out first.
         var importLayers = ExtractImportLayers(text, out var rewritten);
+        // AngleSharp drops or mangles :has(), :lang() lists, :user-valid, :user-invalid and ::placeholder: hide them (#1234).
+        rewritten = SelectorEncoding.EncodeSheet(rewritten);
         var sheet = _parser.ParseStyleSheet(rewritten);
         var importIndex = 0;
         var lines = new RuleLines(rewritten, Math.Max(0, options.FirstLine - 1));
@@ -89,7 +91,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
                 case ICssStyleRule style when style.Selector is not null && SelectorMapper.Map(style.Selector) is { } selectors:
                     result.Add(new StyleRule(selectors, DeclarationMapper.Map(style.Style, baseUrl))
                     {
-                        SelectorText = style.SelectorText,
+                        SelectorText = SelectorEncoding.DecodeText(style.SelectorText),
                         Line = lines.Find(style.SelectorText),
                     });
                     break;

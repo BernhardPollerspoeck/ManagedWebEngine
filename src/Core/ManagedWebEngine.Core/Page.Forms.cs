@@ -52,7 +52,7 @@ internal sealed partial class Page
 
     private void Insert(string text, string inputType)
     {
-        if (FocusedTextControl is { } field && FireBeforeInput(field, text, inputType) && TextFields.Insert(field, text))
+        if (FocusedTextControl is { } field && FireBeforeInput(field, text, inputType) && TextFields.Insert(field, text) && UserChanged(field))
         {
             Edited();
         }
@@ -92,7 +92,7 @@ internal sealed partial class Page
                 if (TextFields.SelectedText(field) is { Length: > 0 } cut && TextFields.IsMutable(field))
                 {
                     Publish(new CopyToClipboard(_id, cut));
-                    if (TextFields.DeleteBackward(field, word: false))
+                    if (TextFields.DeleteBackward(field, word: false) && UserChanged(field))
                     {
                         Edited();
                     }
@@ -105,7 +105,7 @@ internal sealed partial class Page
                 return true;
 
             case "Backspace":
-                if (TextFields.DeleteBackward(field, control))
+                if (TextFields.DeleteBackward(field, control) && UserChanged(field))
                 {
                     Edited();
                 }
@@ -113,7 +113,7 @@ internal sealed partial class Page
                 return true;
 
             case "Delete":
-                if (TextFields.DeleteForward(field, control))
+                if (TextFields.DeleteForward(field, control) && UserChanged(field))
                 {
                     Edited();
                 }
@@ -130,7 +130,7 @@ internal sealed partial class Page
                         ImplicitSubmit(_focusedContext ?? _top, field);
                     }
                 }
-                else if (!control && TextFields.Insert(field, "\n"))
+                else if (!control && TextFields.Insert(field, "\n") && UserChanged(field))
                 {
                     Edited();
                 }
@@ -471,6 +471,7 @@ internal sealed partial class Page
             {
                 var dropDown = Forms.IsDropDown(owner);
                 Forms.SelectOption(owner, control, add: !dropDown && owner.HasAttribute("multiple") && modifiers.HasFlag(Modifiers.Control));
+                UserChanged(owner);
                 if (dropDown)
                 {
                     CloseDropDown();
@@ -520,6 +521,7 @@ internal sealed partial class Page
         if (Forms.IsCheckbox(control) || Forms.IsRadio(control))
         {
             Forms.Activate(control);
+            UserChanged(control);
         }
         else if (Forms.IsSubmitButton(control) && Forms.FormOwner(control) is { } form)
         {
@@ -568,6 +570,23 @@ internal sealed partial class Page
         _openSelect = null;
     }
 
+    // The user changed the control (or tried to submit its form): from now on :user-valid and :user-invalid match it (#1234).
+    // A radio button's whole group counts, as do the other radio buttons whose validity follows the group's checkedness.
+    private static bool UserChanged(Element control)
+    {
+        control.SetState(ElementState.UserInteracted, true);
+        if (Forms.IsRadio(control))
+        {
+            foreach (var radio in Forms.RadioGroup(control))
+            {
+                radio.SetState(ElementState.UserInteracted, true);
+                radio.NoteFormStateChanged();
+            }
+        }
+
+        return true;
+    }
+
     private void HideValidationMessage()
     {
         if (_invalidShown?.FormState is { } state)
@@ -607,6 +626,7 @@ internal sealed partial class Page
         if (key.Key == " " && (Forms.IsCheckbox(focused) || Forms.IsRadio(focused)))
         {
             Forms.Activate(focused);
+            UserChanged(focused);
             return true;
         }
 
@@ -641,6 +661,7 @@ internal sealed partial class Page
                     if (state.ActiveOption >= 0 && state.ActiveOption < options.Count && !Forms.IsDisabled(options[state.ActiveOption]))
                     {
                         Forms.SelectOption(select, options[state.ActiveOption]);
+                        UserChanged(select);
                     }
 
                     CloseDropDown();
@@ -670,6 +691,7 @@ internal sealed partial class Page
             if (next >= 0 && next < options.Count)
             {
                 Forms.SelectOption(select, options[next]);
+                UserChanged(select);
             }
 
             return true;
@@ -725,6 +747,12 @@ internal sealed partial class Page
         if (!form.HasAttribute("novalidate") && submitter?.HasAttribute("formnovalidate") != true
             && Forms.FirstInvalid(form) is var (invalid, message))
         {
+            // A submission attempt counts as user interaction for :user-valid and :user-invalid of every control (#1234).
+            foreach (var control in Forms.Controls(form))
+            {
+                UserChanged(control);
+            }
+
             var state = TextFields.IsTextControl(invalid) ? TextFields.StateOf(invalid)
                 : Forms.IsSelect(invalid) ? Forms.SelectStateOf(invalid)
                 : Forms.StateOf(invalid);

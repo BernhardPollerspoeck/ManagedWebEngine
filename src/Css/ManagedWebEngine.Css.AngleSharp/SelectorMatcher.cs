@@ -6,7 +6,9 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// Matches the own selector model against the own DOM, right to left (design 4.3.2: selector matching runs on our DOM,
 /// AngleSharp's matcher only works on its own elements). The dynamic pseudo-classes :hover, :active, :focus,
 /// :focus-visible and :focus-within match <see cref="Element.State"/>, which Core sets from input; :link matches every
-/// a/area/link with href, as nothing is ever visited.
+/// a/area/link with href, as nothing is ever visited. The form pseudo-classes (#1234) read the attributes and
+/// <see cref="Element.FormState"/> through <see cref="FormValidation"/>; :target and :user-valid/:user-invalid read the
+/// state flags Core sets; :has() searches the anchor's descendants or following siblings.
 /// </summary>
 internal static class SelectorMatcher
 {
@@ -26,7 +28,9 @@ internal static class SelectorMatcher
         return false;
     }
 
-    private static bool MatchesFrom(ComplexSelector selector, int index, Element element)
+    // Right to left from compound index; for a relative selector of :has() the leftmost compound must also stand in the
+    // leading combinator's relation to the anchor.
+    private static bool MatchesFrom(ComplexSelector selector, int index, Element element, Element? anchor = null)
     {
         if (!MatchesCompound(selector.Compounds[index], element))
         {
@@ -35,17 +39,17 @@ internal static class SelectorMatcher
 
         if (index == 0)
         {
-            return true;
+            return anchor is null || Related(anchor, element, selector.Leading ?? Combinator.Descendant);
         }
 
         switch (selector.Combinators[index - 1])
         {
             case Combinator.Child:
-                return element.ParentElement is { } parent && MatchesFrom(selector, index - 1, parent);
+                return element.ParentElement is { } parent && MatchesFrom(selector, index - 1, parent, anchor);
             case Combinator.Descendant:
                 for (var ancestor = element.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
                 {
-                    if (MatchesFrom(selector, index - 1, ancestor))
+                    if (MatchesFrom(selector, index - 1, ancestor, anchor))
                     {
                         return true;
                     }
@@ -53,11 +57,11 @@ internal static class SelectorMatcher
 
                 return false;
             case Combinator.NextSibling:
-                return element.PreviousElementSibling is { } previous && MatchesFrom(selector, index - 1, previous);
+                return element.PreviousElementSibling is { } previous && MatchesFrom(selector, index - 1, previous, anchor);
             default:
                 for (var sibling = element.PreviousElementSibling; sibling is not null; sibling = sibling.PreviousElementSibling)
                 {
-                    if (MatchesFrom(selector, index - 1, sibling))
+                    if (MatchesFrom(selector, index - 1, sibling, anchor))
                     {
                         return true;
                     }
@@ -67,7 +71,88 @@ internal static class SelectorMatcher
         }
     }
 
-    private static bool MatchesCompound(CompoundSelector compound, Element element)
+    // True if element stands in the combinator's relation to anchor (anchor on the left).
+    private static bool Related(Element anchor, Element element, Combinator combinator)
+    {
+        switch (combinator)
+        {
+            case Combinator.Child:
+                return element.ParentElement == anchor;
+            case Combinator.Descendant:
+                for (var ancestor = element.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+                {
+                    if (ancestor == anchor)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            case Combinator.NextSibling:
+                return element.PreviousElementSibling == anchor;
+            default:
+                for (var sibling = element.PreviousElementSibling; sibling is not null; sibling = sibling.PreviousElementSibling)
+                {
+                    if (sibling == anchor)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+        }
+    }
+
+    // :has(): some element in the anchor's search scope matches one relative selector (Selectors 4, 4.5). The scope is the
+    // anchor's descendants, or for a leading sibling combinator its following siblings (with their descendants when the
+    // relative selector goes down further).
+    private static bool MatchesHas(SelectorList argument, Element anchor)
+    {
+        foreach (var relative in argument.Selectors)
+        {
+            var leading = relative.Leading ?? Combinator.Descendant;
+            if (leading is Combinator.Child or Combinator.Descendant)
+            {
+                if (AnyDescendant(anchor, relative, anchor))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            var downwards = relative.Combinators.Any(c => c is Combinator.Child or Combinator.Descendant);
+            for (var sibling = anchor.NextElementSibling; sibling is not null; sibling = sibling.NextElementSibling)
+            {
+                if (MatchesFrom(relative, relative.Compounds.Count - 1, sibling, anchor) || (downwards && AnyDescendant(sibling, relative, anchor)))
+                {
+                    return true;
+                }
+
+                if (leading == Combinator.NextSibling && !downwards && relative.Combinators.Count == 0)
+                {
+                    break;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool AnyDescendant(Element root, ComplexSelector relative, Element anchor)
+    {
+        for (var child = root.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            if (MatchesFrom(relative, relative.Compounds.Count - 1, child, anchor) || AnyDescendant(child, relative, anchor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool MatchesCompound(CompoundSelector compound, Element element)
     {
         foreach (var simple in compound.Simple)
         {
@@ -180,8 +265,262 @@ internal static class SelectorMatcher
         PseudoClass.Focus => (element.State & ElementState.Focus) != 0,
         PseudoClass.FocusVisible => (element.State & ElementState.FocusVisible) != 0,
         PseudoClass.FocusWithin => (element.State & ElementState.FocusWithin) != 0,
+        PseudoClass.Checked => IsChecked(element),
+        PseudoClass.Indeterminate => IsIndeterminate(element),
+        PseudoClass.Default => IsDefault(element),
+        PseudoClass.Disabled => CanBeDisabled(element) && FormValidation.IsDisabled(element),
+        PseudoClass.Enabled => CanBeDisabled(element) && !FormValidation.IsDisabled(element),
+        PseudoClass.Required => SupportsRequired(element) && element.HasAttribute("required"),
+        PseudoClass.Optional => SupportsRequired(element) && !element.HasAttribute("required"),
+        PseudoClass.ReadWrite => IsReadWrite(element),
+        PseudoClass.ReadOnly => element.IsHtml && !IsReadWrite(element),
+        PseudoClass.PlaceholderShown => IsPlaceholderShown(element),
+        PseudoClass.Valid => IsValidationCandidate(element) && FormValidation.ValidationMessage(element) is null,
+        PseudoClass.Invalid => IsValidationCandidate(element) && FormValidation.ValidationMessage(element) is not null,
+        PseudoClass.UserValid => (element.State & ElementState.UserInteracted) != 0 && IsValidationCandidate(element) && FormValidation.ValidationMessage(element) is null,
+        PseudoClass.UserInvalid => (element.State & ElementState.UserInteracted) != 0 && IsValidationCandidate(element) && FormValidation.ValidationMessage(element) is not null,
+        PseudoClass.InRange => InRange(element) == true,
+        PseudoClass.OutOfRange => InRange(element) == false,
+        PseudoClass.Target => (element.State & ElementState.Target) != 0,
+        PseudoClass.Lang => pseudo.Values is { } ranges && MatchesLang(element, ranges),
+        PseudoClass.Dir => pseudo.Values is [var direction] && direction == (IsRtl(element) ? "rtl" : "ltr"),
+        PseudoClass.Has => pseudo.Argument is { } relative && MatchesHas(relative, element),
         _ => false,
     };
+
+    private static bool IsHtmlElement(Element element, string name) => element.IsHtml && element.LocalName == name;
+
+    private static bool IsInputOfType(Element element, params string[] types) =>
+        IsHtmlElement(element, "input") && types.Contains(FormValidation.InputType(element));
+
+    // :checked: a checked checkbox or radio button, a selected option (HTML 4.16.3).
+    private static bool IsChecked(Element element) =>
+        (FormValidation.IsCheckbox(element) || FormValidation.IsRadio(element)) ? FormControlState.IsChecked(element)
+        : IsHtmlElement(element, "option") && IsSelected(element);
+
+    // An option's selectedness; a drop-down without a selected option shows its first enabled one as selected.
+    private static bool IsSelected(Element option)
+    {
+        if (FormControlState.IsSelected(option))
+        {
+            return true;
+        }
+
+        var select = option.ParentElement is { LocalName: "optgroup" } group ? group.ParentElement : option.ParentElement;
+        if (select is null || !FormValidation.IsSelect(select) || !FormValidation.IsDropDown(select))
+        {
+            return false;
+        }
+
+        var options = FormValidation.Options(select);
+        return !options.Any(FormControlState.IsSelected) && options.FirstOrDefault(o => !FormValidation.IsDisabled(o)) == option;
+    }
+
+    // :indeterminate: a radio button whose whole group is unchecked, a progress element without a value (HTML 4.16.3).
+    // (The checkbox's indeterminate IDL attribute is a script API, which is not part of #1234.)
+    private static bool IsIndeterminate(Element element) =>
+        FormValidation.IsRadio(element) ? !FormValidation.RadioGroup(element).Any(FormControlState.IsChecked)
+        : IsHtmlElement(element, "progress") && !element.HasAttribute("value");
+
+    // :default: a checkbox or radio button with the checked attribute, an option with the selected attribute, and the form's
+    // default button (its first submit button).
+    private static bool IsDefault(Element element)
+    {
+        if (FormValidation.IsCheckbox(element) || FormValidation.IsRadio(element))
+        {
+            return element.HasAttribute("checked");
+        }
+
+        if (IsHtmlElement(element, "option"))
+        {
+            return element.HasAttribute("selected");
+        }
+
+        if (!IsSubmitButton(element) || FormValidation.FormOwner(element) is not { } form)
+        {
+            return false;
+        }
+
+        return FormValidation.Descendants(form.NodeDocument)
+            .FirstOrDefault(e => IsSubmitButton(e) && FormValidation.FormOwner(e) == form) == element;
+    }
+
+    private static bool IsSubmitButton(Element element) => element.IsHtml && (element.LocalName == "button"
+        ? element.GetAttribute("type")?.Trim().ToLowerInvariant() is not ("reset" or "button")
+        : IsInputOfType(element, "submit", "image"));
+
+    // The elements that can be disabled: button, input, select, textarea, optgroup, option, fieldset (HTML 4.16.3).
+    private static bool CanBeDisabled(Element element) =>
+        element.IsHtml && element.LocalName is "button" or "input" or "select" or "textarea" or "optgroup" or "option" or "fieldset";
+
+    // :required/:optional apply to input (types with required), select and textarea.
+    private static bool SupportsRequired(Element element) => element.IsHtml && (element.LocalName is "select" or "textarea"
+        || element.LocalName == "input" && FormValidation.InputType(element) is not ("hidden" or "range" or "color" or "submit" or "reset" or "button" or "image"));
+
+    // :read-write: a mutable text control (no readonly, not disabled), or an editable element (HTML 4.16.3).
+    private static bool IsReadWrite(Element element)
+    {
+        if (FormValidation.IsTextControl(element) || IsInputOfType(element, "date", "time", "datetime-local", "month", "week"))
+        {
+            return !element.HasAttribute("readonly") && !FormValidation.IsDisabled(element);
+        }
+
+        for (var current = element; current is not null; current = current.ParentElement)
+        {
+            if (current.GetAttribute("contenteditable") is { } editable)
+            {
+                return !string.Equals(editable.Trim(), "false", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return false;
+    }
+
+    // :placeholder-shown: a text control with a placeholder attribute that shows it because its value is empty.
+    private static bool IsPlaceholderShown(Element element) =>
+        FormValidation.IsTextControl(element) && element.HasAttribute("placeholder") && FormValidation.ValueOf(element).Length == 0;
+
+    // Candidates for constraint validation: listed, submittable elements that are not barred (HTML 4.10.20.1).
+    private static bool IsValidationCandidate(Element element) => element.IsHtml
+        && (element.LocalName is "select" or "textarea"
+            || element.LocalName == "input" && FormValidation.InputType(element) is not ("hidden" or "reset" or "button" or "submit" or "image"))
+        && !FormValidation.IsDisabled(element) && !(element.HasAttribute("readonly") && element.LocalName != "select");
+
+    // :in-range/:out-of-range: an input of type number or range with a min or max; null when neither applies.
+    private static bool? InRange(Element element)
+    {
+        if (!IsInputOfType(element, "number", "range"))
+        {
+            return null;
+        }
+
+        var hasMin = FormValidation.TryNumber(element.GetAttribute("min"), out var min);
+        var hasMax = FormValidation.TryNumber(element.GetAttribute("max"), out var max);
+        if (!hasMin && !hasMax && FormValidation.InputType(element) == "number")
+        {
+            return null;
+        }
+
+        if (!FormValidation.TryNumber(FormValidation.ValueOf(element), out var value))
+        {
+            return true;
+        }
+
+        return !(hasMin && value < min) && !(hasMax && value > max);
+    }
+
+    // :lang(): the element's language (its or the nearest ancestor's lang or xml:lang attribute, else the document's
+    // Content-Language) matches one of the ranges by extended filtering (RFC 4647, 3.3.2), "*" for any.
+    private static bool MatchesLang(Element element, IReadOnlyList<string> ranges)
+    {
+        string? language = null;
+        for (var current = element; current is not null && language is null; current = current.ParentElement)
+        {
+            language = current.GetAttributeNS(Dom.Namespaces.Xml, "lang") ?? current.GetAttribute("lang");
+        }
+
+        language ??= element.NodeDocument.ContentLanguage;
+        if (language is null)
+        {
+            return false;
+        }
+
+        foreach (var range in ranges)
+        {
+            if (MatchesRange(language, range))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesRange(string language, string range)
+    {
+        var tags = language.Split('-');
+        var subtags = range.Split('-');
+        if (language.Length == 0)
+        {
+            return range.Length == 0;
+        }
+
+        if (!(subtags[0] == "*" || string.Equals(subtags[0], tags[0], StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        var t = 1;
+        for (var r = 1; r < subtags.Length; r++)
+        {
+            if (subtags[r] == "*")
+            {
+                continue;
+            }
+
+            while (t < tags.Length && !string.Equals(tags[t], subtags[r], StringComparison.OrdinalIgnoreCase))
+            {
+                if (tags[t].Length == 1)
+                {
+                    return false;
+                }
+
+                t++;
+            }
+
+            if (t >= tags.Length)
+            {
+                return false;
+            }
+
+            t++;
+        }
+
+        return true;
+    }
+
+    // The directionality (HTML 3.2.6.4): dir=ltr/rtl, dir=auto (and bdi without dir) from the first strong character of the
+    // text (the value of a text control), else the parent's; the root is ltr.
+    private static bool IsRtl(Element element)
+    {
+        for (var current = element; current is not null; current = current.ParentElement)
+        {
+            var dir = current.IsHtml ? current.GetAttribute("dir")?.Trim().ToLowerInvariant() : null;
+            if (dir == "rtl")
+            {
+                return true;
+            }
+
+            if (dir == "ltr")
+            {
+                return false;
+            }
+
+            if (dir == "auto" || dir is null && IsHtmlElement(current, "bdi"))
+            {
+                var text = FormValidation.IsTextControl(current) ? FormValidation.ValueOf(current) : current.TextContent ?? string.Empty;
+                foreach (var c in text)
+                {
+                    if (IsStrongRtl(c))
+                    {
+                        return true;
+                    }
+
+                    if (char.IsLetter(c))
+                    {
+                        return false;
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    // Hebrew, Arabic, Syriac, Thaana, NKo and the Hebrew and Arabic presentation forms.
+    private static bool IsStrongRtl(char c) => c is >= '\u0590' and <= '\u08FF' or >= '\uFB1D' and <= '\uFDFF' or >= '\uFE70' and <= '\uFEFF';
 
     private static bool MatchesNth(PseudoClassSelector pseudo, Element element, bool backwards, bool sameType)
     {

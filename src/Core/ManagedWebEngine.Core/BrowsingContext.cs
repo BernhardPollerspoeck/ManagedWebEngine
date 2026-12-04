@@ -584,6 +584,9 @@ internal sealed class BrowsingContext : IDisposable
                 controller is not null && _page.ServiceWorkers!.Match(resource.Url) == controller.Registration ? controller : null);
             _responseReferrerPolicy = Referrers.ParseHeader(resource.Headers.Get("Referrer-Policy"));
             _responseCsp = responseCsp;
+            // :lang() falls back to the Content-Language header when it names exactly one language (#1234).
+            parsed.Document.ContentLanguage = resource.Headers.Get("Content-Language")?.Split(',') is [var language]
+                && language.Trim().Length > 0 ? language.Trim() : null;
             await ShowDocumentAsync(parsed.Document, null, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -723,6 +726,7 @@ internal sealed class BrowsingContext : IDisposable
             : (parentDocument is not null ? CspOf(parentDocument) : new CspList(headerCsp)).With(MetaPolicies(document)));
         var documentCsp = CspOf(document);
         _styleEngine.SetStyleAttributeFilter(document, documentCsp.Policies.Count == 0 ? null : StyleAttributeFilter(document, documentCsp));
+        TargetElement.Update(document);
 
         _referrerPolicy = MetaReferrerPolicy(document) ?? _responseReferrerPolicy
             ?? (parentDocument is not null ? Parent!._referrerPolicy : ReferrerPolicy.StrictOriginWhenCrossOrigin);

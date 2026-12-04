@@ -47,6 +47,15 @@ internal sealed class RuleSet
     /// <summary>Some selector tests a dynamic state on a preceding sibling: a state change restyles the following siblings.</summary>
     public bool StateInSibling => SiblingStates != ElementState.None;
 
+    /// <summary>
+    /// The compounds with a :has() (#1234), each with the positions where its result matters. The style engine keeps, per
+    /// element, which of them it matched, and re-checks them only on elements whose descendants (or siblings) changed.
+    /// </summary>
+    public List<HasCompound> HasCompounds { get; } = [];
+
+    /// <summary>Some :has() argument looks at following siblings: a change re-checks the siblings of the changed element too.</summary>
+    public bool HasLooksAtSiblings { get; private set; }
+
     public List<MatchedRule> Match(Element element)
     {
         var result = new List<MatchedRule>();
@@ -136,6 +145,7 @@ internal sealed class RuleSet
     private void Index(MatchedRule rule)
     {
         NoteStates(rule.Selector);
+        NoteHas(rule.Selector, nested: false);
         var rightmost = rule.Selector.Compounds[^1].Simple;
         foreach (var simple in rightmost)
         {
@@ -208,6 +218,57 @@ internal sealed class RuleSet
         }
     }
 
+    // Collects the compounds with a :has() and where their result matters: in the subject compound for the element itself,
+    // left of a child or descendant combinator for its subtree, left of a sibling combinator for its following siblings. A
+    // :has() inside another selector's argument counts for every position.
+    private void NoteHas(ComplexSelector selector, bool nested)
+    {
+        // Index loops: the rule set is built for every sheet change, and an enumerator of an IReadOnlyList allocates.
+        var last = selector.Compounds.Count - 1;
+        for (var i = 0; i <= last; i++)
+        {
+            var simples = selector.Compounds[i].Simple;
+            for (var s = 0; s < simples.Count; s++)
+            {
+                if (simples[s] is not PseudoClassSelector { Argument: { } argument } pseudo)
+                {
+                    continue;
+                }
+
+                if (pseudo.Kind != PseudoClass.Has)
+                {
+                    for (var a = 0; a < argument.Selectors.Count; a++)
+                    {
+                        NoteHas(argument.Selectors[a], nested: true);
+                    }
+
+                    continue;
+                }
+
+                var positions = nested ? HasPositions.Subject | HasPositions.Subtree | HasPositions.Siblings
+                    : i == last ? HasPositions.Subject : HasPositions.None;
+                for (var c = i; c < last && !nested; c++)
+                {
+                    positions |= selector.Combinators[c] is Combinator.Child or Combinator.Descendant ? HasPositions.Subtree : HasPositions.Siblings;
+                }
+
+                var compound = selector.Compounds[i];
+                var index = HasCompounds.FindIndex(h => ReferenceEquals(h.Compound, compound));
+                if (index >= 0)
+                {
+                    HasCompounds[index] = HasCompounds[index] with { Positions = HasCompounds[index].Positions | positions };
+                }
+                else
+                {
+                    HasCompounds.Add(new HasCompound(compound, positions));
+                }
+
+                HasLooksAtSiblings |= argument.Selectors.Any(r => r.Leading is Combinator.NextSibling or Combinator.SubsequentSibling
+                    || r.Combinators.Any(c => c is Combinator.NextSibling or Combinator.SubsequentSibling));
+            }
+        }
+    }
+
     // InCompound: the state flags the compound tests itself or in the subject of a selector argument. Nested: the state flags
     // an argument tests left of a combinator.
     private static (ElementState InCompound, ElementState Nested) StatesIn(CompoundSelector compound)
@@ -228,9 +289,15 @@ internal sealed class RuleSet
                 PseudoClass.Focus => ElementState.Focus,
                 PseudoClass.FocusVisible => ElementState.FocusVisible,
                 PseudoClass.FocusWithin => ElementState.FocusWithin,
+                PseudoClass.Checked or PseudoClass.Indeterminate or PseudoClass.PlaceholderShown or PseudoClass.Valid
+                    or PseudoClass.Invalid or PseudoClass.InRange or PseudoClass.OutOfRange => ElementState.FormState,
+                PseudoClass.UserValid or PseudoClass.UserInvalid => ElementState.FormState | ElementState.UserInteracted,
+                PseudoClass.Target => ElementState.Target,
                 _ => ElementState.None,
             };
-            if (pseudo.Argument is { } argument)
+
+            // A :has() argument looks at other elements than the one with the state; the :has() check handles it.
+            if (pseudo.Argument is { } argument && pseudo.Kind != PseudoClass.Has)
             {
                 foreach (var inner in argument.Selectors)
                 {
@@ -265,6 +332,13 @@ internal sealed class RuleSet
         return list;
     }
 }
+
+/// <summary>Where the result of a :has() matters: the element itself, its subtree, its following siblings.</summary>
+[Flags]
+internal enum HasPositions : byte { None = 0, Subject = 1, Subtree = 2, Siblings = 4 }
+
+/// <summary>A compound selector with a :has() and the positions where it sits in the rules' selectors.</summary>
+internal sealed record HasCompound(CompoundSelector Compound, HasPositions Positions);
 
 /// <summary>
 /// A cascade layer (CSS Cascade 5, 6.4) with its sub-layers in the order they were first declared. The rules outside every
