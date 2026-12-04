@@ -24,6 +24,7 @@ using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
+using ManagedWebEngine.Wasm.Compiler;
 using ManagedWebEngine.WebApi.Storage;
 
 namespace ManagedWebEngine.Host.Headless;
@@ -74,6 +75,8 @@ public static class HeadlessEngine
             // driver requestAdapter() resolves to null.
             Gpu = new WgpuGpu(),
             WebGl = WebGlBackend.TryCreate(),
+            // WebAssembly (#1253): the own compiler to IL.
+            Wasm = new WasmCompilerEngine(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             // GStreamer on Linux where it is installed (#1203); otherwise none, and the media elements say "Media not available".

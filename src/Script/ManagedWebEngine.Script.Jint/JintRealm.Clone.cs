@@ -169,6 +169,12 @@ internal sealed partial class JintRealm
             return memo[obj] = cryptoKey;
         }
 
+        // A WebAssembly.Module (#1253): the compiled module itself, shared with the realm that receives it.
+        if (obj.GetType() == typeof(JsObject) && _wasm?.ModuleOf(obj) is { } module)
+        {
+            return memo[obj] = new ClonedWasmModule(module);
+        }
+
         switch (obj)
         {
             case JsDate date:
@@ -337,6 +343,9 @@ internal sealed partial class JintRealm
 
             case ClonedCryptoKey cryptoKey:
                 return memo[value] = _crypto?.Deserialize(cryptoKey, item => Read(item, memo)) ?? throw CloneError("A CryptoKey could not be recreated.");
+
+            case ClonedWasmModule wasmModule:
+                return memo[value] = _wasm?.WrapModule(wasmModule.Module) ?? throw CloneError("A WebAssembly.Module could not be recreated.");
 
             case ClonedObject plain:
             {

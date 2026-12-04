@@ -6,6 +6,7 @@ using ManagedWebEngine.Html;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Script;
 using ManagedWebEngine.Security;
+using ManagedWebEngine.Wasm;
 
 namespace ManagedWebEngine.Core;
 
@@ -22,6 +23,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
 {
     private readonly IScriptRealm _realm;
     private readonly IScriptEngine _engine;
+    private readonly IWasmEngine? _wasm;
     private readonly BrowsingContext? _context;
     private readonly Func<string, Task<ScriptSource?>> _loadScript;
     private readonly DedicatedWorker? _worker;
@@ -73,9 +75,10 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         Func<string, Task<ScriptSource?>> loadScript,
         BrowsingContext? context = null, DedicatedWorker? worker = null,
         Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null,
-        IScriptDebugHost? debugger = null, bool ownerIsSecure = true)
+        IScriptDebugHost? debugger = null, bool ownerIsSecure = true, IWasmEngine? wasm = null)
     {
         _engine = engine;
+        _wasm = wasm;
         _loadScript = loadScript;
         _worker = worker;
         _context = context;
@@ -431,11 +434,11 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     /// Runs a request's completion as a task of its own on the engine thread once the request is done (the awaits return to
     /// the engine thread), then a microtask checkpoint. Nobody waits for it: a page is complete without its pending requests.
     /// </summary>
-    private async Task CompleteFetchAsync(Task<ScriptResponse> task, ScriptCallback completion)
+    private async Task CompleteFetchAsync(Task task, ScriptCallback completion)
     {
         // Never inline, also for a request that failed at once: the completion runs after the script that started it.
         await Task.Yield();
-        await ((Task)task).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
         if (_disposed)
         {
             return;

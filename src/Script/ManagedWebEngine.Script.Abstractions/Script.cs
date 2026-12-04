@@ -376,6 +376,29 @@ public interface IScriptHost
     IGpu? Gpu => null;
 
     /// <summary>
+    /// The <c>WebAssembly</c> global of window and worker realms (#1253): the engine that validates, compiles and instantiates
+    /// modules. Null where the host has none: the realm defines no <c>WebAssembly</c> global.
+    /// </summary>
+    ManagedWebEngine.Wasm.IWasmEngine? Wasm => null;
+
+    /// <summary>
+    /// <c>WebAssembly.compile</c>, <c>instantiate</c> and the streaming variants: compiles <paramref name="bytes"/> with
+    /// <see cref="Wasm"/> off the realm's thread and returns at once. The returned task holds the module, or faults with the
+    /// <see cref="ManagedWebEngine.Wasm.WasmCompileError"/>. Once it is complete, the host runs <paramref name="completion"/> as a
+    /// task of its own on the realm's thread (<see cref="IScriptRealm.Invoke"/>, then a microtask checkpoint), never inside the
+    /// call that started it; the completion reads the outcome from the task. Not run when the realm is gone.
+    /// </summary>
+    Task<ManagedWebEngine.Wasm.IWasmModule> CompileWasm(byte[] bytes, ScriptCallback completion) =>
+        throw new NotSupportedException("This host does not compile WebAssembly.");
+
+    /// <summary>
+    /// Every compilation of a WebAssembly module asks first (the document's Content Security Policy: 'wasm-unsafe-eval' or
+    /// 'unsafe-eval'): null allows it, else the message of the <c>CompileError</c> it fails with. The host reports the refusal
+    /// itself.
+    /// </summary>
+    string? CheckWasmCompilation() => null;
+
+    /// <summary>
     /// <c>canvas.getContext('webgpu')</c>: the WebGPU context of a &lt;canvas&gt; element, created by the host at the canvas's
     /// size on the first call and kept with the element. Null without a WebGPU backend or when the canvas has a 2D context.
     /// </summary>

@@ -78,7 +78,7 @@ internal sealed partial class ScriptRunner
             (href, timeLeft) => WaitForScript(OnPageThread(page, () => _loadScript(href)), timeLeft, worker.Cancellation),
             (request, abort) => OnPageThread(page, () => _fetch(request, abort)),
             href => OnPageThread(page, () => _loadScript(href)),
-            worker: worker, ownerIsSecure: IsSecureContext);
+            worker: worker, ownerIsSecure: IsSecureContext, wasm: _wasm);
     }
 
     /// <summary>A module specifier in a worker: a URL, or a path relative to the referrer; a bare specifier names nothing.</summary>

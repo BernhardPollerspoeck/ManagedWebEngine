@@ -22,7 +22,11 @@ public sealed class DependencyRuleTests
             "ManagedWebEngine.Images.Abstractions", "ManagedWebEngine.Paint.Abstractions",
         ],
         ["ManagedWebEngine.Script.Abstractions"] =
-            ["ManagedWebEngine.Dom", "ManagedWebEngine.Paint.Abstractions", "ManagedWebEngine.WebApi.Abstractions", "ManagedWebEngine.Gpu.Abstractions"],
+        [
+            "ManagedWebEngine.Dom", "ManagedWebEngine.Paint.Abstractions", "ManagedWebEngine.WebApi.Abstractions", "ManagedWebEngine.Gpu.Abstractions",
+            // #1253: the WebAssembly global passes through to the host's WebAssembly engine.
+            "ManagedWebEngine.Wasm.Abstractions",
+        ],
         // #1219, #1220: the GPU contracts (WebGPU, WebGL); the canvas contexts present into an image bitmap.
         ["ManagedWebEngine.Gpu.Abstractions"] = ["ManagedWebEngine.Dom", "ManagedWebEngine.Images.Abstractions"],
         ["ManagedWebEngine.Host.Abstractions"] = [],

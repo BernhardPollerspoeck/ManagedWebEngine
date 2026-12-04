@@ -332,6 +332,17 @@ public sealed class CspList
                 + $"the following Content Security Policy directive: \"{directive.Text}\"."
             : null);
 
+    /// <summary>
+    /// The compilation of a WebAssembly module (#1253): allowed by 'wasm-unsafe-eval' or 'unsafe-eval' in script-src (or
+    /// default-src), as in Chrome.
+    /// </summary>
+    public CspResult CheckWasmEval() => Check(policy =>
+        policy.First(["script-src", "default-src"]) is { } directive && !Has(directive.Values, "'unsafe-eval'")
+            && !Has(directive.Values, "'wasm-unsafe-eval'")
+            ? Prefix(policy) + "Refused to compile or instantiate WebAssembly module because neither 'wasm-unsafe-eval' nor 'unsafe-eval' "
+                + $"is an allowed source of script in the following Content Security Policy directive: \"{directive.Text}\"."
+            : null);
+
     /// <summary>A base element's URL (base-uri, without fallback).</summary>
     public CspResult CheckBaseUri(Url url, Origin self) => CheckNoFallback("base-uri", url, self,
         $"Refused to set the document's base URI to '{url.Href}'");

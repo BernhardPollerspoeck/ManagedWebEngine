@@ -25,6 +25,7 @@ using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
 using ManagedWebEngine.UrlCheck;
+using ManagedWebEngine.Wasm.Compiler;
 using ManagedWebEngine.WebApi.Storage;
 
 namespace ManagedWebEngine.Host.Demo;
@@ -69,6 +70,8 @@ internal static class DemoEngine
             // driver requestAdapter() resolves to null.
             Gpu = new WgpuGpu(),
             WebGl = WebGlBackend.TryCreate(),
+            // WebAssembly (#1253): the own compiler to IL.
+            Wasm = new WasmCompilerEngine(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
