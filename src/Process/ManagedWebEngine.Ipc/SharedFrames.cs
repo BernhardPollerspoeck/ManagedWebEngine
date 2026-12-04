@@ -85,16 +85,16 @@ internal sealed unsafe class MappedSegment : IDisposable
         }
     }
 
-    /// <summary>Maps an existing segment for reading (the host's side).</summary>
-    public static MappedSegment Open(string path)
+    /// <summary>Maps an existing segment for reading (the host's side), or for writing too (the GPU process's side, #1222).</summary>
+    public static MappedSegment Open(string path, bool writable = false)
     {
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var stream = new FileStream(path, FileMode.Open, writable ? FileAccess.ReadWrite : FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         try
         {
             var capacity = stream.Length;
-            var file = MemoryMappedFile.CreateFromFile(stream, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None,
-                leaveOpen: false);
-            return new MappedSegment(file, file.CreateViewAccessor(0, capacity, MemoryMappedFileAccess.Read), capacity);
+            var access = writable ? MemoryMappedFileAccess.ReadWrite : MemoryMappedFileAccess.Read;
+            var file = MemoryMappedFile.CreateFromFile(stream, null, 0, access, HandleInheritability.None, leaveOpen: false);
+            return new MappedSegment(file, file.CreateViewAccessor(0, capacity, access), capacity);
         }
         catch
         {

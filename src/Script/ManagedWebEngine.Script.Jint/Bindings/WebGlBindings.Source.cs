@@ -315,6 +315,20 @@ internal sealed partial class WebGlBindings
               if (!native.create(this, ...flags)) return null;
               context = make(WebGLRenderingContext, { canvas: this, extensions: new Map() });
               contexts.set(this, context);
+              // Lost with the GPU process (#1222): webglcontextlost, and a page that prevents its default gets the
+              // context back in the restarted process with webglcontextrestored.
+              const canvas = this, gl = context;
+              native.listenLost(canvas, () => {
+                const lost = new WebGLContextEvent('webglcontextlost', { cancelable: true, statusMessage: '' });
+                canvas.dispatchEvent(lost);
+                if (!lost.defaultPrevented) return;
+                setTimeout(() => {
+                  native.restoreContext(canvas);
+                  if (native.isContextLost(canvas)) return;
+                  P(gl).extensions.clear();
+                  canvas.dispatchEvent(new WebGLContextEvent('webglcontextrestored', { statusMessage: '' }));
+                }, 0);
+              });
               return context;
             }
             if (contexts.has(this)) return null;
