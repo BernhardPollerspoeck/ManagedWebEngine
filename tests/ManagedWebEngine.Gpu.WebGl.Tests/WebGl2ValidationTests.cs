@@ -310,4 +310,80 @@ public sealed class WebGl2ValidationTests
         Assert.Null(gl.FenceSync(0x1234, 0));
         Assert.Equal(InvalidEnum, gl.GetError());
     }
+
+    [Fact]
+    public void Uploads_from_the_unpack_buffer_check_the_buffer_the_offset_and_the_flags()
+    {
+        const int PixelUnpackBuffer = 0x88EC;
+        using var gl = NewContext();
+        gl.BindTexture(Texture2D, gl.CreateTexture());
+
+        gl.TexImage2D(Texture2D, 0, Rgba8, 2, 2, 0, Rgba, UnsignedByte, 0L);
+        Assert.Equal(InvalidOperation, gl.GetError()); // no unpack buffer
+        var unpack = gl.CreateBuffer();
+        gl.BindBuffer(PixelUnpackBuffer, unpack);
+        gl.BufferData(PixelUnpackBuffer, new byte[16], StaticDraw);
+        gl.TexImage2D(Texture2D, 0, Rgba8, 2, 2, 0, Rgba, UnsignedByte, 4L);
+        Assert.Equal(InvalidOperation, gl.GetError()); // 4 + 16 bytes do not fit
+        gl.TexImage2D(Texture2D, 0, Rgba8, 2, 2, 0, Rgba, UnsignedByte, new byte[16], true, WebGlArrayType.Uint8);
+        Assert.Equal(InvalidOperation, gl.GetError()); // client data while an unpack buffer is bound
+        gl.PixelStorei(UnpackFlipY, 1);
+        gl.TexImage2D(Texture2D, 0, Rgba8, 2, 2, 0, Rgba, UnsignedByte, 0L);
+        Assert.Equal(InvalidOperation, gl.GetError());
+        Assert.DoesNotContain(_gl.Calls, c => c.StartsWith("texImage2D", StringComparison.Ordinal));
+
+        gl.PixelStorei(UnpackFlipY, 0);
+        gl.TexImage2D(Texture2D, 0, Rgba8, 2, 2, 0, Rgba, UnsignedByte, 0L);
+        Assert.Equal(0, gl.GetError());
+        Assert.Contains("texImage2DFromBuffer:0", _gl.Calls);
+    }
+
+    [Fact]
+    public void DOM_sources_fill_the_sized_formats_of_WebGL_2()
+    {
+        const int Rg = 0x8227, Rg8ui = 0x8238, RgInteger = 0x8228, Rgba16F = 0x881A, HalfFloat = 0x140B, R8Snorm = 0x8F94, Byte = 0x1400,
+            UnpackSkipPixels = 0x0CF4;
+        using var gl = NewContext();
+        gl.BindTexture(Texture2D, gl.CreateTexture());
+        // Two pixels of an ImageData (not premultiplied): orange, then half-transparent blue.
+        var source = new WebGlPixels(2, 1, [255, 128, 0, 255, 0, 0, 255, 128], Premultiplied: false);
+
+        gl.TexImage2D(Texture2D, 0, R8, Red, UnsignedByte, source);
+        Assert.Equal((byte[])[255, 0], _gl.LastTexImage);
+        gl.TexImage2D(Texture2D, 0, Rg8ui, RgInteger, UnsignedByte, source);
+        Assert.Equal((byte[])[255, 128, 0, 0], _gl.LastTexImage);
+        gl.TexImage2D(Texture2D, 0, Rgba16F, Rgba, HalfFloat, source);
+        Assert.Equal(BitConverter.HalfToUInt16Bits((Half)1f), BitConverter.ToUInt16(_gl.LastTexImage!, 0));
+        Assert.Equal(0, gl.GetError());
+
+        // With an explicit size the rectangle starts at UNPACK_SKIP_PIXELS; outside the source it is an error.
+        gl.PixelStorei(UnpackSkipPixels, 1);
+        gl.TexImage2D(Texture2D, 0, Rg8ui, 1, 1, 0, Rg, UnsignedByte, source);
+        Assert.Equal(InvalidOperation, gl.GetError()); // RG8UI takes RG_INTEGER
+        gl.TexImage2D(Texture2D, 0, 0x822B, 1, 1, 0, Rg, UnsignedByte, source);
+        Assert.Equal(0, gl.GetError());
+        Assert.Equal((byte[])[0, 0], _gl.LastTexImage);
+        gl.TexImage2D(Texture2D, 0, 0x822B, 2, 1, 0, Rg, UnsignedByte, source);
+        Assert.Equal(InvalidOperation, gl.GetError());
+
+        gl.PixelStorei(UnpackSkipPixels, 0);
+        gl.TexImage2D(Texture2D, 0, R8Snorm, Red, Byte, source);
+        Assert.Equal(InvalidOperation, gl.GetError()); // not in the TexImageSource table
+    }
+
+    [Fact]
+    public void A_query_result_is_not_waited_for()
+    {
+        using var gl = NewContext();
+        var query = gl.CreateQuery();
+        gl.BeginQuery(AnySamplesPassed, query);
+        gl.EndQuery(AnySamplesPassed);
+
+        Assert.Equal(false, gl.GetQueryParameter(query, 0x8866));
+        Assert.DoesNotContain("getQueryObject:8866", _gl.Calls);
+
+        _gl.QueryAvailable = true;
+        Assert.Equal(true, gl.GetQueryParameter(query, 0x8866));
+        Assert.Contains("getQueryObject:8866", _gl.Calls);
+    }
 }

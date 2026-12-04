@@ -1226,9 +1226,15 @@ internal sealed partial class WebGlContext : IWebGl2Context
             return Invalid(Gl.InvalidOperation, function, "query is active or was never begun");
         }
 
-        var result = _gl.GetQueryObjectui(query.Name, pname);
-        return pname == Gl.QueryResultAvailable ? result != 0
-            : query.Target == Gl.TransformFeedbackPrimitivesWritten ? (int)result : result != 0;
+        // The result is read only once the driver has it: asking for it earlier would block the engine thread until the GPU is done.
+        var available = _gl.GetQueryObjectui(query.Name, Gl.QueryResultAvailable) != 0;
+        if (pname == Gl.QueryResultAvailable)
+        {
+            return available;
+        }
+
+        var result = available ? _gl.GetQueryObjectui(query.Name, Gl.QueryResult) : 0;
+        return query.Target == Gl.TransformFeedbackPrimitivesWritten ? (int)result : result != 0;
     }
 
     // ---- Sync objects ----

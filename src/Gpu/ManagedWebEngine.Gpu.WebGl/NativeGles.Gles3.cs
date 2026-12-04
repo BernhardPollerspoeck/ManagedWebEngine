@@ -477,6 +477,19 @@ internal sealed unsafe partial class NativeGles
     public override void DrawRangeElements(int mode, uint start, uint end, int count, int type, nint offset) =>
         _DrawRangeElements(mode, start, end, count, type, offset);
 
+    public override void TexImage2DFromBuffer(int target, int level, int internalformat, int width, int height, int format, int type,
+        nint offset) => _TexImage2D(target, level, internalformat, width, height, 0, format, type, (void*)offset);
+
+    public override void TexSubImage2DFromBuffer(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type,
+        nint offset) => _TexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, (void*)offset);
+
+    public override void TexImage3DFromBuffer(int target, int level, int internalformat, int width, int height, int depth, int format,
+        int type, nint offset) => _TexImage3D(target, level, internalformat, width, height, depth, 0, format, type, (void*)offset);
+
+    public override void TexSubImage3DFromBuffer(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height,
+        int depth, int format, int type, nint offset) =>
+        _TexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, (void*)offset);
+
     public override void ReadPixelsToBuffer(int x, int y, int width, int height, int format, int type, nint offset) =>
         _ReadPixelsOffset(x, y, width, height, format, type, offset);
 

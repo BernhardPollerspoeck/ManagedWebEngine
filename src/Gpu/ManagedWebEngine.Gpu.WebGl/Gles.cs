@@ -681,6 +681,26 @@ internal abstract class Gles
     {
     }
 
+    /// <summary>glTexImage2D, glTexSubImage2D, glTexImage3D and glTexSubImage3D from the bound PIXEL_UNPACK_BUFFER at the offset.</summary>
+    public virtual void TexImage2DFromBuffer(int target, int level, int internalformat, int width, int height, int format, int type, nint offset)
+    {
+    }
+
+    public virtual void TexSubImage2DFromBuffer(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type,
+        nint offset)
+    {
+    }
+
+    public virtual void TexImage3DFromBuffer(int target, int level, int internalformat, int width, int height, int depth, int format, int type,
+        nint offset)
+    {
+    }
+
+    public virtual void TexSubImage3DFromBuffer(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth,
+        int format, int type, nint offset)
+    {
+    }
+
     /// <summary>glReadPixels into the bound PIXEL_PACK_BUFFER at the offset.</summary>
     public virtual void ReadPixelsToBuffer(int x, int y, int width, int height, int format, int type, nint offset)
     {

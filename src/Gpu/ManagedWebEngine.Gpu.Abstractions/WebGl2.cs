@@ -51,6 +51,25 @@ public interface IWebGl2Context : IWebGlContext
         ReadOnlySpan<byte> pixels, bool hasPixels, WebGlArrayType arrayType);
     void TexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type,
         ReadOnlySpan<byte> pixels, WebGlArrayType arrayType);
+    /// <summary>The uploads from the bound PIXEL_UNPACK_BUFFER, starting at <paramref name="offset"/> bytes into it.</summary>
+    void TexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, long offset);
+    void TexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, long offset);
+    void TexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, long offset);
+    void TexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type,
+        long offset);
+
+    /// <summary>
+    /// The uploads from a DOM source (an img, a canvas, ImageData) with WebGL 2's explicit size: the rectangle starts at
+    /// UNPACK_SKIP_PIXELS and UNPACK_SKIP_ROWS of the source; a 3D upload takes its images one below the other, each
+    /// UNPACK_IMAGE_HEIGHT rows apart (WebGL 2.0, section 5.35). Every format of WebGL 2's TexImageSource table is taken.
+    /// </summary>
+    void TexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, WebGlPixels source);
+    void TexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, WebGlPixels source);
+    void TexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type,
+        WebGlPixels source);
+    void TexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type,
+        WebGlPixels source);
+
     void CopyTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int x, int y, int width, int height);
     void CompressedTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, ReadOnlySpan<byte> data);
     void CompressedTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format,

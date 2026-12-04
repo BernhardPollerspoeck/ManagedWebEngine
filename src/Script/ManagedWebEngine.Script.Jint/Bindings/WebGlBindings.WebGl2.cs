@@ -53,6 +53,40 @@ internal sealed partial class WebGlBindings
         });
         Do("texSubImage3D", (c, a) => c.TexSubImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]),
             I(a[9]), Bytes(a[10]), Kind(a[11])));
+        Do("texImage2DOffset", (c, a) => c.TexImage2D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), L(a[8])));
+        Do("texSubImage2DOffset", (c, a) => c.TexSubImage2D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), L(a[8])));
+        Do("texImage3DOffset", (c, a) =>
+            c.TexImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), L(a[9])));
+        Do("texSubImage3DOffset", (c, a) =>
+            c.TexSubImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), I(a[9]), L(a[10])));
+        Do("texImage2DSource", (c, a) =>
+        {
+            if (DomSource(a[8..]) is { } source)
+            {
+                c.TexImage2D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), source);
+            }
+        });
+        Do("texSubImage2DSource", (c, a) =>
+        {
+            if (DomSource(a[8..]) is { } source)
+            {
+                c.TexSubImage2D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), source);
+            }
+        });
+        Do("texImage3DSource", (c, a) =>
+        {
+            if (DomSource(a[9..]) is { } source)
+            {
+                c.TexImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), source);
+            }
+        });
+        Do("texSubImage3DSource", (c, a) =>
+        {
+            if (DomSource(a[10..]) is { } source)
+            {
+                c.TexSubImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), I(a[9]), source);
+            }
+        });
         Do("copyTexSubImage3D", (c, a) => c.CopyTexSubImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8])));
         Do("compressedTexImage3D", (c, a) => c.CompressedTexImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), Bytes(a[7])));
         Do("compressedTexSubImage3D", (c, a) =>
@@ -114,6 +148,10 @@ internal sealed partial class WebGlBindings
             return JsValue.Undefined;
         });
     }
+
+    // A DOM source's pixels: an img or canvas element (null while it has no pixels), or ImageData's pixels with its size.
+    private WebGlPixels? DomSource(JsValue[] source) =>
+        source[0].IsNull() ? new WebGlPixels(I(source[2]), I(source[3]), source[1].AsUint8ClampedArray(), Premultiplied: false) : Pixels(source[0]);
 
     // A JavaScript array of numbers.
     private static int[] Ints(JsValue value) =>

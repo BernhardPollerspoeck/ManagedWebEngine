@@ -75,6 +75,18 @@ internal sealed class FakeGles : Gles
 
     public override void DrawArraysInstanced(int mode, int first, int count, int primcount) => Calls.Add("drawArraysInstanced");
 
+    public override void TexImage2DFromBuffer(int target, int level, int internalformat, int width, int height, int format, int type,
+        nint offset) => Calls.Add($"texImage2DFromBuffer:{offset}");
+
+    /// <summary>What the driver says about every query's QUERY_RESULT_AVAILABLE, and the parameters asked for.</summary>
+    public bool QueryAvailable { get; set; }
+
+    public override uint GetQueryObjectui(uint query, int pname)
+    {
+        Calls.Add($"getQueryObject:{pname:X}");
+        return pname == 0x8867 ? (QueryAvailable ? 1u : 0u) : 1u;
+    }
+
     public override void ReadPixelsToBuffer(int x, int y, int width, int height, int format, int type, nint offset) =>
         Calls.Add($"readPixelsToBuffer:{offset}");
 

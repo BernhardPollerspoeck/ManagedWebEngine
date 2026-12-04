@@ -381,16 +381,42 @@ internal sealed partial class WebGlBindings
               else native.bufferData(c, target, viewBytes(data, srcOffset, length), usage);
             }
             bufferSubData(target, offset, data, srcOffset, length) { native.bufferSubData(P(this).canvas, target, offset, viewBytes(data, srcOffset, length)); }
+            texImage2D(target, level, internalformat, ...rest) {
+              if (rest.length < 6) { WebGLRenderingContext.prototype.texImage2D.call(this, target, level, internalformat, ...rest); return; }
+              const c = P(this).canvas;
+              const [width, height, border, format, type, src, srcOffset] = rest;
+              if (typeof src === 'number') native.texImage2DOffset(c, target, level, internalformat, width, height, border, format, type, src);
+              else if (isSource(src)) native.texImage2DSource(c, target, level, internalformat, width, height, border, format, type, ...sourceArgs(src));
+              else {
+                const hasPixels = src !== null && src !== undefined;
+                native.texImage2D(c, target, level, internalformat, width, height, border, format, type, hasPixels ? viewBytes(src, srcOffset) : null, hasPixels ? kindOf(src) : 'None');
+              }
+            }
+            texSubImage2D(target, level, xoffset, yoffset, ...rest) {
+              if (rest.length < 5) { WebGLRenderingContext.prototype.texSubImage2D.call(this, target, level, xoffset, yoffset, ...rest); return; }
+              const c = P(this).canvas;
+              const [width, height, format, type, src, srcOffset] = rest;
+              if (typeof src === 'number') native.texSubImage2DOffset(c, target, level, xoffset, yoffset, width, height, format, type, src);
+              else if (isSource(src)) native.texSubImage2DSource(c, target, level, xoffset, yoffset, width, height, format, type, ...sourceArgs(src));
+              else if (src === null || src === undefined) throw new TypeError("Failed to execute 'texSubImage2D' on 'WebGL2RenderingContext': no pixels.");
+              else native.texSubImage2D(c, target, level, xoffset, yoffset, width, height, format, type, viewBytes(src, srcOffset), kindOf(src));
+            }
             getBufferSubData(target, srcByteOffset, dst, dstOffset, length) {
               const view = viewBytes(dst, dstOffset, length);
               view.set(native.getBufferSubData(P(this).canvas, target, srcByteOffset, view.length));
             }
             texImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels, srcOffset) {
+              const c = P(this).canvas;
+              if (typeof pixels === 'number') { native.texImage3DOffset(c, target, level, internalformat, width, height, depth, border, format, type, pixels); return; }
+              if (isSource(pixels)) { native.texImage3DSource(c, target, level, internalformat, width, height, depth, border, format, type, ...sourceArgs(pixels)); return; }
               const hasPixels = pixels !== null && pixels !== undefined;
               native.texImage3D(P(this).canvas, target, level, internalformat, width, height, depth, border, format, type,
                 hasPixels ? viewBytes(pixels, srcOffset) : null, hasPixels ? kindOf(pixels) : 'None');
             }
             texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels, srcOffset) {
+              const c = P(this).canvas;
+              if (typeof pixels === 'number') { native.texSubImage3DOffset(c, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels); return; }
+              if (isSource(pixels)) { native.texSubImage3DSource(c, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, ...sourceArgs(pixels)); return; }
               if (pixels === null || pixels === undefined) throw new TypeError("Failed to execute 'texSubImage3D' on 'WebGL2RenderingContext': no pixels.");
               native.texSubImage3D(P(this).canvas, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type,
                 viewBytes(pixels, srcOffset), kindOf(pixels));
@@ -424,6 +450,9 @@ internal sealed partial class WebGlBindings
             transformFeedbackVaryings(program, varyings, bufferMode) { native.transformFeedbackVaryings(P(this).canvas, program, Array.from(varyings, String), bufferMode); }
             getTransformFeedbackVarying(program, index) { return info(native.getTransformFeedbackVarying(P(this).canvas, program, index)); }
           }
+          // A DOM source (img, canvas, ImageData) and how it reaches the natives: an element, or ImageData's pixels and size.
+          const isSource = (v) => v instanceof ImageData || v instanceof HTMLImageElement || v instanceof HTMLCanvasElement;
+          const sourceArgs = (v) => v instanceof ImageData ? [null, v.data, v.width, v.height] : [v, null, 0, 0];
           // A view's bytes from element srcOffset on, length elements (all when 0 or missing), as WebGL 2's overloads take them.
           function viewBytes(v, srcOffset, length) {
             if (srcOffset === undefined || !ArrayBuffer.isView(v) || v instanceof DataView) return bytesOf(v);

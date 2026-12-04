@@ -275,10 +275,11 @@ internal sealed partial class WebGlContext
         _gl.PixelStorei(Gl.UnpackAlignment, _unpackAlignment);
     }
 
-    private bool CheckSubImage(string function, int target, int level, int x, int y, int width, int height, int format, int type)
+    private bool CheckSubImage(string function, int target, int level, int x, int y, int width, int height, int format, int type,
+        bool fromBuffer = false)
     {
         if (BoundTexture(target, function, faces: true) is not { } texture || (!_webgl2 && !CheckFormat(function, format, format, type, checkInternal: false))
-            || (_webgl2 && !CheckNoUnpackBuffer(function)))
+            || (_webgl2 && !fromBuffer && !CheckNoUnpackBuffer(function)))
         {
             return false;
         }
@@ -345,6 +346,86 @@ internal sealed partial class WebGlContext
         return data;
     }
 
+    // One pixel (components 0 to 255) in a format and type: WebGL 1's, and WebGL 2's TexImageSource formats (WebGL 2.0,
+    // section 5.35): one to four components as bytes (the integer formats get the byte values), half floats or floats, and the
+    // packed types.
+    private static void Encode(Span<byte> target, int format, int type, float r, float g, float b, float a)
+    {
+        int R = (int)r, G = (int)g, B = (int)b, A = (int)a;
+        switch (type)
+        {
+            case Gl.UnsignedShort565:
+                BitConverter.TryWriteBytes(target, (ushort)(((R >> 3) << 11) | ((G >> 2) << 5) | (B >> 3)));
+                return;
+            case Gl.UnsignedShort4444:
+                BitConverter.TryWriteBytes(target, (ushort)(((R >> 4) << 12) | ((G >> 4) << 8) | ((B >> 4) << 4) | (A >> 4)));
+                return;
+            case Gl.UnsignedShort5551:
+                BitConverter.TryWriteBytes(target, (ushort)(((R >> 3) << 11) | ((G >> 3) << 6) | ((B >> 3) << 1) | (A >> 7)));
+                return;
+            case Gl.UnsignedInt2101010Rev:
+                BitConverter.TryWriteBytes(target, (uint)Math.Round(r * 1023 / 255) | ((uint)Math.Round(g * 1023 / 255) << 10)
+                    | ((uint)Math.Round(b * 1023 / 255) << 20) | ((uint)Math.Round(a * 3 / 255) << 30));
+                return;
+            case Gl.UnsignedInt10F11F11FRev:
+                // Unsigned 11- and 10-bit floats share half precision's exponent: its bits without the low mantissa bits.
+                BitConverter.TryWriteBytes(target, (uint)(HalfBits(r / 255) >> 4) | ((uint)(HalfBits(g / 255) >> 4) << 11)
+                    | ((uint)(HalfBits(b / 255) >> 5) << 22));
+                return;
+            case Gl.UnsignedInt5999Rev:
+                BitConverter.TryWriteBytes(target, Rgb9E5(r / 255, g / 255, b / 255));
+                return;
+        }
+
+        ReadOnlySpan<float> values = format switch
+        {
+            Gl.Alpha => [a],
+            Gl.Luminance or Gl.Red or Gl.RedInteger => [r],
+            Gl.LuminanceAlpha => [r, a],
+            Gl.Rg or Gl.RgInteger => [r, g],
+            Gl.Rgb or Gl.RgbInteger => [r, g, b],
+            _ => [r, g, b, a],
+        };
+        for (var i = 0; i < values.Length; i++)
+        {
+            switch (type)
+            {
+                case Gl.Float:
+                    BitConverter.TryWriteBytes(target[(i * 4)..], values[i] / 255);
+                    break;
+                case Gl.HalfFloat or Gl.HalfFloatOes:
+                    BitConverter.TryWriteBytes(target[(i * 2)..], HalfBits(values[i] / 255));
+                    break;
+                default:
+                    target[i] = (byte)(int)values[i];
+                    break;
+            }
+        }
+    }
+
+    private static ushort HalfBits(float value) => BitConverter.HalfToUInt16Bits((Half)value);
+
+    // RGB9_E5: three 9-bit mantissas with a shared 5-bit exponent (OpenGL ES 3.0, section 3.8.3.2).
+    private static uint Rgb9E5(float r, float g, float b)
+    {
+        var max = Math.Max(r, Math.Max(g, b));
+        if (max <= 0)
+        {
+            return 0;
+        }
+
+        var exponent = Math.Max(-16, (int)Math.Floor(Math.Log2(max))) + 1 + 15;
+        var denominator = Math.Pow(2, exponent - 15 - 9);
+        if ((int)Math.Round(max / denominator) == 512)
+        {
+            denominator *= 2;
+            exponent++;
+        }
+
+        uint Mantissa(float v) => (uint)Math.Clamp(Math.Round(v / denominator), 0, 511);
+        return Mantissa(r) | (Mantissa(g) << 9) | (Mantissa(b) << 18) | ((uint)exponent << 27);
+    }
+
     // A DOM source's RGBA8 pixels in the format and type asked for, tightly packed, after flipY and the alpha conversion.
     private byte[] Convert(WebGlPixels source, int format, int type)
     {
@@ -371,63 +452,7 @@ internal sealed partial class WebGlContext
                     b = b * a / 255;
                 }
 
-                var o = (y * width + x) * bpp;
-                if (type == Gl.Float)
-                {
-                    float[] values = format switch
-                    {
-                        Gl.Alpha => [a / 255],
-                        Gl.Luminance => [r / 255],
-                        Gl.LuminanceAlpha => [r / 255, a / 255],
-                        Gl.Rgb => [r / 255, g / 255, b / 255],
-                        _ => [r / 255, g / 255, b / 255, a / 255],
-                    };
-                    for (var i = 0; i < values.Length; i++)
-                    {
-                        BitConverter.TryWriteBytes(result.AsSpan(o + i * 4), values[i]);
-                    }
-
-                    continue;
-                }
-
-                int R = (int)r, G = (int)g, B = (int)b, A = (int)a;
-                switch (type)
-                {
-                    case Gl.UnsignedShort565:
-                        BitConverter.TryWriteBytes(result.AsSpan(o), (ushort)(((R >> 3) << 11) | ((G >> 2) << 5) | (B >> 3)));
-                        continue;
-                    case Gl.UnsignedShort4444:
-                        BitConverter.TryWriteBytes(result.AsSpan(o), (ushort)(((R >> 4) << 12) | ((G >> 4) << 8) | ((B >> 4) << 4) | (A >> 4)));
-                        continue;
-                    case Gl.UnsignedShort5551:
-                        BitConverter.TryWriteBytes(result.AsSpan(o), (ushort)(((R >> 3) << 11) | ((G >> 3) << 6) | ((B >> 3) << 1) | (A >> 7)));
-                        continue;
-                }
-
-                switch (format)
-                {
-                    case Gl.Alpha:
-                        result[o] = (byte)A;
-                        break;
-                    case Gl.Luminance:
-                        result[o] = (byte)R;
-                        break;
-                    case Gl.LuminanceAlpha:
-                        result[o] = (byte)R;
-                        result[o + 1] = (byte)A;
-                        break;
-                    case Gl.Rgb:
-                        result[o] = (byte)R;
-                        result[o + 1] = (byte)G;
-                        result[o + 2] = (byte)B;
-                        break;
-                    default:
-                        result[o] = (byte)R;
-                        result[o + 1] = (byte)G;
-                        result[o + 2] = (byte)B;
-                        result[o + 3] = (byte)A;
-                        break;
-                }
+                Encode(result.AsSpan((y * width + x) * bpp, bpp), format, type, r, g, b, a);
             }
         }
 

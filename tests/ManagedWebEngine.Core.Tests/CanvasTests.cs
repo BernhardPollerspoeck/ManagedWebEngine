@@ -155,12 +155,19 @@ public sealed class CanvasTests
             r.push(gl.getBufferParameter(gl.COPY_READ_BUFFER, gl.BUFFER_SIZE), gl.getParameter(gl.VERSION).startsWith('WebGL 2.0'));
             gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0);
             r.push(gl.getError() === gl.INVALID_OPERATION, String(gl.getExtension('ANGLE_instanced_arrays')));
+            gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+            r.push(gl.getError() === gl.INVALID_OPERATION);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new ImageData(new Uint8ClampedArray([9, 8, 7, 255]), 1, 1));
+            gl.bindTexture(gl.TEXTURE_3D, gl.createTexture());
+            gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new ImageData(1, 1));
+            r.push(gl.getError());
             r.join(' ')
             """, true, false, null));
         var answer = await session.AnswerAsync(1);
 
         Assert.Null(answer.Exception);
-        Assert.Equal("\"true true true true true 35345 4 true true true true true true true true 3 true true null\"", answer.Result?.Json);
+        Assert.Equal("\"true true true true true 35345 4 true true true true true true true true 3 true true null true 0\"", answer.Result?.Json);
     }
 
     [Fact]

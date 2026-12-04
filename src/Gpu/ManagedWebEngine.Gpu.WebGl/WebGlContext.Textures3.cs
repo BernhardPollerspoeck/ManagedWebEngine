@@ -215,26 +215,8 @@ internal sealed partial class WebGlContext
         int type, ReadOnlySpan<byte> pixels, WebGlArrayType arrayType)
     {
         const string function = "texSubImage3D";
-        if (!Begin() || Bound3DTexture(target, function) is not { } texture || !CheckNoUnpackBuffer(function))
+        if (!Begin() || !CheckNoUnpackBuffer(function) || !CheckSubImage3(function, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type))
         {
-            return;
-        }
-
-        if (!texture.Levels.TryGetValue((target, level), out var image) || !texture.Images3.TryGetValue((target, level), out var image3))
-        {
-            Fail(Gl.InvalidOperation, function, "no previously defined texture image");
-            return;
-        }
-
-        if (!CheckFormat2(function, image3.InternalFormat, format, type))
-        {
-            return;
-        }
-
-        if (xoffset < 0 || yoffset < 0 || zoffset < 0 || width < 0 || height < 0 || depth < 0 || xoffset + width > image.Width
-            || yoffset + height > image.Height || zoffset + depth > image3.Depth)
-        {
-            Fail(Gl.InvalidValue, function, "dimensions out of range");
             return;
         }
 
@@ -242,6 +224,246 @@ internal sealed partial class WebGlContext
         {
             _gl.TexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, data);
         }
+    }
+
+    // The checks of texSubImage3D: a defined image, the format and type of its internal format, and the box inside it.
+    private bool CheckSubImage3(string function, int target, int level, int xoffset, int yoffset, int zoffset, int width, int height,
+        int depth, int format, int type)
+    {
+        if (Bound3DTexture(target, function) is not { } texture)
+        {
+            return false;
+        }
+
+        if (!texture.Levels.TryGetValue((target, level), out var image) || !texture.Images3.TryGetValue((target, level), out var image3))
+        {
+            return Fail(Gl.InvalidOperation, function, "no previously defined texture image");
+        }
+
+        if (!CheckFormat2(function, image3.InternalFormat, format, type))
+        {
+            return false;
+        }
+
+        return (xoffset >= 0 && yoffset >= 0 && zoffset >= 0 && width >= 0 && height >= 0 && depth >= 0 && xoffset + width <= image.Width
+            && yoffset + height <= image.Height && zoffset + depth <= image3.Depth) || Fail(Gl.InvalidValue, function, "dimensions out of range");
+    }
+
+    // ---- Uploads from the PIXEL_UNPACK_BUFFER (WebGL 2.0, section 5.35) ----
+
+    public void TexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, long offset)
+    {
+        const string function = "texImage2D";
+        if (!Begin() || BoundTexture(target, function, faces: true) is not { } texture || !CheckFormat2(function, internalformat, format, type)
+            || !CheckMutable(function, texture) || !CheckLevelAndSize(function, target, level, width, height) || !CheckBorder(function, border)
+            || !CheckUnpackOffset(function, offset, width, height, 1, format, type))
+        {
+            return;
+        }
+
+        FromUnpackBuffer(() => _gl.TexImage2DFromBuffer(target, level, internalformat, width, height, format, type, (nint)offset));
+        DefineImage(texture, target, level, width, height, internalformat, format, type);
+    }
+
+    public void TexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, long offset)
+    {
+        const string function = "texSubImage2D";
+        if (Begin() && CheckSubImage(function, target, level, xoffset, yoffset, width, height, format, type, fromBuffer: true)
+            && CheckUnpackOffset(function, offset, width, height, 1, format, type))
+        {
+            FromUnpackBuffer(() => _gl.TexSubImage2DFromBuffer(target, level, xoffset, yoffset, width, height, format, type, (nint)offset));
+        }
+    }
+
+    public void TexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type,
+        long offset)
+    {
+        const string function = "texImage3D";
+        if (!Begin() || Bound3DTexture(target, function) is not { } texture || !CheckFormat2(function, internalformat, format, type)
+            || !CheckSize3(function, target, level, width, height, depth) || !CheckBorder(function, border) || !CheckMutable(function, texture)
+            || !CheckNot3DDepth(function, target, internalformat) || !CheckUnpackOffset(function, offset, width, height, depth, format, type))
+        {
+            return;
+        }
+
+        FromUnpackBuffer(() => _gl.TexImage3DFromBuffer(target, level, internalformat, width, height, depth, format, type, (nint)offset));
+        texture.Levels[(target, level)] = (width, height, format, type);
+        texture.Images3[(target, level)] = (depth, internalformat);
+    }
+
+    public void TexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format,
+        int type, long offset)
+    {
+        const string function = "texSubImage3D";
+        if (Begin() && CheckSubImage3(function, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type)
+            && CheckUnpackOffset(function, offset, width, height, depth, format, type))
+        {
+            FromUnpackBuffer(() => _gl.TexSubImage3DFromBuffer(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type,
+                (nint)offset));
+        }
+    }
+
+    private bool CheckBorder(string function, int border) => border == 0 || Fail(Gl.InvalidValue, function, "border != 0");
+
+    private bool CheckMutable(string function, GlTexture texture) =>
+        !texture.Immutable || Fail(Gl.InvalidOperation, function, "texture is immutable");
+
+    private bool CheckNot3DDepth(string function, int target, int internalformat) =>
+        !(target == Gl.Texture3D && FormatClass(internalformat) is 'd' or 's')
+        || Fail(Gl.InvalidOperation, function, "depth formats are not 3D textures");
+
+    // An upload from the unpack buffer: one is bound, the offset is aligned to the type, the bytes the unpack parameters ask
+    // for lie inside the buffer, no flipY or premultiply (they are not applied to buffer data), and transform feedback does not
+    // write into it.
+    private bool CheckUnpackOffset(string function, long offset, int width, int height, int depth, int format, int type)
+    {
+        if (_pixelUnpackBuffer is null)
+        {
+            return Fail(Gl.InvalidOperation, function, "no PIXEL_UNPACK_BUFFER bound");
+        }
+
+        if (offset < 0)
+        {
+            return Fail(Gl.InvalidValue, function, "negative offset");
+        }
+
+        var element = type switch
+        {
+            Gl.UnsignedByte or Gl.Byte => 1,
+            Gl.Short or Gl.UnsignedShort or Gl.HalfFloat or Gl.UnsignedShort565 or Gl.UnsignedShort4444 or Gl.UnsignedShort5551 => 2,
+            _ => 4,
+        };
+        if (offset % element != 0)
+        {
+            return Fail(Gl.InvalidOperation, function, "offset not a multiple of the type's size");
+        }
+
+        if (_flipY || _premultiply)
+        {
+            return Fail(Gl.InvalidOperation, function, "FLIP_Y or PREMULTIPLY_ALPHA isn't allowed while uploading from PBO");
+        }
+
+        if (offset + UnpackSize(width, height, depth, format, type) > _pixelUnpackBuffer.Size)
+        {
+            return Fail(Gl.InvalidOperation, function, "buffer is not large enough for request");
+        }
+
+        return !IsCapturing(_pixelUnpackBuffer) || Fail(Gl.InvalidOperation, function, "buffer is bound for transform feedback");
+    }
+
+    // The driver reads the unpack buffer itself, with the page's unpack parameters for this call only.
+    private void FromUnpackBuffer(Action upload)
+    {
+        _gl.PixelStorei(Gl.UnpackRowLength, _unpackRowLength);
+        _gl.PixelStorei(Gl.UnpackImageHeight, _unpackImageHeight);
+        _gl.PixelStorei(Gl.UnpackSkipPixels, _unpackSkipPixels);
+        _gl.PixelStorei(Gl.UnpackSkipRows, _unpackSkipRows);
+        _gl.PixelStorei(Gl.UnpackSkipImages, _unpackSkipImages);
+        upload();
+        foreach (var pname in new[] { Gl.UnpackRowLength, Gl.UnpackImageHeight, Gl.UnpackSkipPixels, Gl.UnpackSkipRows, Gl.UnpackSkipImages })
+        {
+            _gl.PixelStorei(pname, 0);
+        }
+    }
+
+    // ---- Uploads from DOM sources with an explicit size (WebGL 2.0, section 5.35) ----
+
+    public void TexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, WebGlPixels source)
+    {
+        if (!Begin() || !CheckBorder("texImage2D", border))
+        {
+            return;
+        }
+
+        if (Crop("texImage2D", source, _unpackSkipPixels, _unpackSkipRows, width, height) is { } part)
+        {
+            TexImage2D(target, level, internalformat, format, type, part);
+        }
+    }
+
+    public void TexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, WebGlPixels source)
+    {
+        if (Begin() && Crop("texSubImage2D", source, _unpackSkipPixels, _unpackSkipRows, width, height) is { } part)
+        {
+            TexSubImage2D(target, level, xoffset, yoffset, format, type, part);
+        }
+    }
+
+    public void TexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type,
+        WebGlPixels source)
+    {
+        const string function = "texImage3D";
+        if (!Begin() || Bound3DTexture(target, function) is not { } texture
+            || !CheckTexImageFormat(function, texture, internalformat, format, type) || !CheckDomSourceFormat(function, format, type)
+            || !CheckSize3(function, target, level, width, height, depth) || !CheckBorder(function, border)
+            || !CheckNot3DDepth(function, target, internalformat) || SourceImages(function, source, width, height, depth, format, type) is not { } data)
+        {
+            return;
+        }
+
+        _gl.PixelStorei(Gl.UnpackAlignment, 1);
+        _gl.TexImage3D(target, level, internalformat, width, height, depth, 0, format, type, data);
+        _gl.PixelStorei(Gl.UnpackAlignment, _unpackAlignment);
+        texture.Levels[(target, level)] = (width, height, format, type);
+        texture.Images3[(target, level)] = (depth, internalformat);
+    }
+
+    public void TexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format,
+        int type, WebGlPixels source)
+    {
+        const string function = "texSubImage3D";
+        if (!Begin() || !CheckNoUnpackBuffer(function) || !CheckDomSourceFormat(function, format, type)
+            || !CheckSubImage3(function, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type)
+            || SourceImages(function, source, width, height, depth, format, type) is not { } data)
+        {
+            return;
+        }
+
+        _gl.PixelStorei(Gl.UnpackAlignment, 1);
+        _gl.TexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, data);
+        _gl.PixelStorei(Gl.UnpackAlignment, _unpackAlignment);
+    }
+
+    // The images of a 3D upload from a DOM source, one below the other in it, each converted to the format and type.
+    private byte[]? SourceImages(string function, WebGlPixels source, int width, int height, int depth, int format, int type)
+    {
+        var imageRows = _unpackImageHeight > 0 ? _unpackImageHeight : height;
+        var size = (long)width * height * BytesPerPixel(format, type);
+        var data = new byte[size * depth];
+        for (var z = 0; z < depth; z++)
+        {
+            if (Crop(function, source, _unpackSkipPixels, _unpackSkipRows + (_unpackSkipImages + z) * imageRows, width, height) is not { } part)
+            {
+                return null;
+            }
+
+            Convert(part, format, type).CopyTo(data, z * size);
+        }
+
+        return data;
+    }
+
+    // The rectangle of a DOM source's pixels (rows top to bottom); outside the source it is INVALID_OPERATION.
+    private WebGlPixels? Crop(string function, WebGlPixels source, int x, int y, int width, int height)
+    {
+        if (width < 0 || height < 0 || (long)x + width > source.Width || (long)y + height > source.Height)
+        {
+            Fail(width < 0 || height < 0 ? Gl.InvalidValue : Gl.InvalidOperation, function, "the rectangle is outside the source");
+            return null;
+        }
+
+        if (x == 0 && y == 0 && width == source.Width && height == source.Height)
+        {
+            return source;
+        }
+
+        var rgba = new byte[width * height * 4];
+        for (var row = 0; row < height; row++)
+        {
+            source.Rgba.AsSpan(((y + row) * source.Width + x) * 4, width * 4).CopyTo(rgba.AsSpan(row * width * 4));
+        }
+
+        return new WebGlPixels(width, height, rgba, source.Premultiplied);
     }
 
     /// <summary>
@@ -572,10 +794,14 @@ internal sealed partial class WebGlContext
         }
     }
 
-    // The DOM sources' pixels are converted from RGBA8 to the formats and types of WebGL 1.
+    // WebGL 2's TexImageSource table (WebGL 2.0, section 5.35): normalized and float color formats, and the 8-bit unsigned
+    // integer ones; the other format checks run on the internal format.
     private bool CheckDomSourceFormat(string function, int format, int type) =>
-        !_webgl2 || (format is Gl.Rgba or Gl.Rgb or Gl.LuminanceAlpha or Gl.Luminance or Gl.Alpha
-            && type is Gl.UnsignedByte or Gl.UnsignedShort565 or Gl.UnsignedShort4444 or Gl.UnsignedShort5551 or Gl.Float)
+        !_webgl2
+        || (format is not (Gl.DepthComponent or Gl.DepthStencil)
+            && type is Gl.UnsignedByte or Gl.HalfFloat or Gl.Float or Gl.UnsignedShort565 or Gl.UnsignedShort4444 or Gl.UnsignedShort5551
+                or Gl.UnsignedInt2101010Rev or Gl.UnsignedInt10F11F11FRev or Gl.UnsignedInt5999Rev
+            && (format is not (Gl.RedInteger or Gl.RgInteger or Gl.RgbInteger or Gl.RgbaInteger) || type == Gl.UnsignedByte))
         || Fail(Gl.InvalidOperation, function, "format and type not supported for image sources");
 
     // copyTexImage2D's internal formats in WebGL 2: the unsized ones and the normalized color formats (OpenGL ES 3.0, table 3.15).
