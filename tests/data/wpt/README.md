@@ -29,6 +29,12 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
   tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
   of every page (`--wpt-testharness-all`), not in the default one.
+- Selectors (#1234), at the same commit: all of `css/selectors/` (its reftests, testharness.js tests and support files),
+  with the files they name outside it (`/common/media.js`, `/css/reference/pass_if_pass_below.html`,
+  `/css/support/query-testcommon.js`, `/resources/accesskey.js`, and the helper scripts
+  `/html/interaction/focus/the-autofocus-attribute/resources/utils.js` and `/html/semantics/interestfor/resources/invoker-utils.js`).
+  Left out as above: tentative, `.sub.`, `-manual`, `-print` and `-crash` files. Its reftests run in every autotest run, its
+  testharness.js pages in the nightly run of every page (`--wpt-testharness-all`).
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
