@@ -83,33 +83,46 @@ public class EventTarget
         @event.Dispatching = true;
         @event.Target = this;
         var path = new List<EventTarget>();
+        @event.Path = path;
         for (EventTarget? target = this; target is not null; target = target.GetParent(@event))
         {
             path.Add(target);
         }
 
-        @event.Path = path;
+        // Retargeting (DOM standard "retarget"): each entry of the path sees the target as seen from its own tree. Only
+        // paths through a shadow tree differ; for the others every entry's target is this.
+        var targets = this is Node { NodeDocument.HasShadowRoots: true } ? RetargetedTargets(path) : null;
         try
         {
             for (var i = path.Count - 1; i >= 0; i--)
             {
-                @event.EventPhase = i == 0 ? EventPhase.AtTarget : EventPhase.Capturing;
+                @event.Target = targets?[i] ?? this;
+                @event.EventPhase = targets is null ? (i == 0 ? EventPhase.AtTarget : EventPhase.Capturing)
+                    : (targets[i] == path[i] ? EventPhase.AtTarget : EventPhase.Capturing);
                 path[i].Invoke(@event, capturePhase: true);
             }
 
             for (var i = 0; i < path.Count; i++)
             {
-                if (i > 0 && !@event.Bubbles)
+                var atTarget = targets is null ? i == 0 : targets[i] == path[i];
+                if (!atTarget && !@event.Bubbles)
                 {
-                    break;
+                    continue;
                 }
 
-                @event.EventPhase = i == 0 ? EventPhase.AtTarget : EventPhase.Bubbling;
+                @event.Target = targets?[i] ?? this;
+                @event.EventPhase = atTarget ? EventPhase.AtTarget : EventPhase.Bubbling;
                 path[i].Invoke(@event, capturePhase: false);
             }
         }
         finally
         {
+            // "Clear targets": an event whose target stayed inside a shadow tree ends with no target.
+            if (targets is not null)
+            {
+                @event.Target = targets[^1] is Node { ContainingShadowRoot: not null } ? null : targets[^1];
+            }
+
             @event.EventPhase = EventPhase.None;
             @event.CurrentTarget = null;
             @event.Path = null;
@@ -119,6 +132,33 @@ public class EventTarget
         }
 
         return !@event.DefaultPrevented;
+    }
+
+    // The shadow-adjusted target of every entry of the path: the target retargeted against the entry.
+    private EventTarget?[] RetargetedTargets(List<EventTarget> path)
+    {
+        var targets = new EventTarget?[path.Count];
+        for (var i = 0; i < path.Count; i++)
+        {
+            targets[i] = Retarget(this, path[i]);
+        }
+
+        return targets;
+    }
+
+    /// <summary>
+    /// The DOM standard's "retarget A against B": while A's root is a shadow root that is not a shadow-including inclusive
+    /// ancestor of B, A becomes that root's host.
+    /// </summary>
+    public static EventTarget Retarget(EventTarget a, EventTarget b)
+    {
+        while (a is Node node && node.ContainingShadowRoot is { } root
+               && !(b is Node other && root.IsShadowIncludingInclusiveAncestorOf(other)))
+        {
+            a = root.Host;
+        }
+
+        return a;
     }
 
     /// <summary>The standard's "get the parent": the next target of an event's path, null at its end.</summary>
@@ -186,9 +226,24 @@ public class EventTarget
 
 public abstract partial class Node
 {
-    /// <summary>A node's parent is its parent node; a document's is its window, except for <c>load</c> (HTML).</summary>
-    protected internal override EventTarget? GetParent(Event @event) =>
-        ParentNode ?? (this is Document document && @event.Type != "load" ? document.DefaultView : null);
+    /// <summary>
+    /// A slotted node's parent is its slot, else its parent node; a document's is its window, except for <c>load</c> (HTML);
+    /// a shadow root's is its host, unless the event is not composed and started in this shadow tree.
+    /// </summary>
+    protected internal override EventTarget? GetParent(Event @event)
+    {
+        if (AssignedSlot is { } slot)
+        {
+            return slot;
+        }
+
+        if (this is ShadowRoot shadow)
+        {
+            return !@event.Composed && @event.Path is [Node first, ..] && first.GetRoot() == shadow ? null : shadow.Host;
+        }
+
+        return ParentNode ?? (this is Document document && @event.Type != "load" ? document.DefaultView : null);
+    }
 }
 
 public enum EventPhase
@@ -270,8 +325,30 @@ public class Event
         }
     }
 
-    /// <summary>The event's path while it is dispatched, from the target to the window; empty otherwise.</summary>
-    public IReadOnlyList<EventTarget> ComposedPath() => Path is { } path ? path.ToArray() : [];
+    /// <summary>
+    /// The event's path while it is dispatched, from the target to the window, without the nodes in closed shadow trees
+    /// that the current target cannot see (DOM standard <c>composedPath()</c>); empty otherwise.
+    /// </summary>
+    public IReadOnlyList<EventTarget> ComposedPath()
+    {
+        if (Path is not { } path)
+        {
+            return [];
+        }
+
+        if (CurrentTarget is not Node current || !current.NodeDocument.HasShadowRoots)
+        {
+            return path.ToArray();
+        }
+
+        return path.Where(entry => entry is not Node node || !IsClosedShadowHidden(node, current)).ToArray();
+    }
+
+    // "Closed-shadow-hidden": A's root is a shadow root that is not a shadow-including inclusive ancestor of B, and it is
+    // closed or its host is closed-shadow-hidden from B.
+    private static bool IsClosedShadowHidden(Node a, Node b) =>
+        a.ContainingShadowRoot is { } root && !root.IsShadowIncludingInclusiveAncestorOf(b)
+        && (root.Mode == ShadowRootMode.Closed || IsClosedShadowHidden(root.Host, b));
 }
 
 /// <summary><c>popstate</c>: the state of the history entry the document went to, serialized as JSON (null for none).</summary>

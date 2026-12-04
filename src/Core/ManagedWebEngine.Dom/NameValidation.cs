@@ -121,6 +121,29 @@ internal static class NameValidation
         return (ns, prefix, DomNames.Intern(localName));
     }
 
+    /// <summary>
+    /// HTML's "valid custom element name": starts with an ASCII lower alpha, contains a hyphen, has no ASCII upper alpha
+    /// (PCENChar, approximated as no ASCII outside lower alpha, digits, '-', '.', '_'), and is not a reserved name.
+    /// </summary>
+    internal static bool IsValidCustomElementName(string name)
+    {
+        if (name.Length == 0 || name[0] is < 'a' or > 'z' || !name.Contains('-'))
+        {
+            return false;
+        }
+
+        foreach (var c in name)
+        {
+            if (c < 0x80 && !(c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '.' or '_'))
+            {
+                return false;
+            }
+        }
+
+        return name is not ("annotation-xml" or "color-profile" or "font-face" or "font-face-src" or "font-face-uri"
+            or "font-face-format" or "font-face-name" or "missing-glyph");
+    }
+
     internal static bool IsAsciiWhitespace(char c) => c is '\t' or '\n' or '\f' or '\r' or ' ';
 
     internal static string ToAsciiLowerCase(string value)

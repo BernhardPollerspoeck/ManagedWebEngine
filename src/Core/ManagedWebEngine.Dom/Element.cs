@@ -95,6 +95,42 @@ public class Element : Node
         }
     }
 
+    /// <summary>The element's shadow root (open or closed), null if it is no shadow host.</summary>
+    public ShadowRoot? ShadowRoot { get; private set; }
+
+    /// <summary>
+    /// The DOM standard's <c>attachShadow</c>: NotSupportedError unless the element is an HTML element that can host a
+    /// shadow root (a valid custom element name or one of the listed elements) and has none yet. The host's children
+    /// become slottables; the shadow root starts empty.
+    /// </summary>
+    public ShadowRoot AttachShadow(ShadowRootMode mode, bool delegatesFocus = false, SlotAssignmentMode slotAssignment = SlotAssignmentMode.Named)
+    {
+        NodeDocument.VerifyAccess();
+        if (!IsHtml || !(ShadowHostNames.Contains(LocalName) || NameValidation.IsValidCustomElementName(LocalName)))
+        {
+            throw new DomException("NotSupportedError", $"<{LocalName}> cannot have a shadow root.");
+        }
+
+        if (ShadowRoot is not null)
+        {
+            throw new DomException("NotSupportedError", "The element has a shadow root already.");
+        }
+
+        var root = new ShadowRoot(this, mode, delegatesFocus, slotAssignment);
+        ShadowRoot = root;
+        NodeDocument.HasShadowRoots = true;
+        SlotAssignment.AssignSlottablesForTree(root);
+        MarkSubtreeStyleDirty();
+        NodeDocument.MarkLayoutDirty();
+        return root;
+    }
+
+    private static readonly HashSet<string> ShadowHostNames = new(StringComparer.Ordinal)
+    {
+        "article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav",
+        "p", "section", "span",
+    };
+
     /// <summary>The dynamic state (hover, active, focus) the dynamic pseudo-classes match; changed with <see cref="SetState"/>.</summary>
     public ElementState State { get; private set; }
 
@@ -269,6 +305,15 @@ public class Element : Node
                 case AttributeNames.Style:
                     affectsSubtree = true;
                     break;
+                case "slot" when ParentNode is Element { ShadowRoot: { } hostRoot }:
+                    SlotAssignment.AssignSlottablesForTree(hostRoot);
+                    break;
+                case "name" when this is SlotElement && GetRoot() is Dom.ShadowRoot slotRoot:
+                    SlotAssignment.AssignSlottablesForTree(slotRoot);
+                    break;
+                case "rel" or "href" when IsHtml && LocalName == HtmlNames.Link && NodeDocument.HasShadowRoots && GetRoot() is Dom.ShadowRoot linkRoot:
+                    linkRoot.MarkStyleSheetsDirty();
+                    break;
             }
         }
 
@@ -302,7 +347,7 @@ public class Element : Node
             return;
         }
 
-        var connected = IsConnected;
+        var connected = InDocumentTree;
         if (connected && Id is not null)
         {
             NodeDocument.RemoveId(Id, this);
