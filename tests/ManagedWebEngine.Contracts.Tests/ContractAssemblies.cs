@@ -20,7 +20,6 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Sandbox.IProcessSandbox).Assembly,
         typeof(ManagedWebEngine.UrlCheck.IUrlCheck).Assembly,
         typeof(ManagedWebEngine.Gpu.IGpu).Assembly,
-        typeof(ManagedWebEngine.Gpu.IWebGlBackend).Assembly,
         typeof(ManagedWebEngine.WebApi.IStorageBackend).Assembly,
         typeof(ManagedWebEngine.Media.IMediaBackend).Assembly,
     ];
