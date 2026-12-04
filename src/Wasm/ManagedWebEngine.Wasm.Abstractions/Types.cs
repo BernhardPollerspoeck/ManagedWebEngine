@@ -55,6 +55,9 @@ public readonly record struct WasmValueType(WasmValueKind Kind, WasmHeapType Hea
     /// <summary>externref: (ref null extern).</summary>
     public static WasmValueType ExternRef => new(WasmValueKind.Ref, WasmHeapType.Extern, true);
 
+    /// <summary>exnref: (ref null exn), a caught <see cref="WasmTagException"/> or null.</summary>
+    public static WasmValueType ExnRef => new(WasmValueKind.Ref, new WasmHeapType(WasmHeapKind.Exn), true);
+
     public static WasmValueType Ref(WasmHeapType heap, bool nullable) => new(WasmValueKind.Ref, heap, nullable);
 
     public bool IsReference => Kind == WasmValueKind.Ref;
@@ -65,6 +68,7 @@ public readonly record struct WasmValueType(WasmValueKind Kind, WasmHeapType Hea
     {
         WasmValueKind.Ref when Nullable && Heap.Kind == WasmHeapKind.Func => "funcref",
         WasmValueKind.Ref when Nullable && Heap.Kind == WasmHeapKind.Extern => "externref",
+        WasmValueKind.Ref when Nullable && Heap.Kind == WasmHeapKind.Exn => "exnref",
         WasmValueKind.Ref => Nullable ? $"(ref null {Heap})" : $"(ref {Heap})",
         _ => Kind.ToString().ToLowerInvariant(),
     };
@@ -80,7 +84,7 @@ public enum WasmExternKind : byte
     Table,
     Memory,
     Global,
-    /// <summary>An exception tag (exception handling, not compiled yet).</summary>
+    /// <summary>An exception tag (exception handling).</summary>
     Tag,
 }
 

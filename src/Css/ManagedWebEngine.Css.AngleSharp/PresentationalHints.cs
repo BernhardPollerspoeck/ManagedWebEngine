@@ -87,9 +87,23 @@ internal static class PresentationalHints
                 break;
             case "ol":
                 ListType(css, element.GetAttribute("type"), ordered: true, unordered: false);
+                // HTML §4.4.5: the first item shows start; a reversed list counts down (#1237).
+                if (ListInteger(element.GetAttribute("start")) is { } start)
+                {
+                    css.Append(element.HasAttribute("reversed")
+                        ? string.Create(CultureInfo.InvariantCulture, $"counter-reset: reversed(list-item) {Math.Min((long)start + 1, int.MaxValue)};")
+                        : string.Create(CultureInfo.InvariantCulture, $"counter-reset: list-item {Math.Max((long)start - 1, int.MinValue)};"));
+                }
+
                 break;
             case "li":
                 ListType(css, element.GetAttribute("type"), ordered: true, unordered: true);
+                // HTML §4.4.8: the item's ordinal value (#1237).
+                if (ListInteger(element.GetAttribute("value")) is { } value)
+                {
+                    css.Append(CultureInfo.InvariantCulture, $"counter-set: list-item {value};");
+                }
+
                 break;
         }
 
@@ -100,6 +114,19 @@ internal static class PresentationalHints
 
         var document = element.NodeDocument;
         return parser.ParseDeclarations(css.ToString(), new CssParseOptions(document.Url, CssOrigin.Author) { Mode = document.Mode });
+    }
+
+    // The rules for parsing integers (HTML §2.3.4.1): leading white space, an optional sign, digits; the rest is ignored.
+    private static int? ListInteger(string? value)
+    {
+        var text = (value ?? string.Empty).AsSpan().TrimStart(" \t\n\f\r");
+        var digits = text.StartsWith("-") || text.StartsWith("+") ? 1 : 0;
+        while (digits < text.Length && char.IsAsciiDigit(text[digits]))
+        {
+            digits++;
+        }
+
+        return int.TryParse(text[..digits], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
     }
 
     /// <summary>The rules for parsing a legacy colour value (HTML standard, 2.3.6); null on error.</summary>
