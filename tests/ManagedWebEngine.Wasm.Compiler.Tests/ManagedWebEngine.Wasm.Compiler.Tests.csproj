@@ -7,5 +7,7 @@
     <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
     <!-- The binary module builder (WasmModuleBuilder.cs). -->
     <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+    <!-- The WAT parser and WAST reader: the SIMD and exception-handling files of the vendored spec suite run through it (SimdSpecTests.cs, ExceptionHandlingSpecTests.cs). -->
+    <ProjectReference Include="..\ManagedWebEngine.Wasm.Text\ManagedWebEngine.Wasm.Text.csproj" />
   </ItemGroup>
 </Project>

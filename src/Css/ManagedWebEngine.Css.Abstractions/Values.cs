@@ -197,4 +197,11 @@ public enum Keyword : ushort
     // mix-blend-mode (normal above), isolation (auto and isolate above)
     Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,
     Hue, Saturation, Color, Luminosity,
+
+    // content quotes
+    OpenQuote, CloseQuote, NoOpenQuote, NoCloseQuote,
+
+    // clip-path and masks (border-box, padding-box and content-box above)
+    MarginBox, FillBox, StrokeBox, ViewBox, NoClip, ClosestSide, FarthestSide, NonZero, EvenOdd, Alpha, Luminance, MatchSource,
+    Add, Subtract, Intersect, Exclude,
 }
