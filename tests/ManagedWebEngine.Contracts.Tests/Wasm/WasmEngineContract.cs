@@ -644,6 +644,117 @@ public abstract class WasmEngineContract
         Assert.IsType<WasmExhaustionError>(deep);
     }
 
+    // Tail calls.
+
+    /// <summary>Runs the call on a thread with a 1 MB stack, so a tail call that kept its frame would exhaust it.</summary>
+    private static WasmValue[] OnSmallStack(Func<WasmValue[]> call)
+    {
+        WasmValue[]? results = null;
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                results = call();
+            }
+            catch (Exception e)
+            {
+                error = e;
+            }
+        }, 1024 * 1024);
+        thread.Start();
+        thread.Join();
+        return error is null ? results! : throw new Xunit.Sdk.XunitException($"The call failed: {error}");
+    }
+
+    [Fact]
+    public void Tail_recursion_of_ten_million_calls_keeps_the_stack_constant()
+    {
+        // sum(n, acc) = n == 0 ? acc : return_call sum(n - 1, acc + n), with i64 accumulator.
+        var builder = new WasmModuleBuilder();
+        builder.AddExportedFunction("sum", Fn([I32, I64], I64), new WasmCode()
+            .LocalGet(0).Op(0x45).If().LocalGet(1).Return().End()
+            .LocalGet(0).I32Const(1).Op(0x6B)
+            .LocalGet(1).LocalGet(0).Op(0xAD).Op(0x7C)
+            .ReturnCall(0));
+        var instance = Instantiate(builder);
+
+        var result = OnSmallStack(() => Call(instance, "sum", WasmValue.I32(10_000_000), WasmValue.I64(0)));
+
+        Assert.Equal(50_000_005_000_000L, result.Single().AsI64());
+    }
+
+    [Fact]
+    public void Mutual_tail_recursion_through_return_call_indirect_and_with_many_arguments()
+    {
+        // even(n) and odd(n) call each other through the table; the extra parameters make the callee's arguments
+        // larger than the registers, so the runtime's tail call helpers carry them.
+        WasmValueType[] parameters = [I32, I64, I64, I64, I64, I64, I64, I64, I64];
+        var type = Fn(parameters, I32);
+        var builder = new WasmModuleBuilder();
+        var typeIndex = builder.AddType(type);
+        builder.AddTable(new WasmTableType(FuncRef, new WasmLimits(2)));
+        WasmCode Body(int result, int other)
+        {
+            var code = new WasmCode().LocalGet(0).Op(0x45).If().I32Const(result).Return().End()
+                .LocalGet(0).I32Const(1).Op(0x6B);
+            for (var i = 1u; i < parameters.Length; i++)
+            {
+                code.LocalGet(i);
+            }
+
+            return code.I32Const(other).ReturnCallIndirect(typeIndex);
+        }
+
+        var even = builder.AddExportedFunction("even", type, Body(1, 1));
+        var odd = builder.AddExportedFunction("odd", type, Body(0, 0));
+        builder.AddActiveElements(0, 0, even, odd);
+        var instance = Instantiate(builder);
+        WasmValue[] Arguments(int n) => [WasmValue.I32(n), .. Enumerable.Range(1, 8).Select(i => WasmValue.I64(i))];
+
+        Assert.Equal(1, OnSmallStack(() => Call(instance, "even", Arguments(1_000_000))).Single().AsI32());
+        Assert.Equal(0, OnSmallStack(() => Call(instance, "even", Arguments(1_000_001))).Single().AsI32());
+        Assert.Equal(1, OnSmallStack(() => Call(instance, "odd", Arguments(1_000_001))).Single().AsI32());
+    }
+
+    [Fact]
+    public void Tail_calls_to_imports_with_several_results_and_with_large_frames()
+    {
+        var engine = CreateEngine();
+        var host = engine.CreateFunction(Fn([I32], I32, I64), (arguments, results) =>
+        {
+            results[0] = WasmValue.I32(arguments[0].AsI32() * 2);
+            results[1] = WasmValue.I64(9);
+        });
+        var builder = new WasmModuleBuilder();
+        var import = builder.ImportFunction("env", "pair", Fn([I32], I32, I64));
+        builder.AddExportedFunction("pair", Fn([I32], I32, I64), new WasmCode().LocalGet(0).ReturnCall(import));
+        // A large frame (20,000 i64 locals): its wrapper and its body together still keep tail recursion constant.
+        var large = builder.AddExportedFunction("large", Fn([I32], I32), new WasmCode()
+            .LocalGet(0).Op(0x45).If().I32Const(7).Return().End()
+            .LocalGet(0).I32Const(1).Op(0x6B).ReturnCall(2), Enumerable.Repeat(I64, 20000).ToArray());
+        var instance = engine.Instantiate(engine.Compile(builder.Build()), i => i.Name == "pair" ? host : null);
+
+        var pair = Call(instance, "pair", WasmValue.I32(21));
+        Assert.Equal(42, pair[0].AsI32());
+        Assert.Equal(9, pair[1].AsI64());
+        Assert.Equal(7, OnSmallStack(() => Call(instance, "large", WasmValue.I32(100_000))).Single().AsI32());
+        Assert.Equal(2, large);
+    }
+
+    [Fact]
+    public void A_tail_call_whose_results_differ_from_the_callers_is_invalid()
+    {
+        var builder = new WasmModuleBuilder();
+        var callee = builder.AddFunction(Fn([], I64), new WasmCode().I64Const(1));
+        builder.AddExportedFunction("f", Fn([], I32), new WasmCode().ReturnCall(callee));
+
+        var error = CreateEngine().Validate(builder.Build());
+
+        Assert.NotNull(error);
+        Assert.Equal(WasmCompileErrorKind.Invalid, error.Kind);
+    }
+
     [Fact]
     public void A_running_loop_is_stopped_by_the_interrupt_from_another_thread()
     {
@@ -835,7 +946,6 @@ public abstract class WasmEngineContract
         { "throw", "exception handling" },
         { "gc-type", "GC" },
         { "gc-opcode", "GC" },
-        { "tail-call", "tail calls" },
     };
 
     [Theory]
@@ -854,8 +964,7 @@ public abstract class WasmEngineContract
             "exception-tag" => [.. header, .. typeVoid, 0x0D, 0x03, 0x01, 0x00, 0x00],
             "throw" => [.. header, .. typeVoid, .. Body(0x08, 0x00)],
             "gc-type" => [.. header, 0x01, 0x03, 0x01, 0x5E, 0x7F],
-            "gc-opcode" => [.. header, .. typeVoid, .. Body(0xFB, 0x1C)],
-            _ => [.. header, .. typeVoid, .. Body(0x12, 0x00)],
+            _ => [.. header, .. typeVoid, .. Body(0xFB, 0x1C)],
         };
 
         var error = Assert.Throws<WasmCompileError>(() => CreateEngine().Compile(bytes));

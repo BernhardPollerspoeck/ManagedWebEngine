@@ -307,6 +307,10 @@ public sealed class WasmCode
 
     public WasmCode CallIndirect(int type, int table = 0) => Op(0x11).U32((uint)type).U32((uint)table);
 
+    public WasmCode ReturnCall(int function) => Op(0x12).U32((uint)function);
+
+    public WasmCode ReturnCallIndirect(int type, int table = 0) => Op(0x13).U32((uint)type).U32((uint)table);
+
     /// <summary>block, loop or if with an empty block type (0x40), a value type byte, or a type index.</summary>
     public WasmCode Block(byte blockType = 0x40) => Op(0x02, blockType);
 

@@ -64,8 +64,8 @@ internal sealed class FunctionCompiler
     private WasmReader _reader = null!;
     private int _offset;
 
-    /// <param name="enterAndLeave">Whether the body counts its own call depth and checks the stack (false for the body of a
-    /// large-frame function, whose wrapper does that).</param>
+    /// <param name="enterAndLeave">Whether the body enters its own call depth and checks the stack (false for the body of a
+    /// large-frame function, whose wrapper does that); every body leaves its call depth itself.</param>
     public FunctionCompiler(
         ModuleInfo module, HashSet<uint> declaredReferences, int functionIndex, ILGenerator? il, IReadOnlyList<MethodInfo?>? methods,
         bool enterAndLeave = true)
@@ -427,10 +427,8 @@ internal sealed class FunctionCompiler
 
     private void Epilogue(WasmValueType[] results)
     {
-        if (_enterAndLeave)
-        {
-            Call(nameof(Ops.Leave));
-        }
+        // The body of a large-frame function leaves too: its wrapper tail-calls it and has no code after the call.
+        Call(nameof(Ops.Leave));
         if (results.Length == 1)
         {
             Load(0, results[0]);
@@ -510,6 +508,45 @@ internal sealed class FunctionCompiler
                 Store(baseHeight + i, type.Results[i]);
             }
         }
+    }
+
+    /// <summary>
+    /// return_call and return_call_indirect: the callee's results must be the function's results. The caller leaves its
+    /// call depth first and calls with the IL tail. prefix, which the runtime always honours on the platforms .NET runs on
+    /// (a jump where the arguments fit the caller's frame, its tail call helpers otherwise), so the stack stays constant.
+    /// </summary>
+    private void ReturnCall(WasmFunctionType type, Action prefix, Action invoke)
+    {
+        var results = _frames[0].Results;
+        if (!type.Results.SequenceEqual(results))
+        {
+            throw Invalid("type mismatch");
+        }
+
+        var emit = Emitting;
+        var parameters = type.Parameters;
+        var baseHeight = _stack.Count - parameters.Count;
+        for (var i = parameters.Count - 1; i >= 0; i--)
+        {
+            Pop(parameters[i]);
+        }
+
+        if (emit)
+        {
+            // The body of a large-frame function leaves too: its wrapper tail-calls it (EmitLargeFrameWrapper).
+            Call(nameof(Ops.Leave));
+            prefix();
+            for (var i = 0; i < parameters.Count; i++)
+            {
+                Load(baseHeight + i, parameters[i]);
+            }
+
+            IL.Emit(OpCodes.Tailcall);
+            invoke();
+            IL.Emit(OpCodes.Ret);
+        }
+
+        SetUnreachable();
     }
 
     private void Instruction()
@@ -816,9 +853,64 @@ internal sealed class FunctionCompiler
 
             case 0x06 or 0x07 or 0x08 or 0x09 or 0x0A or 0x18 or 0x19 or 0x1F:
                 throw WasmReader.Unsupported("exception handling", _offset);
-            case 0x12 or 0x13 or 0x15:
-                throw WasmReader.Unsupported("tail calls", _offset);
-            case 0x14 or 0xD3 or 0xD4 or 0xD5 or 0xD6 or 0xFB:
+            case 0x12:
+            {
+                var index = _reader.U32();
+                if (index >= _module.Functions.Count)
+                {
+                    throw Invalid("unknown function");
+                }
+
+                var type = _module.Functions[(int)index];
+                if (index < _module.ImportedFunctions)
+                {
+                    var delegateType = Signatures.DelegateType(type);
+                    ReturnCall(type, () =>
+                    {
+                        LoadElement(FunctionsField, index);
+                        IL.Emit(OpCodes.Ldfld, TypedField);
+                        IL.Emit(OpCodes.Castclass, delegateType);
+                    }, () => IL.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!));
+                }
+                else
+                {
+                    ReturnCall(type, () => IL.Emit(OpCodes.Ldarg_0), () => IL.Emit(OpCodes.Call, _methods![(int)index]!));
+                }
+
+                break;
+            }
+
+            case 0x13:
+            {
+                var typeIndex = _reader.U32();
+                var tableIndex = _reader.U32();
+                var table = TableType(tableIndex);
+                if (typeIndex >= _module.Types.Count)
+                {
+                    throw Invalid("unknown type");
+                }
+
+                if (table.ElementType != WasmValueType.FuncRef)
+                {
+                    throw Invalid("type mismatch");
+                }
+
+                var type = _module.Types[(int)typeIndex];
+                var indexHeight = _stack.Count - 1;
+                Pop(I32);
+                var delegateType = Signatures.DelegateType(type);
+                ReturnCall(type, () =>
+                {
+                    LoadElement(TablesField, tableIndex);
+                    Load(indexHeight, I32);
+                    LoadElement(TypesField, typeIndex);
+                    Call(nameof(Ops.ResolveIndirect));
+                    IL.Emit(OpCodes.Castclass, delegateType);
+                }, () => IL.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!));
+                break;
+            }
+
+            case 0x14 or 0x15 or 0xD3 or 0xD4 or 0xD5 or 0xD6 or 0xFB:
                 throw WasmReader.Unsupported("GC", _offset);
             case 0xFD:
                 throw WasmReader.Unsupported("SIMD", _offset);

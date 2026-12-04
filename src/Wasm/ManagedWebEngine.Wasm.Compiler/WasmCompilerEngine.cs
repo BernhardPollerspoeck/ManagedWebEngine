@@ -5,7 +5,7 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// <summary>
 /// The WebAssembly engine on an own compiler to IL: each function becomes a <see cref="DynamicMethod"/> (collected with
 /// its module) that RyuJIT compiles to machine code on its first call. WebAssembly 2.0 (MVP, bulk memory, reference
-/// types, multi-value, sign extension, non-trapping float-to-int); SIMD, exceptions, threads, GC and tail calls are
+/// types, multi-value, sign extension, non-trapping float-to-int) and tail calls; SIMD, exceptions, threads and GC are
 /// rejected with a <see cref="WasmCompileError"/> of kind <see cref="WasmCompileErrorKind.Unsupported"/>.
 /// </summary>
 public sealed class WasmCompilerEngine : IWasmEngine
@@ -63,8 +63,10 @@ public sealed class WasmCompilerEngine : IWasmEngine
             il.Emit(OpCodes.Ldarg, i);
         }
 
+        // A tail call (the body leaves the call depth itself): a body that tail-calls its own wrapper (return_call of a
+        // recursive large-frame function) keeps the stack constant.
+        il.Emit(OpCodes.Tailcall);
         il.Emit(OpCodes.Call, body);
-        il.Emit(OpCodes.Call, typeof(Ops).GetMethod(nameof(Ops.Leave))!);
         il.Emit(OpCodes.Ret);
     }
 
