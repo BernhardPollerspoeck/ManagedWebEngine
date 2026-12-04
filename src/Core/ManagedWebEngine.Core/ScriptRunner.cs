@@ -560,6 +560,12 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         if (result.Error is { } error)
         {
             var text = error.Kind == ScriptErrorKind.Limit ? error.Message : $"Uncaught {error.Message}";
+            // A WebAssembly trap shows the stack of the call that trapped (#1253).
+            if (error.Name == "RuntimeError" && error.Stack is { Length: > 0 } stack)
+            {
+                text += "\n" + stack.TrimEnd();
+            }
+
             _console(ConsoleLevel.Error, text, error.Url, error.Line);
             _worker?.ReportError(error with { Message = text });
         }

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>WebAssembly: a Mandelbrot computed by a module</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #f4f4f8; }
+  #status { position: absolute; left: 20px; top: 20px; width: 320px; height: 40px; background: rgb(255, 0, 0); color: white;
+            display: flex; align-items: center; justify-content: center; text-align: center; }
+  #status.done { background: rgb(0, 128, 0); }
+  canvas { position: absolute; left: 20px; top: 80px; }
+  #result { position: absolute; left: 20px; top: 300px; margin: 0; font: 14px monospace; }
+</style>
+</head>
+<body>
+<!-- A console page for testers (#1253): a WebAssembly module
+     computes a Mandelbrot set into its memory; the page
+     reads the memory through Memory.buffer and draws it into the canvas. Compiled and instantiated synchronously, so the
+     image is there when the page has loaded. The box turns green when the module ran. -->
+<div id="status">not computed yet</div>
+<canvas id="canvas" width="320" height="200"></canvas>
+<p id="result"></p>
+<script>
+  const status = document.getElementById('status');
+  try {
+    const bytes = Uint8Array.from(atob('AGFzbQEAAAABBwFgA39/fwADAgEABQMBAAQHEwIGbWVtb3J5AgAGcmVuZGVyAAAKugIBtwIDA38FfAF/AkADQCAEIAFODQFBACEDAkADQCADIABODQEgA7cgALejRAAAAAAAAAxAokQAAAAAAAAEQKEhBiAEtyABt6NEMzMzMzMzA0CiRDMzMzMzM/M/oSEHRAAAAAAAAAAAIQhEAAAAAAAAAAAhCUEAIQUCQANAIAUgAk4NASAIIAiiIAkgCaKgRAAAAAAAABBAZA0BIAggCKIgCSAJoqEgBqAhCkQAAAAAAAAAQCAIoiAJoiAHoCEJIAohCCAFQQFqIQUMAAsLIAQgAGwgA2pBBGwhCyAFIAJOBEAgC0GAgIB4NgIABSALIAVBCWxB/wFxOgAAIAsgBUEDbEH/AXE6AAEgC0H/ASAFQQVsQf8BcWs6AAIgC0H/AToAAwsgA0EBaiEDDAALCyAEQQFqIQQMAAsLCw=='), (c) => c.charCodeAt(0));
+    const module = new WebAssembly.Module(bytes);
+    const instance = new WebAssembly.Instance(module, {});
+    const { memory, render } = instance.exports;
+    const width = 320, height = 200;
+    render(width, height, 64);
+    const pixels = new Uint8ClampedArray(memory.buffer, 0, width * height * 4);
+    const context = document.getElementById('canvas').getContext('2d');
+    context.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
+    document.getElementById('result').textContent = 'validate: ' + WebAssembly.validate(bytes) + ', exports: '
+      + WebAssembly.Module.exports(module).map((e) => e.name + ' (' + e.kind + ')').join(', ') + ', memory: '
+      + memory.buffer.byteLength + ' bytes';
+    status.textContent = 'WebAssembly works';
+    status.className = 'done';
+  } catch (e) {
+    status.textContent = 'failed: ' + e.name + ' ' + e.message;
+  }
+</script>
+</body>
+</html>
