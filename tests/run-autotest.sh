@@ -59,6 +59,7 @@ fi
 if [ -z "$webgpu_adapter" ]; then
   export MANAGEDWEBENGINE_REFERENCE_VARIANT=no-adapter
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract")
+  left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.IpcWgpuGpuContract")
 fi
 dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress \
   --results-directory "$results/trx" --report-xunit-trx \
@@ -270,7 +271,7 @@ report="$results/report.md"
   if [ -n "$webgpu_adapter" ]; then
     echo "WebGPU: the GPU contract tests and the \`webgpu\` reference pages ran on the adapter \`$webgpu_adapter\`, found through $webgpu_driver."
   else
-    echo "Left out by name: \`ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract\` (the WebGPU contract tests against wgpu): the engine finds no WebGPU adapter on this machine (no Vulkan or GL driver that wgpu can use, and no SwiftShader of Playwright's Chromium). The WebGPU binding tests (\`GpuTests\`, over a test double) and \`WgpuGpuWithoutAdapterTests\` run, and the \`webgpu\` reference pages are compared with their no-adapter references (\`<page>.no-adapter.png\`)."
+    echo "Left out by name: \`ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract\` and \`ManagedWebEngine.Contracts.Tests.Gpu.IpcWgpuGpuContract\` (the WebGPU contract tests against wgpu, directly and through the GPU process's proxies): the engine finds no WebGPU adapter on this machine (no Vulkan or GL driver that wgpu can use, and no SwiftShader of Playwright's Chromium). The WebGPU binding tests (\`GpuTests\`, over a test double) and \`WgpuGpuWithoutAdapterTests\` run, and the \`webgpu\` reference pages are compared with their no-adapter references (\`<page>.no-adapter.png\`)."
   fi
   # WebGL's integration tests (#1220) need Mesa's EGL and GLES (llvmpipe); without them they are skipped.
   if ! ldconfig -p 2> /dev/null | grep -q 'libEGL.so.1' || ! ldconfig -p 2> /dev/null | grep -q 'libGLESv2.so.2'; then

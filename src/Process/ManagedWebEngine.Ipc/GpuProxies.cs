@@ -864,6 +864,10 @@ internal sealed class CanvasContextProxy(GpuChannel channel, int id, int width, 
     private (string Format, uint Usage)? _configuration;
     private TextureProxy? _current;
 
+    // The texture of the last frame keeps its handle one frame longer: a script that still uses it gets the validation error
+    // of a destroyed texture, as in this process.
+    private TextureProxy? _previous;
+
     public int Width { get; private set; } = width;
 
     public int Height { get; private set; } = height;
@@ -917,12 +921,14 @@ internal sealed class CanvasContextProxy(GpuChannel channel, int id, int width, 
 
     private void ReleaseCurrent()
     {
-        _current?.Release();
+        _previous?.Release();
+        _previous = _current;
         _current = null;
     }
 
     public override void Dispose()
     {
+        ReleaseCurrent();
         ReleaseCurrent();
         base.Dispose();
     }

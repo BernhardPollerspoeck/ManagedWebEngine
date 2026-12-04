@@ -99,8 +99,8 @@ public sealed class DependencyRuleTests
         var renderer = Projects["ManagedWebEngine.Renderer"];
 
         Assert.Equal(
-            ["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions",
-                "ManagedWebEngine.Sandbox.Linux"],
+            ["ManagedWebEngine.Gpu.Abstractions", "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Images.Abstractions",
+                "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions", "ManagedWebEngine.Sandbox.Linux"],
             ipc.ProjectReferences.Order());
         Assert.Empty(ipc.PackageReferences);
         Assert.False(ipc.IsHost);

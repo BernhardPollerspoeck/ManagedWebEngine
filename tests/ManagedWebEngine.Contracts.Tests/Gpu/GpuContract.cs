@@ -300,3 +300,51 @@ public sealed class WgpuGpuWithoutAdapterTests
         Assert.Equal("bgra8unorm", gpu.PreferredCanvasFormat);
     }
 }
+
+/// <summary>
+/// The GPU contract through the GPU process's proxies (#1222): the renderer's <see cref="ManagedWebEngine.Ipc.GpuClient"/>
+/// over a real connection to the GPU process's server, which runs wgpu-native in this test process.
+/// </summary>
+public sealed class IpcWgpuGpuContract : GpuContract
+{
+    protected override IGpu CreateGpu() => new ProxiedGpu(new WgpuGpu(), null);
+}
+
+/// <summary>A GPU process's server on a socket of its own and the renderer's client connected to it; disposing ends both.</summary>
+internal sealed class ProxiedGpu : IGpu, IWebGlBackend, IDisposable
+{
+    private readonly CancellationTokenSource _stop = new();
+    private readonly string _directory = Directory.CreateTempSubdirectory("mwe-gpu-").FullName;
+    private readonly IDisposable? _backend;
+    private readonly Task _serving;
+
+    public ProxiedGpu(IGpu? gpu, IWebGlBackend? webGl)
+    {
+        _backend = gpu as IDisposable;
+        var endpoint = ManagedWebEngine.Ipc.IpcTransport.NewEndpoint(_directory, "gpu.sock");
+        var listening = new TaskCompletionSource();
+        _serving = ManagedWebEngine.Ipc.GpuServer.ServeAsync(gpu, webGl, endpoint, () => listening.TrySetResult(), _stop.Token);
+        listening.Task.Wait(TimeSpan.FromSeconds(10));
+        Client = new ManagedWebEngine.Ipc.GpuClient(() => ManagedWebEngine.Ipc.IpcTransport.ConnectAsync(endpoint).GetAwaiter().GetResult(), _directory);
+    }
+
+    public ManagedWebEngine.Ipc.GpuClient Client { get; }
+
+    public string PreferredCanvasFormat => Client.PreferredCanvasFormat;
+
+    public IGpuAdapter? RequestAdapter(GpuRequestAdapterOptions options) => Client.RequestAdapter(options);
+
+    public IGpuCanvasContext CreateCanvasContext(int width, int height) => Client.CreateCanvasContext(width, height);
+
+    public IWebGlContext? CreateContext(int width, int height, WebGlContextAttributes attributes) => Client.CreateContext(width, height, attributes);
+
+    public void Dispose()
+    {
+        Client.Dispose();
+        _stop.Cancel();
+        _serving.Wait(TimeSpan.FromSeconds(10));
+        _backend?.Dispose();
+        _stop.Dispose();
+        Directory.Delete(_directory, recursive: true);
+    }
+}
