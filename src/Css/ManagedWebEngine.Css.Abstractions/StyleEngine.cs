@@ -91,13 +91,14 @@ public readonly record struct SelectionStyle(Color? Color, Color? BackgroundColo
 /// <summary>The content of <see cref="Element.StyleData"/>.</summary>
 public sealed class ElementStyle
 {
-    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null)
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null, ComputedStyle? placeholder = null)
     {
         ArgumentNullException.ThrowIfNull(style);
         Style = style;
         Before = before;
         After = after;
         Selection = selection;
+        Placeholder = placeholder;
     }
 
     public ComputedStyle Style { get; }
@@ -110,6 +111,12 @@ public sealed class ElementStyle
 
     /// <summary>::selection of this element's text: only what a ::selection rule sets; null if no such rule matches (#1183).</summary>
     public SelectionStyle? Selection { get; }
+
+    /// <summary>
+    /// ::placeholder of a text control with a placeholder attribute (#1234): the style its placeholder text is drawn in
+    /// (inherits from the control); null for other elements.
+    /// </summary>
+    public ComputedStyle? Placeholder { get; }
 
     /// <summary>Typed read of the slot, no interface call.</summary>
     public static ElementStyle? Of(Element element) => element.StyleData as ElementStyle;

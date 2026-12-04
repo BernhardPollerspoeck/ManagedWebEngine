@@ -103,6 +103,9 @@ internal static class Forms
             {
                 StateOf(other).Checked = false;
             }
+
+            // :indeterminate, :valid and :invalid of a radio button follow its whole group (#1234).
+            other.NoteFormStateChanged();
         }
     }
 

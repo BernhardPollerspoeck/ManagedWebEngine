@@ -7,7 +7,8 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// <summary>
 /// Maps an AngleSharp selector to the own selector model through <see cref="ISelectorVisitor"/>.
 /// Returns null for selectors the own model cannot express (unknown pseudo-classes or pseudo-elements,
-/// namespace prefixes other than <c>*</c> and none), which drops the rule, as the selector grammar says.
+/// namespace prefixes other than <c>*</c> and none), which drops the rule, as the selector grammar says. The selectors
+/// AngleSharp cannot keep arrive as classes of <see cref="SelectorEncoding"/> and are parsed here (#1234).
 /// </summary>
 internal static class SelectorMapper
 {
@@ -15,7 +16,7 @@ internal static class SelectorMapper
 
     public static SelectorList? Parse(string text)
     {
-        var selector = Parser.ParseSelector(text);
+        var selector = Parser.ParseSelector(SelectorEncoding.EncodeSelector(text));
         return selector is null ? null : Map(selector);
     }
 
@@ -65,7 +66,132 @@ internal static class SelectorMapper
 
         public void Id(string value) => Result = Simple(new IdSelector(value));
 
-        public void Class(string name) => Result = Simple(new ClassSelector(name));
+        public void Class(string name) => Result = SelectorEncoding.Decode(name) is { } original
+            ? Decoded(original)
+            : Simple(new ClassSelector(name));
+
+        // The original text of an encoded pseudo-class or pseudo-element: "::placeholder", ":user-valid", ":user-invalid",
+        // ":lang(...)" or ":has(...)".
+        private static Node? Decoded(string original)
+        {
+            var text = original.ToLowerInvariant();
+            if (text == "::placeholder")
+            {
+                return new CompoundNode([], Css.PseudoElement.Placeholder);
+            }
+
+            if (text is ":user-valid" or ":user-invalid")
+            {
+                return Simple(new PseudoClassSelector(text == ":user-valid" ? Css.PseudoClass.UserValid : Css.PseudoClass.UserInvalid, null, null));
+            }
+
+            var open = original.IndexOf('(', StringComparison.Ordinal);
+            var argument = original[(open + 1)..^1];
+            return text.StartsWith(":lang(", StringComparison.Ordinal) ? Lang(argument) : Has(argument);
+        }
+
+        // :lang(): a comma-separated list of language ranges, identifiers or strings (Selectors 4, 7.2).
+        private static Node? Lang(string argument)
+        {
+            var ranges = new List<string>();
+            foreach (var part in SplitTopLevel(argument))
+            {
+                var range = part.Trim();
+                if (range.Length >= 2 && range[0] is '"' or '\'' && range[^1] == range[0])
+                {
+                    range = range[1..^1];
+                }
+
+                range = range.Replace("\\", string.Empty, StringComparison.Ordinal);
+                if (range.Length == 0 && part.Trim().Length == 0)
+                {
+                    return null;
+                }
+
+                ranges.Add(range);
+            }
+
+            return ranges.Count == 0 ? null : Simple(new PseudoClassSelector(Css.PseudoClass.Lang, null, null) { Values = ranges });
+        }
+
+        // :has(): a list of relative selectors (Selectors 4, 4.5), each with its leading combinator (descendant if none). The
+        // list is unforgiving: one invalid relative selector drops it. No pseudo-elements and no :has() inside.
+        private static Node? Has(string argument)
+        {
+            var selectors = new List<ComplexSelector>();
+            foreach (var part in SplitTopLevel(argument))
+            {
+                var text = part.Trim();
+                var leading = Css.Combinator.Descendant;
+                if (text.Length > 0 && text[0] is '>' or '+' or '~')
+                {
+                    leading = text[0] switch { '>' => Css.Combinator.Child, '+' => Css.Combinator.NextSibling, _ => Css.Combinator.SubsequentSibling };
+                    text = text[1..].TrimStart();
+                }
+
+                if (text.Length == 0 || Parse(text) is not { Selectors: [var selector] }
+                    || selector.PseudoElement != Css.PseudoElement.None || ContainsHas(selector))
+                {
+                    return null;
+                }
+
+                selectors.Add(new ComplexSelector(selector.Compounds, selector.Combinators) { Leading = leading });
+            }
+
+            return selectors.Count == 0 ? null : Simple(new PseudoClassSelector(Css.PseudoClass.Has, null, new SelectorList(selectors)));
+        }
+
+        private static bool ContainsHas(ComplexSelector selector) =>
+            selector.Compounds.Any(c => c.Simple.Any(s => s is PseudoClassSelector p
+                && (p.Kind == Css.PseudoClass.Has || p.Argument is { } inner && inner.Selectors.Any(ContainsHas))));
+
+        // Splits at the commas outside parentheses, brackets and strings.
+        private static List<string> SplitTopLevel(string text)
+        {
+            var parts = new List<string>();
+            var depth = 0;
+            var start = 0;
+            char quote = '\0';
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (quote != '\0')
+                {
+                    if (c == '\\')
+                    {
+                        i++;
+                    }
+                    else if (c == quote)
+                    {
+                        quote = '\0';
+                    }
+                }
+                else if (c is '"' or '\'')
+                {
+                    quote = c;
+                }
+                else if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c is '(' or '[')
+                {
+                    depth++;
+                }
+                else if (c is ')' or ']')
+                {
+                    depth--;
+                }
+                else if (c == ',' && depth == 0)
+                {
+                    parts.Add(text[start..i]);
+                    start = i + 1;
+                }
+            }
+
+            parts.Add(text[start..]);
+            return parts;
+        }
 
         public void Attribute(string name, string op, string? value)
         {
@@ -108,6 +234,21 @@ internal static class SelectorMapper
                     "focus" => Css.PseudoClass.Focus,
                     "focus-visible" => Css.PseudoClass.FocusVisible,
                     "focus-within" => Css.PseudoClass.FocusWithin,
+                    "checked" => Css.PseudoClass.Checked,
+                    "indeterminate" => Css.PseudoClass.Indeterminate,
+                    "default" => Css.PseudoClass.Default,
+                    "disabled" => Css.PseudoClass.Disabled,
+                    "enabled" => Css.PseudoClass.Enabled,
+                    "required" => Css.PseudoClass.Required,
+                    "optional" => Css.PseudoClass.Optional,
+                    "read-only" => Css.PseudoClass.ReadOnly,
+                    "read-write" => Css.PseudoClass.ReadWrite,
+                    "placeholder-shown" => Css.PseudoClass.PlaceholderShown,
+                    "valid" => Css.PseudoClass.Valid,
+                    "invalid" => Css.PseudoClass.Invalid,
+                    "in-range" => Css.PseudoClass.InRange,
+                    "out-of-range" => Css.PseudoClass.OutOfRange,
+                    "target" => Css.PseudoClass.Target,
                     _ => Css.PseudoClass.Unknown,
                 };
                 Result = kind == Css.PseudoClass.Unknown ? null : Simple(new PseudoClassSelector(kind, null, null));
@@ -116,6 +257,22 @@ internal static class SelectorMapper
 
             var name = text[..open].ToLowerInvariant();
             var argumentText = text[(open + 1)..^1];
+            if (name == "dir")
+            {
+                // :dir(ltr) and :dir(rtl); another identifier is valid but never matches (Selectors 4, 7.1).
+                var direction = argumentText.Trim().ToLowerInvariant();
+                Result = direction.Length == 0 || direction.Any(c => !(char.IsLetterOrDigit(c) || c is '-' or '_'))
+                    ? null
+                    : Simple(new PseudoClassSelector(Css.PseudoClass.Dir, null, null) { Values = [direction] });
+                return;
+            }
+
+            if (name == "lang")
+            {
+                Result = Lang(argumentText);
+                return;
+            }
+
             Css.PseudoClass? functional = name switch
             {
                 "not" => Css.PseudoClass.Not,
