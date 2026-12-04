@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// type), so the IL evaluation stack is empty between instructions and branches only copy the label's values into the
 /// target slots; RyuJIT keeps those locals in registers.
 /// </summary>
-internal sealed class FunctionCompiler
+internal sealed partial class FunctionCompiler
 {
     private enum FrameKind
     {
@@ -333,6 +333,7 @@ internal sealed class FunctionCompiler
         WasmValueKind.I64 => "I64",
         WasmValueKind.F32 => "F32",
         WasmValueKind.F64 => "F64",
+        WasmValueKind.V128 => "V128",
         _ => "Ref",
     };
 
@@ -821,7 +822,8 @@ internal sealed class FunctionCompiler
             case 0x14 or 0xD3 or 0xD4 or 0xD5 or 0xD6 or 0xFB:
                 throw WasmReader.Unsupported("GC", _offset);
             case 0xFD:
-                throw WasmReader.Unsupported("SIMD", _offset);
+                Simd();
+                break;
             case 0xFE:
                 throw WasmReader.Unsupported("threads (atomics)", _offset);
 
@@ -1020,7 +1022,7 @@ internal sealed class FunctionCompiler
         {
             var second = PopAny();
             var first = PopAny();
-            if (first is { IsReference: true } || second is { IsReference: true } || first is { Kind: WasmValueKind.V128 })
+            if (first is { IsReference: true } || second is { IsReference: true })
             {
                 throw Invalid("type mismatch");
             }

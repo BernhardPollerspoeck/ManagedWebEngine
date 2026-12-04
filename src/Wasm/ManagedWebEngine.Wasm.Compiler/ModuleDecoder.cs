@@ -8,7 +8,7 @@ internal enum SegmentMode
 }
 
 /// <summary>A constant expression of WebAssembly 2.0: one instruction (its opcode and immediate) before end.</summary>
-internal readonly record struct ConstExpr(byte Opcode, long Value, uint Index, WasmValueType Type, int Offset);
+internal readonly record struct ConstExpr(byte Opcode, long Value, uint Index, WasmValueType Type, int Offset, long High = 0);
 
 internal sealed record GlobalDefinition(WasmGlobalType Type, ConstExpr Init);
 
@@ -382,6 +382,7 @@ internal static class ModuleDecoder
             0xD0 => new ConstExpr(opcode, 0, 0, reader.HeapType(), offset),
             0xD2 => new ConstExpr(opcode, 0, reader.U32(), WasmValueType.FuncRef, offset),
             0x23 => new ConstExpr(opcode, 0, reader.U32(), default, offset),
+            0xFD => ReadV128Const(reader, offset),
             0x0B => throw WasmReader.Invalid("type mismatch", offset),
             _ => throw WasmReader.Invalid("constant expression required", offset),
         };
@@ -392,6 +393,28 @@ internal static class ModuleDecoder
         }
 
         return expr;
+    }
+
+    /// <summary>v128.const in a constant expression: the sub-opcode 12 and its 16 bytes.</summary>
+    private static ConstExpr ReadV128Const(WasmReader reader, int offset)
+    {
+        if (reader.U32() != 12)
+        {
+            throw WasmReader.Invalid("constant expression required", offset);
+        }
+
+        long low = 0, high = 0;
+        for (var i = 0; i < 8; i++)
+        {
+            low |= (long)reader.Byte() << (8 * i);
+        }
+
+        for (var i = 0; i < 8; i++)
+        {
+            high |= (long)reader.Byte() << (8 * i);
+        }
+
+        return new ConstExpr(0xFD, low, 0, WasmValueType.V128, offset, high);
     }
 
     private static ElementSegment ReadElementSegment(WasmReader reader)

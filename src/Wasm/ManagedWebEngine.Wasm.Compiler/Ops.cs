@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// segments, and the numeric operations whose semantics the CLR's opcodes do not give directly. Small ones are inlined
 /// by RyuJIT into the compiled functions.
 /// </summary>
-internal static unsafe class Ops
+internal static unsafe partial class Ops
 {
     /// <summary>The deepest WebAssembly call stack of a thread, over all instances.</summary>
     public const int MaximumDepth = 20000;
