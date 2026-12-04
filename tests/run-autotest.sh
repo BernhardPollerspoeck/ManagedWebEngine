@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds the solution, runs every test project and writes a Markdown summary.
-# Usage: tests/run-autotest.sh [--test262] [--wpt-testharness-all] [results-folder]   (default: artifacts/autotest)
+# Usage: tests/run-autotest.sh [--test262] [--wpt-testharness-all] [--speedometer] [results-folder]   (default: artifacts/autotest)
 #   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it).
 #   --wpt-testharness-all  runs every vendored WPT testharness.js page instead of the dom/events subset (long; nightly).
+#   --speedometer          also runs Speedometer 3 in the engine and in Playwright's Chromium (long; nightly).
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
 set -uo pipefail
@@ -10,10 +11,12 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 run_test262=0
 testharness_all=0
+run_speedometer=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --test262) run_test262=1; shift ;;
     --wpt-testharness-all) testharness_all=1; shift ;;
+    --speedometer) run_speedometer=1; shift ;;
     *) break ;;
   esac
 done
@@ -98,6 +101,17 @@ if [ "$run_test262" -eq 1 ]; then
     tests/data/test262 "$results/test262" tests/ManagedWebEngine.Conformance.Test262/baseline.txt \
     2>&1 | tee "$results/test262.log"
   test262_status=${PIPESTATUS[0]}
+fi
+
+# Speedometer 3 (tests/data/speedometer), only with --speedometer: each default workload in a fresh page of the engine and
+# of Playwright's Chromium (when installed), from a local server; scores and per-workload results into report.md, never
+# the exit code.
+speedometer_status=0
+if [ "$run_speedometer" -eq 1 ]; then
+  dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- \
+    tests/data/speedometer "$results/speedometer" \
+    2>&1 | tee "$results/speedometer.log"
+  speedometer_status=${PIPESTATUS[0]}
 fi
 
 # Acid2: test.html#top and reference.html of tests/data/acid/acid2 from the WPT runner's local server, compared pixel by
@@ -238,6 +252,16 @@ report="$results/report.md"
       echo "## test262"
       echo
       echo "The test262 suite did not run (exit code $test262_status). See \`test262.log\`."
+    fi
+    echo
+  fi
+  if [ "$run_speedometer" -eq 1 ]; then
+    if [ "$speedometer_status" -eq 0 ] && [ -f "$results/speedometer/summary.md" ]; then
+      cat "$results/speedometer/summary.md"
+    else
+      echo "## Speedometer 3"
+      echo
+      echo "Speedometer did not run (exit code $speedometer_status). See \`speedometer.log\`."
     fi
     echo
   fi
