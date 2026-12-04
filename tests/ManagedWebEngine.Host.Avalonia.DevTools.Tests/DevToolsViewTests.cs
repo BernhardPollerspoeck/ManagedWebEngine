@@ -220,14 +220,6 @@ public sealed class DevToolsViewTests
         Assert.Equal(count, engine.Sent.Count);
     });
 
-    [Theory]
-    [InlineData("https://site.test/css/site.css?v=2", 7, CssRuleOrigin.Author, "site.css:7")]
-    [InlineData("data:text/html,...", 3, CssRuleOrigin.Author, "(inline):3")]
-    [InlineData("about:blank", 0, CssRuleOrigin.UserAgent, "user agent stylesheet")]
-    [InlineData("https://site.test/", 0, CssRuleOrigin.StyleAttribute, "style attribute")]
-    public void Source_text_names_the_sheet_and_line(string source, int line, CssRuleOrigin origin, string expected) =>
-        Assert.Equal(expected, DevToolsView.SourceText(new MatchedCssRule("p", source, line, origin)));
-
     private static void LoadToParagraph(DevToolsView view, ScriptedEngineConnection engine)
     {
         var open = Assert.IsType<GetDomChildren>(engine.Sent[1]);

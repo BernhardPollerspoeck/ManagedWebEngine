@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Host.DevTools</RootNamespace>
+    <Description>The framework-neutral core of ManagedWebEngine's F12 inspector: observable models and commands of the Elements, Console, Network and Sources tabs over the host messages of an engine connection, with no UI types, so Avalonia, WPF and WinForms views bind to the same logic.</Description>
+    <PackageTags>browser;web-engine;devtools;inspector</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.DevTools.Core.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's own README instead of the repository's. -->
+    <None Remove="$(MSBuildThisFileDirectory)..\..\..\README.md" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+  </ItemGroup>
+</Project>
