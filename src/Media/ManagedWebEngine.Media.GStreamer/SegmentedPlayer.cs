@@ -53,6 +53,13 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
 
     public event EventHandler<MediaPlayerEvent>? EventRaised;
 
+    /// <summary>
+    /// The lock of the player's state and of its track buffers' segments: the engine thread appends and removes under it,
+    /// the backend's event thread (GStreamer's bus, Media Foundation's notify thread) reads them under it on Ended and when
+    /// it opens a new snapshot. Reentrant.
+    /// </summary>
+    internal Lock SyncRoot => _lock;
+
     public double Rate
     {
         get { lock (_lock) { return _rate; } }
@@ -566,7 +573,16 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
     /// <summary>The duration in the latest initialization segment (mehd, else mvhd); 0 if none.</summary>
     public double InitDuration => _init?.Duration ?? 0;
 
-    public IReadOnlyList<MediaTimeRange> Buffered => BufferedList();
+    public IReadOnlyList<MediaTimeRange> Buffered
+    {
+        get
+        {
+            lock (owner.SyncRoot)
+            {
+                return BufferedList();
+            }
+        }
+    }
 
     public Task AppendAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
     {
@@ -578,8 +594,12 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
 
         try
         {
-            _pending = [.. _pending, .. bytes.Span];
-            Parse();
+            // The segments and the init segment change only under the player's lock: its backend reads them on its own thread.
+            lock (owner.SyncRoot)
+            {
+                _pending = [.. _pending, .. bytes.Span];
+                Parse();
+            }
         }
         catch (InvalidDataException exception)
         {
@@ -594,7 +614,11 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
     public Task RemoveAsync(double start, double end, CancellationToken cancellationToken)
     {
         // At segment granularity: a segment that starts inside the range goes.
-        _segments.RemoveAll(s => s.Start >= start - 0.001 && s.Start < end);
+        lock (owner.SyncRoot)
+        {
+            _segments.RemoveAll(s => s.Start >= start - 0.001 && s.Start < end);
+        }
+
         owner.Changed();
         return Task.CompletedTask;
     }
@@ -605,6 +629,7 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
         _moof = null;
     }
 
+    /// <summary>The buffered ranges; the caller holds the player's lock.</summary>
     public List<MediaTimeRange> BufferedList() => Merge(_segments);
 
     /// <summary>The overlap of two sorted lists of ranges.</summary>

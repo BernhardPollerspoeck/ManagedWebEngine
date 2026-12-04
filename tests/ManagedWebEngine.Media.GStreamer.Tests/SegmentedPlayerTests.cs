@@ -130,6 +130,60 @@ public sealed class SegmentedPlayerTests
     }
 
     [Fact]
+    public async Task Appends_and_removes_on_the_engine_thread_while_the_backend_reports_the_end_on_its_own_thread_do_not_race()
+    {
+        // The real backends raise their events on a thread of their own (GStreamer's bus, Media Foundation's notify thread):
+        // an Ended there reads the segments and copies them into a new snapshot while the page appends the next ones.
+        var players = new List<FakePlayer>();
+        using var player = Create(players);
+        var errors = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+        player.Load();
+        player.Play();
+        var track = player.AddTrack(Type);
+        await track.AppendAsync(Concat(Init(1), Fragment(1, 0, 10)), TestContext.Current.CancellationToken);
+        using var stop = new CancellationTokenSource();
+        var backend = new Thread(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                FakePlayer last;
+                lock (players)
+                {
+                    last = players[^1];
+                }
+
+                try
+                {
+                    last.End();
+                    _ = player.Buffered;
+                }
+                catch (Exception exception)
+                {
+                    errors.Enqueue(exception);
+                }
+            }
+        }) { IsBackground = true, Name = "Fake backend events" };
+        backend.Start();
+
+        for (var i = 1; i <= 400; i++)
+        {
+            await track.AppendAsync(Fragment(1, (ulong)i * 1000, 10), TestContext.Current.CancellationToken);
+            if (i % 20 == 0)
+            {
+                await track.RemoveAsync(0, i - 10, TestContext.Current.CancellationToken);
+            }
+
+            _ = track.Buffered;
+        }
+
+        await stop.CancelAsync();
+        backend.Join();
+
+        Assert.Empty(errors);
+        Assert.True(players.Count > 1, "The backend's Ended never opened a new snapshot.");
+    }
+
+    [Fact]
     public async Task Resetting_the_parser_drops_a_segment_appended_in_part()
     {
         using var player = Create([]);
@@ -211,7 +265,11 @@ public sealed class SegmentedPlayerTests
         var bytes = new byte[source.Length!.Value];
         _ = source.ReadAsync(0, bytes, CancellationToken.None).AsTask().Result;
         var fake = new FakePlayer(bytes);
-        players.Add(fake);
+        lock (players)
+        {
+            players.Add(fake);
+        }
+
         return fake;
     }, type => type.StartsWith("video/mp4", StringComparison.Ordinal) || type.StartsWith("audio/mp4", StringComparison.Ordinal) ? MediaSupport.Maybe : MediaSupport.No,
         new NullSink());
