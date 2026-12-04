@@ -659,7 +659,7 @@ internal sealed class CryptoBindings
           const g = globalThis;
           const define = (name, value) => Object.defineProperty(g, name, { value, writable: true, enumerable: false, configurable: true });
           const tag = (C, name) => Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
-          const later = g.setTimeout;
+          const later = g.queueMicrotask;
           const encoder = new TextEncoder();
           const decoder = new TextDecoder();
           const fail = (name, message) => new DOMException(message, name);
@@ -1138,12 +1138,13 @@ internal sealed class CryptoBindings
             return key;
           }
 
-          // Every method returns a promise; its work runs in a task of the event loop after the arguments were taken.
+          // Every method returns a promise; its work runs on the engine's event loop (a microtask, as the GPU bindings' promises)
+          // after the arguments were taken, so a page's whole chain of operations settles before its next frame.
           function run(prepare, list, count) {
             return new Promise((resolve, reject) => {
               let task;
               try { args(list, count); task = prepare(); } catch (e) { reject(e); return; }
-              later(() => { try { resolve(call(task)); } catch (e) { reject(e); } }, 0);
+              later(() => { try { resolve(call(task)); } catch (e) { reject(e); } });
             });
           }
 

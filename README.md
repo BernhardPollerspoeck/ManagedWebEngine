@@ -49,6 +49,7 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - **Animations:** CSS transitions and `@keyframes` animations.
 - **Forms:** form controls are rendered, text fields can be edited (caret, selection, clipboard).
 - **Scripting:** Jint runs classic scripts (inline, external, `defer`, `async`) and ES modules (`import`, dynamic `import()`, inline import maps) with time, statement, memory and recursion limits; `console`, timers, `queueMicrotask`; first DOM bindings for `document`, nodes, elements, text and selector queries (`querySelector`, `getElementById`, ...). No events and no Window APIs for scripts yet.
+- **Web Crypto:** `crypto.getRandomValues` and `crypto.randomUUID` everywhere; in secure contexts (https, loopback, file) `crypto.subtle` with SHA-1/256/384/512, HMAC, AES-GCM/CBC/CTR/KW, PBKDF2, HKDF, ECDSA and ECDH (P-256, P-384, P-521), RSASSA-PKCS1-v1_5, RSA-PSS and RSA-OAEP: generate, import and export (raw, JWK, SPKI, PKCS #8), encrypt and decrypt, sign and verify, derive, wrap and unwrap, on the runtime's cryptography; keys survive `postMessage` and IndexedDB, in windows and workers.
 - **Networking:** HTTP and HTTPS on the runtime's `HttpClient`, an in-memory cookie jar (RFC 6265bis), an in-memory HTTP cache (RFC 9111 subset), a proxy per page.
 - **Accessibility:** an accessibility tree with roles (HTML-AAM, ARIA), accessible names (accname 1.2), states and bounds.
 - **Process model:** the engine can run out of process in its own renderer program (named pipe or Unix domain socket, frames in shared memory).
