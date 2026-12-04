@@ -428,6 +428,11 @@ public class Element : Node
         {
             NodeDocument.CustomElementReactions?.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName, oldValue, newValue);
         }
+
+        if (attribute.NamespaceUri is null && IsHtml && LocalName == HtmlNames.Img && attribute.LocalName is "src" or "srcset")
+        {
+            NodeDocument.ImageSourceChanged?.Invoke(this);
+        }
     }
 
     private void UpdateId(string? newValue)

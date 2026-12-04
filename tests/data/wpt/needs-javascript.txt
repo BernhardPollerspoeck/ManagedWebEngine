@@ -279,3 +279,5 @@ html/dom/elements/global-attributes/lang-attribute.window.js
 html/dom/elements/the-innertext-and-outertext-properties/multiple-text-nodes.window.js
 html/dom/idlharness.any.js
 html/dom/self-origin.any.js
+intersection-observer/idlharness.window.js
+resize-observer/idlharness.window.js

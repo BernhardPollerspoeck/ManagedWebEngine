@@ -996,6 +996,17 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var idsChanged = Canvases.Flush(_top.Descendants().Select(context => context.Document).OfType<Document>().ToHashSet());
         var reuseLayout = !requested && !_needsFrame && !idsChanged && !DocumentsNeedUpdate();
         LayOut(_top, Viewport, reuseLayout);
+        if (RunObservationSteps())
+        {
+            // An observer callback changed a document: the frame shows the change.
+            LayOut(_top, Viewport);
+        }
+
+        if (_top.Document is null || _top.Fragments is null)
+        {
+            return;
+        }
+
         var fragments = _top.Fragments!;
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);

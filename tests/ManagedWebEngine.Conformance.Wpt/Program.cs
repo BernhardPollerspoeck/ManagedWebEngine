@@ -56,8 +56,9 @@ var pages = new ConcurrentDictionary<string, ReftestPage>(StringComparer.Ordinal
 var renders = new ConcurrentDictionary<string, Lazy<Task<Rendering>>>(StringComparer.Ordinal);
 
 // The vendored test directories (README): css/, the JavaScript directories, the canvas subset, html/semantics (with dialog
-// and popovers, #1236), inert (#1236) and shadow-dom (#1243), whose reftests run here too.
-string[] testDirectories = ["css", "dom/nodes", "dom/events", "html/dom", "html/canvas", "html/semantics", "inert", "shadow-dom"];
+// and popovers, #1236), inert (#1236), shadow-dom (#1243) and the observers (#1245), whose reftests run here too.
+string[] testDirectories = ["css", "dom/nodes", "dom/events", "html/dom", "html/canvas", "html/semantics", "inert", "shadow-dom",
+    "intersection-observer", "resize-observer"];
 var tests = testDirectories
     .Select(directory => Path.Combine(wptFolder, directory))
     .Where(Directory.Exists)
