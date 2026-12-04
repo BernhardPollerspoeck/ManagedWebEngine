@@ -23,6 +23,7 @@ public sealed record ComputedStyle
     private TransformList _transform = new([]);
     private FeatureList _fontFeatureSettings = new([]);
     private ValueList<string> _transitionProperty = new(["all"]);
+    private ValueList<string> _containerName = new([]);
     private ValueList<float> _transitionDuration = new([0f]);
     private ValueList<EasingFunction> _transitionTimingFunction = new([EasingFunction.Ease]);
     private ValueList<float> _transitionDelay = new([0f]);
@@ -554,6 +555,14 @@ public sealed record ComputedStyle
     /// </summary>
     public UserSelect UserSelect { get; init; }
 
+    // Containment (ticket #1242)
+
+    /// <summary>Normal, or a query container with size containment on the inline axis (InlineSize) or both axes (Size).</summary>
+    public ContainerType ContainerType { get; init; }
+
+    /// <summary>The container's names for @container; empty for none.</summary>
+    public IReadOnlyList<string> ContainerName { get => _containerName.Items; init => _containerName = new(value); }
+
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
         public IReadOnlyList<string> Items { get; } = items;
@@ -880,3 +889,6 @@ public enum Appearance : byte { Auto, None }
 
 /// <summary>user-select: auto and text make text selectable, none excludes it, all selects the element as a whole.</summary>
 public enum UserSelect : byte { Auto, Text, None, All }
+
+/// <summary>container-type (CSS Conditional 5).</summary>
+public enum ContainerType : byte { Normal, Size, InlineSize }

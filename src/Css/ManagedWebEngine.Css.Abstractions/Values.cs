@@ -113,7 +113,8 @@ public enum WideKeyword : byte { Initial, Inherit, Unset }
 
 public enum ListSeparator : byte { Space, Comma, Slash }
 
-public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q }
+/// <summary>The length units; Cqw to CqMax are the container query units (#1242), resolved by the style engine.</summary>
+public enum LengthUnit : byte { Px, Em, Rem, Ex, Ch, Vw, Vh, VMin, VMax, Pt, Pc, Cm, Mm, In, Q, Cqw, Cqh, Cqi, Cqb, CqMin, CqMax }
 
 public enum AngleUnit : byte { Deg, Rad, Grad, Turn }
 

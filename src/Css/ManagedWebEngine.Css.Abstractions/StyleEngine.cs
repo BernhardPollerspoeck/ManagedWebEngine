@@ -43,6 +43,20 @@ public interface IStyleEngine
     IReadOnlyList<ComputedKeyframe> ResolveKeyframes(Element element, string name) => [];
 
     /// <summary>
+    /// The query containers of the document (elements whose computed container-type is not normal) after the last
+    /// <see cref="UpdateStyles"/> (#1242). Empty for a page without containers, so the pipeline pays nothing for it.
+    /// </summary>
+    IReadOnlyCollection<Element> GetQueryContainers(Document document) => [];
+
+    /// <summary>
+    /// Hands the content-box sizes (CSS px) of the query containers from the last layout to the cascade (#1242): @container
+    /// rules and the container query units of a container's descendants are evaluated against them. Marks the subtrees of
+    /// the containers whose size changed dirty and returns true if styles must be updated again (and then laid out again);
+    /// false if nothing depends on the changed sizes.
+    /// </summary>
+    bool SetContainerSizes(Document document, IReadOnlyDictionary<Element, Size> sizes) => false;
+
+    /// <summary>
     /// True if the media query list matches the environment, evaluated as the cascade evaluates <c>@media</c> (for
     /// <c>matchMedia</c>, #1173). An empty list matches.
     /// </summary>
