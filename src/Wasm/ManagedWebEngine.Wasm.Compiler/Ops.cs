@@ -11,27 +11,87 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// </summary>
 internal static unsafe class Ops
 {
-    /// <summary>The deepest WebAssembly call stack; the CLR stack is also checked every few calls.</summary>
+    /// <summary>The deepest WebAssembly call stack of a thread, over all instances.</summary>
     public const int MaximumDepth = 20000;
+
+    /// <summary>
+    /// The stack every WebAssembly frame keeps free below itself: for the next small frame (at most
+    /// <see cref="LargeFrameBytes"/>), host callbacks, the runtime's helpers and throwing the exhaustion error.
+    /// </summary>
+    public const int ReservedStackBytes = 256 * 1024;
+
+    /// <summary>A function whose estimated frame is larger is entered through a small wrapper that checks the stack for it first.</summary>
+    public const int LargeFrameBytes = 16 * 1024;
+
+    // The call depth and the stack guard belong to the thread, not to an instance: calls between instances (imports,
+    // shared tables) go straight from frame to frame, and a trap unwinds them all. WasmFunction.Invoke, the only way in
+    // from the host, saves the depth and restores it however the call ends.
+    [ThreadStatic]
+    private static int t_depth;
 
     [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Trap(WasmTrapKind kind) => throw new WasmRuntimeError(kind);
 
+    // The lowest address the next frame may reach (stack bottom + reserve); nuint.MaxValue when the bottom is unknown,
+    // so every call takes the slow path and asks the runtime instead.
+    [ThreadStatic]
+    private static nuint t_guard;
+
+    [ThreadStatic]
+    private static bool t_guardKnown;
+
+    [ThreadStatic]
+    private static bool t_prepared;
+
+    public static int Depth
+    {
+        get => t_depth;
+        set => t_depth = value;
+    }
+
+    /// <summary>Asks the stack bounds of the calling thread once; called on every way in from the host.</summary>
+    public static void PrepareThread()
+    {
+        if (t_prepared)
+        {
+            return;
+        }
+
+        var low = StackBounds.QueryLowestAddress();
+        t_guardKnown = low != 0;
+        t_guard = t_guardKnown ? low + ReservedStackBytes : nuint.MaxValue;
+        t_prepared = true;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Enter(Instance instance)
     {
-        var depth = ++instance.Depth;
-        if ((depth & 7) == 0 || instance.Interrupt.IsRequested)
+        byte probe;
+        var depth = ++t_depth;
+        if (depth > MaximumDepth || (nuint)(&probe) < t_guard || instance.Interrupt.IsRequested)
         {
-            CheckEnter(instance, depth);
+            CheckEnter(instance, 0);
         }
     }
 
+    /// <summary>The wrapper of a function with a large frame: checks that the frame and the reserve still fit before the body runs.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void CheckEnter(Instance instance, int depth)
+    public static void EnterLarge(Instance instance, int frameBytes)
     {
-        if (depth > MaximumDepth || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        ++t_depth;
+        CheckEnter(instance, frameBytes);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CheckEnter(Instance instance, int frameBytes)
+    {
+        byte probe;
+        var stack = (nuint)(&probe);
+        var exhausted = t_depth > MaximumDepth || (t_guardKnown
+            ? stack < t_guard + (nuint)frameBytes
+            : !RuntimeHelpers.TryEnsureSufficientExecutionStack() || frameBytes > 64 * 1024);
+        if (exhausted)
         {
             throw new WasmExhaustionError();
         }
@@ -43,7 +103,7 @@ internal static unsafe class Ops
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void Leave(Instance instance) => instance.Depth--;
+    public static void Leave() => t_depth--;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LoopCheck(Instance instance)
@@ -198,7 +258,8 @@ internal static unsafe class Ops
             Trap(WasmTrapKind.NullReference);
         }
 
-        if (!ReferenceEquals(function.Type, expected))
+        // Types of one module are the same object; a function of another module or the host is compared structurally.
+        if (!ReferenceEquals(function.Type, expected) && !function.Type.Equals(expected))
         {
             Trap(WasmTrapKind.IndirectCallTypeMismatch);
         }

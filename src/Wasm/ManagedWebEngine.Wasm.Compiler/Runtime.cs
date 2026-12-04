@@ -86,7 +86,9 @@ internal sealed class Table(WasmTableType type, object? initial) : IWasmTable
     // An implementation limit, so a module cannot ask for an absurd table.
     public const uint MaximumElements = 10_000_000;
 
-    internal object?[] Elements = Filled(checked((int)Math.Min(type.Limits.Minimum, MaximumElements + 1)), initial);
+    internal object?[] Elements = type.Limits.Minimum <= MaximumElements
+        ? Filled((int)type.Limits.Minimum, initial)
+        : throw new ArgumentException($"A table holds at most {MaximumElements} elements.", nameof(type));
 
     public WasmTableType Type { get; } = type;
 
@@ -180,7 +182,7 @@ internal sealed class Global(WasmGlobalType type) : IWasmGlobal
 /// A function: <see cref="Typed"/> is a delegate of the function type's delegate type (see <see cref="Signatures"/>), closed
 /// over its instance or its host thunk. Compiled code calls imports and call_indirect through it.
 /// </summary>
-internal sealed class WasmFunction(WasmFunctionType type, Delegate typed, Instance? owner) : IWasmFunction
+internal sealed class WasmFunction(WasmFunctionType type, Delegate typed) : IWasmFunction
 {
     internal readonly Delegate Typed = typed;
 
@@ -206,7 +208,10 @@ internal sealed class WasmFunction(WasmFunctionType type, Delegate typed, Instan
             boxed[i] = Type.Parameters[i].IsReference ? Values.ToReference(arguments[i], Type.Parameters[i]) : Values.Box(Type.Parameters[i], arguments[i].Bits);
         }
 
-        var depth = owner?.Depth ?? 0;
+        // The way in from the host: the thread's call depth is restored however the call ends (a trap unwinds the frames of
+        // every instance on the way without their epilogues).
+        Ops.PrepareThread();
+        var depth = Ops.Depth;
         object? result;
         try
         {
@@ -219,10 +224,7 @@ internal sealed class WasmFunction(WasmFunctionType type, Delegate typed, Instan
         }
         finally
         {
-            if (owner is not null)
-            {
-                owner.Depth = depth;
-            }
+            Ops.Depth = depth;
         }
 
         return Values.Unpack(Type.Results, result);

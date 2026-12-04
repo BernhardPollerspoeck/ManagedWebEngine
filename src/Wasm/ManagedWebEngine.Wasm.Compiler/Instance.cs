@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection.Emit;
 
@@ -15,7 +14,6 @@ internal sealed class Instance(CompiledModule module, WasmInterrupt interrupt) :
     internal byte[][] Data = [];
     internal object?[][] Elements = [];
     internal WasmFunctionType[] Types = [];
-    internal int Depth;
 
     public IWasmModule Module => module;
 
@@ -25,18 +23,13 @@ internal sealed class Instance(CompiledModule module, WasmInterrupt interrupt) :
 }
 
 /// <summary>
-/// Function types and their CLR shapes. Types are interned, so call_indirect compares them by reference (WebAssembly 2.0
-/// function types are equal when their parameters and results are). A function's delegate type takes its parameters and
-/// returns nothing, its one result, or its results boxed in an object array.
+/// Function types and their CLR shapes. A function's delegate type takes its parameters and returns nothing, its one
+/// result, or its results boxed in an object array: up to 16 parameters a Func/Action of the BCL, beyond that a delegate
+/// type that System.Linq.Expressions creates and keeps itself. Nothing here is cached, so a module and its host
+/// functions leave nothing behind when they are collected.
 /// </summary>
 internal static class Signatures
 {
-    private static readonly ConcurrentDictionary<WasmFunctionType, WasmFunctionType> Canonical = new();
-    private static readonly ConcurrentDictionary<WasmFunctionType, Type> DelegateTypes = new();
-    private static readonly ConcurrentDictionary<WasmFunctionType, DynamicMethod> HostAdapters = new();
-
-    public static WasmFunctionType Canonicalize(WasmFunctionType type) => Canonical.GetOrAdd(type, type);
-
     public static Type ReturnType(WasmFunctionType type) => type.Results.Count switch
     {
         0 => typeof(void),
@@ -46,15 +39,13 @@ internal static class Signatures
 
     public static Type[] ParameterTypes(WasmFunctionType type) => [.. type.Parameters.Select(Values.ClrType)];
 
-    public static Type DelegateType(WasmFunctionType type) =>
-        DelegateTypes.GetOrAdd(Canonicalize(type), t => Expression.GetDelegateType([.. ParameterTypes(t), ReturnType(t)]));
+    public static Type DelegateType(WasmFunctionType type) => Expression.GetDelegateType([.. ParameterTypes(type), ReturnType(type)]);
 
     /// <summary>A delegate of the type's delegate type that boxes the arguments and calls the host callback.</summary>
     public static WasmFunction HostFunction(WasmFunctionType type, WasmHostCallback callback)
     {
-        var canonical = Canonicalize(type);
-        var adapter = HostAdapters.GetOrAdd(canonical, BuildHostAdapter);
-        return new WasmFunction(canonical, adapter.CreateDelegate(DelegateType(canonical), new HostThunk(canonical, callback)), null);
+        var adapter = BuildHostAdapter(type);
+        return new WasmFunction(type, adapter.CreateDelegate(DelegateType(type), new HostThunk(type, callback)));
     }
 
     private static DynamicMethod BuildHostAdapter(WasmFunctionType type)

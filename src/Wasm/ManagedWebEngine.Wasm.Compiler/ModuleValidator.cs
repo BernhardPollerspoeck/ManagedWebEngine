@@ -20,6 +20,12 @@ internal static class ModuleValidator
         foreach (var table in module.Tables)
         {
             CheckLimits(table.Limits, uint.MaxValue, "table size");
+            // The JS API's implementation limit (WebAssembly JavaScript Interface, section 7): an initial size above it
+            // fails the compilation instead of giving a smaller table.
+            if (table.Limits.Minimum > Table.MaximumElements)
+            {
+                throw WasmReader.Invalid($"table size must be at most {Table.MaximumElements} elements", -1);
+            }
         }
 
         if (module.Memories.Count > 1)

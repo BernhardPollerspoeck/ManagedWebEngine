@@ -53,6 +53,7 @@ internal sealed class FunctionCompiler
     private readonly int _functionIndex;
     private readonly ILGenerator? _il;
     private readonly IReadOnlyList<MethodInfo?>? _methods;
+    private readonly bool _enterAndLeave;
     private readonly List<WasmValueType?> _stack = [];
     private readonly List<Frame> _frames = [];
     private readonly Dictionary<(int, Type), LocalBuilder> _slots = [];
@@ -63,14 +64,22 @@ internal sealed class FunctionCompiler
     private WasmReader _reader = null!;
     private int _offset;
 
-    public FunctionCompiler(ModuleInfo module, HashSet<uint> declaredReferences, int functionIndex, ILGenerator? il, IReadOnlyList<MethodInfo?>? methods)
+    /// <param name="enterAndLeave">Whether the body counts its own call depth and checks the stack (false for the body of a
+    /// large-frame function, whose wrapper does that).</param>
+    public FunctionCompiler(
+        ModuleInfo module, HashSet<uint> declaredReferences, int functionIndex, ILGenerator? il, IReadOnlyList<MethodInfo?>? methods,
+        bool enterAndLeave = true)
     {
+        _enterAndLeave = enterAndLeave;
         _module = module;
         _declaredReferences = declaredReferences;
         _functionIndex = functionIndex;
         _il = il;
         _methods = methods;
     }
+
+    /// <summary>The highest operand stack the body reaches (known after <see cref="Compile"/>): it bounds the slot locals.</summary>
+    public int MaxHeight { get; private set; }
 
     private Frame Top => _frames[^1];
 
@@ -88,8 +97,11 @@ internal sealed class FunctionCompiler
         if (_il is not null)
         {
             _localVariables = [.. body.Locals.Select(t => _il.DeclareLocal(Values.ClrType(t)))];
-            _il.Emit(OpCodes.Ldarg_0);
-            Call(nameof(Ops.Enter));
+            if (_enterAndLeave)
+            {
+                _il.Emit(OpCodes.Ldarg_0);
+                Call(nameof(Ops.Enter));
+            }
         }
 
         var frame = new Frame { Kind = FrameKind.Function, Results = [.. type.Results], Live = _il is not null };
@@ -117,7 +129,11 @@ internal sealed class FunctionCompiler
 
     // The type stack.
 
-    private void Push(WasmValueType? type) => _stack.Add(type);
+    private void Push(WasmValueType? type)
+    {
+        _stack.Add(type);
+        MaxHeight = Math.Max(MaxHeight, _stack.Count);
+    }
 
     private WasmValueType? PopAny()
     {
@@ -411,8 +427,10 @@ internal sealed class FunctionCompiler
 
     private void Epilogue(WasmValueType[] results)
     {
-        IL.Emit(OpCodes.Ldarg_0);
-        Call(nameof(Ops.Leave));
+        if (_enterAndLeave)
+        {
+            Call(nameof(Ops.Leave));
+        }
         if (results.Length == 1)
         {
             Load(0, results[0]);

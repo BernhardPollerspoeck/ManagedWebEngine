@@ -586,6 +586,65 @@ public abstract class WasmEngineContract
     }
 
     [Fact]
+    public void Traps_and_exhaustion_across_instances_leave_every_instance_usable()
+    {
+        var engine = CreateEngine();
+        var callee = new WasmModuleBuilder();
+        callee.AddExportedFunction("deep", Fn([]), new WasmCode().Call(0));
+        callee.AddExportedFunction("trap", Fn([]), new WasmCode().Op(0x00));
+        // sum(n) = n + sum(n - 1), recursive: it needs a call depth of n.
+        callee.AddExportedFunction("sum", Fn([I32], I32), new WasmCode()
+            .LocalGet(0).Op(0x45).If(0x7F).I32Const(0).Else().LocalGet(0).LocalGet(0).I32Const(1).Op(0x6B).Call(2).Op(0x6A).End());
+        var b = engine.Instantiate(engine.Compile(callee.Build()), _ => null);
+        var caller = new WasmModuleBuilder();
+        var deep = caller.ImportFunction("b", "deep", Fn([]));
+        var trap = caller.ImportFunction("b", "trap", Fn([]));
+        caller.AddExportedFunction("deep", Fn([]), new WasmCode().Call(deep));
+        caller.AddExportedFunction("trap", Fn([]), new WasmCode().Call(trap));
+        var a = engine.Instantiate(engine.Compile(caller.Build()), import => b.Exports[import.Name]);
+
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Throws<WasmExhaustionError>(() => Call(a, "deep"));
+            Assert.Equal(WasmTrapKind.Unreachable, TrapOf(() => Call(a, "trap")));
+        }
+
+        Assert.Equal(500500, Call(b, "sum", WasmValue.I32(1000)).Single().AsI32());
+    }
+
+    [Fact]
+    public void Recursion_with_large_frames_is_reported_as_exhaustion_not_a_crash()
+    {
+        // f(n): 20,000 i64 locals (a frame of more than 160 KB), f(0) = 7, f(n) = f(n - 1).
+        var builder = new WasmModuleBuilder();
+        var body = new WasmCode().LocalGet(0).Op(0x45).If().I32Const(7).Return().End()
+            .LocalGet(0).I32Const(1).Op(0x6B).Call(0);
+        builder.AddExportedFunction("f", Fn([I32], I32), body, Enumerable.Repeat(I64, 20000).ToArray());
+        var instance = Instantiate(builder);
+        int shallow = 0;
+        Exception? deep = null;
+
+        // On a thread with a 1 MB stack: without the check before each large frame, a few frames would overflow it.
+        var thread = new Thread(() =>
+        {
+            shallow = Call(instance, "f", WasmValue.I32(2)).Single().AsI32();
+            try
+            {
+                Call(instance, "f", WasmValue.I32(1_000_000));
+            }
+            catch (Exception e)
+            {
+                deep = e;
+            }
+        }, 1024 * 1024);
+        thread.Start();
+        thread.Join();
+
+        Assert.Equal(7, shallow);
+        Assert.IsType<WasmExhaustionError>(deep);
+    }
+
+    [Fact]
     public void A_running_loop_is_stopped_by_the_interrupt_from_another_thread()
     {
         using var running = new ManualResetEventSlim();

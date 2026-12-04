@@ -149,6 +149,10 @@ public sealed class ValidatorTests
         element.AddActiveElements(0, 0, 0);
         Assert.Equal("type mismatch", Invalid(element));
 
+        var table = new WasmModuleBuilder();
+        table.AddTable(new WasmTableType(WasmValueType.FuncRef, new WasmLimits(10_000_001)));
+        Assert.Equal("table size must be at most 10000000 elements", Invalid(table));
+
         var export = new WasmModuleBuilder();
         export.Export("m", WasmExternKind.Memory, 0);
         Assert.Equal("unknown memory", Invalid(export));

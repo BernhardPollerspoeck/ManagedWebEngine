@@ -14,20 +14,58 @@ public sealed class WasmCompilerEngine : IWasmEngine
     {
         var info = ModuleDecoder.Decode(bytes);
         var references = ModuleValidator.Validate(info);
+
+        // Equal function types of the module become one object, so call_indirect within the module compares references.
+        var canonical = new Dictionary<WasmFunctionType, WasmFunctionType>();
+        WasmFunctionType Canonical(WasmFunctionType type) => canonical.TryGetValue(type, out var known) ? known : canonical[type] = type;
+        var types = info.Types.Select(Canonical).ToArray();
+        var functionTypes = info.Functions.Select(Canonical).ToArray();
+
+        // First pass: validate every body and estimate its frame from its locals and its highest operand stack.
         var methods = new DynamicMethod?[info.Functions.Count];
+        var frames = new int[methods.Length];
         for (var i = info.ImportedFunctions; i < methods.Length; i++)
         {
-            var type = info.Functions[i];
-            methods[i] = new DynamicMethod(
-                $"wasm-function-{i}", Signatures.ReturnType(type), [typeof(Instance), .. Signatures.ParameterTypes(type)], typeof(Instance).Module, true);
+            var check = new FunctionCompiler(info, references, i, null, null);
+            check.Compile();
+            var localCount = (long)info.Functions[i].Parameters.Count + info.Bodies[i - info.ImportedFunctions].Locals.Length;
+            frames[i] = (int)Math.Min(int.MaxValue, (16 * localCount) + (32L * check.MaxHeight) + 1024);
+            methods[i] = NewMethod($"wasm-function-{i}", info.Functions[i]);
         }
 
+        // Second pass: emit. A large frame gets a small wrapper that checks the stack for it before the body's frame exists.
         for (var i = info.ImportedFunctions; i < methods.Length; i++)
         {
-            new FunctionCompiler(info, references, i, methods[i]!.GetILGenerator(), methods).Compile();
+            if (frames[i] <= Ops.LargeFrameBytes)
+            {
+                new FunctionCompiler(info, references, i, methods[i]!.GetILGenerator(), methods).Compile();
+                continue;
+            }
+
+            var body = NewMethod($"wasm-function-{i}-body", info.Functions[i]);
+            new FunctionCompiler(info, references, i, body.GetILGenerator(), methods, enterAndLeave: false).Compile();
+            EmitLargeFrameWrapper(methods[i]!.GetILGenerator(), body, info.Functions[i].Parameters.Count, frames[i]);
         }
 
-        return new CompiledModule(info, methods);
+        return new CompiledModule(info, methods, types, functionTypes);
+    }
+
+    private static DynamicMethod NewMethod(string name, WasmFunctionType type) =>
+        new(name, Signatures.ReturnType(type), [typeof(Instance), .. Signatures.ParameterTypes(type)], typeof(Instance).Module, true);
+
+    private static void EmitLargeFrameWrapper(ILGenerator il, DynamicMethod body, int parameterCount, int frameBytes)
+    {
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldc_I4, frameBytes);
+        il.Emit(OpCodes.Call, typeof(Ops).GetMethod(nameof(Ops.EnterLarge))!);
+        for (var i = 0; i <= parameterCount; i++)
+        {
+            il.Emit(OpCodes.Ldarg, i);
+        }
+
+        il.Emit(OpCodes.Call, body);
+        il.Emit(OpCodes.Call, typeof(Ops).GetMethod(nameof(Ops.Leave))!);
+        il.Emit(OpCodes.Ret);
     }
 
     public WasmCompileError? Validate(ReadOnlySpan<byte> bytes)
@@ -84,11 +122,11 @@ public sealed class WasmCompilerEngine : IWasmEngine
             }
         }
 
-        instance.Types = [.. info.Types.Select(Signatures.Canonicalize)];
+        instance.Types = compiled.Types;
         for (var i = info.ImportedFunctions; i < functions.Length; i++)
         {
-            var type = Signatures.Canonicalize(info.Functions[i]);
-            functions[i] = new WasmFunction(type, compiled.Methods[i]!.CreateDelegate(Signatures.DelegateType(type), instance), instance);
+            var type = compiled.FunctionTypes[i];
+            functions[i] = new WasmFunction(type, compiled.Methods[i]!.CreateDelegate(Signatures.DelegateType(type), instance));
         }
 
         instance.Functions = functions;
@@ -239,10 +277,12 @@ public sealed class WasmCompilerEngine : IWasmEngine
 /// <summary>A compiled module: the decoded module and one dynamic method per function it defines.</summary>
 internal sealed class CompiledModule : IWasmModule
 {
-    public CompiledModule(ModuleInfo info, DynamicMethod?[] methods)
+    public CompiledModule(ModuleInfo info, DynamicMethod?[] methods, WasmFunctionType[] types, WasmFunctionType[] functionTypes)
     {
         Info = info;
         Methods = methods;
+        Types = types;
+        FunctionTypes = functionTypes;
         Imports = info.Imports;
         Exports = [.. info.Exports.Select(e => new WasmExportDescriptor(e.Name, e.Kind switch
         {
@@ -257,6 +297,12 @@ internal sealed class CompiledModule : IWasmModule
     public ModuleInfo Info { get; }
 
     public DynamicMethod?[] Methods { get; }
+
+    /// <summary>The module's function types by type index, equal ones as one object.</summary>
+    public WasmFunctionType[] Types { get; }
+
+    /// <summary>The types of the function index space, the same objects as <see cref="Types"/>.</summary>
+    public WasmFunctionType[] FunctionTypes { get; }
 
     public IReadOnlyList<WasmImportDescriptor> Imports { get; }
 
