@@ -35,11 +35,17 @@ internal sealed class InputState
         }
 
         Element? focusable = null;
-        for (var current = target; current is not null && focusable is null; current = current.ParentNode)
+        // Along the flat tree (a slotted node's slot, a shadow tree's host). A shadow host with delegatesFocus hands the focus
+        // to the first focusable element of its shadow tree (HTML "focus delegate").
+        for (var current = target; current is not null && focusable is null; current = current.FlatTreeParent ?? current.ParentNode)
         {
             if (current is Element element && IsFocusable(element))
             {
                 focusable = element;
+            }
+            else if (current is Element { ShadowRoot: { DelegatesFocus: true } shadow })
+            {
+                focusable = FirstFocusable(shadow);
             }
         }
 
@@ -75,10 +81,16 @@ internal sealed class InputState
 
     /// <summary>
     /// Focusable (HTML 6.6.3, the part M1 needs): a and area with href, form controls that are not disabled (input
-    /// except type=hidden, button, select, textarea), and every element with a valid tabindex.
+    /// except type=hidden, button, select, textarea), an open dialog, and every element with a valid tabindex; never an inert one.
     /// </summary>
     internal static bool IsFocusable(Element element)
     {
+        // Inert elements (the inert attribute, or outside an open modal dialog; #1236) take no focus.
+        if (Document.IsInert(element))
+        {
+            return false;
+        }
+
         if (TabIndex(element) is not null)
         {
             return true;
@@ -95,6 +107,9 @@ internal sealed class InputState
             "input" => !element.HasAttribute("disabled")
                 && !string.Equals(element.GetAttribute("type")?.Trim(), "hidden", StringComparison.OrdinalIgnoreCase),
             "button" or "select" or "textarea" => !element.HasAttribute("disabled"),
+            "summary" => Details.IsSummary(element),
+            // A dialog takes the focus of its focusing steps when nothing inside it can (#1236).
+            "dialog" => element.HasAttribute("open"),
             _ => false,
         };
     }
@@ -136,19 +151,19 @@ internal sealed class InputState
 
         if (old is not null)
         {
-            old.DispatchEvent(new FocusEvent("blur") { RelatedTarget = element, View = old.NodeDocument.DefaultView, IsTrusted = true });
+            old.DispatchEvent(new FocusEvent("blur") { RelatedTarget = element, View = old.NodeDocument.DefaultView, IsTrusted = true, Composed = true });
             old.DispatchEvent(new FocusEvent("focusout")
             {
-                Bubbles = true, RelatedTarget = element, View = old.NodeDocument.DefaultView, IsTrusted = true,
+                Bubbles = true, RelatedTarget = element, View = old.NodeDocument.DefaultView, IsTrusted = true, Composed = true,
             });
         }
 
         if (element is not null)
         {
-            element.DispatchEvent(new FocusEvent("focus") { RelatedTarget = old, View = element.NodeDocument.DefaultView, IsTrusted = true });
+            element.DispatchEvent(new FocusEvent("focus") { RelatedTarget = old, View = element.NodeDocument.DefaultView, IsTrusted = true, Composed = true });
             element.DispatchEvent(new FocusEvent("focusin")
             {
-                Bubbles = true, RelatedTarget = old, View = element.NodeDocument.DefaultView, IsTrusted = true,
+                Bubbles = true, RelatedTarget = old, View = element.NodeDocument.DefaultView, IsTrusted = true, Composed = true,
             });
         }
     }
@@ -158,7 +173,7 @@ internal sealed class InputState
     private static void SetChain(List<Element> chain, Node? target, ElementState state)
     {
         var next = new List<Element>();
-        for (var current = target; current is not null; current = current.ParentNode)
+        for (var current = target; current is not null; current = current.FlatTreeParent ?? current.ParentNode)
         {
             if (current is Element element)
             {
@@ -183,12 +198,16 @@ internal sealed class InputState
         chain.AddRange(next);
     }
 
-    // Sequentially focusable: focusable, tabindex not negative, and rendered (no display: none on it or an ancestor).
+    // Sequentially focusable: focusable, tabindex not negative, and rendered (no display: none on it or an ancestor, not
+    // in the hidden part of a closed details element).
     private static void CollectTabbable(Node parent, List<Element> order)
     {
-        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        var closedDetails = parent is Element { IsHtml: true, LocalName: "details" } details && !details.HasAttribute("open");
+        var shown = closedDetails ? Details.SummaryOf((Element)parent) : null;
+        foreach (var child in parent.FlatTreeChildren)
         {
-            if (child is not Element element || ElementStyle.Of(element)?.Style.Display == Display.None)
+            if (child is not Element element || ElementStyle.Of(element)?.Style.Display == Display.None
+                || (closedDetails && element != shown))
             {
                 continue;
             }
@@ -200,6 +219,19 @@ internal sealed class InputState
 
             CollectTabbable(element, order);
         }
+    }
+
+    private static Element? FirstFocusable(Node parent)
+    {
+        foreach (var child in parent.FlatTreeChildren)
+        {
+            if (child is Element element && (IsFocusable(element) ? element : FirstFocusable(element)) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static int? TabIndex(Element element) =>

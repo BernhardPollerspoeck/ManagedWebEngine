@@ -24,6 +24,8 @@
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
     <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
+    <!-- WebGPU in the renderer's own process: only without the GPU process (RendererProcessOptions.GpuInProcess, #1222). -->
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGpu\ManagedWebEngine.Gpu.WebGpu.csproj" />
     <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
   </ItemGroup>
 </Project>

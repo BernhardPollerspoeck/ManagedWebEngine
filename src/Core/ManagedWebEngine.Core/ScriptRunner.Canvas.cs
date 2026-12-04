@@ -19,9 +19,9 @@ internal sealed partial class ScriptRunner
 
     void IScriptHost.GpuCanvasDrawn(Element canvas) => _context?.Page.Canvases.GpuDrawn(canvas);
 
-    IWebGlContext? IScriptHost.GetWebGl(Element canvas, WebGlContextAttributes attributes)
+    IWebGlContext? IScriptHost.GetWebGl(Element canvas, WebGlContextAttributes attributes, bool webgl2)
     {
-        if (_context?.Page.Canvases.GetOrCreateWebGl(canvas, attributes) is not { } context)
+        if (_context?.Page.Canvases.GetOrCreateWebGl(canvas, attributes, webgl2) is not { } context)
         {
             return null;
         }

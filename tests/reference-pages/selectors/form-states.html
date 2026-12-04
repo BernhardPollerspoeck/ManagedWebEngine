@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Selectors: form states</title>
+<style>
+  body { margin: 0; font-family: sans-serif; font-size: 14px; background: #fff; }
+  /* Custom checkboxes: the label after the box shows its state (:checked + label). */
+  .option { position: relative; height: 40px; }
+  .option input { position: absolute; left: 10px; top: 10px; width: 20px; height: 20px; margin: 0; }
+  .option label { position: absolute; left: 40px; top: 5px; width: 220px; height: 30px; line-height: 30px; padding-left: 8px;
+    background: #c62828; color: #fff; }
+  .option input:checked + label { background: #2e7d32; }
+  .option input:checked + label::after { content: " (on)"; }
+  .option input:disabled + label { background: #9e9e9e; }
+  /* Buttons: greyed out while :disabled. */
+  .buttons { padding: 10px; }
+  button:enabled { background: #1565c0; color: #fff; border: 0; padding: 6px 12px; }
+  button:disabled { background: #e0e0e0; color: #9e9e9e; border: 0; padding: 6px 12px; }
+  /* Floating labels: the label sits in the field while the placeholder is shown, above it once there is a value. */
+  .field { position: relative; margin: 6px 10px; width: 300px; height: 46px; }
+  .field input { position: absolute; left: 0; top: 16px; width: 280px; height: 22px; margin: 0; border: 2px solid #888; padding: 1px 6px; }
+  .field input::placeholder { color: transparent; }
+  .field label { position: absolute; left: 9px; top: 19px; color: #666; }
+  .field input:not(:placeholder-shown) + label { top: 0; font-size: 11px; color: #1565c0; }
+  .field input:required + label::after { content: " *"; color: #d32f2f; }
+  .field input:invalid { border-color: #d32f2f; background: #ffebee; }
+  .field input:valid { border-color: #388e3c; }
+  .field input:out-of-range { background: #fff3e0; border-color: #ef6c00; }
+  .field input:read-only { background: #eeeeee; border-style: dashed; }
+  .hint { margin: 4px 10px; color: #555; }
+  .hint input::placeholder { color: #7b1fa2; font-style: italic; }
+</style>
+</head>
+<body>
+<div class="option"><input type="checkbox" id="news"><label for="news">Newsletter</label></div>
+<div class="option"><input type="checkbox" id="terms" checked><label for="terms">Terms accepted</label></div>
+<div class="option"><input type="checkbox" id="off" disabled><label for="off">Not available</label></div>
+<div class="buttons"><button>Save</button> <button disabled>Delete</button></div>
+<div class="field"><input id="mail" type="email" placeholder=" " required><label for="mail">E-mail</label></div>
+<div class="field"><input id="bad" type="email" placeholder=" " value="not-an-address"><label for="bad">Second e-mail</label></div>
+<div class="field"><input id="good" type="email" placeholder=" " value="ada@example.com"><label for="good">Backup e-mail</label></div>
+<div class="field"><input id="age" type="number" placeholder=" " min="1" max="10" value="12"><label for="age">Rating (1 to 10)</label></div>
+<div class="field"><input id="id" placeholder=" " value="A-1234" readonly><label for="id">Customer number</label></div>
+<div class="hint"><input placeholder="A styled placeholder" size="30"></div>
+</body>
+</html>

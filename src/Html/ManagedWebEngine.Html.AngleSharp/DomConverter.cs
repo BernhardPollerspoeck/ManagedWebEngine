@@ -51,6 +51,11 @@ internal static class DomConverter
         {
             // HTML elements from the parser: the whole tag name is the local name, no prefix (also for "a:b").
             element = document.CreateElement(source.LocalName);
+            // The is value of a customized built-in element (HTML 13.2.6.1): the element stays undefined until it is upgraded.
+            if (source.GetAttribute("is") is { } isValue)
+            {
+                element.IsValue = isValue;
+            }
         }
         else
         {

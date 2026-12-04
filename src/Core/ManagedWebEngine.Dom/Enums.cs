@@ -43,7 +43,7 @@ public enum NodeFlags : ushort
 
 /// <summary>The dynamic state of an element that the dynamic pseudo-classes match (:hover, :active, :focus, ...); set by Core from input.</summary>
 [Flags]
-public enum ElementState : byte
+public enum ElementState : ushort
 {
     None = 0,
 
@@ -61,6 +61,25 @@ public enum ElementState : byte
 
     /// <summary>:focus-within: the element or one of its descendants has the focus.</summary>
     FocusWithin = 1 << 4,
+
+    /// <summary>
+    /// Never part of <see cref="Element.State"/>, only of <see cref="Element.ChangedState"/>: the checkedness, selectedness or
+    /// value of the form control changed (#1234), which the form pseudo-classes (:checked, :placeholder-shown, :valid,
+    /// :in-range, ...) read from <see cref="Element.FormState"/> and the attributes.
+    /// </summary>
+    FormState = 1 << 5,
+
+    /// <summary>:target: the element is the document's target element (the fragment of its URL names it).</summary>
+    Target = 1 << 6,
+
+    /// <summary>:user-valid and :user-invalid: the user changed the control, or tried to submit its form.</summary>
+    UserInteracted = 1 << 7,
+
+    /// <summary>:modal: a dialog shown with showModal() (#1236).</summary>
+    Modal = 1 << 8,
+
+    /// <summary>:popover-open: a popover in the showing state (#1236).</summary>
+    PopoverOpen = 1 << 9,
 }
 
 /// <summary>The namespaces of the DOM standard.</summary>
@@ -94,4 +113,39 @@ public interface IDomMutationListener
     void AttributeChanged(Element element, string? namespaceUri, string localName, string? oldValue);
 
     void CharacterDataChanged(CharacterData node, string oldValue);
+}
+
+/// <summary>An element's custom element state (HTML 4.13.4): what <c>:defined</c> and the upgrade look at.</summary>
+public enum CustomElementState : byte
+{
+    /// <summary>A built-in element, or one without a valid custom element name or is value.</summary>
+    Uncustomized,
+
+    /// <summary>A valid custom element name or is value, not upgraded yet.</summary>
+    Undefined,
+
+    /// <summary>Its constructor threw (or returned another object); it stays this way.</summary>
+    Failed,
+
+    /// <summary>Upgraded or constructed: its definition's constructor ran.</summary>
+    Custom,
+}
+
+/// <summary>
+/// The custom element reactions of a document's window (the script bindings): told synchronously after a mutation
+/// completed, they enqueue connectedCallback, disconnectedCallback, adoptedCallback, attributeChangedCallback and upgrades,
+/// and run them later. They must not mutate the DOM while being told.
+/// </summary>
+public interface ICustomElementReactions
+{
+    /// <summary><paramref name="node"/> was inserted into a connected parent.</summary>
+    void Connected(Node node);
+
+    /// <summary><paramref name="node"/> was removed from a connected parent.</summary>
+    void Disconnected(Node node);
+
+    /// <summary><paramref name="node"/> moved from <paramref name="oldDocument"/> into its node document.</summary>
+    void Adopted(Node node, Document oldDocument);
+
+    void AttributeChanged(Element element, string? namespaceUri, string localName, string? oldValue, string? newValue);
 }

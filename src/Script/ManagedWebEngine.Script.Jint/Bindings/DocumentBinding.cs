@@ -27,11 +27,12 @@ internal sealed partial class DomBindings
         Accessor(document, "compatMode", t => This<Document>(t).Mode == DocumentMode.Quirks ? "BackCompat" : "CSS1Compat");
         Accessor(document, "defaultView", t => This<Document>(t) == Document ? Engine.Global : JsValue.Null);
 
-        Method(document, "createElement", 1, (t, args) => Wrap(This<Document>(t).CreateElement(Text(args, 0, "createElement"))));
+        Method(document, "createElement", 1, (t, args) =>
+            CreateElement(This<Document>(t).CreateElement(Text(args, 0, "createElement")), IsOption(args, 1)));
         Method(document, "createElementNS", 2, (t, args) =>
         {
             var namespaceUri = args.Length > 0 && !args[0].IsNull() && !args[0].IsUndefined() ? TypeConverter.ToString(args[0]) : null;
-            return Wrap(This<Document>(t).CreateElementNS(namespaceUri, Text(args, 1, "createElementNS")));
+            return CreateElement(This<Document>(t).CreateElementNS(namespaceUri, Text(args, 1, "createElementNS")), IsOption(args, 2));
         });
         Method(document, "createTextNode", 1, (t, args) => Wrap(This<Document>(t).CreateTextNode(Text(args, 0, "createTextNode"))));
         Method(document, "createComment", 1, (t, args) => Wrap(This<Document>(t).CreateComment(Text(args, 0, "createComment"))));

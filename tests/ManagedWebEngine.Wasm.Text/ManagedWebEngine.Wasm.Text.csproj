@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The WebAssembly text format (WAT) and the spec test scripts (WAST): a parser, a binary encoder and a script reader for
+    the tests of the WebAssembly epic; a library like ManagedWebEngine.TestDoubles, not a test project. No reference to the
+    engine and no package.
+  -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Library</OutputType>
+    <RootNamespace>ManagedWebEngine.Wasm.Text</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3.mtp-v2" />
+    <Using Remove="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Wasm.Text.Tests" />
+  </ItemGroup>
+</Project>

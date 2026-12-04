@@ -52,7 +52,7 @@ internal sealed partial class Page
 
     private void Insert(string text, string inputType)
     {
-        if (FocusedTextControl is { } field && FireBeforeInput(field, text, inputType) && TextFields.Insert(field, text))
+        if (FocusedTextControl is { } field && FireBeforeInput(field, text, inputType) && TextFields.Insert(field, text) && UserChanged(field))
         {
             Edited();
         }
@@ -92,7 +92,7 @@ internal sealed partial class Page
                 if (TextFields.SelectedText(field) is { Length: > 0 } cut && TextFields.IsMutable(field))
                 {
                     Publish(new CopyToClipboard(_id, cut));
-                    if (TextFields.DeleteBackward(field, word: false))
+                    if (TextFields.DeleteBackward(field, word: false) && UserChanged(field))
                     {
                         Edited();
                     }
@@ -105,7 +105,7 @@ internal sealed partial class Page
                 return true;
 
             case "Backspace":
-                if (TextFields.DeleteBackward(field, control))
+                if (TextFields.DeleteBackward(field, control) && UserChanged(field))
                 {
                     Edited();
                 }
@@ -113,7 +113,7 @@ internal sealed partial class Page
                 return true;
 
             case "Delete":
-                if (TextFields.DeleteForward(field, control))
+                if (TextFields.DeleteForward(field, control) && UserChanged(field))
                 {
                     Edited();
                 }
@@ -130,7 +130,7 @@ internal sealed partial class Page
                         ImplicitSubmit(_focusedContext ?? _top, field);
                     }
                 }
-                else if (!control && TextFields.Insert(field, "\n"))
+                else if (!control && TextFields.Insert(field, "\n") && UserChanged(field))
                 {
                     Edited();
                 }
@@ -396,9 +396,14 @@ internal sealed partial class Page
     private Element? _openSelect;
     private Element? _invalidShown;
 
-    /// <summary>The control a click on <paramref name="node"/> operates: the nearest option, button-like input, button, select or label.</summary>
+    /// <summary>
+    /// The control a click on <paramref name="node"/> operates: the nearest option, button-like input, button, select, label
+    /// or summary of a details element (unless the click is on a link inside it, which is the activation target then), or a
+    /// details element without summary hit itself (its default legend).
+    /// </summary>
     private static Element? ClickTarget(Node? node)
     {
+        var inLink = false;
         for (var current = node; current is not null; current = current.ParentNode)
         {
             if (current is not Element { IsHtml: true } element)
@@ -406,11 +411,16 @@ internal sealed partial class Page
                 continue;
             }
 
+            inLink |= element.LocalName is HtmlNames.A or HtmlNames.Area && element.HasAttribute(AttributeNames.Href);
             switch (element.LocalName)
             {
                 case "option" or "button" or "select" or "label":
                     return element;
-                case "input" when Forms.InputType(element) is "checkbox" or "radio" or "submit" or "reset":
+                case "input" when Forms.InputType(element) is "checkbox" or "radio" or "submit" or "reset" or "button":
+                    return element;
+                case "summary" when Details.IsSummary(element):
+                    return inLink ? null : element;
+                case "details" when element == node && Details.SummaryOf(element) is null:
                     return element;
                 case "input" or "textarea":
                     return null;
@@ -465,12 +475,19 @@ internal sealed partial class Page
     /// <summary>The activation behaviour of a clicked control.</summary>
     private void Click(BrowsingContext context, Element control, Modifiers modifiers)
     {
+        if (control.LocalName is "summary" or "details")
+        {
+            Details.Toggle(control.LocalName == "summary" ? control.ParentElement! : control);
+            return;
+        }
+
         if (control.LocalName == "option")
         {
             if (ClosestSelect(control) is { } owner && !Forms.IsDisabled(owner) && !Forms.IsDisabled(control))
             {
                 var dropDown = Forms.IsDropDown(owner);
                 Forms.SelectOption(owner, control, add: !dropDown && owner.HasAttribute("multiple") && modifiers.HasFlag(Modifiers.Control));
+                UserChanged(owner);
                 if (dropDown)
                 {
                     CloseDropDown();
@@ -520,15 +537,59 @@ internal sealed partial class Page
         if (Forms.IsCheckbox(control) || Forms.IsRadio(control))
         {
             Forms.Activate(control);
+            UserChanged(control);
         }
         else if (Forms.IsSubmitButton(control) && Forms.FormOwner(control) is { } form)
         {
             Submit(context, form, control);
         }
+        else if (PopoverTarget(control) is { } popover)
+        {
+            // popovertarget and popovertargetaction (#1236): toggle (the default), show or hide. An invoker runs the steps
+            // without exceptions (HTML: throwExceptions false): a popover that cannot change (a modal dialog, removed by a
+            // beforetoggle listener) just stays as it is.
+            try
+            {
+                switch (control.GetAttribute("popovertargetaction")?.Trim().ToLowerInvariant())
+                {
+                    case "show":
+                        if (!Popovers.IsShowing(popover))
+                        {
+                            Popovers.Show(popover, control);
+                        }
+
+                        break;
+                    case "hide":
+                        Popovers.Hide(popover);
+                        break;
+                    default:
+                        Popovers.Toggle(popover, null, control);
+                        break;
+                }
+            }
+            catch (DomException)
+            {
+            }
+        }
         else if (Forms.IsResetButton(control) && Forms.FormOwner(control) is { } resetForm)
         {
             Forms.Reset(resetForm);
         }
+    }
+
+    // The popover a button (button, or input of type button, submit, reset or image) controls with popovertarget; none for a
+    // submit button of a form (HTML 6.12.6).
+    private static Element? PopoverTarget(Element control)
+    {
+        if (!control.IsHtml || control.GetAttribute("popovertarget") is not { } id || id.Length == 0
+            || !(control.LocalName == "button" || (control.LocalName == "input" && Forms.InputType(control) is "button" or "submit" or "reset" or "image"))
+            || (Forms.IsSubmitButton(control) && Forms.FormOwner(control) is not null)
+            || control.NodeDocument.GetElementById(id) is not { } target || Popovers.State(target) is null)
+        {
+            return null;
+        }
+
+        return target;
     }
 
     private static Element? ClosestSelect(Element option)
@@ -566,6 +627,23 @@ internal sealed partial class Page
         }
 
         _openSelect = null;
+    }
+
+    // The user changed the control (or tried to submit its form): from now on :user-valid and :user-invalid match it (#1234).
+    // A radio button's whole group counts, as do the other radio buttons whose validity follows the group's checkedness.
+    private static bool UserChanged(Element control)
+    {
+        control.SetState(ElementState.UserInteracted, true);
+        if (Forms.IsRadio(control))
+        {
+            foreach (var radio in Forms.RadioGroup(control))
+            {
+                radio.SetState(ElementState.UserInteracted, true);
+                radio.NoteFormStateChanged();
+            }
+        }
+
+        return true;
     }
 
     private void HideValidationMessage()
@@ -607,6 +685,18 @@ internal sealed partial class Page
         if (key.Key == " " && (Forms.IsCheckbox(focused) || Forms.IsRadio(focused)))
         {
             Forms.Activate(focused);
+            UserChanged(focused);
+            return true;
+        }
+
+        // Enter and Space on a focused summary: a click a listener can cancel, then the details element opens or closes.
+        if (key.Key is " " or "Enter" && Details.IsSummary(focused))
+        {
+            if (FireSyntheticClick(focused))
+            {
+                Click(context, focused, key.Modifiers);
+            }
+
             return true;
         }
 
@@ -641,6 +731,7 @@ internal sealed partial class Page
                     if (state.ActiveOption >= 0 && state.ActiveOption < options.Count && !Forms.IsDisabled(options[state.ActiveOption]))
                     {
                         Forms.SelectOption(select, options[state.ActiveOption]);
+                        UserChanged(select);
                     }
 
                     CloseDropDown();
@@ -670,6 +761,7 @@ internal sealed partial class Page
             if (next >= 0 && next < options.Count)
             {
                 Forms.SelectOption(select, options[next]);
+                UserChanged(select);
             }
 
             return true;
@@ -725,6 +817,12 @@ internal sealed partial class Page
         if (!form.HasAttribute("novalidate") && submitter?.HasAttribute("formnovalidate") != true
             && Forms.FirstInvalid(form) is var (invalid, message))
         {
+            // A submission attempt counts as user interaction for :user-valid and :user-invalid of every control (#1234).
+            foreach (var control in Forms.Controls(form))
+            {
+                UserChanged(control);
+            }
+
             var state = TextFields.IsTextControl(invalid) ? TextFields.StateOf(invalid)
                 : Forms.IsSelect(invalid) ? Forms.SelectStateOf(invalid)
                 : Forms.StateOf(invalid);
@@ -732,6 +830,26 @@ internal sealed partial class Page
             _invalidShown = invalid;
             context.Input.FocusElement(invalid, visible: true);
             UpdateCaret();
+            return;
+        }
+
+        // method=dialog (#1236): closes the form's dialog with the submitter's value instead of a request.
+        if ((submitter?.GetAttribute("formmethod") ?? form.GetAttribute("method"))?.Trim().Equals("dialog", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            for (var ancestor = form.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+            {
+                if (Dialogs.IsDialog(ancestor))
+                {
+                    if (Dialogs.IsOpen(ancestor))
+                    {
+                        Dialogs.Close(ancestor, submitter?.GetAttribute("value"));
+                        UpdateCaret();
+                    }
+
+                    break;
+                }
+            }
+
             return;
         }
 

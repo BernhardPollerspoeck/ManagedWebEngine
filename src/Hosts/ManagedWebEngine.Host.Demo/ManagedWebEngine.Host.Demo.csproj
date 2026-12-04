@@ -19,6 +19,8 @@
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
+    <!-- The GPU program (#1222), started by the process manager on the first use of WebGPU or WebGL. -->
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.GpuProcess\ManagedWebEngine.GpuProcess.csproj" />
     <!-- The renderers' sandbox on Windows: used only by the composition root (DemoEngine.cs). -->
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Sandbox.Windows\ManagedWebEngine.Sandbox.Windows.csproj" />
     <!-- The Linux sandbox's launcher, which starts each renderer in its namespaces (#1217); it lands next to the renderer. -->
@@ -55,5 +57,9 @@
     <None Include="StartPage.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The WebGPU sample (#1219), linked from the start page. -->
     <None Include="WebGpuSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Media Source Extensions sample (#1205), linked from the start page. -->
+    <None Include="MediaSourceSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The WebGL 2 sample (#1221), linked from the start page. -->
+    <None Include="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

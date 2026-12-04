@@ -7,15 +7,32 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// <summary>
 /// Maps an AngleSharp selector to the own selector model through <see cref="ISelectorVisitor"/>.
 /// Returns null for selectors the own model cannot express (unknown pseudo-classes or pseudo-elements,
-/// namespace prefixes other than <c>*</c> and none), which drops the rule, as the selector grammar says.
+/// namespace prefixes other than <c>*</c> and none), which drops the rule, as the selector grammar says. The selectors
+/// AngleSharp cannot keep arrive as classes of <see cref="SelectorEncoding"/> and are parsed here (#1234).
 /// </summary>
 internal static class SelectorMapper
 {
-    private static readonly CssSelectorParser Parser = new();
+    // The selector parser of the style sheet parser's CSS configuration: only that one knows :modal, :popover-open and
+    // ::backdrop (#1236).
+    private static readonly ICssSelectorParser Parser = global::AngleSharp.BrowsingContext
+        .New(global::AngleSharp.CssConfigurationExtensions.WithCss(global::AngleSharp.Configuration.Default))
+        .GetService<ICssSelectorParser>()!;
+
+    /// <summary>
+    /// The type selector the parser puts first into :is() in place of <c>::slotted(</c>: no HTML element can have this name
+    /// (it starts with a hyphen), so it never stands for a real :is().
+    /// </summary>
+    public const string SlottedMarker = "-mwe-slotted";
+
+    /// <summary>The selector text with the parser's marker turned back into <c>::slotted(</c>.</summary>
+    public static string RestoreSlotted(string text) =>
+        text.Contains(SlottedMarker, StringComparison.Ordinal)
+            ? text.Replace(":is(" + SlottedMarker + ", ", "::slotted(", StringComparison.Ordinal).Replace(":is(" + SlottedMarker + ",", "::slotted(", StringComparison.Ordinal)
+            : text;
 
     public static SelectorList? Parse(string text)
     {
-        var selector = Parser.ParseSelector(text);
+        var selector = Parser.ParseSelector(SelectorEncoding.EncodeSelector(text));
         return selector is null ? null : Map(selector);
     }
 
@@ -26,7 +43,7 @@ internal static class SelectorMapper
         {
             ListNode list => list.Selectors.Count == 0 ? null : new SelectorList(list.Selectors),
             ComplexNode complex => new SelectorList([complex.Selector]),
-            CompoundNode compound => new SelectorList([ToComplex([compound], [])]),
+            CompoundNode compound => ToComplex([compound], []) is { } single ? new SelectorList([single]) : null,
             _ => null,
         };
     }
@@ -38,16 +55,39 @@ internal static class SelectorMapper
         return visitor.Result;
     }
 
-    private static ComplexSelector ToComplex(List<CompoundNode> compounds, List<Combinator> combinators)
+    // ::slotted() may only end the selector: its argument moves from the last compound to ComplexSelector.Slotted. Elsewhere
+    // the selector is invalid (null).
+    private static ComplexSelector? ToComplex(List<CompoundNode> compounds, List<Combinator> combinators)
     {
         var pseudoElement = compounds[^1].PseudoElement;
-        return new ComplexSelector(
-            compounds.Select(c => new CompoundSelector(c.Simple)).ToArray(),
-            combinators.ToArray())
+        SelectorList? slotted = null;
+        var result = new CompoundSelector[compounds.Count];
+        for (var i = 0; i < compounds.Count; i++)
+        {
+            var simple = compounds[i].Simple;
+            if (simple.OfType<SlottedPlaceholder>().FirstOrDefault() is { } placeholder)
+            {
+                if (i != compounds.Count - 1 || slotted is not null)
+                {
+                    return null;
+                }
+
+                slotted = placeholder.Argument;
+                simple = simple.Where(s => s is not SlottedPlaceholder).ToArray();
+            }
+
+            result[i] = new CompoundSelector(simple);
+        }
+
+        return new ComplexSelector(result, combinators.ToArray())
         {
             PseudoElement = pseudoElement,
+            Slotted = slotted,
         };
     }
+
+    // ::slotted(argument) between the mapper's visitor and ToComplex.
+    private sealed record SlottedPlaceholder(SelectorList Argument) : SimpleSelector;
 
     private abstract record Node;
 
@@ -65,7 +105,132 @@ internal static class SelectorMapper
 
         public void Id(string value) => Result = Simple(new IdSelector(value));
 
-        public void Class(string name) => Result = Simple(new ClassSelector(name));
+        public void Class(string name) => Result = SelectorEncoding.Decode(name) is { } original
+            ? Decoded(original)
+            : Simple(new ClassSelector(name));
+
+        // The original text of an encoded pseudo-class or pseudo-element: "::placeholder", ":user-valid", ":user-invalid",
+        // ":lang(...)" or ":has(...)".
+        private static Node? Decoded(string original)
+        {
+            var text = original.ToLowerInvariant();
+            if (text == "::placeholder")
+            {
+                return new CompoundNode([], Css.PseudoElement.Placeholder);
+            }
+
+            if (text is ":user-valid" or ":user-invalid")
+            {
+                return Simple(new PseudoClassSelector(text == ":user-valid" ? Css.PseudoClass.UserValid : Css.PseudoClass.UserInvalid, null, null));
+            }
+
+            var open = original.IndexOf('(', StringComparison.Ordinal);
+            var argument = original[(open + 1)..^1];
+            return text.StartsWith(":lang(", StringComparison.Ordinal) ? Lang(argument) : Has(argument);
+        }
+
+        // :lang(): a comma-separated list of language ranges, identifiers or strings (Selectors 4, 7.2).
+        private static Node? Lang(string argument)
+        {
+            var ranges = new List<string>();
+            foreach (var part in SplitTopLevel(argument))
+            {
+                var range = part.Trim();
+                if (range.Length >= 2 && range[0] is '"' or '\'' && range[^1] == range[0])
+                {
+                    range = range[1..^1];
+                }
+
+                range = range.Replace("\\", string.Empty, StringComparison.Ordinal);
+                if (range.Length == 0 && part.Trim().Length == 0)
+                {
+                    return null;
+                }
+
+                ranges.Add(range);
+            }
+
+            return ranges.Count == 0 ? null : Simple(new PseudoClassSelector(Css.PseudoClass.Lang, null, null) { Values = ranges });
+        }
+
+        // :has(): a list of relative selectors (Selectors 4, 4.5), each with its leading combinator (descendant if none). The
+        // list is unforgiving: one invalid relative selector drops it. No pseudo-elements and no :has() inside.
+        private static Node? Has(string argument)
+        {
+            var selectors = new List<ComplexSelector>();
+            foreach (var part in SplitTopLevel(argument))
+            {
+                var text = part.Trim();
+                var leading = Css.Combinator.Descendant;
+                if (text.Length > 0 && text[0] is '>' or '+' or '~')
+                {
+                    leading = text[0] switch { '>' => Css.Combinator.Child, '+' => Css.Combinator.NextSibling, _ => Css.Combinator.SubsequentSibling };
+                    text = text[1..].TrimStart();
+                }
+
+                if (text.Length == 0 || Parse(text) is not { Selectors: [var selector] }
+                    || selector.PseudoElement != Css.PseudoElement.None || ContainsHas(selector))
+                {
+                    return null;
+                }
+
+                selectors.Add(new ComplexSelector(selector.Compounds, selector.Combinators) { Leading = leading });
+            }
+
+            return selectors.Count == 0 ? null : Simple(new PseudoClassSelector(Css.PseudoClass.Has, null, new SelectorList(selectors)));
+        }
+
+        private static bool ContainsHas(ComplexSelector selector) =>
+            selector.Compounds.Any(c => c.Simple.Any(s => s is PseudoClassSelector p
+                && (p.Kind == Css.PseudoClass.Has || p.Argument is { } inner && inner.Selectors.Any(ContainsHas))));
+
+        // Splits at the commas outside parentheses, brackets and strings.
+        private static List<string> SplitTopLevel(string text)
+        {
+            var parts = new List<string>();
+            var depth = 0;
+            var start = 0;
+            char quote = '\0';
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (quote != '\0')
+                {
+                    if (c == '\\')
+                    {
+                        i++;
+                    }
+                    else if (c == quote)
+                    {
+                        quote = '\0';
+                    }
+                }
+                else if (c is '"' or '\'')
+                {
+                    quote = c;
+                }
+                else if (c == '\\')
+                {
+                    i++;
+                }
+                else if (c is '(' or '[')
+                {
+                    depth++;
+                }
+                else if (c is ')' or ']')
+                {
+                    depth--;
+                }
+                else if (c == ',' && depth == 0)
+                {
+                    parts.Add(text[start..i]);
+                    start = i + 1;
+                }
+            }
+
+            parts.Add(text[start..]);
+            return parts;
+        }
 
         public void Attribute(string name, string op, string? value)
         {
@@ -108,6 +273,25 @@ internal static class SelectorMapper
                     "focus" => Css.PseudoClass.Focus,
                     "focus-visible" => Css.PseudoClass.FocusVisible,
                     "focus-within" => Css.PseudoClass.FocusWithin,
+                    "checked" => Css.PseudoClass.Checked,
+                    "indeterminate" => Css.PseudoClass.Indeterminate,
+                    "default" => Css.PseudoClass.Default,
+                    "disabled" => Css.PseudoClass.Disabled,
+                    "enabled" => Css.PseudoClass.Enabled,
+                    "required" => Css.PseudoClass.Required,
+                    "optional" => Css.PseudoClass.Optional,
+                    "read-only" => Css.PseudoClass.ReadOnly,
+                    "read-write" => Css.PseudoClass.ReadWrite,
+                    "placeholder-shown" => Css.PseudoClass.PlaceholderShown,
+                    "valid" => Css.PseudoClass.Valid,
+                    "invalid" => Css.PseudoClass.Invalid,
+                    "in-range" => Css.PseudoClass.InRange,
+                    "out-of-range" => Css.PseudoClass.OutOfRange,
+                    "target" => Css.PseudoClass.Target,
+                    "modal" => Css.PseudoClass.Modal,
+                    "popover-open" => Css.PseudoClass.PopoverOpen,
+                    "host" => Css.PseudoClass.Host,
+                    "defined" => Css.PseudoClass.Defined,
                     _ => Css.PseudoClass.Unknown,
                 };
                 Result = kind == Css.PseudoClass.Unknown ? null : Simple(new PseudoClassSelector(kind, null, null));
@@ -116,14 +300,49 @@ internal static class SelectorMapper
 
             var name = text[..open].ToLowerInvariant();
             var argumentText = text[(open + 1)..^1];
+            if (name == "dir")
+            {
+                // :dir(ltr) and :dir(rtl); another identifier is valid but never matches (Selectors 4, 7.1).
+                var direction = argumentText.Trim().ToLowerInvariant();
+                Result = direction.Length == 0 || direction.Any(c => !(char.IsLetterOrDigit(c) || c is '-' or '_'))
+                    ? null
+                    : Simple(new PseudoClassSelector(Css.PseudoClass.Dir, null, null) { Values = [direction] });
+                return;
+            }
+
+            if (name == "lang")
+            {
+                Result = Lang(argumentText);
+                return;
+            }
+
+            if (name == "is" && argumentText.TrimStart().StartsWith(SlottedMarker + ",", StringComparison.Ordinal))
+            {
+                // ::slotted(compound), rewritten by the parser: one compound, no combinator, no pseudo-element.
+                var slotted = Parse(argumentText.TrimStart()[(SlottedMarker.Length + 1)..]);
+                Result = slotted is { Selectors: [{ Compounds.Count: 1, PseudoElement: Css.PseudoElement.None }] }
+                    ? Simple(new SlottedPlaceholder(slotted))
+                    : null;
+                return;
+            }
+
             Css.PseudoClass? functional = name switch
             {
                 "not" => Css.PseudoClass.Not,
                 "is" => Css.PseudoClass.Is,
                 "where" => Css.PseudoClass.Where,
+                "host" => Css.PseudoClass.Host,
+                "host-context" => Css.PseudoClass.HostContext,
                 _ => null,
             };
             var argument = functional is null ? null : Parse(argumentText);
+            if (functional is Css.PseudoClass.Host or Css.PseudoClass.HostContext
+                && argument is not { Selectors: [{ Compounds.Count: 1, PseudoElement: Css.PseudoElement.None }] })
+            {
+                // :host() and :host-context() take one compound selector.
+                argument = null;
+            }
+
             Result = functional is { } f && argument is not null ? Simple(new PseudoClassSelector(f, null, argument)) : null;
         }
 
@@ -134,6 +353,7 @@ internal static class SelectorMapper
                 "before" => Css.PseudoElement.Before,
                 "after" => Css.PseudoElement.After,
                 "selection" => Css.PseudoElement.Selection,
+                "backdrop" => Css.PseudoElement.Backdrop,
                 _ => Css.PseudoElement.Unknown,
             };
             Result = kind == Css.PseudoElement.Unknown ? null : new CompoundNode([], kind);
@@ -239,7 +459,7 @@ internal static class SelectorMapper
                 compounds.Add(compound);
             }
 
-            Result = new ComplexNode(ToComplex(compounds, combinators));
+            Result = ToComplex(compounds, combinators) is { } complex ? new ComplexNode(complex) : null;
         }
 
         public void List(IEnumerable<ISelector> selectors)
@@ -250,7 +470,13 @@ internal static class SelectorMapper
                 switch (Visit(part))
                 {
                     case CompoundNode compound:
-                        result.Add(ToComplex([compound], []));
+                        if (ToComplex([compound], []) is not { } single)
+                        {
+                            Result = null;
+                            return;
+                        }
+
+                        result.Add(single);
                         break;
                     case ComplexNode complex:
                         result.Add(complex.Selector);

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Gpu</RootNamespace>
-    <Description>The GPU contracts of ManagedWebEngine: the WebGPU contract (adapter and device, buffers, textures, samplers, WGSL shader modules, bind groups, render and compute pipelines, command encoders, the queue and a canvas context that presents into an offscreen texture) and the WebGL 1 backend (a context per canvas with WebGL's validation), in own types.</Description>
+    <Description>The GPU contracts of ManagedWebEngine: the WebGPU contract (adapter and device, buffers, textures, samplers, WGSL shader modules, bind groups, render and compute pipelines, command encoders, the queue and a canvas context that presents into an offscreen texture) and the WebGL 1 and 2 backend (a context per canvas with WebGL's validation), in own types.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />

@@ -34,4 +34,10 @@ public sealed record RendererProcessOptions
     /// disabled, <see cref="SandboxOptions.Fallback"/> decides: run with the filter only (warn) or do not start (refuse).
     /// </summary>
     public SandboxOptions LinuxSandbox { get; init; } = new();
+
+    /// <summary>
+    /// Keeps WebGPU and WebGL in each renderer's own process instead of the engine's GPU process (#1222): for debugging, and
+    /// where a GPU process is not wanted. Off by default: the renderers reach the GPU only through the GPU process.
+    /// </summary>
+    public bool GpuInProcess { get; init; }
 }
