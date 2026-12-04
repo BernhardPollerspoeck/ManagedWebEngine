@@ -731,6 +731,21 @@ internal sealed class BrowsingContext : IDisposable
                 return;
             }
 
+            // HTML, "check a navigation response's adherence to its embedder policy" (as Chrome): under a parent with a COEP
+            // the frame's document needs a COEP of its own, and from another origin a CORP that lets the parent embed it.
+            if (!IsTop && Parent!.EmbedderPolicy != CrossOriginEmbedderPolicy.UnsafeNone && Parent.Document is { } embedder
+                && (CrossOriginIsolation.ParseEmbedderPolicy(resource.Headers.Get("Cross-Origin-Embedder-Policy")) == CrossOriginEmbedderPolicy.UnsafeNone
+                    || !CrossOriginIsolation.AllowsResponse(embedder.Origin, resource.Url, resource.Headers.Get("Cross-Origin-Resource-Policy"),
+                        Parent.EmbedderPolicy, credentialsIncluded: true)))
+            {
+                // A frame's failed navigation is not the host's business (Publish); the console says it, as in Chrome.
+                var blocked = $"{resource.Url.Href} was blocked in a frame: the page's Cross-Origin-Embedder-Policy needs the frame "
+                    + "to send a Cross-Origin-Embedder-Policy, and from another origin a Cross-Origin-Resource-Policy.";
+                _page.Publish(new ConsoleMessage(_page.Id, ConsoleLevel.Error, blocked, embedder.Url.Href, 0));
+                await ShowErrorAsync(navigation, urlText, resource.Url, NavigationError.Other, blocked, cancellationToken);
+                return;
+            }
+
             Publish(new NavigationCommitted(_page.Id, navigation, resource.Url.Href, resource.Status));
             // The navigation may have been redirected (or answered with a response of another URL): the document keeps the
             // worker only if its own URL is still in that worker's registration; else it has no controller.

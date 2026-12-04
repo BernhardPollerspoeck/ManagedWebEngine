@@ -13,23 +13,25 @@ namespace ManagedWebEngine.Wasm.Compiler;
 internal sealed unsafe class Memory : IWasmMemory
 {
     private readonly ulong _maximumPages;
-    private readonly long _allocated;
 
     public Memory(WasmMemoryType type)
     {
         Type = type;
         _maximumPages = Math.Min(type.Limits.Maximum ?? WasmMemoryType.MaximumPages, WasmMemoryType.MaximumPages);
         var length = checked((long)type.Limits.Minimum * WasmMemoryType.PageSize);
-        _allocated = Math.Max(type.Shared ? (long)_maximumPages * WasmMemoryType.PageSize : length, 1);
-        Base = (byte*)NativeMemory.AllocZeroed((nuint)_allocated);
+        // A shared memory takes its maximum at once (calloc: on Linux its pages are backed only once touched; on Windows the
+        // whole block is committed, so a module declaring a 4 GiB maximum commits 4 GiB). The GC hears only of the pages in
+        // use, as for other memories.
+        var allocated = Math.Max(type.Shared ? (long)_maximumPages * WasmMemoryType.PageSize : length, 1);
+        Base = (byte*)NativeMemory.AllocZeroed((nuint)allocated);
         Length = length;
-        GC.AddMemoryPressure(_allocated);
+        GC.AddMemoryPressure(Math.Max(length, 1));
     }
 
     ~Memory()
     {
         NativeMemory.Free(Base);
-        GC.RemoveMemoryPressure(Type.Shared ? _allocated : Math.Max(Length, 1));
+        GC.RemoveMemoryPressure(Math.Max(Length, 1));
     }
 
     internal byte* Base;
@@ -62,7 +64,13 @@ internal sealed unsafe class Memory : IWasmMemory
                     return -1;
                 }
 
-                Volatile.Write(ref Length, (long)(current + deltaPages) * WasmMemoryType.PageSize);
+                var grown = (long)(current + deltaPages) * WasmMemoryType.PageSize;
+                if (grown > Math.Max(Length, 1))
+                {
+                    GC.AddMemoryPressure(grown - Math.Max(Length, 1));
+                }
+
+                Volatile.Write(ref Length, grown);
                 return (long)current;
             }
         }

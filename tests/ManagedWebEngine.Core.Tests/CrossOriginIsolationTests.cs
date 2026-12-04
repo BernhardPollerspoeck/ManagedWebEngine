@@ -142,12 +142,79 @@ public sealed class CrossOriginIsolationTests
         Assert.Equal(["page false undefined false", "worker false undefined"], lines);
     }
 
+    /// <summary>
+    /// Navigates a page whose server sends <paramref name="coep"/> and whose body is <paramref name="body"/> (with "OTHER"
+    /// standing for a second local server, another origin), and returns the URLs of the failed requests and the console
+    /// errors until the page is complete. The images answer 404, so a response that passes the checks is never decoded.
+    /// </summary>
+    private static async Task<(List<string> FailedRequests, List<string> ConsoleErrors)> LoadPageAsync(string? coep, string body)
+    {
+        await using var other = LocalHttpServer.Respond(request => request.Target switch
+        {
+            "/corp.png" => LocalHttpServer.Response("HTTP/1.1 404 Not Found", "", ("Content-Type", "image/png"), ("Cross-Origin-Resource-Policy", "cross-origin")),
+            "/frame" => LocalHttpServer.Response("HTTP/1.1 200 OK", "<p>frame", ("Content-Type", "text/html")),
+            "/frame-coep" => LocalHttpServer.Response("HTTP/1.1 200 OK", "<p>frame", ("Content-Type", "text/html"),
+                ("Cross-Origin-Embedder-Policy", "require-corp")),
+            "/frame-coep-corp" => LocalHttpServer.Response("HTTP/1.1 200 OK", "<p>frame", ("Content-Type", "text/html"),
+                ("Cross-Origin-Embedder-Policy", "require-corp"), ("Cross-Origin-Resource-Policy", "cross-origin")),
+            _ => LocalHttpServer.Response("HTTP/1.1 404 Not Found", "", ("Content-Type", "image/png")),
+        });
+        await using var server = LocalHttpServer.Respond(request => request.Target switch
+        {
+            "/page" => LocalHttpServer.Response("HTTP/1.1 200 OK", body.Replace("OTHER", other.Url(""), StringComparison.Ordinal),
+                [("Content-Type", "text/html; charset=utf-8"), .. coep is null ? [] : new[] { ("Cross-Origin-Embedder-Policy", coep) }]),
+            "/frame" => LocalHttpServer.Response("HTTP/1.1 200 OK", "<p>frame", ("Content-Type", "text/html")),
+            "/frame-coep" => LocalHttpServer.Response("HTTP/1.1 200 OK", "<p>frame", ("Content-Type", "text/html"),
+                ("Cross-Origin-Embedder-Policy", "require-corp")),
+            _ => LocalHttpServer.Response("HTTP/1.1 200 OK", "<p>start", ("Content-Type", "text/html")),
+        });
+        await using var session = await TextSelectionTests.Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/"));
+        await session.SendAsync(new SetNetworkEnabled(TextSelectionTests.Page, true));
+        await session.SendAsync(new Navigate(TextSelectionTests.Page, new NavigationId(2), server.Url("/page")));
+        var seen = new List<EngineMessage>();
+        await session.ReadUntilAsync<EngineMessage>(m =>
+        {
+            seen.Add(m);
+            return m is LoadStateChanged { State: LoadState.Complete, Navigation: var navigation } && navigation == new NavigationId(2);
+        });
+
+        var urls = seen.OfType<NetworkRequestStarted>().ToDictionary(r => r.NetworkRequestId, r => r.Url);
+        return (
+            seen.OfType<NetworkRequestFailed>().Select(f => urls[f.NetworkRequestId].Replace(other.Url("/"), "OTHER/", StringComparison.Ordinal)).Order().ToList(),
+            seen.OfType<ConsoleMessage>().Where(m => m.Level == ConsoleLevel.Error)
+                .Select(m => m.Text.Replace(other.Url("/"), "OTHER/", StringComparison.Ordinal).Replace(server.Url("/"), "SELF/", StringComparison.Ordinal))
+                .ToList());
+    }
+
+    [Theory]
+    [InlineData("require-corp", "OTHER/plain.png")]
+    [InlineData("credentialless", "")]
+    [InlineData(null, "")]
+    public async Task A_require_corp_page_blocks_a_cross_origin_image_without_corp(string? coep, string blocked)
+    {
+        var (failed, _) = await LoadPageAsync(coep, "<p>images<img src=\"OTHER/plain.png\"><img src=\"OTHER/corp.png\">");
+
+        Assert.Equal(blocked.Length == 0 ? [] : [blocked], failed);
+    }
+
+    [Fact]
+    public async Task Under_require_corp_a_frame_needs_its_own_coep_and_from_another_origin_corp()
+    {
+        var (_, errors) = await LoadPageAsync("require-corp",
+            "<iframe src=/frame></iframe><iframe src=/frame-coep></iframe>"
+            + "<iframe src=\"OTHER/frame\"></iframe><iframe src=\"OTHER/frame-coep\"></iframe><iframe src=\"OTHER/frame-coep-corp\"></iframe>");
+
+        // Blocked: the same-origin frame without COEP, the cross-origin one without COEP, the cross-origin one without CORP.
+        Assert.Equal(["OTHER/frame", "OTHER/frame-coep", "SELF/frame"],
+            errors.Select(e => e[..e.IndexOf(" was blocked", StringComparison.Ordinal)]).Order());
+    }
+
     [Theory]
     [InlineData(CrossOriginEmbedderPolicy.RequireCorp, "/plain.png", false)]
     [InlineData(CrossOriginEmbedderPolicy.RequireCorp, "/corp.png", true)]
     [InlineData(CrossOriginEmbedderPolicy.Credentialless, "/plain.png", true)]
     [InlineData(CrossOriginEmbedderPolicy.UnsafeNone, "/plain.png", true)]
-    public async Task A_require_corp_page_blocks_a_cross_origin_image_without_corp(CrossOriginEmbedderPolicy embedder, string path, bool loads)
+    public async Task The_loader_checks_corp_of_a_no_cors_response_under_the_embedder_policy(CrossOriginEmbedderPolicy embedder, string path, bool loads)
     {
         await using var other = LocalHttpServer.Respond(request => request.Target == "/corp.png"
             ? LocalHttpServer.Response("HTTP/1.1 200 OK", "png", ("Content-Type", "image/png"), ("Cross-Origin-Resource-Policy", "cross-origin"))
