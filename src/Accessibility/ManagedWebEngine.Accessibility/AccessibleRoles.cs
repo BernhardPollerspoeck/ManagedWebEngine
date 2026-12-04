@@ -50,8 +50,15 @@ public static class AccessibleRoles
             }
         }
 
-        return element.IsHtml ? Implicit(element) : "generic";
+        return element.IsHtml ? Implicit(element) : IsOuterSvg(element) ? "img" : "generic";
     }
+
+    /// <summary>
+    /// An &lt;svg&gt; whose parent is not an SVG element: inline SVG in HTML, drawn as one image (#1267), so it is an img
+    /// without children in the tree.
+    /// </summary>
+    public static bool IsOuterSvg(Element element) =>
+        element.NamespaceUri == Namespaces.Svg && element.LocalName == "svg" && element.ParentElement?.NamespaceUri != Namespaces.Svg;
 
     /// <summary>The heading level: aria-level, else the level of h1 to h6, else 2 for a heading role; 0 for other roles.</summary>
     public static int Level(Element element, string role)
