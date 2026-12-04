@@ -114,8 +114,9 @@ public readonly record struct SelectionStyle(Color? Color, Color? BackgroundColo
 public sealed class ElementStyle
 {
     public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null, ComputedStyle? placeholder = null,
-        ComputedStyle? backdrop = null)
+        ComputedStyle? backdrop = null, ComputedStyle? marker = null)
     {
+        Marker = marker;
         ArgumentNullException.ThrowIfNull(style);
         Style = style;
         Before = before;
@@ -132,6 +133,9 @@ public sealed class ElementStyle
 
     /// <summary>::after, null if content is none.</summary>
     public ComputedStyle? After { get; }
+
+    /// <summary>::marker of a list item (#1237): only when a ::marker rule matches; its content may use counters.</summary>
+    public ComputedStyle? Marker { get; }
 
     /// <summary>::selection of this element's text: only what a ::selection rule sets; null if no such rule matches (#1183).</summary>
     public SelectionStyle? Selection { get; }

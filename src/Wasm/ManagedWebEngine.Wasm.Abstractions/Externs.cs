@@ -8,7 +8,8 @@ public interface IWasmExtern
 
 /// <summary>
 /// The body of a host function: reads the arguments and writes every result. An exception it throws passes through the
-/// WebAssembly frames to the caller of the export unchanged.
+/// WebAssembly frames to the caller of the export unchanged; WebAssembly code catches only a <see cref="WasmTagException"/>
+/// (by its tag, or with catch_all), never another exception.
 /// </summary>
 public delegate void WasmHostCallback(ReadOnlySpan<WasmValue> arguments, Span<WasmValue> results);
 
@@ -79,7 +80,11 @@ public interface IWasmGlobal : IWasmExtern
     WasmValue Value { get; set; }
 }
 
-/// <summary>An exception tag (exception handling). The compiler does not create tags yet; the contract carries them.</summary>
+/// <summary>
+/// An exception tag (exception handling): a module's own tag, an imported one or one the host created with
+/// <see cref="IWasmEngine.CreateTag"/>. Tags compare by reference: a catch clause matches a
+/// <see cref="WasmTagException"/> whose <see cref="WasmTagException.Tag"/> is the same object.
+/// </summary>
 public interface IWasmTag : IWasmExtern
 {
     WasmTagType Type { get; }
