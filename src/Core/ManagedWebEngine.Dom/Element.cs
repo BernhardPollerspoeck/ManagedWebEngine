@@ -292,6 +292,11 @@ public class Element : Node
         {
             NodeDocument.EventHandlerAttributeChanged?.Invoke(this, attribute.LocalName, newValue);
         }
+
+        if (attribute.NamespaceUri is null && IsHtml && LocalName == HtmlNames.Img && attribute.LocalName is "src" or "srcset")
+        {
+            NodeDocument.ImageSourceChanged?.Invoke(this);
+        }
     }
 
     private void UpdateId(string? newValue)

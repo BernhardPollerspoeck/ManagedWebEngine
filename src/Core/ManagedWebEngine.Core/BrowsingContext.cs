@@ -787,6 +787,7 @@ internal sealed class BrowsingContext : IDisposable
         var imageUrls = CollectImageUrls(document, baseUrl);
         var images = Task.WhenAll(imageUrls.Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken))
             .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken))));
+        document.ImageSourceChanged = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken);
 
         // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them.
         CreateChildren(document, baseUrl);
@@ -1536,6 +1537,45 @@ internal sealed class BrowsingContext : IDisposable
         {
             // A broken image stays broken; the load still counts as done.
         }
+    }
+
+    /// <summary>
+    /// An img whose src or srcset a script set after the document was parsed (#1245, e.g. a lazy loader): its image loads
+    /// (once per URL, as the parsed ones), then load or error fires at the element, unless its source changed meanwhile.
+    /// It does not delay the document's load event.
+    /// </summary>
+    private async Task LoadChangedImageAsync(Document document, Element img, Url baseUrl, CancellationToken cancellationToken)
+    {
+        if (ImageCache.ResolveSource(img, baseUrl) is not { } url)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_page.Images.TryGetImage(url, out _, out _))
+            {
+                // Loaded already: the event still comes as a task of its own.
+                await Task.Yield();
+            }
+            else
+            {
+                await LoadImageAsync(document, url, img, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (cancellationToken.IsCancellationRequested || Document != document || ImageCache.ResolveSource(img, baseUrl)?.Href != url.Href)
+        {
+            return;
+        }
+
+        img.DispatchEvent(new Event(_page.Images.TryGetImage(url, out _, out _) ? "load" : "error") { IsTrusted = true });
+        _scripts?.RunMicrotasks();
+        _page.RequestFrame();
     }
 
     /// <summary>

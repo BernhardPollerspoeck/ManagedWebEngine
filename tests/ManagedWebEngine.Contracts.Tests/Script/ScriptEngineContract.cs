@@ -326,6 +326,41 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Observers_and_idle_callbacks_go_through_the_host_and_get_the_hosts_entries()
+    {
+        var document = DocumentWithBody();
+        var body = document.Body!;
+        body.SetAttribute("id", "b");
+        var (realm, host) = CreateRealm(document: document);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const r = (rect) => [rect.x, rect.y, rect.width, rect.height].join(',');
+            const io = new IntersectionObserver((entries, observer) => {
+              const e = entries[0];
+              console.log('io', e.target === document.body, e.isIntersecting, e.intersectionRatio, r(e.intersectionRect), e.rootBounds, observer === io);
+            }, { root: document, rootMargin: '10px 5%', threshold: [1, 0.25] });
+            io.observe(document.body);
+            const ro = new ResizeObserver(entries => {
+              const e = entries[0];
+              console.log('ro', r(e.contentRect), e.borderBoxSize[0].inlineSize, e.contentBoxSize[0].blockSize, e.devicePixelContentBoxSize[0].inlineSize);
+            });
+            ro.observe(document.body, { box: 'border-box' });
+            requestIdleCallback(deadline => console.log('idle', deadline.didTimeout, deadline.timeRemaining() > 0), { timeout: 500 });
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["io #document 10px,5%,10px,5% 0.25,1", "io observe 1 b", "ro observe 2 b BorderBox", "idle 500"], host.Window);
+        Assert.True(realm.Invoke(host.Observers[1],
+            [new List<ScriptIntersectionEntry> { new(body, 5, null, new Primitives.Rect(0, 0, 10, 10), new Primitives.Rect(0, 5, 10, 5), true, 0.5) }]).Succeeded);
+        Assert.True(realm.Invoke(host.Observers[2],
+            [new List<ScriptResizeEntry> { new(body, new Primitives.Rect(1, 2, 30, 40), new Primitives.Size(34, 44), new Primitives.Size(30, 40), new Primitives.Size(60, 80)) }]).Succeeded);
+        Assert.True(realm.Invoke(host.Observers[3], [false, 20d]).Succeeded);
+        Assert.StartsWith("Log io true true 0.5 0,5,10,5 null true", host.Console[0], StringComparison.Ordinal);
+        Assert.StartsWith("Log ro 1,2,30,40 34 40 60", host.Console[1], StringComparison.Ordinal);
+        Assert.StartsWith("Log idle false true", host.Console[2], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Mutation_records_of_several_changes_arrive_in_one_microtask_queued_with_the_host()
     {
         var (realm, host) = CreateRealm(document: DocumentWithBody());
@@ -1206,6 +1241,35 @@ public abstract class ScriptEngineContract
         }
 
         public void CancelAnimationFrame(int id) => Window.Add($"cancelAnimationFrame {id}");
+
+        /// <summary>The observer callbacks and idle callbacks the realm handed over (#1245), by id.</summary>
+        public Dictionary<int, ScriptCallback> Observers { get; } = [];
+
+        public int CreateIntersectionObserver(ScriptIntersectionOptions options, ScriptCallback callback)
+        {
+            Observers[Observers.Count + 1] = callback;
+            Window.Add($"io {options.Root?.NodeName ?? "null"} {string.Join(",", options.RootMargin.Select(m => m.Value + (m.Percent ? "%" : "px")))} {string.Join(",", options.Thresholds)}");
+            return Observers.Count;
+        }
+
+        public void ObserveIntersection(int observer, Element target) => Window.Add($"io observe {observer} {target.Id}");
+
+        public IReadOnlyList<ScriptIntersectionEntry> TakeIntersectionRecords(int observer) => [];
+
+        public int CreateResizeObserver(ScriptCallback callback)
+        {
+            Observers[Observers.Count + 1] = callback;
+            return Observers.Count;
+        }
+
+        public void ObserveResize(int observer, Element target, ScriptResizeBox box) => Window.Add($"ro observe {observer} {target.Id} {box}");
+
+        public int RequestIdleCallback(ScriptCallback callback, double timeoutMilliseconds)
+        {
+            Observers[Observers.Count + 1] = callback;
+            Window.Add($"idle {timeoutMilliseconds}");
+            return Observers.Count;
+        }
 
         public bool MatchMedia(string query) => query == "(min-width: 600px)";
 
