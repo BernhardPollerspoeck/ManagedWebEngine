@@ -4,7 +4,8 @@
 #   the changed paths reach run: a test project runs when a changed path lies in its own folder, in the folder of a
 #   project it references (directly or through other projects) or is a file it links in from elsewhere
 #   (<Compile Include="..\...">). The html5lib suite runs when its runner's projects or its data change, the WPT runs
-#   (reftests, testharness.js pages, Acid2) when the WPT runner's projects or the WPT or Acid data change, and the render
+#   (reftests, testharness.js pages, Acid2) only when the WPT runner's own folder or the WPT or Acid data change (they
+#   never fail the run, take most of a full run and would otherwise run for almost every change), and the render
 #   step with its comparison when the headless host's projects change (every reference page) or only reference pages
 #   change (the pages of the changed feature folders). A change to a build-wide file (Directory.Build.props,
 #   Directory.Packages.props, global.json, the solution) runs everything. Documentation, CI files and the test scripts
@@ -129,7 +130,10 @@ else
       scope_touches "$(dirname "$compare_project")" && render_all=1
     else
       { scope_reaches "$html5lib_project" || scope_touches tests/data/html5lib-tests; } && run_html5lib=1 || run_html5lib=0
-      { scope_reaches "$wpt_project" || scope_touches tests/data/wpt tests/data/acid; } && run_wpt=1 || run_wpt=0
+      # The WPT runs are numbers that never fail the run and take most of a full run, and the WPT runner reaches almost
+      # all of src: on a ticket branch they run only when the runner's own code or the WPT or Acid data change. The
+      # review package's full run reports them for every change.
+      scope_touches "$(dirname "$wpt_project")" tests/data/wpt tests/data/acid && run_wpt=1 || run_wpt=0
       render_all=0
       { scope_reaches "$headless_project" || scope_reaches "$compare_project"; } && render_all=1
     fi
