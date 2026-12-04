@@ -5,7 +5,9 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// <summary>
 /// #1234: clicks the custom checkbox of <c>tests/reference-pages/selectors/form-states.html</c>; its label, styled by
 /// <c>input:checked + label</c>, turns from red to green, and the page after the click is written to
-/// <c>screenshots/selectors/form-states-after-click.png</c>.
+/// <c>screenshots/selectors/form-states-after-click.png</c>. On <c>tests/reference-pages/selectors/target-and-user-states.html</c>
+/// a followed link moves <c>:target</c> to its section and typing an invalid address makes the field <c>:user-invalid</c>
+/// (<c>screenshots/selectors/target-and-user-states-after-input.png</c>).
 /// </summary>
 public sealed class SelectorScreenshotTests
 {
