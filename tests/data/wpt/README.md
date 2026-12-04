@@ -29,6 +29,10 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
   tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
   of every page (`--wpt-testharness-all`), not in the default one.
+- WebCryptoAPI (#1246), at the same commit: the directory has no runnable `.html` page (its only page,
+  `secure_context/crypto-subtle-secure-context-available.https.sub.html`, is a `.sub.` page and left out as above), so
+  nothing of it is copied; its `.any.js` and `.window.js` tests, all of the directory's tests, are listed in
+  `needs-javascript.txt`.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
