@@ -663,6 +663,10 @@ public interface IStyleEngine
     // embedded UA sheet first (#1125, section 9.3).
     void SetStyleSheets(Document document, IReadOnlyList<StyleSheet> sheets);
 
+    // Replaces the author sheets of one shadow tree (#1243, section 9.58): its <style> and <link rel=stylesheet> sheets
+    // in tree order, then its adopted sheets. Required (no default implementation).
+    void SetShadowStyleSheets(ShadowRoot root, IReadOnlyList<StyleSheet> sheets);
+
     // Recomputes the styles of all elements with style dirty flags (all elements on first call),
     // writes them to Element.StyleData and clears the flags. Synchronous, engine thread.
     void UpdateStyles(Document document, in StyleEnvironment environment);
@@ -2726,3 +2730,19 @@ Not done: the CDP server does not map these messages to the CDP `Debugger` domai
 | Paint.Skia | — | `PushFilter` is a save layer with an image filter chain (blur and drop-shadow as Skia image filters with transparent edges, the colour functions as colour matrices on unpremultiplied colour); `PushBlend` a save layer with Skia's blend mode; `DrawBackdrop` a clip to the rounded rectangle and a save layer whose backdrop is the filtered layer below (blur edges clamped) | — |
 | 4.8 Core | — | `filter` interpolates in transitions and keyframes (function by function, the shorter list padded with the functions' initial values, different kinds change at the midpoint) | — |
 | — | — | not done: SVG filter elements, `background-blend-mode`, the canvas `filter` property; the backdrop is drawn outside the element's opacity group, so an opacity below 1 does not fade the filtered backdrop | out of scope or a follow-up |
+
+### 9.64 Shadow DOM (#1243)
+
+Shadow roots, slots, the flat tree, event retargeting and the scoping cascade (DOM standard 4.2.2, 4.8, 2.9; CSS Scoping 3).
+Out of scope: declarative shadow DOM, `::part`/`exportparts`, form-associated custom elements, custom element definitions.
+
+| Section | Contract change | Where and how | Notes |
+|---|---|---|---|
+| 2 Dom | new public surface | `ShadowRoot : DocumentFragment` (`Host`, `Mode` open/closed, `DelegatesFocus`, `SlotAssignment` named/manual, `AdoptedStyleSheets` of `ConstructedStyleSheet`s, `GetElementById`, `MarkStyleSheetsDirty`); `Element.AttachShadow(mode, delegatesFocus, slotAssignment)` and `Element.ShadowRoot`; `SlotElement` (`SlotName`, `AssignedNodes`, `FlattenedAssignedNodes()`, `Assign()` for manual assignment, `slotchange`); `Node.AssignedSlot`, `Node.GetRootNode(composed)`, `Node.ContainingShadowRoot`, `Node.IsShadowIncludingInclusiveAncestorOf`; `Document.HasShadowRoots` (the fast path of documents without shadow roots) | IDs in shadow trees stay out of `Document.GetElementById`; `querySelector` does not cross shadow boundaries |
+| 2 Dom | flat tree | `Node.FlatTreeChildren` (a host's shadow root's children, a slot's flattened assigned nodes or its fallback children, else the children) and `Node.FlatTreeParent` (a slotted node's slot, a shadow tree's top node's host; null for a host's child in no slot) | style inheritance, the box tree, focus order, the accessibility tree, link detection, text selection and its order (`TextRange.CompareTreeOrder`) walk it |
+| 2.9 Events | retargeting | `EventTarget.DispatchEvent` builds the composed path (through slots; a not `Composed` event stops at its shadow root), retargets the target and the related target (`MouseEvent.RelatedTarget`, `FocusEvent.RelatedTarget`) per path entry, does not dispatch an event whose related target is, retargeted, the target itself, ends the path at the related target seen from outside, and clears target and related target when they stay in a shadow tree; `Event.ComposedPath()` hides closed trees from outside; focus events of `InputState` are composed | `EventTarget.Retarget(a, b)` is the standard's "retarget" |
+| 4.3.2 Css | `IStyleEngine.SetShadowStyleSheets` | `AngleSharpStyleEngine`: a rule set per shadow root, `:host`, `:host()`, `:host-context()`, `::slotted()` (`ComplexSelector.Slotted`; the parser rewrites `::slotted(x)`, which AngleSharp drops, into an internal marker before parsing), the scoping cascade (normal rules: the outer context wins; `!important`: the inner), inheritance along the flat tree, `slot { display: contents }` in the UA sheet; a shadow root's dirty flags are cleared with its host's children | documents without shadow roots check one flag more |
+| 4.8 Core | shadow tree sheets | `BrowsingContext.UpdateShadowStyleSheets` (from `RenderingPipeline` before the cascade): for every shadow root whose sheets are dirty its `<style>` (with its `@import`s) and `<link rel=stylesheet>` sheets in tree order, then its adopted sheets; each load once per document (by URL, a style with imports by its text), every shadow root that asked meanwhile collects again when it arrives, a canceled or failed load is tried again | `document.adoptedStyleSheets` is not there |
+| 3.3 Script.Jint | — | `ShadowDomBinding`: `attachShadow`, `shadowRoot`, `ShadowRoot` (`innerHTML`, `host`, `mode`, `delegatesFocus`, `slotAssignment`, `adoptedStyleSheets`), `HTMLSlotElement` (`assignedNodes`, `assignedElements`, `assign`), `assignedSlot`, `getRootNode({composed})`, `CSSStyleSheet` (constructor, `replace`, `replaceSync`) | |
+| 4.8 Core | DevTools | `DomInspector`: a host's shadow root is its first child in the Elements tab, `#shadow-root (open)`/`(closed)` (`DomNodeKind.Other`); paths and lookups cross shadow roots | no new host message |
+| tests | — | `ShadowDomTests` (Dom: slotting, retargeting, related targets), `ScopingTests` (Css: scoping cascade, restyles inside a shadow tree), `InspectorTests`, `LinkAndScrollTests` (Core), `ShadowDomScreenshotTests` (Headless: the click retargeted on `web-components/shadow-dom`, a sheet linked from several instances), the demo's `inspector-shadow-root.png`; WPT `shadow-dom/` and `css/css-shadow/` (`css/css-scoping/` moved there upstream) | |

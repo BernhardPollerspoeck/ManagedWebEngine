@@ -14,6 +14,11 @@ internal sealed class RuleSet
     private readonly Dictionary<string, List<MatchedRule>> _byTag = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<MatchedRule> _universal = [];
 
+    // A shadow tree's rules for its host (rightmost compound with :host or :host-context) and its ::slotted() rules: matched
+    // only against the host and the slotted elements, never through the buckets.
+    private readonly List<MatchedRule> _hostRules = [];
+    private readonly List<MatchedRule> _slottedRules = [];
+
     /// <summary>The @keyframes rules by name (case-sensitive); the last one of a name wins (CSS Animations 1, §3).</summary>
     public Dictionary<string, KeyframesRule> Keyframes { get; } = new(StringComparer.Ordinal);
 
@@ -66,23 +71,50 @@ internal sealed class RuleSet
     /// <summary>Some :has() argument looks at following siblings: a change re-checks the siblings of the changed element too.</summary>
     public bool HasLooksAtSiblings { get; private set; }
 
-    public List<MatchedRule> Match(Element element)
+    /// <summary>True if some rule of the set is for a shadow host (:host) or slotted elements (::slotted()).</summary>
+    public bool HasShadowRules => _hostRules.Count > 0 || _slottedRules.Count > 0;
+
+    /// <summary>The :host rules of a shadow tree's sets that match its host, added to <paramref name="result"/> as inner context.</summary>
+    public void MatchHost(Element host, List<MatchedRule> result)
+    {
+        foreach (var rule in _hostRules)
+        {
+            if (SelectorMatcher.Matches(rule.Selector, host, host))
+            {
+                result.Add(rule with { Context = 1 });
+            }
+        }
+    }
+
+    /// <summary>The ::slotted() rules of a shadow tree's set that match an element slotted into <paramref name="slot"/>.</summary>
+    public void MatchSlotted(Element element, SlotElement slot, Element host, List<MatchedRule> result)
+    {
+        foreach (var rule in _slottedRules)
+        {
+            if (SelectorMatcher.MatchesSlotted(rule.Selector, element, slot, host))
+            {
+                result.Add(rule with { Context = 1 });
+            }
+        }
+    }
+
+    public List<MatchedRule> Match(Element element, Element? scopeHost = null)
     {
         var result = new List<MatchedRule>();
         var quirks = element.NodeDocument.Mode == DocumentMode.Quirks;
         if (element.Id is { } id)
         {
-            AddMatches(Lookup(_byId, id, quirks), element, result, this);
+            AddMatches(Lookup(_byId, id, quirks), element, result, this, scopeHost);
         }
 
         var classes = element.ClassList;
         for (var i = 0; i < classes.Count; i++)
         {
-            AddMatches(Lookup(_byClass, classes[i], quirks), element, result, this);
+            AddMatches(Lookup(_byClass, classes[i], quirks), element, result, this, scopeHost);
         }
 
-        AddMatches(_byTag.GetValueOrDefault(element.LocalName), element, result, this);
-        AddMatches(_universal, element, result, this);
+        AddMatches(_byTag.GetValueOrDefault(element.LocalName), element, result, this, scopeHost);
+        AddMatches(_universal, element, result, this, scopeHost);
 
         // A rule can be found twice (two classes of one element); keep it once.
         return result.Count < 2 ? result : result.Distinct().ToList();
@@ -99,7 +131,7 @@ internal sealed class RuleSet
         return map.Where(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Value).ToList();
     }
 
-    private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result, RuleSet set)
+    private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result, RuleSet set, Element? scopeHost)
     {
         if (candidates is null)
         {
@@ -108,7 +140,7 @@ internal sealed class RuleSet
 
         foreach (var candidate in candidates)
         {
-            if (SelectorMatcher.Matches(candidate.Selector, element)
+            if (SelectorMatcher.Matches(candidate.Selector, element, scopeHost)
                 && (!set.HasContainerRules || candidate.Containers is not { } containers
                     || ContainerEvaluator.Matches(containers, element, set.ContainerSizes, set._environment)))
             {
@@ -163,6 +195,21 @@ internal sealed class RuleSet
         NoteStates(rule.Selector);
         NoteHas(rule.Selector, nested: false);
         var rightmost = rule.Selector.Compounds[^1].Simple;
+        if (rule.Selector.Slotted is not null)
+        {
+            _slottedRules.Add(rule);
+            return;
+        }
+
+        foreach (var simple in rightmost)
+        {
+            if (simple is PseudoClassSelector { Kind: PseudoClass.Host or PseudoClass.HostContext })
+            {
+                _hostRules.Add(rule);
+                return;
+            }
+        }
+
         foreach (var simple in rightmost)
         {
             if (simple is IdSelector id)

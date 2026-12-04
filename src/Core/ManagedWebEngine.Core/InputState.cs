@@ -35,11 +35,17 @@ internal sealed class InputState
         }
 
         Element? focusable = null;
-        for (var current = target; current is not null && focusable is null; current = current.ParentNode)
+        // Along the flat tree (a slotted node's slot, a shadow tree's host). A shadow host with delegatesFocus hands the focus
+        // to the first focusable element of its shadow tree (HTML "focus delegate").
+        for (var current = target; current is not null && focusable is null; current = current.FlatTreeParent ?? current.ParentNode)
         {
             if (current is Element element && IsFocusable(element))
             {
                 focusable = element;
+            }
+            else if (current is Element { ShadowRoot: { DelegatesFocus: true } shadow })
+            {
+                focusable = FirstFocusable(shadow);
             }
         }
 
@@ -145,19 +151,19 @@ internal sealed class InputState
 
         if (old is not null)
         {
-            old.DispatchEvent(new FocusEvent("blur") { RelatedTarget = element, View = old.NodeDocument.DefaultView, IsTrusted = true });
+            old.DispatchEvent(new FocusEvent("blur") { RelatedTarget = element, View = old.NodeDocument.DefaultView, IsTrusted = true, Composed = true });
             old.DispatchEvent(new FocusEvent("focusout")
             {
-                Bubbles = true, RelatedTarget = element, View = old.NodeDocument.DefaultView, IsTrusted = true,
+                Bubbles = true, RelatedTarget = element, View = old.NodeDocument.DefaultView, IsTrusted = true, Composed = true,
             });
         }
 
         if (element is not null)
         {
-            element.DispatchEvent(new FocusEvent("focus") { RelatedTarget = old, View = element.NodeDocument.DefaultView, IsTrusted = true });
+            element.DispatchEvent(new FocusEvent("focus") { RelatedTarget = old, View = element.NodeDocument.DefaultView, IsTrusted = true, Composed = true });
             element.DispatchEvent(new FocusEvent("focusin")
             {
-                Bubbles = true, RelatedTarget = old, View = element.NodeDocument.DefaultView, IsTrusted = true,
+                Bubbles = true, RelatedTarget = old, View = element.NodeDocument.DefaultView, IsTrusted = true, Composed = true,
             });
         }
     }
@@ -167,7 +173,7 @@ internal sealed class InputState
     private static void SetChain(List<Element> chain, Node? target, ElementState state)
     {
         var next = new List<Element>();
-        for (var current = target; current is not null; current = current.ParentNode)
+        for (var current = target; current is not null; current = current.FlatTreeParent ?? current.ParentNode)
         {
             if (current is Element element)
             {
@@ -198,7 +204,7 @@ internal sealed class InputState
     {
         var closedDetails = parent is Element { IsHtml: true, LocalName: "details" } details && !details.HasAttribute("open");
         var shown = closedDetails ? Details.SummaryOf((Element)parent) : null;
-        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        foreach (var child in parent.FlatTreeChildren)
         {
             if (child is not Element element || ElementStyle.Of(element)?.Style.Display == Display.None
                 || (closedDetails && element != shown))
@@ -213,6 +219,19 @@ internal sealed class InputState
 
             CollectTabbable(element, order);
         }
+    }
+
+    private static Element? FirstFocusable(Node parent)
+    {
+        foreach (var child in parent.FlatTreeChildren)
+        {
+            if (child is Element element && (IsFocusable(element) ? element : FirstFocusable(element)) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static int? TabIndex(Element element) =>

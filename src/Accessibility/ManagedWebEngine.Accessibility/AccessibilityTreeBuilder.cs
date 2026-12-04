@@ -60,7 +60,7 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
         // A closed details element shows only its summary: the rest of its content is not rendered and stays out.
         var closedDetails = parent is Element { IsHtml: true, LocalName: "details" } details && !details.HasAttribute("open");
         var shown = closedDetails ? DetailsSummary((Element)parent) : null;
-        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        foreach (var child in parent.FlatTreeChildren)
         {
             if (closedDetails && child != shown)
             {
@@ -269,8 +269,8 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
         var bounds = new Dictionary<Node, Rect>(direct);
         foreach (var (node, rect) in direct)
         {
-            for (var ancestor = node.ParentNode; ancestor is not null and not Document && !boxed.Contains(ancestor);
-                 ancestor = ancestor.ParentNode)
+            for (var ancestor = node.FlatTreeParent; ancestor is not null and not Document && !boxed.Contains(ancestor);
+                 ancestor = ancestor.FlatTreeParent)
             {
                 bounds[ancestor] = bounds.TryGetValue(ancestor, out var old) ? Union(old, rect) : rect;
             }

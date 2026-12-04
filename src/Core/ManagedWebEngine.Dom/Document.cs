@@ -436,9 +436,48 @@ public sealed class Document : Node
     }
 
     internal Element CreateElementCore(string? namespaceUri, string? prefix, string localName) =>
-        namespaceUri == Namespaces.Html && localName == HtmlNames.Template
-            ? new TemplateElement(this, prefix)
-            : new Element(this, namespaceUri, prefix, localName);
+        namespaceUri != Namespaces.Html ? new Element(this, namespaceUri, prefix, localName)
+        : localName == HtmlNames.Template ? new TemplateElement(this, prefix)
+        : localName == HtmlNames.Slot ? new SlotElement(this, prefix)
+        : new Element(this, namespaceUri, prefix, localName);
+
+    /// <summary>True once an element of this document got a shadow root: only then do mutations look at slots (fine seam).</summary>
+    public bool HasShadowRoots { get; internal set; }
+
+    internal HashSet<ShadowRoot> ShadowRootsWithDirtySheets { get; } = [];
+
+    /// <summary>The shadow roots whose style sheets changed since the last call (Core parses them again), in no order.</summary>
+    public IReadOnlyList<ShadowRoot> TakeShadowRootsWithDirtySheets()
+    {
+        if (ShadowRootsWithDirtySheets.Count == 0)
+        {
+            return [];
+        }
+
+        var roots = ShadowRootsWithDirtySheets.ToArray();
+        ShadowRootsWithDirtySheets.Clear();
+        return roots;
+    }
+
+    /// <summary>The DOM standard's "signal slots": the slots whose assigned nodes changed, fired as slotchange.</summary>
+    internal List<SlotElement> SignalSlots { get; } = [];
+
+    /// <summary>
+    /// Called when a slot joins the signal slots and none were pending: the script layer queues a mutation observer
+    /// microtask that calls <see cref="FireSlotChanges"/>.
+    /// </summary>
+    public Action? SlotChangeNeeded { get; set; }
+
+    /// <summary>Fires slotchange (bubbling) at every signalled slot, in order, and empties the list.</summary>
+    public void FireSlotChanges()
+    {
+        var slots = SignalSlots.ToArray();
+        SignalSlots.Clear();
+        foreach (var slot in slots)
+        {
+            slot.DispatchEvent(new Event("slotchange") { Bubbles = true, IsTrusted = true });
+        }
+    }
 
     private Document CreateTemplateContentsOwner()
     {
@@ -570,7 +609,7 @@ public sealed class DocumentType : Node
 }
 
 /// <summary>A document fragment; inserting it moves its children.</summary>
-public sealed class DocumentFragment : Node
+public class DocumentFragment : Node
 {
     internal DocumentFragment(Document document) : base(document, NodeType.DocumentFragment)
     {

@@ -155,6 +155,70 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_elements_tab_shows_a_shadow_host_with_its_shadow_root_opened()
+    {
+        var page = new Uri(Path.Combine(RepositoryRoot(), "tests", "reference-pages", "web-components", "shadow-dom.html")).AbsoluteUri;
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, page) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            var devTools = window.DevTools;
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+            window.ToggleDevTools();
+            RunUntil(window, () => IsDone(view, 1));
+
+            var html = Expand(window, () => devTools.Tree.Items.OfType<global::Avalonia.Controls.TreeViewItem>()
+                .FirstOrDefault(i => HeaderText(i).StartsWith("<html", StringComparison.Ordinal)));
+            var body = Expand(window, () => html.Items.OfType<global::Avalonia.Controls.TreeViewItem>()
+                .FirstOrDefault(i => HeaderText(i).StartsWith("<body", StringComparison.Ordinal)));
+            var card = Expand(window, () => body.Items.OfType<global::Avalonia.Controls.TreeViewItem>()
+                .FirstOrDefault(i => HeaderText(i).StartsWith("<demo-card", StringComparison.Ordinal)));
+            // The shadow root comes first, before the card's light DOM children (the slotted spans and paragraph).
+            var shadowRoot = card.Items.OfType<global::Avalonia.Controls.TreeViewItem>().First();
+            Assert.Equal("#shadow-root (open)", HeaderText(shadowRoot));
+            Expand(window, () => shadowRoot);
+            Assert.Contains(shadowRoot.Items.OfType<global::Avalonia.Controls.TreeViewItem>(), i => HeaderText(i).StartsWith("<slot", StringComparison.Ordinal)
+                || HeaderText(i).StartsWith("<h2", StringComparison.Ordinal));
+            // The shadow tree's heading selected (highlighted in the page): the tree scrolls the card, its shadow root and the
+            // shadow tree's elements into view.
+            var before = view.LastFrame!.FrameId;
+            var last = shadowRoot.Items.OfType<global::Avalonia.Controls.TreeViewItem>().First(i => HeaderText(i).StartsWith("<h2", StringComparison.Ordinal));
+            devTools.Tree.SelectedItem = last;
+            RunUntil(window, () => view.LastFrame!.FrameId > before && IsDone(view, 1) && devTools.SelectedNodeId == (long)last.Tag!);
+            var file = Save(window, "inspector-shadow-root.png");
+            window.Close();
+            return (File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    // The text of a DOM tree item's header: the element's runs (<tag attributes>) or the text of any other node.
+    private static string HeaderText(global::Avalonia.Controls.TreeViewItem item) =>
+        item.Header is global::Avalonia.Controls.Border { Child: global::Avalonia.Controls.TextBlock text }
+            ? text.Inlines is { Count: > 0 } inlines
+                ? string.Concat(inlines.OfType<global::Avalonia.Controls.Documents.Run>().Select(r => r.Text))
+                : text.Text ?? string.Empty
+            : string.Empty;
+
+    private static string RepositoryRoot()
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            if (File.Exists(Path.Combine(folder.FullName, "ManagedWebEngine.slnx")))
+            {
+                return folder.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("The repository root was not found.");
+    }
+
+    [Fact]
     public async Task The_console_tab_evaluates_with_an_object_preview_and_the_network_tab_lists_the_requests_of_a_reload()
     {
         var result = await Session.Dispatch(() =>

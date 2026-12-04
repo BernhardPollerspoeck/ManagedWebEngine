@@ -57,6 +57,12 @@ public sealed partial class AngleSharpCssParser : ICssParser
         // AngleSharp drops nested rules it does not know and the container query units (#1242): expanded and renamed first.
         rewritten = CssNesting.Flatten(CssNesting.HideContainerUnits(rewritten));
 
+        // AngleSharp drops ::slotted() (CSS Scoping 3.2.2); it becomes :is() with a marker type the selector mapper turns back.
+        if (rewritten.Contains("::slotted(", StringComparison.OrdinalIgnoreCase))
+        {
+            rewritten = rewritten.Replace("::slotted(", ":is(" + SelectorMapper.SlottedMarker + ",", StringComparison.OrdinalIgnoreCase);
+        }
+
         // AngleSharp drops or mangles :has(), :lang() lists, :user-valid, :user-invalid and ::placeholder: hide them (#1234),
         // after the flattening, so the selectors of nested rules are hidden too.
         rewritten = SelectorEncoding.EncodeSheet(rewritten);
@@ -105,7 +111,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
                 case ICssStyleRule style when style.Selector is not null && SelectorMapper.Map(style.Selector) is { } selectors:
                     result.Add(new StyleRule(selectors, DeclarationMapper.Map(style.Style, baseUrl))
                     {
-                        SelectorText = SelectorEncoding.DecodeText(style.SelectorText),
+                        SelectorText = SelectorMapper.RestoreSlotted(SelectorEncoding.DecodeText(style.SelectorText)),
                         Line = lines.Find(style.SelectorText),
                     });
                     break;

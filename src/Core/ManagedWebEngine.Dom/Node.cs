@@ -60,8 +60,65 @@ public abstract partial class Node : EventTarget
     /// <summary>The children, as a struct enumerable without allocation.</summary>
     public ChildNodeEnumerable ChildNodes => new(this);
 
-    /// <summary>True if the node is in a Document's tree.</summary>
-    public bool IsConnected => GetRoot() is Document;
+    /// <summary>True if the node's shadow-including root is a Document (DOM standard "connected").</summary>
+    public bool IsConnected => GetShadowIncludingRoot() is Document;
+
+    /// <summary>The slot this slottable (an element or text child of a shadow host) is assigned to, null if none.</summary>
+    public SlotElement? AssignedSlot { get; internal set; }
+
+    /// <summary>The slot whose <c>assign()</c> named this node last (manual slot assignment).</summary>
+    internal SlotElement? ManualSlot { get; set; }
+
+    /// <summary>The shadow root this node is in (its root), null in a document tree or a detached tree.</summary>
+    public ShadowRoot? ContainingShadowRoot => GetRoot() as ShadowRoot;
+
+    /// <summary>The children of this node in the flat tree (CSS Scoping 2.2): see <see cref="FlatTreeChildEnumerable"/>.</summary>
+    public FlatTreeChildEnumerable FlatTreeChildren => new(this);
+
+    /// <summary>
+    /// The parent in the flat tree: a slotted node's slot, a shadow tree's top node's host, else the parent node. Null at the
+    /// top, and for a host's child that is in no slot (it is not in the flat tree).
+    /// </summary>
+    public Node? FlatTreeParent
+    {
+        get
+        {
+            if (AssignedSlot is { } slot)
+            {
+                return slot;
+            }
+
+            if (_parent is Element { ShadowRoot: not null })
+            {
+                return null;
+            }
+
+            return _parent is ShadowRoot root ? root.Host : _parent;
+        }
+    }
+
+    /// <summary>The DOM standard's <c>getRootNode()</c>: the root, or with <paramref name="composed"/> the shadow-including root.</summary>
+    public Node GetRootNode(bool composed = false) => composed ? GetShadowIncludingRoot() : GetRoot();
+
+    /// <summary>
+    /// The DOM standard's "shadow-including inclusive ancestor": true if <paramref name="other"/> is this node or reachable
+    /// from it through parents and the hosts of shadow roots.
+    /// </summary>
+    public bool IsShadowIncludingInclusiveAncestorOf(Node other)
+    {
+        for (Node? current = other; current is not null; current = current._parent ?? (current as ShadowRoot)?.Host)
+        {
+            if (current == this)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True if the node is in a Document's own tree (not in a shadow tree): ids of these are in the id map.</summary>
+    internal bool InDocumentTree => GetRoot() is Document;
 
     public virtual string? NodeValue
     {
@@ -270,6 +327,8 @@ public abstract partial class Node : EventTarget
             case DocumentType doctype:
                 copy = new DocumentType(document, doctype.Name, doctype.PublicId, doctype.SystemId);
                 break;
+            case ShadowRoot:
+                throw new DomException("NotSupportedError", "A shadow root cannot be cloned.");
             case DocumentFragment:
                 copy = new DocumentFragment(document);
                 break;
@@ -310,6 +369,17 @@ public abstract partial class Node : EventTarget
         return false;
     }
 
+    internal Node GetShadowIncludingRoot()
+    {
+        var root = GetRoot();
+        while (root is ShadowRoot shadow)
+        {
+            root = shadow.Host.GetRoot();
+        }
+
+        return root;
+    }
+
     internal Node GetRoot()
     {
         var current = this;
@@ -334,6 +404,12 @@ public abstract partial class Node : EventTarget
         if (this is TemplateElement template)
         {
             document.TemplateContentsOwner.AdoptTemplateContent(template.Content);
+        }
+
+        if (this is Element { ShadowRoot: { } shadow })
+        {
+            document.HasShadowRoots = true;
+            shadow.SetNodeDocumentRecursive(document);
         }
 
         for (var child = _firstChild; child is not null; child = child._nextSibling)
@@ -415,9 +491,10 @@ public abstract partial class Node : EventTarget
         }
     }
 
+    // Along the style traversal's tree (the flat tree): a slotted node's slot, a shadow root's host, otherwise the parent.
     private void MarkAncestorsChildStyleDirty()
     {
-        for (var ancestor = _parent; ancestor is not null; ancestor = ancestor._parent)
+        for (var ancestor = StyleParent(this); ancestor is not null; ancestor = StyleParent(ancestor))
         {
             if ((ancestor._flags & NodeFlags.ChildStyleDirty) != 0)
             {
@@ -426,6 +503,58 @@ public abstract partial class Node : EventTarget
 
             ancestor._flags |= NodeFlags.ChildStyleDirty;
         }
+    }
+
+    private static Node? StyleParent(Node node) => node.AssignedSlot ?? node._parent ?? (node as ShadowRoot)?.Host;
+
+    // Slots and shadow style sheets after a child of this node was inserted or removed: a host's children are assigned
+    // again; a slot inserted into or removed from a shadow tree assigns the tree again; a style or link element of a shadow
+    // tree (or text in one) changes its style sheets.
+    private void ShadowTreeChildrenChanged(Node child, ShadowRoot? oldRoot)
+    {
+        if (this is Element { ShadowRoot: { } own })
+        {
+            if (child._parent != this)
+            {
+                SlotAssignment.Unassign(child);
+            }
+
+            SlotAssignment.AssignSlottablesForTree(own);
+        }
+
+        var root = oldRoot ?? GetRoot() as ShadowRoot;
+        if (root is null)
+        {
+            return;
+        }
+
+        if (SlotAssignment.ContainsSlot(child))
+        {
+            SlotAssignment.AssignSlottablesForTree(root);
+        }
+
+        if (this is Element { IsHtml: true, LocalName: HtmlNames.Style } || ContainsStyleSheetElement(child))
+        {
+            root.MarkStyleSheetsDirty();
+        }
+    }
+
+    private static bool ContainsStyleSheetElement(Node node)
+    {
+        if (node is Element { IsHtml: true, LocalName: HtmlNames.Style or HtmlNames.Link })
+        {
+            return true;
+        }
+
+        for (var child = node._firstChild; child is not null; child = child._nextSibling)
+        {
+            if (ContainsStyleSheetElement(child))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // "insert": node is already adopted and has no parent; a fragment moves its children. With observers, a fragment's
@@ -500,9 +629,14 @@ public abstract partial class Node : EventTarget
 
         _childCount++;
 
-        if (IsConnected)
+        if (InDocumentTree)
         {
             _document.RegisterIds(node);
+        }
+
+        if (_document.HasShadowRoots)
+        {
+            ShadowTreeChildrenChanged(node, null);
         }
 
         MarkSubtreeStyleDirty();
@@ -521,7 +655,8 @@ public abstract partial class Node : EventTarget
 
     private void RemoveCore(Node child, bool suppressObservers = false)
     {
-        var wasConnected = IsConnected;
+        var wasConnected = InDocumentTree;
+        var oldShadowRoot = _document.HasShadowRoots ? GetRoot() as ShadowRoot : null;
         var previous = child._previousSibling;
         var next = child._nextSibling;
         if (previous is null)
@@ -552,6 +687,11 @@ public abstract partial class Node : EventTarget
             _document.UnregisterIds(child);
         }
 
+        if (_document.HasShadowRoots)
+        {
+            ShadowTreeChildrenChanged(child, oldShadowRoot);
+        }
+
         MarkSubtreeStyleDirty();
         _document.MarkLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, null, child, previous, next);
@@ -576,7 +716,7 @@ public abstract partial class Node : EventTarget
     private void EnsurePreInsertionValidity(Node node, Node? child)
     {
         EnsureParentCanHaveChildren();
-        if (node.Contains(this))
+        if (node.IsShadowIncludingInclusiveAncestorOf(this))
         {
             throw new DomException("HierarchyRequestError", "The new child is an inclusive ancestor of the parent.");
         }
@@ -596,7 +736,7 @@ public abstract partial class Node : EventTarget
     private void EnsureReplaceValidity(Node node, Node child)
     {
         EnsureParentCanHaveChildren();
-        if (node.Contains(this))
+        if (node.IsShadowIncludingInclusiveAncestorOf(this))
         {
             throw new DomException("HierarchyRequestError", "The new child is an inclusive ancestor of the parent.");
         }
@@ -731,6 +871,72 @@ public abstract partial class Node : EventTarget
         }
 
         return false;
+    }
+}
+
+/// <summary>
+/// The children of a node in the flat tree, enumerable without allocation: a shadow host's shadow root's children, a slot's
+/// assigned nodes (its own children as fallback when none are assigned), otherwise the node's children.
+/// </summary>
+public readonly struct FlatTreeChildEnumerable
+{
+    private readonly Node _node;
+
+    internal FlatTreeChildEnumerable(Node node) => _node = node;
+
+    public FlatTreeChildEnumerator GetEnumerator()
+    {
+        switch (_node)
+        {
+            case Element { ShadowRoot: { } root }:
+                return new FlatTreeChildEnumerator(root.FirstChild, null);
+            case SlotElement { AssignedNodes.Count: > 0 } slot:
+                return new FlatTreeChildEnumerator(null, slot.AssignedNodes);
+            default:
+                return new FlatTreeChildEnumerator(_node.FirstChild, null);
+        }
+    }
+}
+
+/// <summary>Struct enumerator over the flat tree children of a node (a sibling chain or a slot's assigned nodes).</summary>
+public struct FlatTreeChildEnumerator
+{
+    private readonly IReadOnlyList<Node>? _list;
+    private Node? _next;
+    private Node? _current;
+    private int _index;
+
+    internal FlatTreeChildEnumerator(Node? first, IReadOnlyList<Node>? list)
+    {
+        _next = first;
+        _list = list;
+        _current = null;
+        _index = -1;
+    }
+
+    public readonly Node Current => _current!;
+
+    public bool MoveNext()
+    {
+        if (_list is not null)
+        {
+            if (++_index >= _list.Count)
+            {
+                return false;
+            }
+
+            _current = _list[_index];
+            return true;
+        }
+
+        if (_next is null)
+        {
+            return false;
+        }
+
+        _current = _next;
+        _next = _next.NextSibling;
+        return true;
     }
 }
 

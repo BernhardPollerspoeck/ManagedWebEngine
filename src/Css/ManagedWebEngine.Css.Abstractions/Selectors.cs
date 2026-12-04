@@ -13,6 +13,11 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
         get
         {
             var specificity = SpecificityOf(Compounds);
+            if (Slotted is not null)
+            {
+                specificity = Add(specificity, Add(new Specificity(0, 0, 1), MaxOf(Slotted)));
+            }
+
             return PseudoElement == PseudoElement.None ? specificity : specificity with { Types = specificity.Types + 1 };
         }
     }
@@ -25,6 +30,12 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
     /// anchor) and <c>Compounds[0]</c>: descendant for <c>:has(img)</c>, child for <c>:has(&gt; img)</c>. Null for every other selector.
     /// </summary>
     public Combinator? Leading { get; init; }
+
+    /// <summary>
+    /// The argument of <c>::slotted()</c> (CSS Scoping 3.2.2), null without: the selector then matches an element slotted
+    /// into a slot the compounds match, if the element matches the argument.
+    /// </summary>
+    public SelectorList? Slotted { get; init; }
 
     private static Specificity SpecificityOf(IReadOnlyList<CompoundSelector> compounds)
     {
@@ -51,7 +62,8 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
     {
         PseudoClass.Where => default,
         PseudoClass.Is or PseudoClass.Not or PseudoClass.Has => MaxOf(pseudo.Argument),
-        PseudoClass.NthChild or PseudoClass.NthLastChild => Add(new Specificity(0, 1, 0), MaxOf(pseudo.Argument)),
+        PseudoClass.NthChild or PseudoClass.NthLastChild or PseudoClass.Host or PseudoClass.HostContext =>
+            Add(new Specificity(0, 1, 0), MaxOf(pseudo.Argument)),
         _ => new Specificity(0, 1, 0),
     };
 
@@ -107,7 +119,15 @@ public enum PseudoClass : byte
 {
     Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus,
-    FocusVisible, FocusWithin, Modal, PopoverOpen, Unknown,
+    FocusVisible, FocusWithin, Modal, PopoverOpen,
+
+    /// <summary><c>:host</c> and <c>:host(compound)</c> (CSS Scoping 3.2.1): the shadow host, from its shadow tree's rules.</summary>
+    Host,
+
+    /// <summary><c>:host-context(compound)</c>: the shadow host, if it or a shadow-including ancestor matches the argument.</summary>
+    HostContext,
+
+    Unknown,
 
     // #1234: form states, :target, :lang(), :dir() and :has().
     Checked, Indeterminate, Default, Disabled, Enabled, Required, Optional, ReadOnly, ReadWrite, PlaceholderShown, Valid,

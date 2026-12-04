@@ -18,6 +18,18 @@ internal static class SelectorMapper
         .New(global::AngleSharp.CssConfigurationExtensions.WithCss(global::AngleSharp.Configuration.Default))
         .GetService<ICssSelectorParser>()!;
 
+    /// <summary>
+    /// The type selector the parser puts first into :is() in place of <c>::slotted(</c>: no HTML element can have this name
+    /// (it starts with a hyphen), so it never stands for a real :is().
+    /// </summary>
+    public const string SlottedMarker = "-mwe-slotted";
+
+    /// <summary>The selector text with the parser's marker turned back into <c>::slotted(</c>.</summary>
+    public static string RestoreSlotted(string text) =>
+        text.Contains(SlottedMarker, StringComparison.Ordinal)
+            ? text.Replace(":is(" + SlottedMarker + ", ", "::slotted(", StringComparison.Ordinal).Replace(":is(" + SlottedMarker + ",", "::slotted(", StringComparison.Ordinal)
+            : text;
+
     public static SelectorList? Parse(string text)
     {
         var selector = Parser.ParseSelector(SelectorEncoding.EncodeSelector(text));
@@ -31,7 +43,7 @@ internal static class SelectorMapper
         {
             ListNode list => list.Selectors.Count == 0 ? null : new SelectorList(list.Selectors),
             ComplexNode complex => new SelectorList([complex.Selector]),
-            CompoundNode compound => new SelectorList([ToComplex([compound], [])]),
+            CompoundNode compound => ToComplex([compound], []) is { } single ? new SelectorList([single]) : null,
             _ => null,
         };
     }
@@ -43,16 +55,39 @@ internal static class SelectorMapper
         return visitor.Result;
     }
 
-    private static ComplexSelector ToComplex(List<CompoundNode> compounds, List<Combinator> combinators)
+    // ::slotted() may only end the selector: its argument moves from the last compound to ComplexSelector.Slotted. Elsewhere
+    // the selector is invalid (null).
+    private static ComplexSelector? ToComplex(List<CompoundNode> compounds, List<Combinator> combinators)
     {
         var pseudoElement = compounds[^1].PseudoElement;
-        return new ComplexSelector(
-            compounds.Select(c => new CompoundSelector(c.Simple)).ToArray(),
-            combinators.ToArray())
+        SelectorList? slotted = null;
+        var result = new CompoundSelector[compounds.Count];
+        for (var i = 0; i < compounds.Count; i++)
+        {
+            var simple = compounds[i].Simple;
+            if (simple.OfType<SlottedPlaceholder>().FirstOrDefault() is { } placeholder)
+            {
+                if (i != compounds.Count - 1 || slotted is not null)
+                {
+                    return null;
+                }
+
+                slotted = placeholder.Argument;
+                simple = simple.Where(s => s is not SlottedPlaceholder).ToArray();
+            }
+
+            result[i] = new CompoundSelector(simple);
+        }
+
+        return new ComplexSelector(result, combinators.ToArray())
         {
             PseudoElement = pseudoElement,
+            Slotted = slotted,
         };
     }
+
+    // ::slotted(argument) between the mapper's visitor and ToComplex.
+    private sealed record SlottedPlaceholder(SelectorList Argument) : SimpleSelector;
 
     private abstract record Node;
 
@@ -255,6 +290,7 @@ internal static class SelectorMapper
                     "target" => Css.PseudoClass.Target,
                     "modal" => Css.PseudoClass.Modal,
                     "popover-open" => Css.PseudoClass.PopoverOpen,
+                    "host" => Css.PseudoClass.Host,
                     _ => Css.PseudoClass.Unknown,
                 };
                 Result = kind == Css.PseudoClass.Unknown ? null : Simple(new PseudoClassSelector(kind, null, null));
@@ -279,14 +315,33 @@ internal static class SelectorMapper
                 return;
             }
 
+            if (name == "is" && argumentText.TrimStart().StartsWith(SlottedMarker + ",", StringComparison.Ordinal))
+            {
+                // ::slotted(compound), rewritten by the parser: one compound, no combinator, no pseudo-element.
+                var slotted = Parse(argumentText.TrimStart()[(SlottedMarker.Length + 1)..]);
+                Result = slotted is { Selectors: [{ Compounds.Count: 1, PseudoElement: Css.PseudoElement.None }] }
+                    ? Simple(new SlottedPlaceholder(slotted))
+                    : null;
+                return;
+            }
+
             Css.PseudoClass? functional = name switch
             {
                 "not" => Css.PseudoClass.Not,
                 "is" => Css.PseudoClass.Is,
                 "where" => Css.PseudoClass.Where,
+                "host" => Css.PseudoClass.Host,
+                "host-context" => Css.PseudoClass.HostContext,
                 _ => null,
             };
             var argument = functional is null ? null : Parse(argumentText);
+            if (functional is Css.PseudoClass.Host or Css.PseudoClass.HostContext
+                && argument is not { Selectors: [{ Compounds.Count: 1, PseudoElement: Css.PseudoElement.None }] })
+            {
+                // :host() and :host-context() take one compound selector.
+                argument = null;
+            }
+
             Result = functional is { } f && argument is not null ? Simple(new PseudoClassSelector(f, null, argument)) : null;
         }
 
@@ -403,7 +458,7 @@ internal static class SelectorMapper
                 compounds.Add(compound);
             }
 
-            Result = new ComplexNode(ToComplex(compounds, combinators));
+            Result = ToComplex(compounds, combinators) is { } complex ? new ComplexNode(complex) : null;
         }
 
         public void List(IEnumerable<ISelector> selectors)
@@ -414,7 +469,13 @@ internal static class SelectorMapper
                 switch (Visit(part))
                 {
                     case CompoundNode compound:
-                        result.Add(ToComplex([compound], []));
+                        if (ToComplex([compound], []) is not { } single)
+                        {
+                            Result = null;
+                            return;
+                        }
+
+                        result.Add(single);
                         break;
                     case ComplexNode complex:
                         result.Add(complex.Selector);
