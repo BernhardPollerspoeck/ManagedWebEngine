@@ -34,4 +34,11 @@ public sealed record RendererProcessOptions
     /// disabled, <see cref="SandboxOptions.Fallback"/> decides: run with the filter only (warn) or do not start (refuse).
     /// </summary>
     public SandboxOptions LinuxSandbox { get; init; } = new();
+
+    /// <summary>
+    /// The folder the engine's network process keeps the persistent cookies in (its <c>--cookies</c>, see
+    /// <see cref="NetworkProcess.Start"/>), or null for a cookie jar in memory. Used where the network process is started for
+    /// the renderers (<see cref="RendererProcessManager"/>, or <see cref="IpcEngineConnection.Start"/> without a network process).
+    /// </summary>
+    public string? CookieFolder { get; init; }
 }

@@ -49,7 +49,7 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - **Animations:** CSS transitions and `@keyframes` animations.
 - **Forms:** form controls are rendered, text fields can be edited (caret, selection, clipboard).
 - **Scripting:** Jint runs classic scripts (inline, external, `defer`, `async`) and ES modules (`import`, dynamic `import()`, inline import maps) with time, statement, memory and recursion limits; `console`, timers, `queueMicrotask`; first DOM bindings for `document`, nodes, elements, text and selector queries (`querySelector`, `getElementById`, ...). No events and no Window APIs for scripts yet.
-- **Networking:** HTTP and HTTPS on the runtime's `HttpClient`, an in-memory cookie jar (RFC 6265bis), an in-memory HTTP cache (RFC 9111 subset), a proxy per page.
+- **Networking:** HTTP and HTTPS on the runtime's `HttpClient`, a cookie jar (RFC 6265bis) that keeps persistent cookies across restarts in the demo window (session cookies end with the engine), an in-memory HTTP cache (RFC 9111 subset), a proxy per page.
 - **Accessibility:** an accessibility tree with roles (HTML-AAM, ARIA), accessible names (accname 1.2), states and bounds.
 - **Process model:** the engine can run out of process in its own renderer program (named pipe or Unix domain socket, frames in shared memory).
 - **Tooling:** a headless host that renders pages to PNG, a minimal Chrome DevTools Protocol (CDP) server, an MCP server so AI agents can use the engine as their browser, and a test browser as a web host.

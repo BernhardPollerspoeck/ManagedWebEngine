@@ -52,7 +52,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _rendererArguments = [.. rendererArguments ?? [], "--site-isolation"];
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };
         _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"),
-            allowedIdentity: _options.Sandbox?.ChannelIdentity);
+            allowedIdentity: _options.Sandbox?.ChannelIdentity, cookieFolder: _options.CookieFolder);
     }
 
     public IFrameBuffers Frames => this;

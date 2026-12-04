@@ -306,3 +306,26 @@ public sealed class InMemoryCookieStoreContract : CookieStoreContract
 {
     protected override ICookieStore CreateStore(TimeProvider time) => new InMemoryCookieStore(time);
 }
+
+/// <summary>The file-backed jar, each store in a folder of its own.</summary>
+public sealed class FileCookieStoreContract : CookieStoreContract, IDisposable
+{
+    private readonly List<(FileCookieStore Store, string Folder)> _stores = [];
+
+    protected override ICookieStore CreateStore(TimeProvider time)
+    {
+        var folder = Directory.CreateTempSubdirectory("mwe-cookies-").FullName;
+        var store = new FileCookieStore(folder, time);
+        _stores.Add((store, folder));
+        return store;
+    }
+
+    public void Dispose()
+    {
+        foreach (var (store, folder) in _stores)
+        {
+            store.Dispose();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+}

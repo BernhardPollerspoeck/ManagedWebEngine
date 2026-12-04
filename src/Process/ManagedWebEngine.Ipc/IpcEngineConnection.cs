@@ -111,7 +111,7 @@ public sealed class IpcEngineConnection : IEngineConnection
         var processSandbox = options?.Sandbox;
         var ownedNetwork = network is null
             ? NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"), connectTimeout,
-                processSandbox?.ChannelIdentity)
+                processSandbox?.ChannelIdentity, options?.CookieFolder)
             : null;
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);
