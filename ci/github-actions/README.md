@@ -7,7 +7,7 @@ so the repository owner copies them there by hand.
 | File          | Runs                                   | What it does                                                                                                                                   |
 |---------------|----------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------|
 | `ci.yml`      | push to `main`, every pull request     | Linux: `tests/run-autotest.sh` with report, screenshots and TRX as artifact. Windows: `dotnet build` and `dotnet test` in Release. Demo window published for win-x64 as artifact. |
-| `nightly.yml` | daily at 03:00 UTC, and by hand        | `tests/run-autotest.sh --test262 --wpt-testharness-all` with the conformance numbers (html5lib, WPT reftests, all WPT testharness.js pages, test262) and their curve over time (checked out with full history); the whole results folder as artifact. |
+| `nightly.yml` | daily at 03:00 UTC, and by hand        | installs Playwright's Chromium, then `tests/run-autotest.sh --test262 --wpt-testharness-all --speedometer` with the conformance numbers (html5lib, WPT reftests, all WPT testharness.js pages, test262), Speedometer 3 against Chromium and their curve over time (checked out with full history); the whole results folder as artifact. |
 
 Both use no secrets, have read-only permissions and publish nothing (no NuGet push, no release).
 

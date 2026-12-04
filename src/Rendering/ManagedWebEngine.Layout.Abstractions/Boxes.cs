@@ -29,6 +29,12 @@ public abstract class Box
     /// </summary>
     public IReadOnlyList<BackgroundImage?> Background { get; }
 
+    /// <summary>
+    /// One entry per layer of Style.MaskLayers, resolved like <see cref="Background"/> (null for none, a gradient, or an
+    /// image still loading or broken); empty when no mask layer has an image. Set by the box tree builder.
+    /// </summary>
+    public IReadOnlyList<BackgroundImage?> Mask { get; set; } = [];
+
     public Box? Parent { get; private set; }
 
     public IReadOnlyList<Box> Children => _children;
@@ -226,16 +232,22 @@ public sealed class TableCaptionBox : Box
         ChildrenAreInline ? FormattingContextKind.Inline : FormattingContextKind.Block;
 }
 
-/// <summary>Atom: outside marker ("•", "1."); inside markers are generated as TextBox.</summary>
+/// <summary>Atom: outside marker ("•", "1.", or a list-style-image); inside markers are generated as TextBox (or an image as ReplacedBox).</summary>
 public sealed class ListMarkerBox : Box
 {
-    public ListMarkerBox(Node? node, ComputedStyle style, string text) : base(node, style)
+    public ListMarkerBox(Node? node, ComputedStyle style, string text, IReadOnlyList<BackgroundImage?>? background = null) : base(node, style, background)
     {
         ArgumentNullException.ThrowIfNull(text);
         Text = text;
     }
 
     public string Text { get; }
+
+    /// <summary>
+    /// An image marker (list-style-image, #1237): its size; the image is the style's only background layer (a url() image
+    /// resolved in <see cref="Box.Background"/>, or a gradient). Null for a text marker.
+    /// </summary>
+    public Size? ImageSize { get; init; }
 
     public override FormattingContextKind ContentFormattingContext => FormattingContextKind.Atom;
 }
