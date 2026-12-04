@@ -86,6 +86,24 @@ public sealed class ShadowDomScreenshotTests
 
         // CSS "green": the listener saw the host as the target and the button first in the composed path.
         PngReader.Read(after).AssertColor(StatusX, StatusY, 0, 128, 0);
+
+        // The page text (read-page tool, MCP): the title slotted into the card's shadow <h2> counts as a heading.
+        await connection.SendAsync(new GetPageText(Page, 1), cancellation);
+        PageText? text = null;
+        while (text is null && await messages.MoveNextAsync())
+        {
+            if (messages.Current is PageText { RequestId: 1 } answer)
+            {
+                text = answer;
+            }
+            else if (messages.Current is FrameReady frame)
+            {
+                await connection.SendAsync(new FrameAck(Page, frame.FrameId), cancellation);
+            }
+        }
+
+        Assert.NotNull(text);
+        Assert.Contains("## Named slot", text.Text, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -82,7 +82,7 @@ public class EventTarget
 
         // The related target (mouse and focus events) is retargeted like the target (DOM standard "dispatch", steps 3-5): an
         // event whose related target is, from the target's tree, the target itself (a move inside one shadow host) is not
-        // dispatched, and the path ends at the related target as seen from outside the target's shadow tree.
+        // dispatched, and the path ends at a parent outside the target's tree that is the related target as seen from there.
         var originalRelated = @event.RelatedTargetSlot;
         var relatedShadow = originalRelated is not null
             && (this is Node { NodeDocument.HasShadowRoots: true } || originalRelated is Node { NodeDocument.HasShadowRoots: true });
@@ -95,13 +95,20 @@ public class EventTarget
         @event.Target = this;
         var path = new List<EventTarget>();
         @event.Path = path;
+        // The standard's "target" of the path loop: it moves to each parent outside its tree (a host as the path leaves a
+        // shadow tree), so its root is the tree the path is in.
         var targetRoot = (this as Node)?.GetRoot();
         for (EventTarget? target = this; target is not null; target = target.GetParent(@event))
         {
             if (relatedShadow && path.Count > 0 && target is Node parent && targetRoot is not null
-                && !targetRoot.IsShadowIncludingInclusiveAncestorOf(parent) && Retarget(originalRelated!, parent) == parent)
+                && !targetRoot.IsShadowIncludingInclusiveAncestorOf(parent))
             {
-                break;
+                if (Retarget(originalRelated!, parent) == parent)
+                {
+                    break;
+                }
+
+                targetRoot = parent.GetRoot();
             }
 
             path.Add(target);
@@ -155,7 +162,6 @@ public class EventTarget
         }
         finally
         {
-            // "Clear targets": an event whose target stayed inside a shadow tree ends with no target.
             // "Clear targets": an event whose target or related target stayed inside a shadow tree ends with neither.
             var clear = (targets is not null && targets[^1] is Node { ContainingShadowRoot: not null })
                 || (related is not null && related[^1] is Node { ContainingShadowRoot: not null });

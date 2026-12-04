@@ -179,6 +179,38 @@ public sealed class ShadowDomTests
     }
 
     [Fact]
+    public void A_related_target_that_is_an_ancestor_of_the_host_lets_the_path_reach_the_document()
+    {
+        // Focus moves from a focusable wrapper to an input inside a component in that wrapper.
+        var (document, _, _, body) = TestDocuments.CreateHtml();
+        var wrapper = document.CreateElement("div");
+        wrapper.SetAttribute("id", "wrapper");
+        body.AppendChild(wrapper);
+        var host = document.CreateElement("x-field");
+        host.SetAttribute("id", "host");
+        wrapper.AppendChild(host);
+        var root = host.AttachShadow(ShadowRootMode.Closed);
+        var input = document.CreateElement("input");
+        input.SetAttribute("id", "input");
+        root.AppendChild(input);
+        var log = new List<string>();
+        root.AddEventListener("focusin", new RelatedRecorder(log, "root"));
+        wrapper.AddEventListener("focusin", new RelatedRecorder(log, "wrapper"));
+        body.AddEventListener("focusin", new RelatedRecorder(log, "body"));
+        document.AddEventListener("focusin", new RelatedRecorder(log, "document"));
+        IReadOnlyList<EventTarget>? seenFromDocument = null;
+        document.AddEventListener("focusin", new PathRecorder(path => seenFromDocument = path));
+
+        var focusin = new FocusEvent("focusin") { Bubbles = true, Composed = true, RelatedTarget = wrapper };
+        input.DispatchEvent(focusin);
+
+        Assert.Equal(["root:wrapper", "wrapper:wrapper", "body:wrapper", "document:wrapper"], log);
+        Assert.Equal<EventTarget>([host, wrapper, body], seenFromDocument!.Take(3));
+        Assert.Same(host, focusin.Target);
+        Assert.Same(wrapper, focusin.RelatedTarget);
+    }
+
+    [Fact]
     public void An_event_that_is_not_composed_stops_at_the_shadow_root_and_loses_its_target()
     {
         var (document, _, _, body) = TestDocuments.CreateHtml();
