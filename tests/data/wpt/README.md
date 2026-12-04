@@ -7,7 +7,8 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
 - Commit: `b6236071138fb49388597e12e1cbe5352bcd3e0e` (2026-12-01).
 - Directories: `css/CSS2/` (normal-flow, margin-padding-clear, box-display, floats, floats-clear, positioning, zindex,
   borders, backgrounds, colors, fonts, text, linebox, tables, visuren, visudet), `css/css-flexbox`, `css/css-grid`,
-  `css/css-backgrounds`, `css/css-values`, `css/css-text-decor`.
+  `css/css-backgrounds`, `css/css-values`, `css/css-text-decor`, and (#1237, same commit) `css/css-lists`,
+  `css/css-content`.
 - Copied, unchanged and at their upstream paths: every reftest of these directories (a page with `<link rel=match>` or
   `<link rel=mismatch>`) whose page and whole reference chain contain no `<script>` and no testharness.js, its
   references, and the files they use (style sheets, images, fonts found in `href`, `src`, `url()` and `@import`,
