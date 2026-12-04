@@ -59,6 +59,34 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
         }
     }
 
+    /// <summary>An unsigned 64-bit LEB128 number (the offset of a memory argument).</summary>
+    public ulong U64()
+    {
+        ulong result = 0;
+        for (var shift = 0; ; shift += 7)
+        {
+            var b = Byte();
+            if (shift == 63)
+            {
+                if ((b & 0x80) != 0)
+                {
+                    throw Malformed("integer representation too long", Position - 1);
+                }
+
+                if ((b & 0x7E) != 0)
+                {
+                    throw Malformed("integer too large", Position - 1);
+                }
+            }
+
+            result |= (ulong)(b & 0x7F) << shift;
+            if ((b & 0x80) == 0)
+            {
+                return result;
+            }
+        }
+    }
+
     public int S32() => (int)Signed(32);
 
     public long S33() => Signed(33);

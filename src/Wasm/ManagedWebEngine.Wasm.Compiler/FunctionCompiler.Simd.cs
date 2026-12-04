@@ -274,19 +274,24 @@ internal sealed partial class FunctionCompiler
     {
         var alignOffset = _reader.Position;
         var align = _reader.U32();
-        var offset = (long)_reader.U32();
+        var offset = _reader.U64();
         if (align >= 32)
         {
             throw WasmReader.Malformed("malformed memop flags", alignOffset);
         }
 
         RequireMemory();
+        if (offset > uint.MaxValue)
+        {
+            throw Invalid("offset out of range");
+        }
+
         if ((1L << (int)align) > size)
         {
             throw Invalid("alignment must not be larger than natural");
         }
 
-        return offset;
+        return (long)offset;
     }
 
     private int Lane(int lanes)
