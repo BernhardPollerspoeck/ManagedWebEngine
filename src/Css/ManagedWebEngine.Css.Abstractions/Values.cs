@@ -189,4 +189,7 @@ public enum Keyword : ushort
 
     // animations (none, normal, both and all above)
     Infinite, Reverse, Alternate, AlternateReverse, Forwards, Backwards, Running, Paused,
+
+    // list-style-type of the details element's summary (ticket #1235)
+    DisclosureOpen, DisclosureClosed,
 }

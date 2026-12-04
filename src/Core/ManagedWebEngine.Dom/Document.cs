@@ -60,6 +60,13 @@ public sealed class Document : Node
     /// </summary>
     public Action<Element, string, string?>? EventHandlerAttributeChanged { get; set; }
 
+    /// <summary>
+    /// Called after the open attribute of an HTML details element was added or removed (the element, open now): the engine
+    /// closes the other details elements of its name group and queues the toggle event. One callback per document,
+    /// engine thread.
+    /// </summary>
+    public Action<Element, bool>? DetailsOpenChanged { get; set; }
+
     /// <summary>WHATWG encoding name, e.g. "UTF-8"; set by the parser.</summary>
     public string CharacterSet { get; set; } = "UTF-8";
 

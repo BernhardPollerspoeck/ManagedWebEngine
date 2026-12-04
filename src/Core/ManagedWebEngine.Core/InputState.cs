@@ -95,6 +95,7 @@ internal sealed class InputState
             "input" => !element.HasAttribute("disabled")
                 && !string.Equals(element.GetAttribute("type")?.Trim(), "hidden", StringComparison.OrdinalIgnoreCase),
             "button" or "select" or "textarea" => !element.HasAttribute("disabled"),
+            "summary" => Details.IsSummary(element),
             _ => false,
         };
     }

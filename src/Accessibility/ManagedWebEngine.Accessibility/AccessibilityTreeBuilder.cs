@@ -150,6 +150,10 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
             case "false":
                 states |= AccessibilityStates.Collapsed;
                 break;
+            // The summary of a details element is expanded while its details element is open (HTML-AAM).
+            case null when IsDetailsSummary(element):
+                states |= element.ParentElement!.HasAttribute("open") ? AccessibilityStates.Expanded : AccessibilityStates.Collapsed;
+                break;
         }
 
         if (Attribute(element, "aria-disabled") == "true" || IsDisabledControl(element))
@@ -204,6 +208,25 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
 
     private static bool IsVisible(Element element) =>
         ElementStyle.Of(element) is not { } style || style.Style.Visibility == Visibility.Visible;
+
+    /// <summary>True for the first summary child of a details element, the one that opens and closes it.</summary>
+    private static bool IsDetailsSummary(Element element)
+    {
+        if (!element.IsHtml || element.LocalName != "summary" || element.ParentElement is not { IsHtml: true, LocalName: "details" } details)
+        {
+            return false;
+        }
+
+        for (var child = details.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            if (child.IsHtml && child.LocalName == "summary")
+            {
+                return child == element;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>White space collapsed to single spaces and trimmed.</summary>
     internal static string Collapse(string text)

@@ -288,6 +288,14 @@ public class HashChangeEvent(string type) : Event(type)
     public string NewUrl { get; init; } = string.Empty;
 }
 
+/// <summary><c>toggle</c> of a details element: its state before and after, "open" or "closed".</summary>
+public class ToggleEvent(string type) : Event(type)
+{
+    public string OldState { get; init; } = string.Empty;
+
+    public string NewState { get; init; } = string.Empty;
+}
+
 /// <summary>An event with a script value (<c>detail</c>), opaque to the DOM.</summary>
 public class CustomEvent(string type) : Event(type)
 {

@@ -150,6 +150,7 @@ internal static partial class DeclarationMapper
         ["font-kerning"] = PropertyId.FontKerning,
         ["appearance"] = PropertyId.Appearance,
         ["user-select"] = PropertyId.UserSelect,
+        ["pointer-events"] = PropertyId.PointerEvents,
     };
 
     private static readonly HashSet<PropertyId> GridTrackProperties =
@@ -377,6 +378,15 @@ internal static partial class DeclarationMapper
             case PropertyId.Color or PropertyId.BackgroundColor or PropertyId.TextDecorationColor or PropertyId.OutlineColor
                 or PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor:
                 return MapColor(text, raw);
+            case PropertyId.PointerEvents:
+                // CSS UI 4 has auto and none; the SVG values (visiblePainted, fill, stroke, all, ...) are treated as auto.
+                return text.ToLowerInvariant() switch
+                {
+                    "none" => new CssKeyword(Keyword.None),
+                    "auto" or "visiblepainted" or "visiblefill" or "visiblestroke" or "visible" or "painted" or "fill" or "stroke"
+                        or "all" or "bounding-box" => new CssKeyword(Keyword.Auto),
+                    _ => null,
+                };
             case PropertyId.Cursor:
                 // Image cursors are not supported: url() entries are skipped and the mandatory fallback keyword is used.
                 return MapKeyword(text.Split(',')[^1].Trim());

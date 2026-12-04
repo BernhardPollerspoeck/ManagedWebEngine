@@ -41,6 +41,7 @@ internal sealed class BrowsingContext : IDisposable
     private string? _currentUrl;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
+    private readonly Dictionary<Element, string> _pendingToggles = [];
     private Action? _createScripts;
     private ImportMap _importMap = new();
     private ServiceWorkerClient? _serviceWorkerClient;
@@ -739,6 +740,8 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         Document = document;
+        document.DetailsOpenChanged = DetailsOpenChanged;
+        _pendingToggles.Clear();
         var started = IsTop ? _page.NavigationStarted : Stopwatch.GetTimestamp();
         Animations = new AnimationTimeline(_styleEngine, () => Stopwatch.GetElapsedTime(started).TotalMilliseconds,
             _page.Services.AnimationTime?.TotalMilliseconds);
@@ -822,6 +825,54 @@ internal sealed class BrowsingContext : IDisposable
             cancellationToken);
 
     /// <summary>A media element task: fires the simple event <paramref name="type"/> at the element, then runs the microtasks.</summary>
+    /// <summary>
+    /// The open attribute of a details element changed (HTML 4.11.1): opening closes the open details elements of its name
+    /// group, the next frame lays out again, and a toggle event is queued; changes before it fires fold into one event
+    /// with the first old state.
+    /// </summary>
+    private void DetailsOpenChanged(Element details, bool open)
+    {
+        _page.RequestFrame();
+        if (_pendingToggles.TryAdd(details, open ? "closed" : "open"))
+        {
+            QueueToggle(details);
+        }
+
+        if (open)
+        {
+            foreach (var other in Details.OpenOfGroup(details))
+            {
+                other.RemoveAttribute("open");
+            }
+        }
+    }
+
+    private void QueueToggle(Element details)
+    {
+        void Fire()
+        {
+            if (!_pendingToggles.Remove(details, out var oldState) || details.OwnerDocument != Document)
+            {
+                return;
+            }
+
+            details.DispatchEvent(new ToggleEvent("toggle")
+            {
+                IsTrusted = true, OldState = oldState, NewState = details.HasAttribute("open") ? "open" : "closed",
+            });
+            _scripts?.RunMicrotasks();
+        }
+
+        if (SynchronizationContext.Current is { } sync)
+        {
+            sync.Post(static state => ((Action)state!)(), (Action)Fire);
+        }
+        else
+        {
+            Fire();
+        }
+    }
+
     internal void FireMediaEvent(Element element, string type)
     {
         if (element.OwnerDocument != Document)
