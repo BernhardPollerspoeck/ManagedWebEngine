@@ -1,6 +1,7 @@
 using Jint;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Runtime.Interop;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
 
@@ -30,7 +31,8 @@ internal sealed partial class DomBindings
                 "closed" => ShadowRootMode.Closed,
                 _ => throw TypeError("Failed to execute 'attachShadow': the mode must be 'open' or 'closed'."),
             };
-            var slotAssignment = init.Get("slotAssignment") is { IsUndefined: false } assignment
+            var assignment = init.Get("slotAssignment");
+            var slotAssignment = !assignment.IsUndefined()
                 ? TypeConverter.ToString(assignment) switch
                 {
                     "named" => SlotAssignmentMode.Named,
@@ -121,7 +123,8 @@ internal sealed partial class DomBindings
         {
             var wrapper = (StyleSheetWrapper)t;
             ThisSheet(t).Text = Text(args, 0, "replace");
-            return Engine.Call(Engine.Intrinsics.Promise.Get("resolve"), Engine.Intrinsics.Promise, [wrapper]);
+            var promise = (ObjectInstance)Engine.GetValue("Promise");
+            return Engine.Call(promise.Get("resolve"), promise, [wrapper]);
         });
 
         Document.SlotChangeNeeded = () => _queueMicrotask(new ClrFunction(Engine, "fireSlotChanges", (_, _) =>
