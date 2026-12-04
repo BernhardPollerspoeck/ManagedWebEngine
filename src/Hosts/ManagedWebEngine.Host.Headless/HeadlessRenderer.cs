@@ -16,12 +16,19 @@ public sealed record HeadlessRenderResult(string? Error, bool PngWritten)
 
 /// <summary>
 /// Renders one page to PNG (design section 4.9): creates a page, navigates, waits for load state Complete and the frame
-/// after it, and writes that frame. Talks to the engine through the host messages only.
+/// after it, and writes that frame; for a full page that grows the viewport, the last frame at the full height once the
+/// page settled (no frame for 300 ms, at most 3 s). Talks to the engine through the host messages only.
 /// </summary>
 public static class HeadlessRenderer
 {
     /// <summary>The tallest full-page image in device pixels.</summary>
     public const int MaxFullPageHeight = 16384;
+
+    /// <summary>After the full-page resize, the page is settled when no frame came for this long (ms).</summary>
+    private const int FullPageQuietMilliseconds = 300;
+
+    /// <summary>After the full-page resize, the longest the page may settle (ms); then its last frame is written.</summary>
+    private const int FullPageSettleLimitMilliseconds = 3000;
 
     /// <summary>
     /// Renders <paramref name="url"/> at a viewport of <paramref name="width"/> × <paramref name="height"/> CSS px and
@@ -54,7 +61,7 @@ public static class HeadlessRenderer
             return new HeadlessRenderResult($"The renderer did not start: {exception.Message}", PngWritten: false);
         }
 
-        await using var _ = connection;
+        await using var ownedConnection = connection;
         var page = new PageId(1);
         var navigation = new NavigationId(1);
         var deviceWidth = (int)MathF.Ceiling(width * scale);
@@ -66,8 +73,34 @@ public static class HeadlessRenderer
         var complete = false;
         var documentHeight = 0f;
         int? resizedTo = null;
-        await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
+        // After the full-page resize: the last frame at the full height (its pixels, already acknowledged) while the page
+        // settles, and until when it may still settle.
+        (byte[] Pixels, int Width, int Height, int Stride)? settled = null;
+        var settleUntil = DateTime.MaxValue;
+        // Not disposed: the read may still be pending when the page settled; disposing the connection ends it.
+        var messages = connection.ReadMessagesAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
+        while (true)
         {
+            var next = messages.MoveNextAsync().AsTask();
+            if (settled is { } candidate)
+            {
+                // The resize can start more work (an IntersectionObserver that loads the images now in view, #1245): the
+                // frames it produces follow; the page is settled when none came for the quiet period, or at the limit.
+                var quiet = TimeSpan.FromMilliseconds(Math.Min(FullPageQuietMilliseconds, Math.Max(0, (settleUntil - DateTime.UtcNow).TotalMilliseconds)));
+                if (await Task.WhenAny(next, Task.Delay(quiet, cancellationToken)) != next)
+                {
+                    _ = next.ContinueWith(static read => read.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted,
+                        TaskScheduler.Default);
+                    return await WritePngAsync(candidate.Pixels, candidate.Width, candidate.Height, candidate.Stride);
+                }
+            }
+
+            if (!await next)
+            {
+                break;
+            }
+
+            var message = messages.Current;
             switch (message)
             {
                 case NavigationFailed failed when failed.Navigation == navigation:
@@ -102,18 +135,19 @@ public static class HeadlessRenderer
                         }
                     }
 
-                    if (complete && (resizedTo is null || frame.Height == resizedTo))
+                    if (complete && resizedTo is not null && frame.Height == resizedTo)
                     {
-                        var png = PngEncoder.Encode(connection.Frames.GetPixels(frame.Buffer), frame.Width, frame.Height, frame.Buffer.Stride);
-                        var folder = Path.GetDirectoryName(Path.GetFullPath(outputPath));
-                        if (folder is not null)
+                        settled = (connection.Frames.GetPixels(frame.Buffer).ToArray(), frame.Width, frame.Height, frame.Buffer.Stride);
+                        if (settleUntil == DateTime.MaxValue)
                         {
-                            Directory.CreateDirectory(folder);
+                            settleUntil = DateTime.UtcNow.AddMilliseconds(FullPageSettleLimitMilliseconds);
                         }
-
-                        await File.WriteAllBytesAsync(outputPath, png, cancellationToken);
+                    }
+                    else if (complete && resizedTo is null)
+                    {
+                        var pixels = connection.Frames.GetPixels(frame.Buffer).ToArray();
                         await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
-                        return new HeadlessRenderResult(error, PngWritten: true) { Timings = Volatile.Read(ref timings) };
+                        return await WritePngAsync(pixels, frame.Width, frame.Height, frame.Buffer.Stride);
                     }
 
                     await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
@@ -121,7 +155,22 @@ public static class HeadlessRenderer
             }
         }
 
-        return new HeadlessRenderResult("The engine closed the connection before the page was rendered.", PngWritten: false);
+        return settled is { } last
+            ? await WritePngAsync(last.Pixels, last.Width, last.Height, last.Stride)
+            : new HeadlessRenderResult("The engine closed the connection before the page was rendered.", PngWritten: false);
+
+        async Task<HeadlessRenderResult> WritePngAsync(byte[] pixels, int frameWidth, int frameHeight, int stride)
+        {
+            var png = PngEncoder.Encode(pixels, frameWidth, frameHeight, stride);
+            var folder = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+            if (folder is not null)
+            {
+                Directory.CreateDirectory(folder);
+            }
+
+            await File.WriteAllBytesAsync(outputPath, png, cancellationToken);
+            return new HeadlessRenderResult(error, PngWritten: true) { Timings = Volatile.Read(ref timings) };
+        }
     }
 
     /// <summary>

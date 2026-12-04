@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using ManagedWebEngine.Core.Animations;
 using ManagedWebEngine.Css;
@@ -41,6 +42,7 @@ internal sealed class BrowsingContext : IDisposable
     private string? _currentUrl;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
+    private readonly Dictionary<Element, string> _pendingToggles = [];
     private Action? _createScripts;
     private ImportMap _importMap = new();
     private ServiceWorkerClient? _serviceWorkerClient;
@@ -71,7 +73,139 @@ internal sealed class BrowsingContext : IDisposable
             _loader.Intercept = InterceptAsync;
         }
         _styleEngine = services.StyleEngine(services.CssParser);
-        Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images);
+        Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images,
+            UpdateShadowStyleSheets);
+    }
+
+    // The loaded sheets of shadow trees per document: linked sheets by URL, style elements with @import by their text.
+    private readonly ConditionalWeakTable<Document, Dictionary<string, ShadowSheetLoad>> _shadowLoadedSheets = [];
+
+    // One load of a shadow tree sheet: its sheets once loaded (null while it loads) and the shadow roots that asked for it
+    // meanwhile, whose sheets are collected again when it arrives.
+    private sealed class ShadowSheetLoad
+    {
+        public List<StyleSheet>? Sheets;
+        public readonly List<ShadowRoot> Waiting = [];
+    }
+
+    /// <summary>
+    /// Hands the style engine the sheets of every shadow tree whose sheets changed (CSS Scoping 3): its style elements and
+    /// linked sheets in tree order, then its adopted sheets. A linked sheet loads once per document and URL; when it arrives
+    /// the shadow root's sheets are collected again.
+    /// </summary>
+    internal void UpdateShadowStyleSheets(Document document)
+    {
+        if (!document.HasShadowRoots)
+        {
+            return;
+        }
+
+        foreach (var root in document.TakeShadowRootsWithDirtySheets())
+        {
+            var sheets = new List<StyleSheet>();
+            CollectShadowSheets(document, root, root, sheets);
+            foreach (var adopted in root.AdoptedStyleSheets)
+            {
+                if (adopted.EngineData is not (int version, StyleSheet parsed) || version != adopted.Version)
+                {
+                    parsed = ParseSheet(adopted.Text, BaseUrl ?? document.Url, document.Mode);
+                    adopted.EngineData = (adopted.Version, parsed);
+                }
+
+                sheets.Add(parsed);
+            }
+
+            _styleEngine.SetShadowStyleSheets(root, sheets);
+        }
+    }
+
+    private void CollectShadowSheets(Document document, ShadowRoot root, Node parent, List<StyleSheet> sheets)
+    {
+        var baseUrl = BaseUrl ?? document.Url;
+        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is not Element element)
+            {
+                continue;
+            }
+
+            if (element.IsHtml && element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
+            {
+                var text = element.TextContent ?? string.Empty;
+                if (!Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document))
+                {
+                    var sheet = ParseSheet(text, baseUrl, document.Mode);
+                    if (sheet.Rules.OfType<ImportRule>().Any())
+                    {
+                        // A style element with @import: its imported sheets load first (once per document, base URL and text).
+                        sheets.AddRange(ShadowSheets(document, root, "style " + baseUrl.Href + "\n" + text,
+                            token => WithImportsAsync(sheet, document, 0, token)));
+                    }
+                    else
+                    {
+                        sheets.Add(sheet);
+                    }
+                }
+            }
+            else if (element.IsHtml && element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)
+                && element.GetAttribute("href") is { Length: > 0 } href && Url.TryParse(href, baseUrl, out var url))
+            {
+                sheets.AddRange(ShadowSheets(document, root, "link " + url!.Href, token => LoadSheetAsync(url, document, element, 0, token)));
+            }
+
+            CollectShadowSheets(document, root, element, sheets);
+        }
+    }
+
+    /// <summary>
+    /// The sheets of a shadow tree's load under <paramref name="key"/>: its sheets once loaded, else none for now; the load
+    /// starts on first use, and every shadow root that asked meanwhile collects its sheets again when it arrives. A canceled
+    /// or failed load is forgotten, so the next collection starts it again.
+    /// </summary>
+    private List<StyleSheet> ShadowSheets(Document document, ShadowRoot root, string key, Func<CancellationToken, Task<List<StyleSheet>>> load)
+    {
+        var loads = _shadowLoadedSheets.GetOrCreateValue(document);
+        if (loads.TryGetValue(key, out var entry))
+        {
+            if (entry.Sheets is { } sheets)
+            {
+                return sheets;
+            }
+
+            if (!entry.Waiting.Contains(root))
+            {
+                entry.Waiting.Add(root);
+            }
+
+            return [];
+        }
+
+        entry = new ShadowSheetLoad();
+        entry.Waiting.Add(root);
+        loads[key] = entry;
+        _ = LoadShadowSheetsAsync(loads, key, entry, load);
+        return [];
+    }
+
+    private async Task LoadShadowSheetsAsync(Dictionary<string, ShadowSheetLoad> loads, string key, ShadowSheetLoad entry,
+        Func<CancellationToken, Task<List<StyleSheet>>> load)
+    {
+        try
+        {
+            entry.Sheets = await load(_loading?.Token ?? CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Canceled (a new navigation) or failed: forgotten, so a later collection loads it again.
+            loads.Remove(key);
+        }
+
+        foreach (var root in entry.Waiting)
+        {
+            root.MarkStyleSheetsDirty();
+        }
+
+        entry.Waiting.Clear();
     }
 
     /// <summary>The page the context belongs to.</summary>
@@ -584,6 +718,9 @@ internal sealed class BrowsingContext : IDisposable
                 controller is not null && _page.ServiceWorkers!.Match(resource.Url) == controller.Registration ? controller : null);
             _responseReferrerPolicy = Referrers.ParseHeader(resource.Headers.Get("Referrer-Policy"));
             _responseCsp = responseCsp;
+            // :lang() falls back to the Content-Language header when it names exactly one language (#1234).
+            parsed.Document.ContentLanguage = resource.Headers.Get("Content-Language")?.Split(',') is [var language]
+                && language.Trim().Length > 0 ? language.Trim() : null;
             await ShowDocumentAsync(parsed.Document, null, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -723,6 +860,7 @@ internal sealed class BrowsingContext : IDisposable
             : (parentDocument is not null ? CspOf(parentDocument) : new CspList(headerCsp)).With(MetaPolicies(document)));
         var documentCsp = CspOf(document);
         _styleEngine.SetStyleAttributeFilter(document, documentCsp.Policies.Count == 0 ? null : StyleAttributeFilter(document, documentCsp));
+        TargetElement.Update(document);
 
         _referrerPolicy = MetaReferrerPolicy(document) ?? _responseReferrerPolicy
             ?? (parentDocument is not null ? Parent!._referrerPolicy : ReferrerPolicy.StrictOriginWhenCrossOrigin);
@@ -739,6 +877,10 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         Document = document;
+        _pendingToggles.Clear();
+        document.DetailsOpenChanged = DetailsOpenChanged;
+        Details.KeepFirstOpenOfEachGroup(document);
+        document.DetailsGroupChanged = Details.CloseIfGroupIsOpen;
         var started = IsTop ? _page.NavigationStarted : Stopwatch.GetTimestamp();
         Animations = new AnimationTimeline(_styleEngine, () => Stopwatch.GetElapsedTime(started).TotalMilliseconds,
             _page.Services.AnimationTime?.TotalMilliseconds);
@@ -750,6 +892,11 @@ internal sealed class BrowsingContext : IDisposable
         ScrollContainers = [];
         KeyScrollTarget = null;
         Input = new InputState();
+        // The focus hooks of the dialog and popover steps (#1236).
+        var input = Input;
+        document.FocusedElement = () => input.Focused;
+        document.FocusRequested = element => input.Focus(element, visible: false);
+        document.IsFocusable = InputState.IsFocusable;
         Selection.Clear();
         LoadsDone = false;
         _scriptsReady = false;
@@ -781,15 +928,21 @@ internal sealed class BrowsingContext : IDisposable
 
         // The computed styles name the background images; the first rendering update runs while the images load.
         var styleStart = Stopwatch.GetTimestamp();
+        UpdateShadowStyleSheets(document);
         _styleEngine.UpdateStyles(document, new StyleEnvironment(Viewport, _page.DeviceScale));
         _page.AddStyleTime(Stopwatch.GetElapsedTime(styleStart));
         _page.Autofocus(this, document);
         var imageUrls = CollectImageUrls(document, baseUrl);
         var images = Task.WhenAll(imageUrls.Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken))
             .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken))));
+        document.ImageSourceChanged = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken);
 
         // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them.
         CreateChildren(document, baseUrl);
+
+        // From now on, setting a media element's src runs its load algorithm (HTML §4.8.11.2; #1205: a MediaSource attached
+        // through its object URL by a script, during the load or later).
+        document.MediaSrcChanged = element => _page.Media.Get(element, this).Load();
 
         // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
         // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
@@ -820,6 +973,58 @@ internal sealed class BrowsingContext : IDisposable
         CancellationToken cancellationToken) =>
         new MediaByteSource(_loader, url, SubresourceCookies(document), PolicyFor(document, element), document.Url.Href, type,
             cancellationToken);
+
+    /// <summary>
+    /// The open attribute of a details element changed (HTML 4.11.1): opening closes the open details elements of its name
+    /// group, the next frame lays out again, and a toggle event is queued; changes before it fires fold into one event
+    /// with the first old state.
+    /// </summary>
+    private void DetailsOpenChanged(Element details, bool open)
+    {
+        _page.RequestFrame();
+        if (_pendingToggles.TryAdd(details, open ? "closed" : "open"))
+        {
+            QueueToggle(details);
+        }
+
+        if (open)
+        {
+            foreach (var other in Details.OpenOfGroup(details))
+            {
+                other.RemoveAttribute("open");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Queues the toggle task of <paramref name="details"/> (its old state is in the pending toggles): it fires toggle with
+    /// the old state and the state the element has when the task runs, then runs the microtasks.
+    /// </summary>
+    private void QueueToggle(Element details)
+    {
+        void Fire()
+        {
+            if (!_pendingToggles.Remove(details, out var oldState) || details.OwnerDocument != Document)
+            {
+                return;
+            }
+
+            details.DispatchEvent(new ToggleEvent("toggle")
+            {
+                IsTrusted = true, OldState = oldState, NewState = details.HasAttribute("open") ? "open" : "closed",
+            });
+            _scripts?.RunMicrotasks();
+        }
+
+        if (SynchronizationContext.Current is { } sync)
+        {
+            sync.Post(static state => ((Action)state!)(), (Action)Fire);
+        }
+        else
+        {
+            Fire();
+        }
+    }
 
     /// <summary>A media element task: fires the simple event <paramref name="type"/> at the element, then runs the microtasks.</summary>
     internal void FireMediaEvent(Element element, string type)
@@ -1536,6 +1741,45 @@ internal sealed class BrowsingContext : IDisposable
         {
             // A broken image stays broken; the load still counts as done.
         }
+    }
+
+    /// <summary>
+    /// An img whose src or srcset a script set after the document was parsed (#1245, e.g. a lazy loader): its image loads
+    /// (once per URL, as the parsed ones), then load or error fires at the element, unless its source changed meanwhile.
+    /// It does not delay the document's load event.
+    /// </summary>
+    private async Task LoadChangedImageAsync(Document document, Element img, Url baseUrl, CancellationToken cancellationToken)
+    {
+        if (ImageCache.ResolveSource(img, baseUrl) is not { } url)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_page.Images.TryGetImage(url, out _, out _))
+            {
+                // Loaded already: the event still comes as a task of its own.
+                await Task.Yield();
+            }
+            else
+            {
+                await LoadImageAsync(document, url, img, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (cancellationToken.IsCancellationRequested || Document != document || ImageCache.ResolveSource(img, baseUrl)?.Href != url.Href)
+        {
+            return;
+        }
+
+        img.DispatchEvent(new Event(_page.Images.TryGetImage(url, out _, out _) ? "load" : "error") { IsTrusted = true });
+        _scripts?.RunMicrotasks();
+        _page.RequestFrame();
     }
 
     /// <summary>

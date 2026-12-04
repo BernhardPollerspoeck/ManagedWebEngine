@@ -33,6 +33,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     private readonly string[] _rendererArguments;
     private readonly RendererProcessOptions _options;
     private readonly NetworkProcess _network;
+
+    // The engine's GPU process (#1222), started on the first use of WebGPU or WebGL; null with RendererProcessOptions.GpuInProcess.
+    private readonly GpuProcess? _gpu;
     private int _nextBuffer;
     private int _nextFramePage;
     private bool _disposed;
@@ -53,7 +56,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };
         _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"),
             allowedIdentity: _options.Sandbox?.ChannelIdentity, cookieFolder: _options.CookieFolder);
+        _gpu = _options.GpuInProcess
+            ? null
+            : new GpuProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.GpuProcess.dll"),
+                _options.Sandbox?.ChannelIdentity);
     }
+
+    /// <summary>The engine's GPU process: null when the options keep the GPU in the renderers' own processes.</summary>
+    public GpuProcess? Gpu => _gpu;
 
     public IFrameBuffers Frames => this;
 
@@ -236,6 +246,10 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         await Task.WhenAll(running).ConfigureAwait(false);
         await _network.DisposeAsync().ConfigureAwait(false);
+        if (_gpu is not null)
+        {
+            await _gpu.DisposeAsync().ConfigureAwait(false);
+        }
         _toHost.Writer.TryComplete();
     }
 
@@ -294,7 +308,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         IpcEngineConnection connection;
         try
         {
-            connection = await Task.Run(() => IpcEngineConnection.Start(_rendererPath, _rendererArguments, options: _options, network: _network)).ConfigureAwait(false);
+            connection = await Task.Run(() => IpcEngineConnection.Start(_rendererPath, _rendererArguments, options: _options, network: _network,
+                gpu: _gpu)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or Win32Exception or InvalidOperationException)
         {

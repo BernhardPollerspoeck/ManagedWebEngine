@@ -10,9 +10,13 @@ internal sealed partial class WebGlContext
         public bool Enabled;
         public GlBuffer? Buffer;
         public int Size = 4, Type = Gl.Float, Stride, Divisor;
-        public bool Normalized;
+        public bool Normalized, Integer;
         public long Offset;
         public float[] Current = [0, 0, 0, 1];
+
+        // WebGL 2: the generic value of vertexAttribI4i and vertexAttribI4ui ('i', 'u'), or of vertexAttrib*f ('f').
+        public int[] CurrentInts = [0, 0, 0, 1];
+        public char CurrentKind = 'f';
     }
 
     private VertexAttrib[] _attribs = [];
@@ -20,7 +24,7 @@ internal sealed partial class WebGlContext
     private static int TypeSize(int type) => type switch
     {
         Gl.Byte or Gl.UnsignedByte => 1,
-        Gl.Short or Gl.UnsignedShort => 2,
+        Gl.Short or Gl.UnsignedShort or Gl.HalfFloat => 2,
         _ => 4,
     };
 
@@ -56,6 +60,7 @@ internal sealed partial class WebGlContext
         float[] current = [0, 0, 0, 1];
         values.CopyTo(current);
         _attribs[index].Current = current;
+        _attribs[index].CurrentKind = 'f';
         switch (values.Length)
         {
             case 1:
@@ -81,46 +86,55 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (type is not (Gl.Byte or Gl.UnsignedByte or Gl.Short or Gl.UnsignedShort or Gl.Float))
+        if (type is not (Gl.Byte or Gl.UnsignedByte or Gl.Short or Gl.UnsignedShort or Gl.Float)
+            && !(_webgl2 && type is Gl.Int or Gl.UnsignedInt or Gl.HalfFloat or Gl.UnsignedInt2101010Rev or 0x8D9F))
         {
             Fail(Gl.InvalidEnum, function, "invalid type");
             return;
         }
 
+        if (type is Gl.UnsignedInt2101010Rev or 0x8D9F && size != 4)
+        {
+            Fail(Gl.InvalidOperation, function, "size must be 4 for packed types");
+            return;
+        }
+
+        if (!CheckPointer(function, size, type, stride, offset))
+        {
+            return;
+        }
+
+        var attrib = _attribs[index];
+        (attrib.Buffer, attrib.Size, attrib.Type, attrib.Normalized, attrib.Stride, attrib.Offset, attrib.Integer) =
+            (_arrayBuffer, size, type, normalized, stride, offset, false);
+        _gl.VertexAttribPointer((uint)index, size, type, normalized, stride, (nint)offset);
+    }
+
+    // The size, stride and offset checks of vertexAttribPointer and vertexAttribIPointer (WebGL 1.0, section 6.4).
+    private bool CheckPointer(string function, int size, int type, int stride, long offset)
+    {
         if (size is < 1 or > 4)
         {
-            Fail(Gl.InvalidValue, function, "bad size");
-            return;
+            return Fail(Gl.InvalidValue, function, "bad size");
         }
 
         if (stride is < 0 or > 255 || offset < 0)
         {
-            Fail(Gl.InvalidValue, function, stride is < 0 or > 255 ? "bad stride" : "negative offset");
-            return;
+            return Fail(Gl.InvalidValue, function, stride is < 0 or > 255 ? "bad stride" : "negative offset");
         }
 
         var typeSize = TypeSize(type);
         if (stride % typeSize != 0 || offset % typeSize != 0)
         {
-            Fail(Gl.InvalidOperation, function, "stride or offset not valid for type");
-            return;
+            return Fail(Gl.InvalidOperation, function, "stride or offset not valid for type");
         }
 
-        if (_arrayBuffer is null && offset != 0)
-        {
-            Fail(Gl.InvalidOperation, function, "no ARRAY_BUFFER is bound and offset is non-zero");
-            return;
-        }
-
-        var attrib = _attribs[index];
-        (attrib.Buffer, attrib.Size, attrib.Type, attrib.Normalized, attrib.Stride, attrib.Offset) =
-            (_arrayBuffer, size, type, normalized, stride, offset);
-        _gl.VertexAttribPointer((uint)index, size, type, normalized, stride, (nint)offset);
+        return _arrayBuffer is not null || offset == 0 || Fail(Gl.InvalidOperation, function, "no ARRAY_BUFFER is bound and offset is non-zero");
     }
 
     public void VertexAttribDivisor(int index, int divisor)
     {
-        const string function = "vertexAttribDivisorANGLE";
+        var function = _webgl2 ? "vertexAttribDivisor" : "vertexAttribDivisorANGLE";
         if (!Begin() || !CheckExtension(function, "ANGLE_instanced_arrays") || !CheckIndex(function, index))
         {
             return;
@@ -149,8 +163,11 @@ internal sealed partial class WebGlContext
             Gl.VertexAttribArrayStride => attrib.Stride,
             Gl.VertexAttribArrayType => attrib.Type,
             Gl.VertexAttribArrayNormalized => attrib.Normalized,
+            Gl.CurrentVertexAttrib when attrib.CurrentKind == 'i' => attrib.CurrentInts.ToArray(),
+            Gl.CurrentVertexAttrib when attrib.CurrentKind == 'u' => attrib.CurrentInts.Select(v => unchecked((uint)v)).ToArray(),
             Gl.CurrentVertexAttrib => attrib.Current.ToArray(),
             Gl.VertexAttribArrayDivisorAngle when Has("ANGLE_instanced_arrays") => attrib.Divisor,
+            Gl.VertexAttribArrayInteger when _webgl2 => attrib.Integer,
             _ => Invalid(Gl.InvalidEnum, "getVertexAttrib", "invalid parameter name"),
         };
     }
@@ -197,9 +214,10 @@ internal sealed partial class WebGlContext
 
     public void DrawArraysInstanced(int mode, int first, int count, int primcount)
     {
-        if (Begin() && CheckExtension("drawArraysInstancedANGLE", "ANGLE_instanced_arrays"))
+        var function = _webgl2 ? "drawArraysInstanced" : "drawArraysInstancedANGLE";
+        if (Begin() && CheckExtension(function, "ANGLE_instanced_arrays"))
         {
-            DrawArrays("drawArraysInstancedANGLE", mode, first, count, primcount);
+            DrawArrays(function, mode, first, count, primcount);
         }
     }
 
@@ -216,7 +234,8 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (!CheckDrawState(function) || !CheckAttribs(function, count == 0 ? 0 : (long)first + count, primcount))
+        if (!CheckDrawState(function) || !CheckDraw2(function, mode, elements: false)
+            || !CheckAttribs(function, count == 0 ? 0 : (long)first + count, primcount))
         {
             return;
         }
@@ -241,9 +260,10 @@ internal sealed partial class WebGlContext
 
     public void DrawElementsInstanced(int mode, int count, int type, long offset, int primcount)
     {
-        if (Begin() && CheckExtension("drawElementsInstancedANGLE", "ANGLE_instanced_arrays"))
+        var function = _webgl2 ? "drawElementsInstanced" : "drawElementsInstancedANGLE";
+        if (Begin() && CheckExtension(function, "ANGLE_instanced_arrays"))
         {
-            DrawElements("drawElementsInstancedANGLE", mode, count, type, offset, primcount);
+            DrawElements(function, mode, count, type, offset, primcount);
         }
     }
 
@@ -273,7 +293,7 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (!CheckDrawState(function))
+        if (!CheckDrawState(function) || !CheckDraw2(function, mode, elements: true))
         {
             return;
         }
@@ -310,13 +330,13 @@ internal sealed partial class WebGlContext
             vertices = max + 1;
         }
 
-        if (!CheckAttribs(function, vertices, primcount) || count == 0 || (function != "drawElements" && primcount == 0))
+        if (!CheckAttribs(function, vertices, primcount) || count == 0 || (function is not ("drawElements" or "drawRangeElements") && primcount == 0))
         {
             return;
         }
 
         BeforeDraw();
-        if (function == "drawElements")
+        if (function is "drawElements" or "drawRangeElements")
         {
             _gl.DrawElements(mode, count, type, (nint)offset);
         }
@@ -381,6 +401,12 @@ internal sealed partial class WebGlContext
             return;
         }
 
+        if (_webgl2)
+        {
+            ReadPixels2(x, y, width, height, format, type, pixels, arrayType);
+            return;
+        }
+
         if (format is not (Gl.Rgba or Gl.Rgb or Gl.Alpha) || type is not (Gl.UnsignedByte or Gl.Float or Gl.UnsignedShort565 or Gl.UnsignedShort4444 or Gl.UnsignedShort5551))
         {
             Fail(Gl.InvalidEnum, function, "invalid format or type");
@@ -440,14 +466,16 @@ internal sealed partial class WebGlContext
         }
     }
 
-    private (int Width, int Height) FramebufferSize()
+    private (int Width, int Height) FramebufferSize() => FramebufferSize(_framebuffer);
+
+    private (int Width, int Height) FramebufferSize(GlFramebuffer? framebuffer)
     {
-        if (_framebuffer is null)
+        if (framebuffer is null)
         {
             return (Width, Height);
         }
 
-        foreach (var attachment in _framebuffer.Attachments.Values)
+        foreach (var attachment in framebuffer.Attachments.Values)
         {
             switch (attachment.Object)
             {

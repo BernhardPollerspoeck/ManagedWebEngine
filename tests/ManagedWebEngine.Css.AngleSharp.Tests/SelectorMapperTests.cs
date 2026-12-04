@@ -27,6 +27,16 @@ public sealed class SelectorMapperTests
     }
 
     [Fact]
+    public void Modal_popover_open_and_backdrop_map_to_their_kinds()
+    {
+        var list = Assert.IsType<SelectorList>(SelectorMapper.Parse("dialog:modal, [popover]:popover-open, dialog::backdrop"));
+
+        Assert.Equal(PseudoClass.Modal, ((PseudoClassSelector)list.Selectors[0].Compounds[0].Simple[1]).Kind);
+        Assert.Equal(PseudoClass.PopoverOpen, ((PseudoClassSelector)list.Selectors[1].Compounds[0].Simple[1]).Kind);
+        Assert.Equal(PseudoElement.Backdrop, list.Selectors[2].PseudoElement);
+    }
+
+    [Fact]
     public void Is_and_where_carry_their_argument()
     {
         var list = Assert.IsType<SelectorList>(SelectorMapper.Parse(":is(h1, h2), :where(.a)"));

@@ -22,7 +22,7 @@ public sealed class AccessibilitySnapshot(AccessibilityNode[] nodes, IReadOnlyDi
 /// <summary>
 /// Computes the accessibility tree of a document from the DOM, the computed style and the fragments of the last layout.
 /// Elements without a role of their own (generic, none, presentation) are left out and their children move up; content
-/// hidden by display: none, visibility: hidden or aria-hidden="true" is pruned. Node ids stay the same for a DOM node across
+/// hidden by display: none, visibility: hidden or aria-hidden="true" is pruned, and so is inert content (#1236). Node ids stay the same for a DOM node across
 /// builds. One per page, engine thread.
 /// </summary>
 public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
@@ -57,13 +57,21 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
     private void AddChildren(Node parent, int parentId, ref int index, List<AccessibilityNode> nodes, Dictionary<int, Node> targets,
         Dictionary<Node, Rect> bounds)
     {
-        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
+        // A closed details element shows only its summary: the rest of its content is not rendered and stays out.
+        var closedDetails = parent is Element { IsHtml: true, LocalName: "details" } details && !details.HasAttribute("open");
+        var shown = closedDetails ? DetailsSummary((Element)parent) : null;
+        foreach (var child in parent.FlatTreeChildren)
         {
+            if (closedDetails && child != shown)
+            {
+                continue;
+            }
+
             switch (child)
             {
                 case Dom.Text text:
                     var data = Collapse(text.Data);
-                    if (data.Length == 0 || (text.ParentElement is { } owner && !IsVisible(owner)))
+                    if (data.Length == 0 || (text.ParentElement is { } owner && !IsVisible(owner)) || Document.IsInert(text))
                     {
                         break;
                     }
@@ -73,7 +81,8 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
                     break;
 
                 case Element element when !AccessibleNames.IsExcluded(element):
-                    var role = IsVisible(element) ? RoleOf(element) : null;
+                    // An inert element (#1236) is left out; its children are walked, since a modal dialog inside it is not inert.
+                    var role = IsVisible(element) && !Document.IsInert(element) ? RoleOf(element) : null;
                     if (role is null)
                     {
                         AddChildren(element, parentId, ref index, nodes, targets, bounds);
@@ -150,6 +159,10 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
             case "false":
                 states |= AccessibilityStates.Collapsed;
                 break;
+            // The summary of a details element is expanded while its details element is open (HTML-AAM).
+            case null when IsDetailsSummary(element):
+                states |= element.ParentElement!.HasAttribute("open") ? AccessibilityStates.Expanded : AccessibilityStates.Collapsed;
+                break;
         }
 
         if (Attribute(element, "aria-disabled") == "true" || IsDisabledControl(element))
@@ -205,6 +218,25 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
     private static bool IsVisible(Element element) =>
         ElementStyle.Of(element) is not { } style || style.Style.Visibility == Visibility.Visible;
 
+    /// <summary>True for the first summary child of a details element, the one that opens and closes it.</summary>
+    private static bool IsDetailsSummary(Element element) =>
+        element.IsHtml && element.LocalName == "summary" && element.ParentElement is { IsHtml: true, LocalName: "details" } details
+        && DetailsSummary(details) == element;
+
+    /// <summary>The first summary child of a details element; null if it has none.</summary>
+    private static Element? DetailsSummary(Element details)
+    {
+        for (var child = details.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            if (child.IsHtml && child.LocalName == "summary")
+            {
+                return child;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>White space collapsed to single spaces and trimmed.</summary>
     internal static string Collapse(string text)
     {
@@ -237,8 +269,8 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
         var bounds = new Dictionary<Node, Rect>(direct);
         foreach (var (node, rect) in direct)
         {
-            for (var ancestor = node.ParentNode; ancestor is not null and not Document && !boxed.Contains(ancestor);
-                 ancestor = ancestor.ParentNode)
+            for (var ancestor = node.FlatTreeParent; ancestor is not null and not Document && !boxed.Contains(ancestor);
+                 ancestor = ancestor.FlatTreeParent)
             {
                 bounds[ancestor] = bounds.TryGetValue(ancestor, out var old) ? Union(old, rect) : rect;
             }

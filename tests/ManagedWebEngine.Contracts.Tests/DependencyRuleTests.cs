@@ -30,6 +30,8 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.UrlCheck.Abstractions"] = [],
         ["ManagedWebEngine.WebApi.Abstractions"] = [],
         ["ManagedWebEngine.Media.Abstractions"] = [],
+        // #1250: the WebAssembly contract, own types only.
+        ["ManagedWebEngine.Wasm.Abstractions"] = [],
     };
 
     // Section 6: the accessibility tree is a library of the engine (no contract of its own), used by Core.
@@ -99,8 +101,8 @@ public sealed class DependencyRuleTests
         var renderer = Projects["ManagedWebEngine.Renderer"];
 
         Assert.Equal(
-            ["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions",
-                "ManagedWebEngine.Sandbox.Linux"],
+            ["ManagedWebEngine.Gpu.Abstractions", "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Images.Abstractions",
+                "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions", "ManagedWebEngine.Sandbox.Linux"],
             ipc.ProjectReferences.Order());
         Assert.Empty(ipc.PackageReferences);
         Assert.False(ipc.IsHost);
@@ -180,6 +182,15 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
+    public void The_webassembly_compiler_references_only_the_webassembly_contract_and_no_package()
+    {
+        var compiler = Projects["ManagedWebEngine.Wasm.Compiler"];
+
+        Assert.Equal(["ManagedWebEngine.Wasm.Abstractions"], compiler.ProjectReferences);
+        Assert.Empty(compiler.PackageReferences);
+    }
+
+    [Fact]
     public void The_linux_sandbox_references_only_the_sandbox_contract_and_no_package()
     {
         var sandbox = Projects["ManagedWebEngine.Sandbox.Linux"];
@@ -208,10 +219,11 @@ public sealed class DependencyRuleTests
                 .Select(e => Path.GetFileNameWithoutExtension(e.Attribute("Include")!.Value.Replace('\\', '/')))
                 .ToList();
             var packageReferences = xml.Descendants("PackageReference").Select(e => e.Attribute("Include")!.Value).ToList();
-            // Hosts, tools (the MCP server), the renderer and the network program are composition roots: they may name implementations.
+            // Hosts, tools (the MCP server), the renderer, the network program and the GPU program (#1222) are composition roots:
+            // they may name implementations.
             var isHost = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) is "Hosts" or "Tooling"
                 || Path.GetFileNameWithoutExtension(path) is "ManagedWebEngine.Renderer" or "ManagedWebEngine.Network"
-                    or "ManagedWebEngine.Sandbox.Linux.Launcher";
+                    or "ManagedWebEngine.GpuProcess" or "ManagedWebEngine.Sandbox.Linux.Launcher";
             return new Project(Path.GetFileNameWithoutExtension(path), isHost, projectReferences, packageReferences);
         }
     }

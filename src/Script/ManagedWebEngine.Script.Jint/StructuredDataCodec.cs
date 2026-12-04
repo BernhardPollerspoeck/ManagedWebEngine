@@ -11,7 +11,7 @@ internal static class StructuredDataCodec
 {
     private enum Tag : byte
     {
-        Null, Undefined, False, True, Number, String, BigInt, Reference, Object, Array, Date, RegExp, Map, Set, ArrayBuffer, TypedArray,
+        Null, Undefined, False, True, Number, String, BigInt, Reference, Object, Array, Date, RegExp, Map, Set, ArrayBuffer, TypedArray, CryptoKey,
     }
 
     public static byte[] Encode(StructuredData data)
@@ -124,6 +124,21 @@ internal static class StructuredDataCodec
                 writer.Write(view.ByteOffset);
                 writer.Write(view.Length);
                 break;
+            case ClonedCryptoKey key:
+                // The key's number comes before its algorithm's, as for a typed array and its buffer.
+                writer.Write((byte)Tag.CryptoKey);
+                writer.Write(key.Type);
+                writer.Write(key.Extractable);
+                writer.Write(key.Usages.Count);
+                foreach (var usage in key.Usages)
+                {
+                    writer.Write(usage);
+                }
+
+                writer.Write(key.Data.Length);
+                writer.Write(key.Data);
+                Write(writer, key.Algorithm, seen);
+                break;
             default:
                 throw new Dom.DomException("DataCloneError", "The value could not be stored.");
         }
@@ -194,6 +209,23 @@ internal static class StructuredDataCodec
                 var view = new ClonedTypedArray(type, buffer, reader.ReadInt64(), reader.ReadInt64());
                 seen[index] = view;
                 return view;
+            case Tag.CryptoKey:
+            {
+                var keyIndex = seen.Count;
+                seen.Add(null!);
+                var keyType = reader.ReadString();
+                var extractable = reader.ReadBoolean();
+                var usages = new string[reader.ReadInt32()];
+                for (var i = 0; i < usages.Length; i++)
+                {
+                    usages[i] = reader.ReadString();
+                }
+
+                var data = reader.ReadBytes(reader.ReadInt32());
+                var key = new ClonedCryptoKey(keyType, extractable, Read(reader, seen), usages, data);
+                seen[keyIndex] = key;
+                return key;
+            }
             default:
                 throw new InvalidDataException($"Unknown structured data tag {tag}.");
         }

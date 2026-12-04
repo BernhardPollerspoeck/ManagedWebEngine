@@ -7,7 +7,8 @@ namespace ManagedWebEngine.Contracts.Tests.Media;
 /// <summary>
 /// The test video of the Media Foundation backend, written at test time with the Media Foundation sink writer (no binary
 /// fixture): an H.264 MP4 of <see cref="Width"/> by <see cref="Height"/> at 30 frames per second, <see cref="Seconds"/>
-/// long, green in its first half and blue in its second.
+/// long, green in its first half and blue in its second; and the same video as fragmented MP4 (#1205, the segment mode), a
+/// key frame every half second, with the sink writer's fragmented MP4 container.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal static partial class TestVideo
@@ -17,22 +18,48 @@ internal static partial class TestVideo
     public const double Seconds = 2;
     private const int FramesPerSecond = 30;
 
-    private static readonly Lazy<byte[]> Mp4 = new(Write);
+    private static readonly Lazy<byte[]> Mp4 = new(() => Write(fragmented: false));
+    private static readonly Lazy<byte[]> FragmentedMp4 = new(() => Write(fragmented: true));
 
     public static byte[] Bytes => Mp4.Value;
+
+    /// <summary>The video as fragmented MP4: an initialization segment (ftyp, moov), then moof+mdat fragments.</summary>
+    public static byte[] FragmentedBytes => FragmentedMp4.Value;
 
     /// <summary>The colour (B, G, R) of the frames at <paramref name="time"/>.</summary>
     public static (byte B, byte G, byte R) ColorAt(double time) => time < Seconds / 2 ? ((byte)0, (byte)255, (byte)0) : ((byte)255, (byte)0, (byte)0);
 
-    private static unsafe byte[] Write()
+    private static unsafe byte[] Write(bool fragmented)
     {
         Check(MFStartup(0x00020070, 0), "MFStartup");
         var path = Path.Combine(Path.GetTempPath(), $"mwe-test-video-{Guid.NewGuid():N}.mp4");
         try
         {
-            Check(MFCreateSinkWriterFromURL(path, 0, 0, out var writer), "MFCreateSinkWriterFromURL");
+            // The sink writer's attributes: a media type serves as the attribute store (IMFMediaType is an IMFAttributes).
+            Check(MFCreateMediaType(out var attributes), "MFCreateMediaType");
+            if (fragmented)
+            {
+                attributes.SetGUID(in TranscodeContainerType, in ContainerTypeFmpeg4);
+            }
+
+            var attributesPointer = (nint)ComInterfaceMarshaller<IMFMediaType>.ConvertToUnmanaged(attributes);
+            IMFSinkWriter writer;
+            try
+            {
+                Check(MFCreateSinkWriterFromURL(path, 0, attributesPointer, out writer), "MFCreateSinkWriterFromURL");
+            }
+            finally
+            {
+                ComInterfaceMarshaller<IMFMediaType>.Free((void*)attributesPointer);
+            }
+
             var output = CreateType(VideoFormatH264);
             output.SetUINT32(in AvgBitrate, 800_000);
+            if (fragmented)
+            {
+                output.SetUINT32(in MaxKeyframeSpacing, FramesPerSecond / 2);
+            }
+
             var stream = writer.AddStream(output);
             writer.SetInputMediaType(stream, CreateType(VideoFormatRgb32), 0);
             writer.BeginWriting();
@@ -95,6 +122,9 @@ internal static partial class TestVideo
     private static readonly Guid InterlaceMode = new("e2724bb8-e676-4806-b4b2-a8d6efb44ccd");
     private static readonly Guid FrameSize = new("1652c33d-d6b2-4012-b834-72030849a37d");
     private static readonly Guid FrameRate = new("c459a2e8-3d2c-4e44-b132-fee5156c7bb0");
+    private static readonly Guid TranscodeContainerType = new("150ff23f-4abc-478b-ac4f-e1916fba1cca");
+    private static readonly Guid ContainerTypeFmpeg4 = new("9ba876f1-419f-4b77-a1e0-35959d9d4004");
+    private static readonly Guid MaxKeyframeSpacing = new("c16eb52b-73a1-476f-8d62-839d6a020652");
     private static readonly Guid PixelAspectRatio = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
 
     [LibraryImport("mfplat.dll")]

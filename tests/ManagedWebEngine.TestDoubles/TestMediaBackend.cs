@@ -17,6 +17,7 @@ public sealed class TestMediaBackend : IMediaBackend
     public const string AudioType = "audio/x-mwe-test";
 
     private readonly List<TestMediaPlayer> _players = [];
+    private readonly List<TestSegmentPlayer> _segmentPlayers = [];
 
     /// <summary>
     /// If set, every player fails on load as if the operating system's player lacked this codec plugin (#1203: the simulated
@@ -57,6 +58,40 @@ public sealed class TestMediaBackend : IMediaBackend
 
         return player;
     }
+
+    /// <summary>The segment mode (#1205): <see cref="VideoType"/> and <see cref="AudioType"/> segments, and "video/mp4" (maybe).</summary>
+    public MediaSupport CanPlaySegments(string mimeType) => CanPlayType(mimeType);
+
+    public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames)
+    {
+        var player = new TestSegmentPlayer(this, frames);
+        lock (_players)
+        {
+            _segmentPlayers.Add(player);
+        }
+
+        return player;
+    }
+
+    /// <summary>Every segment player created so far, oldest first.</summary>
+    public IReadOnlyList<TestSegmentPlayer> SegmentPlayers
+    {
+        get
+        {
+            lock (_players)
+            {
+                return [.. _segmentPlayers];
+            }
+        }
+    }
+
+    /// <summary>The initialization segment of the segment mode: the video size.</summary>
+    public static byte[] InitSegment(int width, int height) =>
+        Encoding.ASCII.GetBytes(string.Create(CultureInfo.InvariantCulture, $"MWEINIT {width} {height}\n"));
+
+    /// <summary>A media segment of the segment mode: from <paramref name="start"/> to <paramref name="end"/> seconds.</summary>
+    public static byte[] MediaSegment(double start, double end) =>
+        Encoding.ASCII.GetBytes(string.Create(CultureInfo.InvariantCulture, $"MWESEG {start} {end}\n"));
 
     /// <summary>The bytes of a test resource.</summary>
     public static byte[] CreateResource(int width, int height, double seconds, int padding = 4096)
@@ -336,4 +371,433 @@ public sealed class RecordingFrameSink : IVideoFrameSink
     }
 
     public void PresentSurface(MediaSurfaceHandle surface) => Surface = surface;
+}
+
+/// <summary>
+/// The segment mode of <see cref="TestMediaBackend"/> (#1205): segments of <see cref="TestMediaBackend.VideoType"/> are text
+/// lines, "MWEINIT &lt;width&gt; &lt;height&gt;" (the initialization segment) and "MWESEG &lt;start&gt; &lt;end&gt;" (a media
+/// segment), each ended by '\n' (<see cref="TestMediaBackend.InitSegment"/>, <see cref="TestMediaBackend.MediaSegment"/>). As
+/// the byte-source player, time does not run on its own: <see cref="Advance"/> moves a playing player on within the buffered
+/// ranges; at their end it waits, or ends after <see cref="EndOfStream"/>.
+/// </summary>
+public sealed class TestSegmentPlayer : IMediaSegmentPlayer
+{
+    private readonly TestMediaBackend _backend;
+    private readonly IVideoFrameSink _frames;
+    private readonly Lock _lock = new();
+    private readonly List<TestTrackBuffer> _tracks = [];
+    private MediaPlayerState _state = MediaPlayerState.Opening;
+    private bool _loaded;
+    private bool _metadata;
+    private bool _canPlay;
+    private bool _ended;
+    private bool _seekPending;
+    private double _setDuration = double.NaN;
+    private double _duration = double.NaN;
+    private double _time;
+    private MediaSize _size;
+
+    internal TestSegmentPlayer(TestMediaBackend backend, IVideoFrameSink frames)
+    {
+        _backend = backend;
+        _frames = frames;
+    }
+
+    public double Rate { get; set; } = 1;
+
+    public double Volume { get; set; } = 1;
+
+    public bool Muted { get; set; }
+
+    public MediaPlayerState State { get { lock (_lock) { return _state; } } }
+
+    public double Duration { get { lock (_lock) { return _duration; } } }
+
+    public double CurrentTime { get { lock (_lock) { return _time; } } }
+
+    public MediaSize VideoSize { get { lock (_lock) { return _size; } } }
+
+    public IReadOnlyList<MediaTimeRange> Buffered { get { lock (_lock) { return BufferedLocked(); } } }
+
+    /// <summary>The calls the engine made (Play, Pause, Seek 1.5, EndOfStream, Duration 4, ...), in order.</summary>
+    public List<string> Calls { get; } = [];
+
+    public IReadOnlyList<TestTrackBuffer> Tracks { get { lock (_lock) { return [.. _tracks]; } } }
+
+    public bool Disposed { get; private set; }
+
+    public event EventHandler<MediaPlayerEvent>? EventRaised;
+
+    public IMediaTrackBuffer AddTrack(string mimeType)
+    {
+        if (_backend.CanPlaySegments(mimeType) == MediaSupport.No)
+        {
+            throw new NotSupportedException($"Segments of type '{mimeType}' are not supported.");
+        }
+
+        var track = new TestTrackBuffer(this, mimeType);
+        lock (_lock)
+        {
+            _tracks.Add(track);
+        }
+
+        return track;
+    }
+
+    public void RemoveTrack(IMediaTrackBuffer track)
+    {
+        lock (_lock)
+        {
+            _tracks.Remove((TestTrackBuffer)track);
+        }
+
+        Changed();
+    }
+
+    public void SetDuration(double seconds)
+    {
+        Calls.Add(string.Create(CultureInfo.InvariantCulture, $"Duration {seconds}"));
+        lock (_lock)
+        {
+            _setDuration = seconds;
+        }
+
+        Changed();
+    }
+
+    public void EndOfStream()
+    {
+        Calls.Add("EndOfStream");
+        lock (_lock)
+        {
+            _ended = true;
+        }
+
+        Changed();
+    }
+
+    public void Load()
+    {
+        lock (_lock)
+        {
+            _loaded = true;
+        }
+
+        Changed();
+    }
+
+    public void Play()
+    {
+        Calls.Add("Play");
+        lock (_lock)
+        {
+            if (_state is MediaPlayerState.Paused or MediaPlayerState.Ended)
+            {
+                if (_state == MediaPlayerState.Ended)
+                {
+                    _time = 0;
+                }
+
+                _state = MediaPlayerState.Playing;
+            }
+        }
+    }
+
+    public void Pause()
+    {
+        Calls.Add("Pause");
+        lock (_lock)
+        {
+            if (_state == MediaPlayerState.Playing)
+            {
+                _state = MediaPlayerState.Paused;
+            }
+        }
+    }
+
+    public void Seek(double seconds)
+    {
+        Calls.Add(string.Create(CultureInfo.InvariantCulture, $"Seek {seconds}"));
+        bool buffered;
+        lock (_lock)
+        {
+            _time = Math.Clamp(seconds, 0, double.IsNaN(_duration) ? Math.Max(0, seconds) : _duration);
+            if (_state == MediaPlayerState.Ended)
+            {
+                _state = MediaPlayerState.Paused;
+            }
+
+            buffered = Covers(_time);
+            _seekPending = !buffered;
+        }
+
+        if (buffered)
+        {
+            PresentFrame();
+            Raise(MediaPlayerEventKind.SeekCompleted);
+        }
+        else
+        {
+            Raise(MediaPlayerEventKind.Waiting);
+        }
+    }
+
+    /// <summary>
+    /// A playing player moves on by <paramref name="seconds"/> times the rate, up to the end of the buffered range it is in: a
+    /// frame and a time update; there Ended after <see cref="EndOfStream"/>, else Waiting.
+    /// </summary>
+    public void Advance(double seconds)
+    {
+        var ended = false;
+        var waiting = false;
+        lock (_lock)
+        {
+            if (_state != MediaPlayerState.Playing || !Covers(_time))
+            {
+                return;
+            }
+
+            var range = BufferedLocked().First(r => _time >= r.Start && _time < r.End);
+            _time = Math.Min(range.End, _time + seconds * Rate);
+            if (_time >= range.End)
+            {
+                ended = _ended && range.End >= _duration;
+                waiting = !ended;
+                if (ended)
+                {
+                    _state = MediaPlayerState.Ended;
+                }
+            }
+        }
+
+        PresentFrame();
+        Raise(MediaPlayerEventKind.TimeUpdate);
+        if (ended)
+        {
+            Raise(MediaPlayerEventKind.Ended);
+        }
+        else if (waiting)
+        {
+            Raise(MediaPlayerEventKind.Waiting);
+        }
+    }
+
+    public void Dispose() => Disposed = true;
+
+    internal void Changed(bool appended = false)
+    {
+        var events = new List<MediaPlayerEventKind>();
+        var frame = false;
+        lock (_lock)
+        {
+            // An append after the end of the stream opens it again.
+            _ended &= !appended;
+            if (_tracks.Count == 0 || !_tracks.All(t => t.Size is not null))
+            {
+                return;
+            }
+
+            var buffered = BufferedLocked();
+            var end = buffered.Count > 0 ? buffered[^1].End : 0;
+            var duration = !double.IsNaN(_setDuration) ? _setDuration : double.PositiveInfinity;
+            if (_ended && end > 0 || end > duration)
+            {
+                duration = end;
+            }
+
+            if (!duration.Equals(_duration))
+            {
+                _duration = duration;
+                events.Add(MediaPlayerEventKind.DurationChanged);
+            }
+
+            if (!_loaded)
+            {
+                return;
+            }
+
+            if (!_metadata)
+            {
+                _metadata = true;
+                _size = _tracks[0].Size!.Value;
+                _state = MediaPlayerState.Paused;
+                events.Add(MediaPlayerEventKind.MetadataLoaded);
+            }
+
+            if (buffered.Count > 0)
+            {
+                events.Add(MediaPlayerEventKind.Progress);
+            }
+
+            if (!_canPlay && Covers(_time))
+            {
+                _canPlay = true;
+                frame = true;
+                events.AddRange([MediaPlayerEventKind.FirstFrameLoaded, MediaPlayerEventKind.CanPlay]);
+            }
+
+            if (_seekPending && Covers(_time))
+            {
+                _seekPending = false;
+                frame = true;
+                events.Add(MediaPlayerEventKind.SeekCompleted);
+            }
+        }
+
+        foreach (var kind in events)
+        {
+            if (kind is MediaPlayerEventKind.FirstFrameLoaded or MediaPlayerEventKind.SeekCompleted && frame)
+            {
+                PresentFrame();
+                frame = false;
+            }
+
+            Raise(kind);
+        }
+    }
+
+    private bool Covers(double time) => BufferedLocked().Any(r => time >= r.Start && time < r.End);
+
+    private List<MediaTimeRange> BufferedLocked()
+    {
+        if (_tracks.Count == 0)
+        {
+            return [];
+        }
+
+        var result = _tracks[0].Ranges();
+        foreach (var track in _tracks.Skip(1))
+        {
+            var other = track.Ranges();
+            result = [.. result.SelectMany(a => other.Select(b => new MediaTimeRange(Math.Max(a.Start, b.Start), Math.Min(a.End, b.End))))
+                .Where(r => r.End > r.Start)];
+        }
+
+        return result;
+    }
+
+    private void PresentFrame()
+    {
+        var size = VideoSize;
+        if (size.Width <= 0 || size.Height <= 0)
+        {
+            return;
+        }
+
+        var time = CurrentTime;
+        var (b, g, r) = TestMediaBackend.ColorAt(time);
+        var pixels = new byte[size.Width * size.Height * 4];
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = b;
+            pixels[i + 1] = g;
+            pixels[i + 2] = r;
+            pixels[i + 3] = 255;
+        }
+
+        _frames.Present(new VideoFrame(size.Width, size.Height, size.Width * 4, pixels, time));
+    }
+
+    private void Raise(MediaPlayerEventKind kind) => EventRaised?.Invoke(this, new MediaPlayerEvent(kind));
+}
+
+/// <summary>A track buffer of <see cref="TestSegmentPlayer"/>: its lines parsed as they complete.</summary>
+public sealed class TestTrackBuffer : IMediaTrackBuffer
+{
+    private readonly TestSegmentPlayer _owner;
+    private readonly List<MediaTimeRange> _segments = [];
+    private string _pending = string.Empty;
+
+    internal TestTrackBuffer(TestSegmentPlayer owner, string mimeType)
+    {
+        _owner = owner;
+        MimeType = mimeType;
+    }
+
+    public string MimeType { get; }
+
+    public double TimestampOffset { get; set; }
+
+    /// <summary>The video size of the initialization segment; null before it.</summary>
+    public MediaSize? Size { get; private set; }
+
+    public IReadOnlyList<MediaTimeRange> Buffered => Ranges();
+
+    public Task AppendAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            _pending = string.Empty;
+            return Task.FromCanceled(cancellationToken);
+        }
+
+        _pending += Encoding.ASCII.GetString(bytes.Span);
+        int end;
+        while ((end = _pending.IndexOf('\n')) >= 0)
+        {
+            var parts = _pending[..end].Split(' ');
+            _pending = _pending[(end + 1)..];
+            if (parts is ["MWEINIT", var width, var height])
+            {
+                Size = new MediaSize(int.Parse(width, CultureInfo.InvariantCulture), int.Parse(height, CultureInfo.InvariantCulture));
+            }
+            else if (parts is ["MWESEG", var from, var to] && Size is not null)
+            {
+                var start = double.Parse(from, CultureInfo.InvariantCulture) + TimestampOffset;
+                var stop = double.Parse(to, CultureInfo.InvariantCulture) + TimestampOffset;
+                _segments.RemoveAll(s => s.Start < stop && s.End > start);
+                _segments.Add(new MediaTimeRange(start, stop));
+            }
+            else
+            {
+                _pending = string.Empty;
+                return Task.FromException(new InvalidDataException("Not a test segment."));
+            }
+        }
+
+        _owner.Changed(appended: true);
+        return Task.CompletedTask;
+    }
+
+    public void ResetParser() => _pending = string.Empty;
+
+    public Task RemoveAsync(double start, double end, CancellationToken cancellationToken)
+    {
+        var kept = new List<MediaTimeRange>();
+        foreach (var segment in _segments)
+        {
+            if (segment.Start < start)
+            {
+                kept.Add(new MediaTimeRange(segment.Start, Math.Min(segment.End, start)));
+            }
+
+            if (segment.End > end)
+            {
+                kept.Add(new MediaTimeRange(Math.Max(segment.Start, end), segment.End));
+            }
+        }
+
+        _segments.Clear();
+        _segments.AddRange(kept);
+        _owner.Changed();
+        return Task.CompletedTask;
+    }
+
+    internal List<MediaTimeRange> Ranges()
+    {
+        var ranges = new List<MediaTimeRange>();
+        foreach (var segment in _segments.OrderBy(s => s.Start))
+        {
+            if (ranges.Count > 0 && segment.Start <= ranges[^1].End + 1e-9)
+            {
+                ranges[^1] = new MediaTimeRange(ranges[^1].Start, Math.Max(ranges[^1].End, segment.End));
+            }
+            else
+            {
+                ranges.Add(segment);
+            }
+        }
+
+        return ranges;
+    }
 }
