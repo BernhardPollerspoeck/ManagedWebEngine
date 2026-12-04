@@ -191,9 +191,11 @@ public sealed class ElementsModel : ObservableModel
             }
         }
 
+        // Removed nodes go first, so nodes still there only move when the order really changed.
         foreach (var removed in list.Where(n => !desired.Contains(n)).ToList())
         {
             Forget(removed);
+            list.Remove(removed);
         }
 
         for (var i = 0; i < desired.Count; i++)
@@ -203,8 +205,16 @@ public sealed class ElementsModel : ObservableModel
                 continue;
             }
 
-            list.Remove(desired[i]);
-            list.Insert(i, desired[i]);
+            // A node still there moves (it never leaves the list, so a view keeps its item).
+            var old = list.IndexOf(desired[i]);
+            if (old >= 0)
+            {
+                list.Move(old, i);
+            }
+            else
+            {
+                list.Insert(i, desired[i]);
+            }
         }
 
         while (list.Count > desired.Count)

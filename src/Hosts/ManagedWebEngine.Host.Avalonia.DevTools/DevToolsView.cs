@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -28,7 +30,7 @@ public sealed partial class DevToolsView : UserControl
     private readonly TreeView _tree = new() { FontFamily = Monospace, FontSize = 12 };
     private readonly StackPanel _styles = new() { Margin = new Thickness(6) };
     private readonly Dictionary<DomTreeNode, TreeViewItem> _items = [];
-    private readonly Dictionary<TreeViewItem, DomTreeNode> _nodes = [];
+    private readonly Dictionary<TreeViewItem, (DomTreeNode Node, Action Unsubscribe)> _nodes = [];
 
     public DevToolsView()
     {
@@ -137,9 +139,12 @@ public sealed partial class DevToolsView : UserControl
     private void SyncItems(ItemCollection list, IList<DomTreeNode> nodes, bool hasUnloaded)
     {
         var desired = nodes.Select(n => _items.TryGetValue(n, out var item) ? item : CreateItem(n)).ToList();
+        // Removed items go first, so items still there only move when the order really changed (a moved item loses the
+        // tree's selection).
         foreach (var removed in list.OfType<TreeViewItem>().Where(i => i.Tag is long && !desired.Contains(i)).ToList())
         {
             Forget(removed);
+            list.Remove(removed);
         }
 
         if (hasUnloaded && desired.Count == 0)
@@ -173,9 +178,13 @@ public sealed partial class DevToolsView : UserControl
     /// <summary>A node left the tree: its item and those below it are forgotten.</summary>
     private void Forget(TreeViewItem item)
     {
-        if (_nodes.Remove(item, out var node))
+        if (_nodes.Remove(item, out var known))
         {
-            _items.Remove(node);
+            known.Unsubscribe();
+            if (_items.TryGetValue(known.Node, out var current) && current == item)
+            {
+                _items.Remove(known.Node);
+            }
         }
 
         foreach (var child in item.Items.OfType<TreeViewItem>())
@@ -189,10 +198,12 @@ public sealed partial class DevToolsView : UserControl
         var item = new TreeViewItem { Tag = node.NodeId };
         SetHeader(item, node);
         _items[node] = item;
-        _nodes[item] = node;
         SyncItems(item.Items, node.Children, node.HasUnloadedChildren);
-        node.Children.CollectionChanged += (_, _) => SyncItems(item.Items, node.Children, node.HasUnloadedChildren);
-        node.PropertyChanged += (_, e) =>
+        item.IsExpanded = node.IsExpanded;
+
+        void ChildrenChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncItems(item.Items, node.Children, node.HasUnloadedChildren);
+
+        void NodeChanged(object? sender, PropertyChangedEventArgs e)
         {
             switch (e.PropertyName)
             {
@@ -206,10 +217,18 @@ public sealed partial class DevToolsView : UserControl
                     item.IsExpanded = node.IsExpanded;
                     break;
             }
-        };
+        }
+
+        node.Children.CollectionChanged += ChildrenChanged;
+        node.PropertyChanged += NodeChanged;
+        _nodes[item] = (node, () =>
+        {
+            node.Children.CollectionChanged -= ChildrenChanged;
+            node.PropertyChanged -= NodeChanged;
+        });
         item.PropertyChanged += (_, e) =>
         {
-            if (e.Property == TreeViewItem.IsExpandedProperty)
+            if (e.Property == TreeViewItem.IsExpandedProperty && _nodes.ContainsKey(item))
             {
                 node.IsExpanded = item.IsExpanded;
             }

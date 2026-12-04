@@ -128,6 +128,9 @@ public sealed partial class DevToolsView
     {
         _inspector.Console.Input = _consoleInput.Text ?? string.Empty;
         _inspector.Console.StepHistory(delta);
+        // Also when the history gives the text already in the line (no change to report): the caret goes to its end.
+        _consoleInput.Text = _inspector.Console.Input;
+        _consoleInput.CaretIndex = _consoleInput.Text.Length;
     }
 
     /// <summary>A console line: a page line with its level's colour and source link, an echoed input, a result or an exception.</summary>

@@ -168,6 +168,31 @@ public sealed class DevToolsInspectorTests : IAsyncDisposable
     }
 
     [Fact]
+    public void Reordered_children_move_and_never_leave_the_list_while_removed_ones_go()
+    {
+        LoadToParagraph();
+        var body = _inspector.Elements.Find(Body.NodeId)!;
+        var header = new DomNode(16, DomNodeKind.Element, "header", "", 0);
+        _inspector.HandleMessage(new DomChildrenChanged(Page, Body.NodeId, 2));
+        _inspector.HandleMessage(new DomChildren(Page, Assert.IsType<GetDomChildren>(Sent[^1]).RequestId, Body.NodeId, [header, Paragraph], []));
+        var paragraph = _inspector.Elements.Find(Paragraph.NodeId)!;
+        var removals = new List<object>();
+        body.Children.CollectionChanged += (_, e) =>
+        {
+            if (e.OldItems is { } old && e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Remove)
+            {
+                removals.AddRange(old.Cast<object>());
+            }
+        };
+
+        _inspector.HandleMessage(new DomChildrenChanged(Page, Body.NodeId, 1));
+        _inspector.HandleMessage(new DomChildren(Page, Assert.IsType<GetDomChildren>(Sent[^1]).RequestId, Body.NodeId, [Paragraph], []));
+
+        Assert.Same(paragraph, Assert.Single(body.Children));
+        Assert.Equal([header.NodeId], removals.Cast<DomTreeNode>().Select(n => n.NodeId));
+    }
+
+    [Fact]
     public void Closing_turns_everything_off_and_nothing_is_sent_while_closed()
     {
         _inspector.IsOpen = false;
