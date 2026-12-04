@@ -1031,12 +1031,13 @@ internal static partial class DeclarationMapper
     {
         var lengths = new List<CssValue>(3);
         CssValue? color = null;
+        var lengthsBeforeColor = 0;
         foreach (var token in SplitTopLevel(inner))
         {
             if (MapToken(PropertyId.Width, token) is CssLength length)
             {
                 // The lengths stand together: none after the colour once lengths came before it.
-                if (color is not null && lengths.Count > 0)
+                if (color is not null && lengthsBeforeColor > 0)
                 {
                     return null;
                 }
@@ -1046,6 +1047,7 @@ internal static partial class DeclarationMapper
             else if (color is null && GradientParser.ParseColor(token) is { } parsed)
             {
                 color = parsed;
+                lengthsBeforeColor = lengths.Count;
             }
             else
             {

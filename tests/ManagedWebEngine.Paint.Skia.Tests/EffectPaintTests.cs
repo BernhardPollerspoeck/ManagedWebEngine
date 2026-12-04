@@ -42,7 +42,7 @@ public sealed class EffectPaintTests
             new FillRect(new Rect(250, 10, 40, 40), Red),
             new PopFilter(),
 
-            // brightness(0.5), hue-rotate(180deg) of red, sepia(1), saturate(0), contrast(0): the colour matrices.
+            // brightness(0.5), hue-rotate(180deg) of red, sepia(1) of grey, saturate(0), contrast(0): the colour matrices.
             new PushFilter([Op(FilterOperationKind.Brightness, 0.5f)]),
             new FillRect(new Rect(320, 10, 20, 20), White),
             new PopFilter(),
@@ -56,7 +56,7 @@ public sealed class EffectPaintTests
             new FillRect(new Rect(410, 10, 20, 20), Red),
             new PopFilter(),
             new PushFilter([Op(FilterOperationKind.Sepia, 1)]),
-            new FillRect(new Rect(440, 10, 20, 20), White),
+            new FillRect(new Rect(440, 10, 20, 20), new Color(128, 128, 128, 255)),
             new PopFilter(),
 
             // multiply: yellow over blue is black where they overlap.
@@ -110,8 +110,7 @@ public sealed class EffectPaintTests
         AssertColor(png, 390, 20, new Color(128, 128, 128, 255), 4);
         var rotated = png.GetPixel(420, 20);
         Assert.True(rotated.Red < 100 && rotated.Green > 50 && rotated.Blue > 50, $"hue-rotate(180deg) of red is cyan-ish: {rotated}");
-        var sepia = png.GetPixel(450, 20);
-        Assert.True(sepia.Red > sepia.Green && sepia.Green > sepia.Blue, $"sepia of white is warm: {sepia}");
+        AssertColor(png, 450, 20, new Color(173, 154, 120, 255), 4);
 
         // multiply, and the isolated group.
         AssertColor(png, 55, 130, Black);

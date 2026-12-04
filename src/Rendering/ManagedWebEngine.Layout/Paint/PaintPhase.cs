@@ -246,10 +246,12 @@ public sealed class PaintPhase : IPaintPhase
             var inner = WithOwnDecoration(decorations, box.Style);
             var layers = StackingContexts.Collect(box, position, inner, scroll, offsets, view);
 
-            // An isolated group (Compositing and Blending 1, §3.2): every stacking context with a blended child, and isolation: isolate.
-            var isolated = box.Style.Isolation == Isolation.Isolate
-                || ((IEnumerable<StackingEntry>)[.. layers.Negative, .. layers.Zero, .. layers.Positive])
-                    .Any(entry => entry.IsStackingContext && entry.Box.Style.MixBlendMode != BlendMode.Normal);
+            // An isolated group (Compositing and Blending 1, §3.2): every stacking context with a blended child, and isolation:
+            // isolate. The root stacking context (painted before any outline list exists) is the root group already.
+            var isolated = _outlines is not null
+                && (box.Style.Isolation == Isolation.Isolate
+                    || ((IEnumerable<StackingEntry>)[.. layers.Negative, .. layers.Zero, .. layers.Positive])
+                        .Any(entry => entry.IsStackingContext && entry.Box.Style.MixBlendMode != BlendMode.Normal));
 
             // A layer of its own: its items go into the layer, its transform and opacity become the layer's properties, and
             // the compositor draws them around its items in the place of the DrawLayer.
