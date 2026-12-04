@@ -12,10 +12,9 @@ internal sealed partial class WasmBindings
           const H = new WeakMap();        // wrapper -> native handle
           const W = new WeakMap();        // native handle -> wrapper (one wrapper per object)
           const B = new WeakMap();        // Memory -> its current ArrayBuffer
-          const T = new WeakMap();        // Tag -> its parameter types
-          const X = new WeakMap();        // Exception -> { tag, payload }
-          const VALUE_TYPES = ['i32', 'i64', 'f32', 'f64', 'v128', 'externref', 'funcref', 'anyfunc'];
+          const VALUE_TYPES = ['i32', 'i64', 'f32', 'f64', 'v128', 'externref', 'funcref', 'anyfunc', 'exnref'];
           const REF_TYPES = { anyfunc: 'funcref', funcref: 'funcref', externref: 'externref' };
+          const REF_VALUE_TYPES = { ...REF_TYPES, exnref: 'exnref' };
           function hidden(target, name, value) {
             Object.defineProperty(target, name, { value, writable: true, configurable: true, enumerable: false });
           }
@@ -70,7 +69,7 @@ internal sealed partial class WasmBindings
           function valueType(value) {
             const type = String(value);
             if (!VALUE_TYPES.includes(type)) throw new TypeError(`'${type}' is not a WebAssembly value type.`);
-            return REF_TYPES[type] || type;
+            return REF_VALUE_TYPES[type] || type;
           }
 
           class CompileError extends Error { constructor(message, options) { super(message, options); } }
@@ -131,7 +130,7 @@ internal sealed partial class WasmBindings
                   if (v instanceof Table) return H.get(v);
                   throw new LinkError(`${what} must be a WebAssembly.Table.`);
                 default:
-                  if (v instanceof Tag) return v;
+                  if (v instanceof Tag) return H.get(v);
                   throw new LinkError(`${what} must be a WebAssembly.Tag.`);
               }
             });
@@ -143,7 +142,7 @@ internal sealed partial class WasmBindings
                 : kind === 'memory' ? wrap(Memory, value)
                 : kind === 'table' ? wrap(Table, value)
                 : kind === 'global' ? wrap(Global, value)
-                : value;
+                : wrap(Tag, value);
             }
             return Object.freeze(exports);
           }
@@ -234,7 +233,8 @@ internal sealed partial class WasmBindings
           }
           tag(Global, 'WebAssembly.Global');
 
-          // Tags and exceptions live in JavaScript: the contract carries tag types, the compiler creates no tags yet.
+          // Tags and exceptions are the engine's (exception handling): a Tag wraps an engine tag, an Exception the exception
+          // WebAssembly code throws and catches, so both pass between JavaScript and WebAssembly as the same objects.
           class Tag {
             constructor(type) {
               constructing(new.target, 'Tag');
@@ -243,7 +243,9 @@ internal sealed partial class WasmBindings
               if (parameters === null || typeof parameters !== 'object' || typeof parameters[Symbol.iterator] !== 'function') {
                 throw new TypeError('The tag type needs a sequence of parameters.');
               }
-              T.set(this, Array.from(parameters, valueType));
+              const h = native.createTag(Array.from(parameters, valueType));
+              H.set(this, h);
+              W.set(h, this);
             }
           }
           tag(Tag, 'WebAssembly.Tag');
@@ -251,32 +253,26 @@ internal sealed partial class WasmBindings
           class Exception {
             constructor(exceptionTag, payload, options) {
               constructing(new.target, 'Exception');
-              if (!T.has(exceptionTag)) throw new TypeError('The first argument is not a WebAssembly.Tag.');
+              const t = handle(exceptionTag, Tag);
               if (payload === null || typeof payload !== 'object' || typeof payload[Symbol.iterator] !== 'function') {
                 throw new TypeError('The payload must be a sequence.');
               }
-              const types = T.get(exceptionTag);
-              const values = Array.from(payload);
-              if (values.length !== types.length) throw new TypeError(`The payload needs ${types.length} values.`);
-              X.set(this, { tag: exceptionTag, payload: values.map((value, i) => native.coerce(types[i], value)) });
+              const h = native.createException(t, Array.from(payload));
+              H.set(this, h);
+              W.set(h, this);
               if (options !== undefined && options !== null && Boolean(options.traceStack)) {
                 hidden(this, 'stack', new Error().stack.replace(/^Error\n?/, ''));
               }
             }
             is(otherTag) {
-              const state = X.get(this);
-              if (state === undefined) throw new TypeError('Illegal invocation');
-              if (!T.has(otherTag)) throw new TypeError('The argument is not a WebAssembly.Tag.');
-              return state.tag === otherTag;
+              return native.exceptionTag(handle(this, Exception)) === handle(otherTag, Tag);
             }
             getArg(exceptionTag, index) {
-              const state = X.get(this);
-              if (state === undefined) throw new TypeError('Illegal invocation');
-              if (!T.has(exceptionTag)) throw new TypeError('The first argument is not a WebAssembly.Tag.');
-              if (state.tag !== exceptionTag) throw new TypeError('The exception does not have this tag.');
+              const h = handle(this, Exception);
+              if (native.exceptionTag(h) !== handle(exceptionTag, Tag)) throw new TypeError('The exception does not have this tag.');
               const i = u32(index, 'index');
-              if (i >= state.payload.length) throw new RangeError('The index is outside the payload.');
-              return state.payload[i];
+              if (i >= native.exceptionLength(h)) throw new RangeError('The index is outside the payload.');
+              return native.exceptionArg(h, i);
             }
           }
           tag(Exception, 'WebAssembly.Exception');
@@ -336,7 +332,9 @@ internal sealed partial class WasmBindings
           // For the structured clone: a Module's handle, null for another WebAssembly object (not serializable), else undefined.
           return {
             Module: h => wrap(Module, h),
-            moduleOf: o => (o instanceof Module ? H.get(o) : H.has(o) || T.has(o) || X.has(o) || E.has(o) ? null : undefined),
+            moduleOf: o => (o instanceof Module ? H.get(o) : H.has(o) || E.has(o) ? null : undefined),
+            Exception: h => wrap(Exception, h),
+            exceptionHandle: o => (o instanceof Exception ? H.get(o) : undefined),
           };
         })
         """;

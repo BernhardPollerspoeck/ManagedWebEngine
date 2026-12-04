@@ -49,6 +49,8 @@ internal sealed partial class WasmBindings : IDisposable
 
     private readonly JsValue _wrapModule;
     private readonly JsValue _moduleOf;
+    private readonly JsValue _wrapException;
+    private readonly JsValue _exceptionHandle;
     private readonly JsValue _rangeError;
     private JsValue _compileError = JsValue.Undefined;
     private JsValue _linkError = JsValue.Undefined;
@@ -183,12 +185,48 @@ internal sealed partial class WasmBindings : IDisposable
             global.Value = ToWasm(args[1], global.Type.ValueType);
             return JsValue.Undefined;
         });
+        // Tags and exceptions (exception handling, #1255): a tag is the engine's, an exception a WasmTagException, so both are
+        // the same objects WebAssembly code throws and catches.
+        Set("createTag", args =>
+        {
+            var types = (ObjectInstance)args[0];
+            var parameters = new WasmValueType[(int)TypeConverter.ToNumber(types.Get("length"))];
+            for (var i = 0; i < parameters.Length; i++)
+            {
+                parameters[i] = ValueType(TypeConverter.ToString(types.Get(i.ToString(CultureInfo.InvariantCulture))));
+            }
+
+            return Handle(_wasm.CreateTag(new WasmTagType(new WasmFunctionType(parameters, []))));
+        });
+        Set("createException", args =>
+        {
+            var tag = Get<IWasmTag>(args[0]);
+            var payload = (ObjectInstance)args[1];
+            var parameters = tag.Type.Type.Parameters;
+            if ((int)TypeConverter.ToNumber(payload.Get("length")) != parameters.Count)
+            {
+                throw new JavaScriptException(_engine.Intrinsics.TypeError, $"The payload needs {parameters.Count} values.");
+            }
+
+            var values = new WasmValue[parameters.Count];
+            for (var i = 0; i < values.Length; i++)
+            {
+                values[i] = ToWasm(payload.Get(i.ToString(CultureInfo.InvariantCulture)), parameters[i]);
+            }
+
+            return Handle(new WasmTagException(tag, values));
+        });
+        Set("exceptionTag", args => Handle(Get<WasmTagException>(args[0]).Tag));
+        Set("exceptionLength", args => Get<WasmTagException>(args[0]).Payload.Count);
+        Set("exceptionArg", args => ToJs(Get<WasmTagException>(args[0]).Payload[(int)UInt(args[1])]));
         Set("coerce", args => ToJs(ToWasm(args[1], ValueType(TypeConverter.ToString(args[0])))));
 
         var install = engine.Evaluate(Prepared);
         var api = (ObjectInstance)engine.Call(install, native);
         _wrapModule = api.Get("Module");
         _moduleOf = api.Get("moduleOf");
+        _wrapException = api.Get("Exception");
+        _exceptionHandle = api.Get("exceptionHandle");
     }
 
     /// <summary>
@@ -225,7 +263,6 @@ internal sealed partial class WasmBindings : IDisposable
                     ? exported
                     : _wasm.CreateFunction(type, HostCallback(value, type)),
                 WasmGlobalType type when value.IsNumber() || value.IsBigInt() => ImportedNumber(import, type, value),
-                WasmTagType => throw new JavaScriptException(Error(_linkError, $"The import '{import.Module}.{import.Name}' is a tag, which this engine cannot link yet.")),
                 _ => value is ObjectInstance handle && _objects.TryGetValue(handle, out var target) && target is IWasmExtern external
                     ? external
                     : throw new JavaScriptException(Error(_linkError, $"The import '{import.Module}.{import.Name}' has the wrong kind.")),
@@ -255,7 +292,16 @@ internal sealed partial class WasmBindings : IDisposable
             jsArguments[i] = ToJs(arguments[i]);
         }
 
-        var result = _engine.Call(function, JsValue.Undefined, jsArguments);
+        JsValue result;
+        try
+        {
+            result = _engine.Call(function, JsValue.Undefined, jsArguments);
+        }
+        catch (JavaScriptException e) when (ExceptionOf(e.Error) is { } thrown)
+        {
+            // A WebAssembly.Exception thrown by JavaScript: WebAssembly code can catch it by its tag.
+            throw thrown;
+        }
         if (results.Length == 1)
         {
             results[0] = ToWasm(result, type.Results[0]);
@@ -367,6 +413,9 @@ internal sealed partial class WasmBindings : IDisposable
         {
             case WasmHeapKind.Extern:
                 return WasmValue.Reference(type, value);
+            case WasmHeapKind.Exn:
+                // exnref cannot cross from JavaScript (JS API, ToWebAssemblyValue).
+                throw new JavaScriptException(_engine.Intrinsics.TypeError, "An exnref value cannot pass between JavaScript and WebAssembly.");
             case WasmHeapKind.Func or WasmHeapKind.Concrete when value is ObjectInstance function && _exported.TryGetValue(function, out var exported):
                 return WasmValue.Reference(type, exported);
             case WasmHeapKind.Func or WasmHeapKind.NoFunc or WasmHeapKind.NoExtern or WasmHeapKind.None:
@@ -401,6 +450,8 @@ internal sealed partial class WasmBindings : IDisposable
             null => JsValue.Null,
             JsValue js => js,
             IWasmFunction function => FunctionOf(function),
+            // exnref cannot cross to JavaScript (JS API, ToJSValue); an exception reaches JavaScript only by being thrown.
+            WasmTagException => throw new JavaScriptException(_engine.Intrinsics.TypeError, "An exnref value cannot pass between WebAssembly and JavaScript."),
             var reference => Opaque(reference),
         };
     }
@@ -437,6 +488,11 @@ internal sealed partial class WasmBindings : IDisposable
         {
             return body(args);
         }
+        catch (WasmTagException e)
+        {
+            // An uncaught WebAssembly exception reaches JavaScript as its WebAssembly.Exception (the same object each time).
+            throw new JavaScriptException(_engine.Call(_wrapException, Handle(e)));
+        }
         catch (WasmCompileError e)
         {
             throw new JavaScriptException(Error(_compileError, e.Message));
@@ -460,6 +516,12 @@ internal sealed partial class WasmBindings : IDisposable
         }
     }
 
+    // The WasmTagException behind a WebAssembly.Exception of this realm; null for any other value.
+    private WasmTagException? ExceptionOf(JsValue value) =>
+        value is ObjectInstance && _engine.Call(_exceptionHandle, value) is ObjectInstance handle && _objects.TryGetValue(handle, out var target)
+            ? target as WasmTagException
+            : null;
+
     private JsValue Error(JsValue constructor, string message) => _engine.Construct(constructor, message);
 
     private JsValue Handle(object value)
@@ -478,7 +540,7 @@ internal sealed partial class WasmBindings : IDisposable
     private T Get<T>(JsValue handle) where T : class =>
         handle is ObjectInstance instance && _objects.TryGetValue(instance, out var value) && value is T typed
             ? typed
-            : throw new ArgumentException($"The argument is not a {typeof(T).Name[5..]}.");
+            : throw new ArgumentException($"The argument is not a {typeof(T).Name.Replace("IWasm", "", StringComparison.Ordinal)}.");
 
     private static string Kind(WasmExternKind kind) => kind switch
     {
@@ -499,7 +561,12 @@ internal sealed partial class WasmBindings : IDisposable
         _ => RefType(name),
     };
 
-    private static WasmValueType RefType(string name) => name == "externref" ? WasmValueType.ExternRef : WasmValueType.FuncRef;
+    private static WasmValueType RefType(string name) => name switch
+    {
+        "externref" => WasmValueType.ExternRef,
+        "exnref" => WasmValueType.ExnRef,
+        _ => WasmValueType.FuncRef,
+    };
 
     private static uint UInt(JsValue value) => (uint)TypeConverter.ToNumber(value);
 }

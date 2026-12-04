@@ -27,6 +27,18 @@ public sealed class WasmTests
 
     private static readonly byte[] ModuleBytes = WatParser.ParseToBinary(Module);
 
+    // Exception handling (#1255): a tag, an export that throws it, and one that catches it around a JavaScript import.
+    private const string ThrowingModule = """
+        (module
+          (import "env" "boom" (func $boom))
+          (tag $e (export "e") (param i32))
+          (func (export "throwIt") (param i32) (throw $e (local.get 0)))
+          (func (export "catchIt") (result i32)
+            (block $caught (result i32)
+              (try_table (catch $e $caught) (call $boom))
+              (i32.const -1))))
+        """;
+
     private const string Load = "const response = await fetch('/module.wasm');\nconst bytes = await response.arrayBuffer();\n" +
         "const imports = { env: { add: (a, b) => a + b } };\n";
 
@@ -119,11 +131,36 @@ public sealed class WasmTests
         Assert.Contains("wasm result still running", console);
     }
 
+    [Fact]
+    public async Task Exceptions_pass_between_javascript_and_webassembly_by_their_tag()
+    {
+        var console = await RunPage("""
+            let mode = 'wasm';
+            const { instance } = await WebAssembly.instantiate(bytes, { env: { boom: () => {
+              if (mode === 'wasm') throw new WebAssembly.Exception(instance.exports.e, [7]);
+              throw new RangeError('from JavaScript');
+            } } });
+            const e = instance.exports;
+            const results = [e.e instanceof WebAssembly.Tag];
+            try { e.throwIt(5); } catch (x) { results.push(x instanceof WebAssembly.Exception, x.is(e.e), x.getArg(e.e, 0)); }
+            results.push(e.catchIt());
+            mode = 'js';
+            try { e.catchIt(); } catch (x) { results.push(x instanceof RangeError ? x.message : 'other'); }
+            const own = new WebAssembly.Tag({ parameters: ['i32'] });
+            const thrown = new WebAssembly.Exception(own, [3]);
+            results.push(thrown.is(own), thrown.is(e.e));
+            console.log('wasm result ' + results.join(','));
+            """, module: WatParser.ParseToBinary(ThrowingModule));
+
+        Assert.Contains("wasm result true,true,true,5,7,from JavaScript,true,false", console);
+    }
+
     /// <summary>
     /// Loads a page whose async script runs <paramref name="body"/> after fetching the module, and returns the console lines
     /// until one that <paramref name="until"/> accepts (by default the first "wasm result" line) or an uncaught error.
     /// </summary>
-    private static async Task<List<string>> RunPage(string body, Func<string, bool>? until = null, string? csp = null)
+    private static async Task<List<string>> RunPage(string body, Func<string, bool>? until = null, string? csp = null,
+        byte[]? module = null)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var page = $$"""
@@ -144,7 +181,7 @@ public sealed class WasmTests
         {
             ["/index.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(page)),
             ["/worker.js"] = ("text/javascript", Encoding.UTF8.GetBytes(worker)),
-            ["/module.wasm"] = ("application/wasm", ModuleBytes),
+            ["/module.wasm"] = ("application/wasm", module ?? ModuleBytes),
             ["/module.bin"] = ("application/octet-stream", ModuleBytes),
         });
         until ??= text => text.StartsWith("wasm result", StringComparison.Ordinal);
