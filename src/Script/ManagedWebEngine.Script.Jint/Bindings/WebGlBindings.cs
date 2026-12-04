@@ -56,9 +56,9 @@ internal sealed partial class WebGlBindings
 
         native.Set("create", new ClrFunction(engine, "create", (_, a) => _host.GetWebGl(Canvas(a[0]), new WebGlContextAttributes
         {
-            Alpha = B(a[1]), Depth = B(a[2]), Stencil = B(a[3]), Antialias = B(a[4]), PremultipliedAlpha = B(a[5]),
-            PreserveDrawingBuffer = B(a[6]),
-        }) is not null));
+            Alpha = B(a[2]), Depth = B(a[3]), Stencil = B(a[4]), Antialias = B(a[5]), PremultipliedAlpha = B(a[6]),
+            PreserveDrawingBuffer = B(a[7]),
+        }, webgl2: B(a[1])) is not null));
         Def("size", (c, _) => new JsArray(engine, [c.Width, c.Height]));
         Def("attributes", (c, _) => new JsArray(engine,
         [
@@ -212,6 +212,7 @@ internal sealed partial class WebGlBindings
         Def("getVertexAttrib", (c, a) => Result(c.GetVertexAttrib(I(a[0]), I(a[1]))));
         Def("getVertexAttribOffset", (c, a) => c.GetVertexAttribOffset(I(a[0]), I(a[1])));
 
+        DefineWebGl2(engine, native);
         var install = engine.Evaluate(Prepared);
         _wrap = engine.Call(install, native);
     }
@@ -262,7 +263,9 @@ internal sealed partial class WebGlBindings
         long l => l,
         float f => f,
         string s => s,
+        uint u => (double)u,
         int[] ints => _engine.Intrinsics.Int32Array.Construct(ints),
+        uint[] uints => _engine.Intrinsics.Uint32Array.Construct(uints),
         float[] floats => _engine.Intrinsics.Float32Array.Construct(floats),
         bool[] bools => new JsArray(_engine, [.. bools.Select(v => (JsValue)v)]),
         IWebGlObject obj => Wrap(obj),
