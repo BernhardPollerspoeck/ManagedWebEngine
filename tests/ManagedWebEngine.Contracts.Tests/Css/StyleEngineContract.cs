@@ -243,6 +243,26 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Defined_matches_by_the_custom_element_state()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+        var item = Add(document, body, "x-item");
+        var engine = Engine(document, "div:defined { color: green } x-item:not(:defined) { color: red } x-item:defined { color: blue }");
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 128, 0, 255), Style(div).Color);
+        Assert.Equal(new Color(255, 0, 0, 255), Style(item).Color);
+
+        item.CustomElementState = CustomElementState.Custom;
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(item).Color);
+
+        item.CustomElementState = CustomElementState.Failed;
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(255, 0, 0, 255), Style(item).Color);
+    }
+
+    [Fact]
     public void Class_change_restyles_following_siblings()
     {
         var (document, body) = Page();

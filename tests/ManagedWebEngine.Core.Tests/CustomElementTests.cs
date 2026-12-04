@@ -114,6 +114,29 @@ public sealed class CustomElementTests
     }
 
     [Fact]
+    public void The_registry_uses_the_realm_intrinsics_not_replaced_globals()
+    {
+        var log = Run("""
+            const RealPromise = Promise;
+            window.Promise = function FakePromise() {};
+            window.Reflect = {};
+            window.Array = function FakeArray() {};
+            const pending = customElements.whenDefined('x-late');
+            log('pending', pending instanceof RealPromise);
+            class XLate extends HTMLElement {
+              static observedAttributes = ['a'];
+              attributeChangedCallback(name) { log('attribute', name); }
+            }
+            customElements.define('x-late', XLate);
+            log('getName', customElements.getName(XLate));
+            customElements.whenDefined('x-late').then(c => log('resolved', c === XLate));
+            document.createElement('x-late').setAttribute('a', '1');
+            """);
+
+        Assert.Equal(["pending true", "getName x-late", "attribute a", "resolved true"], log);
+    }
+
+    [Fact]
     public void Customized_built_ins_are_upgraded_from_the_parser_and_created_with_is()
     {
         var log = Run("""
@@ -151,7 +174,7 @@ public sealed class CustomElementTests
             }
             customElements.define('x-broken', XBroken);
             const broken = document.createElement('x-broken');
-            log('broken', broken instanceof XBroken, broken.matches(':defined'), broken.matches(':not(:defined)'));
+            log('broken', broken instanceof XBroken, broken instanceof HTMLUnknownElement, broken.matches(':defined'), broken.matches(':not(:defined)'));
             host.innerHTML = '<x-broken></x-broken>';
             log('still running', host.firstChild.matches(':defined'));
             """);
@@ -162,7 +185,7 @@ public sealed class CustomElementTests
             "constructor 3",
             "clone true",
             "Error: Uncaught Error: broken",
-            "broken false false true",
+            "broken false true false true",
             "Error: Uncaught Error: broken",
             "still running false",
         ], log);

@@ -75,23 +75,30 @@ internal sealed partial class DomBindings
     {
         // The JS parts: a promise with its resolve function, observedAttributes as sequence<DOMString>, IsConstructor.
         _customElementHelpers = (ObjectInstance)Engine.Evaluate(Engine.PrepareScript("""
-            ({
-              pending() { let resolve; const promise = new Promise(r => { resolve = r; }); return [promise, resolve]; },
-              resolved(value) { return Promise.resolve(value); },
-              rejected(error) { return Promise.reject(error); },
-              isConstructor(value) {
-                if (typeof value !== 'function') return false;
-                try { Reflect.construct(String, [], value); return true; } catch { return false; }
-              },
-              isCallable(value) { return typeof value === 'function'; },
-              strings(value) {
-                if (value === undefined) return [];
-                if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
-                  throw new TypeError("Failed to execute 'define': observedAttributes is not iterable.");
+            (function () {
+              // The realm's intrinsics, captured once: a page that replaces Promise, Reflect, Array or String later does not
+              // change what the registry does.
+              const PromiseCtor = Promise, promiseResolve = Promise.resolve, promiseReject = Promise.reject;
+              const construct = Reflect.construct, arrayFrom = Array.from, StringCtor = String, TypeErrorCtor = TypeError;
+              const call = Function.prototype.call.bind(Function.prototype.call);
+              return {
+                pending() { let resolve; const promise = new PromiseCtor(r => { resolve = r; }); return [promise, resolve]; },
+                resolved(value) { return call(promiseResolve, PromiseCtor, value); },
+                rejected(error) { return call(promiseReject, PromiseCtor, error); },
+                isConstructor(value) {
+                  if (typeof value !== 'function') return false;
+                  try { construct(StringCtor, [], value); return true; } catch { return false; }
+                },
+                isCallable(value) { return typeof value === 'function'; },
+                strings(value) {
+                  if (value === undefined) return [];
+                  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+                    throw new TypeErrorCtor("Failed to execute 'define': observedAttributes is not iterable.");
+                  }
+                  return call(arrayFrom, undefined, value, StringCtor);
                 }
-                return Array.from(value, String);
-              }
-            })
+              };
+            })()
             """, SourceUrl));
         _processBackupQueue = new ClrFunction(Engine, "processCustomElementReactions", (_, _) =>
         {
@@ -332,9 +339,12 @@ internal sealed partial class DomBindings
             }
             catch (JavaScriptException exception)
             {
+                // HTML "create an element", step 6.1.3: the result is an HTMLUnknownElement in the failed state.
                 _reportUncaught(exception);
                 element.CustomElementState = CustomElementState.Failed;
-                return Wrap(element);
+                var failed = (NodeWrapper)Wrap(element);
+                failed.SetInterfacePrototype(_prototypes["HTMLUnknownElement"]);
+                return failed;
             }
         }
 

@@ -35,6 +35,8 @@ internal sealed partial class DomBindings
         var html = Interface("HTMLElement", "Element", constructHtml: newTarget => ConstructHtmlElement(newTarget, null));
         Reflected(html, ("title", Reflect.Text), ("lang", Reflect.Text), ("dir", Reflect.Text), ("hidden", Reflect.Bool));
         DefineStyleAndDataset(html);
+        // HTMLUnknownElement (no constructor): here only the result of a custom element constructor that threw in createElement.
+        Interface("HTMLUnknownElement", "HTMLElement");
 
         // Interfaces without own members here (their members come with later tickets).
         foreach (var (name, localNames) in new (string, string[])[]
