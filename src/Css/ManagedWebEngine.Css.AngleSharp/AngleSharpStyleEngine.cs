@@ -140,19 +140,75 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var full = !state.Updated || state.Environment != environment;
         if (state.Rules is null || state.Environment != environment)
         {
-            state.Rules = new RuleSet(state.Sheets, environment);
+            state.Rules = new RuleSet(state.Sheets, environment) { ContainerSizes = state.ContainerSizes };
+            state.UsesContainerUnits = false;
             full = true;
         }
 
         state.Environment = environment;
         state.Updated = true;
-        var context = new StyleContext(environment, document.DocumentElement is { } root ? root : null);
+        var context = new StyleContext(environment, document.DocumentElement is { } root ? root : null)
+        {
+            ContainerSizes = state.ContainerSizes,
+            QueryContainers = state.QueryContainers,
+        };
         if (full || (document.Flags & (NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty)) != 0)
         {
             UpdateChildren(document, null, full || (document.Flags & NodeFlags.SubtreeStyleDirty) != 0, state.Rules, context);
         }
 
+        state.UsesContainerUnits |= context.UsesContainerUnits;
         document.ClearStyleFlags();
+    }
+
+    public IReadOnlyCollection<Element> GetQueryContainers(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (!_documents.TryGetValue(document, out var state) || state.QueryContainers.Count == 0)
+        {
+            return [];
+        }
+
+        // An element taken out of the document keeps its style; it is no container of this document any more.
+        state.QueryContainers.RemoveWhere(e => e.NodeDocument != document || !e.IsConnected);
+        return state.QueryContainers;
+    }
+
+    public bool SetContainerSizes(Document document, IReadOnlyDictionary<Element, Size> sizes)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(sizes);
+        var state = _documents.GetOrCreateValue(document);
+        var restyle = false;
+        var dependent = state.UsesContainerUnits || state.Rules?.HasContainerRules == true;
+        foreach (var (element, size) in sizes)
+        {
+            if (state.ContainerSizes.TryGetValue(element, out var old) && old == size)
+            {
+                continue;
+            }
+
+            state.ContainerSizes[element] = size;
+            if (dependent)
+            {
+                // Only the container's descendants depend on its size.
+                foreach (var child in element.ChildNodes)
+                {
+                    if (child is Element childElement)
+                    {
+                        childElement.MarkSubtreeStyleDirty();
+                        restyle = true;
+                    }
+                }
+            }
+        }
+
+        foreach (var element in state.ContainerSizes.Keys.Where(e => !sizes.ContainsKey(e)).ToList())
+        {
+            state.ContainerSizes.Remove(element);
+        }
+
+        return restyle;
     }
 
     // The DOM's dirty flags are coarse (design 2.6), so the engine is conservative itself: a dirty element is recomputed
@@ -195,6 +251,15 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         {
             RestyledElements++;
             var style = Compute(element, parent, rules, context);
+            if (style.Style.ContainerType != ContainerType.Normal)
+            {
+                context.QueryContainers?.Add(element);
+            }
+            else if (context.QueryContainers is { Count: > 0 } containers)
+            {
+                containers.Remove(element);
+            }
+
             changed = old is null || !Equals(old.Style, style.Style) || !Equals(old.Before, style.Before) || !Equals(old.After, style.After)
                 || old.Selection != style.Selection || !Equals(old.Placeholder, style.Placeholder) || !Equals(old.Backdrop, style.Backdrop);
             element.StyleData = changed ? style : old;
@@ -472,6 +537,14 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         public bool Updated { get; set; }
 
         public Func<Element, string, bool>? StyleAttributeFilter { get; set; }
+
+        // Container queries (#1242): the query containers, their sizes from the last layout, and whether a container query
+        // unit was resolved since the sheets or the environment changed.
+        public HashSet<Element> QueryContainers { get; } = [];
+
+        public Dictionary<Element, Size> ContainerSizes { get; set; } = [];
+
+        public bool UsesContainerUnits { get; set; }
     }
 }
 
@@ -480,10 +553,38 @@ internal readonly record struct MatchedRule(ComplexSelector Selector, Declaratio
     /// <summary>The rule and sheet the selector came from, for the inspector.</summary>
     public StyleRule? Rule { get; init; }
 
-    public StyleSheet? Sheet { get; init; }
+    /// <summary>The sheet and @container rules the rule sits in, shared by all rules of one sheet and container context.</summary>
+    public RuleSource? Source { get; init; }
+
+    public StyleSheet? Sheet => Source?.Sheet;
+
+    /// <summary>The @container rules the rule sits in (#1242), outermost first; null outside any.</summary>
+    public IReadOnlyList<ContainerRule>? Containers => Source?.Containers;
 }
 
-internal sealed record StyleContext(StyleEnvironment Environment, Element? Root);
+/// <summary>
+/// Where rules come from: their sheet and the @container rules around them. One object per sheet and container context
+/// keeps <see cref="MatchedRule"/> as small as before container queries.
+/// </summary>
+internal sealed record RuleSource(StyleSheet Sheet, IReadOnlyList<ContainerRule>? Containers);
+
+internal sealed record StyleContext(StyleEnvironment Environment, Element? Root)
+{
+    /// <summary>The content-box sizes of the query containers from the last layout (#1242); null before the first.</summary>
+    public IReadOnlyDictionary<Element, Size>? ContainerSizes { get; init; }
+
+    /// <summary>The query containers of the document, kept up to date as elements are restyled; null outside UpdateStyles.</summary>
+    public HashSet<Element>? QueryContainers { get; init; }
+
+    /// <summary>
+    /// Where the search for the query container of the cq units starts for the style being computed: the element's parent,
+    /// or for a pseudo-element its element. Set by StyleComputer.Compute for each style.
+    /// </summary>
+    public Element? ContainerQueryStart { get; set; }
+
+    /// <summary>Set when a container query unit was resolved, so a container's new size restyles its subtree.</summary>
+    public bool UsesContainerUnits { get; set; }
+}
 
 /// <summary>The embedded user-agent style sheet.</summary>
 internal static class UserAgentStyleSheet

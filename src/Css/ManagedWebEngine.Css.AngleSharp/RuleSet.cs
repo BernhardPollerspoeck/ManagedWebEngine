@@ -1,3 +1,4 @@
+using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Dom;
 
 namespace ManagedWebEngine.Css.AngleSharp;
@@ -16,18 +17,27 @@ internal sealed class RuleSet
     /// <summary>The @keyframes rules by name (case-sensitive); the last one of a name wins (CSS Animations 1, §3).</summary>
     public Dictionary<string, KeyframesRule> Keyframes { get; } = new(StringComparer.Ordinal);
 
+    private readonly StyleEnvironment _environment;
+
     public RuleSet(IReadOnlyList<StyleSheet> sheets, StyleEnvironment environment)
     {
+        _environment = environment;
         var order = 0;
         var unlayered = new CascadeLayer();
         foreach (var sheet in sheets)
         {
-            Add(sheet, sheet.Rules, sheet.Origin, environment, unlayered, ref order);
+            Add(new RuleSource(sheet, null), sheet.Rules, sheet.Origin, environment, unlayered, ref order);
         }
 
         var rank = 0;
         unlayered.AssignRanks(ref rank);
     }
+
+    /// <summary>Some rule sits in a @container rule (#1242): a container's new size restyles its subtree.</summary>
+    public bool HasContainerRules { get; private set; }
+
+    /// <summary>The content-box sizes of the query containers from the last layout, which @container rules are evaluated against.</summary>
+    public IReadOnlyDictionary<Element, Size>? ContainerSizes { get; init; }
 
     /// <summary>Some selector tests a dynamic state (:hover, :focus, ...) on the element it styles.</summary>
     public bool StateInSubject => SubjectStates != ElementState.None;
@@ -62,17 +72,17 @@ internal sealed class RuleSet
         var quirks = element.NodeDocument.Mode == DocumentMode.Quirks;
         if (element.Id is { } id)
         {
-            AddMatches(Lookup(_byId, id, quirks), element, result);
+            AddMatches(Lookup(_byId, id, quirks), element, result, this);
         }
 
         var classes = element.ClassList;
         for (var i = 0; i < classes.Count; i++)
         {
-            AddMatches(Lookup(_byClass, classes[i], quirks), element, result);
+            AddMatches(Lookup(_byClass, classes[i], quirks), element, result, this);
         }
 
-        AddMatches(_byTag.GetValueOrDefault(element.LocalName), element, result);
-        AddMatches(_universal, element, result);
+        AddMatches(_byTag.GetValueOrDefault(element.LocalName), element, result, this);
+        AddMatches(_universal, element, result, this);
 
         // A rule can be found twice (two classes of one element); keep it once.
         return result.Count < 2 ? result : result.Distinct().ToList();
@@ -89,7 +99,7 @@ internal sealed class RuleSet
         return map.Where(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).SelectMany(p => p.Value).ToList();
     }
 
-    private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result)
+    private static void AddMatches(List<MatchedRule>? candidates, Element element, List<MatchedRule> result, RuleSet set)
     {
         if (candidates is null)
         {
@@ -98,14 +108,16 @@ internal sealed class RuleSet
 
         foreach (var candidate in candidates)
         {
-            if (SelectorMatcher.Matches(candidate.Selector, element))
+            if (SelectorMatcher.Matches(candidate.Selector, element)
+                && (!set.HasContainerRules || candidate.Containers is not { } containers
+                    || ContainerEvaluator.Matches(containers, element, set.ContainerSizes, set._environment)))
             {
                 result.Add(candidate);
             }
         }
     }
 
-    private void Add(StyleSheet sheet, IReadOnlyList<CssRule> rules, CssOrigin origin, StyleEnvironment environment, CascadeLayer layer, ref int order)
+    private void Add(RuleSource source, IReadOnlyList<CssRule> rules, CssOrigin origin, StyleEnvironment environment, CascadeLayer layer, ref int order)
     {
         foreach (var rule in rules)
         {
@@ -114,22 +126,26 @@ internal sealed class RuleSet
                 case StyleRule style:
                     foreach (var selector in style.Selectors.Selectors)
                     {
-                        Index(new MatchedRule(selector, style.Declarations, origin, order, layer) { Rule = style, Sheet = sheet });
+                        Index(new MatchedRule(selector, style.Declarations, origin, order, layer) { Rule = style, Source = source });
                     }
 
                     order++;
                     break;
                 case MediaRule media when MediaEvaluator.Matches(media.Media, environment):
-                    Add(sheet, media.Rules, origin, environment, layer, ref order);
+                    Add(source, media.Rules, origin, environment, layer, ref order);
                     break;
                 case KeyframesRule keyframes:
                     Keyframes[keyframes.Name] = keyframes;
                     break;
                 case SupportsRule { Supported: true } supports:
-                    Add(sheet, supports.Rules, origin, environment, layer, ref order);
+                    Add(source, supports.Rules, origin, environment, layer, ref order);
                     break;
                 case LayerBlockRule block:
-                    Add(sheet, block.Rules, origin, environment, block.Name is null ? layer.AddAnonymous() : layer.Find(block.Name), ref order);
+                    Add(source, block.Rules, origin, environment, block.Name is null ? layer.AddAnonymous() : layer.Find(block.Name), ref order);
+                    break;
+                case ContainerRule container:
+                    HasContainerRules = true;
+                    Add(source with { Containers = source.Containers is { } outer ? [.. outer, container] : [container] }, container.Rules, origin, environment, layer, ref order);
                     break;
                 case LayerStatementRule statement:
                     foreach (var name in statement.Names)
@@ -499,6 +515,133 @@ internal static class MediaEvaluator
     private static float? ToPx(CssLength length, StyleEnvironment environment) => length.Unit switch
     {
         LengthUnit.Em or LengthUnit.Rem => length.Value * environment.DefaultFontSizePx,
+        LengthUnit.Vw => length.Value * environment.ViewportCssPx.Width / 100,
+        LengthUnit.Vh => length.Value * environment.ViewportCssPx.Height / 100,
+        _ => StyleComputer.AbsoluteToPx(length),
+    };
+}
+
+/// <summary>
+/// Container queries (CSS Conditional 5, 6.1, #1242): a @container rule applies to an element when its nearest ancestor
+/// query container with the rule's name and a container-type that supports the queried features (block-axis features need
+/// size, the inline axis inline-size or size) fulfils the condition, against the container's content-box size from the last
+/// layout. Without such a container, or before its size is known, the rule does not apply. Relative lengths refer to the
+/// container's font size.
+/// </summary>
+internal static class ContainerEvaluator
+{
+    public static bool Matches(IReadOnlyList<ContainerRule> rules, Element element, IReadOnlyDictionary<Element, Size>? sizes, StyleEnvironment environment)
+    {
+        foreach (var rule in rules)
+        {
+            if (!Matches(rule, element, sizes, environment))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool Matches(ContainerRule rule, Element element, IReadOnlyDictionary<Element, Size>? sizes, StyleEnvironment environment)
+    {
+        if (rule.Condition is not { } condition)
+        {
+            return false;
+        }
+
+        var blockAxis = UsesBlockAxis(condition);
+        for (var ancestor = element.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        {
+            if (ElementStyle.Of(ancestor)?.Style is not { ContainerType: not ContainerType.Normal } style
+                || (blockAxis && style.ContainerType != ContainerType.Size)
+                || (rule.Name is { } name && !style.ContainerName.Contains(name, StringComparer.Ordinal)))
+            {
+                continue;
+            }
+
+            return sizes is not null && sizes.TryGetValue(ancestor, out var size)
+                && Evaluate(condition, size, style.ContainerType, style.FontSize, environment);
+        }
+
+        return false;
+    }
+
+    private static bool UsesBlockAxis(ContainerCondition condition) => condition switch
+    {
+        ContainerFeature { Feature.Name: var name } => Feature(name) is "height" or "block-size" or "aspect-ratio" or "orientation",
+        ContainerNot not => UsesBlockAxis(not.Condition),
+        ContainerAnd and => and.Conditions.Any(UsesBlockAxis),
+        ContainerOr or => or.Conditions.Any(UsesBlockAxis),
+        _ => false,
+    };
+
+    private static string Feature(string name) =>
+        name.StartsWith("min-", StringComparison.Ordinal) || name.StartsWith("max-", StringComparison.Ordinal) ? name[4..] : name;
+
+    private static bool Evaluate(ContainerCondition condition, Size size, ContainerType type, float fontSize, StyleEnvironment environment) => condition switch
+    {
+        ContainerFeature feature => Evaluate(feature.Feature, size, type, fontSize, environment),
+        ContainerNot not => !Evaluate(not.Condition, size, type, fontSize, environment),
+        ContainerAnd and => and.Conditions.All(c => Evaluate(c, size, type, fontSize, environment)),
+        ContainerOr or => or.Conditions.Any(c => Evaluate(c, size, type, fontSize, environment)),
+        _ => false,
+    };
+
+    private static bool Evaluate(MediaFeature feature, Size size, ContainerType type, float fontSize, StyleEnvironment environment)
+    {
+        var name = feature.Name;
+        var comparison = feature.Comparison;
+        if (name.StartsWith("min-", StringComparison.Ordinal))
+        {
+            name = name[4..];
+            comparison = MediaComparison.GreaterThanOrEqual;
+        }
+        else if (name.StartsWith("max-", StringComparison.Ordinal))
+        {
+            name = name[4..];
+            comparison = MediaComparison.LessThanOrEqual;
+        }
+
+        switch (name)
+        {
+            case "width" or "inline-size" or "height" or "block-size":
+                var actual = name is "width" or "inline-size" ? size.Width : size.Height;
+                return comparison == MediaComparison.Boolean
+                    ? actual > 0
+                    : feature.Value is CssLength length && ToPx(length, fontSize, environment) is { } expected && Compare(actual, comparison, expected);
+            case "aspect-ratio" when type == ContainerType.Size:
+                var ratio = size.Height > 0 ? size.Width / size.Height : float.PositiveInfinity;
+                var expectedRatio = feature.Value switch
+                {
+                    CssRatio { Denominator: 0 } => float.PositiveInfinity,
+                    CssRatio r => r.Numerator / r.Denominator,
+                    CssNumber n => n.Value,
+                    _ => (float?)null,
+                };
+                return comparison == MediaComparison.Boolean ? size.Width > 0 : expectedRatio is { } e && Compare(ratio, comparison, e);
+            case "orientation" when type == ContainerType.Size:
+                var portrait = size.Height >= size.Width;
+                return feature.Value is CssKeyword { Value: var orientation } && orientation == (portrait ? Keyword.Portrait : Keyword.Landscape);
+            default:
+                return false;
+        }
+    }
+
+    private static bool Compare(float actual, MediaComparison comparison, float expected) => comparison switch
+    {
+        MediaComparison.Equal => actual == expected,
+        MediaComparison.LessThan => actual < expected,
+        MediaComparison.LessThanOrEqual => actual <= expected,
+        MediaComparison.GreaterThan => actual > expected,
+        _ => actual >= expected,
+    };
+
+    private static float? ToPx(CssLength length, float fontSize, StyleEnvironment environment) => length.Unit switch
+    {
+        LengthUnit.Em => length.Value * fontSize,
+        LengthUnit.Rem => length.Value * environment.DefaultFontSizePx,
+        LengthUnit.Ex or LengthUnit.Ch => length.Value * fontSize / 2,
         LengthUnit.Vw => length.Value * environment.ViewportCssPx.Width / 100,
         LengthUnit.Vh => length.Value * environment.ViewportCssPx.Height / 100,
         _ => StyleComputer.AbsoluteToPx(length),

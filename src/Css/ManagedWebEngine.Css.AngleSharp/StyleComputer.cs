@@ -17,6 +17,9 @@ internal static partial class StyleComputer
     public static ComputedStyle Compute(Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context, bool isPseudo)
     {
         var environment = context.Environment;
+
+        // The cq units of this style refer to the containers above the element; a pseudo-element's own element can be one.
+        context.ContainerQueryStart = isPseudo ? element : element.ParentElement;
         var parentStyle = parent ?? (ComputedStyle.Initial with { FontSize = environment.DefaultFontSizePx });
         var style = parent is null ? parentStyle : ComputedStyle.InheritFrom(parent);
 
@@ -25,14 +28,20 @@ internal static partial class StyleComputer
         var rootFontSize = environment.DefaultFontSizePx;
         if (values.TryGetValue(PropertyId.FontSize, out var fontSizeValue))
         {
-            var fontSize = FontSize(fontSizeValue, parentStyle, isRoot ? rootFontSize : RootFontSize(context, rootFontSize), environment);
+            var fontSize = FontSize(fontSizeValue, parentStyle, new Lengths(parentStyle.FontSize, isRoot ? rootFontSize : RootFontSize(context, rootFontSize), environment)
+            {
+                Context = context,
+            });
             if (fontSize is { } size)
             {
                 style = style with { FontSize = size };
             }
         }
 
-        var lengths = new Lengths(style.FontSize, isRoot ? style.FontSize : RootFontSize(context, rootFontSize), environment);
+        var lengths = new Lengths(style.FontSize, isRoot ? style.FontSize : RootFontSize(context, rootFontSize), environment)
+        {
+            Context = context,
+        };
         float[] borderWidths = [MediumBorder, MediumBorder, MediumBorder, MediumBorder];
         bool[] borderCurrentColor = [true, true, true, true];
         var decorationCurrentColor = true;
@@ -245,9 +254,10 @@ internal static partial class StyleComputer
     private static float RootFontSize(StyleContext context, float fallback) =>
         context.Root is { } root && ElementStyle.Of(root) is { } rootStyle ? rootStyle.Style.FontSize : fallback;
 
-    private static float? FontSize(CssValue value, ComputedStyle parent, float rootFontSize, StyleEnvironment environment)
+    // The lengths of font-size refer to the parent's font size.
+    private static float? FontSize(CssValue value, ComputedStyle parent, Lengths lengths)
     {
-        var medium = environment.DefaultFontSizePx;
+        var medium = lengths.Environment.DefaultFontSizePx;
         return value switch
         {
             CssKeyword { Value: var keyword } => keyword switch
@@ -264,12 +274,12 @@ internal static partial class StyleComputer
                 _ => null,
             },
             CssPercentage percentage => parent.FontSize * percentage.Value / 100,
-            CssMath math => Math.Max(0, new Lengths(parent.FontSize, rootFontSize, environment).Compute(math.Expression).Resolve(parent.FontSize)),
+            CssMath math => Math.Max(0, lengths.Compute(math.Expression).Resolve(parent.FontSize)),
 
             // Font size is handled before the main loop, so its CSS-wide keywords are resolved here: initial is medium.
             CssWideKeyword { Value: WideKeyword.Initial } => medium,
             CssWideKeyword => parent.FontSize,
-            _ => new Lengths(parent.FontSize, rootFontSize, environment).Px(value) is { } px ? Math.Max(0, px) : null,
+            _ => lengths.Px(value) is { } px ? Math.Max(0, px) : null,
         };
     }
 
@@ -556,6 +566,23 @@ internal static partial class StyleComputer
                 return Enum<BlendMode>(value) is { } blendMode ? s with { MixBlendMode = blendMode } : s;
             case PropertyId.Isolation:
                 return Enum<Isolation>(value) is { } isolation ? s with { Isolation = isolation } : s;
+            case PropertyId.ContainerType:
+                return value is CssCustomIdent { Value: var containerType } ? s with
+                {
+                    ContainerType = containerType switch
+                    {
+                        "size" => ContainerType.Size,
+                        "inline-size" => ContainerType.InlineSize,
+                        _ => ContainerType.Normal,
+                    },
+                } : s;
+            case PropertyId.ContainerName:
+                return value switch
+                {
+                    CssKeyword { Value: Keyword.None } => s with { ContainerName = [] },
+                    CssList list => s with { ContainerName = list.Items.OfType<CssCustomIdent>().Select(i => i.Value).ToArray() },
+                    _ => s,
+                };
             case >= PropertyId.TransitionProperty and <= PropertyId.AnimationDelay when value is CssList { Items.Count: > 0 } list:
                 return ApplyAnimationProperty(s, property, list.Items);
             default:
@@ -777,6 +804,8 @@ internal static partial class StyleComputer
         PropertyId.BackdropFilter => s with { BackdropFilter = source.BackdropFilter },
         PropertyId.MixBlendMode => s with { MixBlendMode = source.MixBlendMode },
         PropertyId.Isolation => s with { Isolation = source.Isolation },
+        PropertyId.ContainerType => s with { ContainerType = source.ContainerType },
+        PropertyId.ContainerName => s with { ContainerName = source.ContainerName },
         PropertyId.TransitionProperty => s with { TransitionProperty = source.TransitionProperty },
         PropertyId.TransitionDuration => s with { TransitionDuration = source.TransitionDuration },
         PropertyId.TransitionTimingFunction => s with { TransitionTimingFunction = source.TransitionTimingFunction },
@@ -1639,6 +1668,9 @@ internal static partial class StyleComputer
     /// <summary>Length resolution against the element's font size, the root's font size and the viewport.</summary>
     private readonly record struct Lengths(float FontSize, float RootFontSize, StyleEnvironment Environment)
     {
+        /// <summary>The style computation the lengths belong to: its element's ancestor query containers size the cq units (#1242).</summary>
+        public StyleContext? Context { get; init; }
+
         public float? Px(CssValue value) => value switch
         {
             CssLength length => Px(length),
@@ -1765,8 +1797,38 @@ internal static partial class StyleComputer
                 LengthUnit.Vh => length.Value * viewport.Height / 100,
                 LengthUnit.VMin => length.Value * Math.Min(viewport.Width, viewport.Height) / 100,
                 LengthUnit.VMax => length.Value * Math.Max(viewport.Width, viewport.Height) / 100,
+                LengthUnit.Cqw or LengthUnit.Cqi => length.Value * ContainerSize(width: true) / 100,
+                LengthUnit.Cqh or LengthUnit.Cqb => length.Value * ContainerSize(width: false) / 100,
+                LengthUnit.CqMin => length.Value * Math.Min(ContainerSize(width: true), ContainerSize(width: false)) / 100,
+                LengthUnit.CqMax => length.Value * Math.Max(ContainerSize(width: true), ContainerSize(width: false)) / 100,
                 _ => AbsoluteToPx(length) ?? 0,
             };
+        }
+
+        // CSS Conditional 5, 6.5: the content-box width (or height) of the nearest ancestor query container with size
+        // containment on that axis, from the last layout; the small viewport (here: the viewport) without one. A container
+        // whose size is not known yet counts with the viewport too, until the layout after it hands the size in.
+        private float ContainerSize(bool width)
+        {
+            var viewport = width ? Environment.ViewportCssPx.Width : Environment.ViewportCssPx.Height;
+            if (Context is not { } context)
+            {
+                return viewport;
+            }
+
+            context.UsesContainerUnits = true;
+            for (var ancestor = context.ContainerQueryStart; ancestor is not null; ancestor = ancestor.ParentElement)
+            {
+                if (ElementStyle.Of(ancestor)?.Style.ContainerType is { } type
+                    && (type == ContainerType.Size || (width && type == ContainerType.InlineSize)))
+                {
+                    return context.ContainerSizes is { } sizes && sizes.TryGetValue(ancestor, out var size)
+                        ? width ? size.Width : size.Height
+                        : viewport;
+                }
+            }
+
+            return viewport;
         }
     }
 }

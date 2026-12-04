@@ -25,6 +25,10 @@ public sealed record ComputedStyle
     private FilterList _backdropFilter = new([]);
     private FeatureList _fontFeatureSettings = new([]);
     private ValueList<string> _transitionProperty = new(["all"]);
+
+    // container-type and container-name in one field, null for the initial values (normal, none): every style, and every
+    // copy the cascade makes of it, grows by one reference only.
+    private ContainerData? _container;
     private ValueList<float> _transitionDuration = new([0f]);
     private ValueList<EasingFunction> _transitionTimingFunction = new([EasingFunction.Ease]);
     private ValueList<float> _transitionDelay = new([0f]);
@@ -595,6 +599,28 @@ public sealed record ComputedStyle
     /// </summary>
     public PointerEvents PointerEvents { get; init; }
 
+    // Containment (ticket #1242)
+
+    /// <summary>Normal, or a query container with size containment on the inline axis (InlineSize) or both axes (Size).</summary>
+    public ContainerType ContainerType
+    {
+        get => _container?.Type ?? ContainerType.Normal;
+        init => _container = ContainerData.Of(value, ContainerName);
+    }
+
+    /// <summary>The container's names for @container; empty for none.</summary>
+    public IReadOnlyList<string> ContainerName
+    {
+        get => _container?.Names.Items ?? [];
+        init => _container = ContainerData.Of(ContainerType, value);
+    }
+
+    private sealed record ContainerData(ContainerType Type, ValueList<string> Names)
+    {
+        public static ContainerData? Of(ContainerType type, IReadOnlyList<string> names) =>
+            type == ContainerType.Normal && names.Count == 0 ? null : new(type, new ValueList<string>(names));
+    }
+
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
         public IReadOnlyList<string> Items { get; } = items;
@@ -947,3 +973,6 @@ public sealed record FilterFunction(FilterKind Kind, float Amount)
 {
     public Shadow Shadow { get; init; }
 }
+
+/// <summary>container-type (CSS Conditional 5).</summary>
+public enum ContainerType : byte { Normal, Size, InlineSize }

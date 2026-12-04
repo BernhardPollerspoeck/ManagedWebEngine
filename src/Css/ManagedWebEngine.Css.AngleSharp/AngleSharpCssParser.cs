@@ -36,6 +36,9 @@ public sealed partial class AngleSharpCssParser : ICssParser
             factory.Unregister(name);
         }
 
+        // AngleSharp reads "container: a b" as a name and a type; DeclarationMapper expands the shorthand itself (#1242).
+        factory.Unregister("container");
+
         // The transition and animation properties are parsed by DeclarationMapper (#1184).
         foreach (var name in DeclarationMapper.AnimationPropertyNames)
         {
@@ -50,7 +53,12 @@ public sealed partial class AngleSharpCssParser : ICssParser
 
         // AngleSharp does not know layer() in @import and turns such an import into "not all"; take it out first.
         var importLayers = ExtractImportLayers(text, out var rewritten);
-        // AngleSharp drops or mangles :has(), :lang() lists, :user-valid, :user-invalid and ::placeholder: hide them (#1234).
+
+        // AngleSharp drops nested rules it does not know and the container query units (#1242): expanded and renamed first.
+        rewritten = CssNesting.Flatten(CssNesting.HideContainerUnits(rewritten));
+
+        // AngleSharp drops or mangles :has(), :lang() lists, :user-valid, :user-invalid and ::placeholder: hide them (#1234),
+        // after the flattening, so the selectors of nested rules are hidden too.
         rewritten = SelectorEncoding.EncodeSheet(rewritten);
         var sheet = _parser.ParseStyleSheet(rewritten);
         var importIndex = 0;
@@ -61,7 +69,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
     public DeclarationBlock ParseDeclarations(string text, in CssParseOptions options)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var style = _parser.ParseDeclaration(text);
+        var style = _parser.ParseDeclaration(CssNesting.HideContainerUnits(text));
         return style is null ? new DeclarationBlock([]) : DeclarationMapper.Map(style, options.BaseUrl);
     }
 
@@ -82,7 +90,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
             return false;
         }
 
-        var style = _parser.ParseDeclaration(property + ": " + value);
+        var style = _parser.ParseDeclaration(property + ": " + CssNesting.HideContainerUnits(value));
         return style is not null && DeclarationMapper.Map(style, UserAgentStyleSheet.BaseUrl).Declarations.Count > 0;
     }
 
@@ -107,6 +115,21 @@ public sealed partial class AngleSharpCssParser : ICssParser
                 case ICssSupportsRule supports:
                     var condition = supports.ConditionText ?? string.Empty;
                     result.Add(new SupportsRule(condition, new SupportsEvaluator(condition, this).Evaluate(), MapRules(supports.Rules, baseUrl, importLayers, ref importIndex, lines)));
+                    break;
+                case ICssContainerRule container:
+                    var containerName = string.IsNullOrWhiteSpace(container.ContainerName) ? null : container.ContainerName.Trim();
+                    var query = container.ContainerQuery?.Trim() ?? string.Empty;
+                    if (containerName is not null && containerName.Equals("not", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // AngleSharp takes the "not" of "@container not (...)" for a container name.
+                        query = containerName + " " + query;
+                        containerName = null;
+                    }
+
+                    result.Add(new ContainerRule(containerName, MapContainerCondition(query), MapRules(container.Rules, baseUrl, importLayers, ref importIndex, lines))
+                    {
+                        ConditionText = container.ConditionText?.Trim() ?? query,
+                    });
                     break;
                 case ICssLayerRule { IsStatement: true } layer:
                     var names = layer.Name.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -293,6 +316,87 @@ public sealed partial class AngleSharpCssParser : ICssParser
                 return false;
         }
     }
+
+    /// <summary>
+    /// A container query condition (CSS Conditional 5, 6.1): <c>not</c> a query in parens, or queries in parens joined by
+    /// only <c>and</c> or only <c>or</c>; a query in parens is a condition or a size feature. Null if it cannot be read.
+    /// </summary>
+    internal static ContainerCondition? MapContainerCondition(string text)
+    {
+        text = text.Trim();
+        if (StartsWithWord(text, "not"))
+        {
+            return MapQueryInParens(text[3..].Trim(), out var rest) is { } inner && rest.Length == 0 ? new ContainerNot(inner) : null;
+        }
+
+        var items = new List<ContainerCondition>();
+        string? joiner = null;
+        while (true)
+        {
+            if (MapQueryInParens(text, out var rest) is not { } item)
+            {
+                return null;
+            }
+
+            items.Add(item);
+            if (rest.Length == 0)
+            {
+                break;
+            }
+
+            var word = StartsWithWord(rest, "and") ? "and" : StartsWithWord(rest, "or") ? "or" : null;
+            if (word is null || (joiner is not null && joiner != word))
+            {
+                return null;
+            }
+
+            joiner = word;
+            text = rest[word.Length..].Trim();
+        }
+
+        return items.Count == 1 ? items[0] : joiner == "and" ? new ContainerAnd(items) : new ContainerOr(items);
+    }
+
+    // One "( ... )" at the start of text: a nested condition or a size feature; rest is the text after it.
+    private static ContainerCondition? MapQueryInParens(string text, out string rest)
+    {
+        rest = string.Empty;
+        if (!text.StartsWith('('))
+        {
+            return null;
+        }
+
+        var depth = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '(')
+            {
+                depth++;
+            }
+            else if (text[i] == ')' && --depth == 0)
+            {
+                var inner = text[1..i].Trim();
+                rest = text[(i + 1)..].Trim();
+                if (inner.StartsWith('(') || StartsWithWord(inner, "not"))
+                {
+                    return MapContainerCondition(inner);
+                }
+
+                var features = new List<MediaFeature>();
+                if (!AddFeature(inner, features))
+                {
+                    return null;
+                }
+
+                return features.Count == 1 ? new ContainerFeature(features[0]) : new ContainerAnd(features.Select(f => (ContainerCondition)new ContainerFeature(f)).ToList());
+            }
+        }
+
+        return null;
+    }
+
+    private static bool StartsWithWord(string text, string word) =>
+        text.StartsWith(word, StringComparison.OrdinalIgnoreCase) && text.Length > word.Length && (char.IsWhiteSpace(text[word.Length]) || text[word.Length] == '(');
 
     private static bool IsFeatureName(string text) => text.Length > 0 && text.All(c => char.IsAsciiLetter(c) || c == '-');
 

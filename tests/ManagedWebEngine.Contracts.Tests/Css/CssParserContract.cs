@@ -684,6 +684,78 @@ public abstract class CssParserContract
     }
 
     [Fact]
+    public void Container_rule_with_name_and_condition()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "@container card (min-width: 400px) and (orientation: landscape) { p { color: red } } @container not (width < 10em) { q { color: blue } }", Author());
+
+        var named = Assert.IsType<ContainerRule>(sheet.Rules[0]);
+        Assert.Equal("card", named.Name);
+        var and = Assert.IsType<ContainerAnd>(named.Condition);
+        var width = Assert.IsType<ContainerFeature>(and.Conditions[0]).Feature;
+        Assert.Equal(new MediaFeature("min-width", MediaComparison.Equal, new CssLength(400, LengthUnit.Px)), width);
+        Assert.Equal("orientation", Assert.IsType<ContainerFeature>(and.Conditions[1]).Feature.Name);
+        Assert.IsType<StyleRule>(Assert.Single(named.Rules));
+        var unnamed = Assert.IsType<ContainerRule>(sheet.Rules[1]);
+        Assert.Null(unnamed.Name);
+        var not = Assert.IsType<ContainerNot>(unnamed.Condition);
+        Assert.Equal(new MediaFeature("width", MediaComparison.LessThan, new CssLength(10, LengthUnit.Em)), Assert.IsType<ContainerFeature>(not.Condition).Feature);
+    }
+
+    [Fact]
+    public void Container_rule_with_an_unreadable_condition_keeps_its_rules_without_condition()
+    {
+        var sheet = CreateParser().ParseStyleSheet("@container (min-width: 1px) frob (height) { p { color: red } }", Author());
+
+        var rule = Assert.IsType<ContainerRule>(Assert.Single(sheet.Rules));
+        Assert.Null(rule.Condition);
+    }
+
+    [Fact]
+    public void Container_properties_and_query_units()
+    {
+        var declarations = CreateParser().ParseDeclarations(
+            "container: card main / inline-size; width: 50cqw; height: calc(10cqh + 2px); margin-left: 1cqi; margin-top: 2cqb; padding-left: 3cqmin; padding-top: 4cqmax",
+            Author()).Declarations;
+
+        Assert.Equal([new CssCustomIdent("card"), new CssCustomIdent("main")], Assert.IsType<CssList>(Value(declarations, PropertyId.ContainerName)).Items);
+        Assert.Equal(new CssCustomIdent("inline-size"), Value(declarations, PropertyId.ContainerType));
+        Assert.Equal(new CssLength(50, LengthUnit.Cqw), Value(declarations, PropertyId.Width));
+        Assert.Equal(new CssLength(1, LengthUnit.Cqi), Value(declarations, PropertyId.MarginLeft));
+        Assert.Equal(new CssLength(2, LengthUnit.Cqb), Value(declarations, PropertyId.MarginTop));
+        Assert.Equal(new CssLength(3, LengthUnit.CqMin), Value(declarations, PropertyId.PaddingLeft));
+        Assert.Equal(new CssLength(4, LengthUnit.CqMax), Value(declarations, PropertyId.PaddingTop));
+        Assert.Contains(LengthUnit.Cqh, Assert.IsType<CssCalc>(Value(declarations, PropertyId.Height)).Terms.Select(t => t.Unit));
+    }
+
+    [Fact]
+    public void Query_units_keep_their_text_in_custom_properties_and_urls()
+    {
+        var declarations = CreateParser().ParseDeclarations("--w: 10cqw; background-image: url(img/2cqw.png)", Author());
+
+        Assert.Equal("10cqw", Assert.Single(declarations.CustomProperties).Value);
+        Assert.Contains("img/2cqw.png", Value(declarations.Declarations, PropertyId.BackgroundImage).ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Nested_style_rules_become_rules_of_their_own()
+    {
+        var sheet = CreateParser().ParseStyleSheet(".a { color: red; > .b { color: blue } p { color: green } @media (min-width: 1px) { color: navy } }", Author());
+
+        var rules = Flatten(sheet.Rules).ToList();
+        Assert.Equal(4, rules.Count);
+        Assert.All(rules.Skip(1), r => Assert.Contains("is(", r.SelectorText, StringComparison.Ordinal));
+        Assert.Equal(Combinator.Child, Single(rules[1].Selectors).Combinators[0]);
+    }
+
+    private static IEnumerable<StyleRule> Flatten(IReadOnlyList<CssRule> rules) => rules.SelectMany(r => r switch
+    {
+        StyleRule style => [style],
+        MediaRule media => Flatten(media.Rules),
+        _ => [],
+    });
+
+    [Fact]
     public void Import_rule_keeps_its_layer()
     {
         var sheet = CreateParser().ParseStyleSheet(

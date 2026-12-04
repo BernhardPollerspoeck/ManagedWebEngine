@@ -155,6 +155,8 @@ internal static partial class DeclarationMapper
         ["appearance"] = PropertyId.Appearance,
         ["user-select"] = PropertyId.UserSelect,
         ["pointer-events"] = PropertyId.PointerEvents,
+        ["container-type"] = PropertyId.ContainerType,
+        ["container-name"] = PropertyId.ContainerName,
     };
 
     private static readonly HashSet<PropertyId> GridTrackProperties =
@@ -260,6 +262,9 @@ internal static partial class DeclarationMapper
                 case "font-variant":
                     AddFontVariant(result, text, property.IsImportant);
                     continue;
+                case "container" or "container-type" or "container-name":
+                    AddContainer(result, name, text, property.IsImportant);
+                    continue;
                 case "transition":
                     AddTransition(result, text, property.IsImportant);
                     continue;
@@ -328,6 +333,10 @@ internal static partial class DeclarationMapper
             case "overflow":
                 result.Add(new Declaration(PropertyId.OverflowX, value, important));
                 result.Add(new Declaration(PropertyId.OverflowY, value, important));
+                break;
+            case "container":
+                result.Add(new Declaration(PropertyId.ContainerName, value, important));
+                result.Add(new Declaration(PropertyId.ContainerType, value, important));
                 break;
             default:
                 if (Properties.TryGetValue(name, out var id) || AnimationProperties.TryGetValue(name, out id))
@@ -1248,6 +1257,75 @@ internal static partial class DeclarationMapper
         }
     }
 
+    // container-type: normal | size | inline-size; container-name: none | <custom-ident>+; the shorthand container:
+    // <container-name> [ / <container-type> ]? (CSS Conditional 5, 6.2-6.4).
+    private static void AddContainer(List<Declaration> result, string name, string text, bool important)
+    {
+        if (WideKeyword(text) is { } wide)
+        {
+            if (name is "container" or "container-name")
+            {
+                result.Add(new Declaration(PropertyId.ContainerName, wide, important));
+            }
+
+            if (name is "container" or "container-type")
+            {
+                result.Add(new Declaration(PropertyId.ContainerType, wide, important));
+            }
+
+            return;
+        }
+
+        var (names, type) = name switch
+        {
+            "container-type" => ((CssValue?)null, ContainerTypeOf(text)),
+            "container-name" => (ContainerNamesOf(text), null),
+            _ => text.IndexOf('/', StringComparison.Ordinal) is var slash and >= 0
+                ? (ContainerNamesOf(text[..slash]), ContainerTypeOf(text[(slash + 1)..]))
+                : (ContainerNamesOf(text), new CssCustomIdent("normal")),
+        };
+        if ((name == "container" && (names is null || type is null)) || (names is null && type is null))
+        {
+            return;
+        }
+
+        if (names is not null)
+        {
+            result.Add(new Declaration(PropertyId.ContainerName, names, important));
+        }
+
+        if (type is not null)
+        {
+            result.Add(new Declaration(PropertyId.ContainerType, type, important));
+        }
+    }
+
+    private static CssValue? ContainerTypeOf(string text) => text.Trim().ToLowerInvariant() switch
+    {
+        "normal" => new CssCustomIdent("normal"),
+        "size" => new CssCustomIdent("size"),
+        "inline-size" => new CssCustomIdent("inline-size"),
+        _ => null,
+    };
+
+    private static CssValue? ContainerNamesOf(string text)
+    {
+        var names = text.Split((char[])[' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        if (names is [var single] && single.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CssKeyword(Keyword.None);
+        }
+
+        // The CSS-wide keywords, default, none, and, or and not are no container names.
+        if (names.Length == 0 || names.Any(n => !char.IsAsciiLetter(n[0]) && n[0] is not '-' and not '_'
+            || n.ToLowerInvariant() is "none" or "and" or "or" or "not" or "default" or "initial" or "inherit" or "unset"))
+        {
+            return null;
+        }
+
+        return new CssList(names.Select(n => (CssValue)new CssCustomIdent(n)).ToList(), ListSeparator.Space);
+    }
+
     private static void AddOverflow(List<Declaration> result, string text, bool important)
     {
         var tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -1355,6 +1433,14 @@ internal static partial class DeclarationMapper
         "mm" => LengthUnit.Mm,
         "in" => LengthUnit.In,
         "q" => LengthUnit.Q,
+
+        // The container query units, renamed by CssNesting.HideContainerUnits so AngleSharp keeps them (#1242).
+        "dvw" => LengthUnit.Cqw,
+        "dvh" => LengthUnit.Cqh,
+        "lvw" => LengthUnit.Cqi,
+        "lvh" => LengthUnit.Cqb,
+        "dvmin" => LengthUnit.CqMin,
+        "dvmax" => LengthUnit.CqMax,
         _ => null,
     };
 
