@@ -109,7 +109,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     }
 
     private DeclarationBlock? StyleAttributeOf(Element element) =>
-        element.GetAttribute("style") is { } text && element.IsHtml && StyleAttributeAllowed(element, text)
+        element.GetAttribute("style") is { } text && (element.IsHtml || element.NamespaceUri == Namespaces.Svg) && StyleAttributeAllowed(element, text)
             ? _parser.ParseDeclarations(text, new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode })
             : null;
 
@@ -229,7 +229,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var context = new StyleContext(state.Environment, document.DocumentElement is { } root ? root : null);
         var parent = element.ParentNode is Element parentElement ? ElementStyle.Of(parentElement)?.Style : null;
         var matched = rules.Match(element);
-        var styleAttribute = element.GetAttribute("style") is { } text && element.IsHtml && StyleAttributeAllowed(element, text)
+        var styleAttribute = element.GetAttribute("style") is { } text && (element.IsHtml || element.NamespaceUri == Namespaces.Svg) && StyleAttributeAllowed(element, text)
             ? _parser.ParseDeclarations(text, new CssParseOptions(document.Url, CssOrigin.Author) { Mode = document.Mode })
             : null;
         var hints = PresentationalHints.Of(element, _parser, context.Environment);

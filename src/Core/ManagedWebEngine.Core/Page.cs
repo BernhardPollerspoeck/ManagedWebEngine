@@ -77,7 +77,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         DeviceScale = deviceScale;
         _fonts = services.Fonts.CreatePageFonts();
         _shaper = services.Shaper(_fonts);
-        Images = new ImageCache(_fonts);
+        Images = new ImageCache(_fonts, services.VectorImages);
         Canvases = new CanvasElements(Images, services.Canvas, services.WebGl, _fonts, _shaper, services.Gpu);
         Media = new MediaElements(this, services.Media);
         LayoutEngine = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, Images,

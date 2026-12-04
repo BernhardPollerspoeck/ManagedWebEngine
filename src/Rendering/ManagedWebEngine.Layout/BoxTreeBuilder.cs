@@ -66,6 +66,68 @@ public sealed partial class BoxTreeBuilder
         }
     }
 
+    /// <summary>An &lt;svg&gt; element whose parent is not an SVG element: the root of an SVG fragment in HTML.</summary>
+    public static bool IsOuterSvg(Element element) =>
+        element.NamespaceUri == Namespaces.Svg && element.LocalName == "svg" && element.ParentElement?.NamespaceUri != Namespaces.Svg;
+
+    // The natural size of an outer <svg> (SVG 2 §8.2, CSS Images 3 §4.1): width and height attributes in absolute units (a
+    // percentage gives none), the ratio from the viewBox. One missing dimension follows from the other and the ratio, else
+    // it takes the default of 300×150; with only a ratio the size is left to layout, as for an image.
+    internal static (Primitives.Size? Natural, float? Ratio) SvgNaturalSize(Element element, float fontSize)
+    {
+        var width = SvgLength(element.GetAttribute("width"), fontSize);
+        var height = SvgLength(element.GetAttribute("height"), fontSize);
+        float? ratio = null;
+        var viewBox = (element.GetAttribute("viewBox") ?? string.Empty).Split([' ', ',', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
+        if (viewBox.Length == 4
+            && float.TryParse(viewBox[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var boxWidth)
+            && float.TryParse(viewBox[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var boxHeight)
+            && boxWidth > 0 && boxHeight > 0)
+        {
+            ratio = boxWidth / boxHeight;
+        }
+
+        if (width is null && height is null)
+        {
+            return (null, ratio);
+        }
+
+        var w = width ?? (ratio is { } r1 ? height!.Value * r1 : 300);
+        var h = height ?? (ratio is { } r2 ? width!.Value / r2 : 150);
+        return (new Primitives.Size(w, h), ratio);
+    }
+
+    // A width or height attribute of an outer <svg>: a number with an absolute unit or em; null for a percentage, anything
+    // that does not parse and a negative value.
+    private static float? SvgLength(string? value, float fontSize)
+    {
+        var text = (value ?? string.Empty).Trim();
+        var end = 0;
+        while (end < text.Length && (char.IsAsciiDigit(text[end]) || text[end] is '.' or '-' or '+' or 'e' or 'E')
+            && !(text[end] is 'e' or 'E' && (end + 1 >= text.Length || !(char.IsAsciiDigit(text[end + 1]) || text[end + 1] is '-' or '+'))))
+        {
+            end++;
+        }
+
+        if (end == 0 || !float.TryParse(text[..end], NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || number < 0)
+        {
+            return null;
+        }
+
+        float? scale = text[end..].ToLowerInvariant() switch
+        {
+            "" or "px" => 1,
+            "em" => fontSize,
+            "pt" => 96f / 72,
+            "pc" => 16,
+            "in" => 96,
+            "cm" => 96 / 2.54f,
+            "mm" => 96 / 25.4f,
+            _ => null,
+        };
+        return number * scale;
+    }
+
     // A canvas's width or height attribute by the rules for parsing non-negative integers, the default where it does not parse.
     private static int CanvasDimension(string? value, int fallback)
     {
@@ -153,6 +215,16 @@ public sealed partial class BoxTreeBuilder
         }
 
         var background = ResolveBackground(style);
+        if (IsOuterSvg(element))
+        {
+            // Inline SVG (#1267): an outer <svg> is a replaced element, drawn as a whole from the image the image cache keeps
+            // for it; its descendants generate no boxes.
+            var found = _images.TryGetImage(element, out _, out var image);
+            var (natural, ratio) = SvgNaturalSize(element, style.FontSize);
+            output.Add(new ReplacedBox(element, style, found ? image : null, natural, background, natural is null ? ratio : null));
+            return;
+        }
+
         if (element.IsHtml && element.LocalName == HtmlNames.Img)
         {
             var found = _images.TryGetImage(element, out var naturalSize, out var image);
