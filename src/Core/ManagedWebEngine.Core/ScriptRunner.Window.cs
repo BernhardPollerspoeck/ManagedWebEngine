@@ -91,6 +91,12 @@ internal sealed partial class ScriptRunner
         var old = _document.Url;
         _document.Url = parsed!;
         _historyState = state;
+        // :target follows the fragment of the entry gone back or forward to (#1234).
+        if (old.Fragment != parsed!.Fragment)
+        {
+            TargetElement.Update(_document);
+        }
+
         _document.DefaultView?.DispatchEvent(new PopStateEvent("popstate") { State = state, IsTrusted = true });
         if (old.Fragment != parsed!.Fragment && WithoutFragment(old.Href) == WithoutFragment(parsed.Href))
         {
@@ -481,7 +487,9 @@ internal sealed partial class ScriptRunner
         }
 
         var id = Uri.UnescapeDataString(target.Fragment);
-        var element = id.Length == 0 ? null : FindFragmentTarget(id);
+        var element = id.Length == 0 ? null : TargetElement.Find(_document, id);
+        // :target follows the fragment (#1234).
+        TargetElement.Update(_document);
         if (element is not null)
         {
             ((IScriptHost)this).ScrollIntoView(element, alignToTop: true);
@@ -507,26 +515,6 @@ internal sealed partial class ScriptRunner
                 PerformMicrotaskCheckpoint();
             }
         }
-    }
-
-    /// <summary>The element a fragment names: the first with that id, else the first a element with that name.</summary>
-    private Element? FindFragmentTarget(string id)
-    {
-        Element? named = null;
-        foreach (var element in Descendants(_document))
-        {
-            if (element.GetAttribute("id") == id)
-            {
-                return element;
-            }
-
-            if (named is null && element.LocalName == "a" && element.GetAttribute("name") == id)
-            {
-                named = element;
-            }
-        }
-
-        return named;
     }
 
     void IScriptHost.PushHistory(string url, string? state, bool replace)

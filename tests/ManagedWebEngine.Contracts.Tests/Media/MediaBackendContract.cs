@@ -161,6 +161,150 @@ public abstract class MediaBackendContract
         Assert.Equal(MediaPlayerState.Failed, player.State);
     }
 
+    /// <summary>
+    /// The segment mode (#1205): a MIME type the backend takes segments of, the initialization segment, a first media segment
+    /// from 0 to about half of <c>Duration</c> and a second one from there to <c>Duration</c>, and the video size.
+    /// </summary>
+    protected abstract (string MimeType, byte[] Init, byte[] First, byte[] Second, MediaSize Size, double Duration) Segments();
+
+    [Fact]
+    public void Segment_types_are_answered_and_a_track_of_an_unknown_type_is_refused()
+    {
+        var backend = CreateBackend();
+        using var player = backend.CreateSegmentPlayer(new RecordingFrameSink());
+
+        Assert.NotEqual(MediaSupport.No, backend.CanPlaySegments(Segments().MimeType));
+        Assert.Equal(MediaSupport.No, backend.CanPlaySegments("application/x-no-such-media"));
+        Assert.Throws<NotSupportedException>(() => player.AddTrack("application/x-no-such-media"));
+    }
+
+    [Fact]
+    public async Task Appended_segments_report_metadata_a_frame_canplay_and_their_buffered_range()
+    {
+        var (type, init, first, second, size, duration) = Segments();
+        var frames = new RecordingFrameSink();
+        using var player = CreateBackend().CreateSegmentPlayer(frames);
+        var events = Collect(player);
+        var track = player.AddTrack(type);
+
+        await track.AppendAsync(init, TestContext.Current.CancellationToken);
+        await track.AppendAsync(first, TestContext.Current.CancellationToken);
+        await track.AppendAsync(second, TestContext.Current.CancellationToken);
+        await WaitFor(events, MediaPlayerEventKind.CanPlay);
+
+        var kinds = events.Select(e => e.Kind).ToList();
+        Assert.True(kinds.IndexOf(MediaPlayerEventKind.MetadataLoaded) < kinds.IndexOf(MediaPlayerEventKind.CanPlay));
+        Assert.Equal(size, player.VideoSize);
+        Assert.NotNull(frames.Last);
+        var buffered = Assert.Single(player.Buffered);
+        Assert.Equal(0, buffered.Start, 1);
+        Assert.Equal(duration, buffered.End, 1);
+        Assert.Equal(buffered, Assert.Single(track.Buffered));
+    }
+
+    [Fact]
+    public async Task Segments_play_across_both_segments_with_a_seek_and_end_after_EndOfStream()
+    {
+        var (type, init, first, second, _, duration) = Segments();
+        var frames = new RecordingFrameSink();
+        using var player = CreateBackend().CreateSegmentPlayer(frames);
+        var events = Collect(player);
+        var track = player.AddTrack(type);
+        await track.AppendAsync(init, TestContext.Current.CancellationToken);
+        await track.AppendAsync(first, TestContext.Current.CancellationToken);
+        await WaitFor(events, MediaPlayerEventKind.CanPlay);
+        await track.AppendAsync(second, TestContext.Current.CancellationToken);
+        player.EndOfStream();
+        Assert.Equal(duration, player.Duration, 1);
+
+        // Into the second segment, then back into the first, and play across the boundary to the end.
+        player.Seek(duration * 0.75);
+        await WaitFor(events, MediaPlayerEventKind.SeekCompleted);
+        Assert.Equal(duration * 0.75, player.CurrentTime, 1);
+        Assert.Equal(duration * 0.75, frames.Last!.Time, 1);
+        var seeks = events.Count(e => e.Kind == MediaPlayerEventKind.SeekCompleted);
+        player.Seek(duration * 0.25);
+        await WaitFor(events, MediaPlayerEventKind.SeekCompleted, seeks + 1);
+        Assert.Equal(duration * 0.25, player.CurrentTime, 1);
+
+        player.Play();
+        await AdvanceAsync(player, duration);
+
+        await WaitFor(events, MediaPlayerEventKind.Ended);
+        Assert.Equal(duration, player.CurrentTime, 1);
+        Assert.Equal(MediaPlayerState.Ended, player.State);
+        Assert.True(frames.Last!.Time > duration / 2, $"The last frame ({frames.Last.Time:0.###} s) is not from the second segment.");
+    }
+
+    [Fact]
+    public async Task Playing_past_the_appended_segments_waits_without_EndOfStream()
+    {
+        var (type, init, first, _, _, duration) = Segments();
+        using var player = CreateBackend().CreateSegmentPlayer(new RecordingFrameSink());
+        var events = Collect(player);
+        var track = player.AddTrack(type);
+        await track.AppendAsync(init, TestContext.Current.CancellationToken);
+        await track.AppendAsync(first, TestContext.Current.CancellationToken);
+        await WaitFor(events, MediaPlayerEventKind.CanPlay);
+
+        player.Play();
+        await AdvanceAsync(player, duration);
+
+        await WaitFor(events, MediaPlayerEventKind.Waiting);
+        Assert.DoesNotContain(events, e => e.Kind == MediaPlayerEventKind.Ended);
+        Assert.NotEqual(MediaPlayerState.Ended, player.State);
+    }
+
+    [Fact]
+    public async Task The_timestamp_offset_moves_appended_segments_and_remove_drops_them()
+    {
+        var (type, init, first, _, _, duration) = Segments();
+        using var player = CreateBackend().CreateSegmentPlayer(new RecordingFrameSink());
+        Collect(player);
+        var track = player.AddTrack(type);
+        await track.AppendAsync(init, TestContext.Current.CancellationToken);
+
+        track.TimestampOffset = 10;
+        await track.AppendAsync(first, TestContext.Current.CancellationToken);
+
+        var range = Assert.Single(track.Buffered);
+        Assert.Equal(10, range.Start, 1);
+        Assert.Equal(10 + duration / 2, range.End, 0);
+        await track.RemoveAsync(0, 100, TestContext.Current.CancellationToken);
+        Assert.Empty(track.Buffered);
+    }
+
+    [Fact]
+    public async Task Resetting_the_parser_drops_a_segment_appended_in_part_and_the_next_append_starts_over()
+    {
+        var (type, init, first, _, _, duration) = Segments();
+        using var player = CreateBackend().CreateSegmentPlayer(new RecordingFrameSink());
+        Collect(player);
+        var track = player.AddTrack(type);
+        await track.AppendAsync(init, TestContext.Current.CancellationToken);
+        await track.AppendAsync(first.AsMemory(0, first.Length / 2), TestContext.Current.CancellationToken);
+
+        track.ResetParser();
+        await track.AppendAsync(init, TestContext.Current.CancellationToken);
+        await track.AppendAsync(first, TestContext.Current.CancellationToken);
+
+        var range = Assert.Single(track.Buffered);
+        Assert.Equal(0, range.Start, 1);
+        Assert.Equal(duration / 2, range.End, 0);
+    }
+
+    [Fact]
+    public async Task Bytes_that_are_no_segment_fail_the_append()
+    {
+        var (type, init, _, _, _, _) = Segments();
+        using var player = CreateBackend().CreateSegmentPlayer(new RecordingFrameSink());
+        Collect(player);
+        var track = player.AddTrack(type);
+        await track.AppendAsync(init, TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => track.AppendAsync("not media at all, no segment\n"u8.ToArray(), TestContext.Current.CancellationToken));
+    }
+
     private static ConcurrentQueue<MediaPlayerEvent> Collect(IMediaPlayer player)
     {
         var events = new ConcurrentQueue<MediaPlayerEvent>();
@@ -169,10 +313,10 @@ public abstract class MediaBackendContract
         return events;
     }
 
-    private static async Task WaitFor(ConcurrentQueue<MediaPlayerEvent> events, MediaPlayerEventKind kind)
+    private static async Task WaitFor(ConcurrentQueue<MediaPlayerEvent> events, MediaPlayerEventKind kind, int count = 1)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (!events.Any(e => e.Kind == kind))
+        while (events.Count(e => e.Kind == kind) < count)
         {
             Assert.True(DateTime.UtcNow < deadline, $"No {kind} event.");
             await Task.Delay(5, TestContext.Current.CancellationToken);
@@ -205,9 +349,21 @@ public sealed class TestMediaBackendContractTests : MediaBackendContract
     protected override (byte[] Bytes, string MimeType, MediaSize Size, double Duration) Resource() =>
         (TestMediaBackend.CreateResource(64, 36, 2), TestMediaBackend.VideoType, new MediaSize(64, 36), 2);
 
+    protected override (string MimeType, byte[] Init, byte[] First, byte[] Second, MediaSize Size, double Duration) Segments() =>
+        (TestMediaBackend.VideoType, TestMediaBackend.InitSegment(64, 36), TestMediaBackend.MediaSegment(0, 1),
+            TestMediaBackend.MediaSegment(1, 2), new MediaSize(64, 36), 2);
+
     protected override Task AdvanceAsync(IMediaPlayer player, double seconds)
     {
-        ((TestMediaPlayer)player).Advance(seconds);
+        if (player is TestSegmentPlayer segments)
+        {
+            segments.Advance(seconds);
+        }
+        else
+        {
+            ((TestMediaPlayer)player).Advance(seconds);
+        }
+
         return Task.CompletedTask;
     }
 

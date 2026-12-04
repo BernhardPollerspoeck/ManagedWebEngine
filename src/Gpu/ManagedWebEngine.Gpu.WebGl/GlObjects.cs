@@ -27,6 +27,9 @@ internal sealed class GlBuffer(WebGlContext owner, int generation, uint name) : 
 
     public int Usage { get; set; } = Gl.StaticDraw;
 
+    /// <summary>WebGL 2: bound once, perhaps only to a copy target, which leaves its kind open.</summary>
+    public bool EverBound { get; set; }
+
     /// <summary>A copy of an element array buffer's data, for the index range checks of drawElements.</summary>
     public byte[]? Shadow { get; set; }
 }
@@ -39,6 +42,12 @@ internal sealed class GlTexture(WebGlContext owner, int generation, uint name) :
 
     /// <summary>The defined images: (face target, level) to size, format and type.</summary>
     public Dictionary<(int Target, int Level), (int Width, int Height, int Format, int Type)> Levels { get; } = [];
+
+    /// <summary>WebGL 2: the depth of a 3D or 2D array texture's levels, and each level's internal format.</summary>
+    public Dictionary<(int Target, int Level), (int Depth, int InternalFormat)> Images3 { get; } = [];
+
+    /// <summary>WebGL 2: defined by texStorage2D or texStorage3D, so no level may be redefined.</summary>
+    public bool Immutable { get; set; }
 }
 
 internal sealed class GlRenderbuffer(WebGlContext owner, int generation, uint name) : GlObject(owner, generation, name)
@@ -53,12 +62,15 @@ internal sealed class GlRenderbuffer(WebGlContext owner, int generation, uint na
 
     public int InternalFormat { get; set; } = Gl.Rgba4;
 
+    /// <summary>WebGL 2: renderbufferStorageMultisample's sample count.</summary>
+    public int Samples { get; set; }
+
     /// <summary>False from renderbufferStorage until the first use clears it.</summary>
     public bool Initialized { get; set; } = true;
 }
 
 /// <summary>What is attached at one attachment point of a framebuffer.</summary>
-internal readonly record struct GlAttachment(GlObject Object, int TexTarget, int Level);
+internal readonly record struct GlAttachment(GlObject Object, int TexTarget, int Level, int Layer = 0);
 
 internal sealed class GlFramebuffer(WebGlContext owner, int generation, uint name) : GlObject(owner, generation, name)
 {
@@ -67,6 +79,11 @@ internal sealed class GlFramebuffer(WebGlContext owner, int generation, uint nam
     public bool EverBound { get; set; }
 
     public Dictionary<int, GlAttachment> Attachments { get; } = [];
+
+    /// <summary>WebGL 2: drawBuffers and readBuffer of this framebuffer.</summary>
+    public int[] DrawBuffers { get; set; } = [Gl.ColorAttachment0];
+
+    public int ReadBuffer { get; set; } = Gl.ColorAttachment0;
 }
 
 internal sealed class GlShader(WebGlContext owner, int generation, uint name, int type) : GlObject(owner, generation, name)
@@ -103,6 +120,14 @@ internal sealed class GlProgram(WebGlContext owner, int generation, uint name) :
 
     /// <summary>The active uniforms after the last link, by name ("a", "a[0]", "a[1]", …).</summary>
     public Dictionary<string, GlUniform> Uniforms { get; } = [];
+
+    /// <summary>WebGL 2: the active uniform blocks after the last link: their binding point and data size.</summary>
+    public List<(int Binding, int DataSize)> UniformBlocks { get; } = [];
+
+    /// <summary>WebGL 2: the varyings transform feedback captures after the last link, and the buffer mode.</summary>
+    public int TransformFeedbackVaryingCount { get; set; }
+
+    public int TransformFeedbackBufferMode { get; set; } = Gl.InterleavedAttribs;
 }
 
 internal sealed class GlUniformLocation(WebGlContext owner, int generation, GlProgram program, int linkCount, GlUniform uniform)
@@ -115,4 +140,45 @@ internal sealed class GlUniformLocation(WebGlContext owner, int generation, GlPr
     public int LinkCount { get; } = linkCount;
 
     public GlUniform Uniform { get; } = uniform;
+}
+
+internal sealed class GlSampler(WebGlContext owner, int generation, uint name) : GlObject(owner, generation, name)
+{
+    public override WebGlObjectKind Kind => WebGlObjectKind.Sampler;
+}
+
+internal sealed class GlQuery(WebGlContext owner, int generation, uint name) : GlObject(owner, generation, name)
+{
+    public override WebGlObjectKind Kind => WebGlObjectKind.Query;
+
+    /// <summary>The target of its first beginQuery; a query never changes it (WebGL 2.0, section 5.24).</summary>
+    public int Target { get; set; }
+}
+
+internal sealed class GlSync(WebGlContext owner, int generation, nint handle) : GlObject(owner, generation, 0)
+{
+    public override WebGlObjectKind Kind => WebGlObjectKind.Sync;
+
+    public nint Handle { get; } = handle;
+}
+
+/// <summary>One indexed buffer binding (bindBufferBase and bindBufferRange): a size of 0 is the whole buffer.</summary>
+internal readonly record struct GlIndexedBinding(GlBuffer? Buffer, long Offset, long Size);
+
+internal sealed class GlTransformFeedback(WebGlContext owner, int generation, uint name, int maxBuffers) : GlObject(owner, generation, name)
+{
+    public override WebGlObjectKind Kind => WebGlObjectKind.TransformFeedback;
+
+    public bool EverBound { get; set; }
+
+    public GlIndexedBinding[] Buffers { get; } = new GlIndexedBinding[maxBuffers];
+
+    public bool Active { get; set; }
+
+    public bool Paused { get; set; }
+
+    public int PrimitiveMode { get; set; }
+
+    /// <summary>The program in use at beginTransformFeedback.</summary>
+    public GlProgram? Program { get; set; }
 }

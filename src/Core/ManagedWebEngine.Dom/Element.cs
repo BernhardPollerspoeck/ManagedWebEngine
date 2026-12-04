@@ -10,6 +10,8 @@ public class Element : Node
     private readonly string _qualifiedName;
     private readonly string _upperQualifiedName;
     private ClassList _classList;
+    private CustomElementState _customElementState;
+    private string? _isValue;
 
     internal Element(Document document, string? namespaceUri, string? prefix, string localName)
         : base(document, NodeType.Element)
@@ -22,6 +24,9 @@ public class Element : Node
         _upperQualifiedName = IsHtml ? NameValidation.ToAsciiUpperCase(_qualifiedName) : _qualifiedName;
         Attributes = new AttributeList();
         _classList = ClassList.Empty;
+        _customElementState = IsHtml && NameValidation.IsValidCustomElementName(LocalName)
+            ? CustomElementState.Undefined
+            : CustomElementState.Uncustomized;
     }
 
     public override string NodeName => TagName;
@@ -95,6 +100,90 @@ public class Element : Node
         }
     }
 
+    /// <summary>The element's shadow root (open or closed), null if it is no shadow host.</summary>
+    public ShadowRoot? ShadowRoot { get; private set; }
+
+    /// <summary>
+    /// The DOM standard's <c>attachShadow</c>: NotSupportedError unless the element is an HTML element that can host a
+    /// shadow root (a valid custom element name or one of the listed elements) and has none yet. The host's children
+    /// become slottables; the shadow root starts empty.
+    /// </summary>
+    public ShadowRoot AttachShadow(ShadowRootMode mode, bool delegatesFocus = false, SlotAssignmentMode slotAssignment = SlotAssignmentMode.Named)
+    {
+        NodeDocument.VerifyAccess();
+        if (!IsHtml || !(ShadowHostNames.Contains(LocalName) || NameValidation.IsValidCustomElementName(LocalName)))
+        {
+            throw new DomException("NotSupportedError", $"<{LocalName}> cannot have a shadow root.");
+        }
+
+        if (ShadowRoot is not null)
+        {
+            throw new DomException("NotSupportedError", "The element has a shadow root already.");
+        }
+
+        var root = new ShadowRoot(this, mode, delegatesFocus, slotAssignment);
+        ShadowRoot = root;
+        NodeDocument.HasShadowRoots = true;
+        root.MarkStyleSheetsDirty();
+        SlotAssignment.AssignSlottablesForTree(root);
+        MarkSubtreeStyleDirty();
+        NodeDocument.MarkLayoutDirty();
+        return root;
+    }
+
+    private static readonly HashSet<string> ShadowHostNames = new(StringComparer.Ordinal)
+    {
+        "article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav",
+        "p", "section", "span",
+    };
+
+    /// <summary>True if <paramref name="name"/> is a valid custom element name (HTML 4.13.2).</summary>
+    public static bool IsValidCustomElementName(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return NameValidation.IsValidCustomElementName(name);
+    }
+
+    /// <summary>
+    /// The custom element state: undefined for an HTML element with a valid custom element name until it is upgraded;
+    /// a change marks the element's style dirty (<c>:defined</c>).
+    /// </summary>
+    public CustomElementState CustomElementState
+    {
+        get => _customElementState;
+        set
+        {
+            if (_customElementState == value)
+            {
+                return;
+            }
+
+            _customElementState = value;
+            MarkSubtreeStyleDirty();
+            NodeDocument.MarkLayoutDirty();
+        }
+    }
+
+    /// <summary>The custom element definition of a custom element (the script bindings' own object); null otherwise.</summary>
+    public object? CustomElementDefinition { get; set; }
+
+    /// <summary>
+    /// The is value of a customized built-in element (the <c>is</c> attribute of the parser, or createElement's option); setting
+    /// one on an uncustomized HTML element makes it undefined until it is upgraded.
+    /// </summary>
+    public string? IsValue
+    {
+        get => _isValue;
+        set
+        {
+            _isValue = value;
+            if (value is not null && IsHtml && _customElementState == CustomElementState.Uncustomized)
+            {
+                CustomElementState = CustomElementState.Undefined;
+            }
+        }
+    }
+
     /// <summary>The dynamic state (hover, active, focus) the dynamic pseudo-classes match; changed with <see cref="SetState"/>.</summary>
     public ElementState State { get; private set; }
 
@@ -118,6 +207,18 @@ public class Element : Node
 
     /// <summary>The state flags that differ from the last time the style engine looked (a flag turned on and off again cancels out).</summary>
     public ElementState ChangedState { get; private set; }
+
+    /// <summary>
+    /// Notes that the form control's checkedness, selectedness or value changed (#1234): <see cref="ElementState.FormState"/>
+    /// goes into <see cref="ChangedState"/> (never into <see cref="State"/>) and the element is marked like a state change, so the
+    /// style engine restyles only as far as the sheets' form pseudo-classes reach.
+    /// </summary>
+    public void NoteFormStateChanged()
+    {
+        NodeDocument.VerifyAccess();
+        ChangedState |= ElementState.FormState;
+        MarkStateStyleDirty();
+    }
 
     /// <summary>Called by the style engine after it handled the state changes.</summary>
     public void ClearChangedState() => ChangedState = ElementState.None;
@@ -269,6 +370,19 @@ public class Element : Node
                 case AttributeNames.Style:
                     affectsSubtree = true;
                     break;
+                // A details element's open attribute decides which children are rendered and its summary's marker.
+                case "open" when IsHtml && LocalName == "details":
+                    affectsSubtree = true;
+                    break;
+                case "slot" when ParentNode is Element { ShadowRoot: { } hostRoot }:
+                    SlotAssignment.AssignSlottablesForTree(hostRoot);
+                    break;
+                case "name" when this is SlotElement && GetRoot() is Dom.ShadowRoot slotRoot:
+                    SlotAssignment.AssignSlottablesForTree(slotRoot);
+                    break;
+                case "rel" or "href" when IsHtml && LocalName == HtmlNames.Link && NodeDocument.HasShadowRoots && GetRoot() is Dom.ShadowRoot linkRoot:
+                    linkRoot.MarkStyleSheetsDirty();
+                    break;
             }
         }
 
@@ -292,6 +406,33 @@ public class Element : Node
         {
             NodeDocument.EventHandlerAttributeChanged?.Invoke(this, attribute.LocalName, newValue);
         }
+
+        if (attribute.NamespaceUri is null && newValue is not null && attribute.LocalName == "src" && IsHtml
+            && LocalName is HtmlNames.Video or HtmlNames.Audio)
+        {
+            NodeDocument.MediaSrcChanged?.Invoke(this);
+        }
+
+        if (attribute.NamespaceUri is null && attribute.LocalName == "open" && IsHtml && LocalName == "details"
+            && (oldValue is null) != (newValue is null))
+        {
+            NodeDocument.DetailsOpenChanged?.Invoke(this, newValue is not null);
+        }
+
+        if (attribute.NamespaceUri is null && attribute.LocalName == "name" && IsHtml && LocalName == "details")
+        {
+            NodeDocument.DetailsGroupChanged?.Invoke(this);
+        }
+
+        if (_customElementState == CustomElementState.Custom)
+        {
+            NodeDocument.CustomElementReactions?.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName, oldValue, newValue);
+        }
+
+        if (attribute.NamespaceUri is null && IsHtml && LocalName == HtmlNames.Img && attribute.LocalName is "src" or "srcset")
+        {
+            NodeDocument.ImageSourceChanged?.Invoke(this);
+        }
     }
 
     private void UpdateId(string? newValue)
@@ -302,7 +443,7 @@ public class Element : Node
             return;
         }
 
-        var connected = IsConnected;
+        var connected = InDocumentTree;
         if (connected && Id is not null)
         {
             NodeDocument.RemoveId(Id, this);

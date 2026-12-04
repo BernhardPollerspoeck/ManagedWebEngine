@@ -13,6 +13,9 @@ namespace ManagedWebEngine.Layout;
 public sealed partial class BoxTreeBuilder
 {
     private static readonly Color PlaceholderColor = new(117, 117, 117, 255);
+
+    // The colour of ::placeholder (#1234); the default of the user-agent sheet when the style engine computed none.
+    private static Color PlaceholderColorOf(Element element) => ElementStyle.Of(element)?.Placeholder?.Color ?? PlaceholderColor;
     private static readonly Color DisabledOptionColor = new(109, 109, 109, 255);
     private static readonly Color SelectedOptionColor = new(206, 206, 206, 255);
 
@@ -119,7 +122,7 @@ public sealed partial class BoxTreeBuilder
 
         var placeholder = element.GetAttribute(AttributeNames.Placeholder);
         var line = value.Length == 0 && !string.IsNullOrEmpty(placeholder)
-            ? SingleLine(control, placeholder, PlaceholderColor)
+            ? SingleLine(control, placeholder, PlaceholderColorOf(element))
             : SingleLine(control, value, null);
         control = WithContentWidth(control, FormControls.PositiveInt(element, AttributeNames.Size, DefaultInputSize) * CharWidth(control));
         if (state is null || ContentWidth(control) is not { } contentWidth || TextWidth(value, line.Style) is var textWidth
@@ -317,7 +320,7 @@ public sealed partial class BoxTreeBuilder
         }
         else if (!string.IsNullOrEmpty(placeholder))
         {
-            children.Add(new TextBox(null, ComputedStyle.InheritFrom(control) with { Color = PlaceholderColor }, placeholder));
+            children.Add(new TextBox(null, ComputedStyle.InheritFrom(control) with { Color = PlaceholderColorOf(element) }, placeholder));
         }
 
         var cols = FormControls.PositiveInt(element, AttributeNames.Cols, DefaultCols);

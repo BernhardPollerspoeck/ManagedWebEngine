@@ -73,6 +73,76 @@ public abstract class PaintBackendContract
     }
 
     [Fact]
+    public void Filter_group_applies_its_operations_in_order()
+    {
+        // invert(1) turns red into cyan, then opacity(0.5) halves it: BGRA premultiplied (128, 128, 0, 128).
+        var pixels = Render(new PixelSize(20, 10), 1,
+            new PushFilter([new FilterOperation(FilterOperationKind.Invert, 1), new FilterOperation(FilterOperationKind.Opacity, 0.5f)]),
+            new FillRect(new Rect(0, 0, 10, 10), Red),
+            new PopFilter(),
+            new FillRect(new Rect(10, 0, 10, 10), Red));
+
+        var pixel = Pixel(pixels, 20, 5, 5);
+        Assert.InRange(pixel[0], 126, 130);
+        Assert.InRange(pixel[1], 126, 130);
+        Assert.Equal(0, pixel[2]);
+        Assert.InRange(pixel[3], 126, 130);
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 20, 15, 5));
+    }
+
+    [Fact]
+    public void Blur_filter_reaches_beyond_its_items()
+    {
+        var pixels = Render(new PixelSize(40, 20), 1,
+            new PushFilter([new FilterOperation(FilterOperationKind.Blur, 3)]),
+            new FillRect(new Rect(10, 0, 20, 20), Red),
+            new PopFilter());
+
+        Assert.InRange(Pixel(pixels, 40, 7, 10)[3], 10, 200);
+        Assert.InRange(Pixel(pixels, 40, 20, 10)[3], 250, 255);
+    }
+
+    [Fact]
+    public void Blend_group_blends_with_what_is_below()
+    {
+        // multiply: red over blue is black; outside the blue it is red.
+        var pixels = Render(new PixelSize(20, 10), 1,
+            new FillRect(new Rect(0, 0, 10, 10), Blue),
+            new PushBlend(PaintBlendMode.Multiply),
+            new FillRect(new Rect(0, 0, 20, 10), Red),
+            new PopBlend());
+
+        Assert.Equal((byte[])[0, 0, 0, 255], Pixel(pixels, 20, 5, 5));
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 20, 15, 5));
+    }
+
+    [Fact]
+    public void Normal_blend_group_isolates_blending_inside_it()
+    {
+        var pixels = Render(new PixelSize(10, 10), 1,
+            new FillRect(new Rect(0, 0, 10, 10), Blue),
+            new PushBlend(PaintBlendMode.Normal),
+            new PushBlend(PaintBlendMode.Multiply),
+            new FillRect(new Rect(0, 0, 10, 10), Red),
+            new PopBlend(),
+            new PopBlend());
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 10, 5, 5));
+    }
+
+    [Fact]
+    public void Backdrop_filters_what_is_below_inside_its_rect()
+    {
+        var pixels = Render(new PixelSize(30, 10), 1,
+            new FillRect(new Rect(0, 0, 30, 10), Red),
+            new DrawBackdrop(new Rect(10, 0, 10, 10), default, [new FilterOperation(FilterOperationKind.Invert, 1)]));
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 30, 5, 5));
+        Assert.Equal((byte[])[255, 255, 0, 255], Pixel(pixels, 30, 15, 5));
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 30, 25, 5));
+    }
+
+    [Fact]
     public void Transform_maps_drawing_until_popped()
     {
         // Scale by 2 around the origin, then move right by 10: the 5x5 square covers 10..20 x 0..10.

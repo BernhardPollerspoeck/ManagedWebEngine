@@ -39,6 +39,8 @@ internal static class Fakes
     {
         public void SetStyleSheets(Document document, IReadOnlyList<StyleSheet> sheets) => log.Add("sheets");
 
+        public void SetShadowStyleSheets(ShadowRoot root, IReadOnlyList<StyleSheet> sheets) => log.Add("shadow sheets");
+
         public void UpdateStyles(Document document, in StyleEnvironment environment) =>
             log.Add($"styles {environment.ViewportCssPx.Width}x{environment.ViewportCssPx.Height}");
 

@@ -151,6 +151,27 @@ public sealed class InputStateTests
     }
 
     [Fact]
+    public void Tab_skips_the_hidden_content_of_a_closed_details_element_but_visits_its_summary()
+    {
+        var closed = Add(_body, "details");
+        var summary = Add(closed, "summary");
+        Add(closed, "a", ("href", "/hidden"));
+        var open = Add(_body, "details", ("open", ""));
+        Add(open, "summary");
+        var shown = Add(open, "button");
+        var input = new InputState();
+
+        var visited = new List<Element>();
+        for (var i = 0; i < 3; i++)
+        {
+            input.MoveFocus(_document, backwards: false);
+            visited.Add(input.Focused!);
+        }
+
+        Assert.Equal([summary, open.FirstElementChild!, shown], visited);
+    }
+
+    [Fact]
     public void Pointer_focus_on_a_text_field_is_focus_visible()
     {
         var field = Add(_body, "input");

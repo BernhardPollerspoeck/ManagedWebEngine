@@ -7,7 +7,7 @@ namespace ManagedWebEngine.Gpu.WebGl;
 /// The driver's OpenGL ES 2.0 entry points as function pointers, resolved once per context by the EGL loader (exports of
 /// libGLESv2 first, eglGetProcAddress for the rest). Own P/Invoke, no binding package.
 /// </summary>
-internal sealed unsafe class NativeGles : Gles
+internal sealed unsafe partial class NativeGles : Gles
 {
     private const int GlExtensions = 0x1F03;
     private const int GlInfoLogLength = 0x8B84;
@@ -261,6 +261,7 @@ internal sealed unsafe class NativeGles : Gles
         _DrawElementsInstanced = (delegate* unmanaged<int, int, int, nint, int, void>)Optional(load, "glDrawElementsInstanced");
         _VertexAttribDivisor = (delegate* unmanaged<uint, uint, void>)Optional(load, "glVertexAttribDivisor");
         Extensions = Marshal.PtrToStringUTF8((nint)_GetString(GlExtensions)) ?? "";
+        LoadGles3(load);
     }
 
     public override string Extensions { get; }

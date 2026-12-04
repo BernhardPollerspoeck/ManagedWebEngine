@@ -46,7 +46,11 @@ public sealed record TextRange
     public static int Compare(TextPosition a, TextPosition b) =>
         a.Node == b.Node ? a.Offset.CompareTo(b.Offset) : CompareTreeOrder(a.Node, b.Node);
 
-    /// <summary>Tree order of two nodes: an ancestor comes before its descendants. Nodes of different trees compare as equal.</summary>
+    /// <summary>
+    /// Flat tree order of two nodes (CSS Scoping 2.2, the order the text is rendered and selected in: a host's shadow tree with
+    /// its slotted content, which is the DOM tree order without shadow roots): an ancestor comes before its descendants. Nodes
+    /// of different trees compare as equal.
+    /// </summary>
     public static int CompareTreeOrder(Node a, Node b)
     {
         ArgumentNullException.ThrowIfNull(a);
@@ -79,11 +83,16 @@ public sealed record TextRange
             return 1;
         }
 
-        for (var sibling = pathA[i].NextSibling; sibling is not null; sibling = sibling.NextSibling)
+        foreach (var child in pathA[i - 1].FlatTreeChildren)
         {
-            if (sibling == pathB[i])
+            if (child == pathA[i])
             {
                 return -1;
+            }
+
+            if (child == pathB[i])
+            {
+                return 1;
             }
         }
 
@@ -93,7 +102,7 @@ public sealed record TextRange
     private static List<Node> PathFromRoot(Node node)
     {
         var path = new List<Node>();
-        for (var current = node; current is not null; current = current.ParentNode)
+        for (var current = node; current is not null; current = current.FlatTreeParent)
         {
             path.Add(current);
         }

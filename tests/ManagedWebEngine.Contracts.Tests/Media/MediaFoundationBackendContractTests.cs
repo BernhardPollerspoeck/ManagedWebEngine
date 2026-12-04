@@ -20,6 +20,14 @@ public sealed class MediaFoundationBackendContractTests : MediaBackendContract
     protected override (byte[] Bytes, string MimeType, MediaSize Size, double Duration) Resource() =>
         (TestVideo.Bytes, "video/mp4", new MediaSize(TestVideo.Width, TestVideo.Height), TestVideo.Seconds);
 
+    // The segment mode (#1205): the test video as fragmented MP4 of the sink writer, split into the initialization segment
+    // and two media segments (the first and the second half of its fragments).
+    private static readonly Lazy<(byte[] Init, byte[] First, byte[] Second)> Fragmented = new(() => FragmentedMp4.Split(TestVideo.FragmentedBytes));
+
+    protected override (string MimeType, byte[] Init, byte[] First, byte[] Second, MediaSize Size, double Duration) Segments() =>
+        ("video/mp4; codecs=\"avc1.42E01E\"", Fragmented.Value.Init, Fragmented.Value.First, Fragmented.Value.Second,
+            new MediaSize(TestVideo.Width, TestVideo.Height), TestVideo.Seconds);
+
     protected override Task AdvanceAsync(IMediaPlayer player, double seconds) =>
         Task.Delay(TimeSpan.FromSeconds(seconds), TestContext.Current.CancellationToken);
 

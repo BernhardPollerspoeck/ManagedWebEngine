@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Selectors: :target and :user-valid / :user-invalid</title>
+<style>
+  body { margin: 0; padding: 10px; font-family: sans-serif; font-size: 14px; background: #fff; }
+  h2 { margin: 0 0 8px; font-size: 16px; }
+  nav a { display: inline-block; margin-right: 8px; padding: 4px 10px; background: #e3f2fd; color: #0d47a1; text-decoration: none; }
+  section { margin: 8px 0; padding: 10px; width: 360px; border: 2px solid #b0bec5; background: #fafafa; }
+  /* The section the URL's fragment names: follow a link, follow the other, then go back. */
+  section:target { border-color: #f9a825; background: #fff8e1; }
+  section:target h3::after { content: " (target)"; color: #f57f17; }
+  section h3 { margin: 0; font-size: 15px; }
+  form { margin-top: 16px; width: 380px; }
+  label { display: block; margin: 8px 0 2px; }
+  input { width: 240px; border: 2px solid #9e9e9e; padding: 3px 6px; }
+  /* Only after the user typed into a field (or tried to send the form) does it show red or green. */
+  input:user-invalid { border-color: #d32f2f; background: #ffebee; }
+  input:user-valid { border-color: #388e3c; background: #e8f5e9; }
+  input:user-invalid + .hint { color: #d32f2f; }
+  .hint { margin: 2px 0 0; font-size: 12px; color: #757575; }
+</style>
+</head>
+<body>
+<h2>:target</h2>
+<nav><a href="#first">Go to first</a><a href="#second">Go to second</a><a href="#">No target</a></nav>
+<section id="first"><h3>First section</h3><p>Highlighted while the address ends in #first.</p></section>
+<section id="second"><h3>Second section</h3><p>Highlighted while the address ends in #second.</p></section>
+<h2>:user-valid and :user-invalid</h2>
+<form action="#sent">
+  <label for="mail">E-mail (required)</label>
+  <input id="mail" type="email" required>
+  <p class="hint">Neutral until you type: red for an invalid address, green for a valid one.</p>
+  <label for="code">Code (three digits)</label>
+  <input id="code" pattern="[0-9]{3}" required>
+  <p class="hint">Press Send with empty fields: every field of the form turns red.</p>
+  <p><button>Send</button></p>
+</form>
+</body>
+</html>
