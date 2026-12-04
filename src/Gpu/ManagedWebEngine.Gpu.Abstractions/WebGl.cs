@@ -104,6 +104,13 @@ public interface IWebGlContext : IDisposable
     bool IsContextLost { get; }
 
     /// <summary>
+    /// Raised on the engine thread when the context was lost from outside (#1222): the GPU process it lives in ended. The page
+    /// gets webglcontextlost, and <see cref="RestoreContext"/> makes a new context (webglcontextrestored). A context in the
+    /// engine's own process is never lost this way.
+    /// </summary>
+    event Action? Lost;
+
+    /// <summary>
     /// The canvas's size: when it differs from the size last asked for, a new, cleared drawing buffer of that size, made
     /// smaller (keeping its aspect ratio) where the driver's limits ask for it (WebGL 1.0, section 2.2); <see cref="Width"/>
     /// and <see cref="Height"/> report the buffer's size. Returns true if the buffer was created anew.

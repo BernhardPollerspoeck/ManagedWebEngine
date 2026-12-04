@@ -91,6 +91,13 @@ internal sealed partial class WebGlContext : IWebGlContext
 
     public bool IsContextLost => _lost;
 
+    // In the process of its GPU, nothing outside loses it (#1222).
+    public event Action? Lost
+    {
+        add { }
+        remove { }
+    }
+
     public IReadOnlyList<string> SupportedExtensions => _lost ? [] : _supported;
 
     private void Initialize()
