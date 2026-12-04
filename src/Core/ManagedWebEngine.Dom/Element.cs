@@ -281,6 +281,10 @@ public class Element : Node
                 case AttributeNames.Style:
                     affectsSubtree = true;
                     break;
+                // A details element's open attribute decides which children are rendered and its summary's marker.
+                case "open" when IsHtml && LocalName == "details":
+                    affectsSubtree = true;
+                    break;
             }
         }
 
@@ -309,6 +313,17 @@ public class Element : Node
             && LocalName is HtmlNames.Video or HtmlNames.Audio)
         {
             NodeDocument.MediaSrcChanged?.Invoke(this);
+        }
+
+        if (attribute.NamespaceUri is null && attribute.LocalName == "open" && IsHtml && LocalName == "details"
+            && (oldValue is null) != (newValue is null))
+        {
+            NodeDocument.DetailsOpenChanged?.Invoke(this, newValue is not null);
+        }
+
+        if (attribute.NamespaceUri is null && attribute.LocalName == "name" && IsHtml && LocalName == "details")
+        {
+            NodeDocument.DetailsGroupChanged?.Invoke(this);
         }
     }
 

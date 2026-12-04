@@ -192,6 +192,9 @@ public enum PropertyId : ushort
     // User interface
     UserSelect,
 
+    // User interface (ticket #1235)
+    PointerEvents,
+
     // Transitions and animations (ticket #1184); every value is a comma-separated CssList, also with one item.
     TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay,
     AnimationName, AnimationDuration, AnimationTimingFunction, AnimationIterationCount, AnimationDirection,

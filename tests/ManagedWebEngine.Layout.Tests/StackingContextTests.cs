@@ -193,4 +193,28 @@ public sealed class StackingContextTests
         Assert.Equal(sibling, Hit(page, 10, 30));
         Assert.Equal(sibling, Hit(page, 10, 50));
     }
+
+    [Fact]
+    public void Hit_test_goes_through_a_box_with_pointer_events_none_to_what_is_painted_below()
+    {
+        var page = new LayoutHarness();
+        var below = page.Add(page.Body, "div", Card(Blue));
+        var overlay = page.Add(page.Body, "div", Relative(Red, zIndex: 1, up: 40) with { PointerEvents = PointerEvents.None });
+        var text = page.AddText(overlay, "x");
+
+        Assert.Equal(below, Hit(page, 10, 10));
+        Assert.Equal(below, Hit(page, 2, 2));
+        Assert.NotEqual(text, Hit(page, 2, 2));
+    }
+
+    [Fact]
+    public void Hit_test_finds_a_child_with_pointer_events_auto_inside_a_box_with_none()
+    {
+        var page = new LayoutHarness();
+        var overlay = page.Add(page.Body, "div", Card(Red) with { PointerEvents = PointerEvents.None });
+        var child = page.Add(overlay, "div", BlockStyle with { Width = Px(50), Height = Px(20), PointerEvents = PointerEvents.Auto });
+
+        Assert.Equal(child, Hit(page, 10, 10));
+        Assert.Equal(page.Body, Hit(page, 80, 30));
+    }
 }

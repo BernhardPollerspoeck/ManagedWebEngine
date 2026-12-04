@@ -235,7 +235,7 @@ internal static class StackingContexts
             return below;
         }
 
-        return inside ? box.Node : null;
+        return inside && box.Style.PointerEvents != PointerEvents.None ? box.Node : null;
     }
 
     private static Node? HitEntries(IReadOnlyList<StackingEntry> entries, Point point, IReadOnlyDictionary<Node, Point>? offsets)
@@ -269,7 +269,7 @@ internal static class StackingContexts
             return node;
         }
 
-        return inside ? box.Node : null;
+        return inside && box.Style.PointerEvents != PointerEvents.None ? box.Node : null;
     }
 
     private static Node? HitChildren(IReadOnlyList<Fragment> children, BoxFragment? parent, Point origin, Point point,
@@ -283,7 +283,7 @@ internal static class StackingContexts
                 // Positioned boxes and stacking contexts are hit through the layers of their stacking context.
                 BoxFragment box when Classify(box, parent) is StackingKind.StackingContext or StackingKind.Positioned => null,
                 BoxFragment box => HitBox(box, Add(origin, box.Offset), point, offsets),
-                var leaf => Contains(Add(origin, leaf.Offset), leaf.Size, point) ? leaf.Node : null,
+                var leaf => Contains(Add(origin, leaf.Offset), leaf.Size, point) && Hittable(leaf) ? leaf.Node : null,
             };
             if (node is not null)
             {
@@ -293,6 +293,16 @@ internal static class StackingContexts
 
         return null;
     }
+
+    /// <summary>A leaf (text, image, frame, media) is hit unless its style has pointer-events: none.</summary>
+    private static bool Hittable(Fragment leaf) => leaf switch
+    {
+        TextFragment text => text.Style.PointerEvents != PointerEvents.None,
+        ImageFragment image => image.Style.PointerEvents != PointerEvents.None,
+        FrameFragment frame => frame.Style.PointerEvents != PointerEvents.None,
+        MediaFragment media => media.Style.PointerEvents != PointerEvents.None,
+        _ => true,
+    };
 
     /// <summary>
     /// The origin of a box's children: its border box origin, moved back by its scroll offset if it is a scrolled scroll

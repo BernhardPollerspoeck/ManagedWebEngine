@@ -396,9 +396,14 @@ internal sealed partial class Page
     private Element? _openSelect;
     private Element? _invalidShown;
 
-    /// <summary>The control a click on <paramref name="node"/> operates: the nearest option, button-like input, button, select or label.</summary>
+    /// <summary>
+    /// The control a click on <paramref name="node"/> operates: the nearest option, button-like input, button, select, label
+    /// or summary of a details element (unless the click is on a link inside it, which is the activation target then), or a
+    /// details element without summary hit itself (its default legend).
+    /// </summary>
     private static Element? ClickTarget(Node? node)
     {
+        var inLink = false;
         for (var current = node; current is not null; current = current.ParentNode)
         {
             if (current is not Element { IsHtml: true } element)
@@ -406,11 +411,16 @@ internal sealed partial class Page
                 continue;
             }
 
+            inLink |= element.LocalName is HtmlNames.A or HtmlNames.Area && element.HasAttribute(AttributeNames.Href);
             switch (element.LocalName)
             {
                 case "option" or "button" or "select" or "label":
                     return element;
                 case "input" when Forms.InputType(element) is "checkbox" or "radio" or "submit" or "reset":
+                    return element;
+                case "summary" when Details.IsSummary(element):
+                    return inLink ? null : element;
+                case "details" when element == node && Details.SummaryOf(element) is null:
                     return element;
                 case "input" or "textarea":
                     return null;
@@ -465,6 +475,12 @@ internal sealed partial class Page
     /// <summary>The activation behaviour of a clicked control.</summary>
     private void Click(BrowsingContext context, Element control, Modifiers modifiers)
     {
+        if (control.LocalName is "summary" or "details")
+        {
+            Details.Toggle(control.LocalName == "summary" ? control.ParentElement! : control);
+            return;
+        }
+
         if (control.LocalName == "option")
         {
             if (ClosestSelect(control) is { } owner && !Forms.IsDisabled(owner) && !Forms.IsDisabled(control))
@@ -627,6 +643,17 @@ internal sealed partial class Page
         {
             Forms.Activate(focused);
             UserChanged(focused);
+            return true;
+        }
+
+        // Enter and Space on a focused summary: a click a listener can cancel, then the details element opens or closes.
+        if (key.Key is " " or "Enter" && Details.IsSummary(focused))
+        {
+            if (FireSyntheticClick(focused))
+            {
+                Click(context, focused, key.Modifiers);
+            }
+
             return true;
         }
 

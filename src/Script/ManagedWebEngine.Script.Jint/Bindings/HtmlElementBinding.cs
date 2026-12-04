@@ -105,6 +105,8 @@ internal sealed partial class DomBindings
         Reflected(HtmlInterface("HTMLIFrameElement", "HTMLElement", "iframe"),
             ("src", Reflect.Url), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text));
         Reflected(HtmlInterface("HTMLMetaElement", "HTMLElement", "meta"), ("name", Reflect.Text));
+        // Setting open opens or closes the details element; the engine closes its name group and fires toggle (#1235).
+        Reflected(HtmlInterface("HTMLDetailsElement", "HTMLElement", "details"), ("open", Reflect.Bool), ("name", Reflect.Text));
         Reflected(HtmlInterface("HTMLOListElement", "HTMLElement", "ol"), ("type", Reflect.Text));
         var canvas = HtmlInterface("HTMLCanvasElement", "HTMLElement", "canvas");
         ReflectedUnsignedLong(canvas, "width", 300);

@@ -295,10 +295,57 @@ public sealed partial class BoxTreeBuilder
 
     private void BuildChildren(Node parent, ComputedStyle parentStyle, List<Box> output)
     {
+        if (parent is Element { IsHtml: true, LocalName: "details" } details)
+        {
+            BuildDetailsChildren(details, parentStyle, output);
+            return;
+        }
+
         for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
         {
             BuildNode(child, parentStyle, output);
         }
+    }
+
+    // HTML 15.5.1: the details element shows its first summary child, or a "Details" legend without one; the rest of its
+    // content only while it is open.
+    private void BuildDetailsChildren(Element details, ComputedStyle style, List<Box> output)
+    {
+        var open = details.HasAttribute("open");
+        var summary = DetailsSummary(details);
+        if (summary is null)
+        {
+            var legendStyle = ComputedStyle.CreateAnonymous(style, new Display(DisplayOutside.Block, DisplayInside.Flow, true)) with
+            {
+                ListStyleType = open ? ListStyleType.DisclosureOpen : ListStyleType.DisclosureClosed,
+                ListStylePosition = ListStylePosition.Inside,
+            };
+            var legend = new List<Box>();
+            AddListMarker(details, legendStyle, legend);
+            legend.Add(new TextBox(null, ComputedStyle.InheritFrom(legendStyle), "Details"));
+            output.Add(CreateBlockContainer(null, legendStyle, legend, false, null));
+        }
+
+        for (var child = details.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (open || child == summary)
+            {
+                BuildNode(child, style, output);
+            }
+        }
+    }
+
+    private static Element? DetailsSummary(Element details)
+    {
+        for (var child = details.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            if (child.IsHtml && child.LocalName == "summary")
+            {
+                return child;
+            }
+        }
+
+        return null;
     }
 
     // An inline element; block-level descendants split it (CSS 2.2 §9.2.1.1): the parts before and after are
@@ -590,6 +637,12 @@ public sealed partial class BoxTreeBuilder
 
     private void AddListMarker(Element element, ComputedStyle style, List<Box> children)
     {
+        if (style.ListStyleType is ListStyleType.DisclosureOpen or ListStyleType.DisclosureClosed)
+        {
+            children.Add(DisclosureTriangle(style));
+            return;
+        }
+
         var text = MarkerText(element, style.ListStyleType);
         if (text is null)
         {
@@ -600,6 +653,28 @@ public sealed partial class BoxTreeBuilder
         children.Add(style.ListStylePosition == ListStylePosition.Inside
             ? new TextBox(null, markerStyle, text)
             : new ListMarkerBox(null, markerStyle, text));
+    }
+
+    // The disclosure triangle of a details element's summary (HTML 15.5.1), pointing right while closed and down while open:
+    // an empty inline-block in the marker's colour whose borders meet at the tip, as the embedded fonts have no triangle
+    // glyphs. It stands at the start of the summary's first line also for list-style-position: outside.
+    private BlockContainerBox DisclosureTriangle(ComputedStyle style)
+    {
+        var open = style.ListStyleType == ListStyleType.DisclosureOpen;
+        var (length, half) = (style.FontSize * 0.55f, style.FontSize * 0.3f);
+        var color = style.Color;
+        var clear = color with { A = 0 };
+        var triangle = ComputedStyle.CreateAnonymous(style, new Display(DisplayOutside.Inline, DisplayInside.FlowRoot, false)) with
+        {
+            Width = new LengthPercentageAuto(0, LengthKind.Length),
+            Height = new LengthPercentageAuto(0, LengthKind.Length),
+            MarginRight = new LengthPercentageAuto(style.FontSize * 0.4f, LengthKind.Length),
+            BorderTopWidth = open ? length : half, BorderTopStyle = BorderStyle.Solid, BorderTopColor = open ? color : clear,
+            BorderBottomWidth = open ? 0 : half, BorderBottomStyle = BorderStyle.Solid, BorderBottomColor = clear,
+            BorderLeftWidth = open ? half : length, BorderLeftStyle = BorderStyle.Solid, BorderLeftColor = open ? clear : color,
+            BorderRightWidth = open ? half : 0, BorderRightStyle = BorderStyle.Solid, BorderRightColor = clear,
+        };
+        return CreateBlockContainer(null, triangle, [], establishesBfc: true);
     }
 
     // Marker text with the space that separates it from the content. Decimal counts the preceding list items

@@ -41,6 +41,7 @@ internal sealed class BrowsingContext : IDisposable
     private string? _currentUrl;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
+    private readonly Dictionary<Element, string> _pendingToggles = [];
     private Action? _createScripts;
     private ImportMap _importMap = new();
     private ServiceWorkerClient? _serviceWorkerClient;
@@ -743,6 +744,10 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         Document = document;
+        _pendingToggles.Clear();
+        document.DetailsOpenChanged = DetailsOpenChanged;
+        Details.KeepFirstOpenOfEachGroup(document);
+        document.DetailsGroupChanged = Details.CloseIfGroupIsOpen;
         var started = IsTop ? _page.NavigationStarted : Stopwatch.GetTimestamp();
         Animations = new AnimationTimeline(_styleEngine, () => Stopwatch.GetElapsedTime(started).TotalMilliseconds,
             _page.Services.AnimationTime?.TotalMilliseconds);
@@ -828,6 +833,58 @@ internal sealed class BrowsingContext : IDisposable
         CancellationToken cancellationToken) =>
         new MediaByteSource(_loader, url, SubresourceCookies(document), PolicyFor(document, element), document.Url.Href, type,
             cancellationToken);
+
+    /// <summary>
+    /// The open attribute of a details element changed (HTML 4.11.1): opening closes the open details elements of its name
+    /// group, the next frame lays out again, and a toggle event is queued; changes before it fires fold into one event
+    /// with the first old state.
+    /// </summary>
+    private void DetailsOpenChanged(Element details, bool open)
+    {
+        _page.RequestFrame();
+        if (_pendingToggles.TryAdd(details, open ? "closed" : "open"))
+        {
+            QueueToggle(details);
+        }
+
+        if (open)
+        {
+            foreach (var other in Details.OpenOfGroup(details))
+            {
+                other.RemoveAttribute("open");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Queues the toggle task of <paramref name="details"/> (its old state is in the pending toggles): it fires toggle with
+    /// the old state and the state the element has when the task runs, then runs the microtasks.
+    /// </summary>
+    private void QueueToggle(Element details)
+    {
+        void Fire()
+        {
+            if (!_pendingToggles.Remove(details, out var oldState) || details.OwnerDocument != Document)
+            {
+                return;
+            }
+
+            details.DispatchEvent(new ToggleEvent("toggle")
+            {
+                IsTrusted = true, OldState = oldState, NewState = details.HasAttribute("open") ? "open" : "closed",
+            });
+            _scripts?.RunMicrotasks();
+        }
+
+        if (SynchronizationContext.Current is { } sync)
+        {
+            sync.Post(static state => ((Action)state!)(), (Action)Fire);
+        }
+        else
+        {
+            Fire();
+        }
+    }
 
     /// <summary>A media element task: fires the simple event <paramref name="type"/> at the element, then runs the microtasks.</summary>
     internal void FireMediaEvent(Element element, string type)

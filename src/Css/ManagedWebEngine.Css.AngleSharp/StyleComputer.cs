@@ -533,6 +533,8 @@ internal static partial class StyleComputer
                 return Enum<Appearance>(value) is { } appearance ? s with { Appearance = appearance } : s;
             case PropertyId.UserSelect:
                 return Enum<UserSelect>(value) is { } userSelect ? s with { UserSelect = userSelect } : s;
+            case PropertyId.PointerEvents:
+                return Enum<PointerEvents>(value) is { } pointerEvents ? s with { PointerEvents = pointerEvents } : s;
             case >= PropertyId.TransitionProperty and <= PropertyId.AnimationDelay when value is CssList { Items.Count: > 0 } list:
                 return ApplyAnimationProperty(s, property, list.Items);
             default:
@@ -749,6 +751,7 @@ internal static partial class StyleComputer
         PropertyId.FontKerning => s with { FontKerning = source.FontKerning },
         PropertyId.Appearance => s with { Appearance = source.Appearance },
         PropertyId.UserSelect => s with { UserSelect = source.UserSelect },
+        PropertyId.PointerEvents => s with { PointerEvents = source.PointerEvents },
         PropertyId.TransitionProperty => s with { TransitionProperty = source.TransitionProperty },
         PropertyId.TransitionDuration => s with { TransitionDuration = source.TransitionDuration },
         PropertyId.TransitionTimingFunction => s with { TransitionTimingFunction = source.TransitionTimingFunction },

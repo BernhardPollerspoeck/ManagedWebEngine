@@ -52,6 +52,12 @@ h4 { margin-top: 1.33em; margin-bottom: 1.33em; font-size: 1.00em; font-weight: 
 h5 { margin-top: 1.67em; margin-bottom: 1.67em; font-size: 0.83em; font-weight: bold; }
 h6 { margin-top: 2.33em; margin-bottom: 2.33em; font-size: 0.67em; font-weight: bold; }
 
+/* 15.5.1 The details and summary elements: a closed details element shows only its summary (the box tree leaves the
+   rest out, also when the details element has no summary and gets the default "Details" legend). */
+details, summary { display: block; }
+details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside; }
+details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+
 /* 15.3.7 Lists */
 dir, dd, dl, dt, menu, ol, ul { display: block; }
 li { display: list-item; }

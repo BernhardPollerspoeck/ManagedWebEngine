@@ -88,6 +88,7 @@ public sealed record ComputedStyle
             CustomProperties = parent.CustomProperties,
             Cursor = parent.Cursor,
             UserSelect = parent.UserSelect,
+            PointerEvents = parent.PointerEvents,
         };
     }
 
@@ -103,7 +104,7 @@ public sealed record ComputedStyle
             or PropertyId.TextShadow or PropertyId.Cursor
             or PropertyId.FontStretch or PropertyId.FontVariantCaps or PropertyId.FontVariantNumeric
             or PropertyId.FontVariantLigatures or PropertyId.FontFeatureSettings or PropertyId.FontKerning
-            or PropertyId.UserSelect => true,
+            or PropertyId.UserSelect or PropertyId.PointerEvents => true,
         _ => false,
     };
 
@@ -554,6 +555,13 @@ public sealed record ComputedStyle
     /// </summary>
     public UserSelect UserSelect { get; init; }
 
+    /// <summary>
+    /// Inherited: none takes the box and its text out of hit testing (mouse events, hover, cursor, link clicks,
+    /// elementFromPoint), so the point goes to what is painted below; a descendant with auto is hit again. The SVG values
+    /// compute to auto (none stays none).
+    /// </summary>
+    public PointerEvents PointerEvents { get; init; }
+
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
         public IReadOnlyList<string> Items { get; } = items;
@@ -845,7 +853,8 @@ public enum UnicodeBidi : byte { Normal, Embed, Isolate, BidiOverride, IsolateOv
 
 public enum BackgroundRepeat : byte { Repeat, RepeatX, RepeatY, NoRepeat, Space, Round }
 
-public enum ListStyleType : byte { None, Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman }
+/// <summary>The list-style-type keywords; disclosure-open and disclosure-closed are the triangles of a details element's summary.</summary>
+public enum ListStyleType : byte { None, Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, DisclosureOpen, DisclosureClosed }
 
 public enum ListStylePosition : byte { Outside, Inside }
 
@@ -880,3 +889,6 @@ public enum Appearance : byte { Auto, None }
 
 /// <summary>user-select: auto and text make text selectable, none excludes it, all selects the element as a whole.</summary>
 public enum UserSelect : byte { Auto, Text, None, All }
+
+/// <summary>pointer-events: auto is hit as painted, none is never the target of a pointer.</summary>
+public enum PointerEvents : byte { Auto, None }
