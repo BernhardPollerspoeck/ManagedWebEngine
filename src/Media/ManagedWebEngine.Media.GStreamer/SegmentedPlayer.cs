@@ -376,7 +376,12 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
             inner.Muted = _muted;
         }
 
-        old?.Dispose();
+        // Off the calling thread: a reopen runs on the old player's event thread, which its Dispose joins.
+        if (old is not null)
+        {
+            ThreadPool.QueueUserWorkItem(static player => player.Dispose(), old, preferLocal: false);
+        }
+
         inner.EventRaised += (_, @event) => OnInner(generation, inner, @event);
         inner.Load();
     }

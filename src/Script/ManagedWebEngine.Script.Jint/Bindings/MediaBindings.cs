@@ -11,7 +11,9 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// HTMLMediaElement, HTMLVideoElement and HTMLAudioElement of a realm with a document (#1202): the attributes, methods and
 /// constants of the standard on the host's media state (<see cref="IScriptHost.GetMediaState"/>,
 /// <see cref="IScriptHost.MediaCommand"/>), with MediaError and TimeRanges. The interfaces are written in JavaScript
-/// (<see cref="Source"/>); the events come from the host as tasks.
+/// (<see cref="Source"/>); the events come from the host as tasks. Media Source Extensions (#1205): MediaSource, SourceBuffer,
+/// SourceBufferList and <c>URL.createObjectURL(mediaSource)</c> over the host's media source
+/// (<see cref="IScriptHost.CreateMediaSource"/>, <see cref="IScriptHost.CreateObjectUrl"/>); bytes cross as binary strings.
 /// </summary>
 internal sealed class MediaBindings
 {

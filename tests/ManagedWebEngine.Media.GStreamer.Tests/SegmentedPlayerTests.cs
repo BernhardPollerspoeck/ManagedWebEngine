@@ -79,7 +79,7 @@ public sealed class SegmentedPlayerTests
 
         // A new snapshot with both segments, opened at the end of the first one and playing on.
         Assert.Equal(2, players.Count);
-        Assert.True(players[0].Disposed);
+        Assert.True(SpinWait.SpinUntil(() => players[0].Disposed, TimeSpan.FromSeconds(5)), "The first snapshot's player was not disposed.");
         Assert.Equal(2, players[1].Fragments);
         Assert.Equal(["Seek 1", "Play"], players[1].Calls);
         Assert.DoesNotContain(MediaPlayerEventKind.Ended, events);
@@ -216,7 +216,9 @@ public sealed class SegmentedPlayerTests
 
         public List<string> Calls { get; } = [];
 
-        public bool Disposed { get; private set; }
+        private volatile bool _disposed;
+
+        public bool Disposed => _disposed;
 
         public double Rate { get; set; } = 1;
 
@@ -257,6 +259,6 @@ public sealed class SegmentedPlayerTests
 
         public void End() => EventRaised?.Invoke(this, new MediaPlayerEvent(MediaPlayerEventKind.Ended));
 
-        public void Dispose() => Disposed = true;
+        public void Dispose() => _disposed = true;
     }
 }
