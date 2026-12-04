@@ -27,6 +27,7 @@ gallery=(
   "grid/spanning-items.html|grid.png|--width 1024 --height 100 --scale 2 --full-page"
   "canvas/chart.html|canvas.png|--width 1024 --height 100 --scale 2 --full-page"
   "webgpu/cube.html|webgpu.png|--width 1024 --height 100 --scale 2 --full-page"
+  "transforms/3d.html|transforms-3d.png|--width 1024 --height 100 --scale 2 --full-page"
 )
 
 failed=0

@@ -38,6 +38,8 @@ tests/update-readme-images.sh
 | **Bidirectional text:** Hebrew and Arabic shaped with HarfBuzz, own UAX #9 bidi, `dir`, `bdo` and `bdi` (`bidi/mixed`) | **CSS grid:** explicit lines, spans, sparse and dense auto-placement, item alignment (`grid/spanning-items`) |
 | ![A bar chart and a line chart drawn on a 2D canvas](docs/images/canvas.png) | ![A textured cube rendered with WebGPU](docs/images/webgpu.png) |
 | **2D canvas:** a bar, a line and a doughnut chart drawn by a script, with gradients, dashed lines, shadows and text (`canvas/chart`) | **WebGPU:** a textured cube with a depth buffer, its matrix filled by a compute pass, through wgpu-native (`webgpu/cube`) |
+| ![3D transforms: a flip card, a perspective row and a tilted hero](docs/images/transforms-3d.png) | |
+| **3D transforms:** a flip card with `preserve-3d` and hidden back faces, a row in `perspective`, a tilted hero image (`transforms/3d`) | |
 
 ## What works today
 
@@ -143,7 +145,7 @@ Snapshot of the committed baselines as of 2026-12-04:
 | Suite | Passed | Runs in |
 |---|---|---|
 | [html5lib tree construction](tests/data/html5lib-tests) | **1704 of 1784** (95.5 %) | every run |
-| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, values; the reftests of `dom/` and `html/dom`, scripts included) | **3575 of 9334** (38.3 %) | every run |
+| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, transforms, values; the reftests of `dom/` and `html/dom`, scripts included) | **4135 of 10040** (41.2 %) | every run |
 | [WPT testharness.js](tests/data/wpt), `dom/events` (its `.any.js` and `.window.js` tests included) | **0 of 176** subtests (0.0 %) | every run |
 | [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone and BroadcastChannel | **0 of 5240** subtests (0.0 %) | nightly only |
 | [test262](tests/data/test262) (`language` and `built-ins`) | **44859 of 46373** (96.7 %) | nightly only |
