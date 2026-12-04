@@ -69,6 +69,12 @@ public sealed class Document : Node
     /// <summary>Set by the parser (quirks).</summary>
     public DocumentMode Mode { get; set; }
 
+    /// <summary>
+    /// The language of the HTTP Content-Language header when it names exactly one (the pragma-set default language, HTML
+    /// 3.2.6.2), for :lang() on elements without a lang attribute (#1234); null otherwise. Set by Core when it loads the document.
+    /// </summary>
+    public string? ContentLanguage { get; set; }
+
     public DocumentType? Doctype
     {
         get
