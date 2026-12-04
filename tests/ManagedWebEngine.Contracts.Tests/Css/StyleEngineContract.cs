@@ -384,6 +384,32 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Counters_quotes_list_style_image_and_marker_content_are_computed()
+    {
+        var (document, body) = Page();
+        var list = Add(document, body, "ol");
+        list.SetAttribute("start", "5");
+        var item = Add(document, list, "li");
+        item.SetAttribute("value", "9");
+        var q = Add(document, body, "q");
+
+        Update(document, """
+            li { counter-increment: step 2; list-style: inside linear-gradient(red, blue); }
+            li::marker { content: counters(list-item, ".", lower-roman) ") "; }
+            q { quotes: "<" ">"; }
+            """);
+
+        Assert.Equal([new CounterChange("list-item", 4)], Style(list).CounterReset);
+        Assert.Equal([new CounterChange("step", 2)], Style(item).CounterIncrement);
+        Assert.Equal([new CounterChange("list-item", 9)], Style(item).CounterSet);
+        Assert.IsType<Gradient>(Style(item).ListStyleImage);
+        Assert.Equal(ListStylePosition.Inside, Style(item).ListStylePosition);
+        Assert.Equal([new CounterContent("list-item", ".", ListStyleType.LowerRoman), new ContentString(") ")], ElementStyle.Of(item)!.Marker!.Content!);
+        Assert.Equal(["<", ">"], Style(q).Quotes!);
+        Assert.Equal([new QuoteContent(QuoteKind.Open)], ElementStyle.Of(q)!.Before!.Content!);
+    }
+
+    [Fact]
     public void Before_and_after_get_a_style_only_with_string_content()
     {
         var (document, body) = Page();
@@ -392,7 +418,7 @@ public abstract class StyleEngineContract
 
         Update(document, "p::before { content: \"» \"; color: red } div::after { color: red }");
 
-        Assert.Equal("» ", ElementStyle.Of(p)!.Before!.Content);
+        Assert.Equal([new ContentString("» ")], ElementStyle.Of(p)!.Before!.Content!);
         Assert.Equal(new Color(255, 0, 0, 255), ElementStyle.Of(p)!.Before!.Color);
         Assert.Null(ElementStyle.Of(p)!.After);
         Assert.Null(ElementStyle.Of(div)!.After);
