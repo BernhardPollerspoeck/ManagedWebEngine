@@ -69,6 +69,24 @@ public sealed class ChangeNotificationTests
     }
 
     [Fact]
+    public void Image_source_changes_of_html_img_elements_are_reported()
+    {
+        var (document, _, _, body) = TestDocuments.CreateHtml();
+        var changed = new List<string>();
+        document.ImageSourceChanged = element => changed.Add(element.LocalName + " " + element.GetAttribute("src"));
+        var img = (Element)body.AppendChild(document.CreateElement("img"));
+        var div = (Element)body.AppendChild(document.CreateElement("div"));
+
+        img.SetAttribute("src", "a.png");
+        img.SetAttribute("alt", "not a source");
+        img.SetAttribute("srcset", "b.png 2x");
+        div.SetAttribute("src", "c.png");
+        img.RemoveAttribute("src");
+
+        Assert.Equal(["img a.png", "img a.png", "img "], changed);
+    }
+
+    [Fact]
     public void Listener_is_called_after_each_mutation()
     {
         var (document, _, _, body) = TestDocuments.CreateHtml();

@@ -13,12 +13,29 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
         get
         {
             var specificity = SpecificityOf(Compounds);
+            if (Slotted is not null)
+            {
+                specificity = Add(specificity, Add(new Specificity(0, 0, 1), MaxOf(Slotted)));
+            }
+
             return PseudoElement == PseudoElement.None ? specificity : specificity with { Types = specificity.Types + 1 };
         }
     }
 
-    /// <summary>None, Before, After (design Q7), Selection (#1183), Marker (#1237); set by the parser for a trailing pseudo-element.</summary>
+    /// <summary>None, Before, After (design Q7), Selection (#1183), Backdrop (#1236), Placeholder (#1234), Marker (#1237); set by the parser for a trailing pseudo-element.</summary>
     public PseudoElement PseudoElement { get; init; }
+
+    /// <summary>
+    /// The leading combinator of a relative selector in the argument of :has() (#1234), which joins the :has() element (the
+    /// anchor) and <c>Compounds[0]</c>: descendant for <c>:has(img)</c>, child for <c>:has(&gt; img)</c>. Null for every other selector.
+    /// </summary>
+    public Combinator? Leading { get; init; }
+
+    /// <summary>
+    /// The argument of <c>::slotted()</c> (CSS Scoping 3.2.2), null without: the selector then matches an element slotted
+    /// into a slot the compounds match, if the element matches the argument.
+    /// </summary>
+    public SelectorList? Slotted { get; init; }
 
     private static Specificity SpecificityOf(IReadOnlyList<CompoundSelector> compounds)
     {
@@ -44,8 +61,9 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
     private static Specificity SpecificityOf(PseudoClassSelector pseudo) => pseudo.Kind switch
     {
         PseudoClass.Where => default,
-        PseudoClass.Is or PseudoClass.Not => MaxOf(pseudo.Argument),
-        PseudoClass.NthChild or PseudoClass.NthLastChild => Add(new Specificity(0, 1, 0), MaxOf(pseudo.Argument)),
+        PseudoClass.Is or PseudoClass.Not or PseudoClass.Has => MaxOf(pseudo.Argument),
+        PseudoClass.NthChild or PseudoClass.NthLastChild or PseudoClass.Host or PseudoClass.HostContext =>
+            Add(new Specificity(0, 1, 0), MaxOf(pseudo.Argument)),
         _ => new Specificity(0, 1, 0),
     };
 
@@ -85,8 +103,15 @@ public sealed record ClassSelector(string ClassName) : SimpleSelector;
 
 public sealed record AttributeSelector(string LocalName, AttributeMatch Match, string? Value, bool CaseInsensitive) : SimpleSelector;
 
-/// <summary>:not(), :is(), :where(), :nth-child(an+b of S) carry their argument.</summary>
-public sealed record PseudoClassSelector(PseudoClass Kind, NthPattern? Nth, SelectorList? Argument) : SimpleSelector;
+/// <summary>
+/// :not(), :is(), :where(), :has() (relative selectors, see <see cref="ComplexSelector.Leading"/>) and :nth-child(an+b of S)
+/// carry their argument; :lang() and :dir() carry their identifiers in <see cref="Values"/>.
+/// </summary>
+public sealed record PseudoClassSelector(PseudoClass Kind, NthPattern? Nth, SelectorList? Argument) : SimpleSelector
+{
+    /// <summary>The language ranges of :lang() (unquoted, as written) or the direction of :dir() (ltr, rtl); null for the others.</summary>
+    public IReadOnlyList<string>? Values { get; init; }
+}
 
 public enum AttributeMatch : byte { Exists, Equals, Includes, DashMatch, Prefix, Suffix, Substring }
 
@@ -94,7 +119,19 @@ public enum PseudoClass : byte
 {
     Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus,
-    FocusVisible, FocusWithin, Unknown,
+    FocusVisible, FocusWithin, Modal, PopoverOpen, Defined,
+
+    /// <summary><c>:host</c> and <c>:host(compound)</c> (CSS Scoping 3.2.1): the shadow host, from its shadow tree's rules.</summary>
+    Host,
+
+    /// <summary><c>:host-context(compound)</c>: the shadow host, if it or a shadow-including ancestor matches the argument.</summary>
+    HostContext,
+
+    Unknown,
+
+    // #1234: form states, :target, :lang(), :dir() and :has().
+    Checked, Indeterminate, Default, Disabled, Enabled, Required, Optional, ReadOnly, ReadWrite, PlaceholderShown, Valid,
+    Invalid, InRange, OutOfRange, UserValid, UserInvalid, Target, Lang, Dir, Has,
 }
 
 /// <summary>an+b.</summary>
@@ -114,7 +151,7 @@ public readonly record struct Specificity(int Ids, int Classes, int Types) : ICo
     }
 }
 
-public enum PseudoElement : byte { None, Before, After, Selection, Unknown, Marker }
+public enum PseudoElement : byte { None, Before, After, Selection, Backdrop, Unknown, Placeholder, Marker }
 
 /// <summary>Empty = all.</summary>
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);

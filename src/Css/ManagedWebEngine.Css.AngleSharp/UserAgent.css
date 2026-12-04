@@ -4,6 +4,7 @@
 /* 15.3.1 Hidden elements */
 area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script, style, template, title { display: none; }
 [hidden] { display: none; }
+slot { display: contents; }
 
 /* 15.3.2 The page */
 html, body { display: block; }
@@ -51,6 +52,12 @@ h3 { margin-top: 1.00em; margin-bottom: 1.00em; font-size: 1.17em; font-weight: 
 h4 { margin-top: 1.33em; margin-bottom: 1.33em; font-size: 1.00em; font-weight: bold; }
 h5 { margin-top: 1.67em; margin-bottom: 1.67em; font-size: 0.83em; font-weight: bold; }
 h6 { margin-top: 2.33em; margin-bottom: 2.33em; font-size: 0.67em; font-weight: bold; }
+
+/* 15.5.1 The details and summary elements: a closed details element shows only its summary (the box tree leaves the
+   rest out, also when the details element has no summary and gets the default "Details" legend). */
+details, summary { display: block; }
+details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside; }
+details[open] > summary:first-of-type { list-style-type: disclosure-open; }
 
 /* 15.3.7 Lists */
 dir, dd, dl, dt, menu, ol, ul { display: block; }
@@ -112,6 +119,8 @@ input[type=submit], input[type=reset], input[type=button], button { padding: 1px
 input[disabled], select[disabled], textarea[disabled], button[disabled] { color: #6d6d6d; border-color: #c4c4c4; }
 input[disabled], select[disabled], textarea[disabled] { background-color: #fafafa; }
 button[disabled], input[type=submit][disabled], input[type=reset][disabled], input[type=button][disabled] { background-color: #f4f4f4; }
+/* The placeholder text of a text control (#1234) */
+input::placeholder, textarea::placeholder { color: #757575; }
 
 /* 15.3.5 Bidirectional text (dir="auto" and bdi without dir: plaintext isolates find their direction from their content) */
 [dir=ltr] { direction: ltr; }
@@ -120,3 +129,15 @@ button[disabled], input[type=submit][disabled], input[type=reset][disabled], inp
 [dir=auto], bdi { unicode-bidi: plaintext; }
 bdi[dir=ltr], bdi[dir=rtl] { unicode-bidi: isolate; }
 bdo, bdo[dir] { unicode-bidi: isolate-override; }
+
+/* 15.3.12 The dialog element, 15.3.13 the popover attribute and the top layer (#1236), with left/right/top/bottom for the
+   logical insets. Canvas and CanvasText are white and black here. */
+dialog:not([open]) { display: none; }
+dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em; background-color: white; color: black; }
+dialog:modal { position: fixed; overflow: auto; top: 0; bottom: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
+dialog::backdrop { background-color: rgba(0, 0, 0, 0.1); }
+[popover]:not(:popover-open):not(dialog[open]) { display: none; }
+dialog:popover-open { display: block; }
+[popover] { position: fixed; left: 0; right: 0; top: 0; bottom: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: black; background-color: white; }
+:popover-open::backdrop { position: fixed; left: 0; right: 0; top: 0; bottom: 0; background-color: transparent; }
+::backdrop { position: fixed; left: 0; right: 0; top: 0; bottom: 0; }

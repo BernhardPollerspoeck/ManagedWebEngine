@@ -226,7 +226,7 @@ internal static partial class DeclarationMapper
     // The list-style-type keywords the engine knows (none excluded).
     private static Keyword? ListStyleKeyword(Keyword keyword) => keyword is Keyword.Disc or Keyword.Circle or Keyword.Square
         or Keyword.Decimal or Keyword.LowerAlpha or Keyword.UpperAlpha or Keyword.LowerLatin or Keyword.UpperLatin
-        or Keyword.LowerRoman or Keyword.UpperRoman ? keyword : null;
+        or Keyword.LowerRoman or Keyword.UpperRoman or Keyword.DisclosureOpen or Keyword.DisclosureClosed ? keyword : null;
 
     // A <custom-ident> that may name a counter: not a CSS-wide keyword, not "none".
     private static bool IsCounterName(string name) =>

@@ -101,7 +101,7 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
     /// The canvas's WebGL context, created with <paramref name="attributes"/> on the first call; resized when its size
     /// attributes changed. Null without a backend, when the platform made no context, or for a canvas with a 2D surface or a WebGPU context.
     /// </summary>
-    public IWebGlContext? GetOrCreateWebGl(Element canvas, WebGlContextAttributes attributes)
+    public IWebGlContext? GetOrCreateWebGl(Element canvas, WebGlContextAttributes attributes, bool webgl2 = false)
     {
         if (webGl is null || _surfaces.TryGetValue(canvas, out _) || _gpuContexts.TryGetValue(canvas, out _))
         {
@@ -131,7 +131,7 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
             _webGlOrder.RemoveAt(0);
         }
 
-        context = webGl.CreateContext(width, height, attributes);
+        context = webgl2 ? webGl.CreateContext2(width, height, attributes) : webGl.CreateContext(width, height, attributes);
         if (context is not null)
         {
             _webGlOrder.Add(new WeakReference<IWebGlContext>(context));

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Shadow DOM: a card component</title>
+<style>
+  body { margin: 20px; font-family: sans-serif; background: #f4f4f4; }
+  /* The document's rules do not reach into the card's shadow tree: this would turn its title red. */
+  h2 { color: red; }
+  /* Outer rules win over the card's :host and ::slotted rules. */
+  #second { width: 260px; }
+  .note { margin: 0; }
+  #status { width: 200px; height: 40px; margin-top: 16px; background: #c00; color: white; padding: 4px 8px; }
+</style>
+</head>
+<body>
+<demo-card id="first">
+  <span slot="title">Named slot</span>
+  <p class="note">Default slot: light DOM text, styled by ::slotted().</p>
+</demo-card>
+<demo-card id="second">
+  <span slot="title">Second card</span>
+  <p class="note">Narrower: the document's width wins over :host.</p>
+</demo-card>
+<div id="status">waiting</div>
+<script>
+  for (const host of document.querySelectorAll('demo-card')) {
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `
+      <style>
+        :host { display: inline-block; vertical-align: top; width: 300px; margin: 0 12px 12px 0; background: white;
+                border: 2px solid #3060c0; border-radius: 8px; }
+        :host(#second) { border-color: #208040; }
+        h2 { margin: 0; padding: 8px 12px; background: #3060c0; color: white; font-size: 18px; }
+        :host(#second) h2 { background: #208040; }
+        .body { padding: 8px 12px; }
+        ::slotted(p) { color: #303030; font-style: italic; }
+        ::slotted([slot=title]) { text-decoration: underline; }
+        button { margin: 0 12px 12px; width: 120px; height: 32px; }
+      </style>
+      <h2><slot name="title">Untitled</slot></h2>
+      <div class="body"><slot></slot></div>
+      <button id="action">Click me</button>`;
+  }
+  // Retargeting: a click on the button inside the shadow tree reaches the document with the host as its target.
+  document.addEventListener('click', event => {
+    const path = event.composedPath();
+    const status = document.getElementById('status');
+    const ok = event.target.id === 'first' && path[0].id === 'action' && path.includes(document.getElementById('first').shadowRoot);
+    status.textContent = ok ? 'retargeted to #first' : 'wrong target: ' + (event.target && event.target.id);
+    status.style.background = ok ? 'green' : '#c00';
+  });
+</script>
+</body>
+</html>

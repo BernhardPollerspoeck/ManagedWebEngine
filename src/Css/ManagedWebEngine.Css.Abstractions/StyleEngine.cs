@@ -20,6 +20,14 @@ public interface IStyleEngine
     void UpdateStyles(Document document, in StyleEnvironment environment);
 
     /// <summary>
+    /// Sets the author style sheets of a shadow tree (CSS Scoping 3): its <c>&lt;style&gt;</c> and
+    /// <c>&lt;link rel=stylesheet&gt;</c> sheets in tree order, then its adopted sheets. They style the shadow tree, its host
+    /// (<c>:host</c>) and the elements slotted into its slots (<c>::slotted()</c>); the document's sheets do not reach into it.
+    /// Marks the host's subtree dirty. No default implementation: an engine without it would leave every shadow tree unstyled.
+    /// </summary>
+    void SetShadowStyleSheets(ShadowRoot root, IReadOnlyList<StyleSheet> sheets);
+
+    /// <summary>
     /// Sets the filter of the document's style attributes (the document's Content Security Policy, style-src-attr): the
     /// cascade applies an element's <c>style</c> attribute only while <paramref name="allow"/> returns true for the element and
     /// the attribute's text. Null (the default) applies every style attribute. Marks the document's styles dirty.
@@ -41,6 +49,20 @@ public interface IStyleEngine
     /// timeline calls it right after <see cref="UpdateStyles"/>, while the element's style is still its own.
     /// </summary>
     IReadOnlyList<ComputedKeyframe> ResolveKeyframes(Element element, string name) => [];
+
+    /// <summary>
+    /// The query containers of the document (elements whose computed container-type is not normal) after the last
+    /// <see cref="UpdateStyles"/> (#1242). Empty for a page without containers, so the pipeline pays nothing for it.
+    /// </summary>
+    IReadOnlyCollection<Element> GetQueryContainers(Document document) => [];
+
+    /// <summary>
+    /// Hands the content-box sizes (CSS px) of the query containers from the last layout to the cascade (#1242): @container
+    /// rules and the container query units of a container's descendants are evaluated against them. Marks the subtrees of
+    /// the containers whose size changed dirty and returns true if styles must be updated again (and then laid out again);
+    /// false if nothing depends on the changed sizes.
+    /// </summary>
+    bool SetContainerSizes(Document document, IReadOnlyDictionary<Element, Size> sizes) => false;
 
     /// <summary>
     /// True if the media query list matches the environment, evaluated as the cascade evaluates <c>@media</c> (for
@@ -91,8 +113,8 @@ public readonly record struct SelectionStyle(Color? Color, Color? BackgroundColo
 /// <summary>The content of <see cref="Element.StyleData"/>.</summary>
 public sealed class ElementStyle
 {
-    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null,
-        ComputedStyle? marker = null)
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null, ComputedStyle? placeholder = null,
+        ComputedStyle? backdrop = null, ComputedStyle? marker = null)
     {
         Marker = marker;
         ArgumentNullException.ThrowIfNull(style);
@@ -100,6 +122,8 @@ public sealed class ElementStyle
         Before = before;
         After = after;
         Selection = selection;
+        Placeholder = placeholder;
+        Backdrop = backdrop;
     }
 
     public ComputedStyle Style { get; }
@@ -115,6 +139,14 @@ public sealed class ElementStyle
 
     /// <summary>::selection of this element's text: only what a ::selection rule sets; null if no such rule matches (#1183).</summary>
     public SelectionStyle? Selection { get; }
+
+    /// <summary>
+    /// ::placeholder of a text control with a placeholder attribute (#1234): the style its placeholder text is drawn in
+    /// (inherits from the control); null for other elements.
+    /// </summary>
+    public ComputedStyle? Placeholder { get; }
+    /// <summary>::backdrop of an element in the document's top layer (#1236); null outside the top layer or with display none.</summary>
+    public ComputedStyle? Backdrop { get; }
 
     /// <summary>Typed read of the slot, no interface call.</summary>
     public static ElementStyle? Of(Element element) => element.StyleData as ElementStyle;

@@ -85,17 +85,15 @@ public sealed class PaintPhase : IPaintPhase
                 result.Add(new PushTransform(matrix));
             }
 
-            if (layer.Opacity < 1)
+            if (layer.Backdrop is { } backdrop)
             {
-                result.Add(new PushOpacity(layer.Opacity));
+                result.Add(backdrop);
             }
 
+            var groups = Groups(layer.BlendMode, layer.Opacity, layer.Filter, layer.Isolated);
+            result.AddRange(groups);
             result.AddRange(Inline(layer.Items, layers));
-            if (layer.Opacity < 1)
-            {
-                result.Add(new PopOpacity());
-            }
-
+            result.AddRange(Pops(groups));
             if (layer.Transform is not null)
             {
                 result.Add(new PopTransform());
@@ -103,6 +101,51 @@ public sealed class PaintPhase : IPaintPhase
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The groups of a stacking context, outermost first (#1238): its blend mode, its opacity, its filter (applied first,
+    /// so opacity and blending take the filtered result), or an isolated group when <paramref name="isolated"/> and there
+    /// is none of them.
+    /// </summary>
+    internal static List<DisplayItem> Groups(PaintBlendMode blend, float opacity, IReadOnlyList<FilterOperation> filters, bool isolated)
+    {
+        var groups = new List<DisplayItem>(3);
+        if (blend != PaintBlendMode.Normal)
+        {
+            groups.Add(new PushBlend(blend));
+        }
+
+        if (opacity < 1)
+        {
+            groups.Add(new PushOpacity(opacity));
+        }
+
+        if (filters.Count > 0)
+        {
+            groups.Add(new PushFilter(filters));
+        }
+
+        if (isolated && groups.Count == 0)
+        {
+            groups.Add(new PushBlend(PaintBlendMode.Normal));
+        }
+
+        return groups;
+    }
+
+    /// <summary>The pops of <paramref name="groups"/>, innermost first.</summary>
+    internal static IEnumerable<DisplayItem> Pops(List<DisplayItem> groups)
+    {
+        for (var i = groups.Count - 1; i >= 0; i--)
+        {
+            yield return groups[i] switch
+            {
+                PushBlend => new PopBlend(),
+                PushOpacity => new PopOpacity(),
+                _ => new PopFilter(),
+            };
+        }
     }
 
     public DisplayList? UpdateLayers(DisplayList previous, IReadOnlyDictionary<LayerId, ComputedStyle> styles)
@@ -118,17 +161,19 @@ public sealed class PaintPhase : IPaintPhase
                 continue;
             }
 
-            // The properties as PaintStackingContext computes them; a change that adds or removes the transform or the opacity
-            // group changes the painted items (and maybe the stacking), so it needs a new paint.
+            // The properties as PaintStackingContext computes them; a change that adds or removes the transform, the opacity
+            // or the filter group changes the painted items (and maybe the stacking), so it needs a new paint.
             var layer = layers[i];
             var transform = Transforms.Of(style, layer.Bounds);
             var opacity = Math.Clamp(style.Opacity, 0, 1);
-            if (transform.HasValue != layer.Transform.HasValue || opacity < 1 != layer.Opacity < 1)
+            var filter = Effects.Filters(style.Filter);
+            if (transform.HasValue != layer.Transform.HasValue || opacity < 1 != layer.Opacity < 1
+                || filter.Count > 0 != layer.Filter.Count > 0)
             {
                 return null;
             }
 
-            layers[i] = layer with { Transform = transform, Opacity = opacity };
+            layers[i] = layer with { Transform = transform, Opacity = opacity, Filter = filter };
             updated++;
         }
 
@@ -193,6 +238,20 @@ public sealed class PaintPhase : IPaintPhase
             var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
             var transform = Transforms.Of(box, borderBox);
             var opacity = Math.Clamp(box.Style.Opacity, 0, 1);
+            var filter = Effects.Filters(box.Style.Filter);
+            var blend = Effects.Blend(box.Style.MixBlendMode);
+            var backdrop = box.Style.BackdropFilter.Count > 0
+                ? new DrawBackdrop(borderBox, Radii(box.Style, box.Size), Effects.Filters(box.Style.BackdropFilter))
+                : null;
+            var inner = WithOwnDecoration(decorations, box.Style);
+            var layers = StackingContexts.Collect(box, position, inner, scroll, offsets, view);
+
+            // An isolated group (Compositing and Blending 1, §3.2): every stacking context with a blended child, and isolation:
+            // isolate. The root stacking context (painted before any outline list exists) is the root group already.
+            var isolated = _outlines is not null
+                && (box.Style.Isolation == Isolation.Isolate
+                    || ((IEnumerable<StackingEntry>)[.. layers.Negative, .. layers.Zero, .. layers.Positive])
+                        .Any(entry => entry.IsStackingContext && entry.Box.Style.MixBlendMode != BlendMode.Normal));
 
             // A layer of its own: its items go into the layer, its transform and opacity become the layer's properties, and
             // the compositor draws them around its items in the place of the DrawLayer.
@@ -206,6 +265,7 @@ public sealed class PaintPhase : IPaintPhase
                 layer = null;
             }
             var outerItems = Items;
+            List<DisplayItem> groups = [];
             if (layer is not null)
             {
                 Items = [];
@@ -217,10 +277,13 @@ public sealed class PaintPhase : IPaintPhase
                     Items.Add(new PushTransform(matrix));
                 }
 
-                if (opacity < 1)
+                if (backdrop is not null)
                 {
-                    Items.Add(new PushOpacity(opacity));
+                    Items.Add(backdrop);
                 }
+
+                groups = Groups(blend, opacity, filter, isolated);
+                Items.AddRange(groups);
             }
 
             var savedClips = _clips;
@@ -230,8 +293,6 @@ public sealed class PaintPhase : IPaintPhase
             _outlines = [];
             _outerClips = [];
 
-            var inner = WithOwnDecoration(decorations, box.Style);
-            var layers = StackingContexts.Collect(box, position, inner, scroll, offsets, view);
             PaintBoxDecorations(box, position);
             PaintScrollbars(box, position);
             PaintEntries(layers.Negative);
@@ -254,17 +315,22 @@ public sealed class PaintPhase : IPaintPhase
             _outerClips = savedOuterClips;
             if (layer is { } layerId)
             {
-                Layers.Add(new CompositorLayer(layerId, Items) { Bounds = borderBox, Transform = transform, Opacity = opacity });
+                Layers.Add(new CompositorLayer(layerId, Items)
+                {
+                    Bounds = borderBox,
+                    Transform = transform,
+                    Opacity = opacity,
+                    Filter = filter,
+                    BlendMode = blend,
+                    Backdrop = backdrop,
+                    Isolated = isolated,
+                });
                 Items = outerItems;
                 Items.Add(new DrawLayer(layerId));
                 return;
             }
 
-            if (opacity < 1)
-            {
-                Items.Add(new PopOpacity());
-            }
-
+            Items.AddRange(Pops(groups));
             if (transform is not null)
             {
                 Items.Add(new PopTransform());

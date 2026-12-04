@@ -17,6 +17,9 @@ internal static partial class StyleComputer
     public static ComputedStyle Compute(Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context, bool isPseudo)
     {
         var environment = context.Environment;
+
+        // The cq units of this style refer to the containers above the element; a pseudo-element's own element can be one.
+        context.ContainerQueryStart = isPseudo ? element : element.ParentElement;
         var parentStyle = parent ?? (ComputedStyle.Initial with { FontSize = environment.DefaultFontSizePx });
         var style = parent is null ? parentStyle : ComputedStyle.InheritFrom(parent);
 
@@ -25,19 +28,25 @@ internal static partial class StyleComputer
         var rootFontSize = environment.DefaultFontSizePx;
         if (values.TryGetValue(PropertyId.FontSize, out var fontSizeValue))
         {
-            var fontSize = FontSize(fontSizeValue, parentStyle, isRoot ? rootFontSize : RootFontSize(context, rootFontSize), environment);
+            var fontSize = FontSize(fontSizeValue, parentStyle, new Lengths(parentStyle.FontSize, isRoot ? rootFontSize : RootFontSize(context, rootFontSize), environment)
+            {
+                Context = context,
+            });
             if (fontSize is { } size)
             {
                 style = style with { FontSize = size };
             }
         }
 
-        var lengths = new Lengths(style.FontSize, isRoot ? style.FontSize : RootFontSize(context, rootFontSize), environment);
+        var lengths = new Lengths(style.FontSize, isRoot ? style.FontSize : RootFontSize(context, rootFontSize), environment)
+        {
+            Context = context,
+        };
         float[] borderWidths = [MediumBorder, MediumBorder, MediumBorder, MediumBorder];
         bool[] borderCurrentColor = [true, true, true, true];
         var decorationCurrentColor = true;
         var backgroundCurrentColor = false;
-        CssValue? boxShadow = null, textShadow = null;
+        CssValue? boxShadow = null, textShadow = null, filter = null, backdropFilter = null;
         Dictionary<PropertyId, CssValue>? layerValues = null;
         var outlineWidth = MediumBorder;
         var outlineCurrentColor = true;
@@ -142,6 +151,12 @@ internal static partial class StyleComputer
                 case PropertyId.TextShadow:
                     textShadow = value;
                     break;
+                case PropertyId.Filter:
+                    filter = value;
+                    break;
+                case PropertyId.BackdropFilter:
+                    backdropFilter = value;
+                    break;
                 case PropertyId.OutlineWidth:
                     if (BorderWidth(value, lengths) is { } outline)
                     {
@@ -176,6 +191,17 @@ internal static partial class StyleComputer
         if (textShadow is not null && Shadows(textShadow, lengths, style.Color) is { } textShadows)
         {
             style = style with { TextShadow = textShadows };
+        }
+
+        // Filters too: currentcolor in drop-shadow() is the element's computed color.
+        if (filter is not null && Filters(filter, lengths, style.Color) is { } filters)
+        {
+            style = style with { Filter = filters };
+        }
+
+        if (backdropFilter is not null && Filters(backdropFilter, lengths, style.Color) is { } backdropFilters)
+        {
+            style = style with { BackdropFilter = backdropFilters };
         }
 
         // currentcolor inherits as the keyword (CSS Color 4, §6.4): inherited shadows take this element's own color.
@@ -228,9 +254,10 @@ internal static partial class StyleComputer
     private static float RootFontSize(StyleContext context, float fallback) =>
         context.Root is { } root && ElementStyle.Of(root) is { } rootStyle ? rootStyle.Style.FontSize : fallback;
 
-    private static float? FontSize(CssValue value, ComputedStyle parent, float rootFontSize, StyleEnvironment environment)
+    // The lengths of font-size refer to the parent's font size.
+    private static float? FontSize(CssValue value, ComputedStyle parent, Lengths lengths)
     {
-        var medium = environment.DefaultFontSizePx;
+        var medium = lengths.Environment.DefaultFontSizePx;
         return value switch
         {
             CssKeyword { Value: var keyword } => keyword switch
@@ -247,12 +274,12 @@ internal static partial class StyleComputer
                 _ => null,
             },
             CssPercentage percentage => parent.FontSize * percentage.Value / 100,
-            CssMath math => Math.Max(0, new Lengths(parent.FontSize, rootFontSize, environment).Compute(math.Expression).Resolve(parent.FontSize)),
+            CssMath math => Math.Max(0, lengths.Compute(math.Expression).Resolve(parent.FontSize)),
 
             // Font size is handled before the main loop, so its CSS-wide keywords are resolved here: initial is medium.
             CssWideKeyword { Value: WideKeyword.Initial } => medium,
             CssWideKeyword => parent.FontSize,
-            _ => new Lengths(parent.FontSize, rootFontSize, environment).Px(value) is { } px ? Math.Max(0, px) : null,
+            _ => lengths.Px(value) is { } px ? Math.Max(0, px) : null,
         };
     }
 
@@ -549,6 +576,29 @@ internal static partial class StyleComputer
                 return Enum<Appearance>(value) is { } appearance ? s with { Appearance = appearance } : s;
             case PropertyId.UserSelect:
                 return Enum<UserSelect>(value) is { } userSelect ? s with { UserSelect = userSelect } : s;
+            case PropertyId.PointerEvents:
+                return Enum<PointerEvents>(value) is { } pointerEvents ? s with { PointerEvents = pointerEvents } : s;
+            case PropertyId.MixBlendMode:
+                return Enum<BlendMode>(value) is { } blendMode ? s with { MixBlendMode = blendMode } : s;
+            case PropertyId.Isolation:
+                return Enum<Isolation>(value) is { } isolation ? s with { Isolation = isolation } : s;
+            case PropertyId.ContainerType:
+                return value is CssCustomIdent { Value: var containerType } ? s with
+                {
+                    ContainerType = containerType switch
+                    {
+                        "size" => ContainerType.Size,
+                        "inline-size" => ContainerType.InlineSize,
+                        _ => ContainerType.Normal,
+                    },
+                } : s;
+            case PropertyId.ContainerName:
+                return value switch
+                {
+                    CssKeyword { Value: Keyword.None } => s with { ContainerName = [] },
+                    CssList list => s with { ContainerName = list.Items.OfType<CssCustomIdent>().Select(i => i.Value).ToArray() },
+                    _ => s,
+                };
             case >= PropertyId.TransitionProperty and <= PropertyId.AnimationDelay when value is CssList { Items.Count: > 0 } list:
                 return ApplyAnimationProperty(s, property, list.Items);
             default:
@@ -770,6 +820,13 @@ internal static partial class StyleComputer
         PropertyId.FontKerning => s with { FontKerning = source.FontKerning },
         PropertyId.Appearance => s with { Appearance = source.Appearance },
         PropertyId.UserSelect => s with { UserSelect = source.UserSelect },
+        PropertyId.PointerEvents => s with { PointerEvents = source.PointerEvents },
+        PropertyId.Filter => s with { Filter = source.Filter },
+        PropertyId.BackdropFilter => s with { BackdropFilter = source.BackdropFilter },
+        PropertyId.MixBlendMode => s with { MixBlendMode = source.MixBlendMode },
+        PropertyId.Isolation => s with { Isolation = source.Isolation },
+        PropertyId.ContainerType => s with { ContainerType = source.ContainerType },
+        PropertyId.ContainerName => s with { ContainerName = source.ContainerName },
         PropertyId.TransitionProperty => s with { TransitionProperty = source.TransitionProperty },
         PropertyId.TransitionDuration => s with { TransitionDuration = source.TransitionDuration },
         PropertyId.TransitionTimingFunction => s with { TransitionTimingFunction = source.TransitionTimingFunction },
@@ -1495,6 +1552,82 @@ internal static partial class StyleComputer
         return [.. shadows.Select(shadow => shadow.IsCurrentColor ? shadow with { Color = color } : shadow)];
     }
 
+    /// <summary>
+    /// The functions of filter or backdrop-filter (Filter Effects 1, §13): lengths in px, angles in degrees, percentages as
+    /// factors; grayscale, invert, opacity and sepia clamp to 1. Null if one cannot be computed.
+    /// </summary>
+    private static FilterFunction[]? Filters(CssValue value, Lengths lengths, Color currentColor)
+    {
+        if (value is CssKeyword { Value: Keyword.None })
+        {
+            return [];
+        }
+
+        var items = value is CssList { Separator: ListSeparator.Space } list ? list.Items : [value];
+        var filters = new FilterFunction[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] is not CssFunction { Name: var name, Arguments: var arguments })
+            {
+                return null;
+            }
+
+            FilterFunction? filter = (name, arguments) switch
+            {
+                ("blur", [var radius]) when lengths.Px(radius) is { } px => new FilterFunction(FilterKind.Blur, px),
+                ("hue-rotate", [var angle]) when Degrees(angle) is { } degrees => new FilterFunction(FilterKind.HueRotate, degrees),
+                ("drop-shadow", { Count: 3 or 4 }) => DropShadow(arguments, lengths, currentColor),
+                (_, [var amount]) when FilterAmount(name) is { } kind && Factor(amount) is { } factor =>
+                    new FilterFunction(kind, kind is FilterKind.Grayscale or FilterKind.Invert or FilterKind.Opacity or FilterKind.Sepia
+                        ? Math.Clamp(factor, 0, 1)
+                        : factor),
+                _ => null,
+            };
+            if (filter is null)
+            {
+                return null;
+            }
+
+            filters[i] = filter;
+        }
+
+        return filters;
+    }
+
+    private static FilterKind? FilterAmount(string name) => name switch
+    {
+        "brightness" => FilterKind.Brightness,
+        "contrast" => FilterKind.Contrast,
+        "grayscale" => FilterKind.Grayscale,
+        "invert" => FilterKind.Invert,
+        "opacity" => FilterKind.Opacity,
+        "saturate" => FilterKind.Saturate,
+        "sepia" => FilterKind.Sepia,
+        _ => null,
+    };
+
+    // drop-shadow's arguments: two or three lengths, then the colour.
+    private static FilterFunction? DropShadow(IReadOnlyList<CssValue> arguments, Lengths lengths, Color currentColor)
+    {
+        var px = new float[3];
+        var color = arguments[^1];
+        for (var i = 0; i < arguments.Count - 1; i++)
+        {
+            if (lengths.Px(arguments[i]) is not { } length)
+            {
+                return null;
+            }
+
+            px[i] = length;
+        }
+
+        var (resolved, isCurrentColor) = color is CssColorValue given ? (given.Value, false) : (currentColor, true);
+        return new FilterFunction(FilterKind.DropShadow, 0)
+        {
+            Shadow = new Shadow(px[0], px[1], Math.Max(0, px[2]), 0, resolved, false, isCurrentColor),
+        };
+    }
+
     /// <summary>The functions of transform with lengths in px and angles in degrees; null if one cannot be computed.</summary>
     private static List<TransformFunction>? TransformList(CssValue value, Lengths lengths)
     {
@@ -1616,6 +1749,9 @@ internal static partial class StyleComputer
     /// <summary>Length resolution against the element's font size, the root's font size and the viewport.</summary>
     private readonly record struct Lengths(float FontSize, float RootFontSize, StyleEnvironment Environment)
     {
+        /// <summary>The style computation the lengths belong to: its element's ancestor query containers size the cq units (#1242).</summary>
+        public StyleContext? Context { get; init; }
+
         public float? Px(CssValue value) => value switch
         {
             CssLength length => Px(length),
@@ -1742,8 +1878,38 @@ internal static partial class StyleComputer
                 LengthUnit.Vh => length.Value * viewport.Height / 100,
                 LengthUnit.VMin => length.Value * Math.Min(viewport.Width, viewport.Height) / 100,
                 LengthUnit.VMax => length.Value * Math.Max(viewport.Width, viewport.Height) / 100,
+                LengthUnit.Cqw or LengthUnit.Cqi => length.Value * ContainerSize(width: true) / 100,
+                LengthUnit.Cqh or LengthUnit.Cqb => length.Value * ContainerSize(width: false) / 100,
+                LengthUnit.CqMin => length.Value * Math.Min(ContainerSize(width: true), ContainerSize(width: false)) / 100,
+                LengthUnit.CqMax => length.Value * Math.Max(ContainerSize(width: true), ContainerSize(width: false)) / 100,
                 _ => AbsoluteToPx(length) ?? 0,
             };
+        }
+
+        // CSS Conditional 5, 6.5: the content-box width (or height) of the nearest ancestor query container with size
+        // containment on that axis, from the last layout; the small viewport (here: the viewport) without one. A container
+        // whose size is not known yet counts with the viewport too, until the layout after it hands the size in.
+        private float ContainerSize(bool width)
+        {
+            var viewport = width ? Environment.ViewportCssPx.Width : Environment.ViewportCssPx.Height;
+            if (Context is not { } context)
+            {
+                return viewport;
+            }
+
+            context.UsesContainerUnits = true;
+            for (var ancestor = context.ContainerQueryStart; ancestor is not null; ancestor = ancestor.ParentElement)
+            {
+                if (ElementStyle.Of(ancestor)?.Style.ContainerType is { } type
+                    && (type == ContainerType.Size || (width && type == ContainerType.InlineSize)))
+                {
+                    return context.ContainerSizes is { } sizes && sizes.TryGetValue(ancestor, out var size)
+                        ? width ? size.Width : size.Height
+                        : viewport;
+                }
+            }
+
+            return viewport;
         }
     }
 }

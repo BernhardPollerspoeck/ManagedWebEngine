@@ -231,6 +231,10 @@ public sealed partial class BoxTreeBuilder
                 return "◦";
             case ListStyleType.Square:
                 return "▪";
+            case ListStyleType.DisclosureOpen:
+                return "▾";
+            case ListStyleType.DisclosureClosed:
+                return "▸";
             case ListStyleType.LowerAlpha or ListStyleType.UpperAlpha when value >= 1:
                 var letters = new StringBuilder();
                 for (long rest = value; rest > 0; rest = (rest - 1) / 26)
@@ -262,6 +266,13 @@ public sealed partial class BoxTreeBuilder
     // list-style-type text of the list-item counter. Outside markers are a ListMarkerBox, inside markers inline content.
     private void AddListMarker(Element element, ComputedStyle style, List<Box> children)
     {
+        if (style.ListStyleType is ListStyleType.DisclosureOpen or ListStyleType.DisclosureClosed)
+        {
+            // The summary of a details element (#1235): its triangle, not a counter.
+            children.Add(DisclosureTriangle(style));
+            return;
+        }
+
         var pseudo = ElementStyle.Of(element)?.Marker;
         var markerStyle = ComputedStyle.CreateAnonymous(pseudo ?? style, new Display(DisplayOutside.Inline, DisplayInside.Flow, false));
         var inside = style.ListStylePosition == ListStylePosition.Inside;

@@ -451,4 +451,39 @@ public sealed class ReplacedSizingTests
         Assert.Equal(200, tree.BoxOf(block).Width);
         Assert.Equal(new Size(100, 50), tree.BoxOf(img).Fragment.Size);
     }
+
+    [Fact]
+    public void A_closed_details_element_builds_only_its_summary_and_an_open_one_all_its_children()
+    {
+        var page = new LayoutHarness();
+        var closed = page.Add(page.Body, "details", BlockStyle);
+        var summary = page.Add(closed, "summary", BlockStyle);
+        page.Add(closed, "p", BlockStyle);
+        page.AddText(closed, "loose text");
+        var open = page.Add(page.Body, "details", BlockStyle);
+        open.SetAttribute("open", "");
+        page.Add(open, "summary", BlockStyle);
+        page.Add(open, "p", BlockStyle);
+
+        var body = page.BuildBoxes().Children[0].Children[0];
+
+        Assert.Equal(summary, Assert.Single(body.Children[0].Children).Node);
+        Assert.Equal(2, body.Children[1].Children.Count(child => child.Node is not null));
+    }
+
+    [Fact]
+    public void A_details_element_without_summary_builds_a_details_legend_with_a_triangle()
+    {
+        var page = new LayoutHarness();
+        var details = page.Add(page.Body, "details", BlockStyle);
+        page.Add(details, "p", BlockStyle);
+
+        var body = page.BuildBoxes().Children[0].Children[0];
+
+        var legend = Assert.Single(body.Children[0].Children);
+        Assert.Null(legend.Node);
+        Assert.True(legend.Style.Display.ListItem);
+        Assert.Equal(ListStyleType.DisclosureClosed, legend.Style.ListStyleType);
+        Assert.Contains(legend.Children, child => child is TextBox { Text: "Details" });
+    }
 }

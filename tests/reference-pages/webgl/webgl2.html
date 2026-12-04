@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>WebGL 2</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; color: #222; }
+  .row { display: flex; gap: 16px; }
+  figure { margin: 0; }
+  canvas { display: block; border: 1px solid #888; background: #fff; }
+  figcaption { margin-top: 4px; font-size: 14px; }
+  #status { margin-top: 12px; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>WebGL 2</h1>
+<div class="row">
+  <figure><canvas id="instances" width="240" height="240"></canvas><figcaption>25 instances, colours from a uniform buffer (VAO, UBO)</figcaption></figure>
+  <figure><canvas id="volume" width="240" height="240"></canvas><figcaption>Slices of a 3D texture, drawn to two targets (MRT, blit)</figcaption></figure>
+</div>
+<p id="status"></p>
+<script>
+  const status = document.getElementById('status');
+
+  function program(gl, vertex, fragment) {
+    const p = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, source);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    gl.useProgram(p);
+    return p;
+  }
+
+  function buffer(gl, target, data) {
+    const b = gl.createBuffer();
+    gl.bindBuffer(target, b);
+    gl.bufferData(target, data, gl.STATIC_DRAW);
+    return b;
+  }
+
+  // A 5×5 grid of quads, one draw: each instance's offset is an attribute with a divisor, its colour comes from a uniform block.
+  function instances() {
+    const gl = document.getElementById('instances').getContext('webgl2');
+    if (gl === null) return null;
+    const p = program(gl,
+      '#version 300 es\nin vec2 position; in vec2 offset; flat out int index;\n' +
+      'void main() { index = gl_InstanceID; gl_Position = vec4(position * 0.16 + offset, 0.0, 1.0); }',
+      '#version 300 es\nprecision mediump float; layout(std140) uniform Palette { vec4 colors[5]; };\n' +
+      'flat in int index; out vec4 color; void main() { color = colors[index % 5]; }');
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    buffer(gl, gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
+    const position = gl.getAttribLocation(p, 'position');
+    gl.enableVertexAttribArray(position);
+    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+    const offsets = [];
+    for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) offsets.push(-0.8 + x * 0.4, -0.8 + y * 0.4);
+    buffer(gl, gl.ARRAY_BUFFER, new Float32Array(offsets));
+    const offset = gl.getAttribLocation(p, 'offset');
+    gl.enableVertexAttribArray(offset);
+    gl.vertexAttribPointer(offset, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(offset, 1);
+    gl.bindVertexArray(null);
+    gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, 'Palette'), 0);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, buffer(gl, gl.UNIFORM_BUFFER, new Float32Array([
+      0.86, 0.20, 0.18, 1, 0.95, 0.61, 0.07, 1, 0.20, 0.66, 0.33, 1, 0.16, 0.45, 0.82, 1, 0.52, 0.27, 0.72, 1])));
+    gl.clearColor(0.95, 0.95, 0.95, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindVertexArray(vao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 25);
+    return gl.getError();
+  }
+
+  // A 4×4×4 RGBA8 3D texture sampled in slices into two colour targets at once; the second target is blitted to the canvas.
+  function volume() {
+    const gl = document.getElementById('volume').getContext('webgl2');
+    if (gl === null) return null;
+    const p = program(gl,
+      '#version 300 es\nin vec2 position; out vec2 uv; void main() { uv = position * 0.5 + 0.5; gl_Position = vec4(position, 0.0, 1.0); }',
+      '#version 300 es\nprecision mediump float; precision mediump sampler3D; uniform sampler3D volume; in vec2 uv;\n' +
+      'layout(location = 0) out vec4 front; layout(location = 1) out vec4 slices;\n' +
+      'void main() { vec2 cell = floor(uv * 2.0); float layer = (cell.y * 2.0 + cell.x + 0.5) / 4.0;\n' +
+      '  front = texture(volume, vec3(uv, 0.125)); slices = texture(volume, vec3(fract(uv * 2.0), layer)); }');
+    buffer(gl, gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    const texels = new Uint8Array(4 * 4 * 4 * 4);
+    for (let z = 0; z < 4; z++) for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+      const i = ((z * 4 + y) * 4 + x) * 4;
+      texels.set([x * 80, y * 80, 255 - z * 70, 255], i);
+    }
+    gl.bindTexture(gl.TEXTURE_3D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 4, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, texels);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    for (const attachment of [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]) {
+      const rb = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 240, 240);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, rb);
+    }
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.readBuffer(gl.COLOR_ATTACHMENT1);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    gl.blitFramebuffer(0, 0, 240, 240, 0, 0, 240, 240, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    return gl.getError();
+  }
+
+  try {
+    const results = [instances(), volume()];
+    if (results.every((r) => r === null)) {
+      status.textContent = 'WebGL 2 is not available on this machine: getContext(\'webgl2\') returned null, so both canvases stay empty.';
+    } else if (results.every((r) => r === 0)) {
+      status.textContent = 'WebGL 2 is on: both canvases are drawn by the GL of this machine.';
+    } else {
+      status.textContent = 'WebGL 2 error after drawing: getError() returned ' + results.map((r) => r === null ? 'no context' : '0x' + r.toString(16)).join(' and ') + '.';
+    }
+  } catch (e) {
+    status.textContent = 'WebGL 2 error: ' + e.message;
+  }
+</script>
+</body>
+</html>

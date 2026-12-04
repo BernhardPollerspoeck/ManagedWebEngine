@@ -107,6 +107,7 @@ internal sealed partial class DomBindings
     /// </summary>
     public void Entering(long microtask)
     {
+        CustomElementsEntering(microtask);
         if (_notifyMicrotask != 0 && (microtask == 0 || microtask > _notifyMicrotask))
         {
             _notifyMicrotask = 0;

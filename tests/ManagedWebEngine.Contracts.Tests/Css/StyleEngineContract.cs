@@ -51,6 +51,52 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Top_layer_element_gets_its_backdrop_and_matches_modal_and_popover_open()
+    {
+        var (document, body) = Page();
+        var dialog = Add(document, body, "dialog", ("open", ""));
+        var popover = Add(document, body, "div", ("popover", ""));
+        const string css = "dialog:modal { color: red } div:popover-open { color: blue } dialog::backdrop { background-color: green }";
+        var engine = Engine(document, css);
+        engine.UpdateStyles(document, Environment);
+        Assert.Null(ElementStyle.Of(dialog)!.Backdrop);
+
+        dialog.SetState(ElementState.Modal, on: true);
+        popover.SetState(ElementState.PopoverOpen, on: true);
+        document.AddToTopLayer(dialog);
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), Style(dialog).Color);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(popover).Color);
+        Assert.Equal(new Color(0, 128, 0, 255), ElementStyle.Of(dialog)!.Backdrop!.BackgroundColor);
+    }
+
+    [Fact]
+    public void Shadow_tree_sheets_style_the_shadow_tree_its_host_and_slotted_elements_and_document_sheets_stay_outside()
+    {
+        var (document, body) = Page();
+        var host = Add(document, body, "x-card");
+        var slotted = Add(document, host, "span");
+        var root = host.AttachShadow(ShadowRootMode.Open);
+        var title = document.CreateElement("h2");
+        root.AppendChild(title);
+        root.AppendChild(document.CreateElement("slot"));
+        var parser = CreateParser();
+        var engine = CreateEngine(parser);
+        engine.SetStyleSheets(document, [parser.ParseStyleSheet("h2 { color: red }", new CssParseOptions(PageUrl, CssOrigin.Author))]);
+        engine.SetShadowStyleSheets(root, [parser.ParseStyleSheet(
+            ":host { color: green } h2 { color: blue } ::slotted(span) { font-weight: 700 }", new CssParseOptions(PageUrl, CssOrigin.Author))]);
+
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), Style(host).Color);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(title).Color);
+        Assert.Equal(700, Style(slotted).FontWeight);
+        // Inherited along the flat tree: host, slot, slotted span.
+        Assert.Equal(new Color(0, 128, 0, 255), Style(slotted).Color);
+    }
+
+    [Fact]
     public void Higher_specificity_wins_over_source_order()
     {
         var (document, body) = Page();
@@ -240,6 +286,26 @@ public abstract class StyleEngineContract
         engine.UpdateStyles(document, Environment);
         Assert.Equal(new Color(0, 0, 238, 255), Style(a).Color);
         Assert.Equal(new Color(0, 0, 0, 0), Style(a).BackgroundColor);
+    }
+
+    [Fact]
+    public void Defined_matches_by_the_custom_element_state()
+    {
+        var (document, body) = Page();
+        var div = Add(document, body, "div");
+        var item = Add(document, body, "x-item");
+        var engine = Engine(document, "div:defined { color: green } x-item:not(:defined) { color: red } x-item:defined { color: blue }");
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 128, 0, 255), Style(div).Color);
+        Assert.Equal(new Color(255, 0, 0, 255), Style(item).Color);
+
+        item.CustomElementState = CustomElementState.Custom;
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(item).Color);
+
+        item.CustomElementState = CustomElementState.Failed;
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(255, 0, 0, 255), Style(item).Color);
     }
 
     [Fact]
@@ -487,6 +553,117 @@ public abstract class StyleEngineContract
         engine.UpdateStyles(document, Environment);
 
         Assert.Equal(new Color(0, 0, 255, 255), Style(refused).Color);
+    }
+
+    [Fact]
+    public void Placeholder_style_is_computed_for_text_controls_with_a_placeholder()
+    {
+        var (document, body) = Page();
+        var input = Add(document, body, "input", ("placeholder", "Name"));
+        var textarea = Add(document, body, "textarea", ("placeholder", "Text"));
+        var without = Add(document, body, "input");
+        var p = Add(document, body, "p");
+
+        Update(document, "input { font-size: 10px } input::placeholder { color: rgb(0, 128, 0) }");
+
+        // The placeholder inherits from its control and takes what the ::placeholder rules set.
+        Assert.Equal(new Color(0, 128, 0, 255), ElementStyle.Of(input)!.Placeholder!.Color);
+        Assert.Equal(10, ElementStyle.Of(input)!.Placeholder!.FontSize);
+        // The user-agent default colour of the placeholder text.
+        Assert.Equal(new Color(117, 117, 117, 255), ElementStyle.Of(textarea)!.Placeholder!.Color);
+        Assert.Null(ElementStyle.Of(without)!.Placeholder);
+        Assert.Null(ElementStyle.Of(p)!.Placeholder);
+    }
+
+    [Fact]
+    public void Form_state_pseudo_classes_follow_the_form_state_after_an_update()
+    {
+        var (document, body) = Page();
+        var box = Add(document, body, "input", ("type", "checkbox"));
+        var label = Add(document, body, "label");
+        var field = Add(document, body, "input", ("type", "email"), ("placeholder", "Mail"));
+        var parser = CreateParser();
+        var engine = CreateEngine(parser);
+        engine.SetStyleSheets(document, [parser.ParseStyleSheet(
+            "label, input { color: rgb(255, 0, 0) } :checked + label, input:invalid { color: rgb(0, 128, 0) }",
+            new CssParseOptions(PageUrl, CssOrigin.Author))]);
+        engine.UpdateStyles(document, Environment);
+
+        box.GetOrCreateFormState(string.Empty).Checked = true;
+        field.GetOrCreateFormState(string.Empty).SetValue("no-address", 10);
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(0, 128, 0, 255), Style(label).Color);
+        Assert.Equal(new Color(0, 128, 0, 255), Style(field).Color);
+        Assert.True(engine.Matches(parser.ParseSelector("input:checked")!, box));
+        Assert.True(engine.Matches(parser.ParseSelector("body:has(> input:checked)")!, body));
+        Assert.False(engine.Matches(parser.ParseSelector("input:placeholder-shown")!, field));
+    }
+
+    [Fact]
+    public void Target_lang_and_dir_match_in_the_cascade()
+    {
+        var (document, body) = Page();
+        var section = Add(document, body, "section", ("id", "s"), ("lang", "de"), ("dir", "rtl"));
+        var other = Add(document, body, "p");
+        section.SetState(ElementState.Target, on: true);
+        document.ContentLanguage = "fr";
+
+        Update(document, ":target:lang(de):dir(rtl) { color: rgb(0, 128, 0) } p:lang(fr) { color: rgb(0, 0, 255) }");
+
+        Assert.Equal(new Color(0, 128, 0, 255), Style(section).Color);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(other).Color);
+    }
+
+    [Fact]
+    public void Container_properties_reach_the_computed_style_and_containers_are_reported()
+    {
+        var (document, body) = Page();
+        var container = Add(document, body, "div", ("class", "c"));
+        var p = Add(document, container, "p");
+        var engine = Engine(document, ".c { container: card / size }");
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(ContainerType.Size, ElementStyle.Of(container)!.Style.ContainerType);
+        Assert.Equal(["card"], ElementStyle.Of(container)!.Style.ContainerName);
+        Assert.Equal(ContainerType.Normal, ElementStyle.Of(p)!.Style.ContainerType);
+        Assert.Equal([container], engine.GetQueryContainers(document));
+    }
+
+    [Fact]
+    public void Container_sizes_restyle_the_subtree_only_when_something_depends_on_them()
+    {
+        var (document, body) = Page();
+        var container = Add(document, body, "div", ("class", "c"));
+        var p = Add(document, container, "p");
+        var plain = Engine(document, ".c { container-type: inline-size }");
+        plain.UpdateStyles(document, Environment);
+        Assert.False(plain.SetContainerSizes(document, new Dictionary<Element, Size> { [container] = new(500, 0) }));
+
+        var engine = Engine(document, ".c { container-type: inline-size } @container (min-width: 400px) { p { color: red } }");
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 0, 0, 255), ElementStyle.Of(p)!.Style.Color);
+
+        Assert.True(engine.SetContainerSizes(document, new Dictionary<Element, Size> { [container] = new(500, 0) }));
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(255, 0, 0, 255), ElementStyle.Of(p)!.Style.Color);
+        Assert.False(engine.SetContainerSizes(document, new Dictionary<Element, Size> { [container] = new(500, 0) }));
+    }
+
+    [Fact]
+    public void Query_units_resolve_against_the_container_size()
+    {
+        var (document, body) = Page();
+        var container = Add(document, body, "div", ("class", "c"));
+        var p = Add(document, container, "p");
+        var engine = Engine(document, ".c { container-type: size } p { width: 50cqw; height: 10cqh }");
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(400, ElementStyle.Of(p)!.Style.Width.Value);
+
+        Assert.True(engine.SetContainerSizes(document, new Dictionary<Element, Size> { [container] = new(300, 200) }));
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(150, ElementStyle.Of(p)!.Style.Width.Value);
+        Assert.Equal(20, ElementStyle.Of(p)!.Style.Height.Value);
     }
 
     private void Update(Document document, string css) => Engine(document, css).UpdateStyles(document, Environment);

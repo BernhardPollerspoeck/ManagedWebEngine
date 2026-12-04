@@ -1,3 +1,4 @@
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 
 namespace ManagedWebEngine.Accessibility.Tests;
@@ -21,6 +22,24 @@ public sealed class TreeTests
         Assert.Equal((root.Id, 0, 1), (heading.Parent, heading.Index, heading.Level));
         Assert.Equal((root.Id, 1), (paragraph.Parent, paragraph.Index));
         Assert.Equal((paragraph.Id, 1), (nodes[5].Parent, nodes[5].Index));
+    }
+
+    [Fact]
+    public void Inert_content_and_the_page_behind_a_modal_dialog_are_left_out()
+    {
+        var document = Fixture.Parse("""
+            <button>Page</button>
+            <div inert><button>Inert</button></div>
+            <dialog id="t"><button>Dialog</button></dialog>
+            """);
+        string[] Tree() => [.. Fixture.Builder().Build(document, null).Nodes.Select(n => n.Role == "document" ? n.Role : $"{n.Role}:{n.Name}")];
+
+        // No style here: the closed dialog is not display: none.
+        Assert.Equal(["document", "button:Page", "text:Page", "dialog:", "button:Dialog", "text:Dialog"], Tree());
+
+        Dialogs.ShowModal(document.GetElementById("t")!);
+
+        Assert.Equal(["document", "dialog:", "button:Dialog", "text:Dialog"], Tree());
     }
 
     [Fact]
@@ -77,5 +96,26 @@ public sealed class TreeTests
 
         Assert.Equal(first, second);
         Assert.Equal(first.Length, first.Distinct().Count());
+    }
+
+    [Fact]
+    public void The_summary_of_a_details_element_is_expanded_while_it_is_open_and_collapsed_while_closed()
+    {
+        var document = Fixture.Parse("""
+            <details><summary id="closed">Closed</summary><p>Hidden</p></details>
+            <details open><summary id="open">Open</summary><summary id="second">Second</summary></details>
+            """);
+        // Core makes the summary of a details element focusable.
+        var snapshot = new AccessibilityTreeBuilder(element => element.LocalName == "summary").Build(document, null);
+
+        AccessibilityStates StateOf(string id) =>
+            snapshot.Nodes.Single(n => snapshot.Targets[n.Id] == document.GetElementById(id)).States;
+
+        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Collapsed, StateOf("closed"));
+        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Expanded, StateOf("open"));
+        Assert.Equal(AccessibilityStates.Focusable, StateOf("second"));
+        // The content of the closed details element is not rendered and stays out of the tree; the open one's shows.
+        Assert.DoesNotContain(snapshot.Nodes, n => n.Name == "Hidden");
+        Assert.Contains(snapshot.Nodes, n => n.Name == "Second");
     }
 }
