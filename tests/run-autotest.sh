@@ -29,8 +29,8 @@ export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
 # The renderer's Windows sandbox (AppContainer, job object) and the Media Foundation media backend are tested in the
 # Windows CI job only: left out here by name.
 # The GStreamer media backend's contract tests (#1203) need the system's GStreamer with every element they use: the backend's
-# (playbin, appsrc, appsink; libgstapp-1.0 is loaded by appsrc and appsink) and the clip's (videotestsrc, jpegenc, avimux,
-# avidemux, jpegdec). Asked with gst-inspect-1.0 (gstreamer1.0-tools); where it or an element is missing, the class is left
+# (playbin, appsrc, appsink; libgstapp-1.0 is loaded by appsrc and appsink), the clip's (videotestsrc, jpegenc, avimux,
+# avidemux, jpegdec) and the fragmented segments' of the segment mode (#1205: qtmux, qtdemux). Asked with gst-inspect-1.0 (gstreamer1.0-tools); where it or an element is missing, the class is left
 # out by name and report.md says what was missing. The unit tests of its bus mapping and installation pages run anyway.
 left_out=(--filter-not-class "ManagedWebEngine.Host.Headless.Tests.WindowsSandboxTests"
   --filter-not-class "ManagedWebEngine.Contracts.Tests.Media.MediaFoundationBackendContractTests")
@@ -38,7 +38,7 @@ gstreamer_missing=""
 if ! command -v gst-inspect-1.0 > /dev/null 2>&1; then
   gstreamer_missing="gst-inspect-1.0 is not installed, so GStreamer and its elements cannot be checked (in the agent container GStreamer is not installed at all: no \`libgstreamer-1.0.so.0\`, and there is no root to install it)"
 else
-  for element in playbin appsrc appsink videotestsrc jpegenc avimux avidemux jpegdec; do
+  for element in playbin appsrc appsink videotestsrc jpegenc avimux avidemux jpegdec qtmux qtdemux; do
     if ! gst-inspect-1.0 --exists "$element" > /dev/null 2>&1; then
       gstreamer_missing="${gstreamer_missing:+$gstreamer_missing, }\`$element\`"
     fi
@@ -62,6 +62,7 @@ fi
 if [ -z "$webgpu_adapter" ]; then
   export MANAGEDWEBENGINE_REFERENCE_VARIANT=no-adapter
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract")
+  left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.IpcWgpuGpuContract")
 fi
 dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress \
   --results-directory "$results/trx" --report-xunit-trx \
@@ -294,11 +295,11 @@ report="$results/report.md"
   if [ -n "$webgpu_adapter" ]; then
     echo "WebGPU: the GPU contract tests and the \`webgpu\` reference pages ran on the adapter \`$webgpu_adapter\`, found through $webgpu_driver."
   else
-    echo "Left out by name: \`ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract\` (the WebGPU contract tests against wgpu): the engine finds no WebGPU adapter on this machine (no Vulkan or GL driver that wgpu can use, and no SwiftShader of Playwright's Chromium). The WebGPU binding tests (\`GpuTests\`, over a test double) and \`WgpuGpuWithoutAdapterTests\` run, and the \`webgpu\` reference pages are compared with their no-adapter references (\`<page>.no-adapter.png\`)."
+    echo "Left out by name: \`ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract\` and \`ManagedWebEngine.Contracts.Tests.Gpu.IpcWgpuGpuContract\` (the WebGPU contract tests against wgpu, directly and through the GPU process's proxies): the engine finds no WebGPU adapter on this machine (no Vulkan or GL driver that wgpu can use, and no SwiftShader of Playwright's Chromium). The WebGPU binding tests (\`GpuTests\`, over a test double) and \`WgpuGpuWithoutAdapterTests\` run, and the \`webgpu\` reference pages are compared with their no-adapter references (\`<page>.no-adapter.png\`)."
   fi
   # WebGL's integration tests (#1220) need Mesa's EGL and GLES (llvmpipe); without them they are skipped.
   if ! ldconfig -p 2> /dev/null | grep -q 'libEGL.so.1' || ! ldconfig -p 2> /dev/null | grep -q 'libGLESv2.so.2'; then
-    echo "Left out by name: \`WebGlIntegrationTests\` (skipped: clear, triangle, textured quad, depth test, read back pixels): this machine has no Mesa EGL and GLES (\`libEGL.so.1\`, \`libGLESv2.so.2\`; the agent container's image does not bring them), so WebGL is off and \`getContext('webgl')\` returns null, also on the \`webgl\` reference page. The validation layer's unit tests run against a fake GL. The integration tests run in the Linux CI job (Mesa installed) and on ANGLE in the Windows CI job."
+    echo "Left out by name: \`WebGlIntegrationTests\` (skipped: clear, triangle, textured quad, depth test, read back pixels) and \`WebGl2IntegrationTests\` (skipped: VAO draw, uniform buffer, instanced draw, multiple render targets, 3D texture sample, transform feedback capture): this machine has no Mesa EGL and GLES (\`libEGL.so.1\`, \`libGLESv2.so.2\`; the agent container's image does not bring them), so WebGL is off and \`getContext('webgl')\` and \`getContext('webgl2')\` return null, also on the \`webgl\` and \`webgl2\` reference pages. The validation layer's unit tests run against a fake GL. The integration tests run in the Linux CI job (Mesa installed) and on ANGLE in the Windows CI job."
   fi
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
   echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\` and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."

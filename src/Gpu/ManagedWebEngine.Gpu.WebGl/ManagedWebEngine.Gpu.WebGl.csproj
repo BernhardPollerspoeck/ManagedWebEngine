@@ -2,11 +2,13 @@
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Gpu.WebGl</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Description>WebGL 1 of ManagedWebEngine: OpenGL ES 2 through EGL (Mesa on Linux, surfaceless; ANGLE on Windows) with own P/Invoke, a context per canvas rendering into a framebuffer object, and WebGL's own validation layer (WebGL 1.0, section 6) in front of the driver.</Description>
+    <Description>WebGL 1 and 2 of ManagedWebEngine: OpenGL ES 2 and 3 through EGL (Mesa on Linux, surfaceless; ANGLE on Windows) with own P/Invoke, a context per canvas rendering into a framebuffer object, and WebGL's own validation layer (WebGL 1.0, section 6) in front of the driver.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Gpu.WebGl.Tests" />
     <InternalsVisibleTo Include="ManagedWebEngine.Core.Tests" />
+    <!-- The WebGL validation layer over the fake GL behind the GPU process's proxies (#1222). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Contracts.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />

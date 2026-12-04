@@ -110,7 +110,8 @@ internal static class PageTextBuilder
 
     private static int HeadingLevel(Node? node)
     {
-        for (var current = node; current is not null; current = current.ParentNode)
+        // Along the flat tree: slotted text inside a shadow tree's heading is part of that heading.
+        for (var current = node; current is not null; current = current.FlatTreeParent)
         {
             if (current is Element { IsHtml: true } element)
             {

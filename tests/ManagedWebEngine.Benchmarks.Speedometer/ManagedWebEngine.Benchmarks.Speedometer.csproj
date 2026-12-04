@@ -23,6 +23,8 @@
   <ItemGroup>
     <!-- The WPT runner's local static file server, shared as source. -->
     <Compile Include="..\ManagedWebEngine.Conformance.Wpt\StaticFileServer.cs" Link="StaticFileServer.cs" />
+    <!-- The server's wrapper pages of the WPT .any.js and .window.js tests (unused here, but the server calls it). -->
+    <Compile Include="..\ManagedWebEngine.Conformance.Wpt\ScriptTest.cs" Link="ScriptTest.cs" />
   </ItemGroup>
   <ItemGroup>
     <!-- Playwright for .NET (Apache-2.0), as in the Cdp tests: launches the Chromium Playwright installed, if any. -->

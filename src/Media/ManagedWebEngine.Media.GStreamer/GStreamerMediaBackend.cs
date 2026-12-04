@@ -42,6 +42,16 @@ public sealed class GStreamerMediaBackend : IMediaBackend
 
     public IMediaPlayer CreatePlayer(IMediaByteSource source, IVideoFrameSink frames) => new GStreamerPlayer(source, frames, _installPage);
 
+    /// <summary>
+    /// The segment mode (#1205) takes fragmented MP4 (video/mp4, audio/mp4; qtdemux of the good plugins): the appended segments
+    /// are played as one fragmented MP4 through the playbin's appsrc (SegmentedPlayer). By the container only, as CanPlayType:
+    /// the codecs parameter is not checked against the installed decoders (contracts.md 9.50).
+    /// </summary>
+    public MediaSupport CanPlaySegments(string mimeType) =>
+        mimeType.Split(';')[0].Trim().ToLowerInvariant() is "video/mp4" or "audio/mp4" ? CanPlayType(mimeType) : MediaSupport.No;
+
+    public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames) => new Segments.SegmentedPlayer(CreatePlayer, CanPlaySegments, frames);
+
     private static bool Initialize()
     {
         if (Native.gst_init_check(0, 0, out var error) == 0)

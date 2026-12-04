@@ -27,14 +27,44 @@ internal static class GlslValidator
         ["GL_OES_standard_derivatives"] = "OES_standard_derivatives",
     };
 
-    /// <summary>Null if the source is valid; otherwise the compile log.</summary>
-    public static string? Validate(string source, IReadOnlySet<string> enabledExtensions)
+    // GLSL ES 3.00's reserved words (section 3.8): the 1.00 list without its new keywords, with the words 3.00 reserves.
+    private static readonly HashSet<string> Reserved300 =
+    [
+        "attribute", "varying", "coherent", "volatile", "restrict", "readonly", "writeonly", "resource", "atomic_uint", "noperspective",
+        "patch", "sample", "subroutine", "common", "partition", "active", "asm", "class", "union", "enum", "typedef", "template", "this",
+        "goto", "inline", "noinline", "public", "static", "extern", "external", "interface", "long", "short", "double", "half", "fixed",
+        "unsigned", "superp", "input", "output", "hvec2", "hvec3", "hvec4", "dvec2", "dvec3", "dvec4", "fvec2", "fvec3", "fvec4",
+        "sampler3DRect", "filter", "image1D", "image2D", "image3D", "imageCube", "iimage1D", "iimage2D", "iimage3D", "iimageCube",
+        "uimage1D", "uimage2D", "uimage3D", "uimageCube", "image1DArray", "image2DArray", "iimage1DArray", "iimage2DArray",
+        "uimage1DArray", "uimage2DArray", "imageBuffer", "iimageBuffer", "uimageBuffer", "sampler1D", "sampler1DShadow",
+        "sampler1DArray", "sampler1DArrayShadow", "isampler1D", "isampler1DArray", "usampler1D", "usampler1DArray", "sampler2DRect",
+        "sampler2DRectShadow", "isampler2DRect", "usampler2DRect", "samplerBuffer", "isamplerBuffer", "usamplerBuffer", "sampler2DMS",
+        "isampler2DMS", "usampler2DMS", "sampler2DMSArray", "isampler2DMSArray", "usampler2DMSArray", "sizeof", "cast", "namespace", "using",
+    ];
+
+    /// <summary>
+    /// Null if the source is valid; otherwise the compile log. A source starting with <c>#version 300 es</c> is GLSL ES 3.00,
+    /// which only a WebGL 2 context takes (WebGL 2.0, section 4.3); it has its own reserved words and no WebGL 1 extensions.
+    /// </summary>
+    public static string? Validate(string source, IReadOnlySet<string> enabledExtensions, bool webgl2 = false)
     {
         var log = new StringBuilder();
         var code = StripComments(source, log);
         if (log.Length > 0)
         {
             return log.ToString();
+        }
+
+        var es300 = IsVersion300(code);
+        if (es300 && !webgl2)
+        {
+            return "ERROR: 0:1: '300' : client/version number not supported\n";
+        }
+
+        var reserved = es300 ? Reserved300 : Reserved;
+        if (es300)
+        {
+            enabledExtensions = new HashSet<string>();
         }
 
         var line = 1;
@@ -52,7 +82,7 @@ internal static class GlslValidator
             {
                 var end = code.IndexOf('\n', i);
                 var directive = code[i..(end < 0 ? code.Length : end)];
-                CheckDirective(directive, line, enabledExtensions, log);
+                CheckDirective(directive, line, enabledExtensions, log, reserved);
                 i += directive.Length;
                 continue;
             }
@@ -65,7 +95,7 @@ internal static class GlslValidator
                     i++;
                 }
 
-                CheckIdentifier(code[start..i], line, log);
+                CheckIdentifier(code[start..i], line, log, reserved);
                 continue;
             }
 
@@ -85,7 +115,14 @@ internal static class GlslValidator
         return log.Length == 0 ? null : log.ToString();
     }
 
-    private static void CheckIdentifier(string identifier, int line, StringBuilder log)
+    // The first line that is not blank is "#version 300 es".
+    private static bool IsVersion300(string code)
+    {
+        var first = code.TrimStart().Split('\n', 2)[0].Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        return first is ["#version", "300", "es", ..] or ["#", "version", "300", "es", ..];
+    }
+
+    private static void CheckIdentifier(string identifier, int line, StringBuilder log, HashSet<string> reserved)
     {
         if (identifier.Length > MaxIdentifierLength)
         {
@@ -99,13 +136,13 @@ internal static class GlslValidator
         {
             log.Append($"ERROR: 0:{line}: '{identifier}' : identifiers containing two consecutive underscores (__) are reserved as possible future keywords\n");
         }
-        else if (Reserved.Contains(identifier))
+        else if (reserved.Contains(identifier))
         {
             log.Append($"ERROR: 0:{line}: '{identifier}' : Illegal use of reserved word\n");
         }
     }
 
-    private static void CheckDirective(string directive, int line, IReadOnlySet<string> enabled, StringBuilder log)
+    private static void CheckDirective(string directive, int line, IReadOnlySet<string> enabled, StringBuilder log, HashSet<string> reserved)
     {
         var parts = directive.TrimStart('#').Split([' ', '\t', ':'], StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length >= 3 && parts[0] == "extension" && parts[1] != "all")
@@ -122,7 +159,7 @@ internal static class GlslValidator
             var name = new string([.. parts[1].TakeWhile(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_')]);
             if (name.Length > 0)
             {
-                CheckIdentifier(name, line, log);
+                CheckIdentifier(name, line, log, reserved);
             }
         }
     }

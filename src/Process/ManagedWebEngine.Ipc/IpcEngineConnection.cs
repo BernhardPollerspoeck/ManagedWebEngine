@@ -41,6 +41,10 @@ public sealed class IpcEngineConnection : IEngineConnection
     // The sandboxed renderer's token at the network process: the folders of the files the host opens are granted to it.
     private readonly string? _token;
     private readonly Task _brokering;
+
+    // The renderer's way to the GPU process (#1222): null with the GPU in the renderer's own process.
+    private readonly Stream? _gpuBroker;
+    private readonly Task _gpuBrokering;
     private static int _warned;
     private long _lastReply = Stopwatch.GetTimestamp();
     private volatile bool _serving;
@@ -49,8 +53,10 @@ public sealed class IpcEngineConnection : IEngineConnection
 
     private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory, RendererProcessOptions? options,
         IDisposable? limits, NetworkProcess? ownedNetwork, SandboxLevel sandbox, NetworkStream? broker, NetworkProcess network,
-        NetworkStream? frameDescriptors)
+        NetworkStream? frameDescriptors, Stream? gpuBroker = null, GpuProcess? gpu = null)
     {
+        _gpuBroker = gpuBroker;
+        _gpuBrokering = gpuBroker is null || gpu is null ? Task.CompletedTask : Task.Run(() => GpuBroker.ServeAsync(gpuBroker, gpu, _stop.Token));
         _network = network;
         _token = broker is null ? null : Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
         _frameDescriptors = frameDescriptors;
@@ -104,7 +110,7 @@ public sealed class IpcEngineConnection : IEngineConnection
     /// </summary>
     /// <param name="options">The heartbeat and the memory limit of the renderer; none of them without.</param>
     public static IpcEngineConnection Start(string rendererPath, IEnumerable<string>? rendererArguments = null,
-        TimeSpan? connectTimeout = null, RendererProcessOptions? options = null, NetworkProcess? network = null)
+        TimeSpan? connectTimeout = null, RendererProcessOptions? options = null, NetworkProcess? network = null, GpuProcess? gpu = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(rendererPath);
         var start = RendererStartInfo(rendererPath);
@@ -140,12 +146,36 @@ public sealed class IpcEngineConnection : IEngineConnection
 
         var brokerEndpoint = sandbox == SandboxLevel.None ? null : IpcTransport.NewEndpoint(sessionDirectory, "broker.sock");
         var framesEndpoint = sandbox == SandboxLevel.None ? null : IpcTransport.NewEndpoint(sessionDirectory, "frames.sock");
+        var gpuEndpoint = gpu is null ? null : IpcTransport.NewEndpoint(sessionDirectory, "gpu.sock");
+        // Its GPU broker likewise (#1222): the sandboxed renderer inherits the connected client end of a pipe pair.
+        NamedPipeServerStream? gpuHandedServer = null;
+        NamedPipeClientStream? gpuHandedClient = null;
+        if (gpuEndpoint is not null && handedClient is not null && OperatingSystem.IsWindows())
+        {
+            try
+            {
+                (gpuHandedServer, gpuHandedClient) = IpcTransport.CreateInheritablePair(gpuEndpoint);
+            }
+            catch
+            {
+                handedClient.Dispose();
+                handedServer?.Dispose();
+                ownedNetwork?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                TryDelete(sessionDirectory);
+                throw;
+            }
+        }
+
+        string[] gpuChannel = gpuEndpoint is null ? []
+            : gpuHandedClient is null ? ["--gpu-broker", gpuEndpoint]
+            : ["--gpu-broker-handle", gpuHandedClient.SafePipeHandle.DangerousGetHandle().ToString(CultureInfo.InvariantCulture)];
         string[] channel = handedClient is null
             ? ["--endpoint", endpoint]
             : ["--endpoint-handle", handedClient.SafePipeHandle.DangerousGetHandle().ToString(CultureInfo.InvariantCulture)];
         foreach (var argument in (string[])[.. channel, "--frames", sessionDirectory, "--network", networkEndpoint,
             .. brokerEndpoint is null ? [] : (string[])["--broker", brokerEndpoint, "--frames-socket", framesEndpoint!,
                 "--sandbox", sandbox == SandboxLevel.Full ? "full" : "filter"],
+            .. gpuChannel,
             .. rendererArguments ?? []])
         {
             start.ArgumentList.Add(argument);
@@ -181,10 +211,12 @@ public sealed class IpcEngineConnection : IEngineConnection
                 return started;
             }
 
-            var sandboxed = processSandbox.Start(SandboxStart(start, rendererPath, sessionDirectory, handedClient, options!.MemoryLimitBytes));
+            var sandboxed = processSandbox.Start(SandboxStart(start, rendererPath, sessionDirectory, handedClient, gpuHandedClient,
+                options!.MemoryLimitBytes));
             limits = sandboxed.Confinement;
-            // The renderer has its own copy of the client end now.
+            // The renderer has its own copies of the client ends now.
             handedClient?.Dispose();
+            gpuHandedClient?.Dispose();
             try
             {
                 process = Process.GetProcessById(sandboxed.ProcessId);
@@ -203,6 +235,8 @@ public sealed class IpcEngineConnection : IEngineConnection
             // The broker listens first: the renderer connects to it right after its message endpoint.
             var brokerAccept = brokerEndpoint is null ? null : IpcTransport.AcceptOneAsync(brokerEndpoint, () => { }, timeout.Token);
             var framesAccept = framesEndpoint is null ? null : IpcTransport.AcceptOneAsync(framesEndpoint, () => { }, timeout.Token);
+            var gpuAccept = gpuEndpoint is null || gpuHandedServer is not null ? null
+                : IpcTransport.AcceptOneAsync(gpuEndpoint, () => { }, timeout.Token);
             Stream stream;
             if (handedServer is not null)
             {
@@ -216,13 +250,16 @@ public sealed class IpcEngineConnection : IEngineConnection
 
             var broker = brokerAccept is null ? null : (NetworkStream)brokerAccept.GetAwaiter().GetResult();
             var frameDescriptors = framesAccept is null ? null : (NetworkStream)framesAccept.GetAwaiter().GetResult();
+            var gpuBroker = gpuHandedServer ?? gpuAccept?.GetAwaiter().GetResult();
             return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork, sandbox, broker,
-                (network ?? ownedNetwork)!, frameDescriptors);
+                (network ?? ownedNetwork)!, frameDescriptors, gpuBroker, gpu);
         }
         catch (Exception exception)
         {
             handedClient?.Dispose();
             handedServer?.Dispose();
+            gpuHandedClient?.Dispose();
+            gpuHandedServer?.Dispose();
             limits?.Dispose();
             ownedNetwork?.DisposeAsync().AsTask().GetAwaiter().GetResult();
             var exited = process is { HasExited: true } ? $" (exit code {process.ExitCode})" : "";
@@ -241,7 +278,7 @@ public sealed class IpcEngineConnection : IEngineConnection
     // server, which would need a pipe of its own and lets a debugger in), the inherited pipe, its program folder and the
     // runtime it runs on to read, and its session folder (the frames) to write.
     private static SandboxStartInfo SandboxStart(ProcessStartInfo start, string rendererPath, string sessionDirectory,
-        NamedPipeClientStream? handedClient, long? memoryLimitBytes)
+        NamedPipeClientStream? handedClient, NamedPipeClientStream? gpuHandedClient, long? memoryLimitBytes)
     {
         var programFolder = Path.GetDirectoryName(Path.GetFullPath(rendererPath))!;
         var fileName = Path.IsPathRooted(start.FileName) ? start.FileName : ResolveOnPath(start.FileName);
@@ -266,7 +303,8 @@ public sealed class IpcEngineConnection : IEngineConnection
             Arguments = [.. start.ArgumentList],
             Environment = environment,
             WorkingDirectory = programFolder,
-            InheritedHandles = handedClient is null ? [] : [handedClient.SafePipeHandle.DangerousGetHandle()],
+            InheritedHandles = [.. new[] { handedClient, gpuHandedClient }.OfType<NamedPipeClientStream>()
+                .Select(client => client.SafePipeHandle.DangerousGetHandle())],
             ReadableFolders = readable,
             WritableFolders = [sessionDirectory],
             MemoryLimitBytes = memoryLimitBytes,
@@ -382,6 +420,12 @@ public sealed class IpcEngineConnection : IEngineConnection
         await _heartbeat.ConfigureAwait(false);
         await _reader.ConfigureAwait(false);
         await _brokering.ConfigureAwait(false);
+        if (_gpuBroker is not null)
+        {
+            await _gpuBroker.DisposeAsync().ConfigureAwait(false);
+        }
+
+        await _gpuBrokering.ConfigureAwait(false);
         if (_process is not null)
         {
             using var exit = new CancellationTokenSource(TimeSpan.FromSeconds(5));

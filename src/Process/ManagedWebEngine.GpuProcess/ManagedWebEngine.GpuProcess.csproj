@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.GpuProcess</RootNamespace>
+    <Description>The GPU program of ManagedWebEngine (#1222): WebGPU (wgpu-native) and WebGL (EGL and GLES) in their own process, serving every renderer of an engine (ManagedWebEngine.Ipc), so a driver crash does not take the pages down and the renderers need no GPU access.</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The implementations: used only by the composition root (Program.cs). -->
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGpu\ManagedWebEngine.Gpu.WebGpu.csproj" />
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
+  </ItemGroup>
+</Project>
