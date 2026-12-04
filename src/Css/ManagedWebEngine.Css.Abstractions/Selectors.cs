@@ -13,12 +13,23 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
         get
         {
             var specificity = SpecificityOf(Compounds);
+            if (Slotted is not null)
+            {
+                specificity = Add(specificity, Add(new Specificity(0, 0, 1), MaxOf(Slotted)));
+            }
+
             return PseudoElement == PseudoElement.None ? specificity : specificity with { Types = specificity.Types + 1 };
         }
     }
 
     /// <summary>None, Before, After (design Q7), Selection (#1183); set by the parser for a trailing pseudo-element.</summary>
     public PseudoElement PseudoElement { get; init; }
+
+    /// <summary>
+    /// The argument of <c>::slotted()</c> (CSS Scoping 3.2.2), null without: the selector then matches an element slotted
+    /// into a slot the compounds match, if the element matches the argument.
+    /// </summary>
+    public SelectorList? Slotted { get; init; }
 
     private static Specificity SpecificityOf(IReadOnlyList<CompoundSelector> compounds)
     {
@@ -45,7 +56,8 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
     {
         PseudoClass.Where => default,
         PseudoClass.Is or PseudoClass.Not => MaxOf(pseudo.Argument),
-        PseudoClass.NthChild or PseudoClass.NthLastChild => Add(new Specificity(0, 1, 0), MaxOf(pseudo.Argument)),
+        PseudoClass.NthChild or PseudoClass.NthLastChild or PseudoClass.Host or PseudoClass.HostContext =>
+            Add(new Specificity(0, 1, 0), MaxOf(pseudo.Argument)),
         _ => new Specificity(0, 1, 0),
     };
 
@@ -94,7 +106,15 @@ public enum PseudoClass : byte
 {
     Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus,
-    FocusVisible, FocusWithin, Unknown,
+    FocusVisible, FocusWithin,
+
+    /// <summary><c>:host</c> and <c>:host(compound)</c> (CSS Scoping 3.2.1): the shadow host, from its shadow tree's rules.</summary>
+    Host,
+
+    /// <summary><c>:host-context(compound)</c>: the shadow host, if it or a shadow-including ancestor matches the argument.</summary>
+    HostContext,
+
+    Unknown,
 }
 
 /// <summary>an+b.</summary>

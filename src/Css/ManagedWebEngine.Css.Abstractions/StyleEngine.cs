@@ -20,6 +20,16 @@ public interface IStyleEngine
     void UpdateStyles(Document document, in StyleEnvironment environment);
 
     /// <summary>
+    /// Sets the author style sheets of a shadow tree (CSS Scoping 3): its <c>&lt;style&gt;</c> and
+    /// <c>&lt;link rel=stylesheet&gt;</c> sheets in tree order, then its adopted sheets. They style the shadow tree, its host
+    /// (<c>:host</c>) and the elements slotted into its slots (<c>::slotted()</c>); the document's sheets do not reach into it.
+    /// Marks the host's subtree dirty.
+    /// </summary>
+    void SetShadowStyleSheets(ShadowRoot root, IReadOnlyList<StyleSheet> sheets)
+    {
+    }
+
+    /// <summary>
     /// Sets the filter of the document's style attributes (the document's Content Security Policy, style-src-attr): the
     /// cascade applies an element's <c>style</c> attribute only while <paramref name="allow"/> returns true for the element and
     /// the attribute's text. Null (the default) applies every style attribute. Marks the document's styles dirty.

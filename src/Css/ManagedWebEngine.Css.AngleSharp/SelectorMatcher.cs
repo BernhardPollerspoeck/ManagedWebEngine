@@ -10,14 +10,28 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// </summary>
 internal static class SelectorMatcher
 {
-    public static bool Matches(ComplexSelector selector, Element element) =>
-        MatchesFrom(selector, selector.Compounds.Count - 1, element);
+    /// <summary>
+    /// Matches <paramref name="selector"/> against <paramref name="element"/>. <paramref name="scopeHost"/> is the shadow
+    /// host when the selector comes from that host's shadow tree (CSS Scoping 3.2): then :host matches the host, which is
+    /// featureless otherwise, and combinators reach it from the shadow tree's top elements. A ::slotted() selector never
+    /// matches here (see <see cref="MatchesSlotted"/>).
+    /// </summary>
+    public static bool Matches(ComplexSelector selector, Element element, Element? scopeHost = null) =>
+        selector.Slotted is null && MatchesFrom(selector, selector.Compounds.Count - 1, element, scopeHost);
 
-    public static bool MatchesAny(SelectorList list, Element element)
+    /// <summary>
+    /// A ::slotted() selector of the shadow tree of <paramref name="scopeHost"/>: <paramref name="element"/> matches the
+    /// argument and its <paramref name="slot"/> matches the compounds.
+    /// </summary>
+    public static bool MatchesSlotted(ComplexSelector selector, Element element, SlotElement slot, Element scopeHost) =>
+        selector.Slotted is { } argument && MatchesAny(argument, element)
+        && MatchesFrom(selector, selector.Compounds.Count - 1, slot, scopeHost);
+
+    public static bool MatchesAny(SelectorList list, Element element, Element? scopeHost = null)
     {
         foreach (var selector in list.Selectors)
         {
-            if (Matches(selector, element))
+            if (Matches(selector, element, scopeHost))
             {
                 return true;
             }
@@ -26,9 +40,9 @@ internal static class SelectorMatcher
         return false;
     }
 
-    private static bool MatchesFrom(ComplexSelector selector, int index, Element element)
+    private static bool MatchesFrom(ComplexSelector selector, int index, Element element, Element? scopeHost)
     {
-        if (!MatchesCompound(selector.Compounds[index], element))
+        if (!MatchesCompound(selector.Compounds[index], element, scopeHost))
         {
             return false;
         }
@@ -38,14 +52,20 @@ internal static class SelectorMatcher
             return true;
         }
 
+        if (element == scopeHost)
+        {
+            // Nothing of the shadow tree is above or beside its host.
+            return false;
+        }
+
         switch (selector.Combinators[index - 1])
         {
             case Combinator.Child:
-                return element.ParentElement is { } parent && MatchesFrom(selector, index - 1, parent);
+                return ParentOf(element, scopeHost) is { } parent && MatchesFrom(selector, index - 1, parent, scopeHost);
             case Combinator.Descendant:
-                for (var ancestor = element.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+                for (var ancestor = ParentOf(element, scopeHost); ancestor is not null; ancestor = ParentOf(ancestor, scopeHost))
                 {
-                    if (MatchesFrom(selector, index - 1, ancestor))
+                    if (MatchesFrom(selector, index - 1, ancestor, scopeHost))
                     {
                         return true;
                     }
@@ -53,11 +73,11 @@ internal static class SelectorMatcher
 
                 return false;
             case Combinator.NextSibling:
-                return element.PreviousElementSibling is { } previous && MatchesFrom(selector, index - 1, previous);
+                return element.PreviousElementSibling is { } previous && MatchesFrom(selector, index - 1, previous, scopeHost);
             default:
                 for (var sibling = element.PreviousElementSibling; sibling is not null; sibling = sibling.PreviousElementSibling)
                 {
-                    if (MatchesFrom(selector, index - 1, sibling))
+                    if (MatchesFrom(selector, index - 1, sibling, scopeHost))
                     {
                         return true;
                     }
@@ -67,8 +87,45 @@ internal static class SelectorMatcher
         }
     }
 
-    private static bool MatchesCompound(CompoundSelector compound, Element element)
+    // The parent element; for a top element of the scope's shadow tree its host, past the host nothing.
+    private static Element? ParentOf(Element element, Element? scopeHost)
     {
+        if (element == scopeHost)
+        {
+            return null;
+        }
+
+        return element.ParentElement ?? (element.ParentNode is ShadowRoot root && root.Host == scopeHost ? scopeHost : null);
+    }
+
+    private static bool MatchesCompound(CompoundSelector compound, Element element, Element? scopeHost)
+    {
+        if (element == scopeHost)
+        {
+            // The host is featureless in its shadow tree: only :host, :host() and :host-context() (and *) match it.
+            var hostSelector = false;
+            foreach (var simple in compound.Simple)
+            {
+                switch (simple)
+                {
+                    case PseudoClassSelector { Kind: PseudoClass.Host or PseudoClass.HostContext } pseudo:
+                        if (!MatchesHost(pseudo, element))
+                        {
+                            return false;
+                        }
+
+                        hostSelector = true;
+                        break;
+                    case TypeSelector { LocalName: "*" }:
+                        break;
+                    default:
+                        return false;
+                }
+            }
+
+            return hostSelector;
+        }
+
         foreach (var simple in compound.Simple)
         {
             if (!MatchesSimple(simple, element))
@@ -78,6 +135,31 @@ internal static class SelectorMatcher
         }
 
         return true;
+    }
+
+    // :host(compound) tests the host itself, :host-context(compound) the host and its shadow-including ancestors, both in
+    // the host's own tree.
+    private static bool MatchesHost(PseudoClassSelector pseudo, Element host)
+    {
+        if (pseudo.Argument is not { } argument)
+        {
+            return pseudo.Kind == PseudoClass.Host;
+        }
+
+        if (pseudo.Kind == PseudoClass.Host)
+        {
+            return MatchesAny(argument, host);
+        }
+
+        for (Node? node = host; node is not null; node = node.ParentNode ?? (node as ShadowRoot)?.Host)
+        {
+            if (node is Element element && MatchesAny(argument, element))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool MatchesSimple(SimpleSelector simple, Element element) => simple switch

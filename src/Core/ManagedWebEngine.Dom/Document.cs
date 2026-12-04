@@ -318,7 +318,7 @@ public sealed class Document : Node
         : new Element(this, namespaceUri, prefix, localName);
 
     /// <summary>True once an element of this document got a shadow root: only then do mutations look at slots (fine seam).</summary>
-    internal bool HasShadowRoots { get; set; }
+    public bool HasShadowRoots { get; internal set; }
 
     /// <summary>The DOM standard's "signal slots": the slots whose assigned nodes changed, fired as slotchange.</summary>
     internal List<SlotElement> SignalSlots { get; } = [];
