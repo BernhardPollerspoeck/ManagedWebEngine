@@ -254,6 +254,14 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
                     }
 
                     break;
+                case PushMask mask:
+                    // Mask images (#1239) are rasterised like any image; an SVG that does not rasterise is a transparent layer.
+                    items.Add(mask with
+                    {
+                        Layers = [.. mask.Layers.Select(layer => layer.Image is null ? layer
+                            : layer with { Image = RasterizeVectorImages([layer.Image], devicePixelRatio).FirstOrDefault() })],
+                    });
+                    break;
                 default:
                     items.Add(item);
                     break;

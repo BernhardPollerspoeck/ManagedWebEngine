@@ -198,6 +198,13 @@ public enum Keyword : ushort
     Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,
     Hue, Saturation, Color, Luminosity,
 
-    // SVG stroke-linecap, stroke-linejoin and fill-rule (round, square and none above)
-    Butt, Miter, Bevel, Nonzero, Evenodd,
+    // content quotes
+    OpenQuote, CloseQuote, NoOpenQuote, NoCloseQuote,
+
+    // clip-path and masks (border-box, padding-box and content-box above)
+    MarginBox, FillBox, StrokeBox, ViewBox, NoClip, ClosestSide, FarthestSide, NonZero, EvenOdd, Alpha, Luminance, MatchSource,
+    Add, Subtract, Intersect, Exclude,
+
+    // SVG stroke-linecap and stroke-linejoin (round, square and none above; fill-rule's nonzero and evenodd too)
+    Butt, Miter, Bevel,
 }

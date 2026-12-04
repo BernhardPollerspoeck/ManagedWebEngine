@@ -45,6 +45,7 @@ public sealed partial class BoxTreeBuilder
         ArgumentNullException.ThrowIfNull(document);
         var icbStyle = ComputedStyle.CreateAnonymous(ComputedStyle.Initial, new Display(DisplayOutside.Block, DisplayInside.Flow, false));
         var children = new List<Box>();
+        ResetCounters();
         if (document.DocumentElement is { } root)
         {
             BuildNode(root, icbStyle, children, isRoot: true);
@@ -86,7 +87,16 @@ public sealed partial class BoxTreeBuilder
 
                 break;
             case Element element:
+                var first = output.Count;
                 BuildElement(element, parentStyle, output, isRoot);
+                if (ElementStyle.Of(element)?.Style is { HasMask: true } masked && ResolveMask(masked) is { } mask)
+                {
+                    for (var i = first; i < output.Count; i++)
+                    {
+                        SetMask(output[i], element, mask);
+                    }
+                }
+
                 break;
         }
     }
@@ -239,11 +249,29 @@ public sealed partial class BoxTreeBuilder
             style = style with { Position = Position.Fixed };
         }
 
-        var display = style.Display;
-        if (display.Outside == DisplayOutside.None)
+        if (style.Display.Outside == DisplayOutside.None)
         {
+            // An element that generates no box neither changes nor uses counters (CSS Lists 3, §4.5).
             return;
         }
+
+        // Counters follow the flat tree, as the boxes do (CSS Scoping 1, §3.4): a shadow tree's top elements are scoped by the
+        // host, slotted nodes by their slot. A top-layer element is built after the root and is scoped by the document.
+        var scope = element == _topLayerElement ? null : element.FlatTreeParent;
+        EnterCounters(element, style, scope ?? element.NodeDocument);
+        try
+        {
+            BuildElementBoxes(element, style, parentStyle, output, isRoot);
+        }
+        finally
+        {
+            LeaveCounters(element);
+        }
+    }
+
+    private void BuildElementBoxes(Element element, ComputedStyle style, ComputedStyle parentStyle, List<Box> output, bool isRoot)
+    {
+        var display = style.Display;
 
         if (display.Outside == DisplayOutside.Contents)
         {
@@ -369,9 +397,9 @@ public sealed partial class BoxTreeBuilder
     private void BuildContent(Element element, ComputedStyle style, List<Box> output)
     {
         var pseudo = ElementStyle.Of(element);
-        AddGenerated(pseudo?.Before, output);
+        AddGenerated(element, pseudo?.Before, output);
         BuildChildren(element, style, output);
-        AddGenerated(pseudo?.After, output);
+        AddGenerated(element, pseudo?.After, output);
     }
 
     private List<Box> BuildContentList(Element element, ComputedStyle style)
@@ -381,14 +409,17 @@ public sealed partial class BoxTreeBuilder
         return children;
     }
 
-    // A ::before/::after box (string content only, design Q7): anonymous, by its display, holding the content as text.
-    private void AddGenerated(ComputedStyle? style, List<Box> output)
+    // A ::before/::after box: anonymous, by its display, holding the content (strings, counters and quotes, #1237) as text.
+    private void AddGenerated(Element element, ComputedStyle? style, List<Box> output)
     {
-        if (style?.Content is not { } content || style.Display.Outside is DisplayOutside.None or DisplayOutside.Contents)
+        if (style?.Content is not { Count: > 0 } items || style.Display.Outside is DisplayOutside.None or DisplayOutside.Contents)
         {
             return;
         }
 
+        // The pseudo-element is a child of its element for the counters: its resets last to the element's end.
+        EnterCounters(null, style, element);
+        var content = ResolveContent(element, style, items);
         var text = new TextBox(null, ComputedStyle.InheritFrom(style), content);
         var background = ResolveBackground(style);
         if (style.Display.Outside == DisplayOutside.Inline && style.Display.Inside == DisplayInside.Flow)
@@ -745,26 +776,6 @@ public sealed partial class BoxTreeBuilder
         run.Clear();
     }
 
-    private void AddListMarker(Element element, ComputedStyle style, List<Box> children)
-    {
-        if (style.ListStyleType is ListStyleType.DisclosureOpen or ListStyleType.DisclosureClosed)
-        {
-            children.Add(DisclosureTriangle(style));
-            return;
-        }
-
-        var text = MarkerText(element, style.ListStyleType);
-        if (text is null)
-        {
-            return;
-        }
-
-        var markerStyle = ComputedStyle.CreateAnonymous(style, new Display(DisplayOutside.Inline, DisplayInside.Flow, false));
-        children.Add(style.ListStylePosition == ListStylePosition.Inside
-            ? new TextBox(null, markerStyle, text)
-            : new ListMarkerBox(null, markerStyle, text));
-    }
-
     // The disclosure triangle of a details element's summary (HTML 15.5.1), pointing right while closed and down while open:
     // an empty inline-block in the marker's colour whose borders meet at the tip, as the embedded fonts have no triangle
     // glyphs. It stands at the start of the summary's first line also for list-style-position: outside.
@@ -787,39 +798,36 @@ public sealed partial class BoxTreeBuilder
         return CreateBlockContainer(null, triangle, [], establishesBfc: true);
     }
 
-    // Marker text with the space that separates it from the content. Decimal counts the preceding list items
-    // of the parent, starting at the parent's start attribute (1 if none).
-    private static string? MarkerText(Element element, ListStyleType type)
+    /// <summary>The url images of the mask layers, resolved like the background's; null when none is loaded.</summary>
+    private IReadOnlyList<BackgroundImage?>? ResolveMask(ComputedStyle style)
     {
-        switch (type)
+        var layers = style.MaskLayers;
+        BackgroundImage?[]? resolved = null;
+        for (var i = 0; i < layers.Count; i++)
         {
-            case ListStyleType.None:
-                return null;
-            case ListStyleType.Disc:
-                return "• ";
-            case ListStyleType.Circle:
-                return "◦ ";
-            case ListStyleType.Square:
-                return "▪ ";
-        }
-
-        var ordinal = 1;
-        if (element.ParentElement?.GetAttribute(AttributeNames.Start) is { } start
-            && int.TryParse(start, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var startValue))
-        {
-            ordinal = startValue;
-        }
-
-        for (var sibling = element.PreviousElementSibling; sibling is not null; sibling = sibling.PreviousElementSibling)
-        {
-            if (ElementStyle.Of(sibling)?.Style.Display is { ListItem: true, Outside: not DisplayOutside.None })
+            if (layers[i].Image is UrlImage { Url: var url } && _images.TryGetImage(url, out var size, out var image))
             {
-                ordinal++;
+                resolved ??= new BackgroundImage?[layers.Count];
+                resolved[i] = new BackgroundImage(image, size, size is { Width: > 0, Height: > 0 } ? null : _images.GetNaturalRatio(image));
             }
         }
 
-        // Alphabetic and roman counters are not in this ticket; they fall back to decimal.
-        return ordinal.ToString(CultureInfo.InvariantCulture) + ". ";
+        return resolved;
+    }
+
+    /// <summary>Gives the element's boxes (a table wrapper and its table, for example) their mask images.</summary>
+    private static void SetMask(Box box, Element element, IReadOnlyList<BackgroundImage?> mask)
+    {
+        if (box.Node != element)
+        {
+            return;
+        }
+
+        box.Mask = mask;
+        foreach (var child in box.Children)
+        {
+            SetMask(child, element, mask);
+        }
     }
 
     private IReadOnlyList<BackgroundImage?>? ResolveBackground(ComputedStyle style)

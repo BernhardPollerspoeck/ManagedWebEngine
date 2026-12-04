@@ -59,6 +59,34 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
         }
     }
 
+    /// <summary>An unsigned 64-bit LEB128 number (the offset of a memory argument).</summary>
+    public ulong U64()
+    {
+        ulong result = 0;
+        for (var shift = 0; ; shift += 7)
+        {
+            var b = Byte();
+            if (shift == 63)
+            {
+                if ((b & 0x80) != 0)
+                {
+                    throw Malformed("integer representation too long", Position - 1);
+                }
+
+                if ((b & 0x7E) != 0)
+                {
+                    throw Malformed("integer too large", Position - 1);
+                }
+            }
+
+            result |= (ulong)(b & 0x7F) << shift;
+            if ((b & 0x80) == 0)
+            {
+                return result;
+            }
+        }
+    }
+
     public int S32() => (int)Signed(32);
 
     public long S33() => Signed(33);
@@ -153,7 +181,7 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
         }
     }
 
-    /// <summary>A value type; the types of the later features are decoded and rejected as unsupported.</summary>
+    /// <summary>A value type; the types of the later features (SIMD, GC) are decoded and rejected as unsupported.</summary>
     public WasmValueType ValueType()
     {
         var offset = Position;
@@ -164,10 +192,13 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
             0x7E => WasmValueType.I64,
             0x7D => WasmValueType.F32,
             0x7C => WasmValueType.F64,
-            0x7B => throw Unsupported("SIMD", offset),
+            0x7B => WasmValueType.V128,
             0x70 => WasmValueType.FuncRef,
             0x6F => WasmValueType.ExternRef,
-            0x69 => throw Unsupported("exception handling", offset),
+            0x69 => WasmValueType.ExnRef,
+            // (ref null ht) and (ref ht): only the exception heap type; the others belong to function references and GC.
+            0x63 or 0x64 when Position < End && Bytes[Position] == 0x69 && Byte() == 0x69 =>
+                WasmValueType.Ref(new WasmHeapType(WasmHeapKind.Exn), b == 0x63),
             0x63 or 0x64 or 0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 => throw Unsupported("GC", offset),
             _ => throw Malformed("malformed value type", offset),
         };
@@ -190,7 +221,7 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
         {
             0x70 => WasmValueType.FuncRef,
             0x6F => WasmValueType.ExternRef,
-            0x69 => throw Unsupported("exception handling", offset),
+            0x69 => WasmValueType.ExnRef,
             0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 or 0x74 => throw Unsupported("GC", offset),
             _ when b < 0x40 || b >= 0x80 => throw Unsupported("GC", offset),
             _ => throw Malformed("malformed reference type", offset),
