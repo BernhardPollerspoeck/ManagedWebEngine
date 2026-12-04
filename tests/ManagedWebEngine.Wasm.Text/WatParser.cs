@@ -79,9 +79,6 @@ public sealed class WatParser
     private readonly List<SubType> _typeDefs = [];
     private readonly Dictionary<int, Space> _fieldNames = [];
     private readonly List<Action> _deferred = [];
-    private readonly List<bool> _tableIs64 = [];
-    private readonly List<bool> _memoryIs64 = [];
-    private Function?[] _functionSlots = [];
 
     private WatParser()
     {
@@ -294,13 +291,10 @@ public sealed class WatParser
             action();
         }
 
-        _functionSlots = new Function?[functions.Count];
-        foreach (var (slot, _, body, paramNames, typeIndex) in functions)
+        foreach (var (_, _, body, paramNames, typeIndex) in functions)
         {
-            _functionSlots[slot] = ParseFunctionBody(body, paramNames, typeIndex);
+            _module.Functions.Add(ParseFunctionBody(body, paramNames, typeIndex));
         }
-
-        _module.Functions.AddRange(_functionSlots!);
     }
 
     // ---- Types ----
@@ -308,8 +302,7 @@ public sealed class WatParser
     private SubType ParseTypeDefinition(SList field)
     {
         var c = Cursor.Of(field);
-        var id = c.TryId();
-        var index = id != null && _types.TryGet(id, out var i) ? i : _typeDefs.Count;
+        c.TryId();
         var body = c.Next() as SList ?? throw new WatException("expected a type", field.Line);
         c.ExpectEnd();
         SubType sub;
@@ -338,7 +331,6 @@ public sealed class WatParser
             sub = new SubType(true, [], ParseCompositeType(body, _typeDefs.Count));
         }
 
-        _ = index;
         _typeDefs.Add(sub);
         return sub;
     }
@@ -675,7 +667,6 @@ public sealed class WatParser
                     var limits = ParseLimits(c, is64);
                     var element = ParseRefType(c);
                     _module.Imports.Add(new Import(module, name, kind, new TableType(element, limits)));
-                    _tableIs64.Add(is64);
                     return _tables.Add(id, line);
                 }
             case ExternalKind.Memory:
@@ -689,7 +680,6 @@ public sealed class WatParser
                     }
 
                     _module.Imports.Add(new Import(module, name, kind, limits));
-                    _memoryIs64.Add(is64);
                     return _memories.Add(id, line);
                 }
             default:
@@ -763,9 +753,7 @@ public sealed class WatParser
                 {
                     var (typeIndex, names) = ParseTypeUse(c, allowNames: true);
                     var index = _funcs.Add(id, field.Line);
-                    _module.Functions.Add(null!);
                     functions.Add((functions.Count, field, c, names, typeIndex));
-                    _module.Functions.RemoveAt(_module.Functions.Count - 1);
                     return index;
                 }
             case ExternalKind.Tag:
@@ -779,7 +767,6 @@ public sealed class WatParser
                 {
                     var is64 = TakeAddressType(c);
                     var index = _memories.Add(id, field.Line);
-                    _memoryIs64.Add(is64);
                     if (c.PeekList("data") is { } data)
                     {
                         c.Next();
@@ -813,7 +800,6 @@ public sealed class WatParser
                 {
                     var is64 = TakeAddressType(c);
                     var index = _tables.Add(id, field.Line);
-                    _tableIs64.Add(is64);
                     if (c.Peek() is not SAtom { Kind: AtomKind.Reserved })
                     {
                         // (table reftype (elem ...)): the size follows from the elements.
