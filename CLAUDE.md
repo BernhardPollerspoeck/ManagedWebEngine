@@ -99,6 +99,8 @@ tests/ManagedWebEngine.Conformance.Test262.Tests   unit tests of the test262 run
 tests/data/test262                    vendored test262 harness/, test/language/ and test/built-ins/ with LICENSE and upstream commit (README)
 tests/run-autotest.sh                 the automated test suite (see below)
 tests/update-references.sh            re-renders every reference page and overwrites its reference image (see below)
+tests/update-readme-images.sh         regenerates every image README.md shows into docs/images/: the gallery's reference pages (a fixed list in the script) and the demo window with the inspector (see below and "README")
+docs/images                           the README images, written only by tests/update-readme-images.sh
 tests/run-benchmarks.sh               the benchmark run (see below)
 ci/github-actions                     GitHub Actions workflows ci.yml and nightly.yml, kept outside .github/workflows (see CI below)
 THIRD-PARTY-NOTICES.md                the licences of all third-party packages, fonts and vendored test data
@@ -253,6 +255,7 @@ tests/run-autotest.sh            # results in artifacts/autotest
 - Render step: after the tests, the script renders every `tests/reference-pages/<feature>/<page>.html` with the headless host to `artifacts/autotest/screenshots/<feature>/<page>.png` (1024×768, full page; output in `render.log`). `report.md` lists the rendered pages and the pages that failed to render. A page that fails to render does not change the exit code. A new feature folder with HTML pages is picked up without changing the script.
 - Render comparison: then `tests/ManagedWebEngine.RenderCompare` compares every rendered page with its committed reference `tests/reference-pages/<feature>/<page>.png` (the WPT runner's pixel comparison: largest channel difference of r, g, b and number of differing pixels). Default tolerance: a channel difference up to 8 on up to 100 pixels; a page sets its own with `<meta name=fuzzy content="maxDifference=A-B;totalPixels=C-D">` as in WPT. A page that differs beyond its tolerance or changes size fails the run (non-zero exit code) and gets a diff image (reference faded to grey, differing pixels red) in `artifacts/autotest/screenshots/diff/<feature>/<page>.png`. A page without a reference is listed as new and does not fail; a page that failed to render is listed and does not fail. `report.md` has the section "Render comparison" (from `artifacts/autotest/render-compare/report-section.md`, log in `render-compare.log`).
 - `tests/update-references.sh` builds the headless host in Release, renders every reference page exactly as the render step does and overwrites the reference images. The comparison runs only in the Linux job of CI and in the agent container; the Windows job does not render the reference pages (see `ci/github-actions/ci.yml`).
+- `tests/update-readme-images.sh` regenerates the README images into `docs/images/` and prints each file it writes: it builds the headless host in Release, sources `tests/webgpu-probe.sh`, renders the gallery's reference pages from the fixed list in the script (page, image name, render options), and runs the demo's screenshot test `F12_docks_the_inspector_with_the_selected_heading_highlighted_and_its_styles` alone for `docs/images/demo-inspector.png`. Without a WebGPU adapter it leaves the WebGPU image as it is and says so. It exits non-zero when an image fails; it needs no network, no Docker and no secrets. Not part of the autotest run or CI.
 - Render timings: the render step passes `--timings`, and `report.md` gets a "Render timings" table: per rendered page the parse, style, layout, paint, raster and total ms of its navigation. Each page renders in a fresh process, so the numbers include warm-up (JIT): watch them for jumps between runs, not as absolute speed. The benchmarks (above) measure warm.
 
 ### Benchmarks
@@ -288,6 +291,15 @@ The workflow files live in `ci/github-actions/`, not in `.github/workflows/`: th
 - Every ticket that changes behaviour runs the automated test suite (above) before it is done.
 - Never delete, skip or weaken a test to make a build pass.
 - Text tests use only the embedded fonts: `new HarfBuzzFontSystem(useSystemFonts: false)`, so results do not depend on the fonts installed on the machine. Render tests that need other fonts map the generic families to font files with its `genericFamilyFiles` option.
+
+## README
+
+`README.md` shows what the engine can do today, what is still to come and its conformance numbers.
+
+- A ticket that changes something for users (a feature, a web API, a host or control, a command line option, a conformance number) updates `README.md` in the same ticket: "What works today", the Roadmap (done items removed; it takes its items from `browser-engine-plan.md` and the open epics), and the Conformance table with its date whenever the ticket changes a baseline.
+- A ticket that changes what a person sees runs `tests/update-readme-images.sh` and commits the changed images in `docs/images/`. A new visible feature that the gallery does not show yet adds an entry to the script's gallery list and to the README's gallery (image, caption naming the feature and the reference page). Never edit or copy a README image by hand; every image in `docs/images/` comes from the script and is linked from the README.
+- Pure refactorings, test-only changes and internal fixes leave the README alone.
+- The PR names the README sections it changed.
 
 ## Architecture rules (from the plan)
 
