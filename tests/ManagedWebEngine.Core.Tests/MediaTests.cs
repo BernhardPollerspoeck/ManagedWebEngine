@@ -183,6 +183,68 @@ public sealed partial class MediaTests
         Assert.Equal(page, clicked.Url);
     }
 
+    [Fact]
+    public async Task A_MediaSource_feeds_the_video_through_its_SourceBuffer_and_plays_across_both_segments_with_a_seek()
+    {
+        await using var session = await Session.OpenAsync("""
+            <video id="v" width="320" height="180"></video>
+            <script>
+              const bytes = (text) => Uint8Array.from(text, (c) => c.charCodeAt(0));
+              window.mse = [];
+              const ms = new MediaSource();
+              window.ms = ms;
+              for (const type of ['sourceopen', 'sourceended', 'sourceclose']) ms.addEventListener(type, () => mse.push('ms:' + type));
+              ms.onsourceopen = () => {
+                const sb = ms.addSourceBuffer('video/x-mwe-test');
+                window.sb = sb;
+                for (const type of ['updatestart', 'update', 'updateend', 'error', 'abort']) sb.addEventListener(type, () => mse.push('sb:' + type));
+                const parts = [bytes('MWEINIT 64 36\nMWESEG 0 1\n'), bytes('MWESEG 1 2\n').buffer];
+                sb.onupdateend = () => { if (parts.length) sb.appendBuffer(parts.shift()); else if (ms.readyState === 'open') ms.endOfStream(); };
+                sb.appendBuffer(parts.shift());
+                for (const call of [() => sb.appendBuffer(parts[0]), () => ms.addSourceBuffer('video/webm'), () => URL.createObjectURL({})]) {
+                  try { call(); } catch (e) { mse.push('throws:' + e.name); }
+                }
+              };
+              document.getElementById('v').src = URL.createObjectURL(ms);
+            </script>
+            """);
+
+        Assert.Equal(
+            "ms:sourceopen,throws:InvalidStateError,throws:NotSupportedError,throws:TypeError,sb:updatestart,sb:update,sb:updateend,"
+                + "sb:updatestart,sb:update,sb:updateend,ms:sourceended",
+            await session.WaitForAsync("mse.join()", "ms:sourceended", contains: true));
+        await session.WaitForAsync("log.join()", "v:canplay", contains: true);
+        Assert.Equal("""["ended",2,1,0,2,2,3,"blob:",true,false,1,true,false]""", await session.EvaluateAsync("""
+            [ms.readyState, ms.duration, sb.buffered.length, sb.buffered.start(0), sb.buffered.end(0), v.duration, v.readyState,
+             v.currentSrc.slice(0, 5), MediaSource.isTypeSupported('video/x-mwe-test'), MediaSource.isTypeSupported('video/webm'),
+             ms.sourceBuffers.length, ms.sourceBuffers[0] === sb, sb.updating]
+            """.Replace("v.", "document.getElementById('v').", StringComparison.Ordinal)));
+        var player = Assert.Single(session.Backend.SegmentPlayers);
+        Assert.Contains("EndOfStream", player.Calls);
+
+        // A seek into the second segment, then playing on to the end of the stream.
+        await session.EvaluateAsync("log.length = 0; document.getElementById('v').currentTime = 1.5; 0");
+        Assert.Equal("v:seeking,v:timeupdate,v:seeked", await session.WaitForAsync("log.join()", "v:seeked", contains: true));
+
+        // The frame of the new position in the video's box.
+        await session.EvaluateAsync("document.body.style.background = '#fff'; 0");
+        var (pixels, stride) = await session.ScreenshotAsync("media-source.png");
+        var (b, g, r) = TestMediaBackend.ColorAt(1.5);
+        var centre = 90 * stride + 160 * 4;
+        Assert.Equal([b, g, r], pixels[centre..(centre + 3)]);
+
+        await session.EvaluateAsync("log.length = 0; document.getElementById('v').play(); 0");
+        await session.WaitForAsync("log.join()", "v:playing", contains: true);
+        player.Advance(1);
+        await session.WaitForAsync("log.join()", "v:ended", contains: true);
+        Assert.Equal("[true,2]", await session.EvaluateAsync("[document.getElementById('v').ended, document.getElementById('v').currentTime]"));
+
+        // Loading something else closes the source.
+        await session.EvaluateAsync("document.getElementById('v').removeAttribute('src'); document.getElementById('v').load(); 0");
+        Assert.Equal("closed", await session.WaitForAsync("ms.readyState", "closed"));
+        await session.WaitForAsync("mse.join()", "ms:sourceclose", contains: true);
+    }
+
     [GeneratedRegex(@"^bytes=(\d+)-(\d+)$")]
     private static partial Regex RangePattern();
 
