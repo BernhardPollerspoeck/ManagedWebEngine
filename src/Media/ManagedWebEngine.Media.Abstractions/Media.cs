@@ -19,6 +19,79 @@ public interface IMediaBackend
     /// <paramref name="frames"/>.
     /// </summary>
     IMediaPlayer CreatePlayer(IMediaByteSource source, IVideoFrameSink frames);
+
+    /// <summary>
+    /// Whether a track buffer of the segment mode (#1205) takes segments of <paramref name="mimeType"/> (a MIME type, optionally
+    /// with a codecs parameter): what <c>MediaSource.isTypeSupported</c> and <c>addSourceBuffer</c> ask.
+    /// </summary>
+    MediaSupport CanPlaySegments(string mimeType);
+
+    /// <summary>
+    /// A player in the segment mode (#1205, Media Source Extensions): no byte source, the engine appends an initialization
+    /// segment and media segments per track (<see cref="IMediaSegmentPlayer.AddTrack"/>). The caller subscribes to
+    /// <see cref="IMediaPlayer.EventRaised"/>, then calls <see cref="IMediaPlayer.Load"/>. Decoded video frames go to
+    /// <paramref name="frames"/>.
+    /// </summary>
+    IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames);
+}
+
+/// <summary>
+/// A player fed with appended segments (#1205): one <see cref="IMediaTrackBuffer"/> per SourceBuffer. Its events are those of
+/// <see cref="IMediaPlayer"/>: <see cref="MediaPlayerEventKind.MetadataLoaded"/> once every track has its initialization
+/// segment, <see cref="MediaPlayerEventKind.FirstFrameLoaded"/> and <see cref="MediaPlayerEventKind.CanPlay"/> once the current
+/// position is buffered, <see cref="MediaPlayerEventKind.Waiting"/> when playback runs out of appended data, and
+/// <see cref="MediaPlayerEventKind.Ended"/> only after <see cref="EndOfStream"/>. <see cref="IMediaPlayer.Buffered"/> is the
+/// intersection of the tracks' buffered ranges.
+/// </summary>
+public interface IMediaSegmentPlayer : IMediaPlayer
+{
+    /// <summary>
+    /// A new track buffer for segments of <paramref name="mimeType"/>; <see cref="NotSupportedException"/> if
+    /// <see cref="IMediaBackend.CanPlaySegments"/> says no.
+    /// </summary>
+    IMediaTrackBuffer AddTrack(string mimeType);
+
+    /// <summary>Removes a track buffer and its segments.</summary>
+    void RemoveTrack(IMediaTrackBuffer track);
+
+    /// <summary>
+    /// The duration the page set (<c>MediaSource.duration</c>); <see cref="MediaPlayerEventKind.DurationChanged"/> follows.
+    /// Without it the duration comes from the initialization segment, else positive infinity, and grows with the appended
+    /// segments.
+    /// </summary>
+    void SetDuration(double seconds);
+
+    /// <summary>
+    /// Every segment is appended (<c>endOfStream()</c>): the duration becomes the end of the buffered ranges and playback ends
+    /// there. A later append opens the stream again.
+    /// </summary>
+    void EndOfStream();
+}
+
+/// <summary>
+/// The segments of one track (a SourceBuffer): an initialization segment, then media segments in any order; a segment that
+/// overlaps buffered ones replaces them. Times in seconds. Used on one thread at a time.
+/// </summary>
+public interface IMediaTrackBuffer
+{
+    /// <summary>The MIME type the track was added with.</summary>
+    string MimeType { get; }
+
+    /// <summary>Added to the times of every media segment appended after it was set.</summary>
+    double TimestampOffset { get; set; }
+
+    /// <summary>The time ranges of the track's media segments, sorted and not overlapping.</summary>
+    IReadOnlyList<MediaTimeRange> Buffered { get; }
+
+    /// <summary>
+    /// Appends bytes: an initialization segment, media segments or a part of one (the rest follows in the next append).
+    /// Completes when the complete segments are buffered; <see cref="InvalidDataException"/> if the bytes do not parse,
+    /// <see cref="OperationCanceledException"/> when cancelled (<c>abort()</c>), which also drops a partial segment.
+    /// </summary>
+    Task AppendAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken);
+
+    /// <summary>Removes the media of [<paramref name="start"/>, <paramref name="end"/>) from the track.</summary>
+    Task RemoveAsync(double start, double end, CancellationToken cancellationToken);
 }
 
 /// <summary>The answer of <see cref="IMediaBackend.CanPlayType"/>, as HTMLMediaElement.canPlayType reports it ("", "maybe", "probably").</summary>
