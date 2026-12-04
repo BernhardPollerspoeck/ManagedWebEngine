@@ -244,7 +244,7 @@ internal static unsafe class Ops
     public static void ElemDrop(Instance instance, int segment) => instance.Elements[segment] = [];
 
     /// <summary>call_indirect: the element must be in the table, not null, and of the expected (canonical) type.</summary>
-    public static Delegate ResolveIndirect(Table t, int index, WasmFunctionType expected)
+    public static Delegate ResolveIndirect(Table t, int index, string expected)
     {
         var elements = t.Elements;
         if ((uint)index >= (uint)elements.Length)
@@ -258,13 +258,35 @@ internal static unsafe class Ops
             Trap(WasmTrapKind.NullReference);
         }
 
-        // Types of one module are the same object; a function of another module or the host is compared structurally.
-        if (!ReferenceEquals(function.Type, expected) && !function.Type.Equals(expected))
+        // Equivalent types of one module share one key object; a function of another module or the host compares its key.
+        if (!ReferenceEquals(function.TypeKey, expected) && !string.Equals(function.TypeKey, expected, StringComparison.Ordinal))
         {
             Trap(WasmTrapKind.IndirectCallTypeMismatch);
         }
 
         return function.Typed;
+    }
+
+    /// <summary>call_ref's target: the function's typed delegate; a null reference traps.</summary>
+    public static Delegate FunctionTarget(object? function)
+    {
+        if (function is null)
+        {
+            Trap(WasmTrapKind.NullReference);
+        }
+
+        return ((WasmFunction)function).Typed;
+    }
+
+    /// <summary>ref.as_non_null: the reference itself; a null reference traps.</summary>
+    public static object NonNull(object? reference)
+    {
+        if (reference is null)
+        {
+            Trap(WasmTrapKind.NullReference);
+        }
+
+        return reference;
     }
 
     // Globals.

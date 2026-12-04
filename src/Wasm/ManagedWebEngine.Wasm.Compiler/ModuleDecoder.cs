@@ -31,6 +31,19 @@ internal sealed class ModuleInfo
 
     public List<uint> FunctionTypeIndices { get; } = [];
 
+    /// <summary>The type index of every function of the function index space (imports first).</summary>
+    public List<uint> FunctionTypeIndexSpace { get; } = [];
+
+    /// <summary>The initialiser of each table the module defines (null: the null reference), by defined table.</summary>
+    public List<ConstExpr?> TableInits { get; } = [];
+
+    /// <summary>
+    /// The canonical key of each type index (set by the validator): equal keys are equivalent types, within the module
+    /// and across modules. Without recursion groups each type is its own group (iso-recursive equivalence of WebAssembly
+    /// 3.0): a reference to an earlier type is its key, a reference to the type itself is "rec.0".
+    /// </summary>
+    public string[] TypeKeys { get; set; } = [];
+
     public List<GlobalDefinition> Globals { get; } = [];
 
     public List<ExportDefinition> Exports { get; } = [];
@@ -143,7 +156,30 @@ internal static class ModuleDecoder
                     functionCount = module.FunctionTypeIndices.Count;
                     break;
                 case 4:
-                    ReadVector(section, () => module.Tables.Add(ReadTableType(section)));
+                    ReadVector(section, () =>
+                    {
+                        // A table with an initialiser (typed function references): 0x40 0x00, the table type, the expression.
+                        ConstExpr? init = null;
+                        if (section.Peek() == 0x40)
+                        {
+                            section.Byte();
+                            var zeroOffset = section.Position;
+                            if (section.Byte() != 0)
+                            {
+                                throw WasmReader.Malformed("malformed table", zeroOffset);
+                            }
+
+                            var table = ReadTableType(section);
+                            init = ReadConstExpr(section);
+                            module.Tables.Add(table);
+                        }
+                        else
+                        {
+                            module.Tables.Add(ReadTableType(section));
+                        }
+
+                        module.TableInits.Add(init);
+                    });
                     break;
                 case 5:
                     ReadVector(section, () => module.Memories.Add(ReadMemoryType(section)));
@@ -236,6 +272,7 @@ internal static class ModuleDecoder
 
         foreach (var index in module.FunctionTypeIndices)
         {
+            module.FunctionTypeIndexSpace.Add(index);
             module.Functions.Add(index < module.Types.Count ? module.Types[(int)index] : new WasmFunctionType([], []));
         }
 
@@ -289,6 +326,7 @@ internal static class ModuleDecoder
 
                 module.Imports.Add(new WasmImportDescriptor(moduleName, name, module.Types[(int)index]));
                 module.Functions.Add(module.Types[(int)index]);
+                module.FunctionTypeIndexSpace.Add(index);
                 module.ImportedFunctions++;
                 break;
             case 1:
@@ -318,11 +356,6 @@ internal static class ModuleDecoder
 
     private static WasmTableType ReadTableType(WasmReader reader)
     {
-        if (reader.Peek() == 0x40)
-        {
-            throw WasmReader.Unsupported("GC", reader.Position);
-        }
-
         var type = reader.ReferenceType();
         return new WasmTableType(type, ReadLimits(reader, false, out _));
     }

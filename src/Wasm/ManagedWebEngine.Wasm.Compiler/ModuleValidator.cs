@@ -9,6 +9,20 @@ internal static class ModuleValidator
 {
     public static HashSet<uint> Validate(ModuleInfo module)
     {
+        ModuleTypes.ComputeKeys(module);
+        foreach (var import in module.Imports)
+        {
+            switch (import.Type)
+            {
+                case WasmTableType table:
+                    ModuleTypes.Check(module, table.ElementType, -1);
+                    break;
+                case WasmGlobalType global:
+                    ModuleTypes.Check(module, global.ValueType, -1);
+                    break;
+            }
+        }
+
         foreach (var index in module.FunctionTypeIndices)
         {
             if (index >= module.Types.Count)
@@ -19,6 +33,7 @@ internal static class ModuleValidator
 
         foreach (var table in module.Tables)
         {
+            ModuleTypes.Check(module, table.ElementType, -1);
             CheckLimits(table.Limits, uint.MaxValue, "table size");
             // The JS API's implementation limit (WebAssembly JavaScript Interface, section 7): an initial size above it
             // fails the compilation instead of giving a smaller table.
@@ -39,10 +54,27 @@ internal static class ModuleValidator
         }
 
         var references = new HashSet<uint>();
+        for (var i = 0; i < module.TableInits.Count; i++)
+        {
+            var table = module.Tables[module.ImportedTables + i];
+            if (module.TableInits[i] is { } init)
+            {
+                if (!ModuleTypes.Matches(module, ConstType(module, init, module.ImportedGlobals, references), table.ElementType))
+                {
+                    throw WasmReader.Invalid("type mismatch", init.Offset);
+                }
+            }
+            else if (!ModuleTypes.IsDefaultable(table.ElementType))
+            {
+                throw WasmReader.Invalid("type mismatch", -1);
+            }
+        }
+
         for (var i = 0; i < module.Globals.Count; i++)
         {
             var global = module.Globals[i];
-            if (ConstType(module, global.Init, module.ImportedGlobals, references) != global.Type.ValueType)
+            ModuleTypes.Check(module, global.Type.ValueType, global.Init.Offset);
+            if (!ModuleTypes.Matches(module, ConstType(module, global.Init, module.ImportedGlobals, references), global.Type.ValueType))
             {
                 throw WasmReader.Invalid("type mismatch", global.Init.Offset);
             }
@@ -50,9 +82,10 @@ internal static class ModuleValidator
 
         foreach (var segment in module.Elements)
         {
+            ModuleTypes.Check(module, segment.Type, segment.Position);
             foreach (var item in segment.Items)
             {
-                if (ConstType(module, item, module.GlobalTypes.Count, references) != segment.Type)
+                if (!ModuleTypes.Matches(module, ConstType(module, item, module.GlobalTypes.Count, references), segment.Type))
                 {
                     throw WasmReader.Invalid("type mismatch", item.Offset);
                 }
@@ -65,7 +98,7 @@ internal static class ModuleValidator
                     throw WasmReader.Invalid("unknown table", segment.Position);
                 }
 
-                if (module.Tables[(int)segment.Table].ElementType != segment.Type)
+                if (!ModuleTypes.Matches(module, segment.Type, module.Tables[(int)segment.Table].ElementType))
                 {
                     throw WasmReader.Invalid("type mismatch", segment.Position);
                 }
@@ -163,7 +196,7 @@ internal static class ModuleValidator
                 }
 
                 references.Add(expr.Index);
-                return WasmValueType.FuncRef;
+                return WasmValueType.Ref(new WasmHeapType(WasmHeapKind.Concrete, module.FunctionTypeIndexSpace[(int)expr.Index]), false);
             case 0x23:
                 if (expr.Index >= visibleGlobals)
                 {
@@ -178,6 +211,7 @@ internal static class ModuleValidator
 
                 return global.ValueType;
             default:
+                ModuleTypes.Check(module, expr.Type, expr.Offset);
                 return expr.Type;
         }
     }

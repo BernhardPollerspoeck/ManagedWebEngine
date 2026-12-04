@@ -105,7 +105,9 @@ public sealed class WasmCompilerEngine : IWasmEngine
             switch (import.Type)
             {
                 case WasmFunctionType type:
-                    functions[f++] = resolved is WasmFunction function && function.Type.Equals(type)
+                    // Function types match by their canonical keys, so types naming other types compare across modules.
+                    var key = info.TypeKeys[info.FunctionTypeIndexSpace[f]];
+                    functions[f++] = resolved is WasmFunction function && string.Equals(function.TypeKey, key, StringComparison.Ordinal)
                         ? function
                         : throw Incompatible(import);
                     break;
@@ -124,30 +126,33 @@ public sealed class WasmCompilerEngine : IWasmEngine
             }
         }
 
-        instance.Types = compiled.Types;
+        instance.Types = info.TypeKeys;
         for (var i = info.ImportedFunctions; i < functions.Length; i++)
         {
             var type = compiled.FunctionTypes[i];
-            functions[i] = new WasmFunction(type, compiled.Methods[i]!.CreateDelegate(Signatures.DelegateType(type), instance));
+            var key = info.TypeKeys[info.FunctionTypeIndexSpace[i]];
+            functions[i] = new WasmFunction(type, compiled.Methods[i]!.CreateDelegate(Signatures.DelegateType(type), instance), key);
         }
 
         instance.Functions = functions;
-        for (var i = info.ImportedTables; i < tables.Length; i++)
-        {
-            tables[i] = new Table(info.Tables[i], null);
-        }
-
         for (var i = info.ImportedMemories; i < memories.Length; i++)
         {
             memories[i] = new Memory(info.Memories[i]);
         }
 
+        // Globals before tables: a table's initialiser may read an (imported) global.
         for (var i = info.ImportedGlobals; i < globals.Length; i++)
         {
             var definition = info.Globals[i - info.ImportedGlobals];
             var global = new Global(definition.Type);
             (global.Bits, global.Reference) = Evaluate(definition.Init, globals, functions);
             globals[i] = global;
+        }
+
+        for (var i = info.ImportedTables; i < tables.Length; i++)
+        {
+            var init = info.TableInits[i - info.ImportedTables];
+            tables[i] = new Table(info.Tables[i], init is { } expr ? Evaluate(expr, globals, functions).Reference : null);
         }
 
         instance.Tables = tables;

@@ -182,9 +182,12 @@ internal sealed class Global(WasmGlobalType type) : IWasmGlobal
 /// A function: <see cref="Typed"/> is a delegate of the function type's delegate type (see <see cref="Signatures"/>), closed
 /// over its instance or its host thunk. Compiled code calls imports and call_indirect through it.
 /// </summary>
-internal sealed class WasmFunction(WasmFunctionType type, Delegate typed) : IWasmFunction
+internal sealed class WasmFunction(WasmFunctionType type, Delegate typed, string typeKey) : IWasmFunction
 {
     internal readonly Delegate Typed = typed;
+
+    /// <summary>The canonical key of the function's type (<see cref="ModuleTypes"/>): equal keys are equivalent types.</summary>
+    internal readonly string TypeKey = typeKey;
 
     public WasmFunctionType Type { get; } = type;
 

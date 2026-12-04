@@ -13,7 +13,8 @@ internal sealed class Instance(CompiledModule module, WasmInterrupt interrupt) :
     internal WasmFunction[] Functions = [];
     internal byte[][] Data = [];
     internal object?[][] Elements = [];
-    internal WasmFunctionType[] Types = [];
+    /// <summary>The canonical keys of the module's types by type index (<see cref="ModuleInfo.TypeKeys"/>), for call_indirect.</summary>
+    internal string[] Types = [];
 
     public IWasmModule Module => module;
 
@@ -45,7 +46,7 @@ internal static class Signatures
     public static WasmFunction HostFunction(WasmFunctionType type, WasmHostCallback callback)
     {
         var adapter = BuildHostAdapter(type);
-        return new WasmFunction(type, adapter.CreateDelegate(DelegateType(type), new HostThunk(type, callback)));
+        return new WasmFunction(type, adapter.CreateDelegate(DelegateType(type), new HostThunk(type, callback)), ModuleTypes.HostKey(type));
     }
 
     private static DynamicMethod BuildHostAdapter(WasmFunctionType type)
