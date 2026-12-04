@@ -76,8 +76,16 @@ internal sealed class BrowsingContext : IDisposable
             UpdateShadowStyleSheets);
     }
 
-    // The linked sheets of shadow trees per document, by URL; null while one loads.
-    private readonly ConditionalWeakTable<Document, Dictionary<string, List<StyleSheet>?>> _shadowLinkedSheets = [];
+    // The loaded sheets of shadow trees per document: linked sheets by URL, style elements with @import by their text.
+    private readonly ConditionalWeakTable<Document, Dictionary<string, ShadowSheetLoad>> _shadowLoadedSheets = [];
+
+    // One load of a shadow tree sheet: its sheets once loaded (null while it loads) and the shadow roots that asked for it
+    // meanwhile, whose sheets are collected again when it arrives.
+    private sealed class ShadowSheetLoad
+    {
+        public List<StyleSheet>? Sheets;
+        public readonly List<ShadowRoot> Waiting = [];
+    }
 
     /// <summary>
     /// Hands the style engine the sheets of every shadow tree whose sheets changed (CSS Scoping 3): its style elements and
@@ -122,37 +130,81 @@ internal sealed class BrowsingContext : IDisposable
 
             if (element.IsHtml && element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
-                if (!Refused(CspOf(document).CheckInline(CspInline.Style, element.TextContent ?? string.Empty, element.GetAttribute("nonce")),
-                    document))
+                var text = element.TextContent ?? string.Empty;
+                if (!Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document))
                 {
-                    sheets.Add(ParseSheet(element.TextContent ?? string.Empty, baseUrl, document.Mode));
+                    var sheet = ParseSheet(text, baseUrl, document.Mode);
+                    if (sheet.Rules.OfType<ImportRule>().Any())
+                    {
+                        // A style element with @import: its imported sheets load first (once per document, base URL and text).
+                        sheets.AddRange(ShadowSheets(document, root, "style " + baseUrl.Href + "\n" + text,
+                            token => WithImportsAsync(sheet, document, 0, token)));
+                    }
+                    else
+                    {
+                        sheets.Add(sheet);
+                    }
                 }
             }
             else if (element.IsHtml && element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)
                 && element.GetAttribute("href") is { Length: > 0 } href && Url.TryParse(href, baseUrl, out var url))
             {
-                var loaded = _shadowLinkedSheets.GetOrCreateValue(document);
-                if (loaded.TryGetValue(url!.Href, out var linked))
-                {
-                    sheets.AddRange(linked ?? []);
-                }
-                else
-                {
-                    loaded[url.Href] = null;
-                    _ = LoadShadowLinkedSheetAsync(document, root, element, url, loaded);
-                }
+                sheets.AddRange(ShadowSheets(document, root, "link " + url!.Href, token => LoadSheetAsync(url, document, element, 0, token)));
             }
 
             CollectShadowSheets(document, root, element, sheets);
         }
     }
 
-    private async Task LoadShadowLinkedSheetAsync(Document document, ShadowRoot root, Element link, Url url,
-        Dictionary<string, List<StyleSheet>?> loaded)
+    /// <summary>
+    /// The sheets of a shadow tree's load under <paramref name="key"/>: its sheets once loaded, else none for now; the load
+    /// starts on first use, and every shadow root that asked meanwhile collects its sheets again when it arrives. A canceled
+    /// or failed load is forgotten, so the next collection starts it again.
+    /// </summary>
+    private List<StyleSheet> ShadowSheets(Document document, ShadowRoot root, string key, Func<CancellationToken, Task<List<StyleSheet>>> load)
     {
-        var sheets = await LoadSheetAsync(url, document, link, 0, _loading?.Token ?? CancellationToken.None);
-        loaded[url.Href] = sheets;
-        root.MarkStyleSheetsDirty();
+        var loads = _shadowLoadedSheets.GetOrCreateValue(document);
+        if (loads.TryGetValue(key, out var entry))
+        {
+            if (entry.Sheets is { } sheets)
+            {
+                return sheets;
+            }
+
+            if (!entry.Waiting.Contains(root))
+            {
+                entry.Waiting.Add(root);
+            }
+
+            return [];
+        }
+
+        entry = new ShadowSheetLoad();
+        entry.Waiting.Add(root);
+        loads[key] = entry;
+        _ = LoadShadowSheetsAsync(loads, key, entry, load);
+        return [];
+    }
+
+    private async Task LoadShadowSheetsAsync(Dictionary<string, ShadowSheetLoad> loads, string key, ShadowSheetLoad entry,
+        Func<CancellationToken, Task<List<StyleSheet>>> load)
+    {
+        try
+        {
+            entry.Sheets = await load(_loading?.Token ?? CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Canceled (a new navigation) or failed: forgotten, so a later collection loads it again.
+            loads.Remove(key);
+        }
+
+        foreach (var root in entry.Waiting)
+        {
+            root.MarkStyleSheetsDirty();
+        }
+
+        entry.Waiting.Clear();
     }
 
     /// <summary>The page the context belongs to.</summary>

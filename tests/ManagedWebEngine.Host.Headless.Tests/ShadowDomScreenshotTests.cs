@@ -88,6 +88,74 @@ public sealed class ShadowDomScreenshotTests
         PngReader.Read(after).AssertColor(StatusX, StatusY, 0, 128, 0);
     }
 
+    [Fact]
+    public async Task A_sheet_linked_from_several_shadow_roots_styles_every_one_of_them()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var folder = Directory.CreateTempSubdirectory("mwe-shadow-link-");
+        try
+        {
+            // Three instances of one component, each linking the same sheet: they ask for it in one pass, while it loads.
+            await File.WriteAllTextAsync(Path.Combine(folder.FullName, "card.css"), ".box { width: 50px; height: 50px; background: rgb(0, 128, 0) }", cancellation);
+            await File.WriteAllTextAsync(Path.Combine(folder.FullName, "page.html"), """
+                <!DOCTYPE html><style>body { margin: 0 } x-card { display: block; height: 60px }</style>
+                <x-card></x-card><x-card></x-card><x-card></x-card>
+                <script>
+                for (const host of document.querySelectorAll('x-card')) {
+                  host.attachShadow({ mode: 'open' }).innerHTML = '<link rel="stylesheet" href="card.css"><div class="box"></div>';
+                }
+                </script>
+                """, cancellation);
+            await using var connection = HeadlessEngine.Start();
+            await connection.SendAsync(new CreatePage(Page, Width, Height, 1), cancellation);
+            await connection.SendAsync(new Navigate(Page, new NavigationId(1), new Uri(Path.Combine(folder.FullName, "page.html")).AbsoluteUri), cancellation);
+            await using var messages = connection.ReadMessagesAsync(cancellation).GetAsyncEnumerator(cancellation);
+
+            // Frames until every box is green (the sheet arrives after the first frames); each further frame is asked for.
+            var complete = false;
+            var styled = 0;
+            for (var frames = 0; styled < 3 && frames < 200 && await messages.MoveNextAsync();)
+            {
+                switch (messages.Current)
+                {
+                    case EngineFault fault:
+                        Assert.Fail(fault.Message);
+                        break;
+                    case LoadStateChanged { State: LoadState.Complete }:
+                        complete = true;
+                        break;
+                    case FrameReady frame:
+                        var pixels = connection.Frames.GetPixels(frame.Buffer).ToArray();
+                        await connection.SendAsync(new FrameAck(Page, frame.FrameId), cancellation);
+                        if (complete)
+                        {
+                            frames++;
+                            styled = Enumerable.Range(0, 3).Count(i => IsGreen(pixels, frame.Buffer.Stride, 25, 25 + i * 60));
+                            if (styled < 3)
+                            {
+                                await connection.SendAsync(new Resize(Page, Width, Height + frames % 2, 1), cancellation);
+                            }
+                        }
+
+                        break;
+                }
+            }
+
+            Assert.Equal(3, styled);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    // BGRA8 at (x, y): CSS rgb(0, 128, 0).
+    private static bool IsGreen(byte[] pixels, int stride, int x, int y)
+    {
+        var i = y * stride + x * 4;
+        return pixels[i] < 10 && Math.Abs(pixels[i + 1] - 128) < 10 && pixels[i + 2] < 10;
+    }
+
     private static string ScreenshotFolder() =>
         Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
             ? folder
