@@ -7,7 +7,7 @@ namespace ManagedWebEngine.Contracts.Tests.Wasm;
 /// The contract of <see cref="IWasmEngine"/> (design section 9.68): modules built in code with
 /// <see cref="WasmModuleBuilder"/>, run through compile, instantiate and call.
 /// </summary>
-public abstract class WasmEngineContract
+public abstract partial class WasmEngineContract
 {
     private static readonly WasmValueType I32 = WasmValueType.I32;
     private static readonly WasmValueType I64 = WasmValueType.I64;
@@ -827,8 +827,6 @@ public abstract class WasmEngineContract
 
     public static TheoryData<string, string> UnsupportedFeatures() => new()
     {
-        { "simd-type", "SIMD" },
-        { "simd-opcode", "SIMD" },
         { "atomics", "threads" },
         { "shared-memory", "threads" },
         { "exception-tag", "exception handling" },
@@ -847,8 +845,6 @@ public abstract class WasmEngineContract
         byte[] Body(params byte[] code) => [0x03, 0x02, 0x01, 0x00, 0x0A, (byte)(code.Length + 4), 0x01, (byte)(code.Length + 2), 0x00, .. code, 0x0B];
         byte[] bytes = module switch
         {
-            "simd-type" => [.. header, 0x01, 0x05, 0x01, 0x60, 0x01, 0x7B, 0x00],
-            "simd-opcode" => [.. header, .. typeVoid, .. Body([0xFD, 0x0C, .. new byte[16], 0x1A])],
             "atomics" => [.. header, .. typeVoid, .. Body(0xFE, 0x03, 0x00)],
             "shared-memory" => [.. header, 0x05, 0x04, 0x01, 0x03, 0x01, 0x01],
             "exception-tag" => [.. header, .. typeVoid, 0x0D, 0x03, 0x01, 0x00, 0x00],
