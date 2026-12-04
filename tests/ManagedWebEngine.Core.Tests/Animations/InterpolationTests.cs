@@ -120,7 +120,8 @@ public sealed class InterpolationTests
         var mid = Interpolation.Blend(PropertyId.Rotate, x, y, 0.5, x).Rotate!;
         Assert.Equal(mid.AxisX, mid.AxisY, 4);
         Assert.Equal(0, mid.AxisZ, 4);
-        Assert.InRange(mid.Degrees, 80, 90);
+        // Halfway between the quaternions of the two quarter turns: 2·acos(cos 45° / cos 30°).
+        Assert.Equal(70.53f, mid.Degrees, 1);
 
         var z = ComputedStyle.Initial with { Transform = [new TranslateTransform(default, default, 0)] };
         var far = ComputedStyle.Initial with { Transform = [new TranslateTransform(default, default, 100)] };
