@@ -225,7 +225,15 @@ internal static partial class StyleComputer
 
         if (layerValues is not null)
         {
-            style = style with { BackgroundLayers = BackgroundLayers(layerValues, parentStyle, lengths, style.Color) };
+            if (layerValues.Keys.Any(property => !IsMaskLayerProperty(property)))
+            {
+                style = style with { BackgroundLayers = BackgroundLayers(layerValues, parentStyle, lengths, style.Color) };
+            }
+
+            if (layerValues.Keys.Any(IsMaskLayerProperty))
+            {
+                style = style with { MaskLayers = MaskLayers(layerValues, parentStyle, lengths, style.Color) };
+            }
         }
 
         if (!isPseudo && element.IsHtml && element.LocalName is "td" or "th")
@@ -442,6 +450,22 @@ internal static partial class StyleComputer
                 return ListStyle(value) is { } listStyle ? s with { ListStyleType = listStyle } : s;
             case PropertyId.ListStylePosition:
                 return Enum<ListStylePosition>(value) is { } listPosition ? s with { ListStylePosition = listPosition } : s;
+            case PropertyId.ListStyleImage:
+                return Image(value, lengths, s.Color) is (true, var listImage) ? s with { ListStyleImage = listImage } : s;
+            case PropertyId.CounterReset:
+                return CountersOf(value, 0) is { } resets ? s with { CounterReset = resets } : s;
+            case PropertyId.CounterIncrement:
+                return CountersOf(value, 1) is { } increments ? s with { CounterIncrement = increments } : s;
+            case PropertyId.CounterSet:
+                return CountersOf(value, 0) is { } sets ? s with { CounterSet = sets } : s;
+            case PropertyId.Quotes:
+                return value switch
+                {
+                    CssKeyword { Value: Keyword.Auto } => s with { Quotes = null },
+                    CssKeyword { Value: Keyword.None } => s with { Quotes = [] },
+                    CssList list => s with { Quotes = list.Items.OfType<CssString>().Select(q => q.Value).ToArray() },
+                    _ => s,
+                };
             case PropertyId.FlexDirection:
                 return Enum<FlexDirection>(value) is { } flexDirection ? s with { FlexDirection = flexDirection } : s;
             case PropertyId.FlexWrap:
@@ -516,7 +540,7 @@ internal static partial class StyleComputer
             case PropertyId.EmptyCells:
                 return Enum<EmptyCells>(value) is { } emptyCells ? s with { EmptyCells = emptyCells } : s;
             case PropertyId.Content:
-                return isPseudo ? s with { Content = value is CssString text ? text.Value : null } : s;
+                return isPseudo ? s with { Content = ContentOf(value) } : s;
             case PropertyId.ObjectFit:
                 return Enum<ObjectFit>(value) is { } objectFit ? s with { ObjectFit = objectFit } : s;
             case PropertyId.AspectRatio:
@@ -528,6 +552,9 @@ internal static partial class StyleComputer
             case PropertyId.Transform:
                 return value is CssKeyword { Value: Keyword.None } ? s with { Transform = [] }
                     : TransformList(value, lengths) is { } functions ? s with { Transform = functions } : s;
+            case PropertyId.ClipPath:
+                return value is CssKeyword { Value: Keyword.None } ? s with { ClipPath = null }
+                    : ClipPathOf(value, lengths) is { } clipPath ? s with { ClipPath = clipPath } : s;
             case PropertyId.TransformOrigin:
                 return Origin(value, lengths) is var (originX, originY)
                     ? s with
@@ -806,6 +833,11 @@ internal static partial class StyleComputer
         PropertyId.CaptionSide => s with { CaptionSide = source.CaptionSide },
         PropertyId.EmptyCells => s with { EmptyCells = source.EmptyCells },
         PropertyId.Content => s with { Content = source.Content },
+        PropertyId.ListStyleImage => s with { ListStyleImage = source.ListStyleImage },
+        PropertyId.CounterReset => s with { CounterReset = source.CounterReset },
+        PropertyId.CounterIncrement => s with { CounterIncrement = source.CounterIncrement },
+        PropertyId.CounterSet => s with { CounterSet = source.CounterSet },
+        PropertyId.Quotes => s with { Quotes = source.Quotes },
         PropertyId.ObjectFit => s with { ObjectFit = source.ObjectFit },
         PropertyId.BoxShadow => s with { BoxShadow = source.BoxShadow },
         PropertyId.TextShadow => s with { TextShadow = source.TextShadow },
@@ -813,6 +845,7 @@ internal static partial class StyleComputer
         PropertyId.ObjectPosition => s with { ObjectPositionX = source.ObjectPositionX, ObjectPositionY = source.ObjectPositionY },
         PropertyId.TextOverflow => s with { TextOverflow = source.TextOverflow },
         PropertyId.Transform => s with { Transform = source.Transform },
+        PropertyId.ClipPath => s with { ClipPath = source.ClipPath },
         PropertyId.TransformOrigin => s with
         {
             TransformOriginX = source.TransformOriginX, TransformOriginY = source.TransformOriginY, TransformOriginZ = source.TransformOriginZ,
@@ -1426,6 +1459,66 @@ internal static partial class StyleComputer
             ? (px, py)
             : null;
     }
+
+    // The content items of a content value as DeclarationMapper builds it (#1237); empty for none, null for normal.
+    private static ContentItem[]? ContentOf(CssValue value)
+    {
+        if (value is CssKeyword { Value: Keyword.None })
+        {
+            return [];
+        }
+
+        var items = value switch
+        {
+            CssString text => [text],
+            CssList list => list.Items,
+            _ => (IReadOnlyList<CssValue>)[],
+        };
+        if (items.Count == 0)
+        {
+            return null;
+        }
+
+        var result = new List<ContentItem>(items.Count);
+        foreach (var item in items)
+        {
+            switch (item)
+            {
+                case CssString text:
+                    result.Add(new ContentString(text.Value));
+                    break;
+                case CssKeyword { Value: var quote and (Keyword.OpenQuote or Keyword.CloseQuote or Keyword.NoOpenQuote or Keyword.NoCloseQuote) }:
+                    result.Add(new QuoteContent(quote switch
+                    {
+                        Keyword.OpenQuote => QuoteKind.Open,
+                        Keyword.CloseQuote => QuoteKind.Close,
+                        Keyword.NoOpenQuote => QuoteKind.NoOpen,
+                        _ => QuoteKind.NoClose,
+                    }));
+                    break;
+                case CssFunction { Name: "counter" or "counters", Arguments: [CssCustomIdent name, ..] } counter:
+                    var separator = counter.Name == "counters" && counter.Arguments is [_, CssString between, ..] ? between.Value : null;
+                    var style = counter.Arguments[^1] is CssKeyword keyword ? ListStyle(keyword) ?? ListStyleType.Decimal : ListStyleType.Decimal;
+                    result.Add(new CounterContent(name.Value, separator, style));
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        return [.. result];
+    }
+
+    // counter-reset, counter-increment, counter-set as DeclarationMapper builds them; the default value where none is written.
+    private static CounterChange[]? CountersOf(CssValue value, int defaultValue) => value switch
+    {
+        CssKeyword { Value: Keyword.None } => [],
+        CssList list => [.. list.Items.OfType<CssFunction>().Select(f => new CounterChange(
+            ((CssCustomIdent)f.Arguments[0]).Value,
+            f.Arguments is [_, CssInteger number] ? number.Value : f.Name == "reversed" ? null : defaultValue,
+            f.Name == "reversed"))],
+        _ => null,
+    };
 
     private static ListStyleType? ListStyle(CssValue value) => value switch
     {

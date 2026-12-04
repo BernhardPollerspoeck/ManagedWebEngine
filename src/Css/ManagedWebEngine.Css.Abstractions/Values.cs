@@ -198,6 +198,13 @@ public enum Keyword : ushort
     Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,
     Hue, Saturation, Color, Luminosity,
 
+    // content quotes
+    OpenQuote, CloseQuote, NoOpenQuote, NoCloseQuote,
+
+    // clip-path and masks (border-box, padding-box and content-box above)
+    MarginBox, FillBox, StrokeBox, ViewBox, NoClip, ClosestSide, FarthestSide, NonZero, EvenOdd, Alpha, Luminance, MatchSource,
+    Add, Subtract, Intersect, Exclude,
+
     // 3D transforms: transform-style and the axes of rotate (visible and hidden of backface-visibility above)
     Flat, Preserve3D, X, Y, Z,
 }

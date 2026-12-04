@@ -19,12 +19,13 @@ internal static class Transforms
     /// <summary>
     /// True if <paramref name="box"/> keeps its children in its 3D space (transform-style: preserve-3d), which the grouping
     /// properties prevent (CSS Transforms 2, §5: overflow other than visible, opacity below 1, a filter, a backdrop-filter,
-    /// a mix-blend-mode other than normal, isolation: isolate).
+    /// a mix-blend-mode other than normal, isolation: isolate, a clip-path, a mask).
     /// </summary>
     public static bool Preserves3D(BoxFragment box) =>
         box.Style.TransformStyle == TransformStyle.Preserve3D && box.Box is not InlineBox && box.Style.Opacity >= 1
         && box.Style.OverflowX == Overflow.Visible && box.Style.OverflowY == Overflow.Visible && box.Style.Filter.Count == 0
-        && box.Style.BackdropFilter.Count == 0 && box.Style.MixBlendMode == BlendMode.Normal && box.Style.Isolation != Isolation.Isolate;
+        && box.Style.BackdropFilter.Count == 0 && box.Style.MixBlendMode == BlendMode.Normal && box.Style.Isolation != Isolation.Isolate
+        && box.Style.ClipPath is null && !box.Style.HasMask;
 
     /// <summary>
     /// True if <paramref name="box"/> has backface-visibility: hidden and its back faces the viewer through

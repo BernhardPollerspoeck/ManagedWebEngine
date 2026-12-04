@@ -313,6 +313,7 @@ public sealed class PaintPhase : IPaintPhase
             }
             var outerItems = Items;
             List<DisplayItem> groups = [];
+            List<DisplayItem> filterGroups = [];
             if (layer is not null)
             {
                 Items = [];
@@ -330,8 +331,31 @@ public sealed class PaintPhase : IPaintPhase
                 }
 
                 groups = Groups(blend, opacity, filter, isolated);
+                var filterAt = groups.FindIndex(group => group is PushFilter);
+                if (filterAt >= 0)
+                {
+                    filterGroups = groups[filterAt..];
+                    groups = groups[..filterAt];
+                }
+
                 Items.AddRange(groups);
             }
+
+            // clip-path and mask apply to the whole stacking context: after its filter, before its opacity and blending
+            // (Filter Effects 1, §2; CSS Masking 1, §1.1), so a blurred box is clipped as well.
+            var clipPath = ClipPaths.Of(box, borderBox);
+            if (clipPath is not null)
+            {
+                Items.Add(new PushPathClip(clipPath));
+            }
+
+            var mask = box.Style.HasMask ? Mask(box, borderBox) : null;
+            if (mask is not null)
+            {
+                Items.Add(mask);
+            }
+
+            Items.AddRange(filterGroups);
 
             var savedClips = _clips;
             var savedOutlines = _outlines;
@@ -362,6 +386,17 @@ public sealed class PaintPhase : IPaintPhase
             _clips = savedClips;
             _outlines = savedOutlines;
             _outerClips = savedOuterClips;
+            Items.AddRange(Pops(filterGroups));
+            if (mask is not null)
+            {
+                Items.Add(new PopMask());
+            }
+
+            if (clipPath is not null)
+            {
+                Items.Add(new PopClip());
+            }
+
             _perspective = savedPerspective;
             if (layer is { } layerId)
             {
@@ -797,6 +832,70 @@ public sealed class PaintPhase : IPaintPhase
                 }
             }
         }
+
+        /// <summary>
+        /// The mask layers of a box (CSS Masking 1, §7), sized and positioned like background layers in their mask-origin box and
+        /// clipped to their mask-clip box. A url() image still loading or broken is a transparent black layer.
+        /// </summary>
+        private static PushMask Mask(BoxFragment box, Rect borderBox)
+        {
+            var layers = box.Style.MaskLayers;
+            var images = box.Box.Mask;
+            var result = new MaskLayerPaint[layers.Count];
+            for (var i = 0; i < layers.Count; i++)
+            {
+                var layer = layers[i];
+                var image = i < images.Count ? images[i] : null;
+                var mode = layer.Mode == MaskMode.Luminance ? MaskLayerMode.Luminance : MaskLayerMode.Alpha;
+                var composite = (MaskCompositeMode)layer.Composite;
+                result[i] = new MaskLayerPaint(MaskImage(layer, image, borderBox, box.Border, box.Padding), mode, composite);
+            }
+
+            return new PushMask(result);
+        }
+
+        private static DisplayItem? MaskImage(MaskLayer layer, BackgroundImage? image, Rect borderBox, Edges border, Edges padding)
+        {
+            if (layer.Image is null || (layer.Image is UrlImage && image is null))
+            {
+                return null;
+            }
+
+            var origin = BoxOf(MaskBoxOf(layer.Origin), borderBox, border, padding);
+            var areaSize = new Size(origin.Width, origin.Height);
+            var tileSize = image is not null ? TileSize(layer.Size, image, areaSize) : GradientTileSize(layer.Size, areaSize);
+            if (tileSize.Width <= 0 || tileSize.Height <= 0)
+            {
+                return null;
+            }
+
+            var tile = new Rect(
+                origin.X + layer.PositionX.Resolve(origin.Width - tileSize.Width),
+                origin.Y + layer.PositionY.Resolve(origin.Height - tileSize.Height),
+                tileSize.Width, tileSize.Height);
+            var repeat = layer.Repeat switch
+            {
+                BackgroundRepeat.NoRepeat => TileRepeat.None,
+                BackgroundRepeat.RepeatX => TileRepeat.X,
+                BackgroundRepeat.RepeatY => TileRepeat.Y,
+                _ => TileRepeat.Both,
+            };
+
+            // no-clip: the layer is not clipped; a large area stands for "everywhere".
+            var area = layer.Clip == MaskBox.NoClip
+                ? new Rect(borderBox.X - 1e5f, borderBox.Y - 1e5f, borderBox.Width + 2e5f, borderBox.Height + 2e5f)
+                : BoxOf(MaskBoxOf(layer.Clip), borderBox, border, padding);
+            return layer.Image is Gradient gradient
+                ? new DrawGradient(area, tile, repeat, GradientResolver.Resolve(gradient, tileSize))
+                : new DrawImageTiled(image!.Image, area, tile, repeat);
+        }
+
+        private static BackgroundBox MaskBoxOf(MaskBox box) => box switch
+        {
+            MaskBox.PaddingBox => BackgroundBox.PaddingBox,
+            MaskBox.ContentBox => BackgroundBox.ContentBox,
+            _ => BackgroundBox.BorderBox,
+        };
 
         /// <summary>The painting area of a layer; for background-clip: text also pushes the glyph clip. Null if there is nothing to paint.</summary>
         private Rect? PushLayerClip(BackgroundBox clip, Rect borderBox, Edges border, Edges padding, BoxFragment? textBox,
@@ -1441,7 +1540,7 @@ public sealed class PaintPhase : IPaintPhase
     }
 
     /// <summary>The used corner radii of the border box, scaled down where neighbouring radii overlap (CSS Backgrounds 3, §5.5).</summary>
-    private static CornerRadii Radii(ComputedStyle style, Size size)
+    internal static CornerRadii Radii(ComputedStyle style, Size size)
     {
         var tl = Corner(style.BorderTopLeftRadius, size);
         var tr = Corner(style.BorderTopRightRadius, size);
@@ -1492,7 +1591,7 @@ public sealed class PaintPhase : IPaintPhase
     private static bool IsZero(CornerRadii radii) => radii == default;
 
     /// <summary>The border, padding or content box (background-clip and background-origin).</summary>
-    private static Rect BoxOf(BackgroundBox box, Rect borderBox, Edges border, Edges padding) => box switch
+    internal static Rect BoxOf(BackgroundBox box, Rect borderBox, Edges border, Edges padding) => box switch
     {
         BackgroundBox.PaddingBox => Deflate(borderBox, border),
         BackgroundBox.ContentBox => Deflate(Deflate(borderBox, border), padding),
@@ -1500,7 +1599,7 @@ public sealed class PaintPhase : IPaintPhase
     };
 
     /// <summary>The corner radii of the clip box: the border radii reduced by the border (and padding) widths (CSS Backgrounds 3, §5.3).</summary>
-    private static CornerRadii LayerRadii(BackgroundBox box, CornerRadii outer, Edges border, Edges padding)
+    internal static CornerRadii LayerRadii(BackgroundBox box, CornerRadii outer, Edges border, Edges padding)
     {
         if (box is BackgroundBox.BorderBox or BackgroundBox.Text || IsZero(outer))
         {

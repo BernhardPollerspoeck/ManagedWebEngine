@@ -113,6 +113,33 @@ public sealed class InterpolationTests
     }
 
     [Fact]
+    public void Clip_path_shapes_of_one_kind_interpolate_and_others_are_discrete()
+    {
+        LengthPercentage Px(float v) => new(v, false);
+        LengthPercentage Percent(float v) => new(v, true);
+        var small = new ClipPath(new CircleShape(new ShapeRadius(ShapeRadiusKind.Length, Px(10)), Percent(50), Percent(50)), ShapeBox.BorderBox);
+        var large = new ClipPath(new CircleShape(new ShapeRadius(ShapeRadiusKind.Length, Px(30)), Percent(50), Percent(0)), ShapeBox.BorderBox);
+        var a = ComputedStyle.Initial with { ClipPath = small };
+        var b = ComputedStyle.Initial with { ClipPath = large };
+
+        var half = Interpolation.Blend(PropertyId.ClipPath, a, b, 0.5, a).ClipPath!;
+        Assert.Equal(new CircleShape(new ShapeRadius(ShapeRadiusKind.Length, Px(20)), Percent(50), Percent(25)), half.Shape);
+        Assert.True(Interpolation.IsAnimatable(PropertyId.ClipPath));
+
+        // Polygons with the same number of vertices move vertex by vertex.
+        var from = new ClipPath(new PolygonShape(ShapeFillRule.NonZero, [new(Px(0), Px(0)), new(Px(100), Px(0)), new(Px(0), Px(100))]), ShapeBox.BorderBox);
+        var to = new ClipPath(new PolygonShape(ShapeFillRule.NonZero, [new(Px(50), Px(0)), new(Px(100), Px(50)), new(Px(0), Px(50))]), ShapeBox.BorderBox);
+        var polygon = Assert.IsType<PolygonShape>(Interpolation.ClipPaths(from, to, 0.5)!.Shape);
+        Assert.Equal([new(Px(25), Px(0)), new(Px(100), Px(25)), new(Px(0), Px(75))], polygon.Points);
+
+        // Different kinds (and none) switch half way.
+        var inset = new ClipPath(new InsetShape(Px(1), Px(1), Px(1), Px(1)), ShapeBox.BorderBox);
+        Assert.Same(small, Interpolation.ClipPaths(small, inset, 0.4));
+        Assert.Same(inset, Interpolation.ClipPaths(small, inset, 0.6));
+        Assert.Null(Interpolation.ClipPaths(null, inset, 0.2));
+    }
+
+    [Fact]
     public void Transforms_3D_interpolate_through_decomposed_matrices()
     {
         // rotateY(0) to rotateY(90deg) through a list of other kinds: the quaternion halfway is a 45 degree turn about y.

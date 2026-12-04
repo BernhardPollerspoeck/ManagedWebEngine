@@ -98,6 +98,11 @@ internal static partial class DeclarationMapper
         ["background-attachment"] = PropertyId.BackgroundAttachment,
         ["list-style-type"] = PropertyId.ListStyleType,
         ["list-style-position"] = PropertyId.ListStylePosition,
+        ["list-style-image"] = PropertyId.ListStyleImage,
+        ["counter-reset"] = PropertyId.CounterReset,
+        ["counter-increment"] = PropertyId.CounterIncrement,
+        ["counter-set"] = PropertyId.CounterSet,
+        ["quotes"] = PropertyId.Quotes,
         ["flex-direction"] = PropertyId.FlexDirection,
         ["flex-wrap"] = PropertyId.FlexWrap,
         ["justify-content"] = PropertyId.JustifyContent,
@@ -266,6 +271,9 @@ internal static partial class DeclarationMapper
                 case "font-variant":
                     AddFontVariant(result, text, property.IsImportant);
                     continue;
+                case "list-style":
+                    AddListStyle(result, text, property.IsImportant, baseUrl);
+                    continue;
                 case "container" or "container-type" or "container-name":
                     AddContainer(result, name, text, property.IsImportant);
                     continue;
@@ -275,6 +283,11 @@ internal static partial class DeclarationMapper
                 case "animation":
                     AddAnimation(result, text, property.IsImportant);
                     continue;
+            }
+
+            if (AddMasking(result, name, text, property.IsImportant, baseUrl))
+            {
+                continue;
             }
 
             if (AnimationProperties.TryGetValue(name, out var animationId))
@@ -330,6 +343,18 @@ internal static partial class DeclarationMapper
             case "animation":
                 result.AddRange(AnimationLonghands.Select(longhand => new Declaration(longhand, value, important)));
                 break;
+            case "list-style":
+                result.Add(new Declaration(PropertyId.ListStyleType, value, important));
+                result.Add(new Declaration(PropertyId.ListStylePosition, value, important));
+                result.Add(new Declaration(PropertyId.ListStyleImage, value, important));
+                break;
+            case "mask" or "-webkit-mask":
+                result.AddRange(MaskLonghands.Select(longhand => new Declaration(longhand, value, important)));
+                break;
+            case "mask-position" or "-webkit-mask-position":
+                result.Add(new Declaration(PropertyId.MaskPositionX, value, important));
+                result.Add(new Declaration(PropertyId.MaskPositionY, value, important));
+                break;
             case "white-space":
                 result.Add(new Declaration(PropertyId.WhiteSpaceCollapse, value, important));
                 result.Add(new Declaration(PropertyId.TextWrapMode, value, important));
@@ -343,7 +368,7 @@ internal static partial class DeclarationMapper
                 result.Add(new Declaration(PropertyId.ContainerType, value, important));
                 break;
             default:
-                if (Properties.TryGetValue(name, out var id) || AnimationProperties.TryGetValue(name, out id))
+                if (Properties.TryGetValue(name, out var id) || AnimationProperties.TryGetValue(name, out id) || MaskProperties.TryGetValue(name, out id))
                 {
                     result.Add(new Declaration(id, value, important));
                 }
@@ -411,6 +436,12 @@ internal static partial class DeclarationMapper
                 return MapFontFamily(text);
             case PropertyId.Content:
                 return MapContent(text);
+            case PropertyId.CounterReset or PropertyId.CounterIncrement or PropertyId.CounterSet:
+                return MapCounters(id, text);
+            case PropertyId.Quotes:
+                return MapQuotes(text);
+            case PropertyId.ListStyleImage:
+                return MapImage(text, baseUrl);
             case PropertyId.BoxShadow or PropertyId.TextShadow:
                 return MapShadows(id, text, raw);
             case PropertyId.Width or PropertyId.Height or PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MaxWidth or PropertyId.MaxHeight
@@ -811,17 +842,6 @@ internal static partial class DeclarationMapper
         var inner = text[4..^1].Trim();
         var href = Unquote(inner) ?? inner;
         return Url.TryParse(href, baseUrl, out var url) && url is not null ? new CssUrl(url) : null;
-    }
-
-    private static CssValue? MapContent(string text)
-    {
-        if (Unquote(text) is { } quoted)
-        {
-            return new CssString(quoted);
-        }
-
-        // M1: string content only (design Q7); none and normal are keywords.
-        return MapKeyword(text) is CssKeyword { Value: Keyword.None or Keyword.Normal } keyword ? keyword : null;
     }
 
     /// <summary>

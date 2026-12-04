@@ -202,7 +202,7 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
                 case PushClip push:
                     _clips.Push(Intersect(Bounds(_transforms.Peek(), push.Rect), _clips.Peek()));
                     break;
-                case PushGlyphClip:
+                case PushGlyphClip or PushPathClip:
                     _clips.Push(_clips.Peek());
                     break;
                 case PopClip when _clips.Count > 1:
