@@ -21,6 +21,7 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
     private readonly IVideoFrameSink _frames;
     private readonly Lock _lock = new();
     private readonly List<Mp4TrackBuffer> _tracks = [];
+    private readonly HashSet<MediaPlayerEventKind> _reported = [];
     private IMediaPlayer? _inner;
     private int _generation;
     private double _innerEnd;
@@ -297,7 +298,7 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
     }
 
     // A track appended, removed or the duration changed: the duration follows, and a snapshot opens when one is needed.
-    internal void Changed()
+    internal void Changed(bool appended = false)
     {
         var open = false;
         var durationChanged = false;
@@ -307,6 +308,9 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
             {
                 return;
             }
+
+            // An append after the end of the stream opens it again.
+            _ended &= !appended;
 
             var buffered = BufferedLocked();
             var end = buffered.Count > 0 ? buffered[^1].End : 0;
@@ -427,7 +431,8 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
                         _size = loaded;
                     }
 
-                    forward = !_reopening;
+                    // Once per player: a later snapshot opens where the first one already reported them.
+                    forward = _reported.Add(kind);
                     break;
                 case MediaPlayerEventKind.SeekCompleted:
                     var wasReopening = _reopening;
@@ -605,7 +610,7 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
             return Task.FromException(exception);
         }
 
-        owner.Changed();
+        owner.Changed(appended: true);
         return Task.CompletedTask;
     }
 

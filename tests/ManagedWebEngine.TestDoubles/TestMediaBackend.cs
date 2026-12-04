@@ -584,12 +584,14 @@ public sealed class TestSegmentPlayer : IMediaSegmentPlayer
 
     public void Dispose() => Disposed = true;
 
-    internal void Changed()
+    internal void Changed(bool appended = false)
     {
         var events = new List<MediaPlayerEventKind>();
         var frame = false;
         lock (_lock)
         {
+            // An append after the end of the stream opens it again.
+            _ended &= !appended;
             if (_tracks.Count == 0 || !_tracks.All(t => t.Size is not null))
             {
                 return;
@@ -753,7 +755,7 @@ public sealed class TestTrackBuffer : IMediaTrackBuffer
             }
         }
 
-        _owner.Changed();
+        _owner.Changed(appended: true);
         return Task.CompletedTask;
     }
 

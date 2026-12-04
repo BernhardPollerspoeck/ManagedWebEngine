@@ -29,6 +29,13 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
   tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
   of every page (`--wpt-testharness-all`), not in the default one.
+- Media Source Extensions (#1205), at the same commit: a subset of `media-source/`, the API pages that need no playback
+  through a codec of their own (`URL-createObjectURL*.html`, `mediasource-is-type-supported.html`, `mediasource-closed.html`,
+  `mediasource-addsourcebuffer.html`, `mediasource-sourcebufferlist.html`, `mediasource-removesourcebuffer.html`,
+  `mediasource-duration-boundaryconditions.html`, `mediasource-endofstream-invaliderror.html`, `mediasource-detach.html`,
+  `mediasource-multiple-attach.html`, `mediasource-sourcebuffer-mode.html`, `mediasource-attach-stops-delaying-load-event.html`,
+  `SourceBuffer-abort*.html`), with `mediasource-util.js` and the two media files it names (`mp4/test.mp4`,
+  `webm/test.webm`). Their 18 pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.

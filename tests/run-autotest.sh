@@ -26,8 +26,8 @@ export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
 # The renderer's Windows sandbox (AppContainer, job object) and the Media Foundation media backend are tested in the
 # Windows CI job only: left out here by name.
 # The GStreamer media backend's contract tests (#1203) need the system's GStreamer with every element they use: the backend's
-# (playbin, appsrc, appsink; libgstapp-1.0 is loaded by appsrc and appsink) and the clip's (videotestsrc, jpegenc, avimux,
-# avidemux, jpegdec). Asked with gst-inspect-1.0 (gstreamer1.0-tools); where it or an element is missing, the class is left
+# (playbin, appsrc, appsink; libgstapp-1.0 is loaded by appsrc and appsink), the clip's (videotestsrc, jpegenc, avimux,
+# avidemux, jpegdec) and the fragmented segments' of the segment mode (#1205: qtmux, qtdemux). Asked with gst-inspect-1.0 (gstreamer1.0-tools); where it or an element is missing, the class is left
 # out by name and report.md says what was missing. The unit tests of its bus mapping and installation pages run anyway.
 left_out=(--filter-not-class "ManagedWebEngine.Host.Headless.Tests.WindowsSandboxTests"
   --filter-not-class "ManagedWebEngine.Contracts.Tests.Media.MediaFoundationBackendContractTests")
@@ -35,7 +35,7 @@ gstreamer_missing=""
 if ! command -v gst-inspect-1.0 > /dev/null 2>&1; then
   gstreamer_missing="gst-inspect-1.0 is not installed, so GStreamer and its elements cannot be checked (in the agent container GStreamer is not installed at all: no \`libgstreamer-1.0.so.0\`, and there is no root to install it)"
 else
-  for element in playbin appsrc appsink videotestsrc jpegenc avimux avidemux jpegdec; do
+  for element in playbin appsrc appsink videotestsrc jpegenc avimux avidemux jpegdec qtmux qtdemux; do
     if ! gst-inspect-1.0 --exists "$element" > /dev/null 2>&1; then
       gstreamer_missing="${gstreamer_missing:+$gstreamer_missing, }\`$element\`"
     fi
