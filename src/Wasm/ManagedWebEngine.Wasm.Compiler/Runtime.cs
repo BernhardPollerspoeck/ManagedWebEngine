@@ -231,6 +231,14 @@ internal sealed class WasmFunction(WasmFunctionType type, Delegate typed) : IWas
     }
 }
 
+/// <summary>An exception tag of this engine: a module's own tag (one per instance) or one the host created.</summary>
+internal sealed class Tag(WasmTagType type) : IWasmTag
+{
+    public WasmTagType Type { get; } = type;
+
+    public WasmExternType ExternType => Type;
+}
+
 /// <summary>The bridge from compiled code to a host callback: arguments and results as boxed CLR values.</summary>
 internal sealed class HostThunk(WasmFunctionType type, WasmHostCallback callback)
 {
@@ -320,6 +328,11 @@ internal static class Values
         if (type.Heap.Kind == WasmHeapKind.Func && reference is not null and not WasmFunction)
         {
             throw new ArgumentException("A function reference must be a function of this engine.", nameof(value));
+        }
+
+        if (type.Heap.Kind == WasmHeapKind.Exn && reference is not null and not WasmTagException)
+        {
+            throw new ArgumentException("An exception reference must be a WebAssembly exception.", nameof(value));
         }
 
         return reference;

@@ -5,7 +5,8 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// <summary>
 /// The WebAssembly engine on an own compiler to IL: each function becomes a <see cref="DynamicMethod"/> (collected with
 /// its module) that RyuJIT compiles to machine code on its first call. WebAssembly 2.0 (MVP, bulk memory, reference
-/// types, multi-value, sign extension, non-trapping float-to-int); SIMD, exceptions, threads, GC and tail calls are
+/// types, multi-value, sign extension, non-trapping float-to-int) and exception handling (tags, throw, throw_ref,
+/// try_table, exnref; the legacy try/catch/delegate form is not compiled); SIMD, threads, GC and tail calls are
 /// rejected with a <see cref="WasmCompileError"/> of kind <see cref="WasmCompileErrorKind.Unsupported"/>.
 /// </summary>
 public sealed class WasmCompilerEngine : IWasmEngine
@@ -96,7 +97,8 @@ public sealed class WasmCompilerEngine : IWasmEngine
         var tables = new Table[info.Tables.Count];
         var memories = new Memory[info.Memories.Count];
         var globals = new Global[info.GlobalTypes.Count];
-        int f = 0, t = 0, m = 0, g = 0;
+        var tags = new IWasmTag[info.Tags.Count];
+        int f = 0, t = 0, m = 0, g = 0, e = 0;
         foreach (var import in info.Imports)
         {
             var resolved = imports(import) ?? throw new WasmLinkError($"Missing import {import.Module}.{import.Name}.");
@@ -119,8 +121,19 @@ public sealed class WasmCompilerEngine : IWasmEngine
                 case WasmGlobalType type:
                     globals[g++] = resolved is Global global && global.Type == type ? global : throw Incompatible(import);
                     break;
+                case WasmTagType type:
+                    tags[e++] = resolved is IWasmTag tag && tag.Type == type ? tag : throw Incompatible(import);
+                    break;
             }
         }
+
+        // A module's own tags are new identities per instance.
+        for (var i = info.ImportedTags; i < tags.Length; i++)
+        {
+            tags[i] = new Tag(info.Tags[i]);
+        }
+
+        instance.Tags = tags;
 
         instance.Types = compiled.Types;
         for (var i = info.ImportedFunctions; i < functions.Length; i++)
@@ -162,6 +175,7 @@ public sealed class WasmCompilerEngine : IWasmEngine
                 WasmExternKind.Function => functions[export.Index],
                 WasmExternKind.Table => tables[export.Index],
                 WasmExternKind.Memory => memories[export.Index],
+                WasmExternKind.Tag => tags[export.Index],
                 _ => globals[export.Index],
             };
         }
@@ -251,6 +265,22 @@ public sealed class WasmCompilerEngine : IWasmEngine
         return global;
     }
 
+    public IWasmTag CreateTag(WasmTagType type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        if (type.Type.Results.Count != 0)
+        {
+            throw new ArgumentException("A tag's type has no results.", nameof(type));
+        }
+
+        foreach (var valueType in type.Type.Parameters)
+        {
+            CheckSupported(valueType);
+        }
+
+        return new Tag(type);
+    }
+
     private static void CheckSupported(WasmValueType type)
     {
         if (type.Kind == WasmValueKind.V128 || (type.IsReference && type != WasmValueType.FuncRef && type != WasmValueType.ExternRef))
@@ -289,6 +319,7 @@ internal sealed class CompiledModule : IWasmModule
             WasmExternKind.Function => info.Functions[(int)e.Index],
             WasmExternKind.Table => info.Tables[(int)e.Index],
             WasmExternKind.Memory => info.Memories[(int)e.Index],
+            WasmExternKind.Tag => info.Tags[(int)e.Index],
             _ => (WasmExternType)info.GlobalTypes[(int)e.Index],
         }))];
         CustomSections = info.CustomSections;

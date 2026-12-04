@@ -33,6 +33,49 @@ internal static unsafe class Ops
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Trap(WasmTrapKind kind) => throw new WasmRuntimeError(kind);
 
+    /// <summary>throw: the payload arrives boxed (as a function's several results), in the order of the tag's parameters.</summary>
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Throw(Instance instance, int tag, object?[] payload)
+    {
+        var thrown = instance.Tags[tag];
+        var parameters = thrown.Type.Type.Parameters;
+        var values = new WasmValue[payload.Length];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = Values.FromBoxed(parameters[i], payload[i]);
+        }
+
+        throw new WasmTagException(thrown, values);
+    }
+
+    /// <summary>throw_ref: throws the caught exception again; a null exnref traps.</summary>
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ThrowRef(object? exception)
+    {
+        if (exception is null)
+        {
+            throw new WasmRuntimeError(WasmTrapKind.NullReference, "null exception reference");
+        }
+
+        throw (WasmTagException)exception;
+    }
+
+    /// <summary>The payload of a caught exception, boxed in the order of its tag's parameters.</summary>
+    public static object?[] CatchPayload(WasmTagException exception)
+    {
+        var payload = exception.Payload;
+        var boxed = new object?[payload.Count];
+        for (var i = 0; i < boxed.Length; i++)
+        {
+            var value = payload[i];
+            boxed[i] = value.Type.IsReference ? value.AsReference() : Values.Box(value.Type, value.Bits);
+        }
+
+        return boxed;
+    }
+
     // The lowest address the next frame may reach (stack bottom + reserve); nuint.MaxValue when the bottom is unknown,
     // so every call takes the slow path and asks the runtime instead.
     [ThreadStatic]
