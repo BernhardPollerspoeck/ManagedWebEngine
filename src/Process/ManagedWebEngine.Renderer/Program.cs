@@ -4,13 +4,14 @@ using ManagedWebEngine.Renderer;
 
 // ManagedWebEngine.Renderer (--endpoint <pipe-name-or-socket-path> | --endpoint-handle <handle>) --frames <directory>
 //   --network <pipe-name-or-socket-path> [--broker <socket-path> --frames-socket <socket-path> --sandbox full|filter]
-//   [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--test-hooks]
+//   [--gpu-broker <socket-path-or-pipe-name>] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--test-hooks]
 // Started by the host (IpcEngineConnection.Start), not by people: connects to the host's endpoint, serves one connection
 // and ends when the host closes it. It has no network of its own: requests, cookies and cache go to the engine's network
 // process at --network. In the Windows sandbox it may not open the host's pipe by name: it inherits the connected pipe and
 // gets its handle with --endpoint-handle instead. Sandboxed on Linux (--sandbox): it connects to the host and its broker first,
 // then installs its seccomp filter and creates no socket after that; each connection to the network process comes from the
-// host over the broker, and the frames' shared memory goes to the host as descriptors over the frames socket.
+// host over the broker, and the frames' shared memory goes to the host as descriptors over the frames socket. With --gpu-broker
+// WebGPU and WebGL run in the engine's GPU process (#1222), reached through the host; without it in this process.
 string? endpoint = null;
 long? endpointHandle = null;
 string? frames = null;
@@ -18,6 +19,7 @@ string? network = null;
 string? broker = null;
 string? framesSocket = null;
 string? sandbox = null;
+string? gpuBroker = null;
 var systemFonts = false;
 var caretBlinks = true;
 TimeSpan? animationTime = null;
@@ -49,6 +51,9 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--sandbox" when hasValue && args[i + 1] is "full" or "filter":
             sandbox = args[++i];
+            break;
+        case "--gpu-broker" when hasValue:
+            gpuBroker = args[++i];
             break;
         case "--system-fonts":
             systemFonts = true;
@@ -85,6 +90,7 @@ if ((endpoint is null && endpointHandle is null) || frames is null || network is
 Stream stream;
 Stream? brokerStream = null;
 Stream? framesStream = null;
+Stream? gpuStream = null;
 try
 {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -96,6 +102,11 @@ try
         brokerStream = await IpcTransport.ConnectAsync(broker, timeout.Token);
         framesStream = await IpcTransport.ConnectAsync(framesSocket!, timeout.Token);
     }
+
+    if (gpuBroker is not null)
+    {
+        gpuStream = await IpcTransport.ConnectAsync(gpuBroker, timeout.Token);
+    }
 }
 catch (Exception exception) when (exception is IOException or OperationCanceledException or System.Net.Sockets.SocketException)
 {
@@ -106,12 +117,14 @@ catch (Exception exception) when (exception is IOException or OperationCanceledE
 await using (stream)
 await using (brokerStream)
 await using (framesStream)
+await using (gpuStream)
 {
+    using var gpuClient = gpuStream is null ? null : new GpuClient(() => GpuBroker.Connect(gpuStream), frames);
     await using var networkClient = brokerStream is not null
         ? new NetworkClient(cancellationToken => NetworkBroker.ConnectAsync(brokerStream, cancellationToken))
         : new NetworkClient(network);
     await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime, filesThroughNetwork: sandbox is not null,
-        siteIsolation: siteIsolation);
+        siteIsolation: siteIsolation, gpu: gpuClient);
     if (sandbox is not null)
     {
         // From here on: no new socket, no program, no ptrace, no mount (and in the full sandbox no network, no other files).

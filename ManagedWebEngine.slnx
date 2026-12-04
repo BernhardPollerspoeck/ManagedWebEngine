@@ -68,6 +68,7 @@
     <Project Path="src/Process/ManagedWebEngine.Ipc/ManagedWebEngine.Ipc.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Renderer/ManagedWebEngine.Renderer.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Network/ManagedWebEngine.Network.csproj" />
+    <Project Path="src/Process/ManagedWebEngine.GpuProcess/ManagedWebEngine.GpuProcess.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Sandbox.Abstractions/ManagedWebEngine.Sandbox.Abstractions.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Sandbox.Windows/ManagedWebEngine.Sandbox.Windows.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Sandbox.Linux/ManagedWebEngine.Sandbox.Linux.csproj" />

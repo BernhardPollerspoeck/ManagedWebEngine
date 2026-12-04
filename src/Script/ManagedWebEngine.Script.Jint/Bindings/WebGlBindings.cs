@@ -70,6 +70,12 @@ internal sealed partial class WebGlBindings
         Def("enableExtension", (c, a) => c.EnableExtension(S(a[0])));
         Do("loseContext", (c, _) => c.LoseContext());
         Draw("restoreContext", (c, _) => c.RestoreContext());
+        // A context lost from outside (its GPU process ended, #1222): the page hears it on the engine thread.
+        Do("listenLost", (c, a) =>
+        {
+            var onLost = a[0];
+            c.Lost += () => engine.Call(onLost);
+        });
         Def("getError", (c, _) => c.GetError());
         Def("getParameter", (c, a) => Result(c.GetParameter(I(a[0]))));
 
