@@ -23,7 +23,10 @@ public sealed record ComputedStyle
     private TransformList _transform = new([]);
     private FeatureList _fontFeatureSettings = new([]);
     private ValueList<string> _transitionProperty = new(["all"]);
-    private ValueList<string> _containerName = new([]);
+
+    // container-type and container-name in one field, null for the initial values (normal, none): every style, and every
+    // copy the cascade makes of it, grows by one reference only.
+    private ContainerData? _container;
     private ValueList<float> _transitionDuration = new([0f]);
     private ValueList<EasingFunction> _transitionTimingFunction = new([EasingFunction.Ease]);
     private ValueList<float> _transitionDelay = new([0f]);
@@ -558,10 +561,24 @@ public sealed record ComputedStyle
     // Containment (ticket #1242)
 
     /// <summary>Normal, or a query container with size containment on the inline axis (InlineSize) or both axes (Size).</summary>
-    public ContainerType ContainerType { get; init; }
+    public ContainerType ContainerType
+    {
+        get => _container?.Type ?? ContainerType.Normal;
+        init => _container = ContainerData.Of(value, ContainerName);
+    }
 
     /// <summary>The container's names for @container; empty for none.</summary>
-    public IReadOnlyList<string> ContainerName { get => _containerName.Items; init => _containerName = new(value); }
+    public IReadOnlyList<string> ContainerName
+    {
+        get => _container?.Names.Items ?? [];
+        init => _container = ContainerData.Of(ContainerType, value);
+    }
+
+    private sealed record ContainerData(ContainerType Type, ValueList<string> Names)
+    {
+        public static ContainerData? Of(ContainerType type, IReadOnlyList<string> names) =>
+            type == ContainerType.Normal && names.Count == 0 ? null : new(type, new ValueList<string>(names));
+    }
 
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
