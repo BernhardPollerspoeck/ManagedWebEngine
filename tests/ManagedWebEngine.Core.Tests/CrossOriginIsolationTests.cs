@@ -145,7 +145,8 @@ public sealed class CrossOriginIsolationTests
     /// <summary>
     /// Navigates a page whose server sends <paramref name="coep"/> and whose body is <paramref name="body"/> (with "OTHER"
     /// standing for a second local server, another origin), and returns the URLs of the failed requests and the console
-    /// errors until the page is complete. The images answer 404, so a response that passes the checks is never decoded.
+    /// errors (addresses as OTHER/ and SELF/) until the page is complete. The images answer 404, so a response that passes
+    /// the checks is never decoded.
     /// </summary>
     private static async Task<(List<string> FailedRequests, List<string> ConsoleErrors)> LoadPageAsync(string? coep, string body)
     {
@@ -186,6 +187,11 @@ public sealed class CrossOriginIsolationTests
                 .ToList());
     }
 
+    // A frame document with COEP and CORP that logs its query and whether it is cross-origin isolated.
+    private static byte[] IsolatedFrame() => LocalHttpServer.Response("HTTP/1.1 200 OK",
+        "<script>console.log(location.search + ' ' + crossOriginIsolated)</script>", ("Content-Type", "text/html"),
+        ("Cross-Origin-Embedder-Policy", "require-corp"), ("Cross-Origin-Resource-Policy", "cross-origin"));
+
     [Theory]
     [InlineData("require-corp", "OTHER/plain.png")]
     [InlineData("credentialless", "")]
@@ -207,6 +213,51 @@ public sealed class CrossOriginIsolationTests
         // Blocked: the same-origin frame without COEP, the cross-origin one without COEP, the cross-origin one without CORP.
         Assert.Equal(["OTHER/frame", "OTHER/frame-coep", "SELF/frame"],
             errors.Select(e => e[..e.IndexOf(" was blocked", StringComparison.Ordinal)]).Order());
+    }
+
+    [Fact]
+    public async Task A_cross_origin_frame_of_an_isolated_page_is_isolated_only_with_the_permissions_policy()
+    {
+        // As Chrome: "cross-origin-isolated" has the default allowlist 'self'; a cross-origin iframe needs allow= to get it.
+        await using var other = LocalHttpServer.Respond(_ => IsolatedFrame());
+        await using var server = LocalHttpServer.Respond(request => request.Target == "/page"
+            ? LocalHttpServer.Response("HTTP/1.1 200 OK",
+                $"<iframe src=/isolated-frame?same></iframe><iframe src=\"{other.Url("/isolated-frame?plain")}\"></iframe>"
+                + $"<iframe src=\"{other.Url("/isolated-frame?allowed")}\" allow=\"cross-origin-isolated\"></iframe>",
+                [("Content-Type", "text/html; charset=utf-8"), .. Isolating])
+            : IsolatedFrame());
+        await using var connection = InProcessEngine.Start(Fakes.Services() with
+        {
+            Http = new HttpClientTransport(),
+            Html = new AngleSharpHtmlParser(),
+            Script = new JintScriptEngine(),
+        });
+        var token = TestContext.Current.CancellationToken;
+        await connection.SendAsync(new CreatePage(Page, 400, 300, 1), token);
+        await connection.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/page")), token);
+
+        // The top-level load completes after its frames, whose scripts run while they load.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        var lines = new List<string>();
+        await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+        {
+            Assert.IsNotType<EngineFault>(message);
+            if (message is FrameReady frame)
+            {
+                await connection.SendAsync(new FrameAck(Page, frame.FrameId), token);
+            }
+            else if (message is ConsoleMessage console)
+            {
+                lines.Add(console.Text);
+            }
+            else if (message is LoadStateChanged { State: LoadState.Complete })
+            {
+                break;
+            }
+        }
+
+        Assert.Equal(["?allowed true", "?plain false", "?same true"], lines.Order());
     }
 
     [Theory]

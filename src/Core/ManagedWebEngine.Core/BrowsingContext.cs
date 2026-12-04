@@ -229,13 +229,32 @@ internal sealed class BrowsingContext : IDisposable
     internal CrossOriginEmbedderPolicy EmbedderPolicy => _responseEmbedderPolicy;
 
     /// <summary>
-    /// Whether the shown document is cross-origin isolated, before the secure-context condition its script runner adds: a
-    /// top-level document with COOP same-origin and a COEP; a frame of an isolated document with a COEP of its own (the
-    /// whole frame tree is one agent cluster, as in Chrome).
+    /// Whether <paramref name="document"/> is cross-origin isolated, before the secure-context condition its script runner
+    /// adds: a top-level document with COOP same-origin and a COEP; a frame of an isolated document with a COEP of its own
+    /// (the whole frame tree is one agent cluster), and, as in Chrome, where the frame is of another origin than its
+    /// parent, only with the "cross-origin-isolated" permissions policy, whose default allowlist is 'self': the iframe's
+    /// allow attribute must name it. Not here: remote frames (site isolation), whose document loads in another renderer.
     /// </summary>
-    private bool CrossOriginIsolatedByHeaders => IsTop
-        ? CrossOriginIsolation.IsIsolated(true, _responseOpenerPolicy, _responseEmbedderPolicy)
-        : Parent!._scripts?.IsCrossOriginIsolated == true && _responseEmbedderPolicy != CrossOriginEmbedderPolicy.UnsafeNone;
+    private bool CrossOriginIsolatedByHeaders(Document document)
+    {
+        if (IsTop)
+        {
+            return CrossOriginIsolation.IsIsolated(true, _responseOpenerPolicy, _responseEmbedderPolicy);
+        }
+
+        if (Parent!.Document is not { } parentDocument || !Parent.CrossOriginIsolatedByHeaders(parentDocument)
+            || !ScriptRunner.SecureContextOf(parentDocument.Url, Parent, true) || _responseEmbedderPolicy == CrossOriginEmbedderPolicy.UnsafeNone)
+        {
+            return false;
+        }
+
+        return parentDocument.Origin.IsSameOrigin(document.Origin) || AllowsCrossOriginIsolated(Container);
+    }
+
+    /// <summary>Whether an iframe's allow attribute enables "cross-origin-isolated" (a directive without the allowlist 'none').</summary>
+    private static bool AllowsCrossOriginIsolated(Element? iframe) =>
+        (iframe?.GetAttribute("allow") ?? string.Empty).Split(';').Select(d => d.Split((char[])[' ', '\t', '\n', '\r', '\f'],
+            StringSplitOptions.RemoveEmptyEntries)).Any(tokens => tokens is ["cross-origin-isolated", ..] && !tokens.Contains("'none'"));
 
     /// <summary>The nested contexts of the iframes of the current document, in tree order.</summary>
     public IReadOnlyList<BrowsingContext> Children => _children;
@@ -326,7 +345,7 @@ internal sealed class BrowsingContext : IDisposable
             // Only a document created while the page's debugger is on gets a debuggable realm: Jint's debug mode makes scripts
             // slower and allocate more per call (a page can run into the memory limit), so it stays off otherwise.
             debugger: IsTop && _page.Debugging.Enabled ? _page.Debugging : null,
-            crossOriginIsolated: CrossOriginIsolatedByHeaders);
+            crossOriginIsolated: CrossOriginIsolatedByHeaders(document));
         if (_page.ServiceWorkers is { } serviceWorkers && _serviceWorkerClient is { } client && client.Url.Equals(document.Url))
         {
             created.InstallServiceWorkerContainer(serviceWorkers, client);
