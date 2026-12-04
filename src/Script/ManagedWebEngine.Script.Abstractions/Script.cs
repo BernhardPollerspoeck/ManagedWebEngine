@@ -241,6 +241,12 @@ public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
     /// An engine may run scripts slower with a debugger, so the host names one only where it wants to debug.
     /// </summary>
     public IScriptDebugHost? Debugger { get; init; }
+
+    /// <summary>
+    /// Whether the realm is a secure context (Secure Contexts, <c>isSecureContext</c>): the host decides it from the
+    /// document's or worker's URL (https, loopback, file). Only a secure context has <c>crypto.subtle</c>.
+    /// </summary>
+    public bool SecureContext { get; init; }
 }
 
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>

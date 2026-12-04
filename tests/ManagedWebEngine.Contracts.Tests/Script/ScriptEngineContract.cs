@@ -784,6 +784,24 @@ public abstract class ScriptEngineContract
         Assert.Equal(["inner BODY outer BODY", "color: red; 10px"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
+    [Theory]
+    [InlineData(true, "true function function object function")]
+    [InlineData(false, "false function function undefined undefined")]
+    public void Crypto_has_random_values_everywhere_and_subtle_only_in_a_secure_context(bool secure, string expected)
+    {
+        var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
+        var host = new RecordingHost { Document = document };
+        using var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host) { Document = document, SecureContext = secure });
+
+        var result = realm.Evaluate(new ScriptSource("""
+            console.log(isSecureContext, typeof crypto.getRandomValues, typeof crypto.randomUUID, typeof crypto.subtle, typeof CryptoKey);
+            console.log(crypto.getRandomValues(new Uint32Array(4)).length, crypto.randomUUID().length);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([expected, "4 36"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
     private IScriptRealm CreateDomRealm(out RecordingHost host)
     {
         var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());

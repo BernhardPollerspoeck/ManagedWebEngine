@@ -90,6 +90,24 @@ public sealed class ClonedTypedArray(string type, ClonedArrayBuffer buffer, long
 }
 
 /// <summary>
+/// A Web Crypto CryptoKey: its type (<c>secret</c>, <c>public</c> or <c>private</c>), whether it is extractable, its
+/// algorithm (a graph value, usually a <see cref="ClonedObject"/>), its usages and its key material: the raw bytes of a
+/// secret key, the SubjectPublicKeyInfo of a public key or the PKCS #8 of a private key.
+/// </summary>
+public sealed class ClonedCryptoKey(string type, bool extractable, object? algorithm, IReadOnlyList<string> usages, byte[] data)
+{
+    public string Type { get; } = type;
+
+    public bool Extractable { get; } = extractable;
+
+    public object? Algorithm { get; } = algorithm;
+
+    public IReadOnlyList<string> Usages { get; } = usages;
+
+    public byte[] Data { get; } = data;
+}
+
+/// <summary>
 /// One end of a message channel (a MessagePort, or the implicit port of a worker), kept by the host and opaque to the realm.
 /// Every member is thread-safe.
 /// </summary>
