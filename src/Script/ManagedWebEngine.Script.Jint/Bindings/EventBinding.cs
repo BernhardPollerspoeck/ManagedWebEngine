@@ -22,7 +22,8 @@ internal sealed partial class DomBindings
     /// <summary>The event handlers of the engine's events and the common ones of GlobalEventHandlers.</summary>
     private static readonly string[] HandlerEvents =
     [
-        "abort", "auxclick", "beforeinput", "blur", "change", "click", "contextmenu", "dblclick", "error", "focus", "input",
+        "abort", "auxclick", "beforeinput", "beforetoggle", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick",
+        "error", "focus", "input",
         "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
         "mouseup", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
         "pointerup", "resize", "scroll", "submit", "wheel",
@@ -277,6 +278,16 @@ internal sealed partial class DomBindings
             View = ViewOf(args), Detail = (int)Number(args, "detail"), RelatedTarget = TargetMember(args, "relatedTarget"),
         }));
         Accessor(focus, "relatedTarget", t => WrapTarget(ThisEvent<FocusEvent>(t).RelatedTarget));
+
+        // The beforetoggle and toggle events of popovers (#1236).
+        var toggle = Interface("ToggleEvent", "Event", (prototype, args) => NewEvent(prototype, new ToggleEvent(Text(args, 0, "ToggleEvent"))
+        {
+            Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
+            OldState = Member(args, "oldState") is { } oldState && !oldState.IsUndefined() ? TypeConverter.ToString(oldState) : string.Empty,
+            NewState = Member(args, "newState") is { } newState && !newState.IsUndefined() ? TypeConverter.ToString(newState) : string.Empty,
+        }));
+        Accessor(toggle, "oldState", t => ThisEvent<ToggleEvent>(t).OldState);
+        Accessor(toggle, "newState", t => ThisEvent<ToggleEvent>(t).NewState);
 
         var input = Interface("InputEvent", "UIEvent", (prototype, args) => NewEvent(prototype, new InputEvent(Text(args, 0, "InputEvent"))
         {

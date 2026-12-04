@@ -17,7 +17,7 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
         }
     }
 
-    /// <summary>None, Before, After (design Q7), Selection (#1183), Placeholder (#1234); set by the parser for a trailing pseudo-element.</summary>
+    /// <summary>None, Before, After (design Q7), Selection (#1183), Backdrop (#1236), Placeholder (#1234); set by the parser for a trailing pseudo-element.</summary>
     public PseudoElement PseudoElement { get; init; }
 
     /// <summary>
@@ -107,7 +107,7 @@ public enum PseudoClass : byte
 {
     Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus,
-    FocusVisible, FocusWithin, Unknown,
+    FocusVisible, FocusWithin, Modal, PopoverOpen, Unknown,
 
     // #1234: form states, :target, :lang(), :dir() and :has().
     Checked, Indeterminate, Default, Disabled, Enabled, Required, Optional, ReadOnly, ReadWrite, PlaceholderShown, Valid,
@@ -131,7 +131,7 @@ public readonly record struct Specificity(int Ids, int Classes, int Types) : ICo
     }
 }
 
-public enum PseudoElement : byte { None, Before, After, Selection, Unknown, Placeholder }
+public enum PseudoElement : byte { None, Before, After, Selection, Backdrop, Unknown, Placeholder }
 
 /// <summary>Empty = all.</summary>
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);

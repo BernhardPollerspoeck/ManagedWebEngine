@@ -16,6 +16,10 @@ public sealed partial class BoxTreeBuilder
     private readonly ITextShaper _shaper;
     private readonly IFrameLookup? _frames;
     private readonly IMediaLookup? _media;
+    private Element? _topLayerElement;
+
+    /// <summary>The ::backdrop boxes of the top layer and the element each belongs to (#1236).</summary>
+    internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Box, Element> Backdrops = new();
 
     /// <param name="fonts">With <paramref name="shaper"/>: measures the intrinsic sizes of form controls.</param>
     /// <param name="frames">The nested documents of iframes; null leaves every iframe empty.</param>
@@ -44,6 +48,27 @@ public sealed partial class BoxTreeBuilder
         if (document.DocumentElement is { } root)
         {
             BuildNode(root, icbStyle, children, isRoot: true);
+        }
+
+        // The top layer (#1236): after the root, each element after its ::backdrop, laid out against the viewport.
+        foreach (var element in document.TopLayer)
+        {
+            if (!element.IsConnected || ElementStyle.Of(element) is not { } elementStyle || elementStyle.Style.Display == Display.None)
+            {
+                continue;
+            }
+
+            if (elementStyle.Backdrop is { } backdrop)
+            {
+                var backdropBox = CreateBlockContainer(null, backdrop, [], establishesBfc: true, ResolveBackground(backdrop));
+                Backdrops.AddOrUpdate(backdropBox, element);
+                children.Add(backdropBox);
+            }
+
+            _topLayerElement = element;
+            var parentStyle = element.ParentNode is Element parent ? ElementStyle.Of(parent)?.Style ?? icbStyle : icbStyle;
+            BuildElement(element, parentStyle, children, isRoot: false);
+            _topLayerElement = null;
         }
 
         return CreateBlockContainer(document, icbStyle, children, establishesBfc: true);
@@ -138,8 +163,20 @@ public sealed partial class BoxTreeBuilder
 
     private void BuildElement(Element element, ComputedStyle parentStyle, List<Box> output, bool isRoot)
     {
+        // A top-layer element is built after the root, not where it is in the tree.
+        if (element != _topLayerElement && element.NodeDocument.TopLayer.Count > 0 && element.NodeDocument.TopLayer.Contains(element))
+        {
+            return;
+        }
+
         // An element without computed style (the style engine did not run for it) inherits and is inline.
         var style = ElementStyle.Of(element)?.Style ?? ComputedStyle.InheritFrom(parentStyle);
+        if (element == _topLayerElement && style.Position is not (Position.Absolute or Position.Fixed))
+        {
+            // CSS Position 4, §3.2: an element in the top layer is absolutely positioned at least, fixed if it is not.
+            style = style with { Position = Position.Fixed };
+        }
+
         var display = style.Display;
         if (display.Outside == DisplayOutside.None)
         {

@@ -293,6 +293,8 @@ internal sealed class RuleSet
                     or PseudoClass.Invalid or PseudoClass.InRange or PseudoClass.OutOfRange => ElementState.FormState,
                 PseudoClass.UserValid or PseudoClass.UserInvalid => ElementState.FormState | ElementState.UserInteracted,
                 PseudoClass.Target => ElementState.Target,
+                PseudoClass.Modal => ElementState.Modal,
+                PseudoClass.PopoverOpen => ElementState.PopoverOpen,
                 _ => ElementState.None,
             };
 

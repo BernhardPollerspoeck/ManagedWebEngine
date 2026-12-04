@@ -33,8 +33,10 @@ internal sealed partial class DomBindings
     private void DefineHtmlElements()
     {
         var html = Interface("HTMLElement", "Element");
-        Reflected(html, ("title", Reflect.Text), ("lang", Reflect.Text), ("dir", Reflect.Text), ("hidden", Reflect.Bool));
+        Reflected(html, ("title", Reflect.Text), ("lang", Reflect.Text), ("dir", Reflect.Text), ("hidden", Reflect.Bool),
+            ("inert", Reflect.Bool));
         DefineStyleAndDataset(html);
+        DefinePopover(html);
 
         // Interfaces without own members here (their members come with later tickets).
         foreach (var (name, localNames) in new (string, string[])[]
@@ -115,9 +117,82 @@ internal sealed partial class DomBindings
         Reflected(HtmlInterface("HTMLVideoElement", "HTMLMediaElement", "video"),
             ("width", Reflect.UnsignedLong), ("height", Reflect.UnsignedLong));
         HtmlInterface("HTMLAudioElement", "HTMLMediaElement", "audio");
+        DefineDialog();
         var template = HtmlInterface("HTMLTemplateElement", "HTMLElement", "template");
         Accessor(template, "content", t => Wrap(This<TemplateElement>(t).Content));
     }
+
+    // HTMLDialogElement (#1236): open, returnValue, show, showModal, close and requestClose.
+    private void DefineDialog()
+    {
+        var dialog = HtmlInterface("HTMLDialogElement", "HTMLElement", "dialog");
+        Reflected(dialog, ("open", Reflect.Bool));
+        Accessor(dialog, "returnValue", t => Dialogs.ReturnValue(This<Element>(t)),
+            (t, value) => Dialogs.SetReturnValue(This<Element>(t), TypeConverter.ToString(value)));
+        Method(dialog, "show", 0, (t, _) =>
+        {
+            Dialogs.Show(This<Element>(t));
+            return JsValue.Undefined;
+        });
+        Method(dialog, "showModal", 0, (t, _) =>
+        {
+            Dialogs.ShowModal(This<Element>(t));
+            return JsValue.Undefined;
+        });
+        Method(dialog, "close", 0, (t, args) =>
+        {
+            Dialogs.Close(This<Element>(t), OptionalString(args));
+            return JsValue.Undefined;
+        });
+        Method(dialog, "requestClose", 0, (t, args) =>
+        {
+            Dialogs.RequestClose(This<Element>(t), OptionalString(args));
+            return JsValue.Undefined;
+        });
+    }
+
+    // The popover API of HTMLElement (#1236): the popover attribute (auto, manual or null), showPopover, hidePopover and
+    // togglePopover; and popoverTargetElement and popoverTargetAction of buttons.
+    private void DefinePopover(ObjectInstance html)
+    {
+        Accessor(html, "popover", t => This<Element>(t).GetAttribute("popover") is null ? JsValue.Null : Popovers.State(This<Element>(t))!,
+            (t, value) =>
+            {
+                if (value.IsNull())
+                {
+                    This<Element>(t).RemoveAttribute("popover");
+                }
+                else
+                {
+                    This<Element>(t).SetAttribute("popover", TypeConverter.ToString(value));
+                }
+            });
+        Method(html, "showPopover", 0, (t, _) =>
+        {
+            Popovers.Show(This<Element>(t));
+            return JsValue.Undefined;
+        });
+        Method(html, "hidePopover", 0, (t, _) =>
+        {
+            Popovers.Hide(This<Element>(t));
+            return JsValue.Undefined;
+        });
+        Method(html, "togglePopover", 0, (t, args) =>
+        {
+            bool? force = null;
+            if (args.Length > 0 && !args[0].IsUndefined())
+            {
+                // togglePopover(force) or togglePopover({ force }).
+                var option = args[0] is ObjectInstance options ? options.Get("force") : args[0];
+                force = option.IsUndefined() ? null : TypeConverter.ToBoolean(option);
+            }
+
+            return Popovers.Toggle(This<Element>(t), force);
+        });
+    }
+
+    private static string? OptionalString(JsValue[] args) =>
+        args.Length > 0 && !args[0].IsUndefined() ? TypeConverter.ToString(args[0]) : null;
 
     private ObjectInstance HtmlInterface(string name, string parent, params string[] localNames)
     {

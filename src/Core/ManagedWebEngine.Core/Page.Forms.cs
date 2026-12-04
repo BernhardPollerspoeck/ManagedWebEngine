@@ -416,7 +416,7 @@ internal sealed partial class Page
             {
                 case "option" or "button" or "select" or "label":
                     return element;
-                case "input" when Forms.InputType(element) is "checkbox" or "radio" or "submit" or "reset":
+                case "input" when Forms.InputType(element) is "checkbox" or "radio" or "submit" or "reset" or "button":
                     return element;
                 case "summary" when Details.IsSummary(element):
                     return inLink ? null : element;
@@ -543,10 +543,53 @@ internal sealed partial class Page
         {
             Submit(context, form, control);
         }
+        else if (PopoverTarget(control) is { } popover)
+        {
+            // popovertarget and popovertargetaction (#1236): toggle (the default), show or hide. An invoker runs the steps
+            // without exceptions (HTML: throwExceptions false): a popover that cannot change (a modal dialog, removed by a
+            // beforetoggle listener) just stays as it is.
+            try
+            {
+                switch (control.GetAttribute("popovertargetaction")?.Trim().ToLowerInvariant())
+                {
+                    case "show":
+                        if (!Popovers.IsShowing(popover))
+                        {
+                            Popovers.Show(popover, control);
+                        }
+
+                        break;
+                    case "hide":
+                        Popovers.Hide(popover);
+                        break;
+                    default:
+                        Popovers.Toggle(popover, null, control);
+                        break;
+                }
+            }
+            catch (DomException)
+            {
+            }
+        }
         else if (Forms.IsResetButton(control) && Forms.FormOwner(control) is { } resetForm)
         {
             Forms.Reset(resetForm);
         }
+    }
+
+    // The popover a button (button, or input of type button, submit, reset or image) controls with popovertarget; none for a
+    // submit button of a form (HTML 6.12.6).
+    private static Element? PopoverTarget(Element control)
+    {
+        if (!control.IsHtml || control.GetAttribute("popovertarget") is not { } id || id.Length == 0
+            || !(control.LocalName == "button" || (control.LocalName == "input" && Forms.InputType(control) is "button" or "submit" or "reset" or "image"))
+            || (Forms.IsSubmitButton(control) && Forms.FormOwner(control) is not null)
+            || control.NodeDocument.GetElementById(id) is not { } target || Popovers.State(target) is null)
+        {
+            return null;
+        }
+
+        return target;
     }
 
     private static Element? ClosestSelect(Element option)
@@ -787,6 +830,26 @@ internal sealed partial class Page
             _invalidShown = invalid;
             context.Input.FocusElement(invalid, visible: true);
             UpdateCaret();
+            return;
+        }
+
+        // method=dialog (#1236): closes the form's dialog with the submitter's value instead of a request.
+        if ((submitter?.GetAttribute("formmethod") ?? form.GetAttribute("method"))?.Trim().Equals("dialog", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            for (var ancestor = form.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+            {
+                if (Dialogs.IsDialog(ancestor))
+                {
+                    if (Dialogs.IsOpen(ancestor))
+                    {
+                        Dialogs.Close(ancestor, submitter?.GetAttribute("value"));
+                        UpdateCaret();
+                    }
+
+                    break;
+                }
+            }
+
             return;
         }
 

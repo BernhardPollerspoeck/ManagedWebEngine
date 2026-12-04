@@ -43,7 +43,7 @@ public enum NodeFlags : ushort
 
 /// <summary>The dynamic state of an element that the dynamic pseudo-classes match (:hover, :active, :focus, ...); set by Core from input.</summary>
 [Flags]
-public enum ElementState : byte
+public enum ElementState : ushort
 {
     None = 0,
 
@@ -74,6 +74,12 @@ public enum ElementState : byte
 
     /// <summary>:user-valid and :user-invalid: the user changed the control, or tried to submit its form.</summary>
     UserInteracted = 1 << 7,
+
+    /// <summary>:modal: a dialog shown with showModal() (#1236).</summary>
+    Modal = 1 << 8,
+
+    /// <summary>:popover-open: a popover in the showing state (#1236).</summary>
+    PopoverOpen = 1 << 9,
 }
 
 /// <summary>The namespaces of the DOM standard.</summary>

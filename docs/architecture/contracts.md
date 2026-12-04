@@ -634,7 +634,7 @@ public enum PseudoClass : byte { Root, Empty, FirstChild, LastChild, OnlyChild, 
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus, Unknown }
 public readonly record struct NthPattern(int A, int B);
 public readonly record struct Specificity(int Ids, int Classes, int Types) : IComparable<Specificity>;
-public enum PseudoElement : byte { None, Before, After, Selection, Unknown, Placeholder }   // Placeholder: #1234
+public enum PseudoElement : byte { None, Before, After, Selection, Backdrop, Unknown, Placeholder }   // Backdrop: #1236, Placeholder: #1234
 
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);       // empty = all
 public sealed record MediaQuery(bool Not, string MediaType, IReadOnlyList<MediaFeature> Features);
@@ -683,7 +683,8 @@ public sealed class ElementStyle                                // the content o
     public ComputedStyle? After { get; }
     public SelectionStyle? Selection { get; }                   // ::selection, null if no ::selection rule matches (#1183)
     public ComputedStyle? Placeholder { get; }                  // ::placeholder of a text control with a placeholder attribute (#1234)
-    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null, ComputedStyle? placeholder = null);
+    public ComputedStyle? Backdrop { get; }                     // ::backdrop of an element in the top layer, else null (#1236)
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null, ComputedStyle? placeholder = null, ComputedStyle? backdrop = null);
     public static ElementStyle? Of(Element element);            // typed read of the slot, no interface call
 }
 
@@ -2705,3 +2706,12 @@ Not done: the CDP server does not map these messages to the CDP `Debugger` domai
 | 3.3 Script.Jint | — | `HTMLDetailsElement` with `open` and `name` (reflected), `ToggleEvent` with `oldState`/`newState` | — |
 | Accessibility | — | the summary of a details element reports Expanded/Collapsed by its details element's `open`; the hidden content of a closed details element is not in the tree | — |
 | — | — | not done: the `::marker` pseudo-element selector (the triangle takes the summary's colour and size; custom markers by `list-style: none` and `::before`), find-in-page auto-expansion, a toggle event for an `open` attribute that the parser sets, SVG-geometry values of pointer-events | out of scope or follow-up |
+
+### 9.62 Changes found while implementing dialog, popover and inert (#1236)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 2.4, 2.6 Dom | — | `ElementState.Modal` and `ElementState.PopoverOpen` (bits 8 and 9 after the flags of #1234, so `ElementState` is a `ushort` now); `Document.TopLayer` with `AddToTopLayer`/`RemoveFromTopLayer`, `Document.BlockingModal` and `Document.IsInert(node)` (the inert attribute, or outside the topmost modal dialog and the top-layer elements above it); `Dialogs` (show, showModal, close, requestClose, returnValue) and `Popovers` (show, hide, toggle, the auto popover stack, light dismiss) with `ToggleEvent`; the focus hooks `Document.FocusedElement`, `FocusRequested` and `IsFocusable`, which Core sets | the bindings, Core and the accessibility tree all need the same behaviour, and only Dom is shared by all of them |
+| 4.3.1 | `PseudoClass`, `PseudoElement` | new `PseudoClass.Modal`, `PseudoClass.PopoverOpen` (before Unknown), `PseudoElement.Backdrop`; `ElementStyle.Backdrop` | `:modal`, `:popover-open` and `::backdrop` of the UA style sheet |
+| 4.4, 4.7 Layout | — | the box tree builds the top-layer elements after the root (each after its ::backdrop box), not in place; their boxes are stacking contexts painted after every layer of the root stacking context, in top-layer order; a hit on a ::backdrop hits its element; inert nodes are never hit, the hit test goes on below them | CSS Position 4, §3 |
+| — | — | not done: the cancel and close events and the toggle events fire at once instead of from a queued task; `closedby`, `popover=hint` (behaves as manual), anchor positioning and `interestfor` are out of scope | the ticket leaves them out |

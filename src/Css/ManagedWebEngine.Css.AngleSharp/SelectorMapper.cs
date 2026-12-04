@@ -12,7 +12,11 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// </summary>
 internal static class SelectorMapper
 {
-    private static readonly CssSelectorParser Parser = new();
+    // The selector parser of the style sheet parser's CSS configuration: only that one knows :modal, :popover-open and
+    // ::backdrop (#1236).
+    private static readonly ICssSelectorParser Parser = global::AngleSharp.BrowsingContext
+        .New(global::AngleSharp.CssConfigurationExtensions.WithCss(global::AngleSharp.Configuration.Default))
+        .GetService<ICssSelectorParser>()!;
 
     public static SelectorList? Parse(string text)
     {
@@ -249,6 +253,8 @@ internal static class SelectorMapper
                     "in-range" => Css.PseudoClass.InRange,
                     "out-of-range" => Css.PseudoClass.OutOfRange,
                     "target" => Css.PseudoClass.Target,
+                    "modal" => Css.PseudoClass.Modal,
+                    "popover-open" => Css.PseudoClass.PopoverOpen,
                     _ => Css.PseudoClass.Unknown,
                 };
                 Result = kind == Css.PseudoClass.Unknown ? null : Simple(new PseudoClassSelector(kind, null, null));
@@ -291,6 +297,7 @@ internal static class SelectorMapper
                 "before" => Css.PseudoElement.Before,
                 "after" => Css.PseudoElement.After,
                 "selection" => Css.PseudoElement.Selection,
+                "backdrop" => Css.PseudoElement.Backdrop,
                 _ => Css.PseudoElement.Unknown,
             };
             Result = kind == Css.PseudoElement.Unknown ? null : new CompoundNode([], kind);

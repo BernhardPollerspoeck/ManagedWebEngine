@@ -285,6 +285,8 @@ internal static class SelectorMatcher
         PseudoClass.Lang => pseudo.Values is { } ranges && MatchesLang(element, ranges),
         PseudoClass.Dir => pseudo.Values is [var direction] && direction == (IsRtl(element) ? "rtl" : "ltr"),
         PseudoClass.Has => pseudo.Argument is { } relative && MatchesHas(relative, element),
+        PseudoClass.Modal => (element.State & ElementState.Modal) != 0,
+        PseudoClass.PopoverOpen => (element.State & ElementState.PopoverOpen) != 0,
         _ => false,
     };
 

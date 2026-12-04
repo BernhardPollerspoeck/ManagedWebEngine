@@ -192,6 +192,104 @@ public sealed class Document : Node
     /// <summary>Sets LayoutDirty on the document; DOM mutations call it, Core calls it e.g. after an image finished loading.</summary>
     public void MarkLayoutDirty() => SetFlag(NodeFlags.LayoutDirty);
 
+    private readonly List<Element> _topLayer = [];
+
+    /// <summary>The engine's focus (#1236): the focused element of this document; set by the engine.</summary>
+    public Func<Element?>? FocusedElement { get; set; }
+
+    /// <summary>Moves the focus to the element (null: to the document); set by the engine.</summary>
+    public Action<Element?>? FocusRequested { get; set; }
+
+    /// <summary>Whether the element can take the focus; set by the engine.</summary>
+    public Func<Element, bool>? IsFocusable { get; set; }
+
+    /// <summary>
+    /// The top layer (CSS Position 4, §3; #1236): modal dialogs and showing popovers, the last one on top. They are laid out
+    /// against the viewport and painted above everything else, each after its ::backdrop.
+    /// </summary>
+    public IReadOnlyList<Element> TopLayer => _topLayer;
+
+    /// <summary>Adds <paramref name="element"/> to the top of the top layer (it moves there if it was in it already).</summary>
+    public void AddToTopLayer(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        _topLayer.Remove(element);
+        _topLayer.Add(element);
+        element.MarkSubtreeStyleDirty();
+        MarkLayoutDirty();
+    }
+
+    /// <summary>Removes <paramref name="element"/> from the top layer; false if it was not in it.</summary>
+    public bool RemoveFromTopLayer(Element element)
+    {
+        if (!_topLayer.Remove(element))
+        {
+            return false;
+        }
+
+        element.MarkSubtreeStyleDirty();
+        MarkLayoutDirty();
+        return true;
+    }
+
+    /// <summary>The topmost modal dialog of the top layer that is connected, or null: it blocks the rest of the document.</summary>
+    public Element? BlockingModal
+    {
+        get
+        {
+            for (var i = _topLayer.Count - 1; i >= 0; i--)
+            {
+                var element = _topLayer[i];
+                if ((element.State & ElementState.Modal) != 0 && element.IsConnected)
+                {
+                    return element;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="node"/> is inert (HTML 6.3; #1236): it or an ancestor has the inert attribute, or a modal
+    /// dialog is open and the node is neither inside it nor inside a top-layer element above it. Inert nodes take no
+    /// clicks, no focus, no selection and are left out of the accessibility tree.
+    /// </summary>
+    public static bool IsInert(Node node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        for (Node? current = node; current is not null; current = current.ParentNode)
+        {
+            if (current is Element { IsHtml: true } element && element.HasAttribute("inert"))
+            {
+                return true;
+            }
+        }
+
+        var document = node as Document ?? node.OwnerDocument;
+        if (document?.BlockingModal is not { } modal)
+        {
+            return false;
+        }
+
+        // The document itself stays the target of what the blocked page receives.
+        if (node is Document)
+        {
+            return false;
+        }
+
+        var topLayer = document._topLayer;
+        for (var i = topLayer.IndexOf(modal); i < topLayer.Count; i++)
+        {
+            if (topLayer[i].Contains(node))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Called by Core after a layout pass.</summary>
     public void ClearLayoutDirty() => ClearFlag(NodeFlags.LayoutDirty);
 
