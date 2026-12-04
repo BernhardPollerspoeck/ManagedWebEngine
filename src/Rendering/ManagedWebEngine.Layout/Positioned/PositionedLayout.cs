@@ -133,6 +133,20 @@ internal static class PositionedLayout
         else
         {
             width = BoxModel.ResolveInlineSize(style, edges, cbWidth);
+            if (width is null && style.Width.Kind is LengthKind.MinContent or LengthKind.MaxContent or LengthKind.FitContent)
+            {
+                // An intrinsic width (width: fit-content of dialog and [popover], #1236): shrink-to-fit into the space
+                // between the offsets, so that auto margins can centre the box.
+                var sizes = context.GetIntrinsicSizes(box);
+                var available = cbWidth - (Offset(style.Left, cbWidth) ?? staticLeft) - (Offset(style.Right, cbWidth) ?? 0)
+                    - edges.Margin.Left - edges.Margin.Right;
+                width = style.Width.Kind switch
+                {
+                    LengthKind.MinContent => sizes.MinContent,
+                    LengthKind.MaxContent => sizes.MaxContent,
+                    _ => Math.Min(Math.Max(sizes.MinContent, available), sizes.MaxContent),
+                };
+            }
         }
 
         var horizontal = SolveHorizontal(box, edges, cbWidth, staticLeft, width, context);
@@ -151,7 +165,7 @@ internal static class PositionedLayout
         {
             height = BoxModel.ResolveBlockSize(style, edges, 0, cbHeight);
         }
-        else if (height is null && top is not null && bottom is not null)
+        else if (height is null && top is not null && bottom is not null && style.Height.Kind == LengthKind.Auto)
         {
             // §10.6.4 rule 5: auto height between two set offsets fills the rest, then min-height and max-height apply.
             var stretched = cbHeight - top.Value - bottom.Value - edges.Margin.Top - edges.Margin.Bottom;

@@ -48,6 +48,10 @@
     <Project Path="src/WebApi/ManagedWebEngine.WebApi.Abstractions/ManagedWebEngine.WebApi.Abstractions.csproj" />
     <Project Path="src/WebApi/ManagedWebEngine.WebApi.Storage/ManagedWebEngine.WebApi.Storage.csproj" />
   </Folder>
+  <Folder Name="/src/Wasm/">
+    <Project Path="src/Wasm/ManagedWebEngine.Wasm.Abstractions/ManagedWebEngine.Wasm.Abstractions.csproj" />
+    <Project Path="src/Wasm/ManagedWebEngine.Wasm.Compiler/ManagedWebEngine.Wasm.Compiler.csproj" />
+  </Folder>
   <Folder Name="/src/Media/">
     <Project Path="src/Media/ManagedWebEngine.Media.Abstractions/ManagedWebEngine.Media.Abstractions.csproj" />
     <Project Path="src/Media/ManagedWebEngine.Media.GStreamer/ManagedWebEngine.Media.GStreamer.csproj" />
@@ -68,6 +72,7 @@
     <Project Path="src/Process/ManagedWebEngine.Ipc/ManagedWebEngine.Ipc.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Renderer/ManagedWebEngine.Renderer.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Network/ManagedWebEngine.Network.csproj" />
+    <Project Path="src/Process/ManagedWebEngine.GpuProcess/ManagedWebEngine.GpuProcess.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Sandbox.Abstractions/ManagedWebEngine.Sandbox.Abstractions.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Sandbox.Windows/ManagedWebEngine.Sandbox.Windows.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Sandbox.Linux/ManagedWebEngine.Sandbox.Linux.csproj" />
@@ -79,6 +84,8 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ManagedWebEngine.TestDoubles/ManagedWebEngine.TestDoubles.csproj" />
+    <Project Path="tests/ManagedWebEngine.Wasm.Text/ManagedWebEngine.Wasm.Text.csproj" />
+    <Project Path="tests/ManagedWebEngine.Wasm.Text.Tests/ManagedWebEngine.Wasm.Text.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Dom.Tests/ManagedWebEngine.Dom.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Core.Tests/ManagedWebEngine.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Gpu.WebGl.Tests/ManagedWebEngine.Gpu.WebGl.Tests.csproj" />
@@ -111,6 +118,7 @@
     <Project Path="tests/ManagedWebEngine.Cdp.Tests/ManagedWebEngine.Cdp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Mcp.Tests/ManagedWebEngine.Mcp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Web.Tests/ManagedWebEngine.Host.Web.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Wasm.Compiler.Tests/ManagedWebEngine.Wasm.Compiler.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />

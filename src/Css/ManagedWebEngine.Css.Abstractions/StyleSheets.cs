@@ -93,6 +93,32 @@ public sealed record SupportsRule(string ConditionText, bool Supported, IReadOnl
 /// <summary><c>@layer name { ... }</c>; Name null for an anonymous layer. A dotted name (a.b) names a nested layer.</summary>
 public sealed record LayerBlockRule(string? Name, IReadOnlyList<CssRule> Rules) : CssRule;
 
+/// <summary>
+/// <c>@container name (condition) { ... }</c> (CSS Conditional 5, container queries): the rules apply to an element when its
+/// nearest ancestor query container that has the name (any container if Name is null) and a container-type that supports
+/// the queried features fulfils the condition. Condition null: the condition could not be read, so the rules never apply.
+/// </summary>
+public sealed record ContainerRule(string? Name, ContainerCondition? Condition, IReadOnlyList<CssRule> Rules) : CssRule
+{
+    /// <summary>The condition as written, for the inspector.</summary>
+    public string ConditionText { get; init; } = string.Empty;
+}
+
+/// <summary>A container query condition: a size feature, not, and, or.</summary>
+public abstract record ContainerCondition;
+
+/// <summary>
+/// One size feature: width, height, inline-size, block-size, aspect-ratio or orientation, with min-/max- and ranges as in
+/// <see cref="MediaFeature"/> (a range with two comparisons is two features joined by <see cref="ContainerAnd"/>).
+/// </summary>
+public sealed record ContainerFeature(MediaFeature Feature) : ContainerCondition;
+
+public sealed record ContainerNot(ContainerCondition Condition) : ContainerCondition;
+
+public sealed record ContainerAnd(IReadOnlyList<ContainerCondition> Conditions) : ContainerCondition;
+
+public sealed record ContainerOr(IReadOnlyList<ContainerCondition> Conditions) : ContainerCondition;
+
 /// <summary><c>@layer a, b.c;</c>: declares the order of the layers without rules.</summary>
 public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;
 
@@ -195,8 +221,18 @@ public enum PropertyId : ushort
     // User interface
     UserSelect,
 
+    // User interface (ticket #1235)
+    PointerEvents,
+
+    // Container queries (ticket #1242): container-type is a CssCustomIdent (normal, size, inline-size), container-name a
+    // CssList of CssCustomIdent or the keyword none.
+    ContainerType, ContainerName,
+
     // Transitions and animations (ticket #1184); every value is a comma-separated CssList, also with one item.
     TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay,
     AnimationName, AnimationDuration, AnimationTimingFunction, AnimationIterationCount, AnimationDirection,
     AnimationFillMode, AnimationPlayState, AnimationDelay,
+
+    // Filter effects and compositing (ticket #1238)
+    Filter, BackdropFilter, MixBlendMode, Isolation,
 }

@@ -31,6 +31,21 @@ public sealed class DynamicStateTests
     }
 
     [Fact]
+    public void Defined_matches_built_ins_and_upgraded_custom_elements_only()
+    {
+        var page = new StyledDocument();
+        var div = page.Add("div");
+        var item = page.Add("x-item");
+        var (engine, _) = Styled(page, "div:defined, x-item:defined { color: green } x-item:not(:defined) { color: red }");
+        Assert.Equal(Green, StyledDocument.Of(div).Color);
+        Assert.Equal(Red, StyledDocument.Of(item).Color);
+
+        item.CustomElementState = CustomElementState.Custom;
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+        Assert.Equal(Green, StyledDocument.Of(item).Color);
+    }
+
+    [Fact]
     public void Other_states_do_not_match()
     {
         var page = new StyledDocument();

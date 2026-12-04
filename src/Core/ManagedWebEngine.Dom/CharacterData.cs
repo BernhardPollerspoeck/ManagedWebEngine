@@ -50,6 +50,12 @@ public abstract class CharacterData : Node
         var oldValue = _data;
         _data = string.Concat(_data.AsSpan(0, offset), data, _data.AsSpan(offset + count));
         NodeDocument.MarkLayoutDirty();
+        if (NodeDocument.HasShadowRoots && ParentNode is Element { IsHtml: true, LocalName: HtmlNames.Style } style
+            && style.GetRoot() is ShadowRoot root)
+        {
+            root.MarkStyleSheetsDirty();
+        }
+
         NodeDocument.MutationListener?.CharacterDataChanged(this, oldValue);
         if (NodeDocument.HasMutationObservers)
         {

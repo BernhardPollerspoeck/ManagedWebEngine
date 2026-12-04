@@ -52,6 +52,22 @@ public sealed class MediaFoundationBackend : IMediaBackend
     }
 
     /// <summary>
+    /// The segment mode (#1205) takes fragmented MP4 (video/mp4, audio/mp4) whose codecs the Media Engine plays: the appended
+    /// segments are played as one fragmented MP4 through the Media Engine's byte stream source (SegmentedPlayer).
+    /// </summary>
+    public MediaSupport CanPlaySegments(string mimeType)
+    {
+        ArgumentNullException.ThrowIfNull(mimeType);
+        return mimeType.Split(';')[0].Trim().ToLowerInvariant() is "video/mp4" or "audio/mp4" ? CanPlayType(mimeType) : MediaSupport.No;
+    }
+
+    public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        return new Segments.SegmentedPlayer(CreatePlayer, CanPlaySegments, frames);
+    }
+
+    /// <summary>
     /// A media engine in frame-server mode (BGRA output) reporting to <paramref name="notify"/>, decoding on the Direct3D 11
     /// device behind <paramref name="dxgiManager"/> when one is given. Starts Media Foundation on first use.
     /// </summary>

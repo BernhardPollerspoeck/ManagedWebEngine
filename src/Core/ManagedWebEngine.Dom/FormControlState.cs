@@ -81,7 +81,7 @@ public sealed class FormControlState
             if (_checked != value)
             {
                 _checked = value;
-                Changed();
+                Changed(style: true);
             }
         }
     }
@@ -95,7 +95,9 @@ public sealed class FormControlState
             if (_selected != value)
             {
                 _selected = value;
-                Changed();
+                Changed(style: true);
+                // The select's own :valid, :invalid and :user-* follow the selectedness of its options (#1234).
+                SelectOf(_owner)?.NoteFormStateChanged();
             }
         }
     }
@@ -165,7 +167,7 @@ public sealed class FormControlState
         Dirty = false;
         _selectionStart = _selectionEnd = value.Length;
         SelectionDirection = SelectionDirection.None;
-        Changed();
+        Changed(style: true);
     }
 
     /// <summary>Replaces the value (the dirty flag goes on) and puts the caret at <paramref name="caret"/>.</summary>
@@ -177,7 +179,7 @@ public sealed class FormControlState
         caret = Math.Clamp(caret, 0, value.Length);
         _selectionStart = _selectionEnd = caret;
         SelectionDirection = SelectionDirection.None;
-        Changed();
+        Changed(style: true);
     }
 
     /// <summary>Selects from <paramref name="anchor"/> to <paramref name="caret"/> (clamped to the value); equal ends are a caret.</summary>
@@ -200,9 +202,21 @@ public sealed class FormControlState
         Changed();
     }
 
-    private void Changed()
+    // The select an option belongs to: its parent, or the parent of its optgroup.
+    private static Element? SelectOf(Element option)
+    {
+        var parent = option.ParentElement is { LocalName: "optgroup" } group ? group.ParentElement : option.ParentElement;
+        return parent is { LocalName: "select" } ? parent : null;
+    }
+
+    // A changed checkedness, selectedness or value can change what the form pseudo-classes match (#1234).
+    private void Changed(bool style = false)
     {
         _owner.NodeDocument.VerifyAccess();
         _owner.NodeDocument.MarkLayoutDirty();
+        if (style)
+        {
+            _owner.NoteFormStateChanged();
+        }
     }
 }

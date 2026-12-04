@@ -1,6 +1,6 @@
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
-/// <summary>The JavaScript half of the WebGL bindings (#1220): the interfaces, their constants and the argument conversions.</summary>
+/// <summary>The JavaScript half of the WebGL bindings (#1220, WebGL 2: #1221): the interfaces, their constants and the argument conversions.</summary>
 internal sealed partial class WebGlBindings
 {
     private const string Source = """
@@ -92,6 +92,7 @@ internal sealed partial class WebGlBindings
           };
           const floats = (v) => bytesOf(v instanceof Float32Array ? v : new Float32Array(Array.from(v)));
           const ints = (v) => bytesOf(v instanceof Int32Array ? v : new Int32Array(Array.from(v)));
+          const uints = (v) => bytesOf(v instanceof Uint32Array ? v : new Uint32Array(Array.from(v)));
           const span = (v, offset, length) => {
             if (offset === undefined) return v;
             const o = offset >>> 0, n = length === undefined || length === 0 ? v.length - o : length >>> 0;
@@ -106,6 +107,12 @@ internal sealed partial class WebGlBindings
           };
           function WebGLUniformLocation() { illegal(); }
           OBJECTS.UniformLocation = WebGLUniformLocation;
+          // WebGL 2 (#1221).
+          OBJECTS.VertexArrayObject = objectClass('WebGLVertexArrayObject');
+          OBJECTS.Sampler = objectClass('WebGLSampler');
+          OBJECTS.Query = objectClass('WebGLQuery');
+          OBJECTS.Sync = objectClass('WebGLSync');
+          OBJECTS.TransformFeedback = objectClass('WebGLTransformFeedback');
           class WebGLActiveInfo {
             constructor() { illegal(); }
             get size() { return P(this)[0]; }
@@ -300,21 +307,237 @@ internal sealed partial class WebGlBindings
             return ext;
           }
 
-          // ---- HTMLCanvasElement: 'webgl' and 'experimental-webgl' beside the 2D context ----
+          // ---- WebGL2RenderingContext (#1221): every WebGL 1 method, WebGL 2's overloads and additions, and its constants ----
+          const C2 = {
+            READ_BUFFER: 0xC02, UNPACK_ROW_LENGTH: 0xCF2, UNPACK_SKIP_ROWS: 0xCF3, UNPACK_SKIP_PIXELS: 0xCF4, PACK_ROW_LENGTH: 0xD02,
+            PACK_SKIP_ROWS: 0xD03, PACK_SKIP_PIXELS: 0xD04, COLOR: 0x1800, DEPTH: 0x1801, STENCIL: 0x1802, RED: 0x1903, RGB8: 0x8051,
+            RGBA8: 0x8058, RGB10_A2: 0x8059, TEXTURE_BINDING_3D: 0x806A, UNPACK_SKIP_IMAGES: 0x806D, UNPACK_IMAGE_HEIGHT: 0x806E,
+            TEXTURE_3D: 0x806F, TEXTURE_WRAP_R: 0x8072, MAX_3D_TEXTURE_SIZE: 0x8073, UNSIGNED_INT_2_10_10_10_REV: 0x8368,
+            MAX_ELEMENTS_VERTICES: 0x80E8, MAX_ELEMENTS_INDICES: 0x80E9, TEXTURE_MIN_LOD: 0x813A, TEXTURE_MAX_LOD: 0x813B,
+            TEXTURE_BASE_LEVEL: 0x813C, TEXTURE_MAX_LEVEL: 0x813D, MIN: 0x8007, MAX: 0x8008, DEPTH_COMPONENT24: 0x81A6,
+            MAX_TEXTURE_LOD_BIAS: 0x84FD, TEXTURE_COMPARE_MODE: 0x884C, TEXTURE_COMPARE_FUNC: 0x884D, CURRENT_QUERY: 0x8865,
+            QUERY_RESULT: 0x8866, QUERY_RESULT_AVAILABLE: 0x8867, STREAM_READ: 0x88E1, STREAM_COPY: 0x88E2, STATIC_READ: 0x88E5,
+            STATIC_COPY: 0x88E6, DYNAMIC_READ: 0x88E9, DYNAMIC_COPY: 0x88EA, MAX_DRAW_BUFFERS: 0x8824,
+            MAX_FRAGMENT_UNIFORM_COMPONENTS: 0x8B49, MAX_VERTEX_UNIFORM_COMPONENTS: 0x8B4A, SAMPLER_3D: 0x8B5F,
+            SAMPLER_2D_SHADOW: 0x8B62, FRAGMENT_SHADER_DERIVATIVE_HINT: 0x8B8B, PIXEL_PACK_BUFFER: 0x88EB, PIXEL_UNPACK_BUFFER: 0x88EC,
+            PIXEL_PACK_BUFFER_BINDING: 0x88ED, PIXEL_UNPACK_BUFFER_BINDING: 0x88EF, FLOAT_MAT2x3: 0x8B65, FLOAT_MAT2x4: 0x8B66,
+            FLOAT_MAT3x2: 0x8B67, FLOAT_MAT3x4: 0x8B68, FLOAT_MAT4x2: 0x8B69, FLOAT_MAT4x3: 0x8B6A, SRGB: 0x8C40, SRGB8: 0x8C41,
+            SRGB8_ALPHA8: 0x8C43, COMPARE_REF_TO_TEXTURE: 0x884E, RGBA32F: 0x8814, RGB32F: 0x8815, RGBA16F: 0x881A, RGB16F: 0x881B,
+            VERTEX_ATTRIB_ARRAY_INTEGER: 0x88FD, MAX_ARRAY_TEXTURE_LAYERS: 0x88FF, MIN_PROGRAM_TEXEL_OFFSET: 0x8904,
+            MAX_PROGRAM_TEXEL_OFFSET: 0x8905, MAX_VARYING_COMPONENTS: 0x8B4B, TEXTURE_2D_ARRAY: 0x8C1A, TEXTURE_BINDING_2D_ARRAY: 0x8C1D,
+            R11F_G11F_B10F: 0x8C3A, UNSIGNED_INT_10F_11F_11F_REV: 0x8C3B, RGB9_E5: 0x8C3D, UNSIGNED_INT_5_9_9_9_REV: 0x8C3E,
+            TRANSFORM_FEEDBACK_BUFFER_MODE: 0x8C7F, MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS: 0x8C80,
+            TRANSFORM_FEEDBACK_VARYINGS: 0x8C83, TRANSFORM_FEEDBACK_BUFFER_START: 0x8C84, TRANSFORM_FEEDBACK_BUFFER_SIZE: 0x8C85,
+            TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN: 0x8C88, RASTERIZER_DISCARD: 0x8C89,
+            MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS: 0x8C8A, MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS: 0x8C8B,
+            INTERLEAVED_ATTRIBS: 0x8C8C, SEPARATE_ATTRIBS: 0x8C8D, TRANSFORM_FEEDBACK_BUFFER: 0x8C8E,
+            TRANSFORM_FEEDBACK_BUFFER_BINDING: 0x8C8F, RGBA32UI: 0x8D70, RGB32UI: 0x8D71, RGBA16UI: 0x8D76, RGB16UI: 0x8D77,
+            RGBA8UI: 0x8D7C, RGB8UI: 0x8D7D, RGBA32I: 0x8D82, RGB32I: 0x8D83, RGBA16I: 0x8D88, RGB16I: 0x8D89, RGBA8I: 0x8D8E,
+            RGB8I: 0x8D8F, RED_INTEGER: 0x8D94, RGB_INTEGER: 0x8D98, RGBA_INTEGER: 0x8D99, SAMPLER_2D_ARRAY: 0x8DC1,
+            SAMPLER_2D_ARRAY_SHADOW: 0x8DC4, SAMPLER_CUBE_SHADOW: 0x8DC5, UNSIGNED_INT_VEC2: 0x8DC6, UNSIGNED_INT_VEC3: 0x8DC7,
+            UNSIGNED_INT_VEC4: 0x8DC8, INT_SAMPLER_2D: 0x8DCA, INT_SAMPLER_3D: 0x8DCB, INT_SAMPLER_CUBE: 0x8DCC,
+            INT_SAMPLER_2D_ARRAY: 0x8DCF, UNSIGNED_INT_SAMPLER_2D: 0x8DD2, UNSIGNED_INT_SAMPLER_3D: 0x8DD3,
+            UNSIGNED_INT_SAMPLER_CUBE: 0x8DD4, UNSIGNED_INT_SAMPLER_2D_ARRAY: 0x8DD7, DEPTH_COMPONENT32F: 0x8CAC,
+            DEPTH32F_STENCIL8: 0x8CAD, FLOAT_32_UNSIGNED_INT_24_8_REV: 0x8DAD, FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING: 0x8210,
+            FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE: 0x8211, FRAMEBUFFER_ATTACHMENT_RED_SIZE: 0x8212,
+            FRAMEBUFFER_ATTACHMENT_GREEN_SIZE: 0x8213, FRAMEBUFFER_ATTACHMENT_BLUE_SIZE: 0x8214,
+            FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE: 0x8215, FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE: 0x8216,
+            FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE: 0x8217, FRAMEBUFFER_DEFAULT: 0x8218, UNSIGNED_INT_24_8: 0x84FA,
+            DEPTH24_STENCIL8: 0x88F0, UNSIGNED_NORMALIZED: 0x8C17, DRAW_FRAMEBUFFER_BINDING: 0x8CA6, READ_FRAMEBUFFER: 0x8CA8,
+            DRAW_FRAMEBUFFER: 0x8CA9, READ_FRAMEBUFFER_BINDING: 0x8CAA, RENDERBUFFER_SAMPLES: 0x8CAB,
+            FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER: 0x8CD4, MAX_COLOR_ATTACHMENTS: 0x8CDF, FRAMEBUFFER_INCOMPLETE_MULTISAMPLE: 0x8D56,
+            MAX_SAMPLES: 0x8D57, HALF_FLOAT: 0x140B, RG: 0x8227, RG_INTEGER: 0x8228, R8: 0x8229, RG8: 0x822B, R16F: 0x822D,
+            R32F: 0x822E, RG16F: 0x822F, RG32F: 0x8230, R8I: 0x8231, R8UI: 0x8232, R16I: 0x8233, R16UI: 0x8234, R32I: 0x8235,
+            R32UI: 0x8236, RG8I: 0x8237, RG8UI: 0x8238, RG16I: 0x8239, RG16UI: 0x823A, RG32I: 0x823B, RG32UI: 0x823C,
+            VERTEX_ARRAY_BINDING: 0x85B5, R8_SNORM: 0x8F94, RG8_SNORM: 0x8F95, RGB8_SNORM: 0x8F96, RGBA8_SNORM: 0x8F97,
+            SIGNED_NORMALIZED: 0x8F9C, COPY_READ_BUFFER: 0x8F36, COPY_WRITE_BUFFER: 0x8F37, COPY_READ_BUFFER_BINDING: 0x8F36,
+            COPY_WRITE_BUFFER_BINDING: 0x8F37, UNIFORM_BUFFER: 0x8A11, UNIFORM_BUFFER_BINDING: 0x8A28, UNIFORM_BUFFER_START: 0x8A29,
+            UNIFORM_BUFFER_SIZE: 0x8A2A, MAX_VERTEX_UNIFORM_BLOCKS: 0x8A2B, MAX_FRAGMENT_UNIFORM_BLOCKS: 0x8A2D,
+            MAX_COMBINED_UNIFORM_BLOCKS: 0x8A2E, MAX_UNIFORM_BUFFER_BINDINGS: 0x8A2F, MAX_UNIFORM_BLOCK_SIZE: 0x8A30,
+            MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS: 0x8A31, MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS: 0x8A33,
+            UNIFORM_BUFFER_OFFSET_ALIGNMENT: 0x8A34, ACTIVE_UNIFORM_BLOCKS: 0x8A36, UNIFORM_TYPE: 0x8A37, UNIFORM_SIZE: 0x8A38,
+            UNIFORM_BLOCK_INDEX: 0x8A3A, UNIFORM_OFFSET: 0x8A3B, UNIFORM_ARRAY_STRIDE: 0x8A3C, UNIFORM_MATRIX_STRIDE: 0x8A3D,
+            UNIFORM_IS_ROW_MAJOR: 0x8A3E, UNIFORM_BLOCK_BINDING: 0x8A3F, UNIFORM_BLOCK_DATA_SIZE: 0x8A40,
+            UNIFORM_BLOCK_ACTIVE_UNIFORMS: 0x8A42, UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES: 0x8A43,
+            UNIFORM_BLOCK_REFERENCED_BY_VERTEX_SHADER: 0x8A44, UNIFORM_BLOCK_REFERENCED_BY_FRAGMENT_SHADER: 0x8A46,
+            INVALID_INDEX: 0xFFFFFFFF, MAX_VERTEX_OUTPUT_COMPONENTS: 0x9122, MAX_FRAGMENT_INPUT_COMPONENTS: 0x9125,
+            MAX_SERVER_WAIT_TIMEOUT: 0x9111, OBJECT_TYPE: 0x9112, SYNC_CONDITION: 0x9113, SYNC_STATUS: 0x9114, SYNC_FLAGS: 0x9115,
+            SYNC_FENCE: 0x9116, SYNC_GPU_COMMANDS_COMPLETE: 0x9117, UNSIGNALED: 0x9118, SIGNALED: 0x9119, ALREADY_SIGNALED: 0x911A,
+            TIMEOUT_EXPIRED: 0x911B, CONDITION_SATISFIED: 0x911C, WAIT_FAILED: 0x911D, SYNC_FLUSH_COMMANDS_BIT: 0x1,
+            VERTEX_ATTRIB_ARRAY_DIVISOR: 0x88FE, ANY_SAMPLES_PASSED: 0x8C2F, ANY_SAMPLES_PASSED_CONSERVATIVE: 0x8D6A,
+            SAMPLER_BINDING: 0x8919, RGB10_A2UI: 0x906F, INT_2_10_10_10_REV: 0x8D9F, TRANSFORM_FEEDBACK: 0x8E22,
+            TRANSFORM_FEEDBACK_PAUSED: 0x8E23, TRANSFORM_FEEDBACK_ACTIVE: 0x8E24, TRANSFORM_FEEDBACK_BINDING: 0x8E25,
+            TEXTURE_IMMUTABLE_FORMAT: 0x912F, MAX_ELEMENT_INDEX: 0x8D6B, TEXTURE_IMMUTABLE_LEVELS: 0x82DF, TIMEOUT_IGNORED: -1,
+            MAX_CLIENT_WAIT_TIMEOUT_WEBGL: 0x9247,
+          };
+          for (let i = 0; i < 16; i++) { C2['DRAW_BUFFER' + i] = 0x8825 + i; C2['COLOR_ATTACHMENT' + i] = 0x8CE0 + i; }
+
+          class WebGL2RenderingContext {
+            constructor() { illegal(); }
+            bufferData(target, data, usage, srcOffset, length) {
+              const c = P(this).canvas;
+              if (typeof data === 'number') native.bufferDataSize(c, target, data, usage);
+              else if (data === null || data === undefined) native.bufferDataSize(c, target, -1, usage);
+              else native.bufferData(c, target, viewBytes(data, srcOffset, length), usage);
+            }
+            bufferSubData(target, offset, data, srcOffset, length) { native.bufferSubData(P(this).canvas, target, offset, viewBytes(data, srcOffset, length)); }
+            texImage2D(target, level, internalformat, ...rest) {
+              if (rest.length < 6) { WebGLRenderingContext.prototype.texImage2D.call(this, target, level, internalformat, ...rest); return; }
+              const c = P(this).canvas;
+              const [width, height, border, format, type, src, srcOffset] = rest;
+              if (typeof src === 'number') native.texImage2DOffset(c, target, level, internalformat, width, height, border, format, type, src);
+              else if (isSource(src)) native.texImage2DSource(c, target, level, internalformat, width, height, border, format, type, ...sourceArgs(src));
+              else {
+                const hasPixels = src !== null && src !== undefined;
+                native.texImage2D(c, target, level, internalformat, width, height, border, format, type, hasPixels ? viewBytes(src, srcOffset) : null, hasPixels ? kindOf(src) : 'None');
+              }
+            }
+            texSubImage2D(target, level, xoffset, yoffset, ...rest) {
+              if (rest.length < 5) { WebGLRenderingContext.prototype.texSubImage2D.call(this, target, level, xoffset, yoffset, ...rest); return; }
+              const c = P(this).canvas;
+              const [width, height, format, type, src, srcOffset] = rest;
+              if (typeof src === 'number') native.texSubImage2DOffset(c, target, level, xoffset, yoffset, width, height, format, type, src);
+              else if (isSource(src)) native.texSubImage2DSource(c, target, level, xoffset, yoffset, width, height, format, type, ...sourceArgs(src));
+              else if (src === null || src === undefined) throw new TypeError("Failed to execute 'texSubImage2D' on 'WebGL2RenderingContext': no pixels.");
+              else native.texSubImage2D(c, target, level, xoffset, yoffset, width, height, format, type, viewBytes(src, srcOffset), kindOf(src));
+            }
+            getBufferSubData(target, srcByteOffset, dst, dstOffset, length) {
+              const view = viewBytes(dst, dstOffset, length);
+              view.set(native.getBufferSubData(P(this).canvas, target, srcByteOffset, view.length));
+            }
+            texImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels, srcOffset) {
+              const c = P(this).canvas;
+              if (typeof pixels === 'number') { native.texImage3DOffset(c, target, level, internalformat, width, height, depth, border, format, type, pixels); return; }
+              if (isSource(pixels)) { native.texImage3DSource(c, target, level, internalformat, width, height, depth, border, format, type, ...sourceArgs(pixels)); return; }
+              const hasPixels = pixels !== null && pixels !== undefined;
+              native.texImage3D(P(this).canvas, target, level, internalformat, width, height, depth, border, format, type,
+                hasPixels ? viewBytes(pixels, srcOffset) : null, hasPixels ? kindOf(pixels) : 'None');
+            }
+            texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels, srcOffset) {
+              const c = P(this).canvas;
+              if (typeof pixels === 'number') { native.texSubImage3DOffset(c, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels); return; }
+              if (isSource(pixels)) { native.texSubImage3DSource(c, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, ...sourceArgs(pixels)); return; }
+              if (pixels === null || pixels === undefined) throw new TypeError("Failed to execute 'texSubImage3D' on 'WebGL2RenderingContext': no pixels.");
+              native.texSubImage3D(P(this).canvas, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type,
+                viewBytes(pixels, srcOffset), kindOf(pixels));
+            }
+            compressedTexImage3D(target, level, internalformat, width, height, depth, border, data) {
+              native.compressedTexImage3D(P(this).canvas, target, level, internalformat, width, height, depth, border, bytesOf(data));
+            }
+            compressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, data) {
+              native.compressedTexSubImage3D(P(this).canvas, target, level, xoffset, yoffset, zoffset, width, height, depth, format, bytesOf(data));
+            }
+            readPixels(x, y, width, height, format, type, pixels, dstOffset) {
+              const c = P(this).canvas;
+              if (typeof pixels === 'number') { native.readPixelsOffset(c, x, y, width, height, format, type, pixels); return; }
+              if (pixels === null || pixels === undefined) throw new TypeError("Failed to execute 'readPixels' on 'WebGL2RenderingContext': parameter 7 is not of type 'ArrayBufferView'.");
+              const target = viewBytes(pixels, dstOffset);
+              const result = native.readPixels(c, x, y, width, height, format, type, target, kindOf(pixels));
+              target.set(result.subarray(0, target.length));
+            }
+            vertexAttribI4i(index, x, y, z, w) { native.vertexAttribI4i(P(this).canvas, index, ints([x, y, z, w])); }
+            vertexAttribI4iv(index, v, srcOffset) { native.vertexAttribI4i(P(this).canvas, index, ints(Array.from(span(v, srcOffset)).slice(0, 4))); }
+            vertexAttribI4ui(index, x, y, z, w) { native.vertexAttribI4ui(P(this).canvas, index, uints([x, y, z, w])); }
+            vertexAttribI4uiv(index, v, srcOffset) { native.vertexAttribI4ui(P(this).canvas, index, uints(Array.from(span(v, srcOffset)).slice(0, 4))); }
+            drawBuffers(buffers) { native.drawBuffers(P(this).canvas, ints(Array.from(buffers))); }
+            clearBufferfv(buffer, drawbuffer, values, srcOffset) { native.clearBufferfv(P(this).canvas, buffer, drawbuffer, floats(span(values, srcOffset))); }
+            clearBufferiv(buffer, drawbuffer, values, srcOffset) { native.clearBufferiv(P(this).canvas, buffer, drawbuffer, ints(span(values, srcOffset))); }
+            clearBufferuiv(buffer, drawbuffer, values, srcOffset) { native.clearBufferuiv(P(this).canvas, buffer, drawbuffer, uints(span(values, srcOffset))); }
+            invalidateFramebuffer(target, attachments) { native.invalidateFramebuffer(P(this).canvas, target, ints(Array.from(attachments))); }
+            invalidateSubFramebuffer(target, attachments, x, y, width, height) { native.invalidateSubFramebuffer(P(this).canvas, target, ints(Array.from(attachments)), x, y, width, height); }
+            getUniformIndices(program, names) { return native.getUniformIndices(P(this).canvas, program, Array.from(names, String)); }
+            getActiveUniforms(program, indices, pname) { return native.getActiveUniforms(P(this).canvas, program, Array.from(indices, Number), pname); }
+            transformFeedbackVaryings(program, varyings, bufferMode) { native.transformFeedbackVaryings(P(this).canvas, program, Array.from(varyings, String), bufferMode); }
+            getTransformFeedbackVarying(program, index) { return info(native.getTransformFeedbackVarying(P(this).canvas, program, index)); }
+          }
+          // A DOM source (img, canvas, ImageData) and how it reaches the natives: an element, or ImageData's pixels and size.
+          const isSource = (v) => v instanceof ImageData || v instanceof HTMLImageElement || v instanceof HTMLCanvasElement;
+          const sourceArgs = (v) => v instanceof ImageData ? [null, v.data, v.width, v.height] : [v, null, 0, 0];
+          // A view's bytes from element srcOffset on, length elements (all when 0 or missing), as WebGL 2's overloads take them.
+          function viewBytes(v, srcOffset, length) {
+            if (srcOffset === undefined || !ArrayBuffer.isView(v) || v instanceof DataView) return bytesOf(v);
+            const size = v.BYTES_PER_ELEMENT, o = srcOffset >>> 0, n = length === undefined || length === 0 ? v.length - o : length >>> 0;
+            if (o + n > v.length) throw new RangeError('srcOffset + length is out of range.');
+            return new Uint8Array(v.buffer, v.byteOffset + o * size, n * size);
+          }
+          // WebGL 1's methods, which WebGL 2 shares, unless WebGL 2 has its own above.
+          for (const name of Object.getOwnPropertyNames(WebGLRenderingContext.prototype)) {
+            if (name === 'constructor' || Object.prototype.hasOwnProperty.call(WebGL2RenderingContext.prototype, name)) continue;
+            Object.defineProperty(WebGL2RenderingContext.prototype, name, Object.getOwnPropertyDescriptor(WebGLRenderingContext.prototype, name));
+          }
+          for (const name of ['bindBufferBase', 'bindBufferRange', 'copyBufferSubData', 'getIndexedParameter', 'createVertexArray',
+            'bindVertexArray', 'vertexAttribIPointer', 'vertexAttribDivisor', 'drawArraysInstanced', 'drawElementsInstanced',
+            'drawRangeElements', 'clearBufferfi', 'blitFramebuffer', 'framebufferTextureLayer', 'readBuffer',
+            'getInternalformatParameter', 'renderbufferStorageMultisample', 'texStorage2D', 'texStorage3D', 'copyTexSubImage3D',
+            'getFragDataLocation', 'getUniformBlockIndex', 'getActiveUniformBlockParameter', 'getActiveUniformBlockName',
+            'uniformBlockBinding', 'createSampler', 'bindSampler', 'samplerParameteri', 'samplerParameterf', 'getSamplerParameter',
+            'createQuery', 'beginQuery', 'endQuery', 'getQuery', 'getQueryParameter', 'fenceSync', 'clientWaitSync', 'waitSync',
+            'getSyncParameter', 'createTransformFeedback', 'bindTransformFeedback', 'beginTransformFeedback', 'endTransformFeedback',
+            'pauseTransformFeedback', 'resumeTransformFeedback']) {
+            const call = native[name];
+            Object.defineProperty(WebGL2RenderingContext.prototype, name, {
+              value: { [name](...args) { return call(P(this).canvas, ...args); } }[name], writable: true, enumerable: true, configurable: true,
+            });
+          }
+          for (const [kind, names] of [['VertexArrayObject', ['deleteVertexArray', 'isVertexArray']], ['Sampler', ['deleteSampler', 'isSampler']],
+            ['Query', ['deleteQuery', 'isQuery']], ['Sync', ['deleteSync', 'isSync']], ['TransformFeedback', ['deleteTransformFeedback', 'isTransformFeedback']]]) {
+            const T = OBJECTS[kind];
+            const check = (v) => { if (v !== null && v !== undefined && !(v instanceof T)) throw new TypeError(`parameter 1 is not of type '${T.name}'.`); };
+            Object.defineProperty(WebGL2RenderingContext.prototype, names[0], {
+              value: { [names[0]](v) { check(v); native.delete(P(this).canvas, v ?? null); } }[names[0]], writable: true, enumerable: true, configurable: true,
+            });
+            Object.defineProperty(WebGL2RenderingContext.prototype, names[1], {
+              value: { [names[1]](v) { check(v); return v === null || v === undefined ? false : native.isObject(P(this).canvas, v); } }[names[1]], writable: true, enumerable: true, configurable: true,
+            });
+          }
+          for (const n of [1, 2, 3, 4]) {
+            const set = (name, body) => Object.defineProperty(WebGL2RenderingContext.prototype, name, { value: { [name]: body }[name], writable: true, enumerable: true, configurable: true });
+            set(`uniform${n}ui`, function (location, ...v) { native.uniformui(P(this).canvas, location, n, uints(v.slice(0, n))); });
+            set(`uniform${n}uiv`, function (location, v, offset, length) { native.uniformui(P(this).canvas, location, n, uints(span(v, offset, length))); });
+          }
+          for (const [columns, rows] of [[2, 2], [3, 3], [4, 4], [2, 3], [3, 2], [2, 4], [4, 2], [3, 4], [4, 3]]) {
+            const name = columns === rows ? `uniformMatrix${columns}fv` : `uniformMatrix${columns}x${rows}fv`;
+            Object.defineProperty(WebGL2RenderingContext.prototype, name, {
+              value: { [name](location, transpose, v, offset, length) { native.uniformMatrix2(P(this).canvas, location, columns, rows, transpose, floats(span(v, offset, length))); } }[name],
+              writable: true, enumerable: true, configurable: true,
+            });
+          }
+          for (const [name, value] of [...Object.entries(C), ...Object.entries(C2)]) {
+            const d = { value, writable: false, enumerable: true, configurable: false };
+            Object.defineProperty(WebGL2RenderingContext, name, d);
+            Object.defineProperty(WebGL2RenderingContext.prototype, name, d);
+          }
+
+          // ---- HTMLCanvasElement: 'webgl', 'experimental-webgl' and 'webgl2' beside the 2D context ----
           const contexts = new WeakMap();
           const canvasProto = HTMLCanvasElement.prototype;
           const getContext2d = canvasProto.getContext;
           Object.defineProperty(canvasProto, 'getContext', { value: function getContext(contextId, options) {
             if (!(this instanceof HTMLCanvasElement)) throw new TypeError('Illegal invocation');
             const id = String(contextId);
-            if (id === 'webgl' || id === 'experimental-webgl') {
+            if (id === 'webgl' || id === 'experimental-webgl' || id === 'webgl2') {
+              const webgl2 = id === 'webgl2';
               let context = contexts.get(this);
-              if (context !== undefined) return context;
+              if (context !== undefined) return (context instanceof WebGL2RenderingContext) === webgl2 ? context : null;
               const o = options !== null && typeof options === 'object' ? options : {};
               const flags = ATTRIBUTES.map((name) => o[name] === undefined ? !['stencil', 'preserveDrawingBuffer'].includes(name) : Boolean(o[name]));
-              if (!native.create(this, ...flags)) return null;
-              context = make(WebGLRenderingContext, { canvas: this, extensions: new Map() });
+              if (!native.create(this, webgl2, ...flags)) return null;
+              context = make(webgl2 ? WebGL2RenderingContext : WebGLRenderingContext, { canvas: this, extensions: new Map() });
               contexts.set(this, context);
+              // Lost with the GPU process (#1222): webglcontextlost, and a page that prevents its default gets the
+              // context back in the restarted process with webglcontextrestored.
+              const canvas = this, gl = context;
+              native.listenLost(canvas, () => {
+                const lost = new WebGLContextEvent('webglcontextlost', { cancelable: true, statusMessage: '' });
+                canvas.dispatchEvent(lost);
+                if (!lost.defaultPrevented) return;
+                setTimeout(() => {
+                  native.restoreContext(canvas);
+                  if (native.isContextLost(canvas)) return;
+                  P(gl).extensions.clear();
+                  canvas.dispatchEvent(new WebGLContextEvent('webglcontextrestored', { statusMessage: '' }));
+                }, 0);
+              });
               return context;
             }
             if (contexts.has(this)) return null;
@@ -325,7 +548,10 @@ internal sealed partial class WebGlBindings
             [OBJECTS.Buffer, 'WebGLBuffer'], [OBJECTS.Framebuffer, 'WebGLFramebuffer'], [OBJECTS.Program, 'WebGLProgram'],
             [OBJECTS.Renderbuffer, 'WebGLRenderbuffer'], [OBJECTS.Shader, 'WebGLShader'], [OBJECTS.Texture, 'WebGLTexture'],
             [WebGLUniformLocation, 'WebGLUniformLocation'], [WebGLActiveInfo, 'WebGLActiveInfo'],
-            [WebGLShaderPrecisionFormat, 'WebGLShaderPrecisionFormat'], [WebGLContextEvent, 'WebGLContextEvent']]) {
+            [WebGLShaderPrecisionFormat, 'WebGLShaderPrecisionFormat'], [WebGLContextEvent, 'WebGLContextEvent'],
+            [WebGL2RenderingContext, 'WebGL2RenderingContext'], [OBJECTS.VertexArrayObject, 'WebGLVertexArrayObject'],
+            [OBJECTS.Sampler, 'WebGLSampler'], [OBJECTS.Query, 'WebGLQuery'], [OBJECTS.Sync, 'WebGLSync'],
+            [OBJECTS.TransformFeedback, 'WebGLTransformFeedback']]) {
             Object.defineProperty(K.prototype, Symbol.toStringTag, { value: name, configurable: true });
             if (name !== 'WebGLObject') define(name, K);
           }

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dialog: modal confirmation</title>
+<style>
+  body { margin: 0; font: 16px/1.4 sans-serif; background: #f4f6f8; }
+  header { position: relative; z-index: 9999; background: #1f3a5f; color: white; padding: 12px 20px; }
+  main { padding: 20px; }
+  .box { display: inline-block; width: 120px; height: 60px; margin-right: 20px; background: rgb(255, 0, 0); }
+  .done { background: rgb(0, 128, 0); }
+  dialog { border: 1px solid #888; border-radius: 6px; padding: 20px 24px; width: 320px; }
+  dialog::backdrop { background-color: rgba(0, 0, 0, 0.5); }
+  dialog h2 { margin: 0 0 8px; font-size: 20px; }
+  dialog p { margin: 0 0 16px; }
+  .actions { text-align: right; }
+  button { font: inherit; padding: 4px 12px; }
+</style>
+</head>
+<body>
+<header>A header with z-index 9999 stays below the modal dialog</header>
+<main>
+  <p>The page behind the dialog is inert: clicks, focus and the accessibility tree skip it.</p>
+  <div id="page" class="box" onclick="this.classList.add('done')"></div><div id="status" class="box"></div>
+  <p><button id="behind">A button behind the dialog</button></p>
+</main>
+<dialog id="confirm">
+  <h2>Delete the file?</h2>
+  <p>This cannot be undone.</p>
+  <form method="dialog" class="actions">
+    <button value="cancel">Cancel</button>
+    <button value="delete">Delete</button>
+  </form>
+</dialog>
+<script>
+  const dialog = document.getElementById('confirm');
+  let canceled = false;
+  dialog.addEventListener('cancel', () => { canceled = true; });
+  dialog.addEventListener('close', () => {
+    if (canceled && !dialog.open) document.getElementById('status').classList.add('done');
+  });
+  dialog.showModal();
+</script>
+</body>
+</html>

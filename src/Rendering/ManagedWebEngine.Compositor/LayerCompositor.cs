@@ -6,7 +6,8 @@ using ManagedWebEngine.Text;
 namespace ManagedWebEngine.Compositor;
 
 /// <summary>
-/// Composes a frame on the CPU (#1201): the layers are drawn into one display list with their current properties, in the
+/// Composes a frame on the CPU (#1201): the layers are drawn into one display list with their current properties (transform,
+/// opacity, clip, and the filter, blend mode and backdrop of #1238), in the
 /// place of their <see cref="DrawLayer"/> items, external surfaces become images of the provider's current pixels, and the
 /// paint backend rasterizes the result. A layer's items are drawn exactly as the paint phase would have drawn them inline,
 /// so the pixels are the same as without layers; layers are not cached as bitmaps (that needs GPU compositing).
@@ -105,16 +106,45 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
                 Push(new PushTransform(matrix));
             }
 
+            if (layer.Backdrop is { } backdrop)
+            {
+                Push(backdrop);
+            }
+
+            // The groups outermost first: blend mode, opacity, filter, or an isolated group without any of them (#1238).
             var opacity = Math.Clamp(layer.Opacity, 0, 1);
+            var blended = layer.BlendMode != PaintBlendMode.Normal;
+            var filtered = layer.Filter.Count > 0;
+            var isolated = layer.Isolated && !blended && opacity >= 1 && !filtered;
+            if (blended || isolated)
+            {
+                Push(new PushBlend(layer.BlendMode));
+            }
+
             if (opacity < 1)
             {
                 Push(new PushOpacity(opacity));
             }
 
+            if (filtered)
+            {
+                Push(new PushFilter(layer.Filter));
+            }
+
             Add(layer.Items);
+            if (filtered)
+            {
+                Push(new PopFilter());
+            }
+
             if (opacity < 1)
             {
                 Push(new PopOpacity());
+            }
+
+            if (blended || isolated)
+            {
+                Push(new PopBlend());
             }
 
             if (layer.Transform3D is not null || layer.Transform is not null)

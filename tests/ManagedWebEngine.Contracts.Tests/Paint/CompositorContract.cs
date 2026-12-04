@@ -47,6 +47,48 @@ public abstract class CompositorContract
     }
 
     [Fact]
+    public void A_layer_with_effects_draws_the_same_pixels_as_its_items_inline()
+    {
+        FilterOperation[] filter = [new(FilterOperationKind.Blur, 2), new(FilterOperationKind.Grayscale, 1)];
+        var backdrop = new DrawBackdrop(new Rect(0, 0, 30, 30), default, [new FilterOperation(FilterOperationKind.Invert, 1)]);
+        DisplayItem[] content = [new FillRect(new Rect(5, 5, 20, 10), Red), new FillRect(new Rect(10, 8, 10, 10), Blue)];
+        DisplayItem[] below = [new FillRect(new Rect(0, 0, 40, 40), new Color(0, 255, 0, 255)), new FillRect(new Rect(0, 0, 20, 40), Blue)];
+        DisplayItem[] inline =
+        [
+            .. below, backdrop, new PushBlend(PaintBlendMode.Multiply), new PushOpacity(0.5f), new PushFilter(filter), .. content,
+            new PopFilter(), new PopOpacity(), new PopBlend(),
+        ];
+        var layered = new DisplayList([.. below, new DrawLayer(new LayerId(1))], new Size(40, 40))
+        {
+            Layers =
+            [
+                new CompositorLayer(new LayerId(1), content)
+                {
+                    Opacity = 0.5f, Filter = filter, BlendMode = PaintBlendMode.Multiply, Backdrop = backdrop,
+                },
+            ],
+        };
+
+        var (composited, _) = Composite(new PixelSize(40, 40), 1, layered);
+
+        Assert.Equal(RenderDirectly(new PixelSize(40, 40), inline), composited);
+    }
+
+    [Fact]
+    public void An_isolated_layer_is_a_group_of_its_own()
+    {
+        DisplayItem[] content = [new PushBlend(PaintBlendMode.Multiply), new FillRect(new Rect(0, 0, 10, 10), Red), new PopBlend()];
+        var list = new DisplayList([new FillRect(new Rect(0, 0, 10, 10), Blue), new DrawLayer(new LayerId(1))], new Size(10, 10))
+        {
+            Layers = [new CompositorLayer(new LayerId(1), content) { Isolated = true }],
+        };
+
+        var (composited, _) = Composite(new PixelSize(10, 10), 1, list);
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(composited, 10, 5, 5));
+    }
+
+    [Fact]
     public void A_layer_with_a_3D_transform_draws_the_same_pixels_as_its_items_inline()
     {
         var matrix = Matrix3D.Then(TiltedY(40), Matrix3D.Translation(20, 20, 0));

@@ -28,6 +28,20 @@ public sealed class AngleSharpHtmlParserTests
         string.Join(",", Children(parent).Select(n => n is Element e ? e.LocalName : n.NodeName));
 
     [Fact]
+    public void Custom_element_names_and_is_values_make_undefined_elements()
+    {
+        var document = Parse("<!DOCTYPE html><body><x-item></x-item><button is=\"fancy-button\"></button><p></p></body>");
+        var body = document.Body!;
+        var (item, button, p) = ((Element)body.FirstChild!, (Element)body.FirstChild!.NextSibling!, (Element)body.LastChild!);
+
+        Assert.Equal(CustomElementState.Undefined, item.CustomElementState);
+        Assert.Equal(CustomElementState.Undefined, button.CustomElementState);
+        Assert.Equal("fancy-button", button.IsValue);
+        Assert.Equal(CustomElementState.Uncustomized, p.CustomElementState);
+        Assert.Null(p.IsValue);
+    }
+
+    [Fact]
     public void Typical_document_keeps_doctype_comments_attributes_and_text()
     {
         var document = Parse("""

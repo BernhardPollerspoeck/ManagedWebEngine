@@ -27,8 +27,9 @@ public sealed record DrawSurface(SurfaceId Surface, Rect Destination) : DisplayI
 
 /// <summary>
 /// A layer of a frame: its own items (in the coordinates of the items around its <see cref="DrawLayer"/>) and its properties.
-/// The compositor draws it as <see cref="Clip"/>, then <see cref="Transform"/> (or <see cref="Transform3D"/>), then <see cref="Opacity"/> around its items;
-/// a property change needs no new paint of the items.
+/// The compositor draws it as <see cref="Clip"/>, then <see cref="Transform"/> (or <see cref="Transform3D"/>), then <see cref="Backdrop"/>, then
+/// <see cref="BlendMode"/>, <see cref="Opacity"/> and <see cref="Filter"/> around its items; a property change needs no
+/// new paint of the items.
 /// </summary>
 public sealed record CompositorLayer(LayerId Id, IReadOnlyList<DisplayItem> Items)
 {
@@ -49,6 +50,21 @@ public sealed record CompositorLayer(LayerId Id, IReadOnlyList<DisplayItem> Item
 
     /// <summary>Null: not clipped by a clip of its own (the clips around its <see cref="DrawLayer"/> still apply).</summary>
     public Rect? Clip { get; init; }
+
+    /// <summary>Empty: not filtered; otherwise the layer's items are grouped and drawn through these operations (#1238).</summary>
+    public IReadOnlyList<FilterOperation> Filter { get; init; } = [];
+
+    /// <summary>Other than Normal: the layer's items are grouped and blended with what is below them (#1238).</summary>
+    public PaintBlendMode BlendMode { get; init; }
+
+    /// <summary>Null: no backdrop-filter; otherwise drawn before the layer's groups, in the coordinates of its items (#1238).</summary>
+    public DrawBackdrop? Backdrop { get; init; }
+
+    /// <summary>
+    /// True: the layer's items are an isolated group of their own (a <see cref="PushBlend"/> with Normal) when no opacity,
+    /// filter or blend mode groups them already, so blended items inside it blend only with its content (#1238).
+    /// </summary>
+    public bool Isolated { get; init; }
 }
 
 /// <summary>Gives the compositor the current pixels of external surfaces. Called on the compositing thread.</summary>

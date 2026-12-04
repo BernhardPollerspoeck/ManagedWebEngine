@@ -48,6 +48,12 @@ internal sealed class DomInspector(Document document, Action<EngineMessage> publ
         var attributes = new List<DomAttribute>();
         if (Find(parentNodeId) is { } parent)
         {
+            // A shadow host shows its shadow root first, as "#shadow-root (open)", then its light DOM children.
+            if (parent is Element { ShadowRoot: { } shadowRoot })
+            {
+                children.Add(Describe(shadowRoot));
+            }
+
             foreach (var child in parent.ChildNodes)
             {
                 if (IsShown(child))
@@ -65,7 +71,7 @@ internal sealed class DomInspector(Document document, Action<EngineMessage> publ
     public DomNode[] PathTo(Node node)
     {
         var path = new List<DomNode>();
-        for (var current = node; current is not null && current is not Dom.Document; current = current.ParentNode)
+        for (var current = node; current is not null && current is not Dom.Document; current = current.ParentNode ?? (current as ShadowRoot)?.Host)
         {
             path.Add(Describe(current));
         }
@@ -77,7 +83,7 @@ internal sealed class DomInspector(Document document, Action<EngineMessage> publ
     public DomNode Describe(Node node)
     {
         _known[node.NodeId] = node;
-        var count = 0;
+        var count = node is Element { ShadowRoot: not null } ? 1 : 0;
         foreach (var child in node.ChildNodes)
         {
             count += IsShown(child) ? 1 : 0;
@@ -85,6 +91,8 @@ internal sealed class DomInspector(Document document, Action<EngineMessage> publ
 
         return node switch
         {
+            ShadowRoot shadowRoot => new DomNode(node.NodeId, DomNodeKind.Other,
+                shadowRoot.Mode == ShadowRootMode.Open ? "#shadow-root (open)" : "#shadow-root (closed)", string.Empty, count),
             Element element => new DomNode(node.NodeId, DomNodeKind.Element, element.LocalName, string.Empty, count),
             Dom.Text text => new DomNode(node.NodeId, DomNodeKind.Text, "#text", text.Data, count),
             Comment comment => new DomNode(node.NodeId, DomNodeKind.Comment, "#comment", comment.Data, count),
@@ -97,7 +105,7 @@ internal sealed class DomInspector(Document document, Action<EngineMessage> publ
     {
         if (parent is Document || _known.ContainsKey(parent.NodeId))
         {
-            var count = 0;
+            var count = parent is Element { ShadowRoot: not null } ? 1 : 0;
             foreach (var child in parent.ChildNodes)
             {
                 count += IsShown(child) ? 1 : 0;
@@ -145,6 +153,11 @@ internal sealed class DomInspector(Document document, Action<EngineMessage> publ
             for (var child = node.LastChild; child is not null; child = child.PreviousSibling)
             {
                 stack.Push(child);
+            }
+
+            if (node is Element { ShadowRoot: { } shadowRoot })
+            {
+                stack.Push(shadowRoot);
             }
         }
     }

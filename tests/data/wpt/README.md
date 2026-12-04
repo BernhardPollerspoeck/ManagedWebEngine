@@ -7,7 +7,8 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
 - Commit: `b6236071138fb49388597e12e1cbe5352bcd3e0e` (2026-12-01).
 - Directories: `css/CSS2/` (normal-flow, margin-padding-clear, box-display, floats, floats-clear, positioning, zindex,
   borders, backgrounds, colors, fonts, text, linebox, tables, visuren, visudet), `css/css-flexbox`, `css/css-grid`,
-  `css/css-backgrounds`, `css/css-values`, `css/css-text-decor`, `css/css-transforms` (#1240).
+  `css/css-backgrounds`, `css/css-values`, `css/css-text-decor`, `css/css-nesting`, `css/css-conditional/container-queries`,
+  `css/css-transforms` (#1240).
 - Copied, unchanged and at their upstream paths: every reftest of these directories (a page with `<link rel=match>` or
   `<link rel=mismatch>`) whose page and whole reference chain contain no `<script>` and no testharness.js, its
   references, and the files they use (style sheets, images, fonts found in `href`, `src`, `url()` and `@import`,
@@ -30,16 +31,94 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   vendored already). Left out as above, and `css-transform-inherit-rotate.html`, whose only match link sits in a comment
   and names a reference that does not exist upstream.
 - IndexedDB (#1196), at the same commit: the testharness.js pages of `IndexedDB/` (`.html` and `.htm`) and all of
-  `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
-  tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
-  of every page (`--wpt-testharness-all`), not in the default one.
+  `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages. Its `.any.js` and `.window.js` tests came with
+  #1249 (below). Their pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- Media Source Extensions (#1205), at the same commit: a subset of `media-source/`, the API pages that need no playback
+  through a codec of their own (`URL-createObjectURL*.html`, `mediasource-is-type-supported.html`, `mediasource-closed.html`,
+  `mediasource-addsourcebuffer.html`, `mediasource-sourcebufferlist.html`, `mediasource-removesourcebuffer.html`,
+  `mediasource-duration-boundaryconditions.html`, `mediasource-endofstream-invaliderror.html`, `mediasource-detach.html`,
+  `mediasource-multiple-attach.html`, `mediasource-sourcebuffer-mode.html`, `mediasource-attach-stops-delaying-load-event.html`,
+  `SourceBuffer-abort*.html`), with `mediasource-util.js` and the two media files it names (`mp4/test.mp4`,
+  `webm/test.webm`). Their 18 pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- Selectors (#1234), at the same commit: all of `css/selectors/` (its reftests, testharness.js tests and support files),
+  with the files they name outside it (`/common/media.js`, `/css/reference/pass_if_pass_below.html`,
+  `/css/support/query-testcommon.js`, `/resources/accesskey.js`, and the helper scripts
+  `/html/interaction/focus/the-autofocus-attribute/resources/utils.js` and `/html/semantics/interestfor/resources/invoker-utils.js`).
+  Left out as above: tentative, `.sub.`, `-manual`, `-print` and `-crash` files. Its reftests run in every autotest run, its
+  testharness.js pages in the nightly run of every page (`--wpt-testharness-all`).
+- Details and pointer-events (#1235), at the same commit: the testharness.js tests and reftests of
+  `html/semantics/interactive-elements/the-details-element/` with their `support/` folder and the script they load,
+  `html/semantics/popovers/resources/toggle-event-source-test.js`, and the pointer-events reftests of `css/css-ui/`
+  (`pointer-events-no-scrollbars-001`, `-002` and their reference; they need no testdriver). Left out as above: tentative
+  and `-crash` tests. The tests that drive input with testdriver (`details-keyboard-activation`, `details-toggle-source`)
+  are vendored but cannot pass without its automation. The reftests run in every run (`html/semantics` is one of the
+  runner's reftest directories), the testharness.js pages in the nightly run of every page (`--wpt-testharness-all`).
+- Dialog, popovers and inert (#1236), at the same commit: `html/semantics/interactive-elements/the-dialog-element`,
+  `html/semantics/popovers` and `inert`, their testharness.js tests and reftests and all their non-test files, with the
+  files they name in `src`, `href`, `data`, `url()` and `@import`, recursively, also outside the directories (e.g.
+  `/compat/green-ref.html`, `/editing/include/editor-test-utils.js`). Left out as above: tentative, `.sub.`, `-manual`,
+  `-crash` and `-print` tests. Their reftests run in the reftest run, their testharness.js pages in the nightly run of
+  every page (`--wpt-testharness-all`).
+- Filter effects and compositing (#1238), at the same commit: `css/filter-effects` and `css/compositing`, selected as
+  the CSS directories above (script-free reftests, their references and the files they use, e.g. `css/reference/`,
+  `images/`) and as in the JavaScript selection (their testharness.js tests and reftests with a script, and the files
+  these name, e.g. `/common/`, `css/support/*.js`). Left out as above: tentative and `-crash` tests (also the
+  `crashtests/` folders), and `idlharness.any.js` (listed in `needs-javascript.txt`); also the two `.svg` reftests,
+  which the runner does not take. Filters that point at an SVG `<filter>` with `url()` are out of scope in the engine:
+  those tests are here but expected to fail.
+- Nesting and container queries (#1242), at the same commit: every file of `css/css-nesting/` and
+  `css/css-conditional/container-queries/` (reftests, testharness.js pages, their references and support files), left out
+  as above (tentative, `.sub.`, `-manual`, `-print`, `-crash` and the `crashtests/` folders), with the files they name
+  outside these directories, recursively (e.g. `/css/css-transitions/support/helper.js`, `/media/white.webm`).
+  `/resources/WebIDLParser.js`, which some pages name, does not exist upstream at this commit.
+- Shadow DOM (#1243), at the same commit: `shadow-dom/` and `css/css-shadow/` (the CSS Scoping tests, which upstream
+  moved from `css/css-scoping/` to `css/css-shadow/` in January 2026 with the spec; `css/css-scoping/` no longer exists
+  at this commit). Their testharness.js tests and reftests with their references, and all their non-test files
+  (`resources/` and `support/` folders, helper scripts, `WEB_FEATURES.yml`), with the files they name in `src`, `href`,
+  `data`, `url()`, `@import` and script imports, recursively, also outside the directories (`css/reference/green.html`;
+  the others, e.g. `/resources/testdriver.js`, `/html/resources/common.js`, were here already). Left out as above:
+  tentative (among them `shadow-dom/declarative/tentative/`, `shadow-dom/reference-target/tentative/` and
+  `shadow-dom/focus-navigation/tentative/`), `.sub.`, `-manual` and `-crash` tests and `shadow-dom/crashtests/`;
+  `META.yml` and READMEs. The directories have no `.any.js`, `.window.js` or `.worker.js` tests. Not upstream either,
+  so missing here: `/resources/WebIDLParser.js` (served by the WPT server, used by `css/css-shadow/idlharness.html`) and
+  `shadow-dom/focus/resources/shadow-dom.js` (a wrong path in `shadow-dom/focus/focus-method-with-delegatesFocus.html`).
+  Many `shadow-dom/` pages need `testdriver.js` (user input) to pass.
+- Custom elements (#1244), at the same commit: `custom-elements/` with all its testharness.js pages, reftests and
+  non-test files, and the files they name outside it (`/common/gc.js`, `/common/object-association.js`,
+  `/html/semantics/forms/form-submission-0/resources/targetted-form.js`, `/images/green-2x2.png`). Left out as above:
+  tentative, `-crash` and `-print` pages, and the `.window.js` tests (listed in `needs-javascript.txt`). Their pages run
+  in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- Observers (#1245), at the same commit: all of `intersection-observer/` and `resize-observer/` (testharness.js pages,
+  reftests and every support file, `v2/` included), with `css/cssom-view/support/scroll-behavior.js`, which a test loads
+  (the other files they name were here already). Left out as above: the `.sub.` pages and support pages (cross-origin
+  iframes need the WPT server), the `-crash` tests and the two `idlharness.window.js` tests (listed in
+  `needs-javascript.txt`). Their testharness.js pages run in the nightly run of every page (`--wpt-testharness-all`), their
+  three reftests (`resize-observer/`) in the reftest run.
+- WebCryptoAPI (#1246), at the same commit: the directory has no runnable `.html` page (its only page,
+  `secure_context/crypto-subtle-secure-context-available.https.sub.html`, is a `.sub.` page and left out as above), so
+  nothing of it is copied; its `.any.js` and `.window.js` tests, all of the directory's tests, came with
+  #1249 (below).
+- Script tests (#1249), at the same commit: the `.any.js` and `.window.js` tests of `dom/nodes`, `dom/events`, `html/dom`,
+  `IndexedDB`, `url`, `encoding`, `WebCryptoAPI`, `html/webappapis/structured-clone` and `webmessaging/broadcastchannel`
+  that have a window variant (every `.window.js`; an `.any.js` without `// META: global=` or with `window` or `default`
+  in it), the scripts their `// META: script=` lines name (recursively through their META lines, also outside the
+  directories, e.g. `/common/`, `/storage/buckets/resources/`), and all files of the `resources/` folders of `url`,
+  `encoding`, `WebCryptoAPI`, `html/webappapis/structured-clone` and `webmessaging/broadcastchannel` except the WPT
+  server's Python handlers. Left out as above: tentative and `.sub.` tests and `crashtests/`. Not vendored:
+  `/resources/WebIDLParser.js`, which is only an alias of the WPT server (the `idlharness.any.js` tests that name it fail).
+  The runner's static server generates the page wptserve generates for them (`<name>.any.html`, `<name>.window.html`:
+  testharness.js, testharnessreport.js, the META scripts, title and timeout, the test script), one page per
+  `// META: variant=`. Only the `dom/events` ones run in the default run; all run in the nightly run of every page.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
-- The runner's reftest run takes the reftests of `css/`, of the JavaScript directories and of `html/canvas/`; its testharness run takes
-  every testharness.js page that is no reftest.
-- Left out: the `.any.js`, `.window.js` and `.worker.js` tests of the JavaScript directories (they need the WPT
-  server's generated wrapper pages; listed in `needs-javascript.txt`, counted in the report); `-print`, `-manual` and `-crash` tests and paged-media
+- The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
+  `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/` and
+  `resize-observer/`; its testharness run takes every testharness.js page that is no reftest and the generated window
+  pages of the `.any.js` and `.window.js` tests.
+- Left out: the `.worker.js` tests and the worker variants of the `.any.js` tests (an `.any.js` test whose globals have
+  no window is left out whole); with the tentative, `.sub.` and crashtest script tests of the directories above they are
+  listed in `needs-javascript.txt` and counted in the report; `-print`, `-manual` and `-crash` tests and paged-media
   tests; tentative tests (`tentative` in the file name or a `tentative/` folder: behaviour not specified yet);
   `.sub.` tests (they need the WPT server's template substitution such as `{{host}}` or `?pipe=`, which the runner's
   static server does not do); and every other WPT directory. A tentative file can still be here as the reference of a

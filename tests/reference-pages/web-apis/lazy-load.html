@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>IntersectionObserver: images that load when they scroll into view</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #f4f4f8; }
+  h1 { margin: 0; padding: 20px; font-size: 24px; }
+  #status { position: sticky; top: 0; margin: 0; padding: 10px 20px; background: rgb(255, 0, 0); color: white; }
+  #status.done { background: rgb(0, 128, 0); }
+  .card { width: 420px; height: 160px; margin: 0 20px 260px; padding: 10px; background: white; border: 4px solid #999;
+          display: flex; gap: 16px; align-items: center; }
+  .card.loaded { border-color: rgb(0, 128, 0); }
+  .card img { width: 200px; height: 120px; background: #ccc; }
+</style>
+</head>
+<body>
+<!-- A lazy-loading page (#1245): every image has its address in data-src and gets its src only when an IntersectionObserver
+     sees it in the viewport. In a 768 px window only the first cards load; scrolling down loads the others. The headless
+     host's full-page rendering grows the viewport to the whole page, so every image comes into view and loads: all cards
+     have a green border and the bar at the top turns green with "6 of 6 images loaded". -->
+<h1>Lazy-loaded images</h1>
+<p id="status">0 of 6 images loaded</p>
+<div class="card"><img data-src="landscape-200x120.png?1" alt="Landscape 1"><span>Image 1: waiting</span></div>
+<div class="card"><img data-src="landscape-200x120.png?2" alt="Landscape 2"><span>Image 2: waiting</span></div>
+<div class="card"><img data-src="landscape-200x120.png?3" alt="Landscape 3"><span>Image 3: waiting</span></div>
+<div class="card"><img data-src="landscape-200x120.png?4" alt="Landscape 4"><span>Image 4: waiting</span></div>
+<div class="card"><img data-src="landscape-200x120.png?5" alt="Landscape 5"><span>Image 5: waiting</span></div>
+<div class="card"><img data-src="landscape-200x120.png?6" alt="Landscape 6"><span>Image 6: waiting</span></div>
+<script>
+  const status = document.getElementById('status');
+  const images = document.querySelectorAll('img[data-src]');
+  let loaded = 0;
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const img = entry.target;
+      observer.unobserve(img);
+      const caption = img.nextElementSibling;
+      caption.textContent = caption.textContent.replace('waiting', 'loading');
+      img.addEventListener('load', () => {
+        caption.textContent = caption.textContent.replace('loading', 'loaded');
+        img.parentElement.classList.add('loaded');
+        loaded++;
+        status.textContent = loaded + ' of ' + images.length + ' images loaded';
+        if (loaded === images.length) status.classList.add('done');
+        console.log('lazy-load loaded ' + img.alt);
+      });
+      img.src = img.dataset.src;
+    }
+  });
+  images.forEach(img => observer.observe(img));
+</script>
+</body>
+</html>

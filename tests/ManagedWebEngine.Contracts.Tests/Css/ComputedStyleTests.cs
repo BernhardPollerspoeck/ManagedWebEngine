@@ -68,6 +68,16 @@ public sealed class ComputedStyleTests
     }
 
     [Fact]
+    public void Pointer_events_is_inherited_with_auto_as_initial_value()
+    {
+        var child = ComputedStyle.InheritFrom(ComputedStyle.Initial with { PointerEvents = PointerEvents.None });
+
+        Assert.Equal(PointerEvents.None, child.PointerEvents);
+        Assert.True(ComputedStyle.IsInherited(PropertyId.PointerEvents));
+        Assert.Equal(PointerEvents.Auto, ComputedStyle.Initial.PointerEvents);
+    }
+
+    [Fact]
     public void CreateAnonymous_sets_the_display()
     {
         var block = new Display(DisplayOutside.Block, DisplayInside.Flow, false);

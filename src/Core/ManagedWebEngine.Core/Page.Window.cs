@@ -59,4 +59,23 @@ internal sealed partial class Page
             context.Scripts?.RunRenderingSteps();
         }
     }
+
+    /// <summary>
+    /// The rendering update's observer steps of every document after layout (#1245): the resize observations (which lay
+    /// out again between their rounds), then the intersection observations. Returns true if a document needs layout again.
+    /// </summary>
+    private bool RunObservationSteps()
+    {
+        foreach (var context in _top.Descendants().ToList())
+        {
+            context.Scripts?.RunResizeObservations();
+        }
+
+        foreach (var context in _top.Descendants().ToList())
+        {
+            context.Scripts?.UpdateIntersectionObservations();
+        }
+
+        return DocumentsNeedUpdate();
+    }
 }

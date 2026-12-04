@@ -366,6 +366,116 @@ public sealed class WindowApiTests
     }
 
     /// <summary>A page at <see cref="PageUrl"/> on the real stack; the test acts as the host.</summary>
+    [Fact]
+    public async Task Intersection_observer_reports_the_ratio_and_rectangles_of_a_target_scrolled_into_view()
+    {
+        await using var session = await Session.OpenAsync("""
+            <style>body{margin:0}#spacer{height:400px}#target{width:100px;height:100px}
+              #clip{overflow:hidden;height:20px}#hidden{height:100px;margin-top:40px}</style>
+            <div id="spacer"></div><div id="target"></div><div id="clip"><div id="hidden"></div></div>
+            <script>
+              const r = (rect) => rect === null ? 'null' : [rect.x, rect.y, rect.width, rect.height].join(',');
+              let entries = 0;
+              const observer = new IntersectionObserver((list, self) => {
+                for (const e of list) {
+                  console.log('io', e.target.id, e.isIntersecting, e.intersectionRatio, r(e.boundingClientRect), r(e.intersectionRect),
+                    r(e.rootBounds), typeof e.time, self === observer);
+                }
+                if (++entries === 1) scrollTo(0, 250);
+              }, { threshold: [0, 0.5, 1] });
+              console.log('options', observer.root, observer.rootMargin, observer.thresholds.join(','));
+              observer.observe(document.getElementById('target'));
+              const clipped = new IntersectionObserver(list => list.forEach(e => console.log('clipped', e.isIntersecting, e.intersectionRatio)));
+              clipped.observe(document.getElementById('hidden'));
+              const margin = new IntersectionObserver(list => list.forEach(e => console.log('margin', e.isIntersecting, r(e.rootBounds))),
+                { rootMargin: '0px 0px 250px 0px' });
+              margin.observe(document.getElementById('target'));
+              try { new IntersectionObserver(() => {}, { threshold: 2 }); } catch (e) { console.log('threshold', e.name); }
+              try { new IntersectionObserver(() => {}, { rootMargin: '1em' }); } catch (e) { console.log('margin error', e.name); }
+            </script>
+            """);
+        for (var i = 0; i < 4; i++)
+        {
+            await session.FramePixelsAsync();
+        }
+
+        var console = session.Console();
+        Assert.Contains("options null 0px 0px 0px 0px 0,0.5,1", console);
+        Assert.Contains("threshold RangeError", console);
+        Assert.Contains("margin error SyntaxError", console);
+        // Below the 200 px viewport first, then scrolled by 250 px: 50 of its 100 px rows are visible.
+        Assert.Contains("io target false 0 0,400,100,100 0,0,0,0 0,0,300,200 number true", console);
+        Assert.Contains("io target true 0.5 0,150,100,100 0,150,100,50 0,0,300,200 number true", console);
+        // Inside the viewport after the scroll, but cut off by its overflow: hidden container.
+        Assert.Contains("clipped false 0", console);
+        Assert.DoesNotContain("clipped true 0", console.Select(line => line[..Math.Min(line.Length, 14)]));
+        // The root margin grows the viewport by 250 px at the bottom: the target intersects before the scroll.
+        Assert.Contains("margin true 0,0,300,450", console);
+    }
+
+    [Fact]
+    public async Task Resize_observer_reports_after_layout_changes_and_the_loop_limit_goes_to_the_console()
+    {
+        await using var session = await Session.OpenAsync("""
+            <style>body{margin:0}#box{width:100px;height:50px;padding:10px;border:5px solid}#grow{height:10px;width:10px}</style>
+            <div id="box"></div><div id="grow"></div>
+            <script>
+              const box = document.getElementById('box');
+              let calls = 0;
+              new ResizeObserver((entries, self) => {
+                for (const e of entries) {
+                  const c = e.contentRect, b = e.borderBoxSize[0], s = e.contentBoxSize[0], d = e.devicePixelContentBoxSize[0];
+                  console.log('ro', e.target.id, c.x, c.y, c.width, c.height, b.inlineSize, b.blockSize, s.inlineSize, s.blockSize,
+                    d.inlineSize, self instanceof ResizeObserver);
+                }
+                if (++calls === 1) box.style.width = '200px';
+              }).observe(box);
+              const border = new ResizeObserver(entries => console.log('border', entries[0].borderBoxSize[0].inlineSize));
+              border.observe(box, { box: 'border-box' });
+              const grow = document.getElementById('grow');
+              new ResizeObserver(() => { grow.style.width = (grow.offsetWidth + 10) + 'px'; }).observe(grow);
+              try { border.observe(box, { box: 'margin-box' }); } catch (e) { console.log('box', e.name); }
+            </script>
+            """);
+        for (var i = 0; i < 3; i++)
+        {
+            await session.FramePixelsAsync();
+        }
+
+        var console = session.Console();
+        Assert.Contains("box TypeError", console);
+        Assert.Contains("ro box 10 10 100 50 130 80 100 50 100 true", console);
+        Assert.Contains("ro box 10 10 200 50 230 80 200 50 200 true", console);
+        Assert.Contains("border 130", console);
+        Assert.Contains("border 230", console);
+        Assert.Contains(Core.ScriptRunner.ResizeLoopError, console);
+    }
+
+    [Fact]
+    public async Task Idle_callbacks_run_and_timed_out_ones_run_with_did_timeout()
+    {
+        await using var session = await Session.OpenAsync("""
+            <script>
+              const cancelled = requestIdleCallback(() => console.log('cancelled ran'));
+              cancelIdleCallback(cancelled);
+              requestIdleCallback(deadline => {
+                const left = deadline.timeRemaining();
+                console.log('idle', deadline.didTimeout, left > 0 && left <= 50, deadline instanceof IdleDeadline);
+              });
+              requestIdleCallback(deadline => console.log('timeout', deadline.didTimeout, deadline.timeRemaining()), { timeout: 1 });
+              const start = performance.now();
+              while (performance.now() - start < 30) {}
+            </script>
+            """);
+        await session.FramePixelsAsync();
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("idle false true true", console);
+        Assert.Contains("timeout true 0", console);
+        Assert.DoesNotContain("cancelled ran", console);
+    }
+
     private sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;

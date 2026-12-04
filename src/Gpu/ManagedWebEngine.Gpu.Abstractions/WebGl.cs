@@ -13,6 +13,12 @@ public interface IWebGlBackend
     /// (no display, no config, the driver refused).
     /// </summary>
     IWebGlContext? CreateContext(int width, int height, WebGlContextAttributes attributes);
+
+    /// <summary>
+    /// A new WebGL 2 context (#1221) on an OpenGL ES 3.0 context. Null when the platform cannot make one (no GLES 3), and
+    /// for a backend without WebGL 2; then <c>getContext('webgl2')</c> returns null.
+    /// </summary>
+    IWebGl2Context? CreateContext2(int width, int height, WebGlContextAttributes attributes) => null;
 }
 
 /// <summary>The WebGLContextAttributes the page asks for; a context reports the ones it got.</summary>
@@ -41,6 +47,13 @@ public enum WebGlObjectKind
     Shader,
     Texture,
     UniformLocation,
+
+    // WebGL 2 (#1221).
+    VertexArrayObject,
+    Sampler,
+    Query,
+    Sync,
+    TransformFeedback,
 }
 
 /// <summary>
@@ -102,6 +115,13 @@ public interface IWebGlContext : IDisposable
     /// <summary>True after <see cref="LoseContext"/> until <see cref="RestoreContext"/>, and for good after Dispose (the host
     /// disposes the oldest context when a page has too many).</summary>
     bool IsContextLost { get; }
+
+    /// <summary>
+    /// Raised on the engine thread when the context was lost from outside (#1222): the GPU process it lives in ended. The page
+    /// gets webglcontextlost, and <see cref="RestoreContext"/> makes a new context (webglcontextrestored). A context in the
+    /// engine's own process is never lost this way.
+    /// </summary>
+    event Action? Lost;
 
     /// <summary>
     /// The canvas's size: when it differs from the size last asked for, a new, cleared drawing buffer of that size, made

@@ -86,6 +86,8 @@ public sealed class RenderTimingsTests
 
         public void SetStyleSheets(Document document, IReadOnlyList<StyleSheet> sheets) => _inner.SetStyleSheets(document, sheets);
 
+        public void SetShadowStyleSheets(ShadowRoot root, IReadOnlyList<StyleSheet> sheets) => _inner.SetShadowStyleSheets(root, sheets);
+
         public void UpdateStyles(Document document, in StyleEnvironment environment)
         {
             Thread.Sleep(Delay);
