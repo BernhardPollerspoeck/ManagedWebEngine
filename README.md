@@ -38,6 +38,8 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 | **SVG images** as `<img>` and CSS background, rasterised at the size they are drawn (`svg-images/svg-images`) | **2D transforms:** rotate, translate, scale and skew (`transforms/transforms`) |
 | ![Mixed-direction Hebrew, Arabic and English text](docs/images/bidi.png) | ![CSS grid with explicit lines, spans and dense auto-placement](docs/images/grid.png) |
 | **Bidirectional text:** Hebrew and Arabic shaped with HarfBuzz, own UAX #9 bidi, `dir`, `bdo` and `bdi` (`bidi/mixed`) | **CSS grid:** explicit lines, spans, sparse and dense auto-placement, item alignment (`grid/spanning-items`) |
+| ![Inline SVG icons, a sprite sheet and a logo](docs/images/inline-svg.png) | |
+| **Inline SVG:** em-sized icons with `fill: currentColor` in coloured links, a sprite sheet through `<use>`, a logo scaled by CSS (`svg-images/inline-svg`) | |
 
 ## What works today
 
