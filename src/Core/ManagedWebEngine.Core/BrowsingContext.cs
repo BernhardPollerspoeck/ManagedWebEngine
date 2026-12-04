@@ -52,6 +52,10 @@ internal sealed class BrowsingContext : IDisposable
     private ReferrerPolicy _referrerPolicy;
     private ReferrerPolicy? _responseReferrerPolicy;
 
+    // The Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy of the response being shown next (#1256).
+    private CrossOriginOpenerPolicy _responseOpenerPolicy;
+    private CrossOriginEmbedderPolicy _responseEmbedderPolicy;
+
     // The Content-Security-Policy(-Report-Only) header policies of the response being shown next.
     private IReadOnlyList<CspPolicy> _responseCsp = [];
 
@@ -221,6 +225,18 @@ internal sealed class BrowsingContext : IDisposable
 
     public bool IsTop => Parent is null;
 
+    /// <summary>The Cross-Origin-Embedder-Policy of the shown document (its response's header, an about:srcdoc its parent's).</summary>
+    internal CrossOriginEmbedderPolicy EmbedderPolicy => _responseEmbedderPolicy;
+
+    /// <summary>
+    /// Whether the shown document is cross-origin isolated, before the secure-context condition its script runner adds: a
+    /// top-level document with COOP same-origin and a COEP; a frame of an isolated document with a COEP of its own (the
+    /// whole frame tree is one agent cluster, as in Chrome).
+    /// </summary>
+    private bool CrossOriginIsolatedByHeaders => IsTop
+        ? CrossOriginIsolation.IsIsolated(true, _responseOpenerPolicy, _responseEmbedderPolicy)
+        : Parent!._scripts?.IsCrossOriginIsolated == true && _responseEmbedderPolicy != CrossOriginEmbedderPolicy.UnsafeNone;
+
     /// <summary>The nested contexts of the iframes of the current document, in tree order.</summary>
     public IReadOnlyList<BrowsingContext> Children => _children;
 
@@ -309,7 +325,8 @@ internal sealed class BrowsingContext : IDisposable
             connectWebSocket: (url, protocols, abort) => ConnectWebSocketForScriptAsync(url, protocols, document, abort, cancellationToken),
             // Only a document created while the page's debugger is on gets a debuggable realm: Jint's debug mode makes scripts
             // slower and allocate more per call (a page can run into the memory limit), so it stays off otherwise.
-            debugger: IsTop && _page.Debugging.Enabled ? _page.Debugging : null);
+            debugger: IsTop && _page.Debugging.Enabled ? _page.Debugging : null,
+            crossOriginIsolated: CrossOriginIsolatedByHeaders);
         if (_page.ServiceWorkers is { } serviceWorkers && _serviceWorkerClient is { } client && client.Url.Equals(document.Url))
         {
             created.InstallServiceWorkerContainer(serviceWorkers, client);
@@ -642,6 +659,9 @@ internal sealed class BrowsingContext : IDisposable
                 _page.AddParseTime(inlineTime);
                 _responseReferrerPolicy = null;
                 _responseCsp = [];
+                // An about:srcdoc document has the embedder policy of the document around it.
+                _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
+                _responseEmbedderPolicy = Parent?.EmbedderPolicy ?? CrossOriginEmbedderPolicy.UnsafeNone;
                 await ShowDocumentAsync(inlineParsed.Document, inline.Base, cancellationToken);
                 return;
             }
@@ -718,6 +738,8 @@ internal sealed class BrowsingContext : IDisposable
                 controller is not null && _page.ServiceWorkers!.Match(resource.Url) == controller.Registration ? controller : null);
             _responseReferrerPolicy = Referrers.ParseHeader(resource.Headers.Get("Referrer-Policy"));
             _responseCsp = responseCsp;
+            _responseOpenerPolicy = CrossOriginIsolation.ParseOpenerPolicy(resource.Headers.Get("Cross-Origin-Opener-Policy"));
+            _responseEmbedderPolicy = CrossOriginIsolation.ParseEmbedderPolicy(resource.Headers.Get("Cross-Origin-Embedder-Policy"));
             // :lang() falls back to the Content-Language header when it names exactly one language (#1234).
             parsed.Document.ContentLanguage = resource.Headers.Get("Content-Language")?.Split(',') is [var language]
                 && language.Trim().Length > 0 ? language.Trim() : null;
@@ -846,6 +868,8 @@ internal sealed class BrowsingContext : IDisposable
         {
             document.Origin = Origin.CreateOpaque();
             _responseReferrerPolicy = null;
+            _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
+            _responseEmbedderPolicy = CrossOriginEmbedderPolicy.UnsafeNone;
         }
         else if (parentDocument is not null)
         {
@@ -1436,8 +1460,15 @@ internal sealed class BrowsingContext : IDisposable
             : crossOrigin.Trim().Equals("use-credentials", StringComparison.OrdinalIgnoreCase)
                 ? (RequestMode.Cors, RequestCredentials.Include)
                 : (RequestMode.Cors, RequestCredentials.SameOrigin);
+        // COEP credentialless (as Chrome): cross-origin no-cors requests go without credentials.
+        if (mode == RequestMode.NoCors && _responseEmbedderPolicy == CrossOriginEmbedderPolicy.Credentialless)
+        {
+            credentials = RequestCredentials.SameOrigin;
+        }
+
         return new RequestPolicy(document.Origin, mode, credentials)
         {
+            EmbedderPolicy = _responseEmbedderPolicy,
             Referrer = document.Url,
             ReferrerPolicy = Referrers.ParseToken(element?.GetAttribute("referrerpolicy")) ?? _referrerPolicy,
         };

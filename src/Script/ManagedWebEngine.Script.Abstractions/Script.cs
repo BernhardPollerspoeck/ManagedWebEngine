@@ -247,6 +247,13 @@ public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
     /// document's or worker's URL (https, loopback, file). Only a secure context has <c>crypto.subtle</c>.
     /// </summary>
     public bool SecureContext { get; init; }
+
+    /// <summary>
+    /// Whether the realm is cross-origin isolated (<c>crossOriginIsolated</c>): the host decides it from the document's
+    /// COOP and COEP headers, a worker inherits its owner's. Only an isolated realm has <c>SharedArrayBuffer</c> on its
+    /// global object and may post one, as in Chrome.
+    /// </summary>
+    public bool CrossOriginIsolated { get; init; }
 }
 
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>

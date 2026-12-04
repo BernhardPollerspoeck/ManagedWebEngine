@@ -40,6 +40,9 @@ internal sealed record RequestPolicy(Origin Origin, RequestMode Mode, RequestCre
     public Url? Referrer { get; init; }
 
     public ReferrerPolicy ReferrerPolicy { get; init; }
+
+    /// <summary>The Cross-Origin-Embedder-Policy of the document: under one, a no-cors response must pass the CORP check.</summary>
+    public CrossOriginEmbedderPolicy EmbedderPolicy { get; init; }
 }
 
 /// <summary>
@@ -266,6 +269,13 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             {
                 throw new NetException(NetErrorKind.Other,
                     $"The CORS request from origin {origin} to {url.Href} was blocked: the response does not allow it (Access-Control-Allow-Origin).");
+            }
+
+            if (policy is { Mode: RequestMode.NoCors, EmbedderPolicy: not CrossOriginEmbedderPolicy.UnsafeNone }
+                && !CrossOriginIsolation.AllowsResponse(policy.Origin, url, responseHeaders.Get("Cross-Origin-Resource-Policy"), policy.EmbedderPolicy, credentials))
+            {
+                throw new NetException(NetErrorKind.Other,
+                    $"The response of {url.Href} was blocked: the document's Cross-Origin-Embedder-Policy needs a Cross-Origin-Resource-Policy header or CORS.");
             }
 
             var location = responseHeaders.Get("Location");

@@ -73,7 +73,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         Func<string, Task<ScriptSource?>> loadScript,
         BrowsingContext? context = null, DedicatedWorker? worker = null,
         Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null,
-        IScriptDebugHost? debugger = null, bool ownerIsSecure = true)
+        IScriptDebugHost? debugger = null, bool ownerIsSecure = true, bool crossOriginIsolated = false)
     {
         _engine = engine;
         _loadScript = loadScript;
@@ -90,6 +90,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         _resolveModule = resolveModule;
         _loadModule = loadModule;
         IsSecureContext = SecureContextOf(document.Url, context, ownerIsSecure);
+        IsCrossOriginIsolated = crossOriginIsolated && IsSecureContext;
         _realm = engine.CreateRealm(new ScriptRealmOptions(document.Url.Href, this)
         {
             Limits = limits,
@@ -98,8 +99,12 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
             Cancellation = worker?.Cancellation ?? default,
             Debugger = debugger,
             SecureContext = IsSecureContext,
+            CrossOriginIsolated = IsCrossOriginIsolated,
         });
     }
+
+    /// <summary>Whether the realm is cross-origin isolated (COOP and COEP, <c>SharedArrayBuffer</c>); a worker's runner inherits it from here.</summary>
+    public bool IsCrossOriginIsolated { get; }
 
     /// <summary>Whether the realm is a secure context (it has <c>crypto.subtle</c>); a worker's runner inherits it from here.</summary>
     public bool IsSecureContext { get; }

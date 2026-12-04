@@ -177,6 +177,14 @@ internal sealed partial class JintRealm
             case JsRegExp regExp:
                 return memo[obj] = new ClonedRegExp(regExp.Source, regExp.Flags);
 
+            case JsArrayBuffer shared when shared.GetType().Name == "JsSharedArrayBuffer":
+                // Jint's SharedArrayBuffer type and its IsSharedArrayBuffer are internal: the type's name tells it. As Chrome: only a cross-origin isolated realm may post a SharedArrayBuffer. Sharing its memory with the
+                // realm of another thread needs a SharedArrayBuffer over the same bytes there, which Jint's public API
+                // cannot create yet; so it is refused too rather than silently copied.
+                throw CloneError(_crossOriginIsolated
+                    ? "A SharedArrayBuffer cannot be shared with another realm yet."
+                    : "SharedArrayBuffer transfer requires self.crossOriginIsolated.");
+
             case JsArrayBuffer buffer:
                 if (IsDetached(buffer))
                 {
