@@ -92,6 +92,12 @@ public interface IMediaTrackBuffer
 
     /// <summary>Removes the media of [<paramref name="start"/>, <paramref name="end"/>) from the track.</summary>
     Task RemoveAsync(double start, double end, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <c>abort()</c>: resets the parser, dropping the bytes of a segment appended only in part, so the next append starts at a
+    /// box (an initialization segment after a seek or a quality switch). The buffered segments stay.
+    /// </summary>
+    void ResetParser();
 }
 
 /// <summary>The answer of <see cref="IMediaBackend.CanPlayType"/>, as HTMLMediaElement.canPlayType reports it ("", "maybe", "probably").</summary>

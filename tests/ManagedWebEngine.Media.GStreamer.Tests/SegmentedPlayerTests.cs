@@ -49,7 +49,8 @@ public sealed class SegmentedPlayerTests
         var video = player.AddTrack(Type);
         var audio = player.AddTrack("audio/mp4");
         await video.AppendAsync(Concat(Init(1), Fragment(1, 0, 20)), TestContext.Current.CancellationToken);
-        await audio.AppendAsync(Concat(Init(2), Fragment(2, 0, 10)), TestContext.Current.CancellationToken);
+        // Both buffers' init segments call their track 1, as DASH/CMAF and HLS fMP4 do.
+        await audio.AppendAsync(Concat(Init(1), Fragment(1, 0, 10)), TestContext.Current.CancellationToken);
         player.Load();
 
         Assert.Equal([new MediaTimeRange(0, 1)], player.Buffered);
@@ -58,6 +59,88 @@ public sealed class SegmentedPlayerTests
         Assert.Equal(2, Count(snapshot, "trex"));
         Assert.Equal(1, Count(snapshot, "moov"));
         Assert.Equal(2, Count(snapshot, "moof"));
+        Assert.Equal([1u, 2u], TrackIds(snapshot, "tkhd", 20));
+        Assert.Equal([1u, 2u], TrackIds(snapshot, "trex", 12));
+        Assert.Equal([1u, 2u], TrackIds(snapshot, "tfhd", 12).Order());
+        Assert.Equal(3u, BinaryPrimitives.ReadUInt32BigEndian(snapshot.AsSpan(Offsets(snapshot, "mvhd")[0] + 104)));
+    }
+
+    [Fact]
+    public async Task A_new_initialization_segment_starts_a_new_snapshot_where_its_segments_begin()
+    {
+        var players = new List<FakePlayer>();
+        using var player = Create(players);
+        var events = new List<MediaPlayerEventKind>();
+        player.EventRaised += (_, e) => events.Add(e.Kind);
+        player.Load();
+        var track = player.AddTrack(Type);
+        await track.AppendAsync(Concat(Init(1), Fragment(1, 0, 10)), TestContext.Current.CancellationToken);
+        player.Play();
+
+        // A quality switch: another rendition's init segment, then its segment; the same init again keeps its group.
+        await track.AppendAsync(Concat(Init(1, width: 128), Fragment(1, 1000, 10)), TestContext.Current.CancellationToken);
+        await track.AppendAsync(Concat(Init(1, width: 128), Fragment(1, 2000, 10)), TestContext.Current.CancellationToken);
+        Assert.Equal([new MediaTimeRange(0, 3)], track.Buffered);
+        Assert.Single(players);
+        Assert.Equal([64u << 16], Widths(players[0].Bytes));
+        Assert.Equal(1, players[0].Fragments);
+
+        players[0].End();
+
+        Assert.Equal(2, players.Count);
+        Assert.Equal([128u << 16], Widths(players[1].Bytes));
+        Assert.Equal(2, players[1].Fragments);
+        Assert.Equal(["Seek 1", "Play"], players[1].Calls);
+        Assert.DoesNotContain(MediaPlayerEventKind.Waiting, events);
+
+        // A seek back into the first rendition opens a snapshot of it again.
+        player.Seek(0.5);
+        Assert.Equal(3, players.Count);
+        Assert.Equal([64u << 16], Widths(players[2].Bytes));
+    }
+
+    [Fact]
+    public async Task The_fragmented_MP4_of_the_web_platform_tests_parses_into_its_buffered_range()
+    {
+        // tests/data/wpt/media-source/mp4/test.mp4: H.264 and AAC muxed in one file, with styp and sidx before every moof.
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "tests", "data", "wpt", "media-source", "mp4", "test.mp4")))
+        {
+            folder = folder.Parent;
+        }
+
+        Assert.NotNull(folder);
+        var file = File.ReadAllBytes(Path.Combine(folder.FullName, "tests", "data", "wpt", "media-source", "mp4", "test.mp4"));
+        var players = new List<FakePlayer>();
+        using var player = Create(players);
+        var track = player.AddTrack("video/mp4; codecs=\"mp4a.40.2,avc1.4d400d\"");
+
+        // In pieces of 1000 bytes, as a network delivers them.
+        for (var offset = 0; offset < file.Length; offset += 1000)
+        {
+            await track.AppendAsync(file.AsMemory(offset, Math.Min(1000, file.Length - offset)), TestContext.Current.CancellationToken);
+        }
+
+        var range = Assert.Single(track.Buffered);
+        Assert.Equal(0, range.Start, 2);
+        Assert.Equal(6.5, range.End, 1);
+        player.Load();
+        Assert.Equal(9, Assert.Single(players).Fragments);
+        Assert.Equal(2, Count(players[0].Bytes, "trak"));
+    }
+
+    [Fact]
+    public async Task Resetting_the_parser_drops_a_segment_appended_in_part()
+    {
+        using var player = Create([]);
+        var track = player.AddTrack(Type);
+        await track.AppendAsync(Init(1), TestContext.Current.CancellationToken);
+        await track.AppendAsync(Fragment(1, 0, 10)[..30], TestContext.Current.CancellationToken);
+
+        track.ResetParser();
+        await track.AppendAsync(Concat(Init(1), Fragment(1, 0, 10)), TestContext.Current.CancellationToken);
+
+        Assert.Equal([new MediaTimeRange(0, 1)], track.Buffered);
     }
 
     [Fact]
@@ -134,9 +217,10 @@ public sealed class SegmentedPlayerTests
         new NullSink());
 
     // ftyp + moov(mvhd, trak(tkhd, mdia(mdhd)), mvex(trex)) of one track at a timescale of 1000.
-    private static byte[] Init(uint track) => [.. Box("ftyp", "isom"u8.ToArray(), new byte[8]), .. Box("moov",
+    // The width in tkhd tells renditions apart (a quality switch brings an init segment with other bytes).
+    private static byte[] Init(uint track, uint width = 64) => [.. Box("ftyp", "isom"u8.ToArray(), new byte[8]), .. Box("moov",
         Full("mvhd", U32(0), U32(0), U32(1000), U32(0), new byte[80]),
-        Box("trak", Full("tkhd", U32(0), U32(0), U32(track), new byte[68]), Box("mdia", Full("mdhd", U32(0), U32(0), U32(1000), U32(0), new byte[4]))),
+        Box("trak", Full("tkhd", U32(0), U32(0), U32(track), new byte[60], U32(width << 16), U32(48 << 16)), Box("mdia", Full("mdhd", U32(0), U32(0), U32(1000), U32(0), new byte[4]))),
         Box("mvex", Full("trex", U32(track), U32(1), U32(0), U32(0), U32(0))))];
 
     // moof(mfhd, traf(tfhd, tfdt v1, trun with per-sample durations)) + mdat: samples of 100 units each.
@@ -165,6 +249,16 @@ public sealed class SegmentedPlayerTests
 
         return times;
     }
+
+    private static List<int> Offsets(byte[] file, string type) =>
+        [.. Enumerable.Range(0, file.Length - 7).Where(i => Encoding.ASCII.GetString(file, i + 4, 4) == type)];
+
+    private static List<uint> TrackIds(byte[] file, string type, int offset) =>
+        [.. Offsets(file, type).Select(i => BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(i + offset)))];
+
+    // The width field of every tkhd (16.16 fixed point, 8 bytes before its end).
+    private static List<uint> Widths(byte[] file) =>
+        [.. Offsets(file, "tkhd").Select(i => BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(i + (int)BinaryPrimitives.ReadUInt32BigEndian(file.AsSpan(i)) - 8)))];
 
     private static int Count(byte[] file, string type) =>
         Enumerable.Range(0, file.Length - 3).Count(i => Encoding.ASCII.GetString(file, i, 4) == type);

@@ -275,6 +275,25 @@ public abstract class MediaBackendContract
     }
 
     [Fact]
+    public async Task Resetting_the_parser_drops_a_segment_appended_in_part_and_the_next_append_starts_over()
+    {
+        var (type, init, first, _, _, duration) = Segments();
+        using var player = CreateBackend().CreateSegmentPlayer(new RecordingFrameSink());
+        Collect(player);
+        var track = player.AddTrack(type);
+        await track.AppendAsync(init, TestContext.Current.CancellationToken);
+        await track.AppendAsync(first.AsMemory(0, first.Length / 2), TestContext.Current.CancellationToken);
+
+        track.ResetParser();
+        await track.AppendAsync(init, TestContext.Current.CancellationToken);
+        await track.AppendAsync(first, TestContext.Current.CancellationToken);
+
+        var range = Assert.Single(track.Buffered);
+        Assert.Equal(0, range.Start, 1);
+        Assert.Equal(duration / 2, range.End, 0);
+    }
+
+    [Fact]
     public async Task Bytes_that_are_no_segment_fail_the_append()
     {
         var (type, init, _, _, _, _) = Segments();

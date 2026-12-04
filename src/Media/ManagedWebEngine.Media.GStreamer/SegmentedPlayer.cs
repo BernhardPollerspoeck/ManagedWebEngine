@@ -24,6 +24,7 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
     private readonly HashSet<MediaPlayerEventKind> _reported = [];
     private IMediaPlayer? _inner;
     private int _generation;
+    private List<MediaTimeRange> _innerRanges = [];
     private double _innerEnd;
     private bool _loaded;
     private bool _metadata;
@@ -258,7 +259,7 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
                 _state = _playing ? MediaPlayerState.Playing : MediaPlayerState.Paused;
             }
 
-            if (_inner is not null && !_reopening && target < _innerEnd - 0.001)
+            if (_inner is not null && !_reopening && Covers(_innerRanges, target))
             {
                 inner = _inner;
             }
@@ -332,7 +333,7 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
             }
 
             var ready = _loaded && _tracks.Count > 0 && _tracks.All(t => t.HasInit) && Covers(buffered, _position);
-            if (ready && !_reopening && (_inner is null || ((_starved || _seekPending) && end > _innerEnd + 0.001)))
+            if (ready && !_reopening && (_inner is null || ((_starved || _seekPending) && !Covers(_innerRanges, _position))))
             {
                 open = true;
             }
@@ -362,9 +363,9 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
                 return;
             }
 
-            var bytes = Mp4TrackBuffer.Combine(_tracks, double.IsInfinity(_duration) ? 0 : _duration);
-            var buffered = BufferedLocked();
-            _innerEnd = buffered.Count > 0 ? buffered[^1].End : 0;
+            var (bytes, ranges) = Mp4TrackBuffer.Combine(_tracks, double.IsInfinity(_duration) ? 0 : _duration, _position);
+            _innerRanges = ranges;
+            _innerEnd = ranges.Count > 0 ? ranges[^1].End : _position;
             old = _inner;
             generation = ++_generation;
             _reopening = old is not null;
@@ -448,9 +449,8 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
                     break;
                 case MediaPlayerEventKind.Ended:
                     _position = _innerEnd;
-                    var buffered = BufferedLocked();
-                    var end = buffered.Count > 0 ? buffered[^1].End : 0;
-                    if (end > _innerEnd + 0.001 && Covers(buffered, _innerEnd))
+                    // More was appended after the snapshot, or a new initialization segment (a quality switch) begins there.
+                    if (Covers(BufferedLocked(), _innerEnd))
                     {
                         reopen = true;
                     }
@@ -502,36 +502,8 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
     }
 
     // The intersection of the tracks' buffered ranges.
-    private List<MediaTimeRange> BufferedLocked()
-    {
-        if (_tracks.Count == 0)
-        {
-            return [];
-        }
-
-        var result = _tracks[0].BufferedList();
-        foreach (var track in _tracks.Skip(1))
-        {
-            var other = track.BufferedList();
-            var next = new List<MediaTimeRange>();
-            foreach (var a in result)
-            {
-                foreach (var b in other)
-                {
-                    var start = Math.Max(a.Start, b.Start);
-                    var end = Math.Min(a.End, b.End);
-                    if (end > start)
-                    {
-                        next.Add(new MediaTimeRange(start, end));
-                    }
-                }
-            }
-
-            result = next;
-        }
-
-        return result;
-    }
+    private List<MediaTimeRange> BufferedLocked() =>
+        _tracks.Count == 0 ? [] : _tracks.Skip(1).Aggregate(_tracks[0].BufferedList(), (ranges, track) => Mp4TrackBuffer.Intersect(ranges, track.BufferedList()));
 
     private static bool Covers(List<MediaTimeRange> ranges, double time) =>
         ranges.Any(r => time >= r.Start - Tolerance && time < r.End);
@@ -570,14 +542,18 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
 /// <summary>
 /// The segments of one track in fragmented MP4 (ISO/IEC 14496-12): the initialization segment (ftyp, moov with each track's
 /// timescale), and the media segments (moof+mdat, with styp, sidx, emsg and prft dropped) with their time ranges from tfdt
-/// and the sample durations of trun (or tfhd's and trex's defaults). The timestamp offset is written into tfdt.
+/// and the sample durations of trun (or tfhd's and trex's defaults). The timestamp offset is written into tfdt. Every media
+/// segment keeps the initialization segment it was appended after: a new one (an adaptive player's quality switch) starts a
+/// new group, and a snapshot takes the group at its position only. Removal works on whole segments; nothing is evicted on
+/// its own (no QuotaExceededError).
 /// </summary>
 internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : IMediaTrackBuffer
 {
     private const double Tolerance = 0.1;
 
     private readonly List<Segment> _segments = [];
-    private readonly Dictionary<uint, (uint Timescale, uint DefaultDuration)> _tracks = [];
+    private InitSegment? _init;
+    private byte[]? _ftyp;
     private byte[] _pending = [];
     private byte[]? _moof;
 
@@ -585,12 +561,10 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
 
     public double TimestampOffset { get; set; }
 
-    public byte[]? Init { get; private set; }
+    public bool HasInit => _init is not null;
 
-    public bool HasInit => Init is not null;
-
-    /// <summary>The duration in the initialization segment (mehd, else mvhd); 0 if none.</summary>
-    public double InitDuration { get; private set; }
+    /// <summary>The duration in the latest initialization segment (mehd, else mvhd); 0 if none.</summary>
+    public double InitDuration => _init?.Duration ?? 0;
 
     public IReadOnlyList<MediaTimeRange> Buffered => BufferedList();
 
@@ -598,8 +572,7 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
     {
         if (cancellationToken.IsCancellationRequested)
         {
-            _pending = [];
-            _moof = null;
+            ResetParser();
             return Task.FromCanceled(cancellationToken);
         }
 
@@ -610,8 +583,7 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
         }
         catch (InvalidDataException exception)
         {
-            _pending = [];
-            _moof = null;
+            ResetParser();
             return Task.FromException(exception);
         }
 
@@ -627,10 +599,38 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
         return Task.CompletedTask;
     }
 
-    public List<MediaTimeRange> BufferedList()
+    public void ResetParser()
+    {
+        _pending = [];
+        _moof = null;
+    }
+
+    public List<MediaTimeRange> BufferedList() => Merge(_segments);
+
+    /// <summary>The overlap of two sorted lists of ranges.</summary>
+    public static List<MediaTimeRange> Intersect(List<MediaTimeRange> first, List<MediaTimeRange> second)
+    {
+        var result = new List<MediaTimeRange>();
+        foreach (var a in first)
+        {
+            foreach (var b in second)
+            {
+                var start = Math.Max(a.Start, b.Start);
+                var end = Math.Min(a.End, b.End);
+                if (end > start)
+                {
+                    result.Add(new MediaTimeRange(start, end));
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static List<MediaTimeRange> Merge(IEnumerable<Segment> segments)
     {
         var ranges = new List<MediaTimeRange>();
-        foreach (var segment in _segments.OrderBy(s => s.Start))
+        foreach (var segment in segments.OrderBy(s => s.Start))
         {
             if (ranges.Count > 0 && segment.Start <= ranges[^1].End + Tolerance)
             {
@@ -646,29 +646,82 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
     }
 
     /// <summary>
-    /// One fragmented MP4 of every track: the first track's initialization segment with the other tracks' trak and trex boxes
-    /// merged into its moov (and the duration in mvhd and mehd), then every media segment in time order.
+    /// One fragmented MP4 of every track buffer for a snapshot at <paramref name="position"/>: per buffer the initialization
+    /// segment of the segment at the position (else of the next one, else the latest) and only the media segments appended
+    /// after that one; the track IDs renumbered per buffer (in tkhd, trex and tfhd), since every buffer's init segment
+    /// usually calls its track 1; the first buffer's moov with the other buffers' trak and trex boxes merged into it (and the
+    /// duration in mvhd and mehd), then the media segments in time order. Also the time ranges the snapshot covers.
     /// </summary>
-    public static byte[] Combine(IReadOnlyList<Mp4TrackBuffer> tracks, double duration)
+    public static (byte[] Bytes, List<MediaTimeRange> Ranges) Combine(IReadOnlyList<Mp4TrackBuffer> buffers, double duration, double position)
     {
+        var nextId = 1u;
+        var inits = new List<byte[]>();
+        var segments = new List<(double Start, byte[] Bytes)>();
+        List<MediaTimeRange>? ranges = null;
+        foreach (var buffer in buffers.Where(b => b._init is not null))
+        {
+            var init = buffer._segments.FirstOrDefault(s => position >= s.Start - Tolerance && position < s.End)?.Init
+                ?? buffer._segments.Where(s => s.Start >= position).OrderBy(s => s.Start).FirstOrDefault()?.Init
+                ?? buffer._init!;
+            var map = init.Tracks.Keys.Order().ToDictionary(id => id, _ => nextId++);
+            inits.Add(Renumber(init.Bytes, map));
+            var own = buffer._segments.Where(s => s.Init == init).ToList();
+            segments.AddRange(own.Select(s => (s.Start, Renumber(s.Bytes, map))));
+            ranges = ranges is null ? Merge(own) : Intersect(ranges, Merge(own));
+        }
+
         using var output = new MemoryStream();
-        var first = tracks.First(t => t.Init is not null);
-        var others = tracks.Where(t => t != first && t.Init is not null).ToList();
-        foreach (var (type, start, size) in Boxes(first.Init!, 0, first.Init!.Length))
+        var first = inits[0];
+        foreach (var (type, start, size) in Boxes(first, 0, first.Length))
         {
-            var box = first.Init.AsSpan(start, size);
-            output.Write(type == "moov" ? MergeMoov(box, others.Select(t => t.Init!).ToList(), duration) : box);
+            var box = first.AsSpan(start, size);
+            output.Write(type == "moov" ? MergeMoov(box, inits.Skip(1).ToList(), duration, nextId) : box);
         }
 
-        foreach (var segment in tracks.SelectMany(t => t._segments).OrderBy(s => s.Start))
+        foreach (var (_, bytes) in segments.OrderBy(s => s.Start))
         {
-            output.Write(segment.Bytes);
+            output.Write(bytes);
         }
 
-        return output.ToArray();
+        return (output.ToArray(), ranges ?? []);
     }
 
-    private static byte[] MergeMoov(ReadOnlySpan<byte> moov, List<byte[]> others, double duration)
+    // A copy with the track IDs of tkhd, trex and tfhd mapped.
+    private static byte[] Renumber(byte[] source, Dictionary<uint, uint> map)
+    {
+        var bytes = (byte[])source.Clone();
+        Walk(0, bytes.Length);
+        return bytes;
+
+        void Walk(int start, int end)
+        {
+            foreach (var (type, boxStart, size) in Boxes(bytes, start, end))
+            {
+                switch (type)
+                {
+                    case "moov" or "trak" or "mvex" or "moof" or "traf":
+                        Walk(boxStart + 8, boxStart + size);
+                        break;
+                    case "tkhd":
+                        Patch(boxStart + (bytes[boxStart + 8] == 1 ? 28 : 20));
+                        break;
+                    case "trex" or "tfhd":
+                        Patch(boxStart + 12);
+                        break;
+                }
+            }
+        }
+
+        void Patch(int at)
+        {
+            if (map.TryGetValue(BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(at)), out var id))
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(at), id);
+            }
+        }
+    }
+
+    private static byte[] MergeMoov(ReadOnlySpan<byte> moov, List<byte[]> others, double duration, uint nextTrackId)
     {
         var bytes = moov.ToArray();
         var extraTraks = new List<byte[]>();
@@ -701,6 +754,7 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
             if (type == "mvhd")
             {
                 timescale = SetMvhdDuration(box, duration);
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(box.Length - 4), nextTrackId);
                 output.Write(box);
                 continue;
             }
@@ -801,14 +855,20 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
             switch (type)
             {
                 case "ftyp":
-                    Init = [.. box];
+                    _ftyp = [.. box];
                     break;
                 case "moov":
-                    ReadMoov(box);
-                    Init = Init is { } ftyp && BoxType(ftyp) == "ftyp" ? [.. ftyp, .. box] : [.. box];
+                    // The same init segment again (players re-append it) keeps the group; another one starts a new group.
+                    var init = ReadMoov([.. _ftyp ?? [], .. box]);
+                    if (_init is null || !_init.Bytes.AsSpan().SequenceEqual(init.Bytes))
+                    {
+                        _init = init;
+                    }
+
+                    _ftyp = null;
                     break;
                 case "moof":
-                    if (Init is null || _tracks.Count == 0)
+                    if (_init is null)
                     {
                         throw new InvalidDataException("A media segment came before the initialization segment.");
                     }
@@ -836,10 +896,12 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
         _pending = _pending[offset..];
     }
 
-    private void ReadMoov(ReadOnlySpan<byte> moov)
+    // The tracks of an init segment (ftyp, if any, and moov): their timescales and default sample durations, and its duration.
+    private static InitSegment ReadMoov(byte[] init)
     {
-        var bytes = moov.ToArray();
-        _tracks.Clear();
+        var moovStart = init.Length >= 8 && BoxType(init) == "ftyp" ? (int)BinaryPrimitives.ReadUInt32BigEndian(init) : 0;
+        var bytes = init[moovStart..];
+        var tracks = new Dictionary<uint, (uint Timescale, uint DefaultDuration)>();
         uint movieTimescale = 0;
         ulong movieDuration = 0;
         ulong fragmentDuration = 0;
@@ -877,7 +939,7 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
                     throw new InvalidDataException("A track without a timescale.");
                 }
 
-                _tracks[id] = (timescale, _tracks.TryGetValue(id, out var known) ? known.DefaultDuration : 0);
+                tracks[id] = (timescale, tracks.TryGetValue(id, out var known) ? known.DefaultDuration : 0);
             }
             else if (type == "mvex")
             {
@@ -887,7 +949,7 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
                     {
                         var id = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(childStart + 12));
                         var duration = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(childStart + 20));
-                        _tracks[id] = (_tracks.TryGetValue(id, out var known) ? known.Timescale : 0, duration);
+                        tracks[id] = (tracks.TryGetValue(id, out var known) ? known.Timescale : 0, duration);
                     }
                     else if (childType == "mehd")
                     {
@@ -899,13 +961,13 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
             }
         }
 
-        if (_tracks.Count == 0 || _tracks.Values.Any(t => t.Timescale == 0))
+        if (tracks.Count == 0 || tracks.Values.Any(t => t.Timescale == 0))
         {
             throw new InvalidDataException("The initialization segment has no track with a timescale.");
         }
 
         var units = fragmentDuration > 0 ? fragmentDuration : movieDuration;
-        InitDuration = movieTimescale > 0 ? (double)units / movieTimescale : 0;
+        return new InitSegment(init, tracks, movieTimescale > 0 ? (double)units / movieTimescale : 0);
     }
 
     // A moof+mdat: its time range from every traf, the timestamp offset written into tfdt; overlapped segments go.
@@ -958,7 +1020,7 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
                 }
             }
 
-            if (!_tracks.TryGetValue(id, out var track) || tfdt is not { } tfdtOffset)
+            if (!_init!.Tracks.TryGetValue(id, out var track) || tfdt is not { } tfdtOffset)
             {
                 throw new InvalidDataException($"A track fragment without a known track ({id}) or a tfdt box.");
             }
@@ -989,8 +1051,10 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
             throw new InvalidDataException("A media segment without samples.");
         }
 
-        _segments.RemoveAll(s => s.Start < end - 0.001 && s.End > start + 0.001);
-        _segments.Add(new Segment(start, end, [.. moof, .. mdat]));
+        // A segment whose start the new one covers is replaced (the same time appended again, or another rendition of it);
+        // neighbours that overlap by a few milliseconds (audio and video of a muxed segment end apart) stay.
+        _segments.RemoveAll(s => s.Start >= start - 0.001 && s.Start < end - 0.001);
+        _segments.Add(new Segment(start, end, [.. moof, .. mdat], _init!));
     }
 
     private static string BoxType(ReadOnlySpan<byte> box) => Encoding.ASCII.GetString(box.Slice(4, 4));
@@ -1041,5 +1105,8 @@ internal sealed class Mp4TrackBuffer(SegmentedPlayer owner, string mimeType) : I
         return true;
     }
 
-    private sealed record Segment(double Start, double End, byte[] Bytes);
+    private sealed record Segment(double Start, double End, byte[] Bytes, InitSegment Init);
+
+    // An initialization segment (ftyp and moov) with its tracks by ID and its duration in seconds (0 if none).
+    private sealed record InitSegment(byte[] Bytes, Dictionary<uint, (uint Timescale, uint DefaultDuration)> Tracks, double Duration);
 }

@@ -245,10 +245,15 @@ internal sealed partial class ScriptRunner
             Run(token => track.RemoveAsync(start, end, token));
         }
 
+        /// <summary><c>abort()</c>: a running append stops, and the parser starts over at the next append.</summary>
         public void Abort()
         {
             _running?.Cancel();
             _running = null;
+            if (!_detached)
+            {
+                track.ResetParser();
+            }
         }
 
         public void Detach()

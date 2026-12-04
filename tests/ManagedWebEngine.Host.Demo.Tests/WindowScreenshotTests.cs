@@ -259,6 +259,15 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public void The_start_page_links_the_media_source_sample_which_the_build_puts_next_to_it()
+    {
+        // #1205: the sample fetches a public fragmented MP4 and appends it segment by segment; it needs the network and a
+        // media backend, so only its place is checked here (its MSE path is covered by the Core and contract tests).
+        Assert.Contains("href=\"MediaSourceSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        Assert.Contains("new MediaSource()", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "MediaSourceSample.html")));
+    }
+
+    [Fact]
     public async Task The_webgpu_sample_of_the_start_page_draws_its_cube_and_shows_the_compute_result()
     {
         // The start page links the sample, which the demo's build puts next to it (#1219).

@@ -337,7 +337,10 @@ internal sealed class MediaBindings
               const b = B(this);
               if (b.removed) throw invalid('SourceBuffer', "execute 'abort'", 'This SourceBuffer has been removed from the parent media source.');
               if (b.source.readyState !== 'open') throw invalid('SourceBuffer', "execute 'abort'", "The parent media source's readyState is not 'open'.");
-              if (b.h.updating()) { b.h.abort(); fire(this, 'abort'); fire(this, 'updateend'); }
+              // Reset parser state always; abort and updateend only for a running append.
+              const updating = b.h.updating();
+              b.h.abort();
+              if (updating) { fire(this, 'abort'); fire(this, 'updateend'); }
             }
           }
           tag(SourceBuffer, 'SourceBuffer');

@@ -49,12 +49,19 @@ internal sealed class MediaElements(Page page, IMediaBackend? backend) : IMediaL
 
     public bool TryGet(Element element, out MediaElement media) => _elements.TryGetValue(element, out media!);
 
-    /// <summary>The document loaded: every media element in it starts its resource selection (HTML, "media element load algorithm").</summary>
+    /// <summary>
+    /// The document loaded: every media element in it starts its resource selection (HTML, "media element load algorithm"),
+    /// unless a script already started it (by setting src, load() or play()).
+    /// </summary>
     public void Discover(BrowsingContext context, Document document)
     {
         foreach (var element in Elements(document))
         {
-            Get(element, context).Load();
+            var media = Get(element, context);
+            if (!media.LoadStarted)
+            {
+                media.Load();
+            }
         }
     }
 
@@ -202,6 +209,9 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
 
     public int NetworkState { get; private set; }
 
+    /// <summary>True once the load algorithm ran (src set by a script, load(), play(), or the document's load).</summary>
+    public bool LoadStarted { get; private set; }
+
     public int ReadyState { get; private set; }
 
     public bool Paused { get; private set; } = true;
@@ -275,6 +285,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     /// <summary>The media element load algorithm: <c>load()</c>, and the document's load for elements in it.</summary>
     public void Load()
     {
+        LoadStarted = true;
         _generation++;
         _player?.Dispose();
         _player = null;

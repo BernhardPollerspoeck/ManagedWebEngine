@@ -243,6 +243,25 @@ public sealed partial class MediaTests
         await session.EvaluateAsync("document.getElementById('v').removeAttribute('src'); document.getElementById('v').load(); 0");
         Assert.Equal("closed", await session.WaitForAsync("ms.readyState", "closed"));
         await session.WaitForAsync("mse.join()", "ms:sourceclose", contains: true);
+
+        // A MediaSource attached by setting src after the document's load opens, as players attach it; abort() resets the
+        // parser, so a segment appended in part is dropped and the next append starts over.
+        Assert.Equal("""["open",1]""", await session.EvaluateAsync("""
+            new Promise((resolve) => {
+              const later = new MediaSource();
+              later.addEventListener('sourceopen', () => {
+                const sb = later.addSourceBuffer('video/x-mwe-test');
+                sb.appendBuffer(Uint8Array.from('MWEINIT 64 36\nMWESEG 0 ', (c) => c.charCodeAt(0)));
+                sb.addEventListener('updateend', () => {
+                  sb.abort();
+                  sb.addEventListener('updateend', () => resolve([later.readyState, sb.buffered.length]), { once: true });
+                  sb.appendBuffer(Uint8Array.from('MWESEG 0 1\n', (c) => c.charCodeAt(0)));
+                }, { once: true });
+              });
+              document.getElementById('v').src = URL.createObjectURL(later);
+            })
+            """));
+        Assert.Equal(2, session.Backend.SegmentPlayers.Count);
     }
 
     [GeneratedRegex(@"^bytes=(\d+)-(\d+)$")]

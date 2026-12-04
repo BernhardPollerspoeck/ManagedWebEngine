@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Media Source Extensions sample</title>
+<style>
+html { background-color: #f4f4f5; }
+body { margin: 0; color: #27272a; font-family: sans-serif; }
+main { margin: 32px auto; max-width: 720px; padding: 24px 32px; background-color: #ffffff; border-top: 4px solid #2563eb; }
+h1 { margin: 0 0 8px 0; font-size: 24px; }
+p { margin: 8px 0; line-height: 1.5; }
+label { display: block; margin: 8px 0 4px 0; font-size: 14px; }
+input { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 13px; padding: 4px; }
+button { margin: 12px 8px 12px 0; padding: 6px 12px; }
+video { display: block; width: 640px; height: 360px; background-color: #111111; }
+#status { font-family: monospace; font-size: 13px; white-space: pre-wrap; color: #3f3f46; }
+</style>
+</head>
+<body>
+<main>
+<h1>Media Source Extensions</h1>
+<p>Loads a fragmented MP4, splits it into its initialization segment and its media segments (moof+mdat), and appends them
+one by one to a SourceBuffer of a MediaSource, as adaptive players (hls.js, dash.js, Shaka) do. The default file is the
+test video of the web-platform-tests (H.264 and AAC, 6.5 s, nine segments). It needs GStreamer (Linux) or Media
+Foundation (Windows), and the network.</p>
+<label for="url">Fragmented MP4</label>
+<input id="url" value="https://raw.githubusercontent.com/web-platform-tests/wpt/b6236071138fb49388597e12e1cbe5352bcd3e0e/media-source/mp4/test.mp4">
+<label for="type">Type</label>
+<input id="type" value='video/mp4; codecs="mp4a.40.2,avc1.4d400d"'>
+<button id="start">Load</button><button id="middle">Seek to the middle</button>
+<video id="video" controls></video>
+<div id="status"></div>
+</main>
+<script>
+(function () {
+  'use strict';
+  const video = document.getElementById('video');
+  const status = document.getElementById('status');
+  const log = (text) => { status.textContent += text + '\n'; };
+
+  // The top-level boxes: everything before the first moof is the initialization segment, every moof with the boxes up to
+  // the next moof (its mdat) is a media segment.
+  function split(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const boxes = [];
+    for (let offset = 0; offset + 8 <= bytes.length;) {
+      const size = view.getUint32(offset);
+      if (size < 8) throw new Error('Not an MP4 box at ' + offset);
+      boxes.push({ type: String.fromCharCode(...bytes.subarray(offset + 4, offset + 8)), start: offset, end: offset + size });
+      offset += size;
+    }
+    const moofs = boxes.filter((box) => box.type === 'moof');
+    if (moofs.length === 0) throw new Error('No moof box: the file is not fragmented.');
+    const segments = moofs.map((moof, i) => bytes.subarray(moof.start, i + 1 < moofs.length ? moofs[i + 1].start : bytes.length));
+    return { init: bytes.subarray(0, moofs[0].start), segments };
+  }
+
+  async function start() {
+    status.textContent = '';
+    const type = document.getElementById('type').value;
+    log('MediaSource.isTypeSupported: ' + MediaSource.isTypeSupported(type));
+    const response = await fetch(document.getElementById('url').value);
+    const { init, segments } = split(new Uint8Array(await response.arrayBuffer()));
+    log('Fetched: an initialization segment of ' + init.length + ' bytes and ' + segments.length + ' media segments.');
+
+    const source = new MediaSource();
+    source.addEventListener('sourceopen', () => {
+      log('sourceopen');
+      const buffer = source.addSourceBuffer(type);
+      const queue = [init, ...segments];
+      buffer.addEventListener('updateend', () => {
+        const ranges = [];
+        for (let i = 0; i < buffer.buffered.length; i++) ranges.push(buffer.buffered.start(i).toFixed(2) + '-' + buffer.buffered.end(i).toFixed(2));
+        log('updateend, buffered: ' + (ranges.join(', ') || 'nothing'));
+        if (queue.length > 0) buffer.appendBuffer(queue.shift());
+        else if (source.readyState === 'open') source.endOfStream();
+      });
+      buffer.addEventListener('error', () => log('append error'));
+      buffer.appendBuffer(queue.shift());
+    }, { once: true });
+    source.addEventListener('sourceended', () => log('sourceended, duration ' + source.duration.toFixed(2) + ' s'));
+    video.src = URL.createObjectURL(source);
+  }
+
+  for (const type of ['loadedmetadata', 'canplay', 'playing', 'seeked', 'waiting', 'ended', 'error']) {
+    video.addEventListener(type, () => log('video: ' + type + (type === 'error' && video.error ? ' ' + video.error.code + ' ' + video.error.message : '')));
+  }
+  document.getElementById('start').addEventListener('click', () => start().catch((error) => log('Failed: ' + error.message)));
+  document.getElementById('middle').addEventListener('click', () => { video.currentTime = (video.duration || 0) / 2; });
+})();
+</script>
+</body>
+</html>

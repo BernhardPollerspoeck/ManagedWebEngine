@@ -759,6 +759,8 @@ public sealed class TestTrackBuffer : IMediaTrackBuffer
         return Task.CompletedTask;
     }
 
+    public void ResetParser() => _pending = string.Empty;
+
     public Task RemoveAsync(double start, double end, CancellationToken cancellationToken)
     {
         var kept = new List<MediaTimeRange>();
