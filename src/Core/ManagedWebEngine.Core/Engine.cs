@@ -14,6 +14,7 @@ internal sealed class Engine : IAsyncDisposable
     private readonly Dictionary<PageId, Page> _pages = [];
     private readonly ServiceWorkers? _serviceWorkers;
     private readonly WebStorage _storage;
+    private readonly BroadcastChannels _broadcasts = new();
 
     // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
     private readonly HstsStore _hsts = new();
@@ -74,7 +75,7 @@ internal sealed class Engine : IAsyncDisposable
         {
             case CreatePage create:
                 var created = _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy,
-                    Services, _connection, _hsts, _storage, _serviceWorkers);
+                    Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers);
                 _debugHosts[create.Page] = created.Debugging;
                 _connection.Publish(new PageCreated(create.Page));
                 break;

@@ -36,6 +36,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     private readonly Func<string, TimeSpan?, ScriptSource?> _loadModule;
     private readonly Func<ScriptRequest, CancellationToken, Task<ScriptResponse>> _fetch;
     private readonly Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? _connectWebSocket;
+    private readonly Func<ScriptRequest, Func<int, string?, Stream, CancellationToken, Task>, CancellationToken, Task>? _fetchStream;
     private readonly Queue<ScriptCallback> _microtasks = new();
     private readonly Dictionary<int, ScriptTimer> _timers = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -65,6 +66,10 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     /// A script's WebSocket connection (URL, subprotocols) through the page's proxy with its cookies; faults for a failed
     /// connection. Null: every connection fails.
     /// </param>
+    /// <param name="fetchStream">
+    /// An EventSource's request through the page's loader (#1247): the callback gets the final response's status,
+    /// Content-Type and open body while the server sends it; faults for a network error. Null: every such request fails.
+    /// </param>
     public ScriptRunner(IScriptEngine engine, Document document, IHtmlParser htmlParser, ICssParser cssParser, IStyleEngine styleEngine,
         ScriptLimits limits,
         Action<ConsoleLevel, string, string, int> console,
@@ -73,8 +78,10 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         Func<string, Task<ScriptSource?>> loadScript,
         BrowsingContext? context = null, DedicatedWorker? worker = null,
         Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null,
-        IScriptDebugHost? debugger = null, bool ownerIsSecure = true)
+        IScriptDebugHost? debugger = null, bool ownerIsSecure = true,
+        Func<ScriptRequest, Func<int, string?, Stream, CancellationToken, Task>, CancellationToken, Task>? fetchStream = null)
     {
+        _fetchStream = fetchStream;
         _engine = engine;
         _loadScript = loadScript;
         _worker = worker;
@@ -477,6 +484,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         _timers.Clear();
         _microtasks.Clear();
         CloseWebSockets();
+        CloseBroadcastChannels();
         _realm.Dispose();
     }
 

@@ -11,7 +11,8 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 
 /// <summary>
 /// Workers and messaging of a realm with the DOM bindings' events: Worker, MessageChannel, MessagePort, MessageEvent and
-/// ErrorEvent, and in a worker's global scope postMessage, onmessage, close, importScripts and name. The interfaces are
+/// ErrorEvent, BroadcastChannel and structuredClone (#1247), and in a worker's global scope postMessage, onmessage, close,
+/// importScripts and name. The interfaces are
 /// written in JavaScript (<see cref="Source"/>, on top of EventTarget, Event and DOMException); this class gives them the
 /// native operations: the host's ports and workers by number, and the structured clone of the realm.
 /// </summary>
@@ -26,10 +27,12 @@ internal sealed class MessagingBindings
     private readonly string _baseUrl;
     private readonly Dictionary<int, IScriptMessagePort> _ports = [];
     private readonly Dictionary<int, IScriptWorker> _workers = [];
+    private readonly Dictionary<int, IScriptBroadcastChannel> _channels = [];
     private readonly ConditionalWeakTable<ObjectInstance, IScriptMessagePort> _portObjects = new();
     private readonly JsValue _makePort;
     private readonly JsValue _deliver;
     private readonly JsValue _deliverError;
+    private readonly JsValue _deliverBroadcast;
     private int _lastHandle;
 
     public MessagingBindings(Engine engine, IScriptHost host, JintRealm realm, string baseUrl, ScriptWorkerScope? worker)
@@ -71,6 +74,33 @@ internal sealed class MessagingBindings
                 ? new JsString(url!.Href)
                 : JsValue.Null));
         native.Set("startWorker", Function("startWorker", StartWorker));
+        native.Set("origin", Url.TryParse(_baseUrl, null, out var own) ? own!.Origin.Serialize() : "null");
+        native.Set("clone", Function("clone", (_, args) =>
+        {
+            // structuredClone: StructuredSerializeWithTransfer, then StructuredDeserializeWithTransfer in the same realm.
+            var transfer = args.Length > 1 && args[1] is JsArray list ? list.ToArray() : [];
+            return _realm.DeserializeValue(_realm.SerializeValue(args.Length > 0 ? args[0] : JsValue.Undefined, transfer), out _);
+        }));
+        native.Set("openChannel", Function("openChannel", OpenChannel));
+        native.Set("postChannel", Function("postChannel", (_, args) =>
+        {
+            var data = _realm.SerializeValue(args.Length > 1 ? args[1] : JsValue.Undefined, []);
+            if (_channels.TryGetValue(Handle(args), out var channel))
+            {
+                channel.PostMessage(data);
+            }
+
+            return JsValue.Undefined;
+        }));
+        native.Set("closeChannel", Function("closeChannel", (_, args) =>
+        {
+            if (_channels.Remove(Handle(args), out var channel))
+            {
+                channel.Close();
+            }
+
+            return JsValue.Undefined;
+        }));
         native.Set("terminate", Function("terminate", (_, args) =>
         {
             var handle = Handle(args);
@@ -100,6 +130,7 @@ internal sealed class MessagingBindings
         _makePort = installed.Get("makePort");
         _deliver = installed.Get("deliver");
         _deliverError = installed.Get("deliverError");
+        _deliverBroadcast = installed.Get("deliverBroadcast");
     }
 
     /// <summary>The host port of a MessagePort object of this realm; null for any other object.</summary>
@@ -160,6 +191,36 @@ internal sealed class MessagingBindings
         }
 
         return JsValue.Undefined;
+    }
+
+    /// <summary>
+    /// openChannel(name, target): joins the broadcast channel; its messages become message events at the target (messageerror
+    /// for one that cannot be deserialized here).
+    /// </summary>
+    private JsValue OpenChannel(JsValue thisValue, JsValue[] args)
+    {
+        var target = args[1];
+        var channel = _host.OpenBroadcastChannel(TypeConverter.ToString(args[0]), new JintRealm.JintCallback(JsValue.Undefined, [], null)
+        {
+            Native = arguments =>
+            {
+                JsValue value;
+                try
+                {
+                    value = _realm.DeserializeValue((StructuredData)arguments[0]!, out _);
+                }
+                catch (DomException)
+                {
+                    _engine.Call(_deliverBroadcast, JsValue.Undefined, [target, JsValue.Null, JsBoolean.True]);
+                    return;
+                }
+
+                _engine.Call(_deliverBroadcast, JsValue.Undefined, [target, value, JsBoolean.False]);
+            },
+        });
+        var handle = ++_lastHandle;
+        _channels[handle] = channel;
+        return handle;
     }
 
     /// <summary>startWorker(url, module, name, worker): starts the worker; its messages and errors go to the Worker object.</summary>
@@ -365,9 +426,63 @@ internal sealed class MessagingBindings
           handlerProperty(Worker.prototype, 'messageerror');
           handlerProperty(Worker.prototype, 'error');
 
+          // BroadcastChannel (#1247): the host delivers to every other channel of the same name and origin in the engine.
+          const broadcastState = new WeakMap();
+          const B = (channel) => {
+            const state = broadcastState.get(channel);
+            if (!state) throw new TypeError('Illegal invocation');
+            return state;
+          };
+          class BroadcastChannel extends EventTarget {
+            constructor(name) {
+              if (new.target === undefined) throw new TypeError("Failed to construct 'BroadcastChannel': Please use the 'new' operator.");
+              if (arguments.length === 0) throw new TypeError("Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.");
+              super();
+              const channelName = String(name);
+              broadcastState.set(this, { name: channelName, closed: false, handle: native.openChannel(channelName, this) });
+            }
+            get name() { return B(this).name; }
+            postMessage(message) {
+              const state = B(this);
+              if (arguments.length === 0) throw new TypeError("Failed to execute 'postMessage' on 'BroadcastChannel': 1 argument required, but only 0 present.");
+              if (state.closed) throw new DOMException("Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed", 'InvalidStateError');
+              native.postChannel(state.handle, message);
+            }
+            close() {
+              const state = B(this);
+              if (state.closed) return;
+              state.closed = true;
+              native.closeChannel(state.handle);
+            }
+          }
+          handlerProperty(BroadcastChannel.prototype, 'message');
+          handlerProperty(BroadcastChannel.prototype, 'messageerror');
+          Object.defineProperty(BroadcastChannel.prototype, Symbol.toStringTag, { value: 'BroadcastChannel', configurable: true });
+
+          // structuredClone (#1247): the realm's structured clone, with transfer; the transferred MessagePorts of this realm
+          // are neutered as by postMessage.
+          function structuredClone(value, options) {
+            if (arguments.length === 0) throw new TypeError("Failed to execute 'structuredClone': 1 argument required, but only 0 present.");
+            if (options !== undefined && options !== null && typeof options !== 'object' && typeof options !== 'function') {
+              throw new TypeError("Failed to execute 'structuredClone': The provided value is not of type 'StructuredSerializeOptions'.");
+            }
+            const transfer = options === undefined || options === null || options.transfer === undefined ? [] : Array.from(options.transfer);
+            const result = native.clone(value, transfer);
+            for (const item of transfer) {
+              const state = portState.get(item);
+              if (state && !state.closed) {
+                state.closed = true;
+                native.detach(state.handle);
+              }
+            }
+            return result;
+          }
+
           define('ErrorEvent', ErrorEvent);
           define('MessagePort', MessagePort);
           define('MessageChannel', MessageChannel);
+          define('BroadcastChannel', BroadcastChannel);
+          define('structuredClone', structuredClone);
 
           if (native.scope === undefined) {
             define('Worker', Worker);
@@ -400,6 +515,11 @@ internal sealed class MessagingBindings
             makePort: (handle) => new MessagePort(KEY, handle),
             deliver: (target, data, ports) => {
               target.dispatchEvent(new MessageEvent('message', { data, ports }));
+            },
+            deliverBroadcast: (target, data, failed) => {
+              if (broadcastState.get(target).closed) return;
+              target.dispatchEvent(failed ? new MessageEvent('messageerror', { data: null, origin: native.origin })
+                : new MessageEvent('message', { data, origin: native.origin }));
             },
             deliverError: (target, message, filename, lineno, colno) => {
               target.dispatchEvent(new ErrorEvent('error', { message, filename, lineno, colno, cancelable: true }));
