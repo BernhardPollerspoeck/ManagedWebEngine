@@ -77,7 +77,7 @@ internal static class Interpolation
                 (a, b, p, s) => s with { Translate = a.Translate is null && b.Translate is null ? null : (TranslateTransform)Function(a.Translate ?? Identity(b.Translate!), b.Translate ?? Identity(a.Translate!), p) },
                 (a, b) => Equals(a.Translate, b.Translate)),
             new(PropertyId.Rotate, "rotate", true,
-                (a, b, p, s) => s with { Rotate = a.Rotate is null && b.Rotate is null ? null : Rotation(a.Rotate ?? Identity(b.Rotate!), b.Rotate ?? Identity(a.Rotate!), p) },
+                (a, b, p, s) => s with { Rotate = a.Rotate is null && b.Rotate is null ? null : Rotation(a.Rotate ?? (RotateTransform)Identity(b.Rotate!), b.Rotate ?? (RotateTransform)Identity(a.Rotate!), p) },
                 (a, b) => Equals(a.Rotate, b.Rotate)),
             new(PropertyId.Scale, "scale", true,
                 (a, b, p, s) => s with { Scale = a.Scale is null && b.Scale is null ? null : new ScaleTransform((float)Lerp(a.Scale?.X ?? 1, b.Scale?.X ?? 1, p), (float)Lerp(a.Scale?.Y ?? 1, b.Scale?.Y ?? 1, p), (float)Lerp(a.Scale?.Z ?? 1, b.Scale?.Z ?? 1, p)) },
