@@ -20,9 +20,18 @@ public sealed class InMemoryCookieStore : ICookieStore
     private readonly TimeProvider _time;
     private readonly Lock _lock = new();
     private readonly List<Entry> _entries = [];
+    private readonly Action? _changed;
 
     /// <param name="time">The clock for expiry; the system clock if null.</param>
     public InMemoryCookieStore(TimeProvider? time = null) => _time = time ?? TimeProvider.System;
+
+    /// <summary>
+    /// A jar that calls <paramref name="changed"/> (under its lock, so it must only take note) after a cookie was stored,
+    /// replaced or removed and after a persistent cookie was read (its last access changed); <see cref="FileCookieStore"/>
+    /// writes its file then.
+    /// </summary>
+    internal InMemoryCookieStore(TimeProvider? time, Action changed)
+        : this(time) => _changed = changed;
 
     /// <inheritdoc/>
     public IReadOnlyList<Cookie> GetCookies(Url url, CookieContext context)
@@ -60,6 +69,11 @@ public sealed class InMemoryCookieStore : ICookieStore
                 entry.LastAccess = now;
             }
 
+            if (matching.Any(e => e.Cookie.Expires is not null))
+            {
+                _changed?.Invoke();
+            }
+
             return matching.Select(e => e.Cookie).ToList();
         }
     }
@@ -90,6 +104,37 @@ public sealed class InMemoryCookieStore : ICookieStore
         lock (_lock)
         {
             _entries.Clear();
+            _changed?.Invoke();
+        }
+    }
+
+    /// <summary>The persistent cookies (those with an expiry) that have not expired, with their last access, in storage order.</summary>
+    internal List<(Cookie Cookie, DateTimeOffset LastAccess)> SnapshotPersistent()
+    {
+        var now = _time.GetUtcNow();
+        lock (_lock)
+        {
+            return [.. _entries.Where(e => e.Cookie.Expires > now).Select(e => (e.Cookie, e.LastAccess))];
+        }
+    }
+
+    /// <summary>
+    /// Adds cookies read back from storage, as they were (attributes, creation and last access); expired and session cookies
+    /// are dropped. The storage was written by a jar within its limits, so none are evicted here; the next stored cookie
+    /// applies them again.
+    /// </summary>
+    internal void Load(IEnumerable<(Cookie Cookie, DateTimeOffset LastAccess)> cookies)
+    {
+        var now = _time.GetUtcNow();
+        lock (_lock)
+        {
+            foreach (var (cookie, lastAccess) in cookies)
+            {
+                if (cookie.Expires > now)
+                {
+                    _entries.Add(new Entry(cookie, lastAccess));
+                }
+            }
         }
     }
 
@@ -201,11 +246,13 @@ public sealed class InMemoryCookieStore : ICookieStore
                 if (expired)
                 {
                     _entries.RemoveAt(index);
+                    _changed?.Invoke();
                     return;
                 }
 
                 // A replaced cookie keeps its creation time and its place in the Cookie header order.
                 _entries[index] = new Entry(cookie with { Created = _entries[index].Cookie.Created }, now);
+                _changed?.Invoke();
                 return;
             }
 
@@ -213,6 +260,7 @@ public sealed class InMemoryCookieStore : ICookieStore
             {
                 _entries.Add(new Entry(cookie, now));
                 Evict(now, domain);
+                _changed?.Invoke();
             }
         }
     }
