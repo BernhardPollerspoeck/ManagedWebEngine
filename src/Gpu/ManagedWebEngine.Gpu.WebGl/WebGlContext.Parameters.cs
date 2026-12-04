@@ -32,6 +32,11 @@ internal sealed partial class WebGlContext
             return null;
         }
 
+        if (_webgl2 && GetParameter2(pname, out var webgl2Value))
+        {
+            return webgl2Value;
+        }
+
         switch (pname)
         {
             case Gl.ArrayBufferBinding:
@@ -124,5 +129,78 @@ internal sealed partial class WebGlContext
         Span<int> result = stackalloc int[1];
         _gl.GetIntegerv(pname, result);
         return result[0];
+    }
+
+    // WebGL 2's parameters (WebGL 2.0, section 5.14.3): its bindings, versions, pixel store values and limits.
+    private static readonly HashSet<int> IntParameters2 =
+    [
+        Gl.Max3DTextureSize, Gl.MaxArrayTextureLayers, Gl.MaxColorAttachments, Gl.MaxDrawBuffers, Gl.MaxElementsIndices,
+        Gl.MaxElementsVertices, Gl.MaxFragmentInputComponents, Gl.MaxFragmentUniformBlocks, Gl.MaxFragmentUniformComponents,
+        Gl.MaxProgramTexelOffset, Gl.MinProgramTexelOffset, Gl.MaxSamples, Gl.MaxTransformFeedbackInterleavedComponents,
+        Gl.MaxTransformFeedbackSeparateAttribs, Gl.MaxTransformFeedbackSeparateComponents, Gl.MaxUniformBufferBindings,
+        Gl.MaxVaryingComponents, Gl.MaxVertexOutputComponents, Gl.MaxVertexUniformBlocks, Gl.MaxVertexUniformComponents,
+        Gl.MaxCombinedUniformBlocks, Gl.UniformBufferOffsetAlignment, Gl.MaxElementIndex, Gl.MaxServerWaitTimeout, Gl.MaxUniformBlockSize,
+        Gl.MaxCombinedVertexUniformComponents, Gl.MaxCombinedFragmentUniformComponents, Gl.FragmentShaderDerivativeHint, Gl.Samples,
+    ];
+
+    private bool GetParameter2(int pname, out object? value)
+    {
+        value = pname switch
+        {
+            Gl.VertexArrayBinding => _vertexArray,
+            Gl.SamplerBinding => _samplerUnits[_activeUnit],
+            Gl.CopyReadBufferBinding => _copyReadBuffer,
+            Gl.CopyWriteBufferBinding => _copyWriteBuffer,
+            Gl.PixelPackBufferBinding => _pixelPackBuffer,
+            Gl.PixelUnpackBufferBinding => _pixelUnpackBuffer,
+            Gl.UniformBufferBinding => _uniformBuffer,
+            Gl.TransformFeedbackBufferBinding => _transformFeedbackBuffer,
+            Gl.TransformFeedbackBinding => _transformFeedback,
+            Gl.TransformFeedbackActive => CurrentTransformFeedback.Active,
+            Gl.TransformFeedbackPaused => CurrentTransformFeedback.Paused,
+            Gl.TextureBinding3D => _textureUnits[_activeUnit].Tex3D,
+            Gl.TextureBinding2DArray => _textureUnits[_activeUnit].Array,
+            Gl.ReadFramebufferBinding => _readFramebuffer,
+            Gl.ReadBufferName => _readFramebuffer?.ReadBuffer ?? _defaultReadBuffer,
+            >= Gl.DrawBuffer0 and < Gl.DrawBuffer0 + 16 when pname - Gl.DrawBuffer0 < _maxDrawBuffers =>
+                _framebuffer is null ? (pname == Gl.DrawBuffer0 ? _defaultDrawBuffers[0] : Gl.NoneName)
+                : pname - Gl.DrawBuffer0 < _framebuffer.DrawBuffers.Length ? _framebuffer.DrawBuffers[pname - Gl.DrawBuffer0] : Gl.NoneName,
+            Gl.Version => "WebGL 2.0 (OpenGL ES 3.0 ManagedWebEngine)",
+            Gl.ShadingLanguageVersion => "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 ManagedWebEngine)",
+            Gl.UnpackRowLength => _unpackRowLength,
+            Gl.UnpackImageHeight => _unpackImageHeight,
+            Gl.UnpackSkipPixels => _unpackSkipPixels,
+            Gl.UnpackSkipRows => _unpackSkipRows,
+            Gl.UnpackSkipImages => _unpackSkipImages,
+            Gl.PackRowLength => _packRowLength,
+            Gl.PackSkipPixels => _packSkipPixels,
+            Gl.PackSkipRows => _packSkipRows,
+            Gl.MaxClientWaitTimeoutWebGl => 0,
+            Gl.RasterizerDiscard or Gl.PrimitiveRestartFixedIndex => _gl.IsEnabled(pname),
+            Gl.MaxTextureLodBias => GetFloat(pname),
+            Gl.ImplementationColorReadFormat or Gl.ImplementationColorReadType => GetInt(pname, 0),
+            _ => this,
+        };
+        if (value == this)
+        {
+            if (!IntParameters2.Contains(pname))
+            {
+                value = null;
+                return false;
+            }
+
+            Span<int> result = stackalloc int[1];
+            _gl.GetIntegerv(pname, result);
+            value = result[0];
+        }
+
+        return true;
+    }
+
+    private float GetFloat(int pname)
+    {
+        Span<float> value = stackalloc float[1];
+        _gl.GetFloatv(pname, value);
+        return value[0];
     }
 }

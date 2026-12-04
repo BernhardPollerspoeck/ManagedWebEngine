@@ -6,7 +6,7 @@ internal sealed partial class WebGlContext
     private GlBuffer? _arrayBuffer, _elementBuffer;
     private GlFramebuffer? _framebuffer;
     private GlRenderbuffer? _renderbuffer;
-    private (GlTexture? Tex2D, GlTexture? Cube)[] _textureUnits = [];
+    private (GlTexture? Tex2D, GlTexture? Cube, GlTexture? Tex3D, GlTexture? Array)[] _textureUnits = [];
 
     public IWebGlObject? CreateBuffer() => Begin() ? new GlBuffer(this, _generation, _gl.GenBuffer()) : null;
 
@@ -37,8 +37,11 @@ internal sealed partial class WebGlContext
     public bool IsObject(IWebGlObject? obj) =>
         !_lost && obj is GlObject o && o.Owner == this && o.Generation == _generation && !o.Deleted && o switch
         {
-            GlBuffer b => b.Target != 0,
+            GlBuffer b => b.Target != 0 || b.EverBound,
             GlFramebuffer f => f.EverBound,
+            GlVertexArray v => v.EverBound,
+            GlTransformFeedback t => t.EverBound,
+            GlQuery q => q.Target != 0,
             GlRenderbuffer r => r.EverBound,
             GlTexture t => t.Target != 0,
             _ => true,
@@ -62,6 +65,12 @@ internal sealed partial class WebGlContext
             return;
         }
 
+        if (obj is GlTransformFeedback { Active: true })
+        {
+            Fail(Gl.InvalidOperation, "deleteTransformFeedback", "transform feedback is active");
+            return;
+        }
+
         obj.Deleted = true;
         switch (obj)
         {
@@ -81,6 +90,30 @@ internal sealed partial class WebGlContext
                     attrib.Buffer = null;
                 }
 
+                if (_webgl2)
+                {
+                    // The generic and indexed bindings of the current state lose it too (OpenGL ES 3.0, section 2.10.1).
+                    foreach (var target in new[] { Gl.CopyReadBuffer, Gl.CopyWriteBuffer, Gl.PixelPackBuffer, Gl.PixelUnpackBuffer,
+                        Gl.TransformFeedbackBuffer, Gl.UniformBuffer })
+                    {
+                        if (BufferSlot(target) == buffer)
+                        {
+                            BufferSlot(target) = null;
+                        }
+                    }
+
+                    foreach (var bindings in new[] { _uniformBindings, CurrentTransformFeedback.Buffers })
+                    {
+                        for (var i = 0; i < bindings.Length; i++)
+                        {
+                            if (bindings[i].Buffer == buffer)
+                            {
+                                bindings[i] = default;
+                            }
+                        }
+                    }
+                }
+
                 _gl.DeleteBuffer(buffer.Name);
                 break;
             case GlTexture texture:
@@ -94,6 +127,16 @@ internal sealed partial class WebGlContext
                     if (_textureUnits[i].Cube == texture)
                     {
                         _textureUnits[i].Cube = null;
+                    }
+
+                    if (_textureUnits[i].Tex3D == texture)
+                    {
+                        _textureUnits[i].Tex3D = null;
+                    }
+
+                    if (_textureUnits[i].Array == texture)
+                    {
+                        _textureUnits[i].Array = null;
                     }
                 }
 
@@ -113,10 +156,59 @@ internal sealed partial class WebGlContext
                 if (_framebuffer == framebuffer)
                 {
                     _framebuffer = null;
-                    _gl.BindFramebuffer(Gl.Framebuffer, _fbo);
                 }
 
+                if (_readFramebuffer == framebuffer)
+                {
+                    _readFramebuffer = null;
+                }
+
+                RestoreFramebufferBindings();
                 _gl.DeleteFramebuffer(framebuffer.Name);
+                break;
+            case GlVertexArray vertexArray:
+                if (_vertexArray == vertexArray)
+                {
+                    SwitchVertexArray(null);
+                    _gl.BindVertexArray(0);
+                }
+
+                _gl.DeleteVertexArray(vertexArray.Name);
+                break;
+            case GlSampler sampler:
+                for (var i = 0; i < _samplerUnits.Length; i++)
+                {
+                    if (_samplerUnits[i] == sampler)
+                    {
+                        _samplerUnits[i] = null;
+                    }
+                }
+
+                _gl.DeleteSampler(sampler.Name);
+                break;
+            case GlQuery query:
+                foreach (var (slot, active) in _activeQueries.ToList())
+                {
+                    if (active == query)
+                    {
+                        _activeQueries.Remove(slot);
+                        _gl.EndQuery(query.Target);
+                    }
+                }
+
+                _gl.DeleteQuery(query.Name);
+                break;
+            case GlSync sync:
+                _gl.DeleteSync(sync.Handle);
+                break;
+            case GlTransformFeedback feedback:
+                if (_transformFeedback == feedback)
+                {
+                    _transformFeedback = null;
+                    _gl.BindTransformFeedback(0x8E22, 0);
+                }
+
+                _gl.DeleteTransformFeedback(feedback.Name);
                 break;
             case GlShader shader:
                 _gl.DeleteShader(shader.Name);
@@ -127,19 +219,22 @@ internal sealed partial class WebGlContext
         }
     }
 
-    // A deleted image is detached from the bound framebuffer only (GL ES 2.0, section 4.4.5).
+    // A deleted image is detached from the bound framebuffers only (GL ES 2.0, section 4.4.5).
     private void DetachFromFramebuffer(GlObject image)
     {
-        if (_framebuffer is null)
+        foreach (var framebuffer in new[] { _framebuffer, _readFramebuffer }.Distinct())
         {
-            return;
-        }
-
-        foreach (var (point, attachment) in _framebuffer.Attachments.ToList())
-        {
-            if (attachment.Object == image)
+            if (framebuffer is null)
             {
-                _framebuffer.Attachments.Remove(point);
+                continue;
+            }
+
+            foreach (var (point, attachment) in framebuffer.Attachments.ToList())
+            {
+                if (attachment.Object == image)
+                {
+                    framebuffer.Attachments.Remove(point);
+                }
             }
         }
     }
@@ -151,13 +246,20 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (target is not (Gl.ArrayBuffer or Gl.ElementArrayBuffer))
+        if (!IsBufferTarget(target))
         {
             Fail(Gl.InvalidEnum, "bindBuffer", "invalid target");
             return;
         }
 
-        if (buffer is not null)
+        if (buffer is not null && _webgl2)
+        {
+            if (!CheckBufferKind("bindBuffer", target, buffer))
+            {
+                return;
+            }
+        }
+        else if (buffer is not null)
         {
             if (buffer.Target != 0 && buffer.Target != target)
             {
@@ -168,28 +270,21 @@ internal sealed partial class WebGlContext
             buffer.Target = target;
         }
 
-        if (target == Gl.ArrayBuffer)
-        {
-            _arrayBuffer = buffer;
-        }
-        else
-        {
-            _elementBuffer = buffer;
-        }
+        BufferSlot(target) = buffer;
 
         _gl.BindBuffer(target, buffer?.Name ?? 0);
     }
 
     private GlBuffer? BoundBuffer(int target, string function, out bool valid)
     {
-        valid = target is Gl.ArrayBuffer or Gl.ElementArrayBuffer;
+        valid = IsBufferTarget(target);
         if (!valid)
         {
             Fail(Gl.InvalidEnum, function, "invalid target");
             return null;
         }
 
-        var buffer = target == Gl.ArrayBuffer ? _arrayBuffer : _elementBuffer;
+        var buffer = BufferSlot(target);
         if (buffer is null)
         {
             valid = false;
@@ -225,7 +320,7 @@ internal sealed partial class WebGlContext
         }
 
         byte[]? shadow = null;
-        if (target == Gl.ElementArrayBuffer)
+        if (buffer.Target == Gl.ElementArrayBuffer)
         {
             try
             {
@@ -256,7 +351,9 @@ internal sealed partial class WebGlContext
     private const int ZeroChunk = 1 << 20;
 
     private bool CheckUsage(int usage) =>
-        usage is Gl.StreamDraw or Gl.StaticDraw or Gl.DynamicDraw || Fail(Gl.InvalidEnum, "bufferData", "invalid usage");
+        usage is Gl.StreamDraw or Gl.StaticDraw or Gl.DynamicDraw
+        || (_webgl2 && usage is Gl.StreamRead or Gl.StreamCopy or Gl.StaticRead or Gl.StaticCopy or Gl.DynamicRead or Gl.DynamicCopy)
+        || Fail(Gl.InvalidEnum, "bufferData", "invalid usage");
 
     public void BufferData(int target, ReadOnlySpan<byte> data, int usage)
     {
@@ -279,7 +376,7 @@ internal sealed partial class WebGlContext
         _gl.BufferData(target, data.Length, data, usage);
         buffer.Size = data.Length;
         buffer.Usage = usage;
-        buffer.Shadow = target == Gl.ElementArrayBuffer ? data.ToArray() : null;
+        buffer.Shadow = buffer.Target == Gl.ElementArrayBuffer ? data.ToArray() : null;
     }
 
     public void BufferSubData(int target, long offset, ReadOnlySpan<byte> data)
@@ -342,7 +439,7 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (target != Gl.Framebuffer)
+        if (!IsFramebufferTarget(target))
         {
             Fail(Gl.InvalidEnum, "bindFramebuffer", "invalid target");
             return;
@@ -353,7 +450,16 @@ internal sealed partial class WebGlContext
             framebuffer.EverBound = true;
         }
 
-        _framebuffer = framebuffer;
+        if (target != Gl.ReadFramebuffer)
+        {
+            _framebuffer = framebuffer;
+        }
+
+        if (target != Gl.DrawFramebuffer)
+        {
+            _readFramebuffer = framebuffer;
+        }
+
         _gl.BindFramebuffer(target, framebuffer?.Name ?? _fbo);
     }
 
@@ -381,40 +487,61 @@ internal sealed partial class WebGlContext
 
     public void RenderbufferStorage(int target, int internalformat, int width, int height)
     {
-        if (!Begin())
+        if (Begin())
         {
-            return;
+            RenderbufferStorage("renderbufferStorage", target, 0, internalformat, width, height);
         }
+    }
 
+    private void RenderbufferStorage(string function, int target, int samples, int internalformat, int width, int height)
+    {
         if (target != Gl.Renderbuffer)
         {
-            Fail(Gl.InvalidEnum, "renderbufferStorage", "invalid target");
+            Fail(Gl.InvalidEnum, function, "invalid target");
             return;
         }
 
         if (_renderbuffer is null)
         {
-            Fail(Gl.InvalidOperation, "renderbufferStorage", "no bound renderbuffer");
+            Fail(Gl.InvalidOperation, function, "no bound renderbuffer");
             return;
         }
 
-        if (internalformat is not (Gl.Rgba4 or Gl.Rgb565 or Gl.Rgb5A1 or Gl.DepthComponent16 or Gl.StencilIndex8 or Gl.DepthStencil))
+        var valid = internalformat is Gl.Rgba4 or Gl.Rgb565 or Gl.Rgb5A1 or Gl.DepthComponent16 or Gl.StencilIndex8 or Gl.DepthStencil
+            || (_webgl2 && ((IsColorRenderable(internalformat) && !IsUnsized(internalformat))
+                || internalformat is Gl.DepthComponent24 or Gl.DepthComponent32F or Gl.Depth24Stencil8 or Gl.Depth32FStencil8));
+        if (!valid)
         {
-            Fail(Gl.InvalidEnum, "renderbufferStorage", "invalid internalformat");
+            Fail(Gl.InvalidEnum, function, "invalid internalformat");
             return;
         }
 
-        if (width < 0 || height < 0 || width > _maxRenderbufferSize || height > _maxRenderbufferSize)
+        if (width < 0 || height < 0 || width > _maxRenderbufferSize || height > _maxRenderbufferSize || samples < 0)
         {
-            Fail(Gl.InvalidValue, "renderbufferStorage", "size out of range");
+            Fail(Gl.InvalidValue, function, "size out of range");
+            return;
+        }
+
+        if (samples > 0 && (FormatClass(internalformat) is 'i' or 'u' || samples > GetInt(Gl.MaxSamples, 4)))
+        {
+            Fail(Gl.InvalidOperation, function, "samples out of range");
             return;
         }
 
         // WebGL's DEPTH_STENCIL is the driver's packed format.
-        _gl.RenderbufferStorage(target, internalformat == Gl.DepthStencil ? (_packedDepthStencil ? Gl.Depth24Stencil8Oes : Gl.DepthComponent16) : internalformat,
-            width, height);
+        var driverFormat = internalformat == Gl.DepthStencil ? (_packedDepthStencil ? Gl.Depth24Stencil8Oes : Gl.DepthComponent16) : internalformat;
+        if (samples > 0)
+        {
+            _gl.RenderbufferStorageMultisample(target, samples, driverFormat, width, height);
+        }
+        else
+        {
+            _gl.RenderbufferStorage(target, driverFormat, width, height);
+        }
+
         _renderbuffer.Width = width;
         _renderbuffer.Height = height;
+        _renderbuffer.Samples = samples;
         _renderbuffer.InternalFormat = internalformat;
         _renderbuffer.Initialized = false;
     }
@@ -456,8 +583,9 @@ internal sealed partial class WebGlContext
         }
     }
 
-    private static bool IsAttachmentPoint(int attachment) =>
-        attachment is Gl.ColorAttachment0 or Gl.DepthAttachment or Gl.StencilAttachment or Gl.DepthStencilAttachment;
+    private bool IsAttachmentPoint(int attachment) =>
+        attachment is Gl.ColorAttachment0 or Gl.DepthAttachment or Gl.StencilAttachment or Gl.DepthStencilAttachment
+        || (_webgl2 && attachment > Gl.ColorAttachment0 && attachment < Gl.ColorAttachment0 + _maxColorAttachments);
 
     public void FramebufferRenderbuffer(int target, int attachment, int renderbufferTarget, IWebGlObject? value)
     {
@@ -466,19 +594,19 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (target != Gl.Framebuffer || renderbufferTarget != Gl.Renderbuffer || !IsAttachmentPoint(attachment))
+        if (!IsFramebufferTarget(target) || renderbufferTarget != Gl.Renderbuffer || !IsAttachmentPoint(attachment))
         {
             Fail(Gl.InvalidEnum, "framebufferRenderbuffer", "invalid target or attachment");
             return;
         }
 
-        if (_framebuffer is null)
+        if (FramebufferFor(target) is not { } framebuffer)
         {
             Fail(Gl.InvalidOperation, "framebufferRenderbuffer", "no framebuffer bound");
             return;
         }
 
-        SetAttachment(attachment, renderbuffer is null ? null : new GlAttachment(renderbuffer, 0, 0));
+        SetAttachment(framebuffer, attachment, renderbuffer is null ? null : new GlAttachment(renderbuffer, 0, 0));
         var name = renderbuffer?.Name ?? 0;
         if (attachment == Gl.DepthStencilAttachment)
         {
@@ -498,40 +626,51 @@ internal sealed partial class WebGlContext
             return;
         }
 
-        if (target != Gl.Framebuffer || !IsAttachmentPoint(attachment)
+        if (!IsFramebufferTarget(target) || !IsAttachmentPoint(attachment)
             || textarget is not (Gl.Texture2D or (>= Gl.TextureCubeMapPositiveX and <= Gl.TextureCubeMapNegativeZ)))
         {
             Fail(Gl.InvalidEnum, "framebufferTexture2D", "invalid target or attachment");
             return;
         }
 
-        if (level != 0)
+        // WebGL 2 attaches any mipmap level (OpenGL ES 3.0, section 4.4.2.4).
+        if (_webgl2 ? level < 0 || level > Math.Log2(_maxTextureSize) : level != 0)
         {
-            Fail(Gl.InvalidValue, "framebufferTexture2D", "level not 0");
+            Fail(Gl.InvalidValue, "framebufferTexture2D", _webgl2 ? "level out of range" : "level not 0");
             return;
         }
 
-        if (_framebuffer is null)
+        if (FramebufferFor(target) is not { } framebuffer)
         {
             Fail(Gl.InvalidOperation, "framebufferTexture2D", "no framebuffer bound");
             return;
         }
 
-        SetAttachment(attachment, texture is null ? null : new GlAttachment(texture, textarget, level));
+        if (_webgl2 && texture is not null && texture.Target != (textarget == Gl.Texture2D ? Gl.Texture2D : Gl.TextureCubeMap))
+        {
+            Fail(Gl.InvalidOperation, "framebufferTexture2D", "textarget does not match the texture's target");
+            return;
+        }
+
+        SetAttachment(framebuffer, attachment, texture is null ? null : new GlAttachment(texture, textarget, level));
         _gl.FramebufferTexture2D(target, attachment == Gl.DepthStencilAttachment ? Gl.DepthAttachment : attachment, textarget,
             texture?.Name ?? 0, level);
     }
 
-    // WebGL 1.0, section 6.6: DEPTH_STENCIL_ATTACHMENT is its own attachment point beside DEPTH and STENCIL.
-    private void SetAttachment(int attachment, GlAttachment? value)
+    // WebGL 1.0, section 6.6: DEPTH_STENCIL_ATTACHMENT is its own attachment point beside DEPTH and STENCIL. In WebGL 2 it
+    // sets both DEPTH and STENCIL (OpenGL ES 3.0, section 4.4.2).
+    private void SetAttachment(GlFramebuffer framebuffer, int attachment, GlAttachment? value)
     {
-        if (value is { } attached)
+        foreach (var point in _webgl2 && attachment == Gl.DepthStencilAttachment ? [Gl.DepthAttachment, Gl.StencilAttachment] : new[] { attachment })
         {
-            _framebuffer!.Attachments[attachment] = attached;
-        }
-        else
-        {
-            _framebuffer!.Attachments.Remove(attachment);
+            if (value is { } attached)
+            {
+                framebuffer.Attachments[point] = attached;
+            }
+            else
+            {
+                framebuffer.Attachments.Remove(point);
+            }
         }
     }
 
@@ -542,19 +681,34 @@ internal sealed partial class WebGlContext
             return null;
         }
 
-        if (target != Gl.Framebuffer || !IsAttachmentPoint(attachment))
+        if (!IsFramebufferTarget(target) || !IsAttachmentPoint(attachment))
         {
             Fail(Gl.InvalidEnum, "getFramebufferAttachmentParameter", "invalid target or attachment");
             return null;
         }
 
-        if (_framebuffer is null)
+        if (FramebufferFor(target) is not { } framebuffer)
         {
             Fail(Gl.InvalidOperation, "getFramebufferAttachmentParameter", "no framebuffer bound");
             return null;
         }
 
-        _framebuffer.Attachments.TryGetValue(attachment, out var attached);
+        GlAttachment attached;
+        if (_webgl2 && attachment == Gl.DepthStencilAttachment)
+        {
+            framebuffer.Attachments.TryGetValue(Gl.DepthAttachment, out attached);
+            framebuffer.Attachments.TryGetValue(Gl.StencilAttachment, out var stencil);
+            if (attached.Object != stencil.Object)
+            {
+                Fail(Gl.InvalidOperation, "getFramebufferAttachmentParameter", "different objects are bound to DEPTH and STENCIL");
+                return null;
+            }
+        }
+        else
+        {
+            framebuffer.Attachments.TryGetValue(attachment, out attached);
+        }
+
         switch (pname)
         {
             case Gl.FramebufferAttachmentObjectType:
@@ -564,7 +718,14 @@ internal sealed partial class WebGlContext
             case Gl.FramebufferAttachmentTextureLevel when attached.Object is GlTexture:
                 return attached.Level;
             case Gl.FramebufferAttachmentTextureCubeMapFace when attached.Object is GlTexture:
-                return attached.TexTarget == Gl.Texture2D ? 0 : attached.TexTarget;
+                return attached.TexTarget is >= Gl.TextureCubeMapPositiveX and <= Gl.TextureCubeMapNegativeZ ? attached.TexTarget : 0;
+            case Gl.FramebufferAttachmentTextureLayer when _webgl2 && attached.Object is GlTexture:
+                return attached.Layer;
+            case >= 0x8210 and <= 0x8217 when _webgl2 && attached.Object is not null:
+                // COLOR_ENCODING, COMPONENT_TYPE and the component sizes come from the driver.
+                Span<int> driverValue = stackalloc int[1];
+                _gl.GetFramebufferAttachmentParameteriv(target, attachment, pname, driverValue);
+                return driverValue[0];
             default:
                 Fail(Gl.InvalidEnum, "getFramebufferAttachmentParameter", "invalid parameter name");
                 return null;
@@ -578,24 +739,29 @@ internal sealed partial class WebGlContext
             return 0;
         }
 
-        if (target != Gl.Framebuffer)
+        if (!IsFramebufferTarget(target))
         {
             Fail(Gl.InvalidEnum, "checkFramebufferStatus", "invalid target");
             return 0;
         }
 
-        return FramebufferStatus();
+        return FramebufferStatus(FramebufferFor(target), target);
     }
 
     /// <summary>The bound framebuffer's completeness: WebGL's own rules first (WebGL 1.0, section 6.6), then the driver's.</summary>
-    private int FramebufferStatus()
+    private int FramebufferStatus(GlFramebuffer? framebuffer, int target = Gl.Framebuffer)
     {
-        if (_framebuffer is null)
+        if (framebuffer is null)
         {
             return Gl.FramebufferComplete;
         }
 
-        var attachments = _framebuffer.Attachments;
+        if (_webgl2)
+        {
+            return FramebufferStatus2(framebuffer, target);
+        }
+
+        var attachments = framebuffer.Attachments;
         if (attachments.Count == 0)
         {
             return Gl.FramebufferIncompleteMissingAttachment;
@@ -652,22 +818,33 @@ internal sealed partial class WebGlContext
 
     // Draws, clears, reads and copies need a complete framebuffer; its renderbuffers whose storage was never written are
     // cleared first, so no page reads what the driver's memory held (WebGL 1.0, section 4.1).
-    private bool CheckFramebuffer(string function)
+    private bool CheckFramebuffer(string function) => CheckFramebuffer(function, _framebuffer);
+
+    private bool CheckFramebuffer(string function, GlFramebuffer? framebuffer)
     {
-        if (FramebufferStatus() != Gl.FramebufferComplete)
+        if (FramebufferStatus(framebuffer, framebuffer == _framebuffer ? Gl.DrawFramebuffer : Gl.ReadFramebuffer) != Gl.FramebufferComplete)
         {
             return Fail(Gl.InvalidFramebufferOperation, function, "framebuffer incomplete");
         }
 
-        if (_framebuffer is null)
+        if (framebuffer is null)
         {
             return true;
         }
 
         var mask = 0;
-        foreach (var (point, attachment) in _framebuffer.Attachments)
+        List<int>? colors = null;
+        // Taken first: in WebGL 2 one depth-stencil renderbuffer sits at DEPTH and at STENCIL.
+        foreach (var (point, attachment) in framebuffer.Attachments.Where(a => a.Value.Object is GlRenderbuffer { Initialized: false }).ToList())
         {
-            if (attachment.Object is GlRenderbuffer { Initialized: false } renderbuffer)
+            if (_webgl2 && point != Gl.ColorAttachment0 && point >= Gl.ColorAttachment0 && attachment.Object is GlRenderbuffer other)
+            {
+                (colors ??= []).Add(point - Gl.ColorAttachment0);
+                other.Initialized = true;
+                continue;
+            }
+
+            if (attachment.Object is GlRenderbuffer renderbuffer)
             {
                 mask |= point switch
                 {
@@ -680,11 +857,129 @@ internal sealed partial class WebGlContext
             }
         }
 
+        if (_webgl2 && (mask & Gl.ColorBufferBit) != 0)
+        {
+            // In WebGL 2 every color attachment is cleared by its draw buffer slot, with the clearBuffer of its kind.
+            (colors ??= []).Add(0);
+            mask &= ~Gl.ColorBufferBit;
+        }
+
         if (mask != 0)
         {
-            ClearWithDefaults(_framebuffer.Name, mask);
+            ClearWithDefaults(framebuffer.Name, mask);
+        }
+
+        if (colors is not null)
+        {
+            ClearColorAttachments(framebuffer, colors);
         }
 
         return true;
+    }
+
+    /// <summary>WebGL 2's completeness rules (WebGL 2.0, section 5.35; OpenGL ES 3.0, section 4.4.4), then the driver's.</summary>
+    private int FramebufferStatus2(GlFramebuffer framebuffer, int target)
+    {
+        var attachments = framebuffer.Attachments;
+        if (attachments.Count == 0)
+        {
+            return Gl.FramebufferIncompleteMissingAttachment;
+        }
+
+        if (attachments.TryGetValue(Gl.DepthAttachment, out var depth) && attachments.TryGetValue(Gl.StencilAttachment, out var stencil)
+            && depth.Object != stencil.Object)
+        {
+            return Gl.FramebufferUnsupported;
+        }
+
+        int? samples = null;
+        foreach (var (point, attachment) in attachments)
+        {
+            var format = AttachmentFormat(attachment);
+            int width, height;
+            switch (attachment.Object)
+            {
+                case GlRenderbuffer renderbuffer:
+                    (width, height) = (renderbuffer.Width, renderbuffer.Height);
+                    break;
+                case GlTexture texture when texture.Levels.TryGetValue((attachment.TexTarget, attachment.Level), out var image):
+                    (width, height) = (image.Width, image.Height);
+                    if (texture.Images3.TryGetValue((attachment.TexTarget, attachment.Level), out var image3) && attachment.Layer >= image3.Depth
+                        && Is3DTarget(texture.Target))
+                    {
+                        return Gl.FramebufferIncompleteAttachment;
+                    }
+
+                    break;
+                default:
+                    return Gl.FramebufferIncompleteAttachment;
+            }
+
+            var cls = FormatClass(format);
+            var formatFits = point switch
+            {
+                Gl.DepthAttachment => cls is 'd' or 's' || format == Gl.DepthStencil,
+                Gl.StencilAttachment => cls is 's' or 'x' || format == Gl.DepthStencil,
+                Gl.DepthStencilAttachment => cls == 's' || format == Gl.DepthStencil,
+                _ => IsColorRenderable(format),
+            };
+            if (!formatFits || width == 0 || height == 0)
+            {
+                return Gl.FramebufferIncompleteAttachment;
+            }
+
+            if (attachment.Object is GlRenderbuffer)
+            {
+                var count = ((GlRenderbuffer)attachment.Object).Samples;
+                if (samples is { } known && known != count)
+                {
+                    return Gl.FramebufferIncompleteMultisample;
+                }
+
+                samples = count;
+            }
+        }
+
+        return _gl.CheckFramebufferStatus(target == Gl.ReadFramebuffer ? Gl.ReadFramebuffer : Gl.DrawFramebuffer) is var driver and not 0
+            ? driver : Gl.FramebufferComplete;
+    }
+
+    // Zeros the color attachments at these indices (their storage was never written), each through clearBuffer of its kind
+    // with only its draw buffer set, then restores the framebuffer's draw buffers, the masks and the scissor test.
+    private void ClearColorAttachments(GlFramebuffer framebuffer, List<int> indices)
+    {
+        Span<byte> colorMask = stackalloc byte[4];
+        _gl.GetBooleanv(Gl.ColorWritemask, colorMask);
+        var scissor = _gl.IsEnabled(Gl.ScissorTest);
+        _gl.BindFramebuffer(Gl.DrawFramebuffer, framebuffer.Name);
+        _gl.Disable(Gl.ScissorTest);
+        _gl.ColorMask(true, true, true, true);
+        foreach (var index in indices)
+        {
+            var buffers = new int[index + 1];
+            buffers[index] = Gl.ColorAttachment0 + index;
+            _gl.DrawBuffers(buffers);
+            switch (FormatClass(AttachmentFormat(framebuffer.Attachments[Gl.ColorAttachment0 + index])))
+            {
+                case 'i':
+                    _gl.ClearBufferiv(Gl.ColorName, index, [0, 0, 0, 0]);
+                    break;
+                case 'u':
+                    _gl.ClearBufferuiv(Gl.ColorName, index, [0, 0, 0, 0]);
+                    break;
+                default:
+                    _gl.ClearBufferfv(Gl.ColorName, index, [0, 0, 0, 0]);
+                    break;
+            }
+        }
+
+        _gl.DrawBuffers(framebuffer.DrawBuffers);
+        _gl.ColorMask(colorMask[0] != 0, colorMask[1] != 0, colorMask[2] != 0, colorMask[3] != 0);
+        if (scissor)
+        {
+            _gl.Enable(Gl.ScissorTest);
+        }
+
+        RestoreFramebufferBindings();
     }
 }

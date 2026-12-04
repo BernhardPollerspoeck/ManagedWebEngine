@@ -15,6 +15,8 @@ internal sealed unsafe partial class NativeGles
     private delegate* unmanaged<uint, uint, void> _BindSampler;
     private delegate* unmanaged<uint, int, int, void> _SamplerParameteri;
     private delegate* unmanaged<uint, int, float, void> _SamplerParameterf;
+    private delegate* unmanaged<uint, int, int*, void> _GetSamplerParameteriv;
+    private delegate* unmanaged<uint, int, float*, void> _GetSamplerParameterfv;
     private delegate* unmanaged<int, uint, void> _BeginQuery, _BindTransformFeedback;
     private delegate* unmanaged<int, void> _EndQuery, _BeginTransformFeedback, _ReadBuffer;
     private delegate* unmanaged<uint, int, uint*, void> _GetQueryObjectuiv;
@@ -74,6 +76,8 @@ internal sealed unsafe partial class NativeGles
         _BindSampler = (delegate* unmanaged<uint, uint, void>)load("glBindSampler");
         _SamplerParameteri = (delegate* unmanaged<uint, int, int, void>)load("glSamplerParameteri");
         _SamplerParameterf = (delegate* unmanaged<uint, int, float, void>)load("glSamplerParameterf");
+        _GetSamplerParameteriv = (delegate* unmanaged<uint, int, int*, void>)load("glGetSamplerParameteriv");
+        _GetSamplerParameterfv = (delegate* unmanaged<uint, int, float*, void>)load("glGetSamplerParameterfv");
         _GenQueries = (delegate* unmanaged<int, uint*, void>)load("glGenQueries");
         _DeleteQueries = (delegate* unmanaged<int, uint*, void>)load("glDeleteQueries");
         _BeginQuery = (delegate* unmanaged<int, uint, void>)load("glBeginQuery");
@@ -171,6 +175,20 @@ internal sealed unsafe partial class NativeGles
     public override void SamplerParameteri(uint sampler, int pname, int param) => _SamplerParameteri(sampler, pname, param);
 
     public override void SamplerParameterf(uint sampler, int pname, float param) => _SamplerParameterf(sampler, pname, param);
+
+    public override int GetSamplerParameteri(uint sampler, int pname)
+    {
+        int value = 0;
+        _GetSamplerParameteriv(sampler, pname, &value);
+        return value;
+    }
+
+    public override float GetSamplerParameterf(uint sampler, int pname)
+    {
+        float value = 0;
+        _GetSamplerParameterfv(sampler, pname, &value);
+        return value;
+    }
 
     public override uint GenQuery() => Gen(_GenQueries);
 

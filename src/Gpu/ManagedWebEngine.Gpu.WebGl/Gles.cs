@@ -479,6 +479,10 @@ internal abstract class Gles
     {
     }
 
+    public virtual int GetSamplerParameteri(uint sampler, int pname) => 0;
+
+    public virtual float GetSamplerParameterf(uint sampler, int pname) => 0;
+
     public virtual uint GenQuery() => 0;
 
     public virtual void DeleteQuery(uint name)
