@@ -575,7 +575,8 @@ internal static class ModuleDecoder
         }
 
         var usesExpressions = (flags & 4) != 0;
-        var type = WasmValueType.FuncRef;
+        // Function indices are (ref func) (WebAssembly 3.0), expressions without a type funcref.
+        var type = usesExpressions ? WasmValueType.FuncRef : WasmValueType.Ref(WasmHeapType.Func, false);
         if ((flags & 3) != 0)
         {
             if (usesExpressions)

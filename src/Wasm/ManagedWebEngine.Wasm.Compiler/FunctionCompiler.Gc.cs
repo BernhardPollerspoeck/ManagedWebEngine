@@ -390,7 +390,8 @@ internal sealed partial class FunctionCompiler
                     throw Invalid("type mismatch");
                 }
 
-                Push(actual is { } value ? Abstract(to, value.Nullable) : null);
+                // Unreachable code: the bottom type stays in its hierarchy (non-null, so it matches either nullability).
+                Push(Abstract(to, actual is { } value && value.Nullable));
                 break;
             }
 

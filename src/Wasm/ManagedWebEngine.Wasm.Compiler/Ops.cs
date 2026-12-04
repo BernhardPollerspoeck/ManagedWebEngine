@@ -249,7 +249,7 @@ internal static unsafe partial class Ops
         var elements = t.Elements;
         if ((uint)index >= (uint)elements.Length)
         {
-            Trap(WasmTrapKind.TableOutOfBounds);
+            throw new WasmRuntimeError(WasmTrapKind.TableOutOfBounds, "undefined element");
         }
 
         var function = elements[index] as WasmFunction;
@@ -273,22 +273,18 @@ internal static unsafe partial class Ops
     {
         if (function is null)
         {
-            Trap(WasmTrapKind.NullReference);
+            throw new WasmRuntimeError(WasmTrapKind.NullReference, "null function reference");
         }
 
         return ((WasmFunction)function).Typed;
     }
 
     /// <summary>ref.as_non_null: the reference itself; a null reference traps.</summary>
-    public static object NonNull(object? reference)
-    {
-        if (reference is null)
-        {
-            Trap(WasmTrapKind.NullReference);
-        }
+    public static object NonNull(object? reference) => reference ?? NullReference();
 
-        return reference;
-    }
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static object NullReference() => throw new WasmRuntimeError(WasmTrapKind.NullReference, "null reference");
 
     // Globals.
 

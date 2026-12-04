@@ -178,6 +178,12 @@ internal static class ModuleTypes
     /// <summary>The run-time type of a host function.</summary>
     public static Rtt HostRtt(WasmFunctionType type) => new(HostKey(type), CompositeKind.Func, [], null);
 
+    /// <summary>
+    /// The bottom reference type of validation: what ref.as_non_null and br_on_null leave of an unknown operand in
+    /// unreachable code. It is a reference (so a number does not match it) below every reference type.
+    /// </summary>
+    public static readonly WasmValueType BottomReference = WasmValueType.Ref(new WasmHeapType((WasmHeapKind)0xFF), false);
+
     /// <summary>Throws "unknown type" when a reference type names a type index the module does not have.</summary>
     public static void Check(ModuleInfo module, WasmValueType type, int offset)
     {
@@ -213,6 +219,11 @@ internal static class ModuleTypes
 
     public static bool HeapMatches(WasmHeapType actual, Rtt[]? actualTypes, WasmHeapType expected, Rtt[]? expectedTypes)
     {
+        if (actual == BottomReference.Heap)
+        {
+            return true;
+        }
+
         if (expected.Kind == WasmHeapKind.Concrete)
         {
             if (expectedTypes is null || expected.TypeIndex >= expectedTypes.Length)
@@ -259,7 +270,8 @@ internal static class ModuleTypes
         WasmHeapKind.Func or WasmHeapKind.NoFunc => WasmHeapKind.Func,
         WasmHeapKind.Extern or WasmHeapKind.NoExtern => WasmHeapKind.Extern,
         WasmHeapKind.Exn => WasmHeapKind.Exn,
-        _ => WasmHeapKind.Any,
+        WasmHeapKind.Any or WasmHeapKind.Eq or WasmHeapKind.I31 or WasmHeapKind.Struct or WasmHeapKind.Array or WasmHeapKind.None => WasmHeapKind.Any,
+        _ => heap.Kind,
     };
 
     /// <summary>Whether a value type has a default value (numbers and nullable references): locals without one need initialising.</summary>

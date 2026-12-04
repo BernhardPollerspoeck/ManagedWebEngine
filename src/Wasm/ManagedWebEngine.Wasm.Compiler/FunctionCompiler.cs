@@ -782,8 +782,20 @@ internal sealed partial class FunctionCompiler
                         throw Invalid("type mismatch");
                     }
 
-                    PopLabel(target);
-                    foreach (var type in target.LabelTypes)
+                    // The values stay as they were popped: a bottom value (unreachable code) meets every label's types.
+                    var popped = new WasmValueType?[target.LabelTypes.Length];
+                    for (var i = popped.Length - 1; i >= 0; i--)
+                    {
+                        var actual = PopAny();
+                        if (actual is { } known && !ModuleTypes.Matches(_module, known, target.LabelTypes[i]))
+                        {
+                            throw Invalid("type mismatch");
+                        }
+
+                        popped[i] = actual;
+                    }
+
+                    foreach (var type in popped)
                     {
                         Push(type);
                     }
@@ -942,7 +954,7 @@ internal sealed partial class FunctionCompiler
                 var emit = Emitting;
                 var height = _stack.Count - 1;
                 var type = PopReference();
-                Push(type is { } known ? WasmValueType.Ref(known.Heap, false) : null);
+                Push(type is { } known ? WasmValueType.Ref(known.Heap, false) : ModuleTypes.BottomReference);
                 if (emit)
                 {
                     Load(height, WasmValueType.FuncRef);
@@ -966,7 +978,7 @@ internal sealed partial class FunctionCompiler
                     Push(labelType);
                 }
 
-                Push(type is { } known ? WasmValueType.Ref(known.Heap, false) : null);
+                Push(type is { } known ? WasmValueType.Ref(known.Heap, false) : ModuleTypes.BottomReference);
                 if (emit)
                 {
                     var skip = IL.DefineLabel();
