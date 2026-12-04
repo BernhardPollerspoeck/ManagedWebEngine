@@ -1,6 +1,7 @@
 using System.Globalization;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Layout.Multicol;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
 
@@ -16,6 +17,7 @@ public sealed class LayoutDispatcher : ILayoutContext
 {
     private readonly FormattingContextSet _contexts;
     private readonly Dictionary<Box, float> _gutters = [];
+    private MulticolFormattingContext? _multicol;
 
     public LayoutDispatcher(FormattingContextSet contexts, IFontSystem fonts, ITextShaper shaper, ILineBreaker lineBreaker,
         LayoutEnvironment environment)
@@ -198,6 +200,7 @@ public sealed class LayoutDispatcher : ILayoutContext
             laidOut.Box, style, laidOut.Border, padding, laidOut.Children, laidOut.ClipsOverflow, laidOut.Background)
         {
             IsScrollContainer = true,
+            ColumnRules = laidOut.ColumnRules,
             VerticalScrollbarWidth = style.OverflowY == Overflow.Hidden ? 0 : vertical,
             HorizontalScrollbarHeight = bar,
             ScrollableOverflow = laidOut.ScrollableOverflow,
@@ -276,6 +279,10 @@ public sealed class LayoutDispatcher : ILayoutContext
 
     private IFormattingContext ContextOf(Box child) => child.ContentFormattingContext switch
     {
+        // A block container with column-count or column-width is a multi-column container (CSS Multicol 1, 2); the multicol
+        // context lays its contents out with the block or inline context and splits them into columns.
+        FormattingContextKind.Block or FormattingContextKind.Inline when child is BlockContainerBox { Style.IsMulticolContainer: true }
+            => _multicol ??= new MulticolFormattingContext(_contexts),
         FormattingContextKind.Block => _contexts.Block,
         FormattingContextKind.Inline => _contexts.Inline,
         FormattingContextKind.Flex => _contexts.Flex,

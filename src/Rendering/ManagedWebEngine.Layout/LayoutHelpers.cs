@@ -232,6 +232,7 @@ internal static class LayoutHelpers
         {
             IsScrollContainer = fragment.IsScrollContainer,
             ScrollableOverflow = fragment.ScrollableOverflow,
+            ColumnRules = fragment.ColumnRules,
             VerticalScrollbarWidth = fragment.VerticalScrollbarWidth,
             HorizontalScrollbarHeight = fragment.HorizontalScrollbarHeight,
         };
@@ -265,6 +266,7 @@ internal static class LayoutHelpers
             VerticalScrollbarWidth = fragment.VerticalScrollbarWidth,
             HorizontalScrollbarHeight = fragment.HorizontalScrollbarHeight,
             ScrollableOverflow = ScrollableOverflowOf(fragment),
+            ColumnRules = fragment.ColumnRules,
         };
 
     /// <summary>

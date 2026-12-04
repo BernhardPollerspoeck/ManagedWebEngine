@@ -95,6 +95,7 @@ internal static class PositionedLayout
                 box.Border, box.Padding, placed, box.ClipsOverflow, box.Background)
             {
                 IsScrollContainer = box.IsScrollContainer,
+                ColumnRules = box.ColumnRules,
                 VerticalScrollbarWidth = box.VerticalScrollbarWidth,
                 HorizontalScrollbarHeight = box.HorizontalScrollbarHeight,
                 ScrollableOverflow = box.ScrollableOverflow,

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Multicol: newspaper article with a spanning headline, column rules and a figure</title>
+<style>
+  body { margin: 0; font-family: serif; background: #fbf8f1; color: #222; }
+  .paper { margin: 24px; padding: 16px 20px; background: #fff; border: 1px solid #d8d2c4; }
+  .masthead { margin: 0 0 12px; padding-bottom: 8px; border-bottom: 3px double #222; font: bold 30px sans-serif; text-align: center; }
+  article {
+    columns: 3 200px;
+    column-gap: 28px;
+    column-rule: 1px solid #b8b0a0;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  article h2 { column-span: all; margin: 4px 0 12px; font: bold 24px sans-serif; color: #7a1f1f; }
+  article p { margin: 0 0 10px; text-align: justify; }
+  .lead { font-weight: bold; }
+  figure { break-inside: avoid; margin: 0 0 10px; padding: 6px; background: #eef1f5; border: 1px solid #c9d1dc; }
+  .photo { height: 90px; background: linear-gradient(135deg, #5b7fa6, #a9c2dc); }
+  figcaption { margin-top: 4px; font: italic 12px sans-serif; color: #445; }
+  .more { column-span: all; margin: 12px 0 0; padding: 6px 8px; background: #f2ede2; font: 13px sans-serif; }
+</style>
+</head>
+<body>
+<div class="paper">
+  <div class="masthead">The Managed Gazette</div>
+  <article>
+    <h2>City council approves the new riverside park after a long debate</h2>
+    <p class="lead">After three hours of discussion the council voted in favour of the riverside park, which will replace
+    the old freight yard by the bridge and open in two years.</p>
+    <p>The plan keeps the brick warehouse at the north end as a market hall and turns the tracks into a long promenade along
+    the water. Trees line both sides, and a wooden pier reaches out over the river for anglers and walkers.</p>
+    <figure><div class="photo"></div><figcaption>The old freight yard seen from the bridge.</figcaption></figure>
+    <p>Residents of the neighbouring streets asked for quiet hours and fewer car parks. The council answered with a bus loop
+    and a bicycle bridge, so most visitors will arrive without a car.</p>
+    <p>Critics pointed to the cost of cleaning the ground, which carried coal and oil for more than a century. The city will
+    pay for it from the sale of two plots on the east bank, and the work starts next spring.</p>
+    <p>The architects promised that the playground, the open lawn and the market hall will be ready first, while the pier
+    and the promenade follow in the second year. A competition for the name of the park opens in June.</p>
+    <p class="more">Continued on page 4: what the park means for the bus timetable, and an interview with the architects.</p>
+    <p>Shops in the old town hope for more visitors on weekends; the market hall will host local farmers twice a week.</p>
+    <p>The vote was twenty-one to nine, with two abstentions.</p>
+  </article>
+</div>
+</body>
+</html>
