@@ -37,11 +37,18 @@ internal static class EngineRunner
         process.ErrorDataReceived += (_, _) => { };
         process.BeginErrorReadLine();
         using var cancel = new CancellationTokenSource(timeout);
+        string? firstError = null;
         try
         {
             while (await process.StandardOutput.ReadLineAsync(cancel.Token) is { } line)
             {
                 var seconds = stopwatch.Elapsed.TotalSeconds;
+                if (line.StartsWith("error\t", StringComparison.Ordinal))
+                {
+                    firstError ??= line[6..];
+                    continue;
+                }
+
                 if (line.StartsWith("ok\t", StringComparison.Ordinal))
                 {
                     await StopAsync(process);
@@ -62,7 +69,7 @@ internal static class EngineRunner
         {
             await StopAsync(process);
             return new WorkloadResult(workload, WorkloadStatus.TimedOut, null, stopwatch.Elapsed.TotalSeconds,
-                $"no result within {timeout.TotalSeconds:0} s");
+                $"no result within {timeout.TotalSeconds:0} s" + (firstError is null ? "" : $"; first console error: {firstError}"));
         }
     }
 
@@ -80,7 +87,8 @@ internal static class EngineRunner
 
     /// <summary>
     /// The child side: loads the workload's page, asks every half second for the result and answers on stdout with
-    /// "ok\t&lt;total ms&gt;" or "fail\t&lt;reason&gt;". A failure names the first console error of the page.
+    /// "ok\t&lt;total ms&gt;" or "fail\t&lt;reason&gt;". A failure names the first console error of the page; that error is also
+    /// written at once ("error\t&lt;text&gt;"), so a workload that times out can name it too.
     /// </summary>
     public static async Task<int> RunWorkerAsync(string url, string workload)
     {
@@ -89,7 +97,11 @@ internal static class EngineRunner
         string line;
         try
         {
-            line = await RunPageAsync(url, workload);
+            line = await RunPageAsync(url, workload, async error =>
+            {
+                await output.WriteLineAsync("error\t" + error.ReplaceLineEndings(" "));
+                await output.FlushAsync();
+            });
         }
         catch (Exception exception)
         {
@@ -101,7 +113,7 @@ internal static class EngineRunner
         return 0;
     }
 
-    private static async Task<string> RunPageAsync(string url, string workload)
+    private static async Task<string> RunPageAsync(string url, string workload, Func<string, Task> reportFirstError)
     {
         await using var connection = HeadlessEngine.Start();
         var page = new PageId(1);
@@ -112,6 +124,7 @@ internal static class EngineRunner
         await connection.SendAsync(new Navigate(page, navigation, url));
         var script = Workloads.ResultScript(workload);
         string? firstError = null;
+        var loaded = false;
         using var stop = new CancellationTokenSource();
         var polling = Task.Run(async () =>
         {
@@ -127,10 +140,15 @@ internal static class EngineRunner
             {
                 switch (message)
                 {
-                    case ConsoleMessage { Level: ConsoleLevel.Error } console:
-                        firstError ??= $"{console.Text} ({console.Source}:{console.Line})";
+                    case ConsoleMessage { Level: ConsoleLevel.Error } console when firstError is null:
+                        firstError = $"{console.Text} ({console.Source}:{console.Line})";
+                        await reportFirstError(firstError);
                         break;
-                    case ScriptEvaluated { Exception: { } exception }:
+                    case LoadStateChanged { State: LoadState.Complete } state when state.Navigation == navigation:
+                        loaded = true;
+                        break;
+                    // Before the document has loaded there may be no realm to evaluate in yet.
+                    case ScriptEvaluated { Exception: { } exception } when loaded:
                         return $"fail\treading the result failed: {exception.Text}";
                     case ScriptEvaluated { Result.Json: { } json } when json != "null":
                         var total = Workloads.ParseTotal(JsonSerializer.Deserialize<string>(json)!);

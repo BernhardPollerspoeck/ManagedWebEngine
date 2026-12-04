@@ -7,7 +7,7 @@ using ManagedWebEngine.Benchmarks.Speedometer;
 using ManagedWebEngine.Conformance.Wpt;
 
 // Speedometer 3 in ManagedWebEngine and in Playwright's Chromium.
-// Usage: <speedometer-folder> <results-folder> [--total-minutes 40] [--workload-seconds 180]
+// Usage: <speedometer-folder> <results-folder> [--total-minutes 45] [--workload-seconds 120]
 //        --engine-worker <url> <workload>   (the child process of one ManagedWebEngine workload)
 if (args is ["--engine-worker", var workerUrl, var workerWorkload])
 {
@@ -15,8 +15,8 @@ if (args is ["--engine-worker", var workerUrl, var workerWorkload])
 }
 
 var positional = new List<string>();
-var totalLimit = TimeSpan.FromMinutes(40);
-var workloadTimeout = TimeSpan.FromSeconds(180);
+var totalLimit = TimeSpan.FromMinutes(45);
+var workloadTimeout = TimeSpan.FromSeconds(120);
 for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
@@ -35,7 +35,7 @@ for (var i = 0; i < args.Length; i++)
 
 if (positional.Count != 2)
 {
-    Console.Error.WriteLine("Usage: <speedometer-folder> <results-folder> [--total-minutes 40] [--workload-seconds 180]");
+    Console.Error.WriteLine("Usage: <speedometer-folder> <results-folder> [--total-minutes 45] [--workload-seconds 120]");
     return 2;
 }
 

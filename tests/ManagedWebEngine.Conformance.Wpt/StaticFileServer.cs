@@ -61,6 +61,12 @@ internal sealed class StaticFileServer : IDisposable
         try
         {
             var path = Path.GetFullPath(Path.Combine(_root, Uri.UnescapeDataString(context.Request.Url!.AbsolutePath).TrimStart('/')));
+            // A folder URL serves its index.html (Speedometer's Perf-Dashboard workload loads "public/v3/").
+            if (Directory.Exists(path))
+            {
+                path = Path.Combine(path, "index.html");
+            }
+
             if (!path.StartsWith(_root, StringComparison.Ordinal) || !File.Exists(path))
             {
                 response.StatusCode = 404;
