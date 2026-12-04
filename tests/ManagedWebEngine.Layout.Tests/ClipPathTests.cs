@@ -6,7 +6,7 @@ using static ManagedWebEngine.Layout.Tests.LayoutHarness;
 
 namespace ManagedWebEngine.Layout.Tests;
 
-/// <summary>clip-path clips hit testing and is painted as a path clip around the box's stacking context; masks too.</summary>
+/// <summary>clip-path clips hit testing and is painted as a path clip around the box's stacking context (inside its opacity, around its filter); masks too.</summary>
 public sealed class ClipPathTests
 {
     private static readonly LengthPercentage Half = new(50, true);
@@ -76,6 +76,8 @@ public sealed class ClipPathTests
             BackgroundColor = new Color(255, 0, 0, 255),
             ClipPath = new ClipPath(new InsetShape(Px10(), Px10(), Px10(), Px10()), ShapeBox.BorderBox),
             MaskLayers = [MaskLayer.Initial with { Image = new Gradient(GradientKind.Linear, false, [new(new Color(0, 0, 0, 255), null), new(new Color(0, 0, 0, 0), null)]) }],
+            Opacity = 0.5f,
+            Filter = [new FilterFunction(FilterKind.Blur, 4)],
         });
 
         var items = new PaintPhase().BuildDisplayList(page.Layout(), new Rect(0, 0, 800, 600)).Items;
@@ -89,6 +91,11 @@ public sealed class ClipPathTests
         var fill = items.ToList().FindIndex(item => item is FillRect { Color.R: 255 });
         Assert.True(clipAt < items.ToList().IndexOf(mask) && items.ToList().IndexOf(mask) < fill);
         Assert.True(fill < items.ToList().FindIndex(item => item is PopMask));
+
+        // Filter first, then clip and mask, then opacity: the filter group is inside the clip and mask, the opacity outside.
+        var order = items.Select(item => item.GetType().Name).Where(name => name is "PushOpacity" or "PushPathClip" or "PushMask" or "PushFilter"
+            or "PopFilter" or "PopMask" or "PopClip" or "PopOpacity").ToList();
+        Assert.Equal(["PushOpacity", "PushPathClip", "PushMask", "PushFilter", "PopFilter", "PopMask", "PopClip", "PopOpacity"], order);
     }
 
     [Fact]
