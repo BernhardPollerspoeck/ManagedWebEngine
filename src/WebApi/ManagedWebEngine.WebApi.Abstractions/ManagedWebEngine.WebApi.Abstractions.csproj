@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.WebApi</RootNamespace>
-    <Description>The web API contracts of ManagedWebEngine: the storage backend of localStorage, one storage area per origin, which the host can fill (e.g. with its own persistence).</Description>
+    <Description>The web API contracts of ManagedWebEngine: the storage backend of localStorage (one storage area per origin), the IndexedDB backend (databases per origin with object stores, indexes, key ranges and transactions), which the host can fill (e.g. with its own persistence), and the cache store behind the Cache API (caches, Cache), per origin.</Description>
   </PropertyGroup>
 </Project>

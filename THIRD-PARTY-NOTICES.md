@@ -43,6 +43,7 @@ versions lists both.
 | `HarfBuzzSharp.NativeAssets.Win32` | 8.3.1.5, 8.3.1.3 | MIT | https://github.com/mono/SkiaSharp | © Microsoft Corporation. All rights reserved. |
 | `Jint` | 4.6.2 | BSD-2-Clause | https://github.com/sebastienros/jint | Sebastien Ros |
 | `MicroCom.Runtime` | 0.11.6 | MIT | https://github.com/kekekeks/MicroCom | Copyright 2021 © Nikita Tsukanov |
+| `Microsoft.DotNet.PlatformAbstractions` | 3.1.6 | MIT | https://github.com/dotnet/core-setup | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Extensions.AI.Abstractions` | 10.11.0 | MIT | https://github.com/dotnet/extensions | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Extensions.Configuration` | 11.0.0 | MIT | https://github.com/dotnet/dotnet | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Extensions.Configuration.Binder` | 11.0.0 | MIT | https://github.com/dotnet/dotnet | © Microsoft Corporation. All rights reserved. |
@@ -52,6 +53,7 @@ versions lists both.
 | `Microsoft.Extensions.Configuration.Json` | 11.0.0 | MIT | https://github.com/dotnet/dotnet | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Extensions.Configuration.UserSecrets` | 11.0.0 | MIT | https://github.com/dotnet/dotnet | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Extensions.DependencyInjection` | 11.0.0 | MIT | https://github.com/dotnet/dotnet | © Microsoft Corporation. All rights reserved. |
+| `Microsoft.Extensions.DependencyModel` | 9.0.9 | MIT | https://github.com/dotnet/runtime | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Extensions.Diagnostics` | 11.0.0 | MIT | https://github.com/dotnet/dotnet | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Extensions.FileProviders.Physical` | 11.0.0 | MIT | https://github.com/dotnet/dotnet | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Extensions.FileSystemGlobbing` | 11.0.0 | MIT | https://github.com/dotnet/dotnet | © Microsoft Corporation. All rights reserved. |
@@ -66,6 +68,10 @@ versions lists both.
 | `ModelContextProtocol` | 2.4.0 | Apache-2.0 | https://github.com/modelcontextprotocol/csharp-sdk | © Model Context Protocol a Series of LF Projects, LLC. |
 | `ModelContextProtocol.Core` | 2.4.0 | Apache-2.0 | https://github.com/modelcontextprotocol/csharp-sdk | © Model Context Protocol a Series of LF Projects, LLC. |
 | `ShimSkiaSharp` | 5.1.1 | MIT | https://github.com/wieslawsoltes/Svg.Skia | Copyright © Wiesław Šoltés 2026 |
+| `Silk.NET.Core` | 2.23.0 | MIT | https://github.com/dotnet/Silk.NET | Copyright (c) 2019-2020 Ultz Limited; Copyright (c) 2021- .NET Foundation and Contributors |
+| `Silk.NET.WebGPU` | 2.23.0 | MIT | https://github.com/dotnet/Silk.NET | Copyright (c) 2019-2020 Ultz Limited; Copyright (c) 2021- .NET Foundation and Contributors |
+| `Silk.NET.WebGPU.Extensions.WGPU` | 2.23.0 | MIT | https://github.com/dotnet/Silk.NET | Copyright (c) 2019-2020 Ultz Limited; Copyright (c) 2021- .NET Foundation and Contributors |
+| `Silk.NET.WebGPU.Native.WGPU` | 2.23.0 | MIT | https://github.com/dotnet/Silk.NET | Copyright (c) 2019-2020 Ultz Limited; Copyright (c) 2021- .NET Foundation and Contributors |
 | `SkiaSharp` | 3.119.4 | MIT | https://github.com/mono/SkiaSharp | © Microsoft Corporation. All rights reserved. |
 | `SkiaSharp.NativeAssets.Linux` | 3.119.4 | MIT | https://github.com/mono/SkiaSharp | © Microsoft Corporation. All rights reserved. |
 | `SkiaSharp.NativeAssets.Linux.NoDependencies` | 3.119.4 | MIT | https://github.com/mono/SkiaSharp | © Microsoft Corporation. All rights reserved. |
@@ -88,6 +94,8 @@ Notes on single rows:
   to Apache-2.0; contributions without relicensing consent stay MIT. Both licences are on the allowed list.
 - `Avalonia.Angle.Windows.Natives`: the package carries ANGLE's BSD-3-Clause text in its `LICENSE` file (the nuspec
   only points at that file; GitHub does not detect an SPDX id for it).
+  Since #1220 `ManagedWebEngine.Gpu.WebGl` references it directly: its `av_libglesv2.dll` is the EGL and GLES of
+  WebGL on Windows (same version as Avalonia.Desktop's dependency).
 - `Microsoft.Extensions.*` and `System.Diagnostics.EventLog` are built from the `dotnet/dotnet` repository
   (MIT, `LICENSE.TXT`); their packages carry their own `THIRD-PARTY-NOTICES.TXT`.
 
@@ -97,7 +105,16 @@ Notes on single rows:
 | --- | --- | --- | --- |
 | Noto Sans (Regular, Bold), Noto Sans Mono (Regular), Noto Sans Hebrew, Noto Sans Arabic: embedded fonts of `ManagedWebEngine.Text.HarfBuzz` | OFL-1.1 | https://github.com/notofonts/latin-greek-cyrillic, https://github.com/notofonts/hebrew, https://github.com/notofonts/arabic | Copyright 2015-2020 Google LLC; Copyright 2022-2024 The Noto Project Authors. The Latin faces are subsets. Licence text: `src/Rendering/ManagedWebEngine.Text.HarfBuzz/Fonts/OFL.txt`, packed into the package under `fonts/`. |
 | Unicode Character Database 16.0.0 data (bidi classes and brackets) in `BidiData.Generated.cs` of `ManagedWebEngine.Text.Unicode` | Unicode-3.0 | https://www.unicode.org/Public/16.0.0/ucd/ | Copyright 1991-2024 Unicode, Inc. https://www.unicode.org/license.txt |
+| wgpu-native (`libwgpu_native.so`, `wgpu_native.dll`) inside `Silk.NET.WebGPU.Native.WGPU`, the WebGPU implementation of `ManagedWebEngine.Gpu.WebGpu` (#1219) | MIT OR Apache-2.0 | https://github.com/gfx-rs/wgpu-native | Copyright (c) 2021 The gfx-rs developers; dual licensed (LICENSE.MIT, LICENSE.APACHE), used under MIT. It is built from wgpu and naga (MIT OR Apache-2.0, https://github.com/gfx-rs/wgpu). |
+| Mesa's EGL and GLES (`libEGL.so.1`, `libGLESv2.so.2`, llvmpipe) for WebGL on Linux (#1220) | MIT | https://gitlab.freedesktop.org/mesa/mesa | Not shipped: the system's libraries, loaded at run time by `ManagedWebEngine.Gpu.WebGl` through own P/Invoke where the machine has them; nothing of Mesa is in the repository or the packages. |
 | Public suffix list of `ManagedWebEngine.Net.Cookies` | none | none | Own small hand-written list of common suffixes. It is not a copy of the Public Suffix List (MPL-2.0), so no notice is needed. |
+
+### System libraries used but not shipped
+
+`ManagedWebEngine.Media.GStreamer` (#1203) calls the system's GStreamer (libgstreamer-1.0, libgstapp-1.0) and its GLib and
+GObject (LGPL-2.1-or-later, https://gstreamer.freedesktop.org) through its own P/Invoke declarations. They are loaded
+dynamically from the operating system at run time, never shipped in a package, and no LGPL binding package is used; the
+codec plugins are whatever the distribution installed.
 
 ### Native libraries inside the SkiaSharp and HarfBuzzSharp native assets
 

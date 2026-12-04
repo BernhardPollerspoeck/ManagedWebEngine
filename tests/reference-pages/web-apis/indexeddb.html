@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>IndexedDB: visits that survive a reload</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #f4f4f8; }
+  #status { position: absolute; left: 20px; top: 20px; width: 260px; height: 80px; background: rgb(255, 0, 0); color: white;
+            display: flex; align-items: center; justify-content: center; text-align: center; }
+  #status.done { background: rgb(0, 128, 0); }
+  #actions { position: absolute; left: 300px; top: 20px; }
+  button { display: block; margin-bottom: 10px; font: 16px sans-serif; padding: 6px 12px; }
+  #result { position: absolute; left: 20px; top: 120px; margin: 0; padding: 0; list-style: none; }
+  #note { position: absolute; left: 20px; top: 230px; margin: 0; color: #444; width: 600px; }
+</style>
+</head>
+<body>
+<!-- An interactive page for testers (#1196): "Count a visit" stores one record in the IndexedDB database "reference-visits"
+     (auto-increment key, an index) and reads every record back; the box turns green with the number of visits stored. The
+     records stay across reloads (and, in the demo window, across restarts), so the number grows. "Delete the database"
+     starts over. The address with #run counts a visit on load (the automated test uses it). -->
+<div id="status">not counted yet</div>
+<div id="actions">
+  <button id="count">Count a visit</button>
+  <button id="delete">Delete the database</button>
+</div>
+<ul id="result"></ul>
+<p id="note">Click "Count a visit", then reload the page and click again: the number of visits stored grows.</p>
+<script>
+  const status = document.getElementById('status');
+  const result = document.getElementById('result');
+  const line = (text) => { result.appendChild(document.createElement('li')).textContent = text; };
+
+  function countVisit() {
+    const open = indexedDB.open('reference-visits', 1);
+    open.onupgradeneeded = () => {
+      const store = open.result.createObjectStore('visits', { keyPath: 'id', autoIncrement: true });
+      store.createIndex('kind', 'kind');
+    };
+    open.onerror = () => { status.textContent = 'open failed: ' + open.error.name; };
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('visits', 'readwrite');
+      const store = tx.objectStore('visits');
+      store.add({ kind: 'visit' });
+      const keys = store.getAllKeys();
+      const visits = store.index('kind').count('visit');
+      tx.oncomplete = () => {
+        db.close();
+        result.textContent = '';
+        line('keys: ' + keys.result.join(', '));
+        line('index "kind" counts ' + visits.result + ' visit' + (visits.result === 1 ? '' : 's'));
+        status.textContent = 'visits stored: ' + keys.result.length;
+        status.classList.add('done');
+        console.log('indexeddb visits ' + keys.result.length);
+      };
+      tx.onabort = () => { status.textContent = 'transaction aborted: ' + (tx.error && tx.error.name); };
+    };
+  }
+
+  document.getElementById('count').addEventListener('click', countVisit);
+  document.getElementById('delete').addEventListener('click', () => {
+    const request = indexedDB.deleteDatabase('reference-visits');
+    request.onsuccess = () => {
+      result.textContent = '';
+      status.textContent = 'database deleted';
+      status.classList.remove('done');
+    };
+  });
+  if (location.hash === '#run') {
+    countVisit();
+  }
+</script>
+</body>
+</html>

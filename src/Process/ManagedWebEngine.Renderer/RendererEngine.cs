@@ -1,6 +1,7 @@
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Gpu.WebGl;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
@@ -50,7 +51,10 @@ internal static class RendererEngine
             Cookies = network.Cookies,
             // localStorage in memory, per renderer process.
             Storage = new MemoryStorageBackend(),
+            IndexedDb = new MemoryIndexedDbBackend(),
             HttpCache = network.Cache,
+            // The Cache API in the renderer's memory: the sandbox gives it no folder to write to.
+            CacheStore = new MemoryCacheStore(),
             LoadFilesThroughHttp = filesThroughNetwork,
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
@@ -66,6 +70,7 @@ internal static class RendererEngine
             Paint = paint,
             Compositor = new LayerCompositor(paint),
             Canvas = new SkiaCanvas2DBackend(),
+            WebGl = WebGlBackend.TryCreate(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),

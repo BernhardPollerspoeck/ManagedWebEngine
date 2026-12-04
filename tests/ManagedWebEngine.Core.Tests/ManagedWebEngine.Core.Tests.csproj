@@ -29,6 +29,9 @@
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Compositor\ManagedWebEngine.Compositor.csproj" />
     <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
+    <!-- The WebGL validation layer over the fake GL of its own tests, for the WebGL bindings test (CanvasTests.cs). -->
+    <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
+    <Compile Include="..\ManagedWebEngine.Gpu.WebGl.Tests\FakeGles.cs" Link="FakeGles.cs" />
     <ProjectReference Include="..\..\src\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
   </ItemGroup>
 </Project>

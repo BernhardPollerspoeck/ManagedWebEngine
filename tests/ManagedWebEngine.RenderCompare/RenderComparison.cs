@@ -36,6 +36,24 @@ internal static class RenderComparison
     public static readonly Fuzzy DefaultTolerance = new(null, 0, 8, 0, 100);
 
     /// <summary>
+    /// The committed reference of a page: <c>&lt;page&gt;.&lt;variant&gt;.png</c> when a variant of the machine is given and the
+    /// page has a reference for it (the WebGPU pages without an adapter: <c>no-adapter</c>, #1219), else <c>&lt;page&gt;.png</c>.
+    /// </summary>
+    public static string ReferenceFor(string htmlPath, string? variant)
+    {
+        if (!string.IsNullOrEmpty(variant))
+        {
+            var variantPath = Path.ChangeExtension(htmlPath, "." + variant + ".png");
+            if (File.Exists(variantPath))
+            {
+                return variantPath;
+            }
+        }
+
+        return Path.ChangeExtension(htmlPath, ".png");
+    }
+
+    /// <summary>
     /// Compares <paramref name="renderedPng"/> with <paramref name="referencePng"/> under the tolerance of the page
     /// <paramref name="html"/>. A missing file makes the page <see cref="PageOutcome.NotRendered"/> or
     /// <see cref="PageOutcome.New"/>. A changed page gets a diff image at <paramref name="diffPath"/>.

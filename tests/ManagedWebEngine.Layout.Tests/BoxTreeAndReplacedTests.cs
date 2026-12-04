@@ -260,6 +260,24 @@ public sealed class ReplacedSizingTests
     }
 
     [Fact]
+    public void A_media_notice_sits_above_the_controls_of_a_video_and_in_place_of_the_time_and_timeline_of_an_audio()
+    {
+        // A video: 8 px in from each side, centred in the 140 px above the 40 px bar.
+        Assert.Equal(new Rect(8, 50, 304, 40), MediaControlsLayout.Notice(new Size(320, 180), video: true, lines: 2));
+        Assert.Equal(new Rect(8, 58, 304, 24), MediaControlsLayout.Notice(new Size(320, 180), video: true, lines: 1));
+
+        // An audio element: from the time's left edge to the timeline's right edge, between play/pause and mute.
+        var audio = new Size(300, 54);
+        var parts = MediaControlsLayout.Parts(audio, video: false).ToDictionary(p => p.Part, p => p.Rect);
+        var notice = MediaControlsLayout.Notice(audio, video: false, lines: 2);
+        Assert.Equal(parts[MediaControlPart.Time].X, notice.X);
+        Assert.Equal(parts[MediaControlPart.Timeline].X + parts[MediaControlPart.Timeline].Width, notice.X + notice.Width);
+        Assert.True(parts[MediaControlPart.PlayPause].X + parts[MediaControlPart.PlayPause].Width <= notice.X);
+        Assert.True(notice.X + notice.Width <= parts[MediaControlPart.Mute].X);
+        Assert.Equal(new Rect(notice.X, 7, notice.Width, 40), notice);
+    }
+
+    [Fact]
     public void Width_alone_keeps_the_aspect_ratio()
     {
         var (page, img) = Image(BlockStyle with { Width = Px(100) });

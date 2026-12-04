@@ -12,26 +12,47 @@ internal sealed class Engine : IAsyncDisposable
     private readonly InProcessConnection _connection;
     private readonly EngineThread _thread;
     private readonly Dictionary<PageId, Page> _pages = [];
+    private readonly ServiceWorkers? _serviceWorkers;
     private readonly WebStorage _storage;
 
     // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
     private readonly HstsStore _hsts = new();
+
+    // The debugger side of every page, reached from the host's thread while a page is paused (Page.Debugger.cs).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, Page.DebugHost> _debugHosts = [];
 
     public Engine(EngineServices services, InProcessConnection connection)
     {
         Services = services;
         _connection = connection;
         _storage = new WebStorage(services.Storage);
+        _serviceWorkers = services.Script is null ? null : new ServiceWorkers(services);
         _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: RenderPages, onError: ReportFault);
     }
 
     public EngineServices Services { get; }
 
-    /// <summary>Queues a host message as a task of the engine thread.</summary>
-    public void Enqueue(HostMessage message) => _thread.Post(() => Handle(message));
+    /// <summary>
+    /// Queues a host message as a task of the engine thread; while the page is paused in the debugger, the debugger messages go
+    /// to its paused loop instead (<see cref="Page.DebugHost.TryDeliver"/>).
+    /// </summary>
+    public void Enqueue(HostMessage message)
+    {
+        if (_debugHosts.TryGetValue(message.Page, out var debugHost) && debugHost.TryDeliver(message))
+        {
+            return;
+        }
+
+        _thread.Post(() => Handle(message));
+    }
 
     public ValueTask DisposeAsync()
     {
+        foreach (var debugHost in _debugHosts.Values)
+        {
+            debugHost.Abort();
+        }
+
         _thread.Post(() =>
         {
             foreach (var page in _pages.Values)
@@ -40,6 +61,7 @@ internal sealed class Engine : IAsyncDisposable
             }
 
             _pages.Clear();
+            _serviceWorkers?.Dispose();
         });
         _thread.Dispose();
         _thread.Join(TimeSpan.FromSeconds(5));
@@ -51,12 +73,14 @@ internal sealed class Engine : IAsyncDisposable
         switch (message)
         {
             case CreatePage create:
-                _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy, Services,
-                    _connection, _hsts, _storage);
+                var created = _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy,
+                    Services, _connection, _hsts, _storage, _serviceWorkers);
+                _debugHosts[create.Page] = created.Debugging;
                 _connection.Publish(new PageCreated(create.Page));
                 break;
 
             case ClosePage close when _pages.Remove(close.Page, out var closed):
+                _debugHosts.TryRemove(close.Page, out _);
                 closed.Dispose();
                 break;
 
@@ -170,6 +194,10 @@ internal sealed class Engine : IAsyncDisposable
 
             case GetResponseBody request when _pages.TryGetValue(request.Page, out var page):
                 _connection.Publish(page.Network.Body(request.RequestId, request.NetworkRequestId));
+                break;
+
+            case HostMessage debug when Page.IsDebuggerMessage(debug) && _pages.TryGetValue(debug.Page, out var page):
+                page.Debugging.Handle(debug);
                 break;
 
             case SetInspectorEnabled inspector when _pages.TryGetValue(inspector.Page, out var page):

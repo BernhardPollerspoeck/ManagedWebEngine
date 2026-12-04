@@ -1,4 +1,5 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Gpu;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
@@ -100,6 +101,9 @@ public interface IScriptRealm : IDisposable
     /// realm on another thread; returned as <see cref="EvaluateValue"/> returns a value.
     /// </summary>
     ScriptValue Deserialize(StructuredData data, ScriptValueOptions options);
+
+    /// <summary>The realm's debugger; null when its options named no <see cref="ScriptRealmOptions.Debugger"/> host.</summary>
+    IScriptDebugger? Debugger => null;
 }
 
 /// <summary>
@@ -231,6 +235,12 @@ public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
     /// <see cref="ScriptErrorKind.Limit"/>; every later one stops at once too.
     /// </summary>
     public CancellationToken Cancellation { get; init; }
+
+    /// <summary>
+    /// Set: the realm can be debugged (<see cref="IScriptRealm.Debugger"/>) and reports its scripts and pauses to this host.
+    /// An engine may run scripts slower with a debugger, so the host names one only where it wants to debug.
+    /// </summary>
+    public IScriptDebugHost? Debugger { get; init; }
 }
 
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>
@@ -355,6 +365,27 @@ public interface IScriptHost
     /// no canvas backend (then getContext returns null).
     /// </summary>
     ICanvas2DSurface? GetCanvas2D(Element canvas) => null;
+
+    /// <summary>navigator.gpu (#1219): the WebGPU backend; null where the host has none (requestAdapter() resolves to null).</summary>
+    IGpu? Gpu => null;
+
+    /// <summary>
+    /// <c>canvas.getContext('webgpu')</c>: the WebGPU context of a &lt;canvas&gt; element, created by the host at the canvas's
+    /// size on the first call and kept with the element. Null without a WebGPU backend or when the canvas has a 2D context.
+    /// </summary>
+    IGpuCanvasContext? GetGpuCanvas(Element canvas) => null;
+
+    /// <summary>The script took the WebGPU context's current texture: the next frame presents it, without a new layout.</summary>
+    void GpuCanvasDrawn(Element canvas)
+    {
+    }
+
+    /// <summary>
+    /// <c>canvas.getContext('webgl')</c> (#1220): the WebGL context of a &lt;canvas&gt; element, created by the host with
+    /// <paramref name="attributes"/> on the first call (later calls get the same context, resized to the canvas's current
+    /// width and height). Null where the host has no WebGL backend, the platform has no GL, or the canvas has a 2D context.
+    /// </summary>
+    Gpu.IWebGlContext? GetWebGl(Element canvas, Gpu.WebGlContextAttributes attributes) => null;
 
     /// <summary>The script drew on the canvas's bitmap: the next frame shows it, without a new layout.</summary>
     void CanvasDrawn(Element canvas)
@@ -537,6 +568,15 @@ public interface IScriptHost
     void SetCookie(string text)
     {
     }
+
+    // IndexedDB (#1196).
+
+    /// <summary>
+    /// The IndexedDB databases of the document's origin (keyed like <see cref="GetStorage"/>); null when the document may not
+    /// have them (an opaque origin other than a file: document, or an engine without an IndexedDB backend), so
+    /// <c>indexedDB.open</c> fails with a SecurityError.
+    /// </summary>
+    ManagedWebEngine.WebApi.IIndexedDbOrigin? GetIndexedDb() => null;
 }
 
 /// <summary>

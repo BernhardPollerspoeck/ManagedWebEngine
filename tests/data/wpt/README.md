@@ -25,6 +25,10 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   scope), with `html/canvas/resources/` and the files they name, recursively (images in `/images/`, fonts in `/fonts/`).
   Left out as above: tentative, `.sub.`, `-manual` and the `.worker.js` tests. Their testharness.js pages run in the
   nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- IndexedDB (#1196), at the same commit: the testharness.js pages of `IndexedDB/` (`.html` and `.htm`) and all of
+  `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
+  tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
+  of every page (`--wpt-testharness-all`), not in the default one.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.

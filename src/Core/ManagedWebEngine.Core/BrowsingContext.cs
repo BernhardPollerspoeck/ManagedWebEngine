@@ -43,6 +43,7 @@ internal sealed class BrowsingContext : IDisposable
     private ScriptRunner? _scripts;
     private Action? _createScripts;
     private ImportMap _importMap = new();
+    private ServiceWorkerClient? _serviceWorkerClient;
 
     // The referrer policy of the shown document (meta name=referrer, else the Referrer-Policy header of its response, else
     // its parent's for about: documents), and the header's policy of the response that is being shown.
@@ -65,6 +66,10 @@ internal sealed class BrowsingContext : IDisposable
         var services = page.Services;
         _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp, page.Network,
             page.Hsts, (level, text, url) => page.Publish(new ConsoleMessage(page.Id, level, text, url, 0)));
+        if (parent is null && page.ServiceWorkers is not null)
+        {
+            _loader.Intercept = InterceptAsync;
+        }
         _styleEngine = services.StyleEngine(services.CssParser);
         Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images);
     }
@@ -167,9 +172,18 @@ internal sealed class BrowsingContext : IDisposable
             (url, timeLeft) => LoadModule(created!, url, timeLeft, document, cancellationToken),
             (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken),
             href => LoadWorkerScriptAsync(created!, href, document, cancellationToken), this,
-            connectWebSocket: (url, protocols, abort) => ConnectWebSocketForScriptAsync(url, protocols, document, abort, cancellationToken));
+            connectWebSocket: (url, protocols, abort) => ConnectWebSocketForScriptAsync(url, protocols, document, abort, cancellationToken),
+            // Only a document created while the page's debugger is on gets a debuggable realm: Jint's debug mode makes scripts
+            // slower and allocate more per call (a page can run into the memory limit), so it stays off otherwise.
+            debugger: IsTop && _page.Debugging.Enabled ? _page.Debugging : null);
+        if (_page.ServiceWorkers is { } serviceWorkers && _serviceWorkerClient is { } client && client.Url.Equals(document.Url))
+        {
+            created.InstallServiceWorkerContainer(serviceWorkers, client);
+        }
+
         if (IsTop)
         {
+            _page.Debugging.Attach(created.Debugger);
             foreach (var source in _page.InitScripts)
             {
                 created.Run(new ScriptSource(source, string.Empty));
@@ -443,6 +457,7 @@ internal sealed class BrowsingContext : IDisposable
 
         _scripts?.Dispose();
         _scripts = null;
+        DropServiceWorkerClient();
         if (Container is { } iframe)
         {
             _page.Unregister(iframe, this);
@@ -511,12 +526,19 @@ internal sealed class BrowsingContext : IDisposable
             }
 
             LoadedResource resource;
+            // A navigation in the scope of a service worker registration is handled by its active worker (#1199). The old
+            // document stays a client until the new one replaces it, so a waiting worker keeps waiting through a reload.
+            var controller = IsTop && request is null ? _page.ServiceWorkers?.ControllerForNavigation(url!) : null;
             try
             {
                 // Every redirect target is checked too, before it is requested (skipUrlCheck covers only the first URL).
                 // An iframe's document is checked for mixed content against the document around it.
-                resource = await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
-                    beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync, client: Parent?.Document?.Origin);
+                resource = (controller is null
+                               ? null
+                               : await controller.FetchAsync(url!, "GET", [], "navigate", "document", null, "include", cancellationToken,
+                                   _page.Services.UrlCheck is null ? null : CheckRedirectAsync))
+                           ?? await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
+                               beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync, client: Parent?.Document?.Origin);
             }
             catch (UnsafeRedirectException blocked)
             {
@@ -556,6 +578,10 @@ internal sealed class BrowsingContext : IDisposable
             }
 
             Publish(new NavigationCommitted(_page.Id, navigation, resource.Url.Href, resource.Status));
+            // The navigation may have been redirected (or answered with a response of another URL): the document keeps the
+            // worker only if its own URL is still in that worker's registration; else it has no controller.
+            AddServiceWorkerClient(resource.Url,
+                controller is not null && _page.ServiceWorkers!.Match(resource.Url) == controller.Registration ? controller : null);
             _responseReferrerPolicy = Referrers.ParseHeader(resource.Headers.Get("Referrer-Policy"));
             _responseCsp = responseCsp;
             await ShowDocumentAsync(parsed.Document, null, cancellationToken);
@@ -629,6 +655,8 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>Reports the blocked navigation and shows the engine's warning page for the URL check's verdict in place of the document.</summary>
     private async Task ShowUrlWarningAsync(NavigationId navigation, string urlText, Url url, UrlThreat threat, CancellationToken cancellationToken)
     {
+        // An engine page replaces the document: it is no service worker client (#1199).
+        DropServiceWorkerClient();
         var (title, message) = UrlWarningPage.TextOf(threat);
         Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.UnsafeUrl, message));
         var bytes = UrlWarningPage.Build(url.Href, title, message);
@@ -651,6 +679,8 @@ internal sealed class BrowsingContext : IDisposable
     private async Task ShowErrorAsync(NavigationId navigation, string urlText, Url? url, NavigationError error, string message,
         CancellationToken cancellationToken)
     {
+        // An engine page replaces the document: it is no service worker client (#1199).
+        DropServiceWorkerClient();
         Publish(new NavigationFailed(_page.Id, navigation, urlText, error, message));
         Url.TryParse("about:blank", null, out var blank);
         var bytes = ErrorPage.Build(urlText, "This page cannot be shown", message);
@@ -1823,4 +1853,79 @@ internal sealed class BrowsingContext : IDisposable
         NetErrorKind.UnsupportedScheme => NavigationError.UnsupportedScheme,
         _ => NavigationError.Other,
     };
+
+    /// <summary>
+    /// The loaded top-level document replaces the old one as a client of the service workers: it becomes one if it is a
+    /// secure context, controlled by the worker that handled its navigation (#1199); then the old document stops being one.
+    /// </summary>
+    private void AddServiceWorkerClient(Url url, ServiceWorkerVersion? controller)
+    {
+        var previous = _serviceWorkerClient;
+        _serviceWorkerClient = null;
+        if (IsTop && _page.ServiceWorkers is { } workers && ServiceWorkers.IsSecure(url))
+        {
+            var client = new ServiceWorkerClient(SynchronizationContext.Current!, url, controller)
+            {
+                Console = (level, text, source, line) => _page.Publish(new ConsoleMessage(_page.Id, level, text, source, line)),
+            };
+            _serviceWorkerClient = client;
+            workers.AddClient(client);
+        }
+
+        if (previous is not null)
+        {
+            _page.ServiceWorkers?.RemoveClient(previous);
+        }
+    }
+
+    private void DropServiceWorkerClient()
+    {
+        if (_serviceWorkerClient is { } client)
+        {
+            _serviceWorkerClient = null;
+            _page.ServiceWorkers?.RemoveClient(client);
+        }
+    }
+
+    /// <summary>A request of the document goes to its controlling service worker first (#1199); null: to the network.</summary>
+    private Task<LoadedResource?> InterceptAsync(Url url, RequestDestination destination, DocumentRequest? request,
+        RequestPolicy? policy, CancellationToken cancellationToken)
+    {
+        if (_serviceWorkerClient is not { Controller: { State: not ServiceWorkerState.Redundant } controller } client)
+        {
+            return Task.FromResult<LoadedResource?>(null);
+        }
+
+        // A cross-origin resource of an element (image, style sheet, font: a no-cors request with credentials) stays with the
+        // network: the worker's fetch() sends cors requests only, so passing it on (fetch(e.request)) would fail where the
+        // page loads it fine without a service worker.
+        if (request is null && !url.Origin.IsSameOrigin(client.Url.Origin))
+        {
+            return Task.FromResult<LoadedResource?>(null);
+        }
+
+        var name = destination switch
+        {
+            RequestDestination.Style => "style",
+            RequestDestination.Image => "image",
+            RequestDestination.Font => "font",
+            _ => string.Empty,
+        };
+        // The fetch event gets the whole request, so a worker that passes it on (fetch(e.request)) sends what the page sent:
+        // the body and its Content-Type (kept apart from the headers in a DocumentRequest) and the credentials mode.
+        var headers = request?.Headers.ToList() ?? [];
+        if (request?.ContentType is { } contentType && !headers.Any(h => h.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)))
+        {
+            headers.Add(new("Content-Type", contentType));
+        }
+
+        var credentials = policy?.Credentials switch
+        {
+            RequestCredentials.Omit => "omit",
+            RequestCredentials.SameOrigin => "same-origin",
+            _ => "include",
+        };
+        return controller.FetchAsync(url, request?.Method.ToUpperInvariant() ?? "GET", headers, request is null ? "no-cors" : "cors", name,
+            request?.Body, credentials, cancellationToken);
+    }
 }

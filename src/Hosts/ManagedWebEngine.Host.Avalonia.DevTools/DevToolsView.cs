@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Host.Avalonia.DevTools;
 
 /// <summary>
 /// The F12 inspector: the DOM tree of a page and the matched rules, box model and computed style of the selected element
-/// (Elements tab), the page's console with an input line (Console tab) and its requests (Network tab). It talks to the engine only through the host messages: it sends on <see cref="Connection"/>, and the
+/// (Elements tab), the page's console with an input line (Console tab), its requests (Network tab) and the JavaScript debugger (Sources tab). It talks to the engine only through the host messages: it sends on <see cref="Connection"/>, and the
 /// host passes the engine's messages of the page to <see cref="HandleMessage"/> (the connection has one reader, usually
 /// the web view, which forwards them).
 /// </summary>
@@ -19,6 +19,8 @@ public sealed partial class DevToolsView : UserControl
     private static readonly IBrush AttributeBrush = new SolidColorBrush(Color.FromRgb(0x99, 0x45, 0x00));
     private static readonly IBrush MutedBrush = new SolidColorBrush(Color.FromRgb(0x80, 0x80, 0x80));
     private static readonly FontFamily Monospace = new("Cascadia Mono, Consolas, DejaVu Sans Mono, Noto Sans Mono, monospace");
+
+    private const int SourcesTabIndex = 3;
 
     private readonly TabControl _tabs = new();
     private readonly ToggleButton _inspect = new() { Content = "Select element", Margin = new Thickness(4) };
@@ -71,6 +73,7 @@ public sealed partial class DevToolsView : UserControl
         _tabs.Items.Add(new TabItem { Header = "Elements", Content = grid });
         _tabs.Items.Add(new TabItem { Header = "Console", Content = CreateConsole() });
         _tabs.Items.Add(new TabItem { Header = "Network", Content = CreateNetwork() });
+        _tabs.Items.Add(new TabItem { Header = "Sources", Content = CreateSources() });
         Content = _tabs;
         ShowStyles();
     }
@@ -104,9 +107,23 @@ public sealed partial class DevToolsView : UserControl
                 Send(new SetInspectorEnabled(Page, true));
                 Reset();
                 Send(new SetNetworkEnabled(Page, true));
+                ResetSources();
+                Send(new SetDebuggerEnabled(Page, true));
+                foreach (var (url, line) in _breakpoints)
+                {
+                    Send(new SetBreakpoint(Page, url, line, 0));
+                }
+
+                // Closing turned pausing on exceptions off in the engine: the view's choice holds again.
+                if (_exceptionMode.SelectedIndex > 0)
+                {
+                    Send(new SetPauseOnExceptions(Page, (PauseOnExceptions)_exceptionMode.SelectedIndex));
+                }
             }
             else
             {
+                Send(new SetDebuggerEnabled(Page, false));
+                EndPause();
                 Send(new SetNetworkEnabled(Page, false));
                 Send(new SetInspectorEnabled(Page, false));
                 _open = false;
@@ -151,6 +168,7 @@ public sealed partial class DevToolsView : UserControl
 
             case DomDocumentReplaced:
                 Reset();
+                ResetSources();
                 break;
 
             case NodeStyles styles when styles.RequestId == _stylesRequest:
@@ -172,6 +190,7 @@ public sealed partial class DevToolsView : UserControl
             default:
                 HandleConsoleMessage(message);
                 HandleNetworkMessage(message);
+                HandleDebuggerMessage(message);
                 break;
         }
     }

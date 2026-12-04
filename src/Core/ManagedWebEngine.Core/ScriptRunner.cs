@@ -72,7 +72,8 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         Func<ScriptRequest, CancellationToken, Task<ScriptResponse>> fetch,
         Func<string, Task<ScriptSource?>> loadScript,
         BrowsingContext? context = null, DedicatedWorker? worker = null,
-        Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null)
+        Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null,
+        IScriptDebugHost? debugger = null)
     {
         _engine = engine;
         _loadScript = loadScript;
@@ -94,8 +95,12 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
             Document = worker is null ? document : null,
             Worker = worker is null ? null : new ScriptWorkerScope(worker.WorkerPort, worker.Name),
             Cancellation = worker?.Cancellation ?? default,
+            Debugger = debugger,
         });
     }
+
+    /// <summary>The realm's debugger; null unless the runner was created with a debug host (the top-level document).</summary>
+    public IScriptDebugger? Debugger => _realm.Debugger;
 
     /// <summary>Runs a classic script, reports an error to the console, then performs a microtask checkpoint.</summary>
     public void Run(ScriptSource source)

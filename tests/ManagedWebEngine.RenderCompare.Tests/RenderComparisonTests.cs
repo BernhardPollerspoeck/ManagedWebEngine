@@ -120,4 +120,15 @@ public sealed class RenderComparisonTests : IDisposable
 
         Assert.Equal(PageOutcome.NotRendered, Compare().Outcome);
     }
+
+    [Fact]
+    public void The_reference_of_the_machine_variant_is_taken_where_the_page_has_one()
+    {
+        var html = Path.Combine(_folder, "triangle.html");
+        File.WriteAllText(Path.ChangeExtension(html, ".no-adapter.png"), "");
+
+        Assert.Equal(Path.Combine(_folder, "triangle.no-adapter.png"), RenderComparison.ReferenceFor(html, "no-adapter"));
+        Assert.Equal(Path.Combine(_folder, "triangle.png"), RenderComparison.ReferenceFor(html, null));
+        Assert.Equal(Path.Combine(_folder, "cube.png"), RenderComparison.ReferenceFor(Path.Combine(_folder, "cube.html"), "no-adapter"));
+    }
 }

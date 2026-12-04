@@ -46,6 +46,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
     // Workers and messaging (null in a realm without the DOM bindings' events).
     private readonly MessagingBindings? _messaging;
+    private readonly GpuBindings? _gpu;
     private readonly bool _isWorker;
 
     public JintRealm(ScriptRealmOptions options)
@@ -58,6 +59,12 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             engineOptions.EnableModules(new HostModuleLoader(this));
             engineOptions.UseHostFactory(_ => new CompilationCheckingHost(options.Host));
+            if (options.Debugger is not null)
+            {
+                engineOptions.DebugMode(true);
+                engineOptions.Debugger.StatementHandling = global::Jint.Runtime.Debugger.DebuggerStatementHandling.Script;
+            }
+
             if (options.Cancellation.CanBeCanceled)
             {
                 engineOptions.CancellationToken(options.Cancellation);
@@ -83,6 +90,11 @@ internal sealed partial class JintRealm : IScriptRealm
                 engineOptions.LimitRecursion(depth);
             }
         });
+        if (options.Debugger is { } debugHost)
+        {
+            _debugger = new JintDebugger(this, debugHost);
+        }
+
         CaptureCloneIntrinsics();
         DefineStandardGlobals();
         if (options.Document is { } document)
@@ -91,7 +103,10 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new NetworkBindings(_engine, _host, _documentUrl);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
             _ = new CanvasBindings(_engine, _host);
+            _gpu = new GpuBindings(_engine, _host);
+            _ = new WebGlBindings(_engine, _host);
             _ = new StorageBindings(_engine, _host);
+            _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
         }
         else if (options.Worker is { } worker)
@@ -114,6 +129,7 @@ internal sealed partial class JintRealm : IScriptRealm
         try
         {
             var prepared = Engine.PrepareScript(text, source.Url);
+            ScriptParsing(source, source.Url, prepared.Program!);
             _engine.Execute(prepared);
             return ScriptResult.Success;
         }
@@ -190,7 +206,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
             // The promise jobs the callback queued (a timer that resolves a promise): Jint runs them after a script, not
             // after a call.
-            _engine.Advanced.ProcessTasks();
+            RunPromiseJobs(_engine);
 
             return ScriptResult.Success;
         }
@@ -234,6 +250,16 @@ internal sealed partial class JintRealm : IScriptRealm
         }
     }
 
+    private static readonly Prepared<global::Acornima.Ast.Script> PromiseJobsScript = Engine.PrepareScript("void 0", "about:promise-jobs");
+
+    /// <summary>
+    /// Runs the queued promise jobs (Jint's event loop). Not with <c>Advanced.ProcessTasks()</c>: outside a running script it
+    /// runs them without an execution context, and a resumed async function that then calls a function with a default
+    /// parameter naming a binding (<c>init = EMPTY</c>, as the network bindings do) fails with a NullReferenceException
+    /// inside Jint (#1199). An empty script runs the same jobs at its end, inside its own context.
+    /// </summary>
+    internal static void RunPromiseJobs(Engine engine) => engine.Execute(PromiseJobsScript);
+
     public void DefineGlobal(string name, object? value)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -242,6 +268,8 @@ internal sealed partial class JintRealm : IScriptRealm
 
     public void Dispose()
     {
+        // The page's WebGPU devices go with its realm (#1219).
+        _gpu?.Dispose();
         FailPendingPromises();
         _handles.Clear();
         _engine.Dispose();
@@ -370,7 +398,8 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
-                or CanvasBindings.SourceUrl or StorageBindings.SourceUrl or MediaBindings.SourceUrl))
+                or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl
+                or MediaBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }
@@ -574,6 +603,7 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             if (realm._entryTexts.TryGetValue(resolved.Key, out var entry))
             {
+                realm._debugger?.ParsedModule(resolved.Key, realm.DisplayUrl(resolved.Key), entry);
                 return ModuleFactory.BuildSourceTextModule(engine, resolved, entry);
             }
 
@@ -584,6 +614,7 @@ internal sealed partial class JintRealm : IScriptRealm
                 realm._baseUrls[resolved.Key] = baseUrl;
             }
 
+            realm._debugger?.ParsedModule(resolved.Key, loaded.Url, loaded.Text);
             return ModuleFactory.BuildSourceTextModule(engine, resolved, loaded.Text);
         }
     }

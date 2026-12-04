@@ -967,6 +967,55 @@ public sealed class PaintPhase : IPaintPhase
             {
                 PaintMediaControls(media, position);
             }
+
+            if (media.NoticeLines.Count > 0)
+            {
+                PaintMediaNotice(media, position);
+            }
+        }
+
+        // The notice of a media element (#1203): a dark panel with the message in white and the link, if any, in light blue
+        // and underlined, each line centred, clipped to the panel.
+        private void PaintMediaNotice(MediaFragment media, Point position)
+        {
+            var panel = Move(MediaControlsLayout.Notice(media.Size, media.IsVideo, media.NoticeLines.Count), position);
+            var radius = new Size(4, 4);
+            Items.Add(new PushClip(panel, default));
+            Items.Add(new FillRoundedRect(panel, new CornerRadii(radius, radius, radius, radius), new Color(0, 0, 0, 200)));
+            var top = panel.Y + (panel.Height - media.NoticeLines.Count * MediaControlsLayout.NoticeLineHeight) / 2;
+            for (var line = 0; line < media.NoticeLines.Count; line++)
+            {
+                var text = media.NoticeLines[line];
+                var isLink = line > 0 && media.Content?.Notice?.Link is not null;
+                var color = isLink ? new Color(138, 180, 248, 255) : new Color(255, 255, 255, 255);
+                var x = panel.X + Math.Max(4, (panel.Width - text.Width) / 2);
+                var baseline = top + line * MediaControlsLayout.NoticeLineHeight + 2 + media.TimeLabelAscent;
+                foreach (var run in text.Runs)
+                {
+                    var positions = new Point[run.GlyphIds.Length];
+                    var pen = 0f;
+                    for (var i = 0; i < positions.Length; i++)
+                    {
+                        var offset = i < run.Offsets.Length ? run.Offsets[i] : default;
+                        positions[i] = new Point(pen + offset.X, offset.Y);
+                        pen += i < run.Advances.Length ? run.Advances[i] : 0;
+                    }
+
+                    Items.Add(new DrawGlyphs(run.Font, run.SizePx, new Point(x, baseline), run.GlyphIds, positions, color)
+                    {
+                        Synthesis = run.Synthesis,
+                    });
+                    x += run.Width;
+                }
+
+                if (isLink)
+                {
+                    var start = panel.X + Math.Max(4, (panel.Width - text.Width) / 2);
+                    Items.Add(new FillRect(new Rect(start, baseline + 2, Math.Min(text.Width, panel.Width - 8), 1), color));
+                }
+            }
+
+            Items.Add(new PopClip());
         }
 
         private void PaintMediaControls(MediaFragment media, Point position)
@@ -976,8 +1025,15 @@ public sealed class PaintPhase : IPaintPhase
             var bar = MediaControlsLayout.Bar(media.Size, media.IsVideo);
             Items.Add(new PushClip(new Rect(position.X, position.Y, media.Size.Width, media.Size.Height), default));
             Items.Add(new FillRect(Move(bar, position), media.IsVideo ? new Color(0, 0, 0, 150) : new Color(48, 48, 48, 255)));
+            // On an audio element a notice takes the place of the time and the timeline (MediaControlsLayout.Notice).
+            var noticeReplaces = !media.IsVideo && media.NoticeLines.Count > 0;
             foreach (var (part, local) in MediaControlsLayout.Parts(media.Size, media.IsVideo))
             {
+                if (noticeReplaces && part is MediaControlPart.Time or MediaControlPart.Timeline)
+                {
+                    continue;
+                }
+
                 var r = Move(local, position);
                 var cx = r.X + r.Width / 2;
                 var cy = r.Y + r.Height / 2;

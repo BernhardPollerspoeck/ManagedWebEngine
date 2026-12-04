@@ -1,6 +1,8 @@
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Gpu.WebGl;
+using ManagedWebEngine.Gpu.WebGpu;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Images.Svg;
@@ -11,6 +13,8 @@ using ManagedWebEngine.Layout.Flex;
 using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Media.GStreamer;
+using ManagedWebEngine.Media.MediaFoundation;
 using ManagedWebEngine.Sandbox.Windows;
 using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Net.Cookies;
@@ -44,7 +48,9 @@ internal static class DemoEngine
             WebSockets = new ClientWebSocketTransport(),
             Cookies = new InMemoryCookieStore(),
             Storage = new FileStorageBackend(StorageFolder),
+            IndexedDb = new FileIndexedDbBackend(IndexedDbFolder),
             HttpCache = new MemoryHttpCache(),
+            CacheStore = new MemoryCacheStore(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),
@@ -59,8 +65,15 @@ internal static class DemoEngine
             Paint = paint,
             Compositor = new LayerCompositor(paint),
             Canvas = new SkiaCanvas2DBackend(),
+            // WebGPU on wgpu-native (#1219): the wgpu instance starts with the first requestAdapter(); without a Vulkan or GL
+            // driver requestAdapter() resolves to null.
+            Gpu = new WgpuGpu(),
+            WebGl = WebGlBackend.TryCreate(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
+            // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
+            // it is installed (#1203); otherwise none, and the media elements say "Media not available".
+            Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
             Script = new JintScriptEngine(),
             UrlCheck = urlCheck,
         });
@@ -69,6 +82,10 @@ internal static class DemoEngine
     /// <summary>The folder of the demo's localStorage: one JSON file per origin under its app-data folder.</summary>
     public static string StorageFolder { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "Storage");
+
+    /// <summary>The folder of the demo's IndexedDB databases: one append-only log per database under its app-data folder.</summary>
+    public static string IndexedDbFolder { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "IndexedDB");
 
     /// <summary>
     /// Starts the engine out of process: a renderer program (next to the demo, with the system fonts like <see cref="Start"/>)

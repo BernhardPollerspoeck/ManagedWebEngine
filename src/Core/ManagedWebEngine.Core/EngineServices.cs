@@ -1,4 +1,5 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Gpu;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html;
 using ManagedWebEngine.Images;
@@ -32,8 +33,20 @@ public sealed record EngineServices
     /// </summary>
     public IStorageBackend? Storage { get; init; }
 
+    /// <summary>
+    /// The IndexedDB databases of the engine's pages, per origin like <see cref="Storage"/> (#1196): in memory, a folder, or the
+    /// host's own persistence. Null: <c>indexedDB.open</c> throws a SecurityError.
+    /// </summary>
+    public IIndexedDbBackend? IndexedDb { get; init; }
+
     /// <summary>The HTTP cache shared by the engine's pages; without one every request goes to the network.</summary>
     public IHttpCache? HttpCache { get; init; }
+
+    /// <summary>
+    /// The storage of the Cache API (<c>caches</c>, #1199), shared by the engine's pages and service workers; without one the
+    /// <c>caches</c> global is missing.
+    /// </summary>
+    public ICacheStore? CacheStore { get; init; }
 
     /// <summary>
     /// file: URLs go to <see cref="Http"/> instead of being read here: a sandboxed renderer sees no user files, and its network
@@ -60,6 +73,15 @@ public sealed record EngineServices
 
     /// <summary>The 2D canvas backend (#1200); without it, getContext('2d') returns null and a canvas stays transparent.</summary>
     public ICanvas2DBackend? Canvas { get; init; }
+
+    /// <summary>The WebGL 1 backend (#1220); without it (no EGL or GLES on the machine), getContext('webgl') returns null.</summary>
+    public Gpu.IWebGlBackend? WebGl { get; init; }
+
+    /// <summary>
+    /// The WebGPU backend (#1219); without it, navigator.gpu.requestAdapter() resolves to null and getContext('webgpu')
+    /// returns null. Shared by every page of the engine.
+    /// </summary>
+    public IGpu? Gpu { get; init; }
 
     /// <summary>
     /// The media backend of the video and audio elements (#1202, the operating system's player); without it every media

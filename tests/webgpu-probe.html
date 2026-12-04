@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<!-- The WebGPU probe of tests/webgpu-probe.sh: writes whether the engine finds a WebGPU adapter as one console line. -->
+<title>WebGPU probe</title>
+<script>
+  navigator.gpu.requestAdapter().then(
+    (adapter) => console.log('webgpu-probe: ' + (adapter === null ? 'none' : 'adapter ' + (adapter.info.device || 'unnamed'))),
+    (error) => console.log('webgpu-probe: none (' + error.message + ')'));
+</script>

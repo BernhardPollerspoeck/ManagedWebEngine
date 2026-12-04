@@ -11,8 +11,9 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
-/// selected (screenshots/demo/selection.png), the inspector's Console and Network tabs (inspector-console.png,
-/// inspector-network.png), and with its renderer killed (screenshots/demo/crashed.png, the crash page).
+/// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
+/// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
+/// the start page links (screenshots/demo/webgpu-sample.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -195,6 +196,106 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
+    }
+
+    [Fact]
+    public async Task The_sources_tab_shows_a_page_paused_on_a_breakpoint_with_its_call_stack_and_scopes()
+    {
+        var page = Path.Combine(Path.GetTempPath(), $"mwe-debugger-{Guid.NewGuid():N}.html");
+        await File.WriteAllTextAsync(page, """
+            <!doctype html>
+            <title>Debugger</title>
+            <h1>Ticking</h1>
+            <script>
+            function tick(count) {
+              var doubled = count * 2;
+              document.querySelector('h1').textContent = 'Tick ' + doubled;
+            }
+            setInterval(() => tick(21), 100);
+            </script>
+            """, TestContext.Current.CancellationToken);
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 1024, Height = 768 };
+                var view = window.WebView;
+                var devTools = window.DevTools;
+                window.Show();
+                RunUntil(window, () => IsDone(view, 1));
+                window.ToggleDevTools();
+                devTools.Tabs.SelectedIndex = 3;
+                // The page was loaded before the inspector opened: its scripts are debuggable after a reload.
+                view.Reload();
+                RunUntil(window, () => IsDone(view, 1) && devTools.ScriptList.Items.Count > 0);
+
+                // A breakpoint on "var doubled" (its line in the page, as the source view numbers it): the next tick pauses there.
+                var script = (DebuggerScriptParsed)((global::Avalonia.Controls.ListBoxItem)devTools.ScriptList.Items[0]!).Tag!;
+                var line = script.LineOffset + 1 + Array.FindIndex(script.Source.Split('\n'), l => l.Contains("var doubled", StringComparison.Ordinal));
+                devTools.ToggleBreakpoint(line);
+                RunUntil(window, () => devTools.PausedBanner.IsVisible
+                    && devTools.Scopes.Items.OfType<global::Avalonia.Controls.TreeViewItem>().FirstOrDefault() is { } local
+                    && local.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Any(i => i.Header is string text && text.StartsWith("count", StringComparison.Ordinal)));
+                Assert.True(devTools.PausedBanner.IsVisible, $"Not paused; line offset {script.LineOffset}, breakpoint on line {line}.");
+                Assert.StartsWith("tick", (string)((global::Avalonia.Controls.ListBoxItem)devTools.CallStack.Items[0]!).Content!, StringComparison.Ordinal);
+                var file = Save(window, "inspector-sources.png");
+
+                devTools.ToggleBreakpoint(line);
+                devTools.ResumeOrPause();
+                RunUntil(window, () => !devTools.PausedBanner.IsVisible);
+                window.Close();
+                return (File: file, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.File).Length > 0);
+        }
+        finally
+        {
+            File.Delete(page);
+        }
+    }
+
+    [Fact]
+    public async Task The_webgpu_sample_of_the_start_page_draws_its_cube_and_shows_the_compute_result()
+    {
+        // The start page links the sample, which the demo's build puts next to it (#1219).
+        Assert.Contains("href=\"WebGpuSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "WebGpuSample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 900 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+
+            // With an adapter (a driver of the machine, or the SwiftShader tests/webgpu-probe.sh sets up) the sample logs its
+            // compute result, then "drawn" after three frames of the cube; without one it says so and stops.
+            RunUntil(window, () => lines.Contains("webgpu-sample: no adapter") || lines.Contains("webgpu-sample: drawn"));
+            var drawnFrame = view.LastFrame;
+            if (lines.Contains("webgpu-sample: drawn"))
+            {
+                // A frame after the third one shows the cube.
+                RunUntil(window, () => view.LastFrame is { } last && !ReferenceEquals(last, drawnFrame) && !view.IsLoading);
+            }
+
+            var file = Save(window, "webgpu-sample.png");
+            window.Close();
+            return (File: file, Lines: lines, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.True(result.Lines.Contains("webgpu-sample: no adapter")
+            || (result.Lines.Contains("webgpu-sample: compute 1, 2, 5, 10, 17, 26, 37, 50, 65, 82, 101, 122, 145, 170, 197, 226")
+                && result.Lines.Contains("webgpu-sample: drawn")),
+            string.Join("\n", result.Lines));
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)

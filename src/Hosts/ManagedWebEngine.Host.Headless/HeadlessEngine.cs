@@ -2,6 +2,8 @@ using System.Globalization;
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Gpu.WebGl;
+using ManagedWebEngine.Gpu.WebGpu;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
@@ -14,6 +16,7 @@ using ManagedWebEngine.Layout.Grid;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Table;
+using ManagedWebEngine.Media.GStreamer;
 using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
@@ -50,7 +53,9 @@ public static class HeadlessEngine
             WebSockets = new ClientWebSocketTransport(),
             Cookies = new InMemoryCookieStore(),
             Storage = new MemoryStorageBackend(),
+            IndexedDb = new MemoryIndexedDbBackend(),
             HttpCache = new MemoryHttpCache(),
+            CacheStore = new MemoryCacheStore(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
             StyleEngine = parser => new AngleSharpStyleEngine(parser),
@@ -65,8 +70,14 @@ public static class HeadlessEngine
             Paint = paint,
             Compositor = new LayerCompositor(paint),
             Canvas = new SkiaCanvas2DBackend(),
+            // WebGPU on wgpu-native (#1219): the wgpu instance starts with the first requestAdapter(); without a Vulkan or GL
+            // driver requestAdapter() resolves to null.
+            Gpu = new WgpuGpu(),
+            WebGl = WebGlBackend.TryCreate(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
+            // GStreamer on Linux where it is installed (#1203); otherwise none, and the media elements say "Media not available".
+            Media = GStreamerMediaBackend.TryCreate(),
             Script = new JintScriptEngine(),
             Timings = timings,
             // Frames of the headless host are screenshots: the caret of a focused field stays on.
