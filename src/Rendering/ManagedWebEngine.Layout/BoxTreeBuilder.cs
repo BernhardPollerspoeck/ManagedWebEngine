@@ -290,7 +290,7 @@ public sealed partial class BoxTreeBuilder
     // A ::before/::after box: anonymous, by its display, holding the content (strings, counters and quotes, #1237) as text.
     private void AddGenerated(Element element, ComputedStyle? style, List<Box> output)
     {
-        if (style?.Content is not { } items || style.Display.Outside is DisplayOutside.None or DisplayOutside.Contents)
+        if (style?.Content is not { Count: > 0 } items || style.Display.Outside is DisplayOutside.None or DisplayOutside.Contents)
         {
             return;
         }

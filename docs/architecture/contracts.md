@@ -801,7 +801,7 @@ public sealed record ComputedStyle
     public int ColumnSpan { get; init; } /* RowSpan: from the colspan/rowspan attributes, carried here so layout does not read attributes */
 
     // Generated content (only on Before/After styles)
-    public IReadOnlyList<ContentItem>? Content { get; init; }     // strings, counter(), counters() and quotes (#1237); null = none or normal
+    public IReadOnlyList<ContentItem>? Content { get; init; }     // strings, counter(), counters() and quotes (#1237); empty = none, null = normal
     public IReadOnlyList<CounterChange> CounterReset, CounterIncrement, CounterSet { get; init; }   // as written, empty = none (#1237)
     public StyleImage? ListStyleImage { get; init; }               // url() or gradient, inherited (#1237)
     public IReadOnlyList<string>? Quotes { get; init; }            // open/close pairs; empty = none; null = auto (from lang), inherited (#1237)

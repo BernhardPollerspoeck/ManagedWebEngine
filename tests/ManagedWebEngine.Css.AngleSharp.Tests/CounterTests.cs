@@ -48,6 +48,19 @@ public sealed class CounterTests
     }
 
     [Fact]
+    public void Marker_content_none_is_empty_and_normal_is_null()
+    {
+        var page = new StyledDocument();
+        var list = page.Add("ul");
+        var none = page.Add(list, "li", ("class", "none"));
+        var normal = page.Add(list, "li");
+        page.Style("li::marker { color: red } li.none::marker { content: none }");
+
+        Assert.Empty(ElementStyle.Of(none)!.Marker!.Content!);
+        Assert.Null(ElementStyle.Of(normal)!.Marker!.Content);
+    }
+
+    [Fact]
     public void Quotes_are_inherited_pairs_none_or_auto()
     {
         Assert.Equal(["«", "»", "‹", "›"], StyledDocument.Declarations("quotes: '\\AB' \"»\" '‹' '›'").Quotes!);

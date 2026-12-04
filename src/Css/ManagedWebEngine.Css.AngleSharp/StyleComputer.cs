@@ -1354,9 +1354,14 @@ internal static partial class StyleComputer
             : null;
     }
 
-    // The content items of a content value as DeclarationMapper builds it (#1237); null for none and normal.
+    // The content items of a content value as DeclarationMapper builds it (#1237); empty for none, null for normal.
     private static ContentItem[]? ContentOf(CssValue value)
     {
+        if (value is CssKeyword { Value: Keyword.None })
+        {
+            return [];
+        }
+
         var items = value switch
         {
             CssString text => [text],

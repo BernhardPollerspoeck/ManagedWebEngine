@@ -342,8 +342,8 @@ public sealed record ComputedStyle
     // Generated content (only on Before/After styles)
 
     /// <summary>
-    /// The content items (strings, counter(), counters() and quotes, #1237); null = none or normal. Only on pseudo-element
-    /// styles (::before, ::after, ::marker).
+    /// The content items (strings, counter(), counters() and quotes, #1237); empty = none, null = normal. Only on
+    /// pseudo-element styles (::before, ::after, ::marker); ::before and ::after without content get no style at all.
     /// </summary>
     public IReadOnlyList<ContentItem>? Content
     {

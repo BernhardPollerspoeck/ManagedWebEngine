@@ -287,7 +287,7 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         }
 
         var computed = ComputeWithVariables(element, style, matched, pseudo, null, null, context);
-        return computed.Content is null || computed.Display == Display.None ? null : computed;
+        return computed.Content is null or { Count: 0 } || computed.Display == Display.None ? null : computed;
     }
 
     // Custom properties and var() (#1144): the custom properties first, then var() substituted into the cascaded values.

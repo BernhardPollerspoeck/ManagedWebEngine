@@ -101,10 +101,13 @@ public sealed class CounterTests
             Content = [new ContentString("("), new CounterContent("list-item", null, ListStyleType.LowerAlpha), new ContentString(")")],
         });
         page.Add(list, "li", ListItemStyle with { ListStyleType = ListStyleType.Decimal });
+        // content: none on ::marker removes the marker; the item still counts.
+        page.Add(list, "li", ListItemStyle).StyleData = new ElementStyle(ListItemStyle, marker: ComputedStyle.Initial with { Content = [] });
+        page.Add(list, "li", ListItemStyle with { ListStyleType = ListStyleType.Decimal });
 
         var markers = All(page.BuildBoxes()).OfType<ListMarkerBox>().Select(m => m.Text).ToList();
 
-        Assert.Equal(["(a)", "2. "], markers);
+        Assert.Equal(["(a)", "2. ", "4. "], markers);
     }
 
     [Fact]
