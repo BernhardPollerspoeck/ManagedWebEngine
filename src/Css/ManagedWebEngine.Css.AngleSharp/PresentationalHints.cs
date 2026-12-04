@@ -116,7 +116,6 @@ internal static class PresentationalHints
         return parser.ParseDeclarations(css.ToString(), new CssParseOptions(document.Url, CssOrigin.Author) { Mode = document.Mode });
     }
 
-    /// <summary>The rules for parsing a legacy colour value (HTML standard, 2.3.6); null on error.</summary>
     // The rules for parsing integers (HTML §2.3.4.1): leading white space, an optional sign, digits; the rest is ignored.
     private static int? ListInteger(string? value)
     {
@@ -130,6 +129,7 @@ internal static class PresentationalHints
         return int.TryParse(text[..digits], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
     }
 
+    /// <summary>The rules for parsing a legacy colour value (HTML standard, 2.3.6); null on error.</summary>
     public static Color? ParseLegacyColor(string? value, ICssParser parser)
     {
         if (value is null)

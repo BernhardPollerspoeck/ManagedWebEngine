@@ -56,6 +56,32 @@ public sealed class CounterTests
     }
 
     [Fact]
+    public void Counters_in_a_shadow_tree_are_scoped_by_the_flat_tree()
+    {
+        var page = new LayoutHarness();
+        var all = Content(new CounterContent("n", ".", ListStyleType.Decimal));
+        WithBefore(page, page.Body, "p", BlockStyle with { CounterReset = [new CounterChange("n", 5)] }, all);
+        var host = page.Add(page.Body, "div", BlockStyle);
+        var light = WithBefore(page, host, "span", InlineStyle with { CounterIncrement = [new CounterChange("n", 1)] }, all);
+        var shadow = host.AttachShadow(ShadowRootMode.Open);
+        // The top elements of the shadow tree reset n for the host's content; the second replaces the first (siblings).
+        var list = page.Add(shadow, "ol", BlockStyle with { CounterReset = [new CounterChange("n", 0)] });
+        var counted = BlockStyle with { CounterIncrement = [new CounterChange("n", 1)] };
+        WithBefore(page, list, "li", counted, all);
+        WithBefore(page, list, "li", counted, all);
+        var section = page.Add(shadow, "section", BlockStyle with { CounterReset = [new CounterChange("n", 10)] });
+        // The slotted span is in the section's scope through its slot.
+        page.Add(section, "slot", ComputedStyle.Initial with { Display = new(DisplayOutside.Contents, DisplayInside.Flow, false) });
+        // After the host, only the body's counter is left.
+        WithBefore(page, page.Body, "p", BlockStyle, all);
+
+        var texts = GeneratedTexts(page.BuildBoxes());
+
+        Assert.Equal("slot", light.AssignedSlot?.LocalName);
+        Assert.Equal(["5", "5.1", "5.2", "5.11", "5"], texts);
+    }
+
+    [Fact]
     public void Counter_set_and_a_sibling_reset_replace_the_value()
     {
         var page = new LayoutHarness();

@@ -183,7 +183,10 @@ public sealed partial class BoxTreeBuilder
             return;
         }
 
-        EnterCounters(element, style, element.ParentNode ?? (Node)element.NodeDocument);
+        // Counters follow the flat tree, as the boxes do (CSS Scoping 1, §3.4): a shadow tree's top elements are scoped by the
+        // host, slotted nodes by their slot. A top-layer element is built after the root and is scoped by the document.
+        var scope = element == _topLayerElement ? null : element.FlatTreeParent;
+        EnterCounters(element, style, scope ?? element.NodeDocument);
         try
         {
             BuildElementBoxes(element, style, parentStyle, output, isRoot);

@@ -62,15 +62,20 @@ public sealed partial class BoxTreeBuilder
         }
     }
 
-    // The end of an element: the counters its children and pseudo-elements instantiated go out of scope.
+    // The end of an element: the counters its flat-tree children and pseudo-elements instantiated go out of scope. They are
+    // normally on top of the stack; one left below by an element built out of tree order is found as well.
     private void LeaveCounters(Element element)
     {
-        while (_counterStack.Count > 0 && _counterStack[^1].Scope == element)
+        for (var i = _counterStack.Count - 1; i >= 0; i--)
         {
-            var counter = _counterStack[^1];
-            _counterStack.RemoveAt(_counterStack.Count - 1);
-            var list = _counters[counter.Name];
-            list.RemoveAt(list.Count - 1);
+            var counter = _counterStack[i];
+            if (counter.Scope != element)
+            {
+                continue;
+            }
+
+            _counterStack.RemoveAt(i);
+            _counters[counter.Name].Remove(counter);
         }
     }
 
@@ -122,9 +127,12 @@ public sealed partial class BoxTreeBuilder
                 first ??= (int)Math.Clamp(step, int.MinValue, int.MaxValue);
             }
 
-            for (var child = current.FirstElementChild; child is not null; child = child.NextElementSibling)
+            foreach (var child in current.FlatTreeChildren)
             {
-                Visit(child, false);
+                if (child is Element childElement)
+                {
+                    Visit(childElement, false);
+                }
             }
         }
 
