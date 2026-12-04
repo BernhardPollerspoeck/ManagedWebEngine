@@ -291,10 +291,10 @@ internal static class Values
 
     public static object Box(WasmValueType type, long bits) => type.Kind switch
     {
-        WasmValueKind.I32 => (int)bits,
-        WasmValueKind.I64 => bits,
-        WasmValueKind.F32 => BitConverter.Int32BitsToSingle((int)bits),
-        WasmValueKind.F64 => BitConverter.Int64BitsToDouble(bits),
+        WasmValueKind.I32 => (object)(int)bits,
+        WasmValueKind.I64 => (object)bits,
+        WasmValueKind.F32 => (object)BitConverter.Int32BitsToSingle((int)bits),
+        WasmValueKind.F64 => (object)BitConverter.Int64BitsToDouble(bits),
         _ => throw new InvalidOperationException(),
     };
 
