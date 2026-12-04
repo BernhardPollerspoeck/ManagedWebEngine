@@ -17,7 +17,7 @@ internal static class UnresolvedDeclarations
     public static bool IsCustomProperty(string name) => name.StartsWith("--", StringComparison.Ordinal);
 
     public static CustomPropertyDeclaration Custom(ICssProperty property) =>
-        new(property.Name, property.Value?.Trim() ?? string.Empty, property.IsImportant);
+        new(property.Name, CssNesting.ShowContainerUnits(property.Value?.Trim() ?? string.Empty), property.IsImportant);
 
     /// <summary>The unresolved value of a property with var(), or null if its value has none.</summary>
     public static CssUnresolved? Of(string name, string text, ICssStyleDeclaration style, Url baseUrl)
@@ -25,10 +25,11 @@ internal static class UnresolvedDeclarations
         if (text.Length == 0)
         {
             // A longhand of a shorthand with var() has no value of its own.
-            return ShorthandWithVar(name, style) is { } shorthand ? new CssUnresolved(shorthand.Name, shorthand.Text, baseUrl) : null;
+            return ShorthandWithVar(name, style) is { } shorthand ? new CssUnresolved(shorthand.Name, CssNesting.ShowContainerUnits(shorthand.Text), baseUrl) : null;
         }
 
-        return Contains(text) ? new CssUnresolved(name, text, baseUrl) : null;
+        // The text is parsed again after substitution, where the container query units are hidden once more (#1242).
+        return Contains(text) ? new CssUnresolved(name, CssNesting.ShowContainerUnits(text), baseUrl) : null;
     }
 
     public static bool Contains(string text) => text.Contains("var(", StringComparison.OrdinalIgnoreCase);

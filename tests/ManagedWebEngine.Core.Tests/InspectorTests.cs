@@ -231,6 +231,35 @@ public sealed class InspectorTests : IAsyncDisposable
         ], published);
     }
 
+    [Fact]
+    public void A_shadow_host_shows_its_shadow_root_first_and_paths_cross_it()
+    {
+        Url.TryParse("https://example.test/", null, out var url);
+        var document = new Document(url!);
+        var html = document.CreateElement("html");
+        document.AppendChild(html);
+        var host = document.CreateElement("div");
+        html.AppendChild(host);
+        host.AppendChild(document.CreateElement("span"));
+        var shadowRoot = host.AttachShadow(ShadowRootMode.Closed);
+        var inner = document.CreateElement("p");
+        shadowRoot.AppendChild(inner);
+        var published = new List<EngineMessage>();
+        var inspector = new DomInspector(document, published.Add, Page);
+        document.MutationListener = inspector;
+
+        Assert.Equal(2, inspector.Describe(host).ChildCount);
+        var children = inspector.Children(1, host.NodeId).Children;
+        Assert.Equal(["#shadow-root (closed)", "span"], children.Select(c => c.Name));
+        Assert.Equal(new DomNode(shadowRoot.NodeId, DomNodeKind.Other, "#shadow-root (closed)", "", 1), children[0]);
+        Assert.Equal(["p"], inspector.Children(2, shadowRoot.NodeId).Children.Select(c => c.Name));
+        Assert.Equal(["html", "div", "#shadow-root (closed)", "p"], inspector.PathTo(inner).Select(n => n.Name));
+        Assert.Same(inner, new DomInspector(document, _ => { }, Page).Find(inner.NodeId));
+
+        shadowRoot.AppendChild(document.CreateElement("slot"));
+        Assert.Equal(new DomChildrenChanged(Page, shadowRoot.NodeId, 2), Assert.Single(published));
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_messages is not null)

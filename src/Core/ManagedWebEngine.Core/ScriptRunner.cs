@@ -73,7 +73,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         Func<string, Task<ScriptSource?>> loadScript,
         BrowsingContext? context = null, DedicatedWorker? worker = null,
         Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null,
-        IScriptDebugHost? debugger = null)
+        IScriptDebugHost? debugger = null, bool ownerIsSecure = true)
     {
         _engine = engine;
         _loadScript = loadScript;
@@ -89,6 +89,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         _styleEngine = styleEngine;
         _resolveModule = resolveModule;
         _loadModule = loadModule;
+        IsSecureContext = SecureContextOf(document.Url, context, ownerIsSecure);
         _realm = engine.CreateRealm(new ScriptRealmOptions(document.Url.Href, this)
         {
             Limits = limits,
@@ -96,7 +97,34 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
             Worker = worker is null ? null : new ScriptWorkerScope(worker.WorkerPort, worker.Name),
             Cancellation = worker?.Cancellation ?? default,
             Debugger = debugger,
+            SecureContext = IsSecureContext,
         });
+    }
+
+    /// <summary>Whether the realm is a secure context (it has <c>crypto.subtle</c>); a worker's runner inherits it from here.</summary>
+    public bool IsSecureContext { get; }
+
+    /// <summary>
+    /// Secure Contexts, "is a secure context", for a document or worker at <paramref name="url"/>: its URL is potentially
+    /// trustworthy, so is the document of every ancestor frame of <paramref name="context"/> (an https or srcdoc iframe in an
+    /// http page is not secure), and a worker's owner (<paramref name="ownerIsSecure"/>) is secure.
+    /// </summary>
+    internal static bool SecureContextOf(Primitives.Url url, BrowsingContext? context, bool ownerIsSecure)
+    {
+        if (!ownerIsSecure || !MixedContent.IsPotentiallyTrustworthy(url))
+        {
+            return false;
+        }
+
+        for (var ancestor = context?.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor.Document is { } document && !MixedContent.IsPotentiallyTrustworthy(document.Url))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>The realm's debugger; null unless the runner was created with a debug host (the top-level document).</summary>

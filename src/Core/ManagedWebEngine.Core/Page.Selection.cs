@@ -215,10 +215,13 @@ internal sealed partial class Page
     }
 
     /// <summary>The text position under a point of the viewport in device px, in the document of <paramref name="context"/>.</summary>
+    /// Inert text (#1236) cannot be selected.
     private TextPosition? TextPositionAt(BrowsingContext context, float deviceX, float deviceY) =>
         context.Fragments is { } fragments && ViewportOrigin(context) is { } origin
-            ? context.Pipeline.HitTestText(fragments,
-                new Point(deviceX / DeviceScale - origin.X + context.Scroll.X, deviceY / DeviceScale - origin.Y + context.Scroll.Y))
+            && context.Pipeline.HitTestText(fragments,
+                new Point(deviceX / DeviceScale - origin.X + context.Scroll.X, deviceY / DeviceScale - origin.Y + context.Scroll.Y)) is { } position
+            && !Document.IsInert(position.Node)
+            ? position
             : null;
 
     /// <summary>

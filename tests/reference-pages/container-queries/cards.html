@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Container queries: a card in two containers</title>
+<style>
+  body { margin: 0; padding: 24px; background: #f4f4f8; font-family: sans-serif; }
+  h1 { font-size: 24px; margin: 0 0 16px; }
+  .layout { display: flex; gap: 24px; align-items: flex-start; }
+  .wide { width: 620px; }
+  .narrow { width: 260px; }
+  .slot { container: card / inline-size; background: #e4e4ee; padding: 8px; }
+  .slot h2 { font-size: 14px; margin: 0 0 8px; color: #556; }
+  .card { background: #fff; border: 1px solid #ccd; padding: 12px; }
+  .card .image { height: 100px; background: #69c; }
+  .card .body { margin-top: 8px; }
+  .card .title { font-weight: bold; font-size: 5cqi; color: #224; }
+  .card .badge { display: inline-block; margin-top: 8px; padding: 2px 8px; background: #c63; color: #fff; }
+  @container card (min-width: 400px) {
+    .card { display: flex; gap: 16px; }
+    .card .image { width: 40%; flex-shrink: 0; height: 120px; }
+    .card .body { margin-top: 0; }
+    .card .badge { background: #090; }
+  }
+  @container card (max-width: 399px) {
+    .card .badge::after { content: " (stacked)"; }
+  }
+</style>
+</head>
+<body>
+<h1>One card, two containers</h1>
+<div class="layout">
+  <div class="slot wide"><h2>Container 620px: image beside the text</h2>
+    <div class="card"><div class="image"></div><div class="body"><div class="title">Card title</div>
+      <p>The card switches to a row once its container is at least 400px wide.</p><span class="badge">wide</span></div></div></div>
+  <div class="slot narrow"><h2>Container 260px: stacked</h2>
+    <div class="card"><div class="image"></div><div class="body"><div class="title">Card title</div>
+      <p>The same card in a narrow container stays stacked.</p><span class="badge">narrow</span></div></div></div>
+</div>
+</body>
+</html>

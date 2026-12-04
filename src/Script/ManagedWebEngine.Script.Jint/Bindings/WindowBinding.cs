@@ -96,6 +96,7 @@ internal sealed partial class DomBindings
         DefineViewport();
         DefineGeometry();
         DefineComputedStyle();
+        DefineObservers();
     }
 
     private void NativeFunction(ObjectInstance target, string name, Func<JsValue[], JsValue> body) =>

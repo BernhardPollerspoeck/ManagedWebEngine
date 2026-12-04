@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Selectors: :has()</title>
+<style>
+  body { margin: 10px; font-family: sans-serif; font-size: 14px; background: #fff; }
+  .cards { display: flex; gap: 10px; }
+  .card { width: 180px; padding: 8px; border: 2px solid #90a4ae; background: #eceff1; }
+  /* A card with an image anywhere inside gets a dark frame; one with a direct badge child an orange border. */
+  .card:has(img) { background: #263238; color: #fff; }
+  .card:has(> .badge) { border-color: #ef6c00; }
+  .card:not(:has(p)) { border-style: dashed; }
+  .card:has(img) h3 { color: #ffd54f; }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .badge { display: inline-block; padding: 1px 6px; background: #ef6c00; color: #fff; font-size: 11px; }
+  img { display: block; width: 64px; height: 64px; }
+  /* Sibling forms: the item before the active one, and a heading followed by a note. */
+  ul { list-style: none; padding: 0; margin: 14px 0; display: flex; gap: 6px; }
+  li { padding: 4px 10px; background: #e3f2fd; }
+  li.active { background: #1565c0; color: #fff; }
+  li:has(+ li.active) { background: #90caf9; }
+  li:has(~ li.active) { border-bottom: 3px solid #1565c0; }
+  h4 { margin: 8px 0 2px; }
+  h4:has(+ .note) { color: #6a1b9a; }
+  .note { margin: 0; color: #6a1b9a; }
+  /* A form row whose field is invalid, and a fieldset with a checked box. */
+  .row { padding: 6px; margin-top: 8px; background: #e8f5e9; }
+  .row:has(:invalid) { background: #ffebee; }
+  fieldset:has(input:checked) { background: #fff8e1; border-color: #ffb300; }
+  /* :lang() and :dir() */
+  p:lang(de) { font-style: italic; color: #2e7d32; }
+  span:dir(rtl) { background: #fce4ec; }
+</style>
+</head>
+<body>
+<div class="cards">
+  <div class="card"><h3>Photo</h3><figure style="margin: 0"><img src="../block-inline/checker-64x64.png" alt=""></figure><p>With an image.</p></div>
+  <div class="card"><span class="badge">new</span><h3>Badge</h3><p>A badge as direct child.</p></div>
+  <div class="card"><h3>Empty</h3><span>No paragraph here.</span></div>
+</div>
+<ul><li>One</li><li>Two</li><li class="active">Three</li><li>Four</li></ul>
+<h4>Heading with a note</h4><p class="note">The note after it.</p>
+<h4>Heading without</h4><div>Just text.</div>
+<div class="row"><label>Required field <input required></label></div>
+<div class="row"><label>Filled field <input required value="ok"></label></div>
+<fieldset><legend>Options</legend><label><input type="checkbox" checked> Checked box</label></fieldset>
+<p lang="de-AT">Ein Absatz auf Deutsch.</p>
+<p>An English paragraph. <span dir="rtl">שלום</span></p>
+</body>
+</html>

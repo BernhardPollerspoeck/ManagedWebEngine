@@ -21,6 +21,31 @@ public sealed class LinkAndScrollTests
     }
 
     [Fact]
+    public void Slotted_text_inside_a_shadow_trees_link_is_part_of_that_link_and_selects_in_flat_tree_order()
+    {
+        // <x-button>light text</x-button> with the shadow tree <b>before</b><a href><slot></slot></a>.
+        var document = new Document(Base);
+        var host = document.CreateElement("x-button");
+        document.AppendChild(host);
+        var light = document.CreateTextNode("light text");
+        host.AppendChild(light);
+        var root = host.AttachShadow(ShadowRootMode.Open);
+        var before = document.CreateElement("b");
+        before.AppendChild(document.CreateTextNode("before"));
+        root.AppendChild(before);
+        var link = document.CreateElement("a");
+        link.SetAttribute("href", "next.html");
+        root.AppendChild(link);
+        link.AppendChild(document.CreateElement("slot"));
+
+        Assert.Same(link, Page.LinkElement(light));
+        Assert.Equal("https://example.test/docs/next.html", Page.ResolveLink(light, Base));
+        // The slotted text is rendered after the shadow tree's "before", although it comes first in the DOM tree.
+        Assert.True(ManagedWebEngine.Layout.TextRange.CompareTreeOrder(before.FirstChild!, light) < 0);
+        Assert.True(ManagedWebEngine.Layout.TextRange.CompareTreeOrder(light, before.FirstChild!) > 0);
+    }
+
+    [Fact]
     public void Text_outside_a_link_is_no_link()
     {
         var document = new Document(Base);

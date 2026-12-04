@@ -167,6 +167,81 @@ public sealed class EventTests
         Assert.DoesNotContain(messages.OfType<ScrollPositionChanged>(), m => m.Y != 0);
     }
 
+    [Fact]
+    public async Task A_click_on_a_summary_opens_its_details_and_fires_toggle_after_the_click_and_enter_closes_it_again()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <details id="d" name="faq"><summary style="height:30px">Question</summary><p>Answer</p></details>
+            <details id="e" name="faq" open><summary>Other</summary><p>Other answer</p></details>
+            <script>
+              for (const d of document.querySelectorAll('details')) {
+                d.addEventListener('toggle', e => console.log('toggle', d.id, e.oldState, e.newState, e instanceof ToggleEvent, d.open));
+              }
+              document.querySelector('summary').addEventListener('click', () => console.log('click', document.getElementById('d').open));
+            </script>
+            """);
+        await session.SyncAsync();
+
+        // toggle is a task of its own: it can come after the engine answered the first sync, so two syncs collect it.
+        await session.ClickAsync(20, 15, 1000);
+        var afterClick = (await session.SyncAsync()).Concat(await session.SyncAsync()).OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        await session.SendAsync(new KeyInput(Page, KeyAction.Down, "Enter", "Enter", Modifiers.None, false, 2000));
+        var afterEnter = (await session.SyncAsync()).Concat(await session.SyncAsync()).OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        var html = await session.SerializeAsync();
+
+        // The click opens #d, which closes #e of the same name.
+        Assert.Equal(["click false", "toggle d closed open true true", "toggle e open closed true false"], afterClick);
+        Assert.Equal(["click true", "toggle d open closed true false"], afterEnter);
+        Assert.Contains("<details id=\"d\" name=\"faq\">", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_link_inside_a_summary_is_followed_without_toggling_and_parsed_open_details_of_one_name_keep_only_the_first_open()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <details id="d"><summary style="height:30px"><a id="l" href="#x" style="display:inline;width:auto;height:auto">Link</a> text</summary><p>Answer</p></details>
+            <details id="g1" name="group" open><summary>First</summary></details>
+            <details id="g2" name="group" open><summary>Second</summary></details>
+            <script>
+              document.getElementById('l').addEventListener('click', e => { e.preventDefault(); console.log('link'); });
+              console.log('parsed', document.getElementById('g1').open, document.getElementById('g2').open);
+            </script>
+            """);
+        await session.SyncAsync();
+
+        await session.ClickAsync(32, 15, 1000);
+        await session.ClickAsync(200, 15, 3000);
+        var console = (await session.SyncAsync()).OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        var html = await session.SerializeAsync();
+
+        Assert.Contains(session.Seen.OfType<ConsoleMessage>(), m => m.Text == "parsed true false");
+        // The click on the link only fires its click; the click on the summary's text opens the details element.
+        Assert.Equal(["link"], console.Where(text => text == "link"));
+        Assert.Contains("<details id=\"d\" open=\"\">", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_click_goes_through_an_overlay_with_pointer_events_none_to_the_element_below()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <div id="box" onclick="console.log('box clicked')"></div>
+            <div id="overlay" style="position:absolute;left:0;top:0;width:200px;height:200px;pointer-events:none"
+                 onclick="console.log('overlay clicked')"><span id="icon" style="pointer-events:auto;display:block;margin-top:150px;height:20px"
+                 onclick="console.log('icon clicked')">i</span></div>
+            <script>
+              console.log(document.elementFromPoint(20, 30).id, document.elementFromPoint(20, 160).id);
+            </script>
+            """);
+        await session.SyncAsync();
+
+        await session.ClickAsync(20, 30, 1000);
+        await session.ClickAsync(20, 160, 3000);
+        var console = (await session.SyncAsync()).OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+
+        Assert.Contains(session.Seen.OfType<ConsoleMessage>(), m => m.Text == "box icon");
+        Assert.Equal(["box clicked", "icon clicked", "overlay clicked"], console);
+    }
+
     private sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;

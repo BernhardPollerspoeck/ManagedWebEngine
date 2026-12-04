@@ -6,7 +6,8 @@ using System.Text;
 namespace ManagedWebEngine.Conformance.Wpt;
 
 /// <summary>
-/// The testharness.js step: runs every vendored testharness.js page (not a reftest) in the headless engine from the local
+/// The testharness.js step: runs every vendored testharness.js page (not a reftest) and the generated window pages of the
+/// .any.js and .window.js tests in the headless engine from the local
 /// static server, reads its result line from the console and writes the results and the report section: passed subtests
 /// out of all subtests. Never fails on a failing test.
 /// </summary>
@@ -27,6 +28,7 @@ internal static class Testharness
             .Where(relative => directories.Count == 0 || directories.Any(directory => relative.StartsWith(directory, StringComparison.Ordinal)))
             .Where(relative => !WptFiles.IsSupportFile(relative) && !WptFiles.IsLeftOut(relative))
             .Where(relative => IsTestharnessTest(File.ReadAllText(Path.Combine(wptFolder, relative))))
+            .Concat(ScriptTestPages(wptFolder, directories))
             .Order(StringComparer.Ordinal)
             .ToList();
 
@@ -121,6 +123,18 @@ internal static class Testharness
         Console.WriteLine($"WPT testharness: {passed} of {total} subtests passed, {tests.Count} pages, {timedOut} timed out, {errors} harness errors, {seconds} s");
         return 0;
     }
+
+    /// <summary>
+    /// The window test pages of the vendored .any.js and .window.js tests (<c>name.any.html</c>, <c>name.window.html</c>, one
+    /// per variant), which the static server generates.
+    /// </summary>
+    private static IEnumerable<string> ScriptTestPages(string wptFolder, IReadOnlyList<string> directories) =>
+        Directory.EnumerateFiles(wptFolder, "*.js", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(wptFolder, path).Replace('\\', '/'))
+            .Where(ScriptTest.IsScriptTest)
+            .Where(relative => !WptFiles.IsSupportFile(relative) && !WptFiles.IsLeftOut(relative))
+            .SelectMany(relative => ScriptTest.TestPages(relative, ScriptTest.ParseMetadata(File.ReadAllText(Path.Combine(wptFolder, relative)))))
+            .Where(page => directories.Count == 0 || directories.Any(directory => page.StartsWith(directory, StringComparison.Ordinal)));
 
     /// <summary>A page that loads testharness.js and is not a reftest (a reftest with a script is judged by pixels).</summary>
     internal static bool IsTestharnessTest(string html) =>
