@@ -79,6 +79,8 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ManagedWebEngine.TestDoubles/ManagedWebEngine.TestDoubles.csproj" />
+    <Project Path="tests/ManagedWebEngine.Wasm.Text/ManagedWebEngine.Wasm.Text.csproj" />
+    <Project Path="tests/ManagedWebEngine.Wasm.Text.Tests/ManagedWebEngine.Wasm.Text.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Dom.Tests/ManagedWebEngine.Dom.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Core.Tests/ManagedWebEngine.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Gpu.WebGl.Tests/ManagedWebEngine.Gpu.WebGl.Tests.csproj" />

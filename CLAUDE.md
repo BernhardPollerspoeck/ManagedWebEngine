@@ -82,6 +82,8 @@ tests/ManagedWebEngine.Media.GStreamer.Tests   unit tests of the GStreamer backe
 tests/ManagedWebEngine.Layout.Tests   geometry tests of the layout with hand-styled DOMs and the fixed-advance font
 tests/reference-pages/<feature>/     self-written HTML reference pages with their own images (basics, block-inline, ...), rendered by the autotest render step; next to each <page>.html its committed reference image <page>.png
 tests/ManagedWebEngine.TestDoubles    shared test doubles of the contracts (a library, not a test project)
+tests/ManagedWebEngine.Wasm.Text     the WebAssembly text format for tests (a library, not a test project; no engine reference, no package): WatParser (WAT of WebAssembly 2.0, SIMD, exception handling, threads, GC, tail calls, function references) to WasmModule, WasmEncoder (binary format), WastReader (spec test scripts: modules as bytes, commands as data)
+tests/ManagedWebEngine.Wasm.Text.Tests   unit tests of the parser and encoder, and the reading of every vendored spec test file
 tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML parser (encoding sniffing, conversion)
 tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt
 tests/ManagedWebEngine.Benchmarks     BenchmarkDotNet suite of the pipeline phases (a console program, not part of the autotest run)
@@ -97,6 +99,7 @@ tests/data/acid/acid2                 vendored Acid2 test page, reference page a
 tests/ManagedWebEngine.Conformance.Test262   test262 runner against IScriptEngine (a console program), its baseline.txt and feature skip list
 tests/ManagedWebEngine.Conformance.Test262.Tests   unit tests of the test262 runner (frontmatter, negative tests, async, strict modes)
 tests/data/test262                    vendored test262 harness/, test/language/ and test/built-ins/ with LICENSE and upstream commit (README)
+tests/data/wasm-spec                  vendored WebAssembly spec test suite (.wast: core 3.0 without memory64, multi-memory and relaxed SIMD; threads proposal) with LICENSE, upstream commit and the files left out (README)
 tests/run-autotest.sh                 the automated test suite (see below)
 tests/update-references.sh            re-renders every reference page and overwrites its reference image (see below)
 tests/run-benchmarks.sh               the benchmark run (see below)
