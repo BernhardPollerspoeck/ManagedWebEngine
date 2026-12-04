@@ -212,6 +212,7 @@ IndexedDB/value.any.js
 IndexedDB/value_recursive.any.js
 IndexedDB/worker-termination-aborts-upgrade.window.js
 IndexedDB/writer-starvation.any.js
+css/filter-effects/idlharness.any.js
 dom/events/AddEventListenerOptions-once.any.js
 dom/events/AddEventListenerOptions-passive.any.js
 dom/events/AddEventListenerOptions-signal.any.js

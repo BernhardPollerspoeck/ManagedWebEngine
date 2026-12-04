@@ -29,6 +29,13 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
   tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
   of every page (`--wpt-testharness-all`), not in the default one.
+- Filter effects and compositing (#1238), at the same commit: `css/filter-effects` and `css/compositing`, selected as
+  the CSS directories above (script-free reftests, their references and the files they use, e.g. `css/reference/`,
+  `images/`) and as in the JavaScript selection (their testharness.js tests and reftests with a script, and the files
+  these name, e.g. `/common/`, `css/support/*.js`). Left out as above: tentative and `-crash` tests (also the
+  `crashtests/` folders), and `idlharness.any.js` (listed in `needs-javascript.txt`); also the two `.svg` reftests,
+  which the runner does not take. Filters that point at an SVG `<filter>` with `url()` are out of scope in the engine:
+  those tests are here but expected to fail.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
