@@ -154,9 +154,9 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
     }
 
     /// <summary>
-    /// A value type. Typed function references ((ref ht) and (ref null ht) over func, extern and a type index) are decoded;
-    /// the abstract heap types of GC and the types of the later features are rejected as unsupported. A type index is
-    /// checked against the module by the validator.
+    /// A value type: numbers, the reference type shorthands (funcref, externref and those of GC: anyref, eqref, i31ref,
+    /// structref, arrayref, nullref, nullfuncref, nullexternref) and (ref ht)/(ref null ht). v128 and exnref are rejected
+    /// as unsupported. A type index is checked against the module by the validator.
     /// </summary>
     public WasmValueType ValueType()
     {
@@ -174,7 +174,7 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
             0x69 => throw Unsupported("exception handling", offset),
             0x63 => WasmValueType.Ref(Heap(), true),
             0x64 => WasmValueType.Ref(Heap(), false),
-            0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 => throw Unsupported("GC", offset),
+            0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 => WasmValueType.Ref(new WasmHeapType(AbstractHeap(b)), true),
             _ => throw Malformed("malformed value type", offset),
         };
     }
@@ -190,7 +190,20 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
     /// <summary>The heap type of ref.null, as the nullable reference type over it.</summary>
     public WasmValueType HeapType() => WasmValueType.Ref(Heap(), true);
 
-    /// <summary>A heap type: func, extern or a type index (s33).</summary>
+    /// <summary>The abstract heap type of its byte (0x6A to 0x73).</summary>
+    private static WasmHeapKind AbstractHeap(byte b) => b switch
+    {
+        0x6E => WasmHeapKind.Any,
+        0x6D => WasmHeapKind.Eq,
+        0x6C => WasmHeapKind.I31,
+        0x6B => WasmHeapKind.Struct,
+        0x6A => WasmHeapKind.Array,
+        0x71 => WasmHeapKind.None,
+        0x72 => WasmHeapKind.NoExtern,
+        _ => WasmHeapKind.NoFunc,
+    };
+
+    /// <summary>A heap type: an abstract one or a type index (s33).</summary>
     public WasmHeapType Heap()
     {
         var offset = Position;
@@ -206,7 +219,8 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
             case 0x69 or 0x74:
                 throw Unsupported("exception handling", offset);
             case 0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73:
-                throw Unsupported("GC", offset);
+                Byte();
+                return new WasmHeapType(AbstractHeap(b));
         }
 
         var index = S33();

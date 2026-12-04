@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// type), so the IL evaluation stack is empty between instructions and branches only copy the label's values into the
 /// target slots; RyuJIT keeps those locals in registers.
 /// </summary>
-internal sealed class FunctionCompiler
+internal sealed partial class FunctionCompiler
 {
     private enum FrameKind
     {
@@ -45,7 +45,7 @@ internal sealed class FunctionCompiler
     private static readonly FieldInfo FunctionsField = InstanceField(nameof(Instance.Functions));
     private static readonly FieldInfo TablesField = InstanceField(nameof(Instance.Tables));
     private static readonly FieldInfo GlobalsField = InstanceField(nameof(Instance.Globals));
-    private static readonly FieldInfo TypesField = InstanceField(nameof(Instance.Types));
+    private static readonly FieldInfo RttsField = InstanceField(nameof(Instance.Rtts));
     private static readonly FieldInfo MemoryField = InstanceField(nameof(Instance.Memory0));
     private static readonly FieldInfo TypedField = typeof(WasmFunction).GetField(nameof(WasmFunction.Typed), BindingFlags.NonPublic | BindingFlags.Instance)!;
 
@@ -390,13 +390,7 @@ internal sealed class FunctionCompiler
             return ([], [valueType]);
         }
 
-        var index = _reader.S33();
-        if (index < 0 || index >= _module.Types.Count)
-        {
-            throw Invalid("unknown type");
-        }
-
-        var type = _module.Types[(int)index];
+        var type = FunctionTypeAt(_reader.S33());
         return ([.. type.Parameters], [.. type.Results]);
     }
 
@@ -866,17 +860,12 @@ internal sealed class FunctionCompiler
                 var typeIndex = _reader.U32();
                 var tableIndex = _reader.U32();
                 var table = TableType(tableIndex);
-                if (typeIndex >= _module.Types.Count)
-                {
-                    throw Invalid("unknown type");
-                }
-
+                var type = FunctionTypeAt(typeIndex);
                 if (!ModuleTypes.Matches(_module, table.ElementType, WasmValueType.FuncRef))
                 {
                     throw Invalid("type mismatch");
                 }
 
-                var type = _module.Types[(int)typeIndex];
                 var indexHeight = _stack.Count - 1;
                 Pop(I32);
                 var delegateType = Signatures.DelegateType(type);
@@ -884,7 +873,7 @@ internal sealed class FunctionCompiler
                 {
                     LoadElement(TablesField, tableIndex);
                     Load(indexHeight, I32);
-                    LoadElement(TypesField, typeIndex);
+                    LoadElement(RttsField, typeIndex);
                     Call(nameof(Ops.ResolveIndirect));
                     IL.Emit(OpCodes.Castclass, delegateType);
                 }, () => IL.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!));
@@ -925,17 +914,12 @@ internal sealed class FunctionCompiler
                 var typeIndex = _reader.U32();
                 var tableIndex = _reader.U32();
                 var table = TableType(tableIndex);
-                if (typeIndex >= _module.Types.Count)
-                {
-                    throw Invalid("unknown type");
-                }
-
+                var type = FunctionTypeAt(typeIndex);
                 if (!ModuleTypes.Matches(_module, table.ElementType, WasmValueType.FuncRef))
                 {
                     throw Invalid("type mismatch");
                 }
 
-                var type = _module.Types[(int)typeIndex];
                 var indexHeight = _stack.Count - 1;
                 Pop(I32);
                 var delegateType = Signatures.DelegateType(type);
@@ -943,7 +927,7 @@ internal sealed class FunctionCompiler
                 {
                     LoadElement(TablesField, tableIndex);
                     Load(indexHeight, I32);
-                    LoadElement(TypesField, typeIndex);
+                    LoadElement(RttsField, typeIndex);
                     Call(nameof(Ops.ResolveIndirect));
                     IL.Emit(OpCodes.Castclass, delegateType);
                 }, () => IL.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!));
@@ -1037,8 +1021,16 @@ internal sealed class FunctionCompiler
                 break;
             }
 
-            case 0xD3 or 0xFB:
-                throw WasmReader.Unsupported("GC", _offset);
+            case 0xD3:
+            {
+                var eq = WasmValueType.Ref(new WasmHeapType(WasmHeapKind.Eq), true);
+                Op([eq, eq], I32, null, () => Call(nameof(Ops.RefEq)));
+                break;
+            }
+
+            case 0xFB:
+                Gc();
+                break;
             case 0xFD:
                 throw WasmReader.Unsupported("SIMD", _offset);
             case 0xFE:
@@ -1249,12 +1241,7 @@ internal sealed class FunctionCompiler
     private void CallRef(bool tail)
     {
         var typeIndex = _reader.U32();
-        if (typeIndex >= _module.Types.Count)
-        {
-            throw Invalid("unknown type");
-        }
-
-        var type = _module.Types[(int)typeIndex];
+        var type = FunctionTypeAt(typeIndex);
         var referenceHeight = _stack.Count - 1;
         Pop(WasmValueType.Ref(new WasmHeapType(WasmHeapKind.Concrete, typeIndex), true));
         var delegateType = Signatures.DelegateType(type);

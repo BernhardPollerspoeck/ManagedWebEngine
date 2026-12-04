@@ -64,10 +64,19 @@ public enum WasmTrapKind
     /// <summary>A trapping float-to-int conversion of NaN.</summary>
     InvalidConversionToInteger,
     IndirectCallTypeMismatch,
-    /// <summary>A null reference where a function is needed (an uninitialized table element in call_indirect).</summary>
+    /// <summary>
+    /// A null reference where a value is needed: an uninitialized table element in call_indirect, call_ref and
+    /// ref.as_non_null, and a null struct, array or i31 (the message names which).
+    /// </summary>
     NullReference,
     /// <summary>The call stack is exhausted (see <see cref="WasmExhaustionError"/>).</summary>
     CallStackExhausted,
+    /// <summary>An array access, array.fill, array.copy or array.init outside the array (GC).</summary>
+    ArrayOutOfBounds,
+    /// <summary>ref.cast of a reference that does not have the target type (GC).</summary>
+    CastFailure,
+    /// <summary>An array allocation larger than the runtime can hold (GC).</summary>
+    ArrayTooLarge,
 }
 
 /// <summary>A trap (RuntimeError in JS).</summary>
@@ -95,6 +104,9 @@ public class WasmRuntimeError : WasmException
         WasmTrapKind.IndirectCallTypeMismatch => "indirect call type mismatch",
         WasmTrapKind.NullReference => "uninitialized element",
         WasmTrapKind.CallStackExhausted => "call stack exhausted",
+        WasmTrapKind.ArrayOutOfBounds => "out of bounds array access",
+        WasmTrapKind.CastFailure => "cast failure",
+        WasmTrapKind.ArrayTooLarge => "requested new array is too large",
         _ => trap.ToString(),
     };
 }

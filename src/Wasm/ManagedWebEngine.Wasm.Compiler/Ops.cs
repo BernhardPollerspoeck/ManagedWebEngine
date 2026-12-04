@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// segments, and the numeric operations whose semantics the CLR's opcodes do not give directly. Small ones are inlined
 /// by RyuJIT into the compiled functions.
 /// </summary>
-internal static unsafe class Ops
+internal static unsafe partial class Ops
 {
     /// <summary>The deepest WebAssembly call stack of a thread, over all instances.</summary>
     public const int MaximumDepth = 20000;
@@ -244,7 +244,7 @@ internal static unsafe class Ops
     public static void ElemDrop(Instance instance, int segment) => instance.Elements[segment] = [];
 
     /// <summary>call_indirect: the element must be in the table, not null, and of the expected (canonical) type.</summary>
-    public static Delegate ResolveIndirect(Table t, int index, string expected)
+    public static Delegate ResolveIndirect(Table t, int index, Rtt expected)
     {
         var elements = t.Elements;
         if ((uint)index >= (uint)elements.Length)
@@ -258,8 +258,9 @@ internal static unsafe class Ops
             Trap(WasmTrapKind.NullReference);
         }
 
-        // Equivalent types of one module share one key object; a function of another module or the host compares its key.
-        if (!ReferenceEquals(function.TypeKey, expected) && !string.Equals(function.TypeKey, expected, StringComparison.Ordinal))
+        // The function's type must be a subtype of the expected one: equivalent types share their key (within a module one
+        // string, across modules and with the host equal strings), declared subtypes are found along the supertypes.
+        if (!ReferenceEquals(function.Rtt, expected) && !function.Rtt.IsSubtypeOf(expected))
         {
             Trap(WasmTrapKind.IndirectCallTypeMismatch);
         }

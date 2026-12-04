@@ -9,7 +9,7 @@ internal static class ModuleValidator
 {
     public static HashSet<uint> Validate(ModuleInfo module)
     {
-        ModuleTypes.ComputeKeys(module);
+        ModuleTypes.ComputeTypes(module);
         foreach (var import in module.Imports)
         {
             switch (import.Type)
@@ -25,7 +25,7 @@ internal static class ModuleValidator
 
         foreach (var index in module.FunctionTypeIndices)
         {
-            if (index >= module.Types.Count)
+            if (index >= module.Types.Count || module.Definitions[(int)index].Kind != CompositeKind.Func)
             {
                 throw WasmReader.Invalid("unknown type", -1);
             }
@@ -74,7 +74,7 @@ internal static class ModuleValidator
         {
             var global = module.Globals[i];
             ModuleTypes.Check(module, global.Type.ValueType, global.Init.Offset);
-            if (!ModuleTypes.Matches(module, ConstType(module, global.Init, module.ImportedGlobals, references), global.Type.ValueType))
+            if (!ModuleTypes.Matches(module, ConstType(module, global.Init, module.ImportedGlobals + i, references), global.Type.ValueType))
             {
                 throw WasmReader.Invalid("type mismatch", global.Init.Offset);
             }
@@ -187,6 +187,11 @@ internal static class ModuleValidator
     /// <summary>The type of a constant expression; global.get may name only the first <paramref name="visibleGlobals"/> globals, immutable ones.</summary>
     private static WasmValueType ConstType(ModuleInfo module, ConstExpr expr, int visibleGlobals, HashSet<uint> references)
     {
+        if (expr.Code is { } code)
+        {
+            return ExtendedConstType(module, code, expr.Offset, visibleGlobals, references);
+        }
+
         switch (expr.Opcode)
         {
             case 0xD2:
@@ -214,5 +219,89 @@ internal static class ModuleValidator
                 ModuleTypes.Check(module, expr.Type, expr.Offset);
                 return expr.Type;
         }
+    }
+
+    /// <summary>The type of an extended constant expression, by its instructions on a type stack; it must leave one value.</summary>
+    private static WasmValueType ExtendedConstType(ModuleInfo module, ConstInstr[] code, int offset, int visibleGlobals, HashSet<uint> references)
+    {
+        var stack = new List<WasmValueType>();
+        WasmValueType Pop(WasmValueType expected, int at)
+        {
+            if (stack.Count == 0 || !ModuleTypes.Matches(module, stack[^1], expected))
+            {
+                throw WasmReader.Invalid("type mismatch", at);
+            }
+
+            var top = stack[^1];
+            stack.RemoveAt(stack.Count - 1);
+            return top;
+        }
+
+        TypeDefinition Definition(ConstInstr c, CompositeKind kind) =>
+            module.Definition(c.Index) is { } d ? d.Kind == kind ? d : throw WasmReader.Invalid("type mismatch", c.Offset)
+                : throw WasmReader.Invalid("unknown type", c.Offset);
+
+        foreach (var c in code)
+        {
+            var concrete = WasmValueType.Ref(new WasmHeapType(WasmHeapKind.Concrete, c.Index), false);
+            switch (c.Opcode)
+            {
+                case 0x6A or 0x6B or 0x6C or 0x7C or 0x7D or 0x7E:
+                    Pop(c.Type, c.Offset);
+                    Pop(c.Type, c.Offset);
+                    stack.Add(c.Type);
+                    break;
+                case 0xFB when c.Sub is 0:
+                    var fields = Definition(c, CompositeKind.Struct).Fields;
+                    for (var i = fields.Length - 1; i >= 0; i--)
+                    {
+                        Pop(fields[i].Unpacked, c.Offset);
+                    }
+
+                    stack.Add(concrete);
+                    break;
+                case 0xFB when c.Sub is 1:
+                    if (!Definition(c, CompositeKind.Struct).Fields.All(f => ModuleTypes.IsDefaultable(f.Type)))
+                    {
+                        throw WasmReader.Invalid("field type is not defaultable", c.Offset);
+                    }
+
+                    stack.Add(concrete);
+                    break;
+                case 0xFB when c.Sub is 6 or 7 or 8:
+                    var element = Definition(c, CompositeKind.Array).Fields[0];
+                    if (c.Sub == 7 && !ModuleTypes.IsDefaultable(element.Type))
+                    {
+                        throw WasmReader.Invalid("array type is not defaultable", c.Offset);
+                    }
+
+                    if (c.Sub != 8)
+                    {
+                        Pop(WasmValueType.I32, c.Offset);
+                    }
+
+                    for (var i = 0u; i < (c.Sub == 6 ? 1 : c.Sub == 8 ? c.Count : 0); i++)
+                    {
+                        Pop(element.Unpacked, c.Offset);
+                    }
+
+                    stack.Add(concrete);
+                    break;
+                case 0xFB when c.Sub is 28:
+                    Pop(WasmValueType.I32, c.Offset);
+                    stack.Add(WasmValueType.Ref(new WasmHeapType(WasmHeapKind.I31), false));
+                    break;
+                case 0xFB when c.Sub is 26 or 27:
+                    var from = c.Sub == 26 ? WasmHeapKind.Extern : WasmHeapKind.Any;
+                    var popped = Pop(WasmValueType.Ref(new WasmHeapType(from), true), c.Offset);
+                    stack.Add(WasmValueType.Ref(new WasmHeapType(c.Sub == 26 ? WasmHeapKind.Any : WasmHeapKind.Extern), popped.Nullable));
+                    break;
+                default:
+                    stack.Add(ConstType(module, new ConstExpr(c.Opcode, c.Value, c.Index, c.Type, c.Offset), visibleGlobals, references));
+                    break;
+            }
+        }
+
+        return stack.Count == 1 ? stack[0] : throw WasmReader.Invalid("type mismatch", offset);
     }
 }
