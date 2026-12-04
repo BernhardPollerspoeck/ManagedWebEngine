@@ -142,6 +142,13 @@ public sealed class TopLayerTests
         // Light dismiss: a press inside the popover keeps it, one outside closes it; the manual one stays.
         Popovers.LightDismiss(document, other);
         Assert.True(Popovers.IsShowing(other));
+        // A press on the button that controls it keeps it too: the button's click toggles it.
+        var button = document.CreateElement("button");
+        other.SetAttribute("id", "other");
+        button.SetAttribute("popovertarget", "other");
+        body.AppendChild(button);
+        Popovers.LightDismiss(document, button);
+        Assert.True(Popovers.IsShowing(other));
         Popovers.LightDismiss(document, body);
         Assert.False(Popovers.IsShowing(other));
         Assert.True(Popovers.IsShowing(toast));

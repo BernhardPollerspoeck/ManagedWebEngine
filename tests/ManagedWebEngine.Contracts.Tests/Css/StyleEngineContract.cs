@@ -51,6 +51,27 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Top_layer_element_gets_its_backdrop_and_matches_modal_and_popover_open()
+    {
+        var (document, body) = Page();
+        var dialog = Add(document, body, "dialog", ("open", ""));
+        var popover = Add(document, body, "div", ("popover", ""));
+        const string css = "dialog:modal { color: red } div:popover-open { color: blue } dialog::backdrop { background-color: green }";
+        var engine = Engine(document, css);
+        engine.UpdateStyles(document, Environment);
+        Assert.Null(ElementStyle.Of(dialog)!.Backdrop);
+
+        dialog.SetState(ElementState.Modal, on: true);
+        popover.SetState(ElementState.PopoverOpen, on: true);
+        document.AddToTopLayer(dialog);
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(new Color(255, 0, 0, 255), Style(dialog).Color);
+        Assert.Equal(new Color(0, 0, 255, 255), Style(popover).Color);
+        Assert.Equal(new Color(0, 128, 0, 255), ElementStyle.Of(dialog)!.Backdrop!.BackgroundColor);
+    }
+
+    [Fact]
     public void Higher_specificity_wins_over_source_order()
     {
         var (document, body) = Page();

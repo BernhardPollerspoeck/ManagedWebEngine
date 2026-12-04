@@ -362,6 +362,16 @@ public static class Popovers
 
         Consider(node, inclusive);
         Consider(invoker, includeStart: true);
+        // A press on a button that controls a showing popover keeps that popover (its click then toggles it).
+        for (var current = inclusive ? node : null; current is not null; current = current.ParentNode)
+        {
+            if (current is Element { IsHtml: true } button && button.GetAttribute("popovertarget") is { Length: > 0 } id
+                && button.NodeDocument.GetElementById(id) is { } target && stack.IndexOf(target) is var index && index > best)
+            {
+                best = index;
+            }
+        }
+
         for (Node? current = node; current is not null; current = current.ParentNode)
         {
             if (current is Element element && Invokers.TryGetValue(element, out var button) && IsShowing(element))

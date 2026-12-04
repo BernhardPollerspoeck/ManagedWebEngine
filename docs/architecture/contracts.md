@@ -631,7 +631,7 @@ public enum PseudoClass : byte { Root, Empty, FirstChild, LastChild, OnlyChild, 
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus, Unknown }
 public readonly record struct NthPattern(int A, int B);
 public readonly record struct Specificity(int Ids, int Classes, int Types) : IComparable<Specificity>;
-public enum PseudoElement : byte { None, Before, After, Selection, Unknown }
+public enum PseudoElement : byte { None, Before, After, Selection, Backdrop, Unknown }
 
 public sealed record MediaQueryList(IReadOnlyList<MediaQuery> Queries);       // empty = all
 public sealed record MediaQuery(bool Not, string MediaType, IReadOnlyList<MediaFeature> Features);
@@ -679,7 +679,8 @@ public sealed class ElementStyle                                // the content o
     public ComputedStyle? Before { get; }                       // ::before, null if content is none (see Q7)
     public ComputedStyle? After { get; }
     public SelectionStyle? Selection { get; }                   // ::selection, null if no ::selection rule matches (#1183)
-    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null);
+    public ComputedStyle? Backdrop { get; }                     // ::backdrop of an element in the top layer, else null (#1236)
+    public ElementStyle(ComputedStyle style, ComputedStyle? before = null, ComputedStyle? after = null, SelectionStyle? selection = null, ComputedStyle? backdrop = null);
     public static ElementStyle? Of(Element element);            // typed read of the slot, no interface call
 }
 
@@ -2636,3 +2637,13 @@ Not done: the CDP server does not map these messages to the CDP `Debugger` domai
 | 3.3 Script.Jint | — | `WebGlBindings`: `getContext('webgl')`/`'experimental-webgl'` (the same context each time; context attributes alpha, depth, stencil, antialias, premultipliedAlpha, preserveDrawingBuffer), WebGLRenderingContext with all WebGL 1 methods and constants (on the interface and its prototype), WebGLBuffer/Framebuffer/Program/Renderbuffer/Shader/Texture/UniformLocation (one wrapper per object), WebGLActiveInfo, WebGLShaderPrecisionFormat, WebGLContextEvent (webglcontextlost/restored from WEBGL_lose_context, in a task); typed array arguments cross as bytes with their kind. Extensions where the driver has them: OES_texture_float, OES_element_index_uint, OES_standard_derivatives, ANGLE_instanced_arrays, EXT_texture_filter_anisotropic; WEBGL_lose_context always | — |
 | — | — | not done: antialias (the drawing buffer has no multisampling, so getContextAttributes reports antialias false), compressed textures (no WEBGL_compressed_texture_* offered), ImageBitmap and video as texImage2D sources, toDataURL of a WebGL canvas (returns `data:,`), the three.js scene of the reference page (no three.js in the repository and no network in the agent container); WebGL 2, a GPU process, GPU-side compositing, OffscreenCanvas and WebGL in workers are out of scope | follow-up |
 | tests | — | `tests/ManagedWebEngine.Gpu.WebGl.Tests`: the validation layer on a fake GL (out-of-range draws and indices, incomplete framebuffer, invalid enums, deleted and cross-context objects, lost context, invalid shader sources, texture formats, uniform and attribute limits, the warning limit) and `WebGlIntegrationTests` on the real GL (clear, triangle, textured quad, depth test, read back). The agent container has no Mesa EGL: they are skipped there and report.md says so; the Linux CI job installs Mesa (llvmpipe), the Windows CI job runs them on ANGLE. `CanvasTests` checks that without a backend `getContext('webgl')` is null. `tests/reference-pages/webgl/webgl.html` (triangle, textured cube at a fixed frame) has no committed reference image yet: rendered without GL it shows its "not available" state, and a reference from that would fail where GL is present | the acceptance criteria |
+
+### 9.58 Changes found while implementing dialog, popover and inert (#1236)
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 2.4, 2.6 Dom | — | `ElementState.Modal` and `ElementState.PopoverOpen`; `Document.TopLayer` with `AddToTopLayer`/`RemoveFromTopLayer`, `Document.BlockingModal` and `Document.IsInert(node)` (the inert attribute, or outside the topmost modal dialog and the top-layer elements above it); `Dialogs` (show, showModal, close, requestClose, returnValue) and `Popovers` (show, hide, toggle, the auto popover stack, light dismiss) with `ToggleEvent`; the focus hooks `Document.FocusedElement`, `FocusRequested` and `IsFocusable`, which Core sets | the bindings, Core and the accessibility tree all need the same behaviour, and only Dom is shared by all of them |
+| 4.3.1 | `PseudoClass`, `PseudoElement` | new `PseudoClass.Modal`, `PseudoClass.PopoverOpen` (before Unknown), `PseudoElement.Backdrop`; `ElementStyle.Backdrop` | `:modal`, `:popover-open` and `::backdrop` of the UA style sheet |
+| 4.4, 4.7 Layout | — | the box tree builds the top-layer elements after the root (each after its ::backdrop box), not in place; their boxes are stacking contexts painted after every layer of the root stacking context, in top-layer order; a hit on a ::backdrop hits its element; inert nodes are never hit, the hit test goes on below them | CSS Position 4, §3 |
+| — | — | not done: the cancel and close events and the toggle events fire at once instead of from a queued task; `closedby`, `popover=hint` (behaves as manual), anchor positioning and `interestfor` are out of scope | the ticket leaves them out |
+

@@ -29,10 +29,17 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
   tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
   of every page (`--wpt-testharness-all`), not in the default one.
+- Dialog, popovers and inert (#1236), at the same commit: `html/semantics/interactive-elements/the-dialog-element`,
+  `html/semantics/popovers` and `inert`, their testharness.js tests and reftests and all their non-test files, with the
+  files they name in `src`, `href`, `data`, `url()` and `@import`, recursively, also outside the directories (e.g.
+  `/compat/green-ref.html`, `/editing/include/editor-test-utils.js`). Left out as above: tentative, `.sub.`, `-manual`,
+  `-crash` and `-print` tests. Their reftests run in the reftest run, their testharness.js pages in the nightly run of
+  every page (`--wpt-testharness-all`).
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
-- The runner's reftest run takes the reftests of `css/`, of the JavaScript directories and of `html/canvas/`; its testharness run takes
+- The runner's reftest run takes the reftests of `css/`, of the JavaScript directories, of `html/canvas/` and of the dialog,
+  popover and inert directories; its testharness run takes
   every testharness.js page that is no reftest.
 - Left out: the `.any.js`, `.window.js` and `.worker.js` tests of the JavaScript directories (they need the WPT
   server's generated wrapper pages; listed in `needs-javascript.txt`, counted in the report); `-print`, `-manual` and `-crash` tests and paged-media
