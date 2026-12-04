@@ -1,4 +1,6 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Core.Animations;
@@ -75,10 +77,10 @@ internal static class Interpolation
                 (a, b, p, s) => s with { Translate = a.Translate is null && b.Translate is null ? null : (TranslateTransform)Function(a.Translate ?? Identity(b.Translate!), b.Translate ?? Identity(a.Translate!), p) },
                 (a, b) => Equals(a.Translate, b.Translate)),
             new(PropertyId.Rotate, "rotate", true,
-                (a, b, p, s) => s with { Rotate = a.Rotate is null && b.Rotate is null ? null : new RotateTransform((float)Lerp(a.Rotate?.Degrees ?? 0, b.Rotate?.Degrees ?? 0, p)) },
+                (a, b, p, s) => s with { Rotate = a.Rotate is null && b.Rotate is null ? null : Rotation(a.Rotate ?? Identity(b.Rotate!), b.Rotate ?? Identity(a.Rotate!), p) },
                 (a, b) => Equals(a.Rotate, b.Rotate)),
             new(PropertyId.Scale, "scale", true,
-                (a, b, p, s) => s with { Scale = a.Scale is null && b.Scale is null ? null : new ScaleTransform((float)Lerp(a.Scale?.X ?? 1, b.Scale?.X ?? 1, p), (float)Lerp(a.Scale?.Y ?? 1, b.Scale?.Y ?? 1, p)) },
+                (a, b, p, s) => s with { Scale = a.Scale is null && b.Scale is null ? null : new ScaleTransform((float)Lerp(a.Scale?.X ?? 1, b.Scale?.X ?? 1, p), (float)Lerp(a.Scale?.Y ?? 1, b.Scale?.Y ?? 1, p), (float)Lerp(a.Scale?.Z ?? 1, b.Scale?.Z ?? 1, p)) },
                 (a, b) => Equals(a.Scale, b.Scale)),
             new(PropertyId.TransformOrigin, "transform-origin", true,
                 (a, b, p, s) => s with { TransformOriginX = Lerp(a.TransformOriginX, b.TransformOriginX, p), TransformOriginY = Lerp(a.TransformOriginY, b.TransformOriginY, p) },
@@ -245,12 +247,26 @@ internal static class Interpolation
 
         var from = a.Count == 0 ? [.. b.Select(Identity)] : a;
         var to = b.Count == 0 ? [.. a.Select(Identity)] : b;
-        if (from.Count == to.Count && from.Zip(to).All(pair => pair.First.GetType() == pair.Second.GetType()))
+        if (from.Count == to.Count && from.Zip(to).All(pair => pair.First.GetType() == pair.Second.GetType() && !(pair.First is RotateTransform r1
+            && pair.Second is RotateTransform r2 && !SameAxis(r1, r2)) && pair.First is not Matrix3DTransform))
         {
             return [.. from.Zip(to, (x, y) => Function(x, y, p))];
         }
 
-        // Different lists: as matrices, decomposed and recomposed; a percentage translation cannot be a matrix yet.
+        // Different lists: as matrices, decomposed and recomposed; a percentage translation cannot be a matrix yet. Lists
+        // with 3D functions go through the 3D decomposition (CSS Transforms 2, §16.2).
+        if (from.Any(Is3D) || to.Any(Is3D))
+        {
+            if (ToMatrix3D(from) is { } a3 && ToMatrix3D(to) is { } b3 && Interpolate3D(a3, b3, p) is { } blended)
+            {
+                Span<float> values = stackalloc float[16];
+                blended.CopyTo(values);
+                return [new Matrix3DTransform(values.ToArray())];
+            }
+
+            return p < 0.5 ? from : to;
+        }
+
         if (ToMatrix(from) is { } m1 && ToMatrix(to) is { } m2)
         {
             return [Matrix(m1, m2, p)];
@@ -263,20 +279,285 @@ internal static class Interpolation
     {
         TranslateTransform => new TranslateTransform(default, default),
         ScaleTransform => new ScaleTransform(1, 1),
-        RotateTransform => new RotateTransform(0),
+        RotateTransform r => new RotateTransform(0, r.AxisX, r.AxisY, r.AxisZ),
+        PerspectiveTransform => new PerspectiveTransform(null),
         SkewTransform => new SkewTransform(0, 0),
         _ => new MatrixTransform(1, 0, 0, 1, 0, 0),
     };
 
     private static TransformFunction Function(TransformFunction a, TransformFunction b, double p) => (a, b) switch
     {
-        (TranslateTransform x, TranslateTransform y) => new TranslateTransform(Lerp(x.X, y.X, p), Lerp(x.Y, y.Y, p)),
-        (ScaleTransform x, ScaleTransform y) => new ScaleTransform((float)Lerp(x.X, y.X, p), (float)Lerp(x.Y, y.Y, p)),
-        (RotateTransform x, RotateTransform y) => new RotateTransform((float)Lerp(x.Degrees, y.Degrees, p)),
+        (TranslateTransform x, TranslateTransform y) => new TranslateTransform(Lerp(x.X, y.X, p), Lerp(x.Y, y.Y, p), (float)Lerp(x.Z, y.Z, p)),
+        (ScaleTransform x, ScaleTransform y) => new ScaleTransform((float)Lerp(x.X, y.X, p), (float)Lerp(x.Y, y.Y, p), (float)Lerp(x.Z, y.Z, p)),
+        (RotateTransform x, RotateTransform y) => Rotation(x, y, p),
+        // perspective() interpolates its inverse distance, none being 0 (CSS Transforms 2, §16.1).
+        (PerspectiveTransform x, PerspectiveTransform y) => Lerp(Inverse(x), Inverse(y), p) is var inverse && inverse > 0
+            ? new PerspectiveTransform((float)Math.Max(1, 1 / inverse))
+            : new PerspectiveTransform(null),
         (SkewTransform x, SkewTransform y) => new SkewTransform((float)Lerp(x.XDegrees, y.XDegrees, p), (float)Lerp(x.YDegrees, y.YDegrees, p)),
         (MatrixTransform x, MatrixTransform y) => Matrix([x.A, x.B, x.C, x.D, x.E, x.F], [y.A, y.B, y.C, y.D, y.E, y.F], p),
         _ => p < 0.5 ? a : b,
     };
+
+    private static double Inverse(PerspectiveTransform perspective) => perspective.Distance is { } d ? 1 / Math.Max(1, d) : 0;
+
+    private static bool Is3D(TransformFunction function) => function switch
+    {
+        TranslateTransform t => t.Z != 0,
+        ScaleTransform s => s.Z != 1,
+        RotateTransform r => !r.Is2D,
+        PerspectiveTransform or Matrix3DTransform => true,
+        _ => false,
+    };
+
+    // Two rotations about the same (normalised) axis interpolate their angles; others go through quaternions.
+    private static bool SameAxis(RotateTransform a, RotateTransform b)
+    {
+        var la = Math.Sqrt(a.AxisX * a.AxisX + a.AxisY * a.AxisY + a.AxisZ * a.AxisZ);
+        var lb = Math.Sqrt(b.AxisX * b.AxisX + b.AxisY * b.AxisY + b.AxisZ * b.AxisZ);
+        return la > 0 && lb > 0 && Math.Abs(a.AxisX / la - b.AxisX / lb) < 1e-6 && Math.Abs(a.AxisY / la - b.AxisY / lb) < 1e-6
+            && Math.Abs(a.AxisZ / la - b.AxisZ / lb) < 1e-6;
+    }
+
+    /// <summary>
+    /// rotate(), rotate3d() and the rotate property: the angle about a shared axis, else a spherical interpolation of the
+    /// rotations as quaternions (CSS Transforms 2, §16.1), turned back into an axis and an angle.
+    /// </summary>
+    private static RotateTransform Rotation(RotateTransform a, RotateTransform b, double p)
+    {
+        if (SameAxis(a, b) || a.Degrees == 0 && b.Degrees == 0)
+        {
+            return new RotateTransform((float)Lerp(a.Degrees, b.Degrees, p), b.AxisX, b.AxisY, b.AxisZ);
+        }
+
+        if (a.Degrees == 0)
+        {
+            a = a with { AxisX = b.AxisX, AxisY = b.AxisY, AxisZ = b.AxisZ };
+            return Rotation(a, b, p);
+        }
+
+        if (b.Degrees == 0)
+        {
+            b = b with { AxisX = a.AxisX, AxisY = a.AxisY, AxisZ = a.AxisZ };
+            return Rotation(a, b, p);
+        }
+
+        var q = Slerp(Quaternion(a), Quaternion(b), p);
+        var w = Math.Clamp(q[3], -1, 1);
+        var degrees = 2 * Math.Acos(w) * 180 / Math.PI;
+        var sin = Math.Sqrt(1 - w * w);
+        return sin < 1e-9
+            ? new RotateTransform(0, b.AxisX, b.AxisY, b.AxisZ)
+            : new RotateTransform((float)degrees, (float)(q[0] / sin), (float)(q[1] / sin), (float)(q[2] / sin));
+    }
+
+    private static double[] Quaternion(RotateTransform rotation)
+    {
+        var length = Math.Sqrt(rotation.AxisX * rotation.AxisX + rotation.AxisY * rotation.AxisY + rotation.AxisZ * rotation.AxisZ);
+        var half = rotation.Degrees * Math.PI / 360;
+        var sin = length == 0 ? 0 : Math.Sin(half) / length;
+        return [rotation.AxisX * sin, rotation.AxisY * sin, rotation.AxisZ * sin, Math.Cos(half)];
+    }
+
+    private static double[] Slerp(double[] a, double[] b, double p)
+    {
+        var product = Math.Clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3], -1, 1);
+        if (Math.Abs(product) >= 1)
+        {
+            return a;
+        }
+
+        var theta = Math.Acos(product);
+        var w = Math.Sin(p * theta) / Math.Sqrt(1 - product * product);
+        var scaleA = Math.Cos(p * theta) - product * w;
+        return [a[0] * scaleA + b[0] * w, a[1] * scaleA + b[1] * w, a[2] * scaleA + b[2] * w, a[3] * scaleA + b[3] * w];
+    }
+
+    // The product of the functions as a 4x4 matrix, or null with a percentage translation.
+    private static Matrix3D? ToMatrix3D(IReadOnlyList<TransformFunction> functions)
+    {
+        var matrix = Matrix3D.Identity;
+        foreach (var function in functions)
+        {
+            if (function is TranslateTransform t && (t.X.Calc is not null || t.Y.Calc is not null || t.X.IsPercentage || t.Y.IsPercentage))
+            {
+                return null;
+            }
+
+            matrix = Matrix3D.Then(TransformMatrices.MatrixOf(function, default), matrix);
+        }
+
+        return matrix;
+    }
+
+    /// <summary>
+    /// Interpolates two 4x4 matrices (CSS Transforms 2, §16.2 and §16.3): each decomposed into translation, scale, skew,
+    /// perspective and a quaternion, those interpolated (the quaternion spherically) and recomposed; null if one cannot be
+    /// decomposed (then the animation steps at the middle).
+    /// </summary>
+    internal static Matrix3D? Interpolate3D(Matrix3D a, Matrix3D b, double p)
+    {
+        if (Decompose3D(a) is not { } x || Decompose3D(b) is not { } y)
+        {
+            return null;
+        }
+
+        double[] L(double[] u, double[] v) => [.. u.Zip(v, (i, j) => Lerp(i, j, p))];
+        return Recompose3D(L(x.Translate, y.Translate), L(x.Scale, y.Scale), L(x.Skew, y.Skew), L(x.Perspective, y.Perspective),
+            Slerp(x.Quaternion, y.Quaternion, p));
+    }
+
+    private sealed record Decomposed3D(double[] Translate, double[] Scale, double[] Skew, double[] Perspective, double[] Quaternion);
+
+    private static Decomposed3D? Decompose3D(Matrix3D matrix)
+    {
+        // m[column, row], as the specification's pseudo code: the translation is m[3, 0..2].
+        Span<float> values = stackalloc float[16];
+        matrix.CopyTo(values);
+        var m = new double[4, 4];
+        for (var i = 0; i < 16; i++)
+        {
+            m[i / 4, i % 4] = values[i];
+        }
+
+        if (m[3, 3] == 0)
+        {
+            return null;
+        }
+
+        var w33 = m[3, 3];
+        for (var i = 0; i < 4; i++)
+        {
+            for (var j = 0; j < 4; j++)
+            {
+                m[i, j] /= w33;
+            }
+        }
+
+        var perspectiveMatrix = matrix with { M14 = 0, M24 = 0, M34 = 0, M44 = 1 };
+        if (!perspectiveMatrix.TryInvert(out var inverse))
+        {
+            return null;
+        }
+
+        double[] perspective = [0, 0, 0, 1];
+        if (m[0, 3] != 0 || m[1, 3] != 0 || m[2, 3] != 0)
+        {
+            // The right hand side times the transposed inverse of the perspective matrix.
+            Span<float> inv = stackalloc float[16];
+            (inverse with { }).CopyTo(inv);
+            double[] rhs = [m[0, 3], m[1, 3], m[2, 3], m[3, 3]];
+            for (var i = 0; i < 4; i++)
+            {
+                perspective[i] = rhs[0] * inv[i * 4] + rhs[1] * inv[i * 4 + 1] + rhs[2] * inv[i * 4 + 2] + rhs[3] * inv[i * 4 + 3];
+            }
+        }
+
+        double[] translate = [m[3, 0], m[3, 1], m[3, 2]];
+        var row = new double[3][];
+        for (var i = 0; i < 3; i++)
+        {
+            row[i] = [m[i, 0], m[i, 1], m[i, 2]];
+        }
+
+        var scale = new double[3];
+        var skew = new double[3];
+        scale[0] = Length(row[0]);
+        row[0] = Normalize(row[0]);
+        skew[0] = Dot(row[0], row[1]);
+        row[1] = Combine(row[1], row[0], 1, -skew[0]);
+        scale[1] = Length(row[1]);
+        row[1] = Normalize(row[1]);
+        skew[0] = scale[1] == 0 ? 0 : skew[0] / scale[1];
+        skew[1] = Dot(row[0], row[2]);
+        row[2] = Combine(row[2], row[0], 1, -skew[1]);
+        skew[2] = Dot(row[1], row[2]);
+        row[2] = Combine(row[2], row[1], 1, -skew[2]);
+        scale[2] = Length(row[2]);
+        row[2] = Normalize(row[2]);
+        if (scale[2] != 0)
+        {
+            skew[1] /= scale[2];
+            skew[2] /= scale[2];
+        }
+
+        // A flip: all scales and rows negated.
+        double[] cross = [row[1][1] * row[2][2] - row[1][2] * row[2][1], row[1][2] * row[2][0] - row[1][0] * row[2][2],
+            row[1][0] * row[2][1] - row[1][1] * row[2][0]];
+        if (Dot(row[0], cross) < 0)
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                scale[i] = -scale[i];
+                row[i] = [-row[i][0], -row[i][1], -row[i][2]];
+            }
+        }
+
+        double[] quaternion =
+        [
+            0.5 * Math.Sqrt(Math.Max(1 + row[0][0] - row[1][1] - row[2][2], 0)),
+            0.5 * Math.Sqrt(Math.Max(1 - row[0][0] + row[1][1] - row[2][2], 0)),
+            0.5 * Math.Sqrt(Math.Max(1 - row[0][0] - row[1][1] + row[2][2], 0)),
+            0.5 * Math.Sqrt(Math.Max(1 + row[0][0] + row[1][1] + row[2][2], 0)),
+        ];
+        if (row[2][1] > row[1][2])
+        {
+            quaternion[0] = -quaternion[0];
+        }
+
+        if (row[0][2] > row[2][0])
+        {
+            quaternion[1] = -quaternion[1];
+        }
+
+        if (row[1][0] > row[0][1])
+        {
+            quaternion[2] = -quaternion[2];
+        }
+
+        return new Decomposed3D(translate, scale, skew, perspective, quaternion);
+    }
+
+    private static Matrix3D Recompose3D(double[] translate, double[] scale, double[] skew, double[] perspective, double[] q)
+    {
+        var matrix = Matrix3D.Identity with
+        {
+            M14 = (float)perspective[0], M24 = (float)perspective[1], M34 = (float)perspective[2], M44 = (float)perspective[3],
+        };
+        matrix = Matrix3D.Then(Matrix3D.Translation((float)translate[0], (float)translate[1], (float)translate[2]), matrix);
+        double x = q[0], y = q[1], z = q[2], w = q[3];
+        var rotation = new Matrix3D(
+            (float)(1 - 2 * (y * y + z * z)), (float)(2 * (x * y + z * w)), (float)(2 * (x * z - y * w)), 0,
+            (float)(2 * (x * y - z * w)), (float)(1 - 2 * (x * x + z * z)), (float)(2 * (y * z + x * w)), 0,
+            (float)(2 * (x * z + y * w)), (float)(2 * (y * z - x * w)), (float)(1 - 2 * (x * x + y * y)), 0,
+            0, 0, 0, 1);
+        matrix = Matrix3D.Then(rotation, matrix);
+        if (skew[2] != 0)
+        {
+            matrix = Matrix3D.Then(Matrix3D.Identity with { M32 = (float)skew[2] }, matrix);
+        }
+
+        if (skew[1] != 0)
+        {
+            matrix = Matrix3D.Then(Matrix3D.Identity with { M31 = (float)skew[1] }, matrix);
+        }
+
+        if (skew[0] != 0)
+        {
+            matrix = Matrix3D.Then(Matrix3D.Identity with { M21 = (float)skew[0] }, matrix);
+        }
+
+        return Matrix3D.Then(Matrix3D.Identity with { M11 = (float)scale[0], M22 = (float)scale[1], M33 = (float)scale[2] }, matrix);
+    }
+
+    private static double Length(double[] v) => Math.Sqrt(Dot(v, v));
+
+    private static double Dot(double[] a, double[] b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+    private static double[] Normalize(double[] v) => Length(v) is var length && length == 0 ? v : [v[0] / length, v[1] / length, v[2] / length];
+
+    private static double[] Combine(double[] a, double[] b, double scaleA, double scaleB) =>
+        [a[0] * scaleA + b[0] * scaleB, a[1] * scaleA + b[1] * scaleB, a[2] * scaleA + b[2] * scaleB];
 
     // [a, b, c, d, e, f] of the product of the functions, or null with a percentage translation.
     private static double[]? ToMatrix(IReadOnlyList<TransformFunction> functions)

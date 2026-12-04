@@ -37,7 +37,7 @@ public sealed class LayoutEngine : ILayoutEngine
         var extent = new Size(viewport.Width, viewport.Height);
         foreach (var child in fragment.Children)
         {
-            extent = Extend(extent, child, 0, 0, Matrix2D.Identity);
+            extent = Extend(extent, child, 0, 0, Matrix3D.Identity);
         }
 
         return new FragmentTree(fragment, extent);
@@ -78,7 +78,7 @@ public sealed class LayoutEngine : ILayoutEngine
     // content of the nearest positioned (or transformed) ancestor is. Transformed fragments count with their transformed
     // bounds; toDocument maps untransformed to document coordinates. Inside a transformed box a fixed box behaves like an
     // absolute one (the transformed box is its containing block, CSS Transforms 1, §6).
-    private static Size Extend(Size extent, Fragment fragment, float originX, float originY, Matrix2D toDocument, bool clipped = false,
+    private static Size Extend(Size extent, Fragment fragment, float originX, float originY, Matrix3D toDocument, bool clipped = false,
         bool containingBlockClipped = false)
     {
         var position = fragment is BoxFragment box ? box.Style.Position : Position.Static;
@@ -98,7 +98,8 @@ public sealed class LayoutEngine : ILayoutEngine
         var transformed = false;
         if (fragment is BoxFragment transformedBox && Transforms.Of(transformedBox, borderBox) is { } matrix)
         {
-            toDocument = Matrix2D.Then(matrix, toDocument);
+            // Flattened as painted: the 3D transform projects into the plane around it.
+            toDocument = Matrix3D.Then(matrix.Flatten(), toDocument);
             transformed = true;
         }
 
@@ -114,6 +115,11 @@ public sealed class LayoutEngine : ILayoutEngine
                     new(x + borderBox.Width, y + borderBox.Height)])
                 {
                     var mapped = toDocument.Map(corner);
+                    if (!float.IsFinite(mapped.X) || !float.IsFinite(mapped.Y))
+                    {
+                        continue;
+                    }
+
                     extent = new Size(Math.Max(extent.Width, mapped.X), Math.Max(extent.Height, mapped.Y));
                 }
             }

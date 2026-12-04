@@ -38,6 +38,15 @@ internal sealed record StackingEntry(BoxFragment Box, Point Position, PushClip[]
     public int ZIndex => IsStackingContext ? Box.Style.ZIndex ?? 0 : 0;
 }
 
+/// <summary>
+/// A plane of a 3D rendering context (transform-style: preserve-3d, CSS Transforms 2, §5): a box drawn through
+/// <see cref="Matrix"/>, the accumulated 3D matrix from its box's coordinates to those around the context. <see cref="Own"/>:
+/// the plane of a preserve-3d box itself (its backgrounds, borders and normal flow, without its stacking entries);
+/// otherwise the plane of <see cref="Entry"/>. <see cref="Depth"/> is the z of the box's centre, for the back to front order.
+/// </summary>
+internal sealed record Plane3D(BoxFragment Box, Point Position, Decoration[] Decorations, StackingEntry? Entry, bool Own, Matrix3D Matrix,
+    float Depth);
+
 /// <summary>The layers of one stacking context: negative z-index, z-index auto and 0 (tree order), positive z-index.</summary>
 internal sealed record StackingLayers(IReadOnlyList<StackingEntry> Negative, IReadOnlyList<StackingEntry> Zero, IReadOnlyList<StackingEntry> Positive);
 
@@ -49,11 +58,13 @@ internal static class StackingContexts
 {
     /// <summary>
     /// The triggers of a stacking context below the root (the root always is one): a positioned box, a flex item or a grid
-    /// item with a z-index other than auto, an opacity below 1, and a transform (not on a non-atomic inline box).
+    /// item with a z-index other than auto, an opacity below 1, and a transform, a perspective or transform-style: preserve-3d
+    /// (not on a non-atomic inline box).
     /// </summary>
     public static bool CreatesStackingContext(BoxFragment box, BoxFragment? parent) =>
         box.Style.Opacity < 1
-        || (box.Style.HasTransform && box.Box is not InlineBox)
+        || ((box.Style.HasTransform || box.Style.Perspective is not null || box.Style.TransformStyle == TransformStyle.Preserve3D)
+            && box.Box is not InlineBox)
         || (box.Style.ZIndex is not null
             && (box.Style.Position != Position.Static || parent?.Box is FlexContainerBox or GridContainerBox));
 
@@ -120,6 +131,51 @@ internal static class StackingContexts
         return HitStackingContext(root, root.Offset, point, scroll, offsets,
             new Rect(scroll.X, scroll.Y, root.Size.Width, root.Size.Height));
     }
+
+    /// <summary>
+    /// The planes of the 3D rendering context that the preserve-3d box <paramref name="box"/> starts or extends, in painting
+    /// order: its own plane, then each of its stacking entries, those of preserve-3d entries joining the same context.
+    /// <paramref name="matrix"/> is the box's accumulated 3D matrix; each entry adds its own transform and the box's
+    /// perspective (for its children). The clips around entries do not apply inside a 3D rendering context.
+    /// </summary>
+    public static void CollectPlanes(BoxFragment box, Point position, Decoration[] decorations, StackingEntry? entry, Point? scroll,
+        IReadOnlyDictionary<Node, Point>? offsets, Rect view, Matrix3D matrix, List<Plane3D> planes)
+    {
+        planes.Add(new Plane3D(box, position, decorations, entry, true, matrix, Depth(box, position, matrix)));
+        var layers = Collect(box, position, PaintPhase.WithOwnDecoration(decorations, box.Style), scroll, offsets, view);
+        var perspective = TransformMatrices.PerspectiveOf(box.Style, BorderBox(box, position));
+        foreach (var child in (IEnumerable<StackingEntry>)[.. layers.Negative, .. layers.Zero, .. layers.Positive])
+        {
+            var own = child.IsStackingContext ? Transforms.Of(child.Box, BorderBox(child.Box, child.Position)) : null;
+            var inner = own ?? Matrix3D.Identity;
+            if (perspective is { } childPerspective && Transforms.IsChild(box, child.Box))
+            {
+                inner = Matrix3D.Then(inner, childPerspective);
+            }
+
+            var accumulated = Matrix3D.Then(inner, matrix);
+            if (child.IsStackingContext && Transforms.Preserves3D(child.Box))
+            {
+                CollectPlanes(child.Box, child.Position, child.Decorations, child, child.Scroll, offsets, child.View, accumulated, planes);
+            }
+            else
+            {
+                planes.Add(new Plane3D(child.Box, child.Position, child.Decorations, child, false, accumulated,
+                    Depth(child.Box, child.Position, accumulated)));
+            }
+        }
+    }
+
+    /// <summary>The planes back to front: by the depth of their centres, coplanar ones (to 1/1000 px) in painting order.</summary>
+    public static IEnumerable<Plane3D> BackToFront(List<Plane3D> planes) => planes.OrderBy(plane => MathF.Round(plane.Depth, 3));
+
+    private static float Depth(BoxFragment box, Point position, Matrix3D matrix)
+    {
+        var (_, _, z, w) = matrix.Map4(new Point(position.X + box.Size.Width / 2, position.Y + box.Size.Height / 2));
+        return w > 0 ? z / w : z;
+    }
+
+    internal static Rect BorderBox(BoxFragment box, Point position) => new(position.X, position.Y, box.Size.Width, box.Size.Height);
 
     private static void Walk(IReadOnlyList<Fragment> children, BoxFragment? parent, Point origin, List<PushClip> clips,
         int containingBlockClips, Point? scroll, Decoration[] decorations, List<StackingEntry> entries,
@@ -204,41 +260,97 @@ internal static class StackingContexts
         }
     }
 
+    // parentPerspective: the perspective of the parent box, if it has one. inPlane: the box is a plane of a 3D rendering
+    // context and the point is in its own coordinates already.
     private static Node? HitStackingContext(BoxFragment box, Point position, Point point, Point? scroll,
-        IReadOnlyDictionary<Node, Point>? offsets, Rect view)
+        IReadOnlyDictionary<Node, Point>? offsets, Rect view, Matrix3D? parentPerspective = null, bool inPlane = false)
     {
-        // A transformed box is hit where it is painted: the point is mapped through the inverse of its transform.
-        if (Transforms.Of(box, new Rect(position.X, position.Y, box.Size.Width, box.Size.Height)) is { } matrix)
+        var borderBox = BorderBox(box, position);
+        if (!inPlane)
         {
-            if (!matrix.TryInvert(out var inverse))
+            var matrix = Transforms.Of(box, borderBox);
+            if (parentPerspective is { } perspective)
             {
-                return null;
+                matrix = Matrix3D.Then(matrix ?? Matrix3D.Identity, perspective);
             }
 
-            point = inverse.Map(point);
+            if (Transforms.Preserves3D(box))
+            {
+                return Hit3DContext(box, position, point, scroll, offsets, view, matrix ?? Matrix3D.Identity);
+            }
+
+            // A transformed box is hit where it is painted: the point is mapped back onto its plane.
+            if (matrix is { } transform)
+            {
+                if (Transforms.Unproject(transform, point) is not { } local)
+                {
+                    return null;
+                }
+
+                point = local;
+            }
         }
 
+        var childPerspective = TransformMatrices.PerspectiveOf(box.Style, borderBox);
         var layers = Collect(box, position, [], scroll, offsets, view);
-        if ((HitEntries(layers.Positive, point, offsets) ?? HitEntries(layers.Zero, point, offsets)) is { } top)
+        if ((HitEntries(layers.Positive, point, offsets, box, childPerspective) ?? HitEntries(layers.Zero, point, offsets, box, childPerspective)) is { } top)
         {
             return top;
         }
 
-        var inside = Contains(position, box.Size, point);
         if (InsideClip(box, position, point) && HitChildren(box.Children, ParentOf(box), Scrolled(box, position, offsets), point, offsets) is { } flow)
         {
             return flow;
         }
 
-        if (HitEntries(layers.Negative, point, offsets) is { } below)
+        if (HitEntries(layers.Negative, point, offsets, box, childPerspective) is { } below)
         {
             return below;
         }
 
-        return inside ? box.Node : null;
+        return Contains(position, box.Size, point) ? box.Node : null;
     }
 
-    private static Node? HitEntries(IReadOnlyList<StackingEntry> entries, Point point, IReadOnlyDictionary<Node, Point>? offsets)
+    // The flow of a box and the box itself, without its stacking entries.
+    private static Node? HitOwn(BoxFragment box, Point position, Point point, IReadOnlyDictionary<Node, Point>? offsets)
+    {
+        if (InsideClip(box, position, point) && HitChildren(box.Children, ParentOf(box), Scrolled(box, position, offsets), point, offsets) is { } flow)
+        {
+            return flow;
+        }
+
+        return Contains(position, box.Size, point) ? box.Node : null;
+    }
+
+    // A 3D rendering context: its planes front to back, each hit where it is painted; hidden back faces are not hit.
+    private static Node? Hit3DContext(BoxFragment box, Point position, Point point, Point? scroll, IReadOnlyDictionary<Node, Point>? offsets,
+        Rect view, Matrix3D matrix)
+    {
+        var planes = new List<Plane3D>();
+        CollectPlanes(box, position, [], null, scroll, offsets, view, matrix, planes);
+        foreach (var plane in BackToFront(planes).Reverse())
+        {
+            if ((plane.Box.Style.BackfaceVisibility == BackfaceVisibility.Hidden && plane.Matrix.IsBackFacing)
+                || Transforms.Unproject(plane.Matrix, point) is not { } local)
+            {
+                continue;
+            }
+
+            var node = plane.Own ? HitOwn(plane.Box, plane.Position, local, offsets)
+                : plane.Entry!.IsStackingContext
+                    ? HitStackingContext(plane.Box, plane.Position, local, plane.Entry.Scroll, offsets, plane.Entry.View, inPlane: true)
+                    : HitBox(plane.Box, plane.Position, local, offsets);
+            if (node is not null)
+            {
+                return node;
+            }
+        }
+
+        return null;
+    }
+
+    private static Node? HitEntries(IReadOnlyList<StackingEntry> entries, Point point, IReadOnlyDictionary<Node, Point>? offsets,
+        BoxFragment? context = null, Matrix3D? perspective = null)
     {
         for (var i = entries.Count - 1; i >= 0; i--)
         {
@@ -249,7 +361,8 @@ internal static class StackingContexts
             }
 
             var node = entry.IsStackingContext
-                ? HitStackingContext(entry.Box, entry.Position, point, entry.Scroll, offsets, entry.View)
+                ? HitStackingContext(entry.Box, entry.Position, point, entry.Scroll, offsets, entry.View,
+                    perspective is not null && context is not null && Transforms.IsChild(context, entry.Box) ? perspective : null)
                 : HitBox(entry.Box, entry.Position, point, offsets);
             if (node is not null)
             {

@@ -502,23 +502,53 @@ internal static partial class StyleComputer
                 return value is CssKeyword { Value: Keyword.None } ? s with { Transform = [] }
                     : TransformList(value, lengths) is { } functions ? s with { Transform = functions } : s;
             case PropertyId.TransformOrigin:
-                return Origin(value, lengths) is var (originX, originY) ? s with { TransformOriginX = originX, TransformOriginY = originY } : s;
+                return Origin(value, lengths) is var (originX, originY)
+                    ? s with
+                    {
+                        TransformOriginX = originX,
+                        TransformOriginY = originY,
+                        TransformOriginZ = value is CssList { Items: [_, _, var originZ] } ? lengths.Px(originZ) ?? 0 : 0,
+                    }
+                    : s;
+            case PropertyId.Perspective:
+                return value is CssKeyword { Value: Keyword.None } ? s with { Perspective = null }
+                    : value is CssNumber { Value: 0 } ? s with { Perspective = 0 }
+                    : lengths.Px(value) is { } perspective and >= 0 ? s with { Perspective = perspective } : s;
+            case PropertyId.PerspectiveOrigin:
+                return Origin(value, lengths) is var (perspectiveX, perspectiveY)
+                    ? s with { PerspectiveOriginX = perspectiveX, PerspectiveOriginY = perspectiveY }
+                    : s;
+            case PropertyId.TransformStyle:
+                return Enum<TransformStyle>(value) is { } transformStyle ? s with { TransformStyle = transformStyle } : s;
+            case PropertyId.BackfaceVisibility:
+                return Enum<BackfaceVisibility>(value) is { } backface ? s with { BackfaceVisibility = backface } : s;
             case PropertyId.Translate:
                 return value switch
                 {
                     CssKeyword { Value: Keyword.None } => s with { Translate = null },
+                    CssList { Items: [{ } translateX, { } translateY, { } translateZ] } when TransformLength(translateX, lengths) is { } tx
+                        && TransformLength(translateY, lengths) is { } ty && ZLength(translateZ, lengths) is { } tz =>
+                        s with { Translate = new TranslateTransform(tx, ty, tz) },
                     CssList { Items: [{ } translateX, { } translateY] } when TransformLength(translateX, lengths) is { } tx && TransformLength(translateY, lengths) is { } ty =>
                         s with { Translate = new TranslateTransform(tx, ty) },
                     _ when TransformLength(value, lengths) is { } tx => s with { Translate = new TranslateTransform(tx, new LengthPercentage(0, false)) },
                     _ => s,
                 };
             case PropertyId.Rotate:
-                return value is CssKeyword { Value: Keyword.None } ? s with { Rotate = null }
-                    : Degrees(value) is { } degrees ? s with { Rotate = new RotateTransform(degrees) } : s;
+                return value switch
+                {
+                    CssKeyword { Value: Keyword.None } => s with { Rotate = null },
+                    CssList { Items: [CssNumber ax, CssNumber ay, CssNumber az, { } angle] } when Degrees(angle) is { } axisDegrees =>
+                        s with { Rotate = new RotateTransform(axisDegrees, ax.Value, ay.Value, az.Value) },
+                    _ when Degrees(value) is { } degrees => s with { Rotate = new RotateTransform(degrees) },
+                    _ => s,
+                };
             case PropertyId.Scale:
                 return value switch
                 {
                     CssKeyword { Value: Keyword.None } => s with { Scale = null },
+                    CssList { Items: [{ } scaleX, { } scaleY, { } scaleZ] } when Factor(scaleX) is { } sx && Factor(scaleY) is { } sy && Factor(scaleZ) is { } sz =>
+                        s with { Scale = new ScaleTransform(sx, sy, sz) },
                     CssList { Items: [{ } scaleX, { } scaleY] } when Factor(scaleX) is { } sx && Factor(scaleY) is { } sy => s with { Scale = new ScaleTransform(sx, sy) },
                     _ when Factor(value) is { } factor => s with { Scale = new ScaleTransform(factor, factor) },
                     _ => s,
@@ -733,7 +763,14 @@ internal static partial class StyleComputer
         PropertyId.ObjectPosition => s with { ObjectPositionX = source.ObjectPositionX, ObjectPositionY = source.ObjectPositionY },
         PropertyId.TextOverflow => s with { TextOverflow = source.TextOverflow },
         PropertyId.Transform => s with { Transform = source.Transform },
-        PropertyId.TransformOrigin => s with { TransformOriginX = source.TransformOriginX, TransformOriginY = source.TransformOriginY },
+        PropertyId.TransformOrigin => s with
+        {
+            TransformOriginX = source.TransformOriginX, TransformOriginY = source.TransformOriginY, TransformOriginZ = source.TransformOriginZ,
+        },
+        PropertyId.Perspective => s with { Perspective = source.Perspective },
+        PropertyId.PerspectiveOrigin => s with { PerspectiveOriginX = source.PerspectiveOriginX, PerspectiveOriginY = source.PerspectiveOriginY },
+        PropertyId.TransformStyle => s with { TransformStyle = source.TransformStyle },
+        PropertyId.BackfaceVisibility => s with { BackfaceVisibility = source.BackfaceVisibility },
         PropertyId.Translate => s with { Translate = source.Translate },
         PropertyId.Rotate => s with { Rotate = source.Rotate },
         PropertyId.Scale => s with { Scale = source.Scale },
@@ -1453,11 +1490,27 @@ internal static partial class StyleComputer
             ("skewy", 1) when Degrees(args[0]) is { } y => new SkewTransform(0, y),
             ("matrix", 6) when args.All(a => a is CssNumber) => new MatrixTransform(Number(args[0]), Number(args[1]), Number(args[2]),
                 Number(args[3]), Number(args[4]), Number(args[5])),
+            ("translate3d", 3) when TransformLength(args[0], lengths) is { } x && TransformLength(args[1], lengths) is { } y
+                && ZLength(args[2], lengths) is { } z => new TranslateTransform(x, y, z),
+            ("translatez", 1) when ZLength(args[0], lengths) is { } z => new TranslateTransform(zero, zero, z),
+            ("scale3d", 3) when Factor(args[0]) is { } x && Factor(args[1]) is { } y && Factor(args[2]) is { } z => new ScaleTransform(x, y, z),
+            ("scalez", 1) when Factor(args[0]) is { } z => new ScaleTransform(1, 1, z),
+            ("rotate3d", 4) when args.Take(3).All(a => a is CssNumber) && Degrees(args[3]) is { } a =>
+                new RotateTransform(a, Number(args[0]), Number(args[1]), Number(args[2])),
+            ("rotatex", 1) when Degrees(args[0]) is { } a => new RotateTransform(a, 1, 0, 0),
+            ("rotatey", 1) when Degrees(args[0]) is { } a => new RotateTransform(a, 0, 1, 0),
+            ("rotatez", 1) when Degrees(args[0]) is { } a => new RotateTransform(a),
+            ("perspective", 1) when args[0] is CssKeyword { Value: Keyword.None } => new PerspectiveTransform(null),
+            ("perspective", 1) when ZLength(args[0], lengths) is { } d => new PerspectiveTransform(d),
+            ("matrix3d", 16) when args.All(a => a is CssNumber) => new Matrix3DTransform([.. args.Select(Number)]),
             _ => null,
         };
 
         static float Number(CssValue value) => ((CssNumber)value).Value;
     }
+
+    // A z length in px (no percentage); a unitless zero is 0.
+    private static float? ZLength(CssValue value, Lengths lengths) => value is CssNumber { Value: 0 } ? 0 : lengths.Px(value);
 
     // A unitless zero is the length 0.
     private static LengthPercentage? TransformLength(CssValue value, Lengths lengths) =>
@@ -1483,7 +1536,7 @@ internal static partial class StyleComputer
 
     /// <summary>
     /// transform-origin (CSS Transforms 1, §6): one or two keywords, lengths or percentages; a vertical keyword first is swapped.
-    /// A third value (the z offset) only matters in 3D and is ignored.
+    /// A third value is the z offset, read by the caller.
     /// </summary>
     private static (LengthPercentage X, LengthPercentage Y)? Origin(CssValue value, Lengths lengths)
     {

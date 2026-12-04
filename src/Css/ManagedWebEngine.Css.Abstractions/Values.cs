@@ -189,4 +189,7 @@ public enum Keyword : ushort
 
     // animations (none, normal, both and all above)
     Infinite, Reverse, Alternate, AlternateReverse, Forwards, Backwards, Running, Paused,
+
+    // 3D transforms: transform-style and the axes of rotate (visible and hidden of backface-visibility above)
+    Flat, Preserve3D, X, Y, Z,
 }
