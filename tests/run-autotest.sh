@@ -265,8 +265,8 @@ if [ "$render_ran" -eq 1 ]; then
   dotnet run --project tests/ManagedWebEngine.RenderCompare -c Release --no-build -- \
     "$compare_pages" "$results/screenshots" "$results/screenshots/diff" "$results/render-compare" \
     2>&1 | tee "$results/render-compare.log"
-  if [ ${#render_features[@]} -gt 0 ]; then rm -rf "$compare_pages"; fi
   compare_status=${PIPESTATUS[0]}
+  if [ ${#render_features[@]} -gt 0 ]; then rm -rf "$compare_pages"; fi
   if [ "$status" -eq 0 ] && [ "$compare_status" -ne 0 ]; then status=$compare_status; fi
   phase_end
 fi
