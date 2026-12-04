@@ -30,6 +30,12 @@ public sealed partial class AngleSharpCssParser : ICssParser
         var factory = new DefaultDeclarationFactory();
         factory.Unregister("font-variant");
 
+        // The filter effects and compositing properties are parsed by DeclarationMapper from their text (#1238).
+        foreach (var name in (string[])["filter", "backdrop-filter", "mix-blend-mode", "isolation"])
+        {
+            factory.Unregister(name);
+        }
+
         // The transition and animation properties are parsed by DeclarationMapper (#1184).
         foreach (var name in DeclarationMapper.AnimationPropertyNames)
         {

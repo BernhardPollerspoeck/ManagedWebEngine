@@ -101,8 +101,8 @@ public sealed record CssCustomIdent(string Value) : CssValue;
 public sealed record CssFlex(float Value) : CssValue;
 
 /// <summary>
-/// A function with its comma-separated arguments: minmax() and repeat() of grid track lists, and the transform functions
-/// (name in lower case, e.g. "translatex").
+/// A function with its comma-separated arguments: minmax() and repeat() of grid track lists, the transform functions
+/// (name in lower case, e.g. "translatex") and the filter functions (e.g. "drop-shadow").
 /// </summary>
 public sealed record CssFunction(string Name, IReadOnlyList<CssValue> Arguments) : CssValue;
 
@@ -189,4 +189,8 @@ public enum Keyword : ushort
 
     // animations (none, normal, both and all above)
     Infinite, Reverse, Alternate, AlternateReverse, Forwards, Backwards, Running, Paused,
+
+    // mix-blend-mode (normal above), isolation (auto and isolate above)
+    Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight, Difference, Exclusion,
+    Hue, Saturation, Color, Luminosity,
 }
