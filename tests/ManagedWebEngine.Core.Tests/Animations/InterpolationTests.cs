@@ -91,4 +91,39 @@ public sealed class InterpolationTests
 
         Assert.Equal(new Shadow(5, 5, 2, 0, new Color(0, 0, 0, 128), false), Assert.Single(half));
     }
+
+    [Fact]
+    public void Transforms_3D_interpolate_through_decomposed_matrices()
+    {
+        // rotateY(0) to rotateY(90deg) through a list of other kinds: the quaternion halfway is a 45 degree turn about y.
+        var a = ComputedStyle.Initial with { Transform = [new TranslateTransform(default, default, 10)] };
+        var b = ComputedStyle.Initial with { Transform = [new RotateTransform(90, 0, 1, 0)] };
+
+        var half = Assert.IsType<Matrix3DTransform>(Assert.Single(Interpolation.Blend(PropertyId.Transform, a, b, 0.5, a).Transform));
+
+        var (sin, cos) = MathF.SinCos(MathF.PI / 4);
+        Assert.Equal(cos, half.Values[0], 4);
+        Assert.Equal(-sin, half.Values[2], 4);
+        Assert.Equal(sin, half.Values[8], 4);
+        Assert.Equal(5, half.Values[14], 4);
+    }
+
+    [Fact]
+    public void Rotations_about_one_axis_interpolate_the_angle_and_others_the_quaternion()
+    {
+        var a = ComputedStyle.Initial with { Rotate = new RotateTransform(0, 1, 0, 0) };
+        var b = ComputedStyle.Initial with { Rotate = new RotateTransform(180, 1, 0, 0) };
+        Assert.Equal(new RotateTransform(90, 1, 0, 0), Interpolation.Blend(PropertyId.Rotate, a, b, 0.5, a).Rotate);
+
+        var x = ComputedStyle.Initial with { Rotate = new RotateTransform(90, 1, 0, 0) };
+        var y = ComputedStyle.Initial with { Rotate = new RotateTransform(90, 0, 1, 0) };
+        var mid = Interpolation.Blend(PropertyId.Rotate, x, y, 0.5, x).Rotate!;
+        Assert.Equal(mid.AxisX, mid.AxisY, 4);
+        Assert.Equal(0, mid.AxisZ, 4);
+        Assert.InRange(mid.Degrees, 80, 90);
+
+        var z = ComputedStyle.Initial with { Transform = [new TranslateTransform(default, default, 0)] };
+        var far = ComputedStyle.Initial with { Transform = [new TranslateTransform(default, default, 100)] };
+        Assert.Equal([new TranslateTransform(default, default, 25)], Interpolation.Blend(PropertyId.Transform, z, far, 0.25, z).Transform);
+    }
 }

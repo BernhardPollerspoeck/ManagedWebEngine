@@ -89,6 +89,39 @@ public abstract class PaintBackendContract
     }
 
     [Fact]
+    public void Transform3D_draws_through_its_flattened_projection_until_popped()
+    {
+        // perspective(100px) around (20, 10), then translateZ(50px) around the same point: the plane comes halfway to the
+        // viewer and doubles in size, so the 10x10 square at 15..25 x 5..15 covers 10..30 x 0..20.
+        var around = Matrix3D.Translation(20, 10, 0);
+        var back = Matrix3D.Translation(-20, -10, 0);
+        var perspective = Matrix3D.Then(Matrix3D.Then(back, Matrix3D.Perspective(100)), around);
+        var matrix = Matrix3D.Then(Matrix3D.Translation(0, 0, 50), perspective);
+        var pixels = Render(new PixelSize(40, 25), 1,
+            new PushTransform3D(matrix),
+            new FillRect(new Rect(15, 5, 10, 10), Red),
+            new PopTransform(),
+            new FillRect(new Rect(35, 20, 5, 5), Blue));
+
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 40, 11, 1));
+        Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 40, 28, 18));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 40, 32, 10));
+        Assert.Equal((byte[])[255, 0, 0, 255], Pixel(pixels, 40, 37, 22));
+    }
+
+    [Fact]
+    public void Affine_Transform3D_draws_as_the_2D_transform()
+    {
+        var matrix2D = Matrix2D.Then(new Matrix2D(2, 0, 0, 2, 0, 0), Matrix2D.Translation(10, 0));
+        DisplayItem[] square = [new FillRect(new Rect(0, 0, 5, 5), Red)];
+
+        var flat = Render(new PixelSize(30, 20), 1, [new PushTransform(matrix2D), .. square, new PopTransform()]);
+        var deep = Render(new PixelSize(30, 20), 1, [new PushTransform3D(Matrix3D.From(matrix2D)), .. square, new PopTransform()]);
+
+        Assert.Equal(flat, deep);
+    }
+
+    [Fact]
     public void Image_is_resolved_through_the_resources()
     {
         var resources = new TestImages();
