@@ -26,7 +26,7 @@ internal sealed class RuleSet
         var unlayered = new CascadeLayer();
         foreach (var sheet in sheets)
         {
-            Add(sheet, sheet.Rules, sheet.Origin, environment, unlayered, null, ref order);
+            Add(new RuleSource(sheet, null), sheet.Rules, sheet.Origin, environment, unlayered, ref order);
         }
 
         var rank = 0;
@@ -100,15 +100,15 @@ internal sealed class RuleSet
         foreach (var candidate in candidates)
         {
             if (SelectorMatcher.Matches(candidate.Selector, element)
-                && (candidate.Containers is null || ContainerEvaluator.Matches(candidate.Containers, element, set.ContainerSizes, set._environment)))
+                && (!set.HasContainerRules || candidate.Containers is not { } containers
+                    || ContainerEvaluator.Matches(containers, element, set.ContainerSizes, set._environment)))
             {
                 result.Add(candidate);
             }
         }
     }
 
-    private void Add(StyleSheet sheet, IReadOnlyList<CssRule> rules, CssOrigin origin, StyleEnvironment environment, CascadeLayer layer,
-        IReadOnlyList<ContainerRule>? containers, ref int order)
+    private void Add(RuleSource source, IReadOnlyList<CssRule> rules, CssOrigin origin, StyleEnvironment environment, CascadeLayer layer, ref int order)
     {
         foreach (var rule in rules)
         {
@@ -117,26 +117,26 @@ internal sealed class RuleSet
                 case StyleRule style:
                     foreach (var selector in style.Selectors.Selectors)
                     {
-                        Index(new MatchedRule(selector, style.Declarations, origin, order, layer) { Rule = style, Sheet = sheet, Containers = containers });
+                        Index(new MatchedRule(selector, style.Declarations, origin, order, layer) { Rule = style, Source = source });
                     }
 
                     order++;
                     break;
                 case MediaRule media when MediaEvaluator.Matches(media.Media, environment):
-                    Add(sheet, media.Rules, origin, environment, layer, containers, ref order);
+                    Add(source, media.Rules, origin, environment, layer, ref order);
                     break;
                 case KeyframesRule keyframes:
                     Keyframes[keyframes.Name] = keyframes;
                     break;
                 case SupportsRule { Supported: true } supports:
-                    Add(sheet, supports.Rules, origin, environment, layer, containers, ref order);
+                    Add(source, supports.Rules, origin, environment, layer, ref order);
                     break;
                 case LayerBlockRule block:
-                    Add(sheet, block.Rules, origin, environment, block.Name is null ? layer.AddAnonymous() : layer.Find(block.Name), containers, ref order);
+                    Add(source, block.Rules, origin, environment, block.Name is null ? layer.AddAnonymous() : layer.Find(block.Name), ref order);
                     break;
                 case ContainerRule container:
                     HasContainerRules = true;
-                    Add(sheet, container.Rules, origin, environment, layer, containers is null ? [container] : [.. containers, container], ref order);
+                    Add(source with { Containers = source.Containers is { } outer ? [.. outer, container] : [container] }, container.Rules, origin, environment, layer, ref order);
                     break;
                 case LayerStatementRule statement:
                     foreach (var name in statement.Names)

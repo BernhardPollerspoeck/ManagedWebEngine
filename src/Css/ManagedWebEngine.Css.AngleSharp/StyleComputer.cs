@@ -17,6 +17,9 @@ internal static partial class StyleComputer
     public static ComputedStyle Compute(Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context, bool isPseudo)
     {
         var environment = context.Environment;
+
+        // The cq units of this style refer to the containers above the element; a pseudo-element's own element can be one.
+        context.ContainerQueryStart = isPseudo ? element : element.ParentElement;
         var parentStyle = parent ?? (ComputedStyle.Initial with { FontSize = environment.DefaultFontSizePx });
         var style = parent is null ? parentStyle : ComputedStyle.InheritFrom(parent);
 
@@ -27,8 +30,6 @@ internal static partial class StyleComputer
         {
             var fontSize = FontSize(fontSizeValue, parentStyle, new Lengths(parentStyle.FontSize, isRoot ? rootFontSize : RootFontSize(context, rootFontSize), environment)
             {
-                Subject = element,
-                IsPseudo = isPseudo,
                 Context = context,
             });
             if (fontSize is { } size)
@@ -39,8 +40,6 @@ internal static partial class StyleComputer
 
         var lengths = new Lengths(style.FontSize, isRoot ? style.FontSize : RootFontSize(context, rootFontSize), environment)
         {
-            Subject = element,
-            IsPseudo = isPseudo,
             Context = context,
         };
         float[] borderWidths = [MediumBorder, MediumBorder, MediumBorder, MediumBorder];
@@ -1565,12 +1564,7 @@ internal static partial class StyleComputer
     /// <summary>Length resolution against the element's font size, the root's font size and the viewport.</summary>
     private readonly record struct Lengths(float FontSize, float RootFontSize, StyleEnvironment Environment)
     {
-        /// <summary>The element the lengths are computed for: its ancestor query containers size the cq units (#1242).</summary>
-        public Element? Subject { get; init; }
-
-        /// <summary>For a pseudo-element the originating element itself can be the container.</summary>
-        public bool IsPseudo { get; init; }
-
+        /// <summary>The style computation the lengths belong to: its element's ancestor query containers size the cq units (#1242).</summary>
         public StyleContext? Context { get; init; }
 
         public float? Px(CssValue value) => value switch
@@ -1719,7 +1713,7 @@ internal static partial class StyleComputer
             }
 
             context.UsesContainerUnits = true;
-            for (var ancestor = IsPseudo ? Subject : Subject?.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+            for (var ancestor = context.ContainerQueryStart; ancestor is not null; ancestor = ancestor.ParentElement)
             {
                 if (ElementStyle.Of(ancestor)?.Style.ContainerType is { } type
                     && (type == ContainerType.Size || (width && type == ContainerType.InlineSize)))

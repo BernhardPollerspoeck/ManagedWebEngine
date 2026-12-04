@@ -488,11 +488,20 @@ internal readonly record struct MatchedRule(ComplexSelector Selector, Declaratio
     /// <summary>The rule and sheet the selector came from, for the inspector.</summary>
     public StyleRule? Rule { get; init; }
 
-    public StyleSheet? Sheet { get; init; }
+    /// <summary>The sheet and @container rules the rule sits in, shared by all rules of one sheet and container context.</summary>
+    public RuleSource? Source { get; init; }
+
+    public StyleSheet? Sheet => Source?.Sheet;
 
     /// <summary>The @container rules the rule sits in (#1242), outermost first; null outside any.</summary>
-    public IReadOnlyList<ContainerRule>? Containers { get; init; }
+    public IReadOnlyList<ContainerRule>? Containers => Source?.Containers;
 }
+
+/// <summary>
+/// Where rules come from: their sheet and the @container rules around them. One object per sheet and container context
+/// keeps <see cref="MatchedRule"/> as small as before container queries.
+/// </summary>
+internal sealed record RuleSource(StyleSheet Sheet, IReadOnlyList<ContainerRule>? Containers);
 
 internal sealed record StyleContext(StyleEnvironment Environment, Element? Root)
 {
@@ -501,6 +510,12 @@ internal sealed record StyleContext(StyleEnvironment Environment, Element? Root)
 
     /// <summary>The query containers of the document, kept up to date as elements are restyled; null outside UpdateStyles.</summary>
     public HashSet<Element>? QueryContainers { get; init; }
+
+    /// <summary>
+    /// Where the search for the query container of the cq units starts for the style being computed: the element's parent,
+    /// or for a pseudo-element its element. Set by StyleComputer.Compute for each style.
+    /// </summary>
+    public Element? ContainerQueryStart { get; set; }
 
     /// <summary>Set when a container query unit was resolved, so a container's new size restyles its subtree.</summary>
     public bool UsesContainerUnits { get; set; }
