@@ -58,11 +58,13 @@ public sealed class WasmTests
             results.push(e.next(41n) === 42n, Object.isFrozen(e));
             try { e.next(1); } catch (error) { results.push(error.constructor.name); }
             try { new WebAssembly.Instance(module, { env: { add: 1 } }); } catch (error) { results.push(error instanceof WebAssembly.LinkError); }
+            const unchanged = e.memory.buffer;
+            results.push(e.memory.grow(0), unchanged.byteLength, e.memory.buffer !== unchanged, e.memory.buffer.byteLength);
             console.log('wasm result ' + results.join(','));
             setTimeout(() => e.trap(), 0);
             """, until: text => text.Contains("RuntimeError", StringComparison.Ordinal));
 
-        Assert.Contains("wasm result true,8,2,42,99,1,0,131072,42,true,true,TypeError,true", console);
+        Assert.Contains("wasm result true,8,2,42,99,1,0,131072,42,true,true,TypeError,true,2,0,true,131072", console);
         var trap = Assert.Single(console, line => line.Contains("RuntimeError", StringComparison.Ordinal));
         Assert.Contains("Uncaught RuntimeError: unreachable", trap, StringComparison.Ordinal);
         Assert.Contains("\n", trap, StringComparison.Ordinal);

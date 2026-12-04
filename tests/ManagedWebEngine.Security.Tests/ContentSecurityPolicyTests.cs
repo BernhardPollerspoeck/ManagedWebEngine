@@ -252,6 +252,27 @@ public sealed class ContentSecurityPolicyTests
     }
 
     [Fact]
+    public void Webassembly_compilation_needs_wasm_unsafe_eval_or_unsafe_eval_in_script_src_or_default_src()
+    {
+        Assert.False(CspList.Empty.CheckWasmEval().Blocked);
+        Assert.False(Header("img-src 'none'").CheckWasmEval().Blocked);
+        Assert.False(Header("script-src 'self' 'wasm-unsafe-eval'").CheckWasmEval().Blocked);
+        Assert.False(Header("script-src 'self' 'unsafe-eval'").CheckWasmEval().Blocked);
+        Assert.False(Header("default-src 'wasm-unsafe-eval'").CheckWasmEval().Blocked);
+        // 'wasm-unsafe-eval' allows WebAssembly only, not eval.
+        Assert.True(Header("script-src 'self' 'wasm-unsafe-eval'").CheckEval().Blocked);
+
+        var refused = Header("default-src 'self'").CheckWasmEval();
+        Assert.True(refused.Blocked);
+        Assert.Equal("Refused to compile or instantiate WebAssembly module because neither 'wasm-unsafe-eval' nor 'unsafe-eval' is an "
+            + "allowed source of script in the following Content Security Policy directive: \"default-src 'self'\".", Assert.Single(refused.Messages));
+
+        var reported = Header("script-src 'self'", reportOnly: true).CheckWasmEval();
+        Assert.False(reported.Blocked);
+        Assert.Single(reported.Messages);
+    }
+
+    [Fact]
     public void Base_uri_and_form_action_have_no_fallback()
     {
         var csp = Header("default-src 'none'; base-uri 'self'");

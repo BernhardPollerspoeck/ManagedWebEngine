@@ -26,11 +26,16 @@ internal sealed partial class WasmBindings
             if (h === undefined || !(object instanceof Interface)) throw new TypeError(`The argument is not a WebAssembly.${Interface.name}.`);
             return h;
           }
+          // A wrapper and its handle: here for the interfaces, in C# for the structured clone and thrown exceptions.
+          function bind(object, h) {
+            H.set(object, h);
+            native.bind(object, h);
+          }
           function wrap(Interface, h) {
             let object = W.get(h);
             if (object === undefined) {
               object = Object.create(Interface.prototype);
-              H.set(object, h);
+              bind(object, h);
               W.set(h, object);
             }
             return object;
@@ -84,7 +89,7 @@ internal sealed partial class WasmBindings
             constructor(source) {
               constructing(new.target, 'Module');
               const h = native.compile(bytes(source));
-              H.set(this, h);
+              bind(this, h);
               W.set(h, this);
             }
             static exports(module) {
@@ -150,6 +155,7 @@ internal sealed partial class WasmBindings
           function instantiate(module, resolved) {
             const h = native.instantiate(H.get(module), resolved);
             const instance = Object.create(Instance.prototype);
+            native.bind(instance, h);
             E.set(instance, exportsObject(native.instanceExports(h)));
             return instance;
           }
@@ -157,6 +163,7 @@ internal sealed partial class WasmBindings
             constructor(module, importObject) {
               constructing(new.target, 'Instance');
               const h = native.instantiate(handle(module, Module), readImports(handle(module, Module), importObject));
+              native.bind(this, h);
               E.set(this, exportsObject(native.instanceExports(h)));
             }
             get exports() {
@@ -166,6 +173,17 @@ internal sealed partial class WasmBindings
           }
           tag(Instance, 'WebAssembly.Instance');
 
+          function refresh(memory, always) {
+            const h = handle(memory, Memory);
+            const current = B.get(memory);
+            const buffer = native.memoryBuffer(h, always ? undefined : current);
+            if (buffer !== current) {
+              // Detaching takes the old buffer's bytes away from it; the memory's own array stays as it is.
+              if (current !== undefined && !current.detached) current.transfer(0);
+              B.set(memory, buffer);
+            }
+            return buffer;
+          }
           class Memory {
             constructor(descriptor) {
               constructing(new.target, 'Memory');
@@ -173,24 +191,16 @@ internal sealed partial class WasmBindings
               const shared = Boolean(descriptor.shared);
               if (shared && maximum === undefined) throw new TypeError('A shared memory needs a maximum.');
               const h = native.createMemory(initial, maximum, shared);
-              H.set(this, h);
+              bind(this, h);
               W.set(h, this);
             }
             // The ArrayBuffer over the memory's bytes; after the memory grew (here or in WebAssembly) the old one is detached.
-            get buffer() {
-              const h = handle(this, Memory);
-              const current = B.get(this);
-              const buffer = native.memoryBuffer(h, current);
-              if (buffer !== current) {
-                if (current !== undefined && !current.detached) current.transfer(0);
-                B.set(this, buffer);
-              }
-              return buffer;
-            }
+            get buffer() { return refresh(this, false); }
+            // Every grow, also by 0 pages, detaches the old buffer and gives a new one (JS API, "refresh the memory buffer").
             grow(delta) {
               const h = handle(this, Memory);
               const old = native.memoryGrow(h, u32(delta, 'delta'));
-              this.buffer;
+              refresh(this, true);
               return old;
             }
           }
@@ -204,7 +214,7 @@ internal sealed partial class WasmBindings
               if (!(element in REF_TYPES)) throw new TypeError(`'${element}' is not a table element type.`);
               const [initial, maximum] = limits(descriptor, 'table');
               const h = native.createTable(REF_TYPES[element], initial, maximum, value, arguments.length > 1);
-              H.set(this, h);
+              bind(this, h);
               W.set(h, this);
             }
             get length() { return native.tableLength(handle(this, Table)); }
@@ -221,7 +231,7 @@ internal sealed partial class WasmBindings
               const mutable = Boolean(descriptor.mutable);
               const type = valueType(descriptor.value);
               const h = native.createGlobal(type, mutable, value, value !== undefined);
-              H.set(this, h);
+              bind(this, h);
               W.set(h, this);
             }
             get value() { return native.globalGet(handle(this, Global)); }
@@ -244,7 +254,7 @@ internal sealed partial class WasmBindings
                 throw new TypeError('The tag type needs a sequence of parameters.');
               }
               const h = native.createTag(Array.from(parameters, valueType));
-              H.set(this, h);
+              bind(this, h);
               W.set(h, this);
             }
           }
@@ -258,7 +268,7 @@ internal sealed partial class WasmBindings
                 throw new TypeError('The payload must be a sequence.');
               }
               const h = native.createException(t, Array.from(payload));
-              H.set(this, h);
+              bind(this, h);
               W.set(h, this);
               if (options !== undefined && options !== null && Boolean(options.traceStack)) {
                 hidden(this, 'stack', new Error().stack.replace(/^Error\n?/, ''));
@@ -329,13 +339,7 @@ internal sealed partial class WasmBindings
             Module, Instance, Memory, Table, Global, Tag, Exception, CompileError, LinkError, RuntimeError,
           })) hidden(WebAssembly, name, value);
           hidden(globalThis, 'WebAssembly', WebAssembly);
-          // For the structured clone: a Module's handle, null for another WebAssembly object (not serializable), else undefined.
-          return {
-            Module: h => wrap(Module, h),
-            moduleOf: o => (o instanceof Module ? H.get(o) : H.has(o) || E.has(o) ? null : undefined),
-            Exception: h => wrap(Exception, h),
-            exceptionHandle: o => (o instanceof Exception ? H.get(o) : undefined),
-          };
+          return { Module: h => wrap(Module, h), Exception: h => wrap(Exception, h) };
         })
         """;
 }

@@ -48,9 +48,11 @@ internal sealed partial class WasmBindings : IDisposable
     private int _wasmDepth;
 
     private readonly JsValue _wrapModule;
-    private readonly JsValue _moduleOf;
     private readonly JsValue _wrapException;
-    private readonly JsValue _exceptionHandle;
+
+    // The script's WebAssembly objects (Module, Instance, Memory, Table, Global, Tag, Exception) and the contract object each
+    // wraps: the structured clone and thrown exceptions look them up here, without calling into the script.
+    private readonly ConditionalWeakTable<ObjectInstance, object> _wrappers = new();
     private readonly JsValue _rangeError;
     private JsValue _compileError = JsValue.Undefined;
     private JsValue _linkError = JsValue.Undefined;
@@ -122,6 +124,11 @@ internal sealed partial class WasmBindings : IDisposable
             var name = TypeConverter.ToString(args[1]);
             return new JsArray(_engine, [.. Get<IWasmModule>(args[0]).CustomSections.Where(s => s.Name == name)
                 .Select(s => (JsValue)_engine.Intrinsics.ArrayBuffer.Construct(s.Contents.ToArray()))]);
+        });
+        Set("bind", args =>
+        {
+            _wrappers.AddOrUpdate((ObjectInstance)args[0], Get<object>(args[1]));
+            return JsValue.Undefined;
         });
         Set("instantiate", args => Handle(Instantiate(Get<IWasmModule>(args[0]), args[1])));
         Set("instanceExports", args => new JsArray(_engine, [.. Get<IWasmInstance>(args[0]).Exports
@@ -224,9 +231,7 @@ internal sealed partial class WasmBindings : IDisposable
         var install = engine.Evaluate(Prepared);
         var api = (ObjectInstance)engine.Call(install, native);
         _wrapModule = api.Get("Module");
-        _moduleOf = api.Get("moduleOf");
         _wrapException = api.Get("Exception");
-        _exceptionHandle = api.Get("exceptionHandle");
     }
 
     /// <summary>
@@ -234,16 +239,9 @@ internal sealed partial class WasmBindings : IDisposable
     /// that is not a WebAssembly object. Throws a DataCloneError for the other WebAssembly objects (a shared Memory comes with
     /// the threads ticket).
     /// </summary>
-    public IWasmModule? ModuleOf(JsValue value)
-    {
-        var handle = _engine.Call(_moduleOf, value);
-        if (handle.IsNull())
-        {
-            throw new Dom.DomException("DataCloneError", "This WebAssembly object could not be cloned.");
-        }
-
-        return handle is ObjectInstance instance && _objects.TryGetValue(instance, out var module) ? module as IWasmModule : null;
-    }
+    public IWasmModule? ModuleOf(ObjectInstance value) => _wrappers.TryGetValue(value, out var target)
+        ? target as IWasmModule ?? throw new Dom.DomException("DataCloneError", "This WebAssembly object could not be cloned.")
+        : null;
 
     /// <summary>A <c>WebAssembly.Module</c> of this realm over a module compiled elsewhere (posted from another realm).</summary>
     public JsValue WrapModule(IWasmModule module) => _engine.Call(_wrapModule, Handle(module));
@@ -518,9 +516,7 @@ internal sealed partial class WasmBindings : IDisposable
 
     // The WasmTagException behind a WebAssembly.Exception of this realm; null for any other value.
     private WasmTagException? ExceptionOf(JsValue value) =>
-        value is ObjectInstance && _engine.Call(_exceptionHandle, value) is ObjectInstance handle && _objects.TryGetValue(handle, out var target)
-            ? target as WasmTagException
-            : null;
+        value is ObjectInstance wrapper && _wrappers.TryGetValue(wrapper, out var target) ? target as WasmTagException : null;
 
     private JsValue Error(JsValue constructor, string message) => _engine.Construct(constructor, message);
 

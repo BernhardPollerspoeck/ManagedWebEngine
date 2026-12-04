@@ -447,6 +447,56 @@ public abstract partial class WasmEngineContract
     }
 
     [Fact]
+    public void Memory_bytes_are_the_memory_itself_for_webassembly_code_and_spans()
+    {
+        var builder = new WasmModuleBuilder();
+        builder.AddMemory(new WasmMemoryType(new WasmLimits(1, 3)));
+        builder.Export("memory", WasmExternKind.Memory, 0);
+        builder.AddExportedFunction("store", Fn([I32, I32]), new WasmCode().LocalGet(0).LocalGet(1).Memory(0x3A));
+        builder.AddExportedFunction("load", Fn([I32], I32), new WasmCode().LocalGet(0).Memory(0x2D));
+        var instance = Instantiate(builder);
+        var memory = (IWasmMemory)instance.Exports["memory"];
+
+        var bytes = memory.Bytes;
+        Assert.Equal(memory.Length, bytes.LongLength);
+        Call(instance, "store", WasmValue.I32(10), WasmValue.I32(42));
+        Assert.Equal(42, bytes[10]);
+        bytes[20] = 99;
+        Assert.Equal(99, Call(instance, "load", WasmValue.I32(20)).Single().AsI32());
+        Assert.Equal(99, memory.GetSpan(20, 1)[0]);
+        Assert.Same(bytes, memory.Bytes);
+    }
+
+    [Fact]
+    public void Growing_replaces_the_bytes_with_a_longer_copy_and_leaves_the_old_array_as_it_was()
+    {
+        var builder = new WasmModuleBuilder();
+        builder.AddMemory(new WasmMemoryType(new WasmLimits(1, 3)));
+        builder.Export("memory", WasmExternKind.Memory, 0);
+        builder.AddExportedFunction("store", Fn([I32, I32]), new WasmCode().LocalGet(0).LocalGet(1).Memory(0x3A));
+        builder.AddExportedFunction("grow", Fn([I32], I32), new WasmCode().LocalGet(0).Op(0x40, 0));
+        var instance = Instantiate(builder);
+        var memory = (IWasmMemory)instance.Exports["memory"];
+        var old = memory.Bytes;
+        old[5] = 7;
+
+        Assert.Equal(1, memory.Grow(1));
+        var grown = memory.Bytes;
+        Assert.NotSame(old, grown);
+        Assert.Equal(2 * 65536L, grown.LongLength);
+        Assert.Equal(7, grown[5]);
+        Call(instance, "store", WasmValue.I32(5), WasmValue.I32(8));
+        Assert.Equal(8, grown[5]);
+        Assert.Equal(7, old[5]);
+        Assert.Equal(65536, old.Length);
+
+        // Growing from WebAssembly code (memory.grow) replaces the array too.
+        Assert.Equal(2, Call(instance, "grow", WasmValue.I32(1)).Single().AsI32());
+        Assert.Equal(3 * 65536L, memory.Bytes.LongLength);
+        Assert.Equal(8, memory.Bytes[5]);
+    }
+
+    [Fact]
     public void Bulk_memory_fill_copy_init_and_data_drop()
     {
         var builder = new WasmModuleBuilder();

@@ -2,7 +2,7 @@
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Wasm.Compiler</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Description>The WebAssembly engine of ManagedWebEngine: a decoder of the binary format, a validator (WebAssembly 2.0), and a compiler from WebAssembly to IL in dynamic methods that RyuJIT turns into machine code; linear memory in native memory with a bounds check on every access, tables, globals, segments, traps and call depth checks. No package, no native building block.</Description>
+    <Description>The WebAssembly engine of ManagedWebEngine: a decoder of the binary format, a validator (WebAssembly 2.0), and a compiler from WebAssembly to IL in dynamic methods that RyuJIT turns into machine code; linear memory in a pinned managed array (at most just under 2 GiB, the JS API's Memory.buffer sits on it) with a bounds check on every access, tables, globals, segments, traps and call depth checks. No package, no native building block.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Wasm.Compiler.Tests" />
