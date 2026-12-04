@@ -32,7 +32,7 @@ internal sealed partial class DomBindings
 
     private void DefineHtmlElements()
     {
-        var html = Interface("HTMLElement", "Element");
+        var html = Interface("HTMLElement", "Element", constructHtml: newTarget => ConstructHtmlElement(newTarget, null));
         Reflected(html, ("title", Reflect.Text), ("lang", Reflect.Text), ("dir", Reflect.Text), ("hidden", Reflect.Bool));
         DefineStyleAndDataset(html);
 
@@ -119,7 +119,7 @@ internal sealed partial class DomBindings
 
     private ObjectInstance HtmlInterface(string name, string parent, params string[] localNames)
     {
-        var prototype = Interface(name, parent);
+        var prototype = Interface(name, parent, constructHtml: newTarget => ConstructHtmlElement(newTarget, localNames));
         foreach (var localName in localNames)
         {
             _htmlPrototypeByLocalName[localName] = prototype;

@@ -147,6 +147,9 @@ public sealed class Document : Node
         }
     }
 
+    /// <summary>The custom element reactions of the document's window (the script bindings); null without script.</summary>
+    public ICustomElementReactions? CustomElementReactions { get; set; }
+
     /// <summary>True while a node of this document has a registered mutation observer (the cheap check of every mutation).</summary>
     internal bool HasMutationObservers => ObservedNodes > 0;
 
@@ -250,7 +253,9 @@ public sealed class Document : Node
         node.DetachFromParent();
         if (node.NodeDocument != this)
         {
+            var oldDocument = node.NodeDocument;
             node.SetNodeDocumentRecursive(this);
+            (oldDocument.CustomElementReactions ?? CustomElementReactions)?.Adopted(node, oldDocument);
         }
     }
 

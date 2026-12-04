@@ -94,7 +94,7 @@ public enum PseudoClass : byte
 {
     Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType, OnlyOfType,
     NthChild, NthLastChild, NthOfType, NthLastOfType, Not, Is, Where, Link, AnyLink, Visited, Hover, Active, Focus,
-    FocusVisible, FocusWithin, Unknown,
+    FocusVisible, FocusWithin, Defined, Unknown,
 }
 
 /// <summary>an+b.</summary>

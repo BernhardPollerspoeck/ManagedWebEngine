@@ -95,3 +95,38 @@ public interface IDomMutationListener
 
     void CharacterDataChanged(CharacterData node, string oldValue);
 }
+
+/// <summary>An element's custom element state (HTML 4.13.4): what <c>:defined</c> and the upgrade look at.</summary>
+public enum CustomElementState : byte
+{
+    /// <summary>A built-in element, or one without a valid custom element name or is value.</summary>
+    Uncustomized,
+
+    /// <summary>A valid custom element name or is value, not upgraded yet.</summary>
+    Undefined,
+
+    /// <summary>Its constructor threw (or returned another object); it stays this way.</summary>
+    Failed,
+
+    /// <summary>Upgraded or constructed: its definition's constructor ran.</summary>
+    Custom,
+}
+
+/// <summary>
+/// The custom element reactions of a document's window (the script bindings): told synchronously after a mutation
+/// completed, they enqueue connectedCallback, disconnectedCallback, adoptedCallback, attributeChangedCallback and upgrades,
+/// and run them later. They must not mutate the DOM while being told.
+/// </summary>
+public interface ICustomElementReactions
+{
+    /// <summary><paramref name="node"/> was inserted into a connected parent.</summary>
+    void Connected(Node node);
+
+    /// <summary><paramref name="node"/> was removed from a connected parent.</summary>
+    void Disconnected(Node node);
+
+    /// <summary><paramref name="node"/> moved from <paramref name="oldDocument"/> into its node document.</summary>
+    void Adopted(Node node, Document oldDocument);
+
+    void AttributeChanged(Element element, string? namespaceUri, string localName, string? oldValue, string? newValue);
+}

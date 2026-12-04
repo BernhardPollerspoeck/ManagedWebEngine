@@ -10,6 +10,8 @@ public class Element : Node
     private readonly string _qualifiedName;
     private readonly string _upperQualifiedName;
     private ClassList _classList;
+    private CustomElementState _customElementState;
+    private string? _isValue;
 
     internal Element(Document document, string? namespaceUri, string? prefix, string localName)
         : base(document, NodeType.Element)
@@ -22,6 +24,9 @@ public class Element : Node
         _upperQualifiedName = IsHtml ? NameValidation.ToAsciiUpperCase(_qualifiedName) : _qualifiedName;
         Attributes = new AttributeList();
         _classList = ClassList.Empty;
+        _customElementState = IsHtml && NameValidation.IsValidCustomElementName(LocalName)
+            ? CustomElementState.Undefined
+            : CustomElementState.Uncustomized;
     }
 
     public override string NodeName => TagName;
@@ -92,6 +97,53 @@ public class Element : Node
             }
 
             return null;
+        }
+    }
+
+    /// <summary>True if <paramref name="name"/> is a valid custom element name (HTML 4.13.2).</summary>
+    public static bool IsValidCustomElementName(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return NameValidation.IsValidCustomElementName(name);
+    }
+
+    /// <summary>
+    /// The custom element state: undefined for an HTML element with a valid custom element name until it is upgraded;
+    /// a change marks the element's style dirty (<c>:defined</c>).
+    /// </summary>
+    public CustomElementState CustomElementState
+    {
+        get => _customElementState;
+        set
+        {
+            if (_customElementState == value)
+            {
+                return;
+            }
+
+            _customElementState = value;
+            MarkSubtreeStyleDirty();
+            NodeDocument.MarkLayoutDirty();
+        }
+    }
+
+    /// <summary>The custom element definition of a custom element (the script bindings' own object); null otherwise.</summary>
+    public object? CustomElementDefinition { get; set; }
+
+    /// <summary>
+    /// The is value of a customized built-in element (the <c>is</c> attribute of the parser, or createElement's option); setting
+    /// one on an uncustomized HTML element makes it undefined until it is upgraded.
+    /// </summary>
+    public string? IsValue
+    {
+        get => _isValue;
+        set
+        {
+            _isValue = value;
+            if (value is not null && IsHtml && _customElementState == CustomElementState.Uncustomized)
+            {
+                CustomElementState = CustomElementState.Undefined;
+            }
         }
     }
 
@@ -291,6 +343,11 @@ public class Element : Node
         if (attribute.NamespaceUri is null && attribute.LocalName.StartsWith("on", StringComparison.Ordinal))
         {
             NodeDocument.EventHandlerAttributeChanged?.Invoke(this, attribute.LocalName, newValue);
+        }
+
+        if (_customElementState == CustomElementState.Custom)
+        {
+            NodeDocument.CustomElementReactions?.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName, oldValue, newValue);
         }
     }
 

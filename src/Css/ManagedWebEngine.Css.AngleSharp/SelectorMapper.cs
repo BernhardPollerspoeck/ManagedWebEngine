@@ -108,6 +108,7 @@ internal static class SelectorMapper
                     "focus" => Css.PseudoClass.Focus,
                     "focus-visible" => Css.PseudoClass.FocusVisible,
                     "focus-within" => Css.PseudoClass.FocusWithin,
+                    "defined" => Css.PseudoClass.Defined,
                     _ => Css.PseudoClass.Unknown,
                 };
                 Result = kind == Css.PseudoClass.Unknown ? null : Simple(new PseudoClassSelector(kind, null, null));
