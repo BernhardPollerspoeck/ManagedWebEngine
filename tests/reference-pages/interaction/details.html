@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Interaction: details and summary</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; background: #fff; color: #222; width: 420px; }
+  details { margin: 0 0 12px; border: 1px solid #99a; padding: 8px 12px; background: #f6f7fb; }
+  details p { margin: 8px 0 0; }
+  /* A styled marker: the summary's colour and weight carry over to the disclosure triangle. */
+  .styled > summary { color: #b04a00; font-weight: bold; }
+  /* A custom marker: no triangle, a plus or minus drawn by ::before instead. */
+  .custom > summary { list-style: none; color: #236; }
+  .custom > summary::before { content: "+ "; }
+  .custom[open] > summary::before { content: "- "; }
+  .overlay-box { position: relative; height: 40px; border: 1px solid #889; background: #eef; }
+  .overlay { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: rgba(255, 200, 0, 0.35); pointer-events: none; }
+</style>
+</head>
+<body>
+<details>
+  <summary>Closed: only the summary shows</summary>
+  <p>Hidden until the summary is clicked.</p>
+</details>
+<details open>
+  <summary>Open: the content shows below</summary>
+  <p>Shown because the details element has the open attribute.</p>
+</details>
+<details class="styled" open>
+  <summary>Styled marker (orange, bold)</summary>
+  <p>The triangle points down while open.</p>
+</details>
+<details class="styled">
+  <summary>Styled marker, closed</summary>
+  <p>Hidden.</p>
+</details>
+<details class="custom" open>
+  <summary>Custom marker, open</summary>
+  <p>The summary draws its own minus sign.</p>
+</details>
+<details>
+  Without a summary the default legend reads "Details".
+</details>
+<div class="overlay-box"><a href="#under">A link under an overlay with pointer-events: none</a><div class="overlay"></div></div>
+</body>
+</html>

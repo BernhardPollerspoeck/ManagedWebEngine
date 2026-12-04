@@ -29,6 +29,13 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages, and the `.any.js`, `.window.js` and `.worker.js`
   tests, which are nearly all of the directory (listed in `needs-javascript.txt`). Their pages run in the nightly run
   of every page (`--wpt-testharness-all`), not in the default one.
+- Details and pointer-events (#1235), at the same commit: the testharness.js tests and reftests of
+  `html/semantics/interactive-elements/the-details-element/` with their `support/` folder and the script they load,
+  `html/semantics/popovers/resources/toggle-event-source-test.js`, and the pointer-events reftests of `css/css-ui/`
+  (`pointer-events-no-scrollbars-001`, `-002` and their reference; they need no testdriver). Left out as above: tentative
+  and `-crash` tests. The tests that drive input with testdriver (`details-keyboard-activation`, `details-toggle-source`)
+  are vendored but cannot pass without its automation. The reftests run in every run (`html/semantics` is one of the
+  runner's reftest directories), the testharness.js pages in the nightly run of every page (`--wpt-testharness-all`).
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.

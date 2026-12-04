@@ -48,6 +48,7 @@ dotnet src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEn
 - **Images and paint:** PNG, JPEG, GIF and WebP, SVG images, layered backgrounds and `background-clip: text`, linear, radial and conic gradients, box and text shadows, outlines, 2D transforms, all painted with a SkiaSharp backend.
 - **Animations:** CSS transitions and `@keyframes` animations.
 - **Forms:** form controls are rendered, text fields can be edited (caret, selection, clipboard).
+- **Interaction:** `pointer-events: none` lets clicks, hover, the cursor and `elementFromPoint` go through to what is below; `<details>`/`<summary>` open and close by click, Enter and Space, with the `open` attribute, the `toggle` event, the disclosure triangle and exclusive accordions by `name`.
 - **Scripting:** Jint runs classic scripts (inline, external, `defer`, `async`) and ES modules (`import`, dynamic `import()`, inline import maps) with time, statement, memory and recursion limits; `console`, timers, `queueMicrotask`; first DOM bindings for `document`, nodes, elements, text and selector queries (`querySelector`, `getElementById`, ...). No events and no Window APIs for scripts yet.
 - **Networking:** HTTP and HTTPS on the runtime's `HttpClient`, an in-memory cookie jar (RFC 6265bis), an in-memory HTTP cache (RFC 9111 subset), a proxy per page.
 - **Accessibility:** an accessibility tree with roles (HTML-AAM, ARIA), accessible names (accname 1.2), states and bounds.
