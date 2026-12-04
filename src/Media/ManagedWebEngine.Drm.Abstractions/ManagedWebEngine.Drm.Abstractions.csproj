@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Drm</RootNamespace>
+    <Description>The key system contract of ManagedWebEngine for Encrypted Media Extensions: a key system (Clear Key, later others) with its sessions, license request and response messages, key statuses and the decryption of CENC samples, in own types.</Description>
+  </PropertyGroup>
+</Project>
