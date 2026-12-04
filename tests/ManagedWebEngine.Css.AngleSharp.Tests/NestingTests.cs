@@ -105,6 +105,38 @@ public sealed class NestingTests
     }
 
     [Fact]
+    public void Declarations_after_a_nested_rule_weigh_as_the_nesting_selector()
+    {
+        // The trailing declaration is a nested declarations rule, "& { color: red }": :is(#i, .a) weighs (1,0,0) and beats
+        // div.a (0,1,1); so does the bare declaration inside the nested @media.
+        var page = new StyledDocument();
+        var a = page.Add("div", ("class", "a"));
+        page.Style("#i, .a { .x { color: blue } color: red; @media screen { background-color: red } } div.a { color: blue; background-color: blue }");
+
+        Assert.Equal(Red, StyledDocument.Of(a).Color);
+        Assert.Equal(Red, StyledDocument.Of(a).BackgroundColor);
+    }
+
+    [Theory]
+    [InlineData("p { color: red } @media screen { .a { color: blue } }", false)]
+    [InlineData("@keyframes k { from { opacity: 0 } to { opacity: 1 } } @font-face { font-family: x }", false)]
+    [InlineData("@supports (display: grid) { @media screen { a { b: c } } }", false)]
+    [InlineData("a { content: '{'; } /* { */", false)]
+    [InlineData("a { b { color: red } }", true)]
+    [InlineData("@media screen { a { &:hover { color: red } } }", true)]
+    [InlineData("a { @media screen { color: red } }", true)]
+    public void Has_nesting_needs_one_pass_without_output(string css, bool nested) =>
+        Assert.Equal(nested, CssNesting.HasNesting(css));
+
+    [Fact]
+    public void Flatten_of_a_large_sheet_without_nesting_returns_it_unchanged()
+    {
+        var css = string.Concat(Enumerable.Range(0, 20000).Select(i => $".r{i} {{ color: red; margin: {i}px }}\n"));
+
+        Assert.Same(css, CssNesting.Flatten(css));
+    }
+
+    [Fact]
     public void Nested_at_rules_wrap_the_parent_selector()
     {
         var page = new StyledDocument();

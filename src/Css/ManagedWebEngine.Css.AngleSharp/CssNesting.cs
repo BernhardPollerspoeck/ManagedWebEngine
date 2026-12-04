@@ -43,6 +43,11 @@ internal static partial class CssNesting
             var end = SkipStringOrComment(text, i);
             if (end == i)
             {
+                end = SkipUrl(text, i);
+            }
+
+            if (end == i)
+            {
                 continue;
             }
 
@@ -54,6 +59,48 @@ internal static partial class CssNesting
 
         builder.Append(ContainerUnit().Replace(text[start..], Rename));
         return builder.ToString();
+    }
+
+    // The end of an unquoted url( ... ) that starts at index (its text is a URL, not tokens), or index itself.
+    private static int SkipUrl(string text, int index)
+    {
+        if (index + 4 > text.Length || string.Compare(text, index, "url(", 0, 4, StringComparison.OrdinalIgnoreCase) != 0
+            || (index > 0 && (char.IsAsciiLetterOrDigit(text[index - 1]) || text[index - 1] is '-' or '_')))
+        {
+            return index;
+        }
+
+        var close = text.IndexOf(')', index + 4);
+        return close < 0 ? text.Length : close + 1;
+    }
+
+    [GeneratedRegex(@"(?<![\w.\-])([+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?)(_?)(dvw|dvh|lvw|lvh|dvmin|dvmax)(?![\w-])", RegexOptions.IgnoreCase)]
+    private static partial Regex HiddenUnit();
+
+    /// <summary>
+    /// The text as written again: the units <see cref="HideContainerUnits"/> renamed get their names back. For the token
+    /// text the engine keeps (custom properties, values with var()), so it reads back as written and is hidden again when
+    /// it is parsed after substitution.
+    /// </summary>
+    public static string ShowContainerUnits(string text)
+    {
+        if (!text.Contains("vw", StringComparison.OrdinalIgnoreCase) && !text.Contains("vh", StringComparison.OrdinalIgnoreCase)
+            && !text.Contains("vm", StringComparison.OrdinalIgnoreCase))
+        {
+            return text;
+        }
+
+        return HiddenUnit().Replace(text, match => match.Groups[1].Value + (match.Groups[2].Length > 0
+            ? match.Groups[3].Value
+            : match.Groups[3].Value.ToLowerInvariant() switch
+            {
+                "dvw" => "cqw",
+                "dvh" => "cqh",
+                "lvw" => "cqi",
+                "lvh" => "cqb",
+                "dvmin" => "cqmin",
+                _ => "cqmax",
+            }));
     }
 
     private static string Rename(Match match)
@@ -74,9 +121,108 @@ internal static partial class CssNesting
     /// <summary>The sheet with its nested rules expanded; the same string if it has none.</summary>
     public static string Flatten(string text)
     {
+        if (!HasNesting(text))
+        {
+            return text;
+        }
+
         var flattener = new Flattener(text);
         flattener.Rules(0, text.Length, null);
         return flattener.Nested ? flattener.Output.ToString() : text;
+    }
+
+    /// <summary>
+    /// One pass over the text, without building anything: true if a block opens directly inside a style rule's block
+    /// (nesting). Blocks of other at-rules (@keyframes, @page, @font-feature-values, ...) are skipped as a whole.
+    /// </summary>
+    internal static bool HasNesting(string text)
+    {
+        // The kinds of the open blocks: 0 style rule, 1 grouping at-rule (its content is a rule list), 2 other at-rule.
+        var open = new Stack<byte>();
+        var preludeIsAtRule = false;
+        var preludeStarted = false;
+        var depth = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var end = SkipStringOrComment(text, i);
+            if (end != i)
+            {
+                preludeStarted = true;
+                i = end - 1;
+                continue;
+            }
+
+            var c = text[i];
+            switch (c)
+            {
+                case '\\':
+                    preludeStarted = true;
+                    i++;
+                    continue;
+                case '(' or '[':
+                    depth++;
+                    continue;
+                case ')' or ']':
+                    depth = Math.Max(0, depth - 1);
+                    continue;
+                case '{':
+                    var parent = open.Count == 0 ? (byte)1 : open.Peek();
+                    if (parent == 0)
+                    {
+                        return true;
+                    }
+
+                    byte kind = parent == 2 ? (byte)2 : !preludeIsAtRule ? (byte)0 : IsGroupingAt(text, i) ? (byte)1 : (byte)2;
+                    open.Push(kind);
+                    preludeStarted = false;
+                    depth = 0;
+                    continue;
+                case '}':
+                    if (open.Count > 0)
+                    {
+                        open.Pop();
+                    }
+
+                    preludeStarted = false;
+                    depth = 0;
+                    continue;
+                case ';':
+                    if (depth == 0)
+                    {
+                        preludeStarted = false;
+                    }
+
+                    continue;
+            }
+
+            if (!preludeStarted && !char.IsWhiteSpace(c))
+            {
+                preludeStarted = true;
+                preludeIsAtRule = c == '@';
+            }
+        }
+
+        return false;
+    }
+
+    // Whether the at-rule whose block opens at index is one of the grouping rules (its prelude starts after the last
+    // ';', '{' or '}' before it).
+    private static bool IsGroupingAt(string text, int open)
+    {
+        var start = text.LastIndexOfAny(['{', '}', ';'], Math.Max(0, open - 1)) + 1;
+        var at = text.IndexOf('@', start, open - start);
+        if (at < 0)
+        {
+            return false;
+        }
+
+        var nameEnd = at + 1;
+        while (nameEnd < open && (char.IsAsciiLetterOrDigit(text[nameEnd]) || text[nameEnd] == '-'))
+        {
+            nameEnd++;
+        }
+
+        return GroupingRules.Contains(text[(at + 1)..nameEnd], StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -235,6 +381,10 @@ internal static partial class CssNesting
         private readonly string _text = text;
         private int _outputLine = 1;
 
+        // The source line at _lineIndex, moved forward (or back) on every PadTo instead of counting from the start.
+        private int _lineIndex;
+        private int _line = 1;
+
         public StringBuilder Output { get; } = new(text.Length + 64);
 
         /// <summary>True once a style rule held a nested rule.</summary>
@@ -272,7 +422,7 @@ internal static partial class CssNesting
 
                 if (parent is not null && declarations.Count > 0)
                 {
-                    EmitDeclarations(parent, declarations);
+                    EmitDeclarations(NestedDeclarations(parent), declarations);
                     declarations.Clear();
                 }
 
@@ -283,9 +433,15 @@ internal static partial class CssNesting
 
             if (parent is not null && declarations.Count > 0)
             {
-                EmitDeclarations(parent, declarations);
+                EmitDeclarations(NestedDeclarations(parent), declarations);
             }
         }
+
+        // Declarations after a nested rule or inside a nested grouping rule are a nested declarations rule (CSS Nesting 1,
+        // CSSNestedDeclarations): they weigh as "& { }", :is(parent), not as the parent's selector list. A parent with a
+        // pseudo-element keeps its own selector (:is() cannot hold one).
+        private static string NestedDeclarations(string parent) =>
+            parent.Contains("::", StringComparison.Ordinal) ? parent : Resolve("&", parent);
 
         // One rule: its prelude from start to the '{' at open, its block up to the '}' at close.
         private void Rule(int start, int open, int close, string? parent)
@@ -345,8 +501,7 @@ internal static partial class CssNesting
                 Nested = true;
                 if (declarations.Count > 0 || !emittedOwn)
                 {
-                    PadTo(start);
-                    EmitDeclarations(selector, declarations, start);
+                    EmitDeclarations(emittedOwn ? NestedDeclarations(selector) : selector, declarations, emittedOwn ? declarations[0].Start : start);
                     declarations.Clear();
                     emittedOwn = true;
                 }
@@ -358,7 +513,7 @@ internal static partial class CssNesting
 
             if (declarations.Count > 0 || !emittedOwn)
             {
-                EmitDeclarations(selector, declarations, emittedOwn ? declarations[0].Start : start);
+                EmitDeclarations(emittedOwn ? NestedDeclarations(selector) : selector, declarations, emittedOwn ? declarations[0].Start : start);
             }
         }
 
@@ -396,7 +551,18 @@ internal static partial class CssNesting
         // Line breaks until the output is on the source line of index.
         private void PadTo(int index)
         {
-            var line = 1 + _text.AsSpan(0, Math.Min(index, _text.Length)).Count('\n');
+            index = Math.Min(index, _text.Length);
+            if (index >= _lineIndex)
+            {
+                _line += _text.AsSpan(_lineIndex, index - _lineIndex).Count('\n');
+            }
+            else
+            {
+                _line -= _text.AsSpan(index, _lineIndex - index).Count('\n');
+            }
+
+            _lineIndex = index;
+            var line = _line;
             while (_outputLine < line)
             {
                 Output.Append('\n');

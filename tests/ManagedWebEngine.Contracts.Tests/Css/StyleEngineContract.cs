@@ -463,6 +463,57 @@ public abstract class StyleEngineContract
         Assert.Equal(new Color(0, 0, 255, 255), Style(refused).Color);
     }
 
+    [Fact]
+    public void Container_properties_reach_the_computed_style_and_containers_are_reported()
+    {
+        var (document, body) = Page();
+        var container = Add(document, body, "div", ("class", "c"));
+        var p = Add(document, container, "p");
+        var engine = Engine(document, ".c { container: card / size }");
+        engine.UpdateStyles(document, Environment);
+
+        Assert.Equal(ContainerType.Size, ElementStyle.Of(container)!.Style.ContainerType);
+        Assert.Equal(["card"], ElementStyle.Of(container)!.Style.ContainerName);
+        Assert.Equal(ContainerType.Normal, ElementStyle.Of(p)!.Style.ContainerType);
+        Assert.Equal([container], engine.GetQueryContainers(document));
+    }
+
+    [Fact]
+    public void Container_sizes_restyle_the_subtree_only_when_something_depends_on_them()
+    {
+        var (document, body) = Page();
+        var container = Add(document, body, "div", ("class", "c"));
+        var p = Add(document, container, "p");
+        var plain = Engine(document, ".c { container-type: inline-size }");
+        plain.UpdateStyles(document, Environment);
+        Assert.False(plain.SetContainerSizes(document, new Dictionary<Element, Size> { [container] = new(500, 0) }));
+
+        var engine = Engine(document, ".c { container-type: inline-size } @container (min-width: 400px) { p { color: red } }");
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(0, 0, 0, 255), ElementStyle.Of(p)!.Style.Color);
+
+        Assert.True(engine.SetContainerSizes(document, new Dictionary<Element, Size> { [container] = new(500, 0) }));
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(new Color(255, 0, 0, 255), ElementStyle.Of(p)!.Style.Color);
+        Assert.False(engine.SetContainerSizes(document, new Dictionary<Element, Size> { [container] = new(500, 0) }));
+    }
+
+    [Fact]
+    public void Query_units_resolve_against_the_container_size()
+    {
+        var (document, body) = Page();
+        var container = Add(document, body, "div", ("class", "c"));
+        var p = Add(document, container, "p");
+        var engine = Engine(document, ".c { container-type: size } p { width: 50cqw; height: 10cqh }");
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(400, ElementStyle.Of(p)!.Style.Width.Value);
+
+        Assert.True(engine.SetContainerSizes(document, new Dictionary<Element, Size> { [container] = new(300, 200) }));
+        engine.UpdateStyles(document, Environment);
+        Assert.Equal(150, ElementStyle.Of(p)!.Style.Width.Value);
+        Assert.Equal(20, ElementStyle.Of(p)!.Style.Height.Value);
+    }
+
     private void Update(Document document, string css) => Engine(document, css).UpdateStyles(document, Environment);
 
     private IStyleEngine Engine(Document document, string css)

@@ -48,8 +48,24 @@ public sealed class LayoutDispatcher : ILayoutContext
         {
             ReplacedBox replaced => LayoutReplaced(replaced, space),
             ListMarkerBox marker => LayoutMarker(marker),
+            _ when SizeContained(child, space) is { } contained => LayoutChild(child, contained),
             _ => IsScrollContainer(child) ? LayoutScrollContainer(child, space) : ContextOf(child).Layout(child, space, this),
         };
+    }
+
+    // container-type: size applies size containment (CSS Containment 2, 3.2): a box with an auto height is sized as if it
+    // were empty, whatever its formatting context (block, flex, grid, table): its height is fixed to its borders and padding,
+    // within min-height and max-height. Null when the box is not size-contained or its parent already fixes its height.
+    private static ConstraintSpace? SizeContained(Box box, in ConstraintSpace space)
+    {
+        if (box.Style is not { ContainerType: ContainerType.Size, Height.Kind: LengthKind.Auto } style || space.IsFixedBlockSize)
+        {
+            return null;
+        }
+
+        var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
+        var height = BoxModel.ResolveBlockSize(style, edges, 0, space.PercentageResolutionBlockSize);
+        return space with { AvailableBlockSize = height, IsFixedBlockSize = true, IsContentBlockSize = false };
     }
 
     /// <summary>The vertical scrollbar gutter of <paramref name="box"/> while the dispatcher lays it out (0 for none).</summary>
