@@ -94,3 +94,20 @@ public sealed class WasmInterrupt
 
     public void Reset() => _requested = false;
 }
+
+/// <summary>
+/// Whether the current thread may block in memory.atomic.wait32/wait64 (threads). A thread may block unless its owner
+/// says otherwise: the host clears <see cref="MayBlock"/> on a window's thread, where a wait traps with
+/// <see cref="WasmTrapKind.WaitNotAllowed"/> as in browsers; workers may block.
+/// </summary>
+public static class WasmThread
+{
+    [ThreadStatic]
+    private static bool _blockingForbidden;
+
+    public static bool MayBlock
+    {
+        get => !_blockingForbidden;
+        set => _blockingForbidden = !value;
+    }
+}

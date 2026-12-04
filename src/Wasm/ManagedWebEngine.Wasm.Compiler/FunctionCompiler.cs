@@ -823,7 +823,8 @@ internal sealed class FunctionCompiler
             case 0xFD:
                 throw WasmReader.Unsupported("SIMD", _offset);
             case 0xFE:
-                throw WasmReader.Unsupported("threads (atomics)", _offset);
+                Atomic();
+                break;
 
             case 0x1A:
                 PopAny();
@@ -1102,6 +1103,108 @@ internal sealed class FunctionCompiler
                 IL.Emit(OpCodes.Ldc_I8, offset);
                 Call(name);
             });
+        }
+    }
+
+    /// <summary>The atomic instructions of the threads proposal (prefix 0xFE): alignment must be exactly the natural one.</summary>
+    private void Atomic()
+    {
+        var sub = _reader.U32();
+        if (sub == 0x03)
+        {
+            ZeroByte();
+            Op([], null, null, () => Call(nameof(Ops.AtomicFence)));
+            return;
+        }
+
+        var (type, size) = sub switch
+        {
+            0x00 or 0x01 => (I32, 4),
+            0x02 => (I64, 8),
+            0x10 or 0x17 => (I32, 4),
+            0x11 or 0x18 => (I64, 8),
+            0x12 or 0x19 => (I32, 1),
+            0x13 or 0x1A => (I32, 2),
+            0x14 or 0x1B => (I64, 1),
+            0x15 or 0x1C => (I64, 2),
+            0x16 or 0x1D => (I64, 4),
+            >= 0x1E and <= 0x4E => ((sub - 0x1E) % 7) switch
+            {
+                0 => (I32, 4),
+                1 => (I64, 8),
+                2 => (I32, 1),
+                3 => (I32, 2),
+                4 => (I64, 1),
+                5 => (I64, 2),
+                _ => (I64, 4),
+            },
+            _ => throw WasmReader.Malformed("illegal opcode", _offset),
+        };
+        var alignOffset = _reader.Position;
+        var align = _reader.U32();
+        var offset = (long)_reader.U32();
+        if (align >= 32)
+        {
+            throw WasmReader.Malformed("malformed memop flags", alignOffset);
+        }
+
+        RequireMemory();
+        if ((1L << (int)align) != size)
+        {
+            throw Invalid("alignment must be equal to natural");
+        }
+
+        switch (sub)
+        {
+            case 0x00:
+                Op([I32, I32], I32, LoadMemory, () =>
+                {
+                    IL.Emit(OpCodes.Ldc_I8, offset);
+                    Call(nameof(Ops.AtomicNotify));
+                });
+                break;
+            case 0x01 or 0x02:
+                Op([I32, type, I64], I32, () => IL.Emit(OpCodes.Ldarg_0), () =>
+                {
+                    IL.Emit(OpCodes.Ldc_I8, offset);
+                    Call(sub == 0x01 ? nameof(Ops.AtomicWait32) : nameof(Ops.AtomicWait64));
+                });
+                break;
+            case <= 0x16:
+                Op([I32], type, LoadMemory, () =>
+                {
+                    IL.Emit(OpCodes.Ldc_I8, offset);
+                    IL.Emit(OpCodes.Ldc_I4, size);
+                    Call(type == I32 ? nameof(Ops.I32AtomicLoad) : nameof(Ops.I64AtomicLoad));
+                });
+                break;
+            case <= 0x1D:
+                Op([I32, type], null, LoadMemory, () =>
+                {
+                    IL.Emit(OpCodes.Ldc_I8, offset);
+                    IL.Emit(OpCodes.Ldc_I4, size);
+                    Call(type == I32 ? nameof(Ops.I32AtomicStore) : nameof(Ops.I64AtomicStore));
+                });
+                break;
+            case < 0x48:
+                // add, sub, and, or, xor, xchg: the operation numbers of Ops.AtomicReadModifyWrite.
+                var operation = (int)(sub - 0x1E) / 7;
+                Op([I32, type], type, LoadMemory, () =>
+                {
+                    IL.Emit(OpCodes.Ldc_I8, offset);
+                    IL.Emit(OpCodes.Ldc_I4, size);
+                    IL.Emit(OpCodes.Ldc_I4, operation);
+                    Call(type == I32 ? nameof(Ops.I32AtomicRmw) : nameof(Ops.I64AtomicRmw));
+                });
+                break;
+            default:
+                Op([I32, type, type], type, LoadMemory, () =>
+                {
+                    IL.Emit(OpCodes.Ldc_I8, offset);
+                    IL.Emit(OpCodes.Ldc_I4, size);
+                    Call(type == I32 ? nameof(Ops.I32AtomicCmpxchg) : nameof(Ops.I64AtomicCmpxchg));
+                });
+                break;
         }
     }
 

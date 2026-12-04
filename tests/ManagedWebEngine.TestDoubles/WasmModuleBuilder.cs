@@ -56,7 +56,7 @@ public sealed class WasmModuleBuilder
 
     public int ImportMemory(string module, string name, WasmMemoryType type)
     {
-        _imports.Add([.. Name(module), .. Name(name), 2, .. Limits(type.Limits)]);
+        _imports.Add([.. Name(module), .. Name(name), 2, .. MemoryLimits(type)]);
         return _importedMemories++;
     }
 
@@ -97,7 +97,7 @@ public sealed class WasmModuleBuilder
 
     public int AddMemory(WasmMemoryType type)
     {
-        _memories.Add(Limits(type.Limits));
+        _memories.Add(MemoryLimits(type));
         return _importedMemories + _memories.Count - 1;
     }
 
@@ -245,6 +245,10 @@ public sealed class WasmModuleBuilder
         ? [1, .. U32((uint)limits.Minimum), .. U32((uint)maximum)]
         : [0, .. U32((uint)limits.Minimum)];
 
+    // A shared memory (threads) sets bit 1 of the limits' flags.
+    private static byte[] MemoryLimits(WasmMemoryType type) =>
+        type.Shared ? [(byte)(Limits(type.Limits)[0] | 2), .. Limits(type.Limits)[1..]] : Limits(type.Limits);
+
     private static byte[] Vector(IEnumerable<int> items) => Vector(items.Select(i => U32((uint)i)));
 
     private static byte[] Vector(IEnumerable<byte[]> items)
@@ -326,6 +330,9 @@ public sealed class WasmCode
 
     /// <summary>A load or store opcode with its alignment exponent and offset.</summary>
     public WasmCode Memory(byte opcode, uint align = 0, uint offset = 0) => Op(opcode).U32(align).U32(offset);
+
+    /// <summary>A 0xFE-prefixed atomic memory instruction (threads) with its alignment exponent and offset.</summary>
+    public WasmCode Atomic(uint sub, uint align, uint offset = 0) => Op(0xFE).U32(sub).U32(align).U32(offset);
 
     /// <summary>A 0xFC-prefixed instruction and its immediates.</summary>
     public WasmCode Prefixed(uint sub, params uint[] immediates)

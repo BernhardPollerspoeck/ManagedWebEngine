@@ -6,41 +6,67 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// <summary>
 /// A linear memory in native memory (so it may grow beyond 2 GiB up to the 4 GiB of a 32-bit memory). Compiled code reads
 /// <see cref="Base"/> and <see cref="Length"/> on every access and checks the bounds before it touches a byte.
+/// A shared memory (threads) is one block used by instances on several threads: it is allocated at its maximum up front,
+/// so <see cref="Base"/> never moves, and grows only its <see cref="Length"/> (under a lock, published with a volatile
+/// write); its waiters of memory.atomic.wait32/wait64 queue per address under <see cref="WaitLock"/>.
 /// </summary>
 internal sealed unsafe class Memory : IWasmMemory
 {
     private readonly ulong _maximumPages;
+    private readonly long _allocated;
 
     public Memory(WasmMemoryType type)
     {
         Type = type;
         _maximumPages = Math.Min(type.Limits.Maximum ?? WasmMemoryType.MaximumPages, WasmMemoryType.MaximumPages);
         var length = checked((long)type.Limits.Minimum * WasmMemoryType.PageSize);
-        Base = (byte*)NativeMemory.AllocZeroed((nuint)Math.Max(length, 1));
+        _allocated = Math.Max(type.Shared ? (long)_maximumPages * WasmMemoryType.PageSize : length, 1);
+        Base = (byte*)NativeMemory.AllocZeroed((nuint)_allocated);
         Length = length;
-        GC.AddMemoryPressure(Math.Max(length, 1));
+        GC.AddMemoryPressure(_allocated);
     }
 
     ~Memory()
     {
         NativeMemory.Free(Base);
-        GC.RemoveMemoryPressure(Math.Max(Length, 1));
+        GC.RemoveMemoryPressure(Type.Shared ? _allocated : Math.Max(Length, 1));
     }
 
     internal byte* Base;
 
     internal long Length;
 
+    /// <summary>The lock of the waiters of a shared memory.</summary>
+    internal readonly object WaitLock = new();
+
+    /// <summary>The waiters of a shared memory by effective address, oldest first; guarded by <see cref="WaitLock"/>.</summary>
+    internal readonly Dictionary<ulong, List<Waiter>> Waiters = [];
+
     public WasmMemoryType Type { get; }
 
     public WasmExternType ExternType => Type;
 
-    public uint Pages => (uint)(Length / WasmMemoryType.PageSize);
+    public uint Pages => (uint)(Volatile.Read(ref Length) / WasmMemoryType.PageSize);
 
-    long IWasmMemory.Length => Length;
+    long IWasmMemory.Length => Volatile.Read(ref Length);
 
     public long Grow(uint deltaPages)
     {
+        if (Type.Shared)
+        {
+            lock (WaitLock)
+            {
+                var current = (ulong)Pages;
+                if (current + deltaPages > _maximumPages)
+                {
+                    return -1;
+                }
+
+                Volatile.Write(ref Length, (long)(current + deltaPages) * WasmMemoryType.PageSize);
+                return (long)current;
+            }
+        }
+
         var old = (ulong)Pages;
         var pages = old + deltaPages;
         if (pages > _maximumPages)
@@ -67,6 +93,12 @@ internal sealed unsafe class Memory : IWasmMemory
         {
             return -1;
         }
+    }
+
+    /// <summary>A thread waiting in memory.atomic.wait32/wait64 until a notify sets <see cref="Notified"/>.</summary>
+    internal sealed class Waiter
+    {
+        public bool Notified;
     }
 
     public Span<byte> GetSpan(long offset, int length)
