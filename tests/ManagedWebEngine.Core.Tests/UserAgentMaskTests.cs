@@ -32,14 +32,14 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
     private static readonly string Own = UserAgents.Own(Options).UserAgent;
     private static readonly string Masked = UserAgents.Masked(Options).UserAgent;
 
-    // A page with a third-party image, a cross-site iframe (with an image of its own), a fetch, a WebSocket and a worker that
+    // A page with a third-party style sheet, a cross-site iframe (with an image of its own), a fetch, a WebSocket and a worker that
     // fetches; its title shows navigator.userAgent.
     private const string RichPage = """
         <!DOCTYPE html><title>loading</title>
-        <img src="https://cdn.other.test/a.png">
+        <link rel="stylesheet" href="https://cdn.other.test/a.css">
         <iframe src="https://frame.other.test/frame.html"></iframe>
         <script>
-          document.title = navigator.userAgent;
+          fetch('https://a.test/report?' + encodeURIComponent(navigator.userAgent)).catch(() => {});
           fetch('https://api.other.test/data').catch(() => {});
           new WebSocket('wss://ws.other.test/socket');
           new Worker('worker.js');
@@ -51,8 +51,8 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         ["https://a.test/index.html"] = RichPage,
         ["https://a.test/plain.html"] = "<!DOCTYPE html><title>plain</title><p>plain page</p>",
         ["https://a.test/worker.js"] = "fetch('https://api.other.test/from-worker').catch(() => {});",
-        ["https://frame.other.test/frame.html"] = "<!DOCTYPE html><img src=\"https://cdn.other.test/frame.png\">",
-        ["https://b.test/index.html"] = "<!DOCTYPE html><title>b</title><img src=\"https://cdn.other.test/b.png\">",
+        ["https://frame.other.test/frame.html"] = "<!DOCTYPE html><link rel=\"stylesheet\" href=\"https://cdn.other.test/frame.css\">",
+        ["https://b.test/index.html"] = "<!DOCTYPE html><title>b</title><link rel=\"stylesheet\" href=\"https://cdn.other.test/b.css\">",
     };
 
     private IEngineConnection? _connection;
@@ -60,10 +60,15 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
 
     private static readonly string[] RichRequests =
     [
-        "https://a.test/index.html", "https://cdn.other.test/a.png", "https://frame.other.test/frame.html",
-        "https://cdn.other.test/frame.png", "https://api.other.test/data", "wss://ws.other.test/socket", "https://a.test/worker.js",
+        "https://a.test/index.html", "https://cdn.other.test/a.css", "https://frame.other.test/frame.html",
+        "https://cdn.other.test/frame.css", "https://api.other.test/data", "wss://ws.other.test/socket", "https://a.test/worker.js",
         "https://api.other.test/from-worker",
     ];
+
+    // The request the page's script made with navigator.userAgent as its query: its User-Agent header.
+    private List<string> ReportedWith(string userAgent) =>
+        [.. _network.All.Where(r => r.Url.StartsWith("https://a.test/report?", StringComparison.Ordinal)
+            && Uri.UnescapeDataString(r.Url["https://a.test/report?".Length..]) == userAgent).Select(r => r.UserAgent)];
 
     [Fact]
     public async Task Without_the_site_on_the_mask_list_every_request_and_navigator_carry_the_own_identity()
@@ -76,7 +81,8 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         Assert.All(RichRequests, url => Assert.Equal([Own], _network.UserAgentsOf(url)));
         Assert.DoesNotContain(_network.All, request => request.UserAgent.Contains("Mozilla", StringComparison.Ordinal));
         Assert.DoesNotContain(_network.All, request => request.HasClientHints);
-        Assert.Contains(messages, m => m is TitleChanged { Title: var title } && title == Own);
+        // navigator.userAgent is the header.
+        Assert.Equal([Own], ReportedWith(Own));
         Assert.DoesNotContain(messages, m => m is UserAgentMaskActive or UserAgentMaskEnded);
     }
 
@@ -91,22 +97,22 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
 
         // Third-party hosts, the cross-site iframe, fetch, the WebSocket handshake and the worker: all masked.
         Assert.All(RichRequests, url => Assert.Equal([Masked], _network.UserAgentsOf(url)));
-        Assert.Contains(messages, m => m is TitleChanged { Title: var title } && title == Masked);
+        Assert.Equal([Masked], ReportedWith(Masked));
         Assert.Contains(new UserAgentMaskActive(Page, "a.test", Masked), messages);
 
         // Another site: its document request (by the target's site) and everything after it carry the own identity again.
         var left = await NavigateAsync(Page, "https://b.test/index.html", until: m => m is UserAgentMaskEnded);
         Assert.Equal(new UserAgentMaskEnded(Page, "a.test"), left[^1]);
-        await _network.WaitForAsync(["https://cdn.other.test/b.png"]);
+        await _network.WaitForAsync(["https://cdn.other.test/b.css"]);
         Assert.Equal([Own], _network.UserAgentsOf("https://b.test/index.html"));
-        Assert.Equal([Own], _network.UserAgentsOf("https://cdn.other.test/b.png"));
+        Assert.Equal([Own], _network.UserAgentsOf("https://cdn.other.test/b.css"));
 
         // Another page of the engine on another site, with the same list: own.
         await SendAsync(new CreatePage(OtherPage, 400, 300, 1));
         await SendAsync(new SetUserAgentMasks(OtherPage, ["a.test"]));
-        _network.Clear();
+        _network.ClearRequests();
         await SendAsync(new Navigate(OtherPage, Navigation, "https://b.test/index.html"));
-        await _network.WaitForAsync(["https://cdn.other.test/b.png"]);
+        await _network.WaitForAsync(["https://cdn.other.test/b.css"]);
         Assert.All(_network.All, request => Assert.Equal(Own, request.UserAgent));
     }
 
@@ -120,7 +126,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         await _network.WaitForAsync(RichRequests);
 
         Assert.All(RichRequests, url => Assert.Equal([Masked], _network.UserAgentsOf(url)));
-        Assert.Contains(messages, m => m is TitleChanged { Title: var title } && title == Masked);
+        Assert.Equal([Masked], ReportedWith(Masked));
         var later = await NavigateAsync(Page, "https://b.test/index.html");
         Assert.Equal([Masked], _network.UserAgentsOf("https://b.test/index.html"));
         Assert.DoesNotContain(messages.Concat(later), m => m is UserAgentMaskActive or UserAgentMaskEnded or UserAgentMaskRequested);
@@ -132,8 +138,8 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         _network["https://a.test/navigator.html"] = """
             <!DOCTYPE html><title>loading</title><script>
               const n = navigator;
-              document.title = [n.userAgent, n.appName, n.appCodeName, n.product, n.appVersion, n.platform, JSON.stringify(n.vendor),
-                n.productSub, String(n.oscpu), 'oscpu' in n, typeof n.userAgentData].join('|');
+              fetch('/report?' + encodeURIComponent([n.userAgent, n.appName, n.appCodeName, n.product, n.appVersion, n.platform, JSON.stringify(n.vendor),
+                n.productSub, String(n.oscpu), 'oscpu' in n, typeof n.userAgentData].join('|'))).catch(() => {});
             </script>
             """;
         await StartAsync();
@@ -147,7 +153,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         var maskedTitle = await TitleOfAsync(Page, "https://a.test/navigator.html");
         Assert.Equal($"{masked.UserAgent}|Netscape|Mozilla|Gecko|{masked.AppVersion}|{masked.Platform}|\"\"|20100101|{masked.Oscpu}|true|undefined",
             maskedTitle);
-        Assert.Equal([Own, Masked], _network.UserAgentsOf("https://a.test/navigator.html"));
+        Assert.Equal([Masked], _network.UserAgentsOf("https://a.test/navigator.html"));
     }
 
     [Fact]
@@ -188,7 +194,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         // Tab to "Continue", Tab to "Cancel", Enter.
         await KeyAsync("Tab");
         await KeyAsync("Tab");
-        await SendAsync(new KeyInput(Page, KeyAction.Down, "Enter", "Enter", Modifiers.None));
+        await SendAsync(new KeyInput(Page, KeyAction.Down, "Enter", "Enter", Modifiers.None, false, 0));
         var reloaded = await ReadUntilAsync(m => m is NavigationCommitted);
 
         Assert.Equal(new NavigationCommitted(Page, Navigation, "https://a.test/plain.html", 200), reloaded[^1]);
@@ -219,11 +225,6 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_messages is not null)
-        {
-            await _messages.DisposeAsync();
-        }
-
         if (_connection is not null)
         {
             await _connection.DisposeAsync();
@@ -260,10 +261,14 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
     private Task<List<EngineMessage>> NavigateAsync(PageId page, string url, Func<EngineMessage, bool>? until = null) =>
         SendUntilAsync(new Navigate(page, Navigation, url), until ?? (m => m is LoadStateChanged { State: LoadState.Complete } && m.Page == page));
 
+    // What the page's script reports: the query of its request to /report.
     private async Task<string> TitleOfAsync(PageId page, string url)
     {
-        var messages = await NavigateAsync(page, url);
-        return messages.OfType<TitleChanged>().Last().Title;
+        _network.ClearRequests();
+        await NavigateAsync(page, url);
+        await _network.WaitForReportAsync();
+        return Uri.UnescapeDataString(_network.All.Single(r => r.Url.StartsWith("https://a.test/report?", StringComparison.Ordinal)).Url
+            ["https://a.test/report?".Length..]);
     }
 
     private async Task<AccessibilityNode[]> ButtonsAsync()
@@ -281,8 +286,8 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
 
     private async Task KeyAsync(string key)
     {
-        await SendAsync(new KeyInput(Page, KeyAction.Down, key, key, Modifiers.None));
-        await SendAsync(new KeyInput(Page, KeyAction.Up, key, key, Modifiers.None));
+        await SendAsync(new KeyInput(Page, KeyAction.Down, key, key, Modifiers.None, false, 0));
+        await SendAsync(new KeyInput(Page, KeyAction.Up, key, key, Modifiers.None, false, 0));
     }
 
     private async Task SendAsync(HostMessage message) => await _connection!.SendAsync(message, TestContext.Current.CancellationToken);
@@ -340,7 +345,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
             }
         }
 
-        public void Clear()
+        public void ClearRequests()
         {
             lock (_lock)
             {
@@ -349,6 +354,15 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         }
 
         public List<string> UserAgentsOf(string url) => [.. All.Where(r => r.Url == url).Select(r => r.UserAgent)];
+
+        public async Task WaitForReportAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (!All.Any(r => r.Url.StartsWith("https://a.test/report?", StringComparison.Ordinal)))
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+        }
 
         /// <summary>Waits until every URL was requested (a request a page makes after its load, e.g. by its worker).</summary>
         public async Task WaitForAsync(IEnumerable<string> urls)
@@ -366,10 +380,12 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
             Record(request.Url, request.Headers);
             var found = TryGetValue(request.Url.Href, out var body);
             var headers = new HeaderList();
-            headers.Add("Content-Type", request.Url.Path.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript" : "text/html; charset=utf-8");
+            headers.Add("Content-Type", request.Url.Path.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript"
+                : request.Url.Path.EndsWith(".css", StringComparison.Ordinal) ? "text/css" : "text/html; charset=utf-8");
             return Task.FromResult(new HttpResponse
             {
                 Url = request.Url,
+                Protocol = HttpProtocol.Http11,
                 Status = found ? 200 : 404,
                 StatusText = found ? "OK" : "Not Found",
                 Headers = headers,
@@ -380,7 +396,7 @@ public sealed class UserAgentMaskTests : IAsyncDisposable
         public Task<IWebSocketConnection> ConnectAsync(WebSocketRequest request, CancellationToken cancellationToken)
         {
             Record(request.Url, request.Headers);
-            throw new NetException(NetErrorKind.ConnectionFailed, "No WebSocket server in this test.");
+            throw new NetException(NetErrorKind.Other, "No WebSocket server in this test.");
         }
 
         private void Record(Url url, HeaderList headers)
