@@ -232,4 +232,8 @@ public enum PropertyId : ushort
 
     // Filter effects and compositing (ticket #1238)
     Filter, BackdropFilter, MixBlendMode, Isolation,
+
+    // Multi-column layout (ticket #1241); AngleSharp expands columns and column-rule into these.
+    ColumnCount, ColumnWidth, ColumnFill, ColumnSpan, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
+    BreakBefore, BreakAfter, BreakInside,
 }

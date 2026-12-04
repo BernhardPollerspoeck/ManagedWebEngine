@@ -275,6 +275,9 @@ public sealed record ComputedStyle
     public LengthPercentage RowGap { get; init; }
     public LengthPercentage ColumnGap { get; init; }
 
+    /// <summary>True if column-gap is normal: 0 in flex and grid, 1em in a multi-column container (CSS Box Alignment 3, 8.1).</summary>
+    public bool ColumnGapIsNormal { get; init; } = true;
+
     // Grid (CSS Grid Layout 1); RowGap and ColumnGap above are the grid's gutters too
     public GridTrackList GridTemplateColumns { get; init; } = GridTrackList.None;
     public GridTrackList GridTemplateRows { get; init; } = GridTrackList.None;
@@ -502,6 +505,31 @@ public sealed record ComputedStyle
     public BlendMode MixBlendMode { get; init; }
 
     public Isolation Isolation { get; init; }
+
+    // Multi-column layout (CSS Multicol 1, ticket #1241)
+
+    /// <summary>column-count: null = auto.</summary>
+    public int? ColumnCount { get; init; }
+
+    /// <summary>column-width in px: null = auto.</summary>
+    public float? ColumnWidth { get; init; }
+
+    public ColumnFill ColumnFill { get; init; }
+
+    /// <summary>column-span: all. (The table cell's colspan is <see cref="ColumnSpan"/>.)</summary>
+    public bool ColumnSpanAll { get; init; }
+
+    /// <summary>0 if the column rule style is none or hidden.</summary>
+    public float ColumnRuleWidth { get; init; }
+    public BorderStyle ColumnRuleStyle { get; init; }
+    public Color ColumnRuleColor { get; init; } = Black;
+
+    /// <summary>The element is a multi-column container: column-count or column-width is not auto.</summary>
+    public bool IsMulticolContainer => ColumnCount is not null || ColumnWidth is not null;
+
+    public BreakBetween BreakBefore { get; init; }
+    public BreakBetween BreakAfter { get; init; }
+    public BreakInside BreakInside { get; init; }
 
     private readonly struct FilterList(IReadOnlyList<FilterFunction> items) : IEquatable<FilterList>
     {
@@ -960,6 +988,15 @@ public enum BlendMode : byte
 }
 
 public enum Isolation : byte { Auto, Isolate }
+
+/// <summary>column-fill; balance-all balances like balance (there are no pages).</summary>
+public enum ColumnFill : byte { Balance, Auto, BalanceAll }
+
+/// <summary>break-before and break-after (CSS Fragmentation 3, 3.1).</summary>
+public enum BreakBetween : byte { Auto, Avoid, AvoidPage, Page, Left, Right, Recto, Verso, AvoidColumn, Column }
+
+/// <summary>break-inside (CSS Fragmentation 3, 3.2).</summary>
+public enum BreakInside : byte { Auto, Avoid, AvoidPage, AvoidColumn }
 
 /// <summary>A filter function of filter and backdrop-filter (Filter Effects 1, §13).</summary>
 public enum FilterKind : byte { Blur, Brightness, Contrast, Grayscale, HueRotate, Invert, Opacity, Saturate, Sepia, DropShadow }
