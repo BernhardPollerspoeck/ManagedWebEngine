@@ -740,8 +740,10 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         Document = document;
-        document.DetailsOpenChanged = DetailsOpenChanged;
         _pendingToggles.Clear();
+        document.DetailsOpenChanged = DetailsOpenChanged;
+        Details.KeepFirstOpenOfEachGroup(document);
+        document.DetailsGroupChanged = Details.CloseIfGroupIsOpen;
         var started = IsTop ? _page.NavigationStarted : Stopwatch.GetTimestamp();
         Animations = new AnimationTimeline(_styleEngine, () => Stopwatch.GetElapsedTime(started).TotalMilliseconds,
             _page.Services.AnimationTime?.TotalMilliseconds);
@@ -824,7 +826,6 @@ internal sealed class BrowsingContext : IDisposable
         new MediaByteSource(_loader, url, SubresourceCookies(document), PolicyFor(document, element), document.Url.Href, type,
             cancellationToken);
 
-    /// <summary>A media element task: fires the simple event <paramref name="type"/> at the element, then runs the microtasks.</summary>
     /// <summary>
     /// The open attribute of a details element changed (HTML 4.11.1): opening closes the open details elements of its name
     /// group, the next frame lays out again, and a toggle event is queued; changes before it fires fold into one event
@@ -847,6 +848,10 @@ internal sealed class BrowsingContext : IDisposable
         }
     }
 
+    /// <summary>
+    /// Queues the toggle task of <paramref name="details"/> (its old state is in the pending toggles): it fires toggle with
+    /// the old state and the state the element has when the task runs, then runs the microtasks.
+    /// </summary>
     private void QueueToggle(Element details)
     {
         void Fire()
@@ -873,6 +878,7 @@ internal sealed class BrowsingContext : IDisposable
         }
     }
 
+    /// <summary>A media element task: fires the simple event <paramref name="type"/> at the element, then runs the microtasks.</summary>
     internal void FireMediaEvent(Element element, string type)
     {
         if (element.OwnerDocument != Document)

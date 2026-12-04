@@ -67,6 +67,13 @@ public sealed class Document : Node
     /// </summary>
     public Action<Element, bool>? DetailsOpenChanged { get; set; }
 
+    /// <summary>
+    /// Called after a node was inserted into a node of this document (the inserted node) and after the name attribute of an
+    /// HTML details element changed (the element): the engine closes an open details element that joins a name group with
+    /// another open one. One callback per document, engine thread.
+    /// </summary>
+    public Action<Node>? DetailsGroupChanged { get; set; }
+
     /// <summary>WHATWG encoding name, e.g. "UTF-8"; set by the parser.</summary>
     public string CharacterSet { get; set; } = "UTF-8";
 

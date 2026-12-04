@@ -57,8 +57,16 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
     private void AddChildren(Node parent, int parentId, ref int index, List<AccessibilityNode> nodes, Dictionary<int, Node> targets,
         Dictionary<Node, Rect> bounds)
     {
+        // A closed details element shows only its summary: the rest of its content is not rendered and stays out.
+        var closedDetails = parent is Element { IsHtml: true, LocalName: "details" } details && !details.HasAttribute("open");
+        var shown = closedDetails ? DetailsSummary((Element)parent) : null;
         for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
         {
+            if (closedDetails && child != shown)
+            {
+                continue;
+            }
+
             switch (child)
             {
                 case Dom.Text text:
@@ -210,22 +218,22 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
         ElementStyle.Of(element) is not { } style || style.Style.Visibility == Visibility.Visible;
 
     /// <summary>True for the first summary child of a details element, the one that opens and closes it.</summary>
-    private static bool IsDetailsSummary(Element element)
-    {
-        if (!element.IsHtml || element.LocalName != "summary" || element.ParentElement is not { IsHtml: true, LocalName: "details" } details)
-        {
-            return false;
-        }
+    private static bool IsDetailsSummary(Element element) =>
+        element.IsHtml && element.LocalName == "summary" && element.ParentElement is { IsHtml: true, LocalName: "details" } details
+        && DetailsSummary(details) == element;
 
+    /// <summary>The first summary child of a details element; null if it has none.</summary>
+    private static Element? DetailsSummary(Element details)
+    {
         for (var child = details.FirstElementChild; child is not null; child = child.NextElementSibling)
         {
             if (child.IsHtml && child.LocalName == "summary")
             {
-                return child == element;
+                return child;
             }
         }
 
-        return false;
+        return null;
     }
 
     /// <summary>White space collapsed to single spaces and trimmed.</summary>

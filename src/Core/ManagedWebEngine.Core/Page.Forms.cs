@@ -398,10 +398,12 @@ internal sealed partial class Page
 
     /// <summary>
     /// The control a click on <paramref name="node"/> operates: the nearest option, button-like input, button, select, label
-    /// or summary of a details element, or a details element without summary hit itself (its default legend).
+    /// or summary of a details element (unless the click is on a link inside it, which is the activation target then), or a
+    /// details element without summary hit itself (its default legend).
     /// </summary>
     private static Element? ClickTarget(Node? node)
     {
+        var inLink = false;
         for (var current = node; current is not null; current = current.ParentNode)
         {
             if (current is not Element { IsHtml: true } element)
@@ -409,6 +411,7 @@ internal sealed partial class Page
                 continue;
             }
 
+            inLink |= element.LocalName is HtmlNames.A or HtmlNames.Area && element.HasAttribute(AttributeNames.Href);
             switch (element.LocalName)
             {
                 case "option" or "button" or "select" or "label":
@@ -416,7 +419,7 @@ internal sealed partial class Page
                 case "input" when Forms.InputType(element) is "checkbox" or "radio" or "submit" or "reset":
                     return element;
                 case "summary" when Details.IsSummary(element):
-                    return element;
+                    return inLink ? null : element;
                 case "details" when element == node && Details.SummaryOf(element) is null:
                     return element;
                 case "input" or "textarea":

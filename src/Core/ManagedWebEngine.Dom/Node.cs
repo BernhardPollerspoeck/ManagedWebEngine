@@ -512,6 +512,11 @@ public abstract partial class Node : EventTarget
         {
             MutationRecords.QueueChildList(this, [node], [], previous, reference);
         }
+
+        if (node is Element)
+        {
+            _document.DetailsGroupChanged?.Invoke(node);
+        }
     }
 
     private void RemoveCore(Node child, bool suppressObservers = false)

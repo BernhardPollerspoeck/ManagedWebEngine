@@ -302,6 +302,11 @@ public class Element : Node
         {
             NodeDocument.DetailsOpenChanged?.Invoke(this, newValue is not null);
         }
+
+        if (attribute.NamespaceUri is null && attribute.LocalName == "name" && IsHtml && LocalName == "details")
+        {
+            NodeDocument.DetailsGroupChanged?.Invoke(this);
+        }
     }
 
     private void UpdateId(string? newValue)

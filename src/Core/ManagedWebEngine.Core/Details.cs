@@ -41,6 +41,62 @@ internal static class Details
     }
 
     /// <summary>
+    /// HTML 4.11.1 "ensure details exclusivity by closing the given element if needed", for every open details element with
+    /// a name in <paramref name="root"/> and its descendants (an inserted subtree, or a details element whose name changed):
+    /// it closes if another details element of its name group is open.
+    /// </summary>
+    internal static void CloseIfGroupIsOpen(Node root)
+    {
+        foreach (var details in OpenNamedIn(root))
+        {
+            if (details.HasAttribute("open") && OpenOfGroup(details).Count > 0)
+            {
+                details.RemoveAttribute("open");
+            }
+        }
+    }
+
+    /// <summary>
+    /// After parsing: in each name group of <paramref name="document"/> the first open details element in tree order stays
+    /// open, the later ones close.
+    /// </summary>
+    internal static void KeepFirstOpenOfEachGroup(Document document)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var details in OpenNamedIn(document))
+        {
+            if (!seen.Add(details.GetAttribute("name")!))
+            {
+                details.RemoveAttribute("open");
+            }
+        }
+    }
+
+    // The open details elements with a non-empty name in root and its descendants, in tree order.
+    private static List<Element> OpenNamedIn(Node root)
+    {
+        var result = new List<Element>();
+        var stack = new Stack<Node>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var node = stack.Pop();
+            if (node is Element { IsHtml: true, LocalName: "details" } details && details.HasAttribute("open")
+                && !string.IsNullOrEmpty(details.GetAttribute("name")))
+            {
+                result.Add(details);
+            }
+
+            for (var child = node.LastChild; child is not null; child = child.PreviousSibling)
+            {
+                stack.Push(child);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// The details elements of the same tree as <paramref name="details"/> with the same non-empty name that are open, which
     /// close when it opens (the exclusive accordion).
     /// </summary>

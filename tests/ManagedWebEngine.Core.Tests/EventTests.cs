@@ -196,6 +196,31 @@ public sealed class EventTests
     }
 
     [Fact]
+    public async Task A_link_inside_a_summary_is_followed_without_toggling_and_parsed_open_details_of_one_name_keep_only_the_first_open()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <details id="d"><summary style="height:30px"><a id="l" href="#x" style="display:inline;width:auto;height:auto">Link</a> text</summary><p>Answer</p></details>
+            <details id="g1" name="group" open><summary>First</summary></details>
+            <details id="g2" name="group" open><summary>Second</summary></details>
+            <script>
+              document.getElementById('l').addEventListener('click', e => { e.preventDefault(); console.log('link'); });
+              console.log('parsed', document.getElementById('g1').open, document.getElementById('g2').open);
+            </script>
+            """);
+        await session.SyncAsync();
+
+        await session.ClickAsync(32, 15, 1000);
+        await session.ClickAsync(200, 15, 3000);
+        var console = (await session.SyncAsync()).OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        var html = await session.SerializeAsync();
+
+        Assert.Contains(session.Seen.OfType<ConsoleMessage>(), m => m.Text == "parsed true false");
+        // The click on the link only fires its click; the click on the summary's text opens the details element.
+        Assert.Equal(["link"], console.Where(text => text == "link"));
+        Assert.Contains("<details id=\"d\" open=\"\">", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_click_goes_through_an_overlay_with_pointer_events_none_to_the_element_below()
     {
         await using var session = await Session.OpenAsync(Style + """

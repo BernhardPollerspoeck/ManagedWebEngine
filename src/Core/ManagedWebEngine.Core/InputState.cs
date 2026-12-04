@@ -184,12 +184,16 @@ internal sealed class InputState
         chain.AddRange(next);
     }
 
-    // Sequentially focusable: focusable, tabindex not negative, and rendered (no display: none on it or an ancestor).
+    // Sequentially focusable: focusable, tabindex not negative, and rendered (no display: none on it or an ancestor, not
+    // in the hidden part of a closed details element).
     private static void CollectTabbable(Node parent, List<Element> order)
     {
+        var closedDetails = parent is Element { IsHtml: true, LocalName: "details" } details && !details.HasAttribute("open");
+        var shown = closedDetails ? Details.SummaryOf((Element)parent) : null;
         for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
         {
-            if (child is not Element element || ElementStyle.Of(element)?.Style.Display == Display.None)
+            if (child is not Element element || ElementStyle.Of(element)?.Style.Display == Display.None
+                || (closedDetails && element != shown))
             {
                 continue;
             }

@@ -95,5 +95,8 @@ public sealed class TreeTests
         Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Collapsed, StateOf("closed"));
         Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Expanded, StateOf("open"));
         Assert.Equal(AccessibilityStates.Focusable, StateOf("second"));
+        // The content of the closed details element is not rendered and stays out of the tree; the open one's shows.
+        Assert.DoesNotContain(snapshot.Nodes, n => n.Name == "Hidden");
+        Assert.Contains(snapshot.Nodes, n => n.Name == "Second");
     }
 }
