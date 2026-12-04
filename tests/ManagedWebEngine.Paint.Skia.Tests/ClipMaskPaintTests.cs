@@ -15,9 +15,9 @@ public sealed class ClipMaskPaintTests
     [Fact]
     public void Path_clip_is_anti_aliased_and_masks_fade_tile_and_use_alpha_images()
     {
-        // A 2x1 image with alpha (as a decoded PNG): the left pixel opaque, the right one transparent, tiled as 20x20 mask tiles.
+        // A 4x1 image with alpha (as a decoded PNG): the left two pixels opaque, the right two transparent, tiled as 20x20 mask tiles.
         var halfImage = new ImageId(99);
-        var images = new HalfTransparentImage(halfImage, new Bitmap(2, 1, 8, [255, 0, 0, 255, 0, 0, 0, 0]));
+        var images = new HalfTransparentImage(halfImage, new Bitmap(4, 1, 16, [255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0]));
         var circle = new PaintPath(
         [
             new PathMoveTo(new Point(90, 50)),
@@ -51,9 +51,9 @@ public sealed class ClipMaskPaintTests
         Assert.InRange(png.GetPixel(150, 98).Alpha, 0, 8);
 
         // The tiled alpha image: the left half of each 20 px tile kept, the right half masked away.
-        AssertColor(png, 204, 50, Red);
-        AssertColor(png, 216, 50, Clear, tolerance: 0);
-        AssertColor(png, 224, 50, Red);
+        AssertColor(png, 203, 50, Red);
+        AssertColor(png, 213, 50, Clear, tolerance: 0);
+        AssertColor(png, 223, 50, Red);
     }
 
     private sealed class HalfTransparentImage(ImageId id, Bitmap bitmap) : IPaintResources
