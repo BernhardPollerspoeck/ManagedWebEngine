@@ -159,7 +159,8 @@ Not done yet, from [browser-engine-plan.md](browser-engine-plan.md) and the open
 - **Media and DRM:** Media Source Extensions (MSE); Encrypted Media Extensions with Clear Key, then PlayReady through Media Foundation on Windows; Widevine later, if Google agrees.
 - **Process model:** a GPU process, next to the renderer and network processes.
 - **Own building blocks:** a JavaScript engine of our own that compiles to IL, our own HTTP/1.1, HTTP/2 and TLS, our own HTML and CSS parsers, each behind the existing contracts.
-- **Web APIs:** WebAssembly, WebRTC (libdatachannel), passkeys (WebAuthn, with the Windows system API and libfido2 on Linux).
+- **WebAssembly:** in progress: an own compiler from WebAssembly to IL (the 2.0 core is in; SIMD, exceptions, threads, GC, tail calls and the JS API follow).
+- **Web APIs:** WebRTC (libdatachannel), passkeys (WebAuthn, with the Windows system API and libfido2 on Linux).
 - **Internationalization.**
 - **DevTools and agents:** the Performance and Memory tabs of F12, the engine rendering the Chrome DevTools frontend itself; per-domain permissions and confirmation before actions for agents.
 - **Built in natively:** an ad blocker and a password manager (no WebExtensions API).

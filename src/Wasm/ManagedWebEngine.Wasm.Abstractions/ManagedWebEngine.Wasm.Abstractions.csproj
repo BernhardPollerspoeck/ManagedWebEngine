@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Wasm</RootNamespace>
+    <Description>The WebAssembly contract of ManagedWebEngine: an engine that compiles, validates and instantiates WebAssembly modules (binary format), module descriptors, instances with their exported functions, memories, tables, globals and tags, value and reference types, host functions, the errors and an interrupt, in own types.</Description>
+  </PropertyGroup>
+</Project>

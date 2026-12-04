@@ -2,14 +2,6 @@ using System.Runtime.CompilerServices;
 
 namespace ManagedWebEngine.Dom;
 
-/// <summary>The beforetoggle and toggle events of popovers (HTML 6.12; #1236): "open" or "closed".</summary>
-public class ToggleEvent(string type) : Event(type)
-{
-    public string OldState { get; init; } = string.Empty;
-
-    public string NewState { get; init; } = string.Empty;
-}
-
 /// <summary>
 /// The dialog element (HTML 4.11.4; #1236): show, showModal, close and requestClose, its return value, and the cancel and
 /// close events. A modal dialog goes into the document's top layer and blocks the rest of the document

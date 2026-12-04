@@ -206,6 +206,7 @@ internal sealed partial class DomBindings
         Accessor(hashChange, "oldURL", t => ThisEvent<HashChangeEvent>(t).OldUrl);
         Accessor(hashChange, "newURL", t => ThisEvent<HashChangeEvent>(t).NewUrl);
 
+        // toggle of details elements (#1235), beforetoggle and toggle of popovers (#1236).
         var toggle = Interface("ToggleEvent", "Event", (prototype, args) => NewEvent(prototype, new ToggleEvent(Text(args, 0, "ToggleEvent"))
         {
             Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
@@ -278,16 +279,6 @@ internal sealed partial class DomBindings
             View = ViewOf(args), Detail = (int)Number(args, "detail"), RelatedTarget = TargetMember(args, "relatedTarget"),
         }));
         Accessor(focus, "relatedTarget", t => WrapTarget(ThisEvent<FocusEvent>(t).RelatedTarget));
-
-        // The beforetoggle and toggle events of popovers (#1236).
-        var toggle = Interface("ToggleEvent", "Event", (prototype, args) => NewEvent(prototype, new ToggleEvent(Text(args, 0, "ToggleEvent"))
-        {
-            Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
-            OldState = Member(args, "oldState") is { } oldState && !oldState.IsUndefined() ? TypeConverter.ToString(oldState) : string.Empty,
-            NewState = Member(args, "newState") is { } newState && !newState.IsUndefined() ? TypeConverter.ToString(newState) : string.Empty,
-        }));
-        Accessor(toggle, "oldState", t => ThisEvent<ToggleEvent>(t).OldState);
-        Accessor(toggle, "newState", t => ThisEvent<ToggleEvent>(t).NewState);
 
         var input = Interface("InputEvent", "UIEvent", (prototype, args) => NewEvent(prototype, new InputEvent(Text(args, 0, "InputEvent"))
         {

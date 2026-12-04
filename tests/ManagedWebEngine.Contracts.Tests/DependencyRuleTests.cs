@@ -30,6 +30,8 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.UrlCheck.Abstractions"] = [],
         ["ManagedWebEngine.WebApi.Abstractions"] = [],
         ["ManagedWebEngine.Media.Abstractions"] = [],
+        // #1250: the WebAssembly contract, own types only.
+        ["ManagedWebEngine.Wasm.Abstractions"] = [],
     };
 
     // Section 6: the accessibility tree is a library of the engine (no contract of its own), used by Core.
@@ -177,6 +179,15 @@ public sealed class DependencyRuleTests
 
         Assert.Equal(["ManagedWebEngine.WebApi.Abstractions"], storage.ProjectReferences);
         Assert.Empty(storage.PackageReferences);
+    }
+
+    [Fact]
+    public void The_webassembly_compiler_references_only_the_webassembly_contract_and_no_package()
+    {
+        var compiler = Projects["ManagedWebEngine.Wasm.Compiler"];
+
+        Assert.Equal(["ManagedWebEngine.Wasm.Abstractions"], compiler.ProjectReferences);
+        Assert.Empty(compiler.PackageReferences);
     }
 
     [Fact]

@@ -420,7 +420,10 @@ public class HashChangeEvent(string type) : Event(type)
     public string NewUrl { get; init; } = string.Empty;
 }
 
-/// <summary><c>toggle</c> of a details element: its state before and after, "open" or "closed".</summary>
+/// <summary>
+/// <c>toggle</c> of a details element (#1235) and <c>beforetoggle</c> and <c>toggle</c> of popovers (HTML 6.12; #1236): the
+/// state before and after, "open" or "closed".
+/// </summary>
 public class ToggleEvent(string type) : Event(type)
 {
     public string OldState { get; init; } = string.Empty;
