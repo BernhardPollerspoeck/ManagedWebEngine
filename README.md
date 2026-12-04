@@ -148,6 +148,7 @@ Not done yet, being worked on:
 - Graphics: canvas, WebGL, WebGPU
 - Media and DRM
 - Sandboxing of the renderer process
+- WebAssembly: an own compiler from WebAssembly to IL (the 2.0 core is in; SIMD, exceptions, threads, GC, tail calls and the JS API follow)
 
 ## Contributing
 
