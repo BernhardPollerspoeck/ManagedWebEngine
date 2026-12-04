@@ -132,8 +132,9 @@ internal sealed class CryptoBindings
         {
             throw new JavaScriptException(_engine.Intrinsics.Error, $"{failure.Name}|{failure.Message}");
         }
-        catch (CryptographicException exception)
+        catch (Exception exception) when (exception is CryptographicException or ArgumentException)
         {
+            // The runtime refuses what it does not support (an AES-GCM iv other than 12 bytes) with an argument exception.
             throw new JavaScriptException(_engine.Intrinsics.Error, $"OperationError|{exception.Message}");
         }
     });
