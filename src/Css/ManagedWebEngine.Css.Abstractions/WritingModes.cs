@@ -58,6 +58,18 @@ public static class WritingModes
             PropertyId.InsetBlockEnd => Side(LogicalSide.BlockEnd, PropertyId.Top, PropertyId.Right, PropertyId.Bottom, PropertyId.Left),
             PropertyId.InsetInlineStart => Side(LogicalSide.InlineStart, PropertyId.Top, PropertyId.Right, PropertyId.Bottom, PropertyId.Left),
             PropertyId.InsetInlineEnd => Side(LogicalSide.InlineEnd, PropertyId.Top, PropertyId.Right, PropertyId.Bottom, PropertyId.Left),
+            PropertyId.BorderBlockStartWidth => Side(LogicalSide.BlockStart, PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth),
+            PropertyId.BorderBlockEndWidth => Side(LogicalSide.BlockEnd, PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth),
+            PropertyId.BorderInlineStartWidth => Side(LogicalSide.InlineStart, PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth),
+            PropertyId.BorderInlineEndWidth => Side(LogicalSide.InlineEnd, PropertyId.BorderTopWidth, PropertyId.BorderRightWidth, PropertyId.BorderBottomWidth, PropertyId.BorderLeftWidth),
+            PropertyId.BorderBlockStartStyle => Side(LogicalSide.BlockStart, PropertyId.BorderTopStyle, PropertyId.BorderRightStyle, PropertyId.BorderBottomStyle, PropertyId.BorderLeftStyle),
+            PropertyId.BorderBlockEndStyle => Side(LogicalSide.BlockEnd, PropertyId.BorderTopStyle, PropertyId.BorderRightStyle, PropertyId.BorderBottomStyle, PropertyId.BorderLeftStyle),
+            PropertyId.BorderInlineStartStyle => Side(LogicalSide.InlineStart, PropertyId.BorderTopStyle, PropertyId.BorderRightStyle, PropertyId.BorderBottomStyle, PropertyId.BorderLeftStyle),
+            PropertyId.BorderInlineEndStyle => Side(LogicalSide.InlineEnd, PropertyId.BorderTopStyle, PropertyId.BorderRightStyle, PropertyId.BorderBottomStyle, PropertyId.BorderLeftStyle),
+            PropertyId.BorderBlockStartColor => Side(LogicalSide.BlockStart, PropertyId.BorderTopColor, PropertyId.BorderRightColor, PropertyId.BorderBottomColor, PropertyId.BorderLeftColor),
+            PropertyId.BorderBlockEndColor => Side(LogicalSide.BlockEnd, PropertyId.BorderTopColor, PropertyId.BorderRightColor, PropertyId.BorderBottomColor, PropertyId.BorderLeftColor),
+            PropertyId.BorderInlineStartColor => Side(LogicalSide.InlineStart, PropertyId.BorderTopColor, PropertyId.BorderRightColor, PropertyId.BorderBottomColor, PropertyId.BorderLeftColor),
+            PropertyId.BorderInlineEndColor => Side(LogicalSide.InlineEnd, PropertyId.BorderTopColor, PropertyId.BorderRightColor, PropertyId.BorderBottomColor, PropertyId.BorderLeftColor),
             PropertyId.InlineSize => vertical ? PropertyId.Height : PropertyId.Width,
             PropertyId.BlockSize => vertical ? PropertyId.Width : PropertyId.Height,
             PropertyId.MinInlineSize => vertical ? PropertyId.MinHeight : PropertyId.MinWidth,
@@ -78,5 +90,5 @@ public static class WritingModes
     }
 
     /// <summary>True for the flow-relative longhands that <see cref="Physical(PropertyId, WritingMode, Direction)"/> maps.</summary>
-    public static bool IsLogical(PropertyId property) => property is >= PropertyId.MarginBlockStart and <= PropertyId.MaxBlockSize;
+    public static bool IsLogical(PropertyId property) => property is >= PropertyId.MarginBlockStart and <= PropertyId.BorderInlineEndColor;
 }

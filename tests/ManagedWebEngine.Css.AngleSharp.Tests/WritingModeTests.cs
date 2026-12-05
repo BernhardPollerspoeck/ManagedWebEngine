@@ -1,4 +1,5 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Css.AngleSharp.Tests;
 
@@ -76,5 +77,81 @@ public sealed class WritingModeTests
         Assert.Equal(Px(7), style.MarginRight);
         Assert.Equal(new LengthPercentage(8, false), style.PaddingTop);
         Assert.Equal(new LengthPercentage(8, false), style.PaddingBottom);
+    }
+
+    [Theory]
+    [InlineData("padding-inline: 4px; padding-left: 2px", 2)]
+    [InlineData("padding-left: 2px; padding-inline: 4px", 4)]
+    [InlineData("padding-inline-start: 4px; padding-left: 2px", 2)]
+    [InlineData("padding-left: 2px; padding-inline-start: 4px", 4)]
+    public void The_later_of_a_flow_relative_and_a_physical_declaration_wins(string declarations, float left)
+    {
+        var style = StyledDocument.Declarations(declarations);
+
+        Assert.Equal(new LengthPercentage(left, false), style.PaddingLeft);
+        Assert.Equal(new LengthPercentage(declarations.Contains("padding-inline:") ? 4 : 0, false), style.PaddingRight);
+    }
+
+    [Fact]
+    public void Specificity_and_origin_decide_between_flow_relative_and_physical_properties()
+    {
+        var page = new StyledDocument();
+        var card = page.Add("div", ("id", "card"), ("class", "card"));
+        var list = page.Add("ul", ("class", "plain"));
+        var paragraph = page.Add("p", ("class", "flat"));
+        // Tailwind's order: a utility with padding-inline, then a later or more specific padding-left; the author's physical
+        // margin-top beats the user-agent sheet's margin-block-start of p, and padding-left its padding-inline-start of ul.
+        page.Style("#card { margin-left: 3px } .card { margin-inline-start: 9px } .plain { padding-left: 0 } .flat { margin-top: 0 }");
+
+        Assert.Equal(Px(3), StyledDocument.Of(card).MarginLeft);
+        Assert.Equal(new LengthPercentage(0, false), StyledDocument.Of(list).PaddingLeft);
+        Assert.Equal(Px(0), StyledDocument.Of(paragraph).MarginTop);
+        Assert.Equal(Px(16), StyledDocument.Of(paragraph).MarginBottom);
+    }
+
+    [Fact]
+    public void The_user_agent_margins_of_a_paragraph_follow_its_writing_mode()
+    {
+        var page = new StyledDocument();
+        var column = page.Add("div", ("style", "writing-mode: vertical-rl"));
+        var paragraph = page.Add(column, "p");
+        var list = page.Add(column, "ul");
+        page.Style();
+
+        var style = StyledDocument.Of(paragraph);
+        Assert.Equal((Px(16), Px(16), Px(0), Px(0)), (style.MarginRight, style.MarginLeft, style.MarginTop, style.MarginBottom));
+        Assert.Equal(new LengthPercentage(40, false), StyledDocument.Of(list).PaddingTop);
+        Assert.Equal(new LengthPercentage(0, false), StyledDocument.Of(list).PaddingLeft);
+    }
+
+    [Fact]
+    public void Flow_relative_borders_map_to_the_physical_sides()
+    {
+        var rl = StyledDocument.Declarations("writing-mode: vertical-rl; border-block-start: 4px solid rgb(0, 0, 255); border-inline-end-width: 3px; border-inline-end-style: dashed");
+        var horizontal = StyledDocument.Declarations("border-inline: 2px dotted; border-block-width: 5px 6px; border-block-style: solid");
+
+        Assert.Equal((4f, BorderStyle.Solid, new Color(0, 0, 255, 255)), (rl.BorderRightWidth, rl.BorderRightStyle, rl.BorderRightColor));
+        Assert.Equal((3f, BorderStyle.Dashed), (rl.BorderBottomWidth, rl.BorderBottomStyle));
+        Assert.Equal(0, rl.BorderLeftWidth);
+        Assert.Equal((2f, 2f), (horizontal.BorderLeftWidth, horizontal.BorderRightWidth));
+        Assert.Equal(BorderStyle.Dotted, horizontal.BorderLeftStyle);
+        Assert.Equal((5f, 6f), (horizontal.BorderTopWidth, horizontal.BorderBottomWidth));
+    }
+
+    [Fact]
+    public void Flow_relative_shorthands_take_calc_and_var()
+    {
+        var page = new StyledDocument();
+        var element = page.Add("div", ("id", "box"));
+        var physical = page.Add("div", ("id", "physical"));
+        page.Style(":root { --gap: 12px; --spacing: 0.25rem } #box { padding-inline: calc(1rem + 2px); margin-inline: var(--gap); padding-block: calc(var(--spacing) * 4) }"
+            + " #physical { padding-left: calc(1rem + 2px) }");
+
+        var style = StyledDocument.Of(element);
+        Assert.Equal(StyledDocument.Of(physical).PaddingLeft, style.PaddingLeft);
+        Assert.Equal(style.PaddingLeft, style.PaddingRight);
+        Assert.Equal((Px(12), Px(12)), (style.MarginLeft, style.MarginRight));
+        Assert.NotEqual(default, style.PaddingTop);
+        Assert.Equal(style.PaddingTop, style.PaddingBottom);
     }
 }

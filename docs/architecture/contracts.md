@@ -782,9 +782,10 @@ public sealed record ComputedStyle
     public UnicodeBidi UnicodeBidi { get; init; }                 // not inherited; Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext (#1142)
     public WritingMode WritingMode { get; init; }                 // inherited; HorizontalTb, VerticalRl, VerticalLr, SidewaysRl, SidewaysLr (#1294)
     public TextOrientation TextOrientation { get; init; }         // inherited; Mixed, Upright, Sideways (#1294)
-    // The flow-relative longhands (margin-inline-start, padding-block-end, inset-inline-start, inline-size, max-block-size, ...)
-    // keep their own PropertyId through the cascade and set their physical property by the element's writing-mode and
-    // direction (WritingModes.Physical, CSS Logical Properties 1 §4); where both are declared, the flow-relative one wins (#1294).
+    // The flow-relative longhands (margin-inline-start, padding-block-end, inset-inline-start, inline-size, max-block-size,
+    // border-block-start-width, ...) keep their own PropertyId through the cascade and set their physical property by the
+    // element's writing-mode and direction (WritingModes.Physical, CSS Logical Properties 1 §4); where both are declared,
+    // the one later in cascade order (origin, importance, specificity, order) wins (#1294).
 
     // Backgrounds (M1: one layer)
     public Color BackgroundColor { get; init; }

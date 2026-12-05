@@ -115,8 +115,11 @@ internal static class VerticalFlow
     /// The physical fragment of a box laid out in its flow-relative coordinates: sizes transposed, offsets mapped against
     /// the parent's logical height (<paramref name="parentBlockSize"/>), styles, borders and padding back on their physical sides.
     /// </summary>
-    public static BoxFragment ToPhysical(BoxFragment logical, WritingMode mode) =>
-        (BoxFragment)Map(logical, logical.Size.Height, !IsRightToLeft(mode) ? MapKind.LeftToRight : MapKind.RightToLeft);
+    public static BoxFragment ToPhysical(BoxFragment logical, WritingMode mode)
+    {
+        var kind = !IsRightToLeft(mode) ? MapKind.LeftToRight : MapKind.RightToLeft;
+        return (BoxFragment)Map(logical, logical.Size.Height, kind, kind);
+    }
 
     private enum MapKind : byte
     {
@@ -127,8 +130,9 @@ internal static class VerticalFlow
         RightToLeft,
     }
 
-    // The fragment's own logical height is the extent its children's logical y is mapped against.
-    private static Fragment Map(Fragment fragment, float parentBlockSize, MapKind kind)
+    // The fragment's own logical height is the extent its children's logical y is mapped against. kind maps the fragment's
+    // own place; flowKind is the writing mode's, which the content of a box follows, also of a box inside a line.
+    private static Fragment Map(Fragment fragment, float parentBlockSize, MapKind kind, MapKind flowKind)
     {
         var offset = MapOffset(fragment.Offset, fragment.Size, parentBlockSize, kind);
         var size = new Size(fragment.Size.Height, fragment.Size.Width);
@@ -136,12 +140,12 @@ internal static class VerticalFlow
         {
             case BoxFragment box:
             {
-                var children = MapChildren(box.Children, box.Size.Height, kind);
-                return new BoxFragment(offset, size, box.Box, ToPhysical(box.Style), MapEdges(box.Border, kind), MapEdges(box.Padding, kind),
+                var children = MapChildren(box.Children, box.Size.Height, flowKind, flowKind);
+                return new BoxFragment(offset, size, box.Box, ToPhysical(box.Style), MapEdges(box.Border, flowKind), MapEdges(box.Padding, flowKind),
                     children, box.ClipsOverflow, box.Background)
                 {
                     IsScrollContainer = box.IsScrollContainer,
-                    ScrollableOverflow = box.IsScrollContainer ? MapRect(box.ScrollableOverflow, box.Size.Height, kind) : box.ScrollableOverflow,
+                    ScrollableOverflow = box.IsScrollContainer ? MapRect(box.ScrollableOverflow, box.Size.Height, flowKind) : box.ScrollableOverflow,
                     VerticalScrollbarWidth = box.HorizontalScrollbarHeight,
                     HorizontalScrollbarHeight = box.VerticalScrollbarWidth,
                 };
@@ -149,7 +153,7 @@ internal static class VerticalFlow
 
             case LineFragment line:
                 // Inside a line the runs turn clockwise in both vertical modes: the over side of a line is on the right.
-                return new LineFragment(offset, size, MapChildren(line.Children, line.Size.Height, MapKind.RightToLeft), line.Baseline)
+                return new LineFragment(offset, size, MapChildren(line.Children, line.Size.Height, MapKind.RightToLeft, flowKind), line.Baseline)
                 {
                     EndsWithForcedBreak = line.EndsWithForcedBreak,
                 };
@@ -162,7 +166,7 @@ internal static class VerticalFlow
                 };
             case ImageFragment image:
                 return new ImageFragment(offset, size, image.Node, ToPhysical(image.Style), image.Image,
-                    MapRect(image.ContentRect, image.Size.Height, kind));
+                    MapRect(image.ContentRect, image.Size.Height, flowKind));
             default:
                 // Frames and media keep their size; only their place follows the writing mode.
                 return fragment switch
@@ -174,12 +178,12 @@ internal static class VerticalFlow
         }
     }
 
-    private static List<Fragment> MapChildren(IReadOnlyList<Fragment> children, float blockSize, MapKind kind)
+    private static List<Fragment> MapChildren(IReadOnlyList<Fragment> children, float blockSize, MapKind kind, MapKind flowKind)
     {
         var mapped = new List<Fragment>(children.Count);
         foreach (var child in children)
         {
-            mapped.Add(Map(child, blockSize, kind));
+            mapped.Add(Map(child, blockSize, kind, flowKind));
         }
 
         return mapped;

@@ -219,6 +219,53 @@ internal static partial class DeclarationMapper
         ["padding-inline"] = (PropertyId.PaddingInlineStart, PropertyId.PaddingInlineEnd),
         ["inset-block"] = (PropertyId.InsetBlockStart, PropertyId.InsetBlockEnd),
         ["inset-inline"] = (PropertyId.InsetInlineStart, PropertyId.InsetInlineEnd),
+        ["border-block-width"] = (PropertyId.BorderBlockStartWidth, PropertyId.BorderBlockEndWidth),
+        ["border-inline-width"] = (PropertyId.BorderInlineStartWidth, PropertyId.BorderInlineEndWidth),
+        ["border-block-style"] = (PropertyId.BorderBlockStartStyle, PropertyId.BorderBlockEndStyle),
+        ["border-inline-style"] = (PropertyId.BorderInlineStartStyle, PropertyId.BorderInlineEndStyle),
+        ["border-block-color"] = (PropertyId.BorderBlockStartColor, PropertyId.BorderBlockEndColor),
+        ["border-inline-color"] = (PropertyId.BorderInlineStartColor, PropertyId.BorderInlineEndColor),
+    };
+
+    // The flow-relative border longhands (CSS Logical Properties 1, §4.6); their values parse as those of the top side.
+    private static readonly Dictionary<string, PropertyId> LogicalBorderLonghands = new(StringComparer.Ordinal)
+    {
+        ["border-block-start-width"] = PropertyId.BorderBlockStartWidth,
+        ["border-block-end-width"] = PropertyId.BorderBlockEndWidth,
+        ["border-inline-start-width"] = PropertyId.BorderInlineStartWidth,
+        ["border-inline-end-width"] = PropertyId.BorderInlineEndWidth,
+        ["border-block-start-style"] = PropertyId.BorderBlockStartStyle,
+        ["border-block-end-style"] = PropertyId.BorderBlockEndStyle,
+        ["border-inline-start-style"] = PropertyId.BorderInlineStartStyle,
+        ["border-inline-end-style"] = PropertyId.BorderInlineEndStyle,
+        ["border-block-start-color"] = PropertyId.BorderBlockStartColor,
+        ["border-block-end-color"] = PropertyId.BorderBlockEndColor,
+        ["border-inline-start-color"] = PropertyId.BorderInlineStartColor,
+        ["border-inline-end-color"] = PropertyId.BorderInlineEndColor,
+    };
+
+    // The flow-relative border shorthands: width, style and color of each side they set, in that order.
+    private static readonly Dictionary<string, PropertyId[]> LogicalBorderShorthands = new(StringComparer.Ordinal)
+    {
+        ["border-block-start"] = [PropertyId.BorderBlockStartWidth, PropertyId.BorderBlockStartStyle, PropertyId.BorderBlockStartColor],
+        ["border-block-end"] = [PropertyId.BorderBlockEndWidth, PropertyId.BorderBlockEndStyle, PropertyId.BorderBlockEndColor],
+        ["border-inline-start"] = [PropertyId.BorderInlineStartWidth, PropertyId.BorderInlineStartStyle, PropertyId.BorderInlineStartColor],
+        ["border-inline-end"] = [PropertyId.BorderInlineEndWidth, PropertyId.BorderInlineEndStyle, PropertyId.BorderInlineEndColor],
+        ["border-block"] =
+        [
+            PropertyId.BorderBlockStartWidth, PropertyId.BorderBlockStartStyle, PropertyId.BorderBlockStartColor,
+            PropertyId.BorderBlockEndWidth, PropertyId.BorderBlockEndStyle, PropertyId.BorderBlockEndColor,
+        ],
+        ["border-inline"] =
+        [
+            PropertyId.BorderInlineStartWidth, PropertyId.BorderInlineStartStyle, PropertyId.BorderInlineStartColor,
+            PropertyId.BorderInlineEndWidth, PropertyId.BorderInlineEndStyle, PropertyId.BorderInlineEndColor,
+        ],
+    };
+
+    private static readonly HashSet<string> BorderStyleKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset",
     };
 
     private static readonly HashSet<PropertyId> GridTrackProperties =
@@ -346,6 +393,16 @@ internal static partial class DeclarationMapper
                 case var shorthand when LogicalShorthands.TryGetValue(shorthand, out var longhands):
                     AddLogicalPair(result, longhands.Start, longhands.End, text, property.IsImportant, baseUrl);
                     continue;
+                case var border when LogicalBorderShorthands.TryGetValue(border, out var borderLonghands):
+                    AddLogicalBorder(result, borderLonghands, text, property.IsImportant, baseUrl);
+                    continue;
+                case var border when LogicalBorderLonghands.TryGetValue(border, out var borderId):
+                    if (MapValue(ParseAs(borderId), text, null, baseUrl) is { } borderValue)
+                    {
+                        result.Add(new Declaration(borderId, borderValue, property.IsImportant));
+                    }
+
+                    continue;
             }
 
             if (AddMasking(result, name, text, property.IsImportant, baseUrl) || AddScroll(result, name, text, property.IsImportant, baseUrl))
@@ -444,6 +501,16 @@ internal static partial class DeclarationMapper
                 break;
             case var scrollBox when ScrollBoxProperties.TryGetValue(scrollBox, out var sides):
                 result.AddRange(sides.Select(side => new Declaration(side, value, important)));
+                break;
+            case var shorthand when LogicalShorthands.TryGetValue(shorthand, out var pair):
+                result.Add(new Declaration(pair.Start, value, important));
+                result.Add(new Declaration(pair.End, value, important));
+                break;
+            case var border when LogicalBorderShorthands.TryGetValue(border, out var borderLonghands):
+                result.AddRange(borderLonghands.Select(longhand => new Declaration(longhand, value, important)));
+                break;
+            case var border when LogicalBorderLonghands.TryGetValue(border, out var borderId):
+                result.Add(new Declaration(borderId, value, important));
                 break;
             default:
                 if (Properties.TryGetValue(name, out var id) || AnimationProperties.TryGetValue(name, out id) || MaskProperties.TryGetValue(name, out id))
@@ -875,7 +942,10 @@ internal static partial class DeclarationMapper
             return new CssKeyword(Keyword.CurrentColor);
         }
 
-        return raw is AsColor color ? new CssColorValue(new Color(color.R, color.G, color.B, color.A)) : null;
+        // Without AngleSharp's value (the flow-relative border properties, which it does not know) the text is parsed.
+        return raw is AsColor color ? new CssColorValue(new Color(color.R, color.G, color.B, color.A))
+            : raw is null ? GradientParser.ParseColor(text)
+            : null;
     }
 
     // fill and stroke (SVG 2 §13.2): AngleSharp does not know them, so the color is parsed from the text. url(#id) keeps
@@ -1618,21 +1688,70 @@ internal static partial class DeclarationMapper
         _ => null,
     };
 
-    // margin-inline, padding-block, inset-inline, ...: "a" sets start and end to a, "a b" start to a and end to b.
+    // margin-inline, padding-block, border-inline-width, ...: "a" sets start and end to a, "a b" start to a and end to b.
     private static void AddLogicalPair(List<Declaration> result, PropertyId start, PropertyId end, string text, bool important, Url baseUrl)
     {
-        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length is < 1 or > 2 || (parts.Length == 2 && WideKeyword(text) is not null))
+        var parts = SplitTopLevel(text);
+        if (parts.Count is < 1 or > 2 || (parts.Count == 2 && WideKeyword(text) is not null))
         {
             return;
         }
 
-        if (MapValue(start, parts[0], null, baseUrl) is { } first && MapValue(end, parts[^1], null, baseUrl) is { } second)
+        if (MapValue(ParseAs(start), parts[0], null, baseUrl) is { } first && MapValue(ParseAs(end), parts[^1], null, baseUrl) is { } second)
         {
             result.Add(new Declaration(start, first, important));
             result.Add(new Declaration(end, second, important));
         }
     }
+
+    // border-block-start, border-inline, ...: a width, a style and a color in any order, each optional; what is left out
+    // is reset to its initial value, as the border shorthand does.
+    private static void AddLogicalBorder(List<Declaration> result, PropertyId[] longhands, string text, bool important, Url baseUrl)
+    {
+        CssValue? width = null, style = null, color = null;
+        if (WideKeyword(text) is { } wide)
+        {
+            width = style = color = wide;
+        }
+        else
+        {
+            foreach (var token in SplitTopLevel(text))
+            {
+                if (style is null && BorderStyleKeywords.Contains(token) && MapValue(PropertyId.BorderTopStyle, token, null, baseUrl) is { } styleValue)
+                {
+                    style = styleValue;
+                }
+                else if (width is null && MapValue(PropertyId.BorderTopWidth, token, null, baseUrl) is { } widthValue)
+                {
+                    width = widthValue;
+                }
+                else if (color is null && MapValue(PropertyId.BorderTopColor, token, null, baseUrl) is { } colorValue)
+                {
+                    color = colorValue;
+                }
+                else
+                {
+                    return;
+                }
+            }
+        }
+
+        var initial = new CssWideKeyword(Css.WideKeyword.Initial);
+        for (var i = 0; i < longhands.Length; i++)
+        {
+            var part = (i % 3) switch { 0 => width, 1 => style, _ => color };
+            result.Add(new Declaration(longhands[i], part ?? initial, important));
+        }
+    }
+
+    // The flow-relative border longhands parse their values as the top side's.
+    private static PropertyId ParseAs(PropertyId id) => id switch
+    {
+        >= PropertyId.BorderBlockStartWidth and <= PropertyId.BorderInlineEndWidth => PropertyId.BorderTopWidth,
+        >= PropertyId.BorderBlockStartStyle and <= PropertyId.BorderInlineEndStyle => PropertyId.BorderTopStyle,
+        >= PropertyId.BorderBlockStartColor and <= PropertyId.BorderInlineEndColor => PropertyId.BorderTopColor,
+        _ => id,
+    };
 
     private static CssKeyword? MapKeyword(string token)
     {

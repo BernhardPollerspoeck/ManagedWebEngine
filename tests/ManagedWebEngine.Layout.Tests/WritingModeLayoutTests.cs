@@ -80,6 +80,35 @@ public sealed class WritingModeLayoutTests
     }
 
     [Fact]
+    public void An_orthogonal_box_takes_the_definite_height_of_its_container_even_above_the_viewport()
+    {
+        var page = new LayoutHarness();
+        var tall = page.Add(page.Body, "div", BlockStyle with { Height = Px(1000) });
+        var column = page.Add(tall, "div", VerticalRl);
+        page.AddText(column, string.Join(' ', Enumerable.Repeat("abcd", 60)));
+
+        var tree = page.Layout(800, 600);
+
+        // 60 words of 32px and their spaces need about 1900px: the column wraps at its container's 1000px, not the viewport's 600.
+        Assert.Equal(1000, tree.BoxOf(column).Height);
+        Assert.Equal(48, tree.BoxOf(column).Width);
+    }
+
+    [Fact]
+    public void The_lines_of_an_inline_block_in_a_vertical_lr_line_stack_from_the_left()
+    {
+        var page = new LayoutHarness();
+        var div = page.Add(page.Body, "div", VerticalLr with { Height = Px(200) });
+        var inlineBlock = page.Add(div, "span", InlineBlockStyle with { WritingMode = WritingMode.VerticalLr, Height = Px(32) });
+        page.AddText(inlineBlock, "aaaa bbbb");
+
+        var texts = page.Layout().Texts();
+
+        Assert.Equal(["aaaa", "bbbb"], texts.Select(FragmentQueries.TextOf));
+        Assert.True(texts[0].X < texts[1].X, $"aaaa at {texts[0].X}, bbbb at {texts[1].X}");
+    }
+
+    [Fact]
     public void Margins_borders_and_padding_stay_on_their_physical_sides()
     {
         var page = new LayoutHarness();

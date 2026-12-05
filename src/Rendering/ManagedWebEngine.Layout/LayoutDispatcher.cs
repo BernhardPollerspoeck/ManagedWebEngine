@@ -85,8 +85,7 @@ public sealed class LayoutDispatcher : ILayoutContext
     private LayoutResult LayoutOrthogonal(Box root, in ConstraintSpace space)
     {
         var physical = root.Style;
-        var viewport = Environment.ViewportCssPx.Height;
-        var available = space.PercentageResolutionBlockSize is { } height ? Math.Min(height, viewport) : viewport;
+        var available = space.PercentageResolutionBlockSize ?? Environment.ViewportCssPx.Height;
         var edges = BoxModel.ResolveEdges(physical, space.PercentageResolutionInlineSize);
         var inlineSpace = Math.Max(0, available - edges.Margin.Top - edges.Margin.Bottom);
         var logicalSpace = new ConstraintSpace(inlineSpace, space.IsFixedInlineSize ? space.AvailableInlineSize : null, available,
