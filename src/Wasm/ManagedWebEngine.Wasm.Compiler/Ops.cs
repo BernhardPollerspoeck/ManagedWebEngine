@@ -294,6 +294,13 @@ internal static unsafe partial class Ops
         }
 
         var effective = (uint)a + (ulong)o;
+        // The memory's own waiters first (they waited before the host set its list), then the host's.
+        var woken = NotifyOwn(m, effective, count);
+        return woken < (uint)count && m.WaiterList is { } list ? woken + list.Notify((long)effective, (int)Math.Min((uint)count - (uint)woken, int.MaxValue)) : woken;
+    }
+
+    private static int NotifyOwn(Memory m, ulong effective, int count)
+    {
         lock (m.WaitLock)
         {
             if (!m.Waiters.TryGetValue(effective, out var waiters))
@@ -346,6 +353,11 @@ internal static unsafe partial class Ops
         var effective = (uint)a + (ulong)o;
         var deadline = timeout < 0 ? long.MaxValue : System.Diagnostics.Stopwatch.GetTimestamp()
             + (long)Math.Min(timeout / 1e9 * System.Diagnostics.Stopwatch.Frequency, long.MaxValue / 2);
+        if (m.WaiterList is { } list)
+        {
+            return AtomicWait(instance, list, (long)effective, pointer, expected, size, deadline);
+        }
+
         lock (m.WaitLock)
         {
             if (AtomicRead(pointer, size) != expected)
@@ -392,6 +404,45 @@ internal static unsafe partial class Ops
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// A wait in the host's waiter list (JavaScript's Atomics on the same bytes): the waiter is added before the value is
+    /// compared, so a store and notify after the comparison always reach it.
+    /// </summary>
+    private static int AtomicWait(Instance instance, IWasmWaiterList list, long address, byte* pointer, ulong expected, int size, long deadline)
+    {
+        var waiter = list.Add(address);
+        try
+        {
+            if (AtomicRead(pointer, size) != expected)
+            {
+                return 1;
+            }
+
+            while (true)
+            {
+                var left = deadline - System.Diagnostics.Stopwatch.GetTimestamp();
+                if (left <= 0)
+                {
+                    return 2;
+                }
+
+                if (instance.Interrupt.IsRequested)
+                {
+                    throw new WasmInterruptedError();
+                }
+
+                if (list.Wait(waiter, (int)Math.Clamp(left * 1000 / System.Diagnostics.Stopwatch.Frequency, 1, 50)))
+                {
+                    return 0;
+                }
+            }
+        }
+        finally
+        {
+            list.Remove(address, waiter);
         }
     }
 

@@ -47,11 +47,44 @@ public interface IWasmMemory : IWasmExtern
     Span<byte> GetSpan(long offset, int length);
 
     /// <summary>
-    /// The memory's bytes themselves, exactly <see cref="Length"/> long (the JS API's <c>Memory.buffer</c> is an ArrayBuffer over
-    /// this array, not a copy). Growing replaces the array with a new, longer one; the old one keeps its old contents and is
-    /// no longer the memory.
+    /// The memory's bytes themselves (the JS API's <c>Memory.buffer</c> is an ArrayBuffer over this array, not a copy). For an
+    /// unshared memory exactly <see cref="Length"/> long; growing replaces the array with a new, longer one, and the old one
+    /// keeps its old contents and is no longer the memory. A shared memory has one array for its whole life, as long as its
+    /// maximum: its first <see cref="Length"/> bytes are the memory, growing makes more of it the memory, and the rest is zero
+    /// (its <c>Memory.buffer</c> is a SharedArrayBuffer over this array).
     /// </summary>
     byte[] Bytes => throw new NotSupportedException("This memory does not expose its bytes.");
+
+    /// <summary>
+    /// The waiter list that memory.atomic.wait32/wait64 and memory.atomic.notify of a shared memory use, so that waits and
+    /// notifies of another runtime on the same bytes (JavaScript's <c>Atomics.wait</c> and <c>Atomics.notify</c>) wake those of
+    /// WebAssembly and the reverse. Null until a host sets it; then the memory's own waiters keep being notified too. Only a
+    /// shared memory takes one, and only once.
+    /// </summary>
+    IWasmWaiterList? WaiterList
+    {
+        get => null;
+        set => throw new NotSupportedException("This memory does not take a waiter list.");
+    }
+}
+
+/// <summary>
+/// The waiters of a shared memory by byte address (<see cref="IWasmMemory.WaiterList"/>), which another runtime may share.
+/// Every member is thread-safe.
+/// </summary>
+public interface IWasmWaiterList
+{
+    /// <summary>Adds a waiter of the byte <paramref name="address"/>, the newest; returns it for <see cref="Wait"/> and <see cref="Remove"/>.</summary>
+    object Add(long address);
+
+    /// <summary>Blocks up to <paramref name="milliseconds"/> until a notify of its address reaches <paramref name="waiter"/>; true once it has.</summary>
+    bool Wait(object waiter, int milliseconds);
+
+    /// <summary>Removes <paramref name="waiter"/> from the waiters of <paramref name="address"/>, notified or not.</summary>
+    void Remove(long address, object waiter);
+
+    /// <summary>Notifies at most <paramref name="count"/> waiters of the byte <paramref name="address"/>, oldest first; returns how many.</summary>
+    int Notify(long address, int count);
 }
 
 /// <summary>A table of references.</summary>

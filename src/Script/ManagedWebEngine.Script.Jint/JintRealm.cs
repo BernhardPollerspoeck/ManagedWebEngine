@@ -134,7 +134,7 @@ internal sealed partial class JintRealm : IScriptRealm
         // WebAssembly in window and worker realms (#1253); no WebAssembly global without the host's engine.
         if (_bindings is not null && _host.Wasm is { } wasm)
         {
-            _wasm = new WasmBindings(_engine, _host, wasm, _timeLimit, _wasmCallTimeout);
+            _wasm = new WasmBindings(_engine, _host, wasm, _timeLimit, _wasmCallTimeout, CreateSharedBuffer);
         }
     }
 
