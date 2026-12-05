@@ -159,7 +159,7 @@ public sealed class WebView : FrameworkElement
     /// Prints the page to a PDF written to <paramref name="output"/> (#1301), see <see cref="WebViewCore.PrintToPdfAsync"/>;
     /// returns the number of pages.
     /// </summary>
-    public Task<int> PrintToPdfAsync(Stream output, PdfPrintOptions? options = null) => Core.PrintToPdfAsync(output, options);
+    public Task<int> PrintToPdfAsync(System.IO.Stream output, PdfPrintOptions? options = null) => Core.PrintToPdfAsync(output, options);
 
     /// <summary>The page's renderer process died or stopped responding; the view shows its crash page with Reload.</summary>
     public event EventHandler<WebViewCrashedEventArgs>? Crashed;

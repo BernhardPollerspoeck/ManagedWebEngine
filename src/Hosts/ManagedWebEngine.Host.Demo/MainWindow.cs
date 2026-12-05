@@ -289,7 +289,7 @@ internal sealed class MainWindow : Window
                 pages = await _view.PrintToPdfAsync(file);
             }
 
-            ShowNotice($"Als PDF gespeichert: {path} ({pages} {(pages == 1 ? "Seite" : "Seiten")})");
+            ShowNotice($"Als PDF gespeichert: {Path.GetFileName(path)} ({pages} {(pages == 1 ? "Seite" : "Seiten")})");
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {

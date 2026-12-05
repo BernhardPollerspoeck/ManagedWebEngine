@@ -185,6 +185,24 @@ public sealed class MessageSerializabilityTests
     }
 
     [Fact]
+    public void Print_messages_travel_over_the_wire_with_their_options_and_chunks()
+    {
+        var request = new PrintToPdf(new PageId(1), 3, 793.7f, 1122.5f, true, 96, null, 48, null, 0.5f, true, "1-2, 4");
+        Assert.Equal(request, IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(request)));
+
+        var data = new PrintData(new PageId(1), 3, [37, 80, 68, 70]);
+        Assert.Equal(data, new PrintData(new PageId(1), 3, [37, 80, 68, 70]));
+        Assert.NotEqual(data, new PrintData(new PageId(1), 3, [37]));
+        Assert.Equal(data, IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(data)));
+
+        foreach (EngineMessage answer in (EngineMessage[])[new PrintFinished(new PageId(1), 3, 4, null),
+                     new PrintFinished(new PageId(1), 3, 0, "No document."), new PrintRequested(new PageId(1))])
+        {
+            Assert.Equal(answer, IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(answer)));
+        }
+    }
+
+    [Fact]
     public void Select_options_compares_its_choices_by_content_and_travels_over_the_wire()
     {
         SelectOptions Request(params string[] choices) => new(new PageId(1), 5, 9, [.. choices.Select(c => new OptionChoice(c))]);
