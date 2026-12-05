@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -5,21 +6,44 @@ using System.Runtime.Intrinsics;
 namespace ManagedWebEngine.Wasm.Compiler;
 
 /// <summary>
-/// A linear memory in native memory (so it may grow beyond 2 GiB up to the 4 GiB of a 32-bit memory). Compiled code reads
-/// <see cref="Base"/> and <see cref="Length"/> on every access and checks the bounds before it touches a byte.
+/// A linear memory in a pinned managed array (#1253): the JS API's <c>Memory.buffer</c> is an ArrayBuffer over the same array,
+/// so a memory reaches at most <see cref="MaximumPages"/> pages (just under 2 GiB, the largest array .NET allows). Compiled code
+/// reads <see cref="Base"/> and <see cref="Length"/> on every access and checks the bounds before it touches a byte. Growing
+/// allocates a new array and copies; the old one stays as it was (a JS buffer on it is detached by the binding).
+/// A shared memory (threads, #1256) is one block in native memory used by instances on several threads: it is allocated at its
+/// maximum up front, so <see cref="Base"/> never moves, and grows only its <see cref="Length"/> (under a lock, published with a
+/// volatile write); its waiters of memory.atomic.wait32/wait64 queue per address under <see cref="WaitLock"/>. It has no
+/// <see cref="Bytes"/>.
 /// </summary>
 internal sealed unsafe class Memory : IWasmMemory
 {
+    /// <summary>The most pages a memory can have here: whole pages that fit into the largest managed array.</summary>
+    internal static readonly uint MaximumPages = (uint)(System.Array.MaxLength / WasmMemoryType.PageSize);
+
     private readonly ulong _maximumPages;
 
     public Memory(WasmMemoryType type)
     {
         Type = type;
-        _maximumPages = Math.Min(type.Limits.Maximum ?? WasmMemoryType.MaximumPages, WasmMemoryType.MaximumPages);
+        _maximumPages = Math.Min(type.Limits.Maximum ?? WasmMemoryType.MaximumPages, MaximumPages);
+        if (type.Limits.Minimum > MaximumPages)
+        {
+            throw new OutOfMemoryException($"A memory of {type.Limits.Minimum} pages exceeds the {MaximumPages} pages this engine supports.");
+        }
+
         var length = checked((long)type.Limits.Minimum * WasmMemoryType.PageSize);
-        Base = (byte*)NativeMemory.AllocZeroed((nuint)Math.Max(length, 1));
-        Length = length;
-        GC.AddMemoryPressure(Math.Max(length, 1));
+        if (type.Shared)
+        {
+            // A shared memory takes its maximum at once (calloc: on Linux its pages are backed only once touched; on Windows the
+            // whole block is committed). The GC hears only of the pages in use, as for other memories.
+            Base = (byte*)NativeMemory.AllocZeroed((nuint)Math.Max((long)_maximumPages * WasmMemoryType.PageSize, 1));
+            Length = length;
+            GC.AddMemoryPressure(Math.Max(length, 1));
+            return;
+        }
+
+        GC.SuppressFinalize(this);
+        Attach(GC.AllocateArray<byte>((int)length, pinned: true));
     }
 
     ~Memory()
@@ -32,16 +56,53 @@ internal sealed unsafe class Memory : IWasmMemory
 
     internal long Length;
 
+    /// <summary>The memory's bytes; a pinned array on the pinned object heap, so <see cref="Base"/> never moves. A shared memory
+    /// lives in native memory and has none.</summary>
+    public byte[] Bytes
+    {
+        get => Type.Shared ? throw new NotSupportedException("A shared memory does not expose its bytes as an array.") : _bytes;
+        private set => _bytes = value;
+    }
+
+    private byte[] _bytes = [];
+
+    /// <summary>The lock of the waiters of a shared memory.</summary>
+    internal readonly object WaitLock = new();
+
+    /// <summary>The waiters of a shared memory by effective address, oldest first; guarded by <see cref="WaitLock"/>.</summary>
+    internal readonly Dictionary<ulong, List<Waiter>> Waiters = [];
+
     public WasmMemoryType Type { get; }
 
     public WasmExternType ExternType => Type;
 
-    public uint Pages => (uint)(Length / WasmMemoryType.PageSize);
+    public uint Pages => (uint)(Volatile.Read(ref Length) / WasmMemoryType.PageSize);
 
-    long IWasmMemory.Length => Length;
+    long IWasmMemory.Length => Volatile.Read(ref Length);
 
     public long Grow(uint deltaPages)
     {
+        if (Type.Shared)
+        {
+            lock (WaitLock)
+            {
+                var current = (ulong)Pages;
+                if (current + deltaPages > _maximumPages)
+                {
+                    return -1;
+                }
+
+                var grown = (long)(current + deltaPages) * WasmMemoryType.PageSize;
+                if (grown > Math.Max(Length, 1))
+                {
+                    GC.AddMemoryPressure(grown - Math.Max(Length, 1));
+                }
+
+                Volatile.Write(ref Length, grown);
+                return (long)current;
+            }
+        }
+
         var old = (ulong)Pages;
         var pages = old + deltaPages;
         if (pages > _maximumPages)
@@ -57,17 +118,28 @@ internal sealed unsafe class Memory : IWasmMemory
         var length = (long)pages * WasmMemoryType.PageSize;
         try
         {
-            var grown = (byte*)NativeMemory.Realloc(Base, (nuint)length);
-            NativeMemory.Clear(grown + Length, (nuint)(length - Length));
-            GC.AddMemoryPressure(length - Math.Max(Length, 1));
-            Base = grown;
-            Length = length;
+            var grown = GC.AllocateArray<byte>((int)length, pinned: true);
+            Bytes.CopyTo(grown, 0);
+            Attach(grown);
             return (long)old;
         }
         catch (OutOfMemoryException)
         {
             return -1;
         }
+    }
+
+    private void Attach(byte[] bytes)
+    {
+        Bytes = bytes;
+        Base = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(bytes));
+        Length = bytes.LongLength;
+    }
+
+    /// <summary>A thread waiting in memory.atomic.wait32/wait64 until a notify sets <see cref="Notified"/>.</summary>
+    internal sealed class Waiter
+    {
+        public bool Notified;
     }
 
     public Span<byte> GetSpan(long offset, int length)
@@ -81,9 +153,15 @@ internal sealed unsafe class Memory : IWasmMemory
     }
 }
 
-/// <summary>A table of references (functions as <see cref="WasmFunction"/>, external references as host objects).</summary>
-internal sealed class Table(WasmTableType type, object? initial) : IWasmTable
+/// <summary>
+/// A table of references (functions as <see cref="WasmFunction"/>, external references as host objects, GC references as
+/// <see cref="GcObject"/> and <see cref="I31"/>). <see cref="Types"/> are the run-time types of the module that defined it
+/// (null for the host's), which give the concrete types of its element type a meaning.
+/// </summary>
+internal sealed class Table(WasmTableType type, object? initial, Rtt[]? types = null) : IWasmTable
 {
+    internal readonly Rtt[]? Types = types;
+
     // An implementation limit, so a module cannot ask for an absurd table.
     public const uint MaximumElements = 10_000_000;
 
@@ -107,10 +185,10 @@ internal sealed class Table(WasmTableType type, object? initial) : IWasmTable
             throw new ArgumentOutOfRangeException(nameof(index));
         }
 
-        Elements[index] = Values.ToReference(value, Type.ElementType);
+        Elements[index] = Values.ToReference(value, Type.ElementType, Types);
     }
 
-    public long Grow(uint delta, WasmValue initial) => Grow(delta, Values.ToReference(initial, Type.ElementType));
+    public long Grow(uint delta, WasmValue initial) => Grow(delta, Values.ToReference(initial, Type.ElementType, Types));
 
     internal long Grow(uint delta, object? initial)
     {
@@ -136,10 +214,14 @@ internal sealed class Table(WasmTableType type, object? initial) : IWasmTable
     }
 }
 
-/// <summary>A global: numbers in <see cref="Bits"/> (floats as their bit pattern), v128 in <see cref="Vector"/>, references in
-/// <see cref="Reference"/>.</summary>
-internal sealed class Global(WasmGlobalType type) : IWasmGlobal
+/// <summary>
+/// A global: numbers in <see cref="Bits"/> (floats as their bit pattern), v128 in <see cref="Vector"/>, references in
+/// <see cref="Reference"/>. <see cref="Types"/> are the run-time types of the module that defined it (null for the host's).
+/// </summary>
+internal sealed class Global(WasmGlobalType type, Rtt[]? types = null) : IWasmGlobal
 {
+    internal readonly Rtt[]? Types = types;
+
     internal long Bits;
 
     internal object? Reference;
@@ -174,11 +256,11 @@ internal sealed class Global(WasmGlobalType type) : IWasmGlobal
 
         if (Type.ValueType.IsReference)
         {
-            Reference = Values.ToReference(value, Type.ValueType);
+            Reference = Values.ToReference(value, Type.ValueType, Types);
         }
         else if (Type.ValueType.Kind == WasmValueKind.V128)
         {
-            Vector = (Vector128<byte>)Values.ToClr(value, Type.ValueType)!;
+            Vector = (Vector128<byte>)Values.ToClr(value, Type.ValueType, Types)!;
         }
         else
         {
@@ -191,9 +273,15 @@ internal sealed class Global(WasmGlobalType type) : IWasmGlobal
 /// A function: <see cref="Typed"/> is a delegate of the function type's delegate type (see <see cref="Signatures"/>), closed
 /// over its instance or its host thunk. Compiled code calls imports and call_indirect through it.
 /// </summary>
-internal sealed class WasmFunction(WasmFunctionType type, Delegate typed) : IWasmFunction
+internal sealed class WasmFunction(WasmFunctionType type, Delegate typed, Rtt rtt, Rtt[]? types) : IWasmFunction
 {
     internal readonly Delegate Typed = typed;
+
+    /// <summary>The run-time type of the function's type (<see cref="ModuleTypes"/>): its key and declared supertypes.</summary>
+    internal readonly Rtt Rtt = rtt;
+
+    /// <summary>The run-time types of the defining module (null for a host function), for the concrete types of its parameters.</summary>
+    internal readonly Rtt[]? Types = types;
 
     public WasmFunctionType Type { get; } = type;
 
@@ -214,7 +302,7 @@ internal sealed class WasmFunction(WasmFunctionType type, Delegate typed) : IWas
                 throw new ArgumentException($"Argument {i} is {arguments[i].Type}, not {Type.Parameters[i]}.", nameof(arguments));
             }
 
-            boxed[i] = Values.ToClr(arguments[i], Type.Parameters[i]);
+            boxed[i] = Values.ToClr(arguments[i], Type.Parameters[i], Types);
         }
 
         // The way in from the host: the thread's call depth is restored however the call ends (a trap unwinds the frames of
@@ -241,9 +329,12 @@ internal sealed class WasmFunction(WasmFunctionType type, Delegate typed) : IWas
 }
 
 /// <summary>An exception tag of this engine: a module's own tag (one per instance) or one the host created.</summary>
-internal sealed class Tag(WasmTagType type) : IWasmTag
+internal sealed class Tag(WasmTagType type, Rtt rtt) : IWasmTag
 {
     public WasmTagType Type { get; } = type;
+
+    /// <summary>The run-time type of the tag's function type: tags import by equivalent types (canonical keys).</summary>
+    internal Rtt Rtt { get; } = rtt;
 
     public WasmExternType ExternType => Type;
 }
@@ -292,7 +383,7 @@ internal sealed class HostThunk(WasmFunctionType type, WasmHostCallback callback
             throw new InvalidOperationException($"The host function returned {value.Type} where {type} is declared.");
         }
 
-        return Values.ToClr(value, type);
+        return Values.ToClr(value, type, null);
     }
 }
 
@@ -310,11 +401,11 @@ internal static class Values
     };
 
     /// <summary>The CLR value of compiled code for a value of the type (checked): a boxed number or v128, or the reference.</summary>
-    public static object? ToClr(WasmValue value, WasmValueType type)
+    public static object? ToClr(WasmValue value, WasmValueType type, Rtt[]? types)
     {
         if (type.IsReference)
         {
-            return ToReference(value, type);
+            return ToReference(value, type, types);
         }
 
         if (type.Kind == WasmValueKind.V128)
@@ -345,7 +436,12 @@ internal static class Values
         _ => WasmValue.Reference(type, value),
     };
 
-    public static object? ToReference(WasmValue value, WasmValueType type)
+    /// <summary>
+    /// A reference value from the host: it must have the type, be null only for a nullable type, and be a value of that
+    /// type (a function of this engine for func, a GC object of this engine for eq, i31, struct, array and concrete types,
+    /// whose concrete types are in <paramref name="types"/>; any object for extern and any).
+    /// </summary>
+    public static object? ToReference(WasmValue value, WasmValueType type, Rtt[]? types)
     {
         if (value.Type != type)
         {
@@ -353,17 +449,16 @@ internal static class Values
         }
 
         var reference = value.AsReference();
-        if (type.Heap.Kind == WasmHeapKind.Func && reference is not null and not WasmFunction)
+        if (reference is null)
         {
-            throw new ArgumentException("A function reference must be a function of this engine.", nameof(value));
+            return type.Nullable ? null : throw new ArgumentException($"Null is not a value of {type}.", nameof(value));
         }
 
-        if (type.Heap.Kind == WasmHeapKind.Exn && reference is not null and not WasmTagException)
-        {
-            throw new ArgumentException("An exception reference must be a WebAssembly exception.", nameof(value));
-        }
-
-        return reference;
+        var heap = type.Heap;
+        var ok = heap.Kind == WasmHeapKind.Concrete
+            ? types is not null && heap.TypeIndex < types.Length && Ops.Test(reference, (int)heap.Kind, types[heap.TypeIndex], false)
+            : heap.Kind == WasmHeapKind.Func ? reference is WasmFunction : Ops.Test(reference, (int)heap.Kind, null, false);
+        return ok ? reference : throw new ArgumentException($"The reference is not a value of {type} of this engine.", nameof(value));
     }
 
     public static WasmValue[] Unpack(IReadOnlyList<WasmValueType> types, object? result)

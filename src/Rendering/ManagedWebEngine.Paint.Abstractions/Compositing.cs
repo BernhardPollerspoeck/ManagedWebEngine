@@ -27,7 +27,7 @@ public sealed record DrawSurface(SurfaceId Surface, Rect Destination) : DisplayI
 
 /// <summary>
 /// A layer of a frame: its own items (in the coordinates of the items around its <see cref="DrawLayer"/>) and its properties.
-/// The compositor draws it as <see cref="Clip"/>, then <see cref="Transform"/>, then <see cref="Backdrop"/>, then
+/// The compositor draws it as <see cref="Clip"/>, then <see cref="Transform"/> (or <see cref="Transform3D"/>), then <see cref="Backdrop"/>, then
 /// <see cref="BlendMode"/>, <see cref="Opacity"/> and <see cref="Filter"/> around its items; a property change needs no
 /// new paint of the items.
 /// </summary>
@@ -38,6 +38,12 @@ public sealed record CompositorLayer(LayerId Id, IReadOnlyList<DisplayItem> Item
 
     /// <summary>Null: not transformed.</summary>
     public Matrix2D? Transform { get; init; }
+
+    /// <summary>
+    /// A 3D transform (#1240), drawn as <see cref="PushTransform3D"/> instead of <see cref="Transform"/> when set; null: the
+    /// layer's transform is 2D or none.
+    /// </summary>
+    public Matrix3D? Transform3D { get; init; }
 
     /// <summary>From 0 to 1; below 1 the layer's items are grouped and blended with this opacity.</summary>
     public float Opacity { get; init; } = 1;

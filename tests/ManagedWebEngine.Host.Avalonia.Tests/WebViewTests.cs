@@ -14,8 +14,10 @@ using ManagedWebEngine.TestDoubles;
 namespace ManagedWebEngine.Host.Avalonia.Tests;
 
 /// <summary>
-/// The web view in a headless window against the scripted engine connection: the messages it sends, its history state,
-/// its events and zoom. The engine's messages go through the connection, so the view's own read loop handles them.
+/// The web view as the Avalonia wrapper of its core, in a headless window against the scripted engine connection: the page
+/// surface's size, its Avalonia properties and forwarded events, the crash page, the clipboard, the automation peers, the
+/// focus proxy and the input mapping. The core's own logic (history, link and navigation decisions, zoom, frames, crash
+/// state) is tested without a UI framework in tests/ManagedWebEngine.Host.Core.Tests.
 /// </summary>
 public sealed class WebViewTests
 {
@@ -93,145 +95,6 @@ public sealed class WebViewTests
     });
 
     [Fact]
-    public Task Every_message_of_the_page_is_passed_on_and_other_pages_are_not() => Run((view, engine) =>
-    {
-        var received = new List<EngineMessage>();
-        view.EngineMessageReceived += (_, message) => received.Add(message);
-
-        engine.Deliver(new DomDocumentReplaced(new PageId(2)));
-        engine.Deliver(new DomChildren(Page, 7, 0, [], []));
-        engine.Deliver(new TitleChanged(Page, "Passed on"));
-        Pump(() => view.Title == "Passed on");
-
-        Assert.Equal([typeof(DomChildren), typeof(TitleChanged)], received.Select(m => m.GetType()));
-    });
-
-    [Fact]
-    public Task A_clicked_link_navigates_unless_a_handler_takes_it() => Run((view, engine) =>
-    {
-        var clicked = new List<string>();
-        view.LinkClicked += (_, e) =>
-        {
-            clicked.Add(e.Url);
-            e.Handled = e.Url.StartsWith("mailto:", StringComparison.Ordinal);
-        };
-
-        engine.Deliver(new LinkClicked(Page, "https://start.test/next.html"));
-        Pump(() => clicked.Count == 1);
-        Assert.Equal("https://start.test/next.html", LastNavigate(engine).Url);
-        Assert.Equal(["https://start.test/", "https://start.test/next.html"], view.History.Entries);
-        Assert.True(view.CanGoBack);
-
-        var sent = engine.Sent.Count;
-        engine.Deliver(new LinkClicked(Page, "mailto:someone@a.test"));
-        Pump(() => clicked.Count == 2);
-        Assert.Equal(sent, engine.Sent.Count);
-        Assert.Equal("https://start.test/next.html", view.Source);
-        Assert.Equal(2, view.History.Entries.Count);
-    });
-
-    [Fact]
-    public Task Continue_anyway_on_the_warning_page_goes_on_unless_a_handler_takes_it() => Run((view, engine) =>
-    {
-        var requested = new List<string>();
-        view.UnsafeUrlContinueRequested += (_, e) =>
-        {
-            requested.Add(e.Url);
-            e.Handled = e.Threat == UrlThreat.Phishing;
-        };
-
-        engine.Deliver(new UnsafeUrlContinueRequested(Page, "https://bad.test/", UrlThreat.Malware));
-        Pump(() => engine.Sent.OfType<ContinueToUnsafeUrl>().Any());
-        Assert.Equal(new ContinueToUnsafeUrl(Page, "https://bad.test/"), engine.Sent.OfType<ContinueToUnsafeUrl>().Single());
-
-        engine.Deliver(new UnsafeUrlContinueRequested(Page, "https://phish.test/", UrlThreat.Phishing));
-        Pump(() => requested.Count == 2);
-        Assert.Single(engine.Sent.OfType<ContinueToUnsafeUrl>());
-        Assert.Equal(["https://bad.test/", "https://phish.test/"], requested);
-    });
-
-    [Fact]
-    public Task Back_to_safety_goes_back_when_the_history_allows_it_and_otherwise_replaces_the_entry_with_about_blank() => Run((view, engine) =>
-    {
-        // The flagged page is the first entry: nothing to go back to, so about:blank takes its place.
-        engine.Deliver(new UnsafeUrlBackRequested(Page, "https://start.test/"));
-        Pump(() => LastNavigate(engine).Url == "about:blank");
-        Assert.Equal(["about:blank"], view.History.Entries);
-        Assert.False(view.CanGoBack);
-
-        view.Navigate("https://bad.test/");
-        Pump(() => view.CanGoBack);
-        engine.Deliver(new UnsafeUrlBackRequested(Page, "https://bad.test/"));
-        Pump(() => !view.CanGoBack);
-        Assert.Equal("about:blank", LastNavigate(engine).Url);
-        Assert.Equal(["about:blank", "https://bad.test/"], view.History.Entries);
-    });
-
-    [Fact]
-    public Task Push_state_and_back_follow_in_the_history_and_address_and_go_back_with_popstate() => Run((view, engine) =>
-    {
-        // The page pushed an entry with state, then replaced it: no load, the address follows.
-        var navigations = engine.Sent.OfType<Navigate>().Count();
-        engine.Deliver(new HistoryEntryChanged(Page, "https://start.test/p1", "{\"n\":1}", false));
-        engine.Deliver(new HistoryEntryChanged(Page, "https://start.test/p1?x", "{\"n\":2}", true));
-        Pump(() => view.Source == "https://start.test/p1?x");
-        Assert.Equal(["https://start.test/", "https://start.test/p1?x"], view.History.Entries);
-        Assert.True(view.CanGoBack);
-        Assert.Equal(new SetHistoryLength(Page, 2), engine.Sent.OfType<SetHistoryLength>().Last());
-
-        // Back (the page's history.back()) goes to the first entry of the same document: popstate without state, no load.
-        engine.Deliver(new HistoryTraversalRequested(Page, -1));
-        Pump(() => view.Source == "https://start.test/");
-        Assert.Equal(new PopState(Page, "https://start.test/", null), engine.Sent.OfType<PopState>().Last());
-        view.GoForward();
-        Assert.Equal(new PopState(Page, "https://start.test/p1?x", "{\"n\":2}"), engine.Sent.OfType<PopState>().Last());
-        Assert.Equal(navigations, engine.Sent.OfType<Navigate>().Count());
-
-        // location.assign loads a new document; back from it to a pushed entry of the old document loads that document.
-        engine.Deliver(new NavigationRequested(Page, "https://other.test/", false));
-        Pump(() => LastNavigate(engine).Url == "https://other.test/");
-        view.GoBack();
-        Assert.Equal("https://start.test/p1?x", LastNavigate(engine).Url);
-
-        // location.replace replaces the current entry.
-        engine.Deliver(new NavigationRequested(Page, "https://start.test/replaced", true));
-        Pump(() => LastNavigate(engine).Url == "https://start.test/replaced");
-        Assert.Equal(["https://start.test/", "https://start.test/replaced", "https://other.test/"], view.History.Entries);
-    });
-
-    [Fact]
-    public Task After_going_back_a_pushed_entry_drops_the_forward_entries_and_the_engine_gets_the_length_again() => Run((view, engine) =>
-    {
-        // Entries A, B, C of one document (pushState), then back to B and pushState(D): C goes, the length stays 3, and the
-        // engine (which counted D on top) is told 3 again.
-        engine.Deliver(new HistoryEntryChanged(Page, "https://start.test/b", null, false));
-        engine.Deliver(new HistoryEntryChanged(Page, "https://start.test/c", null, false));
-        Pump(() => view.Source == "https://start.test/c");
-        engine.Deliver(new HistoryTraversalRequested(Page, -1));
-        Pump(() => view.Source == "https://start.test/b");
-        var sent = engine.Sent.Count;
-
-        engine.Deliver(new HistoryEntryChanged(Page, "https://start.test/d", "{\"d\":1}", false));
-        Pump(() => view.Source == "https://start.test/d");
-
-        Assert.Equal(["https://start.test/", "https://start.test/b", "https://start.test/d"], view.History.Entries);
-        Assert.Equal(new SetHistoryLength(Page, 3), Assert.Single(engine.Sent.Skip(sent).OfType<SetHistoryLength>()));
-        Assert.False(view.CanGoForward);
-    });
-
-    [Fact]
-    public Task A_submitted_form_navigates_with_its_method_and_body_into_a_new_history_entry() => Run((view, engine) =>
-    {
-        engine.Deliver(new FormSubmitted(Page, "https://start.test/echo", "POST", [97, 61, 49], "application/x-www-form-urlencoded"));
-        Pump(() => LastNavigate(engine).Url == "https://start.test/echo");
-
-        var navigate = LastNavigate(engine);
-        Assert.Equal(("POST", "a=1", "application/x-www-form-urlencoded"),
-            (navigate.Method, System.Text.Encoding.ASCII.GetString(navigate.Body!), navigate.ContentType));
-        Assert.Equal(["https://start.test/", "https://start.test/echo"], view.History.Entries);
-    });
-
-    [Fact]
     public Task Zoom_scales_the_device_scale_sent_and_keeps_the_viewport_in_device_pixels() => Run((view, engine) =>
     {
         var created = Assert.IsType<CreatePage>(engine.Sent[0]);
@@ -250,48 +113,6 @@ public sealed class WebViewTests
         var sent = engine.Sent.Count;
         view.ZoomFactor = 0.2;
         Assert.Equal(sent, engine.Sent.Count);
-    });
-
-    [Fact]
-    public Task Zoom_keeps_the_scroll_position_proportionally() => Run((view, engine) =>
-    {
-        engine.Deliver(new DocumentSizeChanged(Page, 400, 2000));
-        engine.Deliver(new ScrollPositionChanged(Page, 0, 500));
-        var before = engine.DeliverFrame(Page, 1, 1, new byte[4]);
-        Pump(() => engine.Sent.Contains(new FrameAck(Page, before.FrameId)));
-
-        view.ZoomFactor = 2;
-        // A frame still at the old scale changes nothing; the first one at the new scale brings the new document height.
-        var old = engine.DeliverFrame(Page, 1, 1, new byte[4]);
-        Pump(() => engine.Sent.Contains(new FrameAck(Page, old.FrameId)));
-        Assert.Empty(engine.Sent.OfType<ScrollTo>());
-
-        engine.Deliver(new DocumentSizeChanged(Page, 200, 3000));
-        var zoomed = engine.DeliverFrame(Page, 1, 1, new byte[4], deviceScale: 2);
-        Pump(() => engine.Sent.OfType<ScrollTo>().Any());
-
-        Assert.Equal(new ScrollTo(Page, 0, 750), Assert.Single(engine.Sent.OfType<ScrollTo>()));
-        Assert.Contains(new FrameAck(Page, zoomed.FrameId), engine.Sent);
-        Assert.Equal(zoomed, view.LastFrame);
-    });
-
-    [Fact]
-    public Task Reload_stop_and_engine_faults() => Run((view, engine) =>
-    {
-        string? error = null;
-        view.Error += (_, e) => error = e.Message;
-
-        view.Reload();
-        Assert.IsType<Reload>(engine.Sent[^1]);
-        view.Stop();
-        Assert.Equal(new Stop(Page), engine.Sent[^1]);
-        Assert.False(view.IsLoading);
-
-        view.Reload();
-        engine.Deliver(new EngineFault(Page, "boom"));
-        Pump(() => error is not null);
-        Assert.Contains("boom", error);
-        Assert.False(view.IsLoading);
     });
 
     [Fact]
@@ -316,20 +137,6 @@ public sealed class WebViewTests
         Assert.False(view.IsCrashed);
         Assert.False(reload.IsEffectivelyVisible);
     });
-
-    [Fact]
-    public Task Reload_of_a_crashed_page_without_url_restarts_it_without_loading() => Run((view, engine) =>
-    {
-        engine.Deliver(new PageCrashed(Page, PageCrashReason.Exited, "The renderer process ended unexpectedly (exit code 137)."));
-        Pump(() => view.IsCrashed);
-
-        view.Reload();
-
-        Assert.IsType<Reload>(engine.Sent[^2]);
-        Assert.Equal(new SetHistoryLength(Page, 1), engine.Sent[^1]);
-        Assert.False(view.IsCrashed);
-        Assert.False(view.IsLoading);
-    }, startUrl: null);
 
     [Fact]
     public Task Copied_text_from_the_engine_goes_to_the_window_clipboard() => Run((view, engine) =>

@@ -268,7 +268,7 @@ internal sealed class ServiceWorkers : IDisposable
         {
             Referrer = registration.ScriptUrl,
         };
-        var resource = await Loader().LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(registration.ScriptUrl), abort,
+        var resource = await Loader(registration.Scope).LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(registration.ScriptUrl), abort,
             new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers }, policy).ConfigureAwait(false);
         return ToScriptResponse(resource, url);
     }
@@ -301,7 +301,7 @@ internal sealed class ServiceWorkers : IDisposable
 
         try
         {
-            var resource = await Loader(viaHttpCache).LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(url), cancellationToken,
+            var resource = await Loader(url, viaHttpCache).LoadAsync(url, RequestDestination.Other, CookieContext.Subresource(url), cancellationToken,
                 new DocumentRequest("GET", [], null) { Headers = [new("Service-Worker", "script")] }, client: client).ConfigureAwait(false);
             return resource.Status is >= 200 and < 300 ? System.Text.Encoding.UTF8.GetString(resource.Body) : null;
         }
@@ -347,8 +347,24 @@ internal sealed class ServiceWorkers : IDisposable
     /// A loader for one request of the workers: a loader's own state (its preflight cache) is not safe for concurrent use,
     /// and the workers' requests come from several threads at once.
     /// </summary>
-    private ResourceLoader Loader(bool viaHttpCache = true) =>
-        new(Services.Http, Services.Cookies, viaHttpCache ? Services.HttpCache : null, Services.LoadFilesThroughHttp);
+    /// <param name="site">The URL whose site decides the identity (#1274): the registration's scope, or the script's URL.</param>
+    private ResourceLoader Loader(Url site, bool viaHttpCache = true)
+    {
+        var identity = Sites.SiteOf(site) is { } name && _maskSites.Contains(name)
+            ? UserAgents.Masked(Services.UserAgent)
+            : UserAgents.Own(Services.UserAgent);
+        return new(Services.Http, Services.Cookies, viaHttpCache ? Services.HttpCache : null, Services.LoadFilesThroughHttp)
+        {
+            UserAgent = (_, _) => identity.UserAgent,
+        };
+    }
+
+    // The engine-wide mask list (#1274); replaced as a whole, read from the workers' threads.
+    private volatile HashSet<string> _maskSites = new(StringComparer.Ordinal);
+
+    /// <summary>The host's mask list: a worker's requests carry the masked identity while the site of its scope is on it.</summary>
+    public void SetUserAgentMasks(IEnumerable<string> sites) =>
+        _maskSites = new HashSet<string>(sites.Select(site => site.Trim().TrimEnd('.').ToLowerInvariant()), StringComparer.Ordinal);
 
     private ServiceWorkerRegistration? MatchLocked(Url url)
     {

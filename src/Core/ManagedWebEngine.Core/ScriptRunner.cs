@@ -6,6 +6,7 @@ using ManagedWebEngine.Html;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Script;
 using ManagedWebEngine.Security;
+using ManagedWebEngine.Wasm;
 
 namespace ManagedWebEngine.Core;
 
@@ -22,6 +23,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
 {
     private readonly IScriptRealm _realm;
     private readonly IScriptEngine _engine;
+    private readonly IWasmEngine? _wasm;
     private readonly BrowsingContext? _context;
     private readonly Func<string, Task<ScriptSource?>> _loadScript;
     private readonly DedicatedWorker? _worker;
@@ -36,6 +38,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     private readonly Func<string, TimeSpan?, ScriptSource?> _loadModule;
     private readonly Func<ScriptRequest, CancellationToken, Task<ScriptResponse>> _fetch;
     private readonly Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? _connectWebSocket;
+    private readonly Func<ScriptRequest, Func<int, string?, Stream, CancellationToken, Task>, CancellationToken, Task>? _fetchStream;
     private readonly Queue<ScriptCallback> _microtasks = new();
     private readonly Dictionary<int, ScriptTimer> _timers = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -65,6 +68,10 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     /// A script's WebSocket connection (URL, subprotocols) through the page's proxy with its cookies; faults for a failed
     /// connection. Null: every connection fails.
     /// </param>
+    /// <param name="fetchStream">
+    /// An EventSource's request through the page's loader (#1247): the callback gets the final response's status,
+    /// Content-Type and open body while the server sends it; faults for a network error. Null: every such request fails.
+    /// </param>
     public ScriptRunner(IScriptEngine engine, Document document, IHtmlParser htmlParser, ICssParser cssParser, IStyleEngine styleEngine,
         ScriptLimits limits,
         Action<ConsoleLevel, string, string, int> console,
@@ -73,9 +80,13 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         Func<string, Task<ScriptSource?>> loadScript,
         BrowsingContext? context = null, DedicatedWorker? worker = null,
         Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null,
-        IScriptDebugHost? debugger = null, bool ownerIsSecure = true)
+        IScriptDebugHost? debugger = null, bool ownerIsSecure = true,
+        Func<ScriptRequest, Func<int, string?, Stream, CancellationToken, Task>, CancellationToken, Task>? fetchStream = null,
+        IWasmEngine? wasm = null, bool crossOriginIsolated = false)
     {
+        _fetchStream = fetchStream;
         _engine = engine;
+        _wasm = wasm;
         _loadScript = loadScript;
         _worker = worker;
         _context = context;
@@ -90,6 +101,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         _resolveModule = resolveModule;
         _loadModule = loadModule;
         IsSecureContext = SecureContextOf(document.Url, context, ownerIsSecure);
+        IsCrossOriginIsolated = crossOriginIsolated && IsSecureContext;
         _realm = engine.CreateRealm(new ScriptRealmOptions(document.Url.Href, this)
         {
             Limits = limits,
@@ -98,8 +110,12 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
             Cancellation = worker?.Cancellation ?? default,
             Debugger = debugger,
             SecureContext = IsSecureContext,
+            CrossOriginIsolated = IsCrossOriginIsolated,
         });
     }
+
+    /// <summary>Whether the realm is cross-origin isolated (COOP and COEP, <c>SharedArrayBuffer</c>); a worker's runner inherits it from here.</summary>
+    public bool IsCrossOriginIsolated { get; }
 
     /// <summary>Whether the realm is a secure context (it has <c>crypto.subtle</c>); a worker's runner inherits it from here.</summary>
     public bool IsSecureContext { get; }
@@ -431,11 +447,11 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     /// Runs a request's completion as a task of its own on the engine thread once the request is done (the awaits return to
     /// the engine thread), then a microtask checkpoint. Nobody waits for it: a page is complete without its pending requests.
     /// </summary>
-    private async Task CompleteFetchAsync(Task<ScriptResponse> task, ScriptCallback completion)
+    private async Task CompleteFetchAsync(Task task, ScriptCallback completion)
     {
         // Never inline, also for a request that failed at once: the completion runs after the script that started it.
         await Task.Yield();
-        await ((Task)task).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
         if (_disposed)
         {
             return;
@@ -477,6 +493,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         _timers.Clear();
         _microtasks.Clear();
         CloseWebSockets();
+        CloseBroadcastChannels();
         _realm.Dispose();
     }
 
@@ -557,6 +574,12 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         if (result.Error is { } error)
         {
             var text = error.Kind == ScriptErrorKind.Limit ? error.Message : $"Uncaught {error.Message}";
+            // A WebAssembly trap shows the stack of the call that trapped (#1253).
+            if (error.Name == "RuntimeError" && error.Stack is { Length: > 0 } stack)
+            {
+                text += "\n" + stack.TrimEnd();
+            }
+
             _console(ConsoleLevel.Error, text, error.Url, error.Line);
             _worker?.ReportError(error with { Message = text });
         }

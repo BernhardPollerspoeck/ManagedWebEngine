@@ -77,7 +77,9 @@ public static class AccessibleNames
             case "textbox":
                 return element.TextContent ?? string.Empty;
             case "combobox" or "listbox" when element.IsHtml && element.LocalName == "select":
-                return role == "combobox" ? AccessibilityTreeBuilder.Collapse(SelectedOption(element)?.TextContent ?? "") : "";
+                return role == "combobox"
+                    ? AccessibilityTreeBuilder.Collapse(SelectedOptions(element).FirstOrDefault()?.TextContent ?? "")
+                    : "";
             case "slider" or "spinbutton" or "progressbar" or "meter" or "scrollbar":
                 return element.GetAttribute("aria-valuetext") ?? element.GetAttribute("aria-valuenow")
                     ?? element.GetAttribute("value") ?? string.Empty;
@@ -307,16 +309,26 @@ public static class AccessibleNames
         _ => null,
     };
 
-    private static Element? SelectedOption(Element select)
+    /// <summary>
+    /// The selected options of a select: their selectedness once Core created the form states (a user's choice), else the
+    /// selected attributes. A drop-down has exactly one: the last selected, else the first enabled option.
+    /// </summary>
+    internal static List<Element> SelectedOptions(Element select)
     {
-        var options = Descendants(select).Where(e => e.IsHtml && e.LocalName == "option").ToList();
-        return options.FirstOrDefault(o => o.HasAttribute("selected")) ?? options.FirstOrDefault();
-    }
+        var options = FormValidation.Options(select);
+        var selected = options.Where(FormControlState.IsSelected).ToList();
+        if (!FormValidation.IsDropDown(select))
+        {
+            return selected;
+        }
 
-    private static IEnumerable<Element> SelectedOptions(Element select) =>
-        select.HasAttribute("multiple")
-            ? Descendants(select).Where(e => e.IsHtml && e.LocalName == "option" && e.HasAttribute("selected"))
-            : SelectedOption(select) is { } option ? [option] : [];
+        if (selected.Count > 0)
+        {
+            return [selected[^1]];
+        }
+
+        return options.FirstOrDefault(o => !FormValidation.IsDisabled(o)) is { } first ? [first] : [];
+    }
 
     private static IEnumerable<Element> Descendants(Element element)
     {

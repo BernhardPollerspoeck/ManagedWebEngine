@@ -29,4 +29,20 @@ public static class Sites
         var hostB = b.Host.TrimEnd('.');
         return hostA == hostB || (PublicSuffixes.RegistrableDomain(hostA) is { } domain && domain == PublicSuffixes.RegistrableDomain(hostB));
     }
+
+    /// <summary>
+    /// The scheme-less site of an http, https, ws or wss URL (#1274, the mask list's entries): its registrable domain, or the
+    /// host itself where it has none (an IP address, localhost); lower case, without a trailing dot. Null for other schemes.
+    /// </summary>
+    public static string? SiteOf(Url url)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        if (url.Scheme is not ("http" or "https" or "ws" or "wss") || url.Host.Length == 0)
+        {
+            return null;
+        }
+
+        var host = url.Host.TrimEnd('.').ToLowerInvariant();
+        return PublicSuffixes.RegistrableDomain(host) ?? host;
+    }
 }

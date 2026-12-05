@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Collections.Specialized;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
@@ -6,6 +6,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using ManagedWebEngine.Host.DevTools;
 
 namespace ManagedWebEngine.Host.Avalonia.DevTools;
 
@@ -24,8 +25,6 @@ public sealed partial class DevToolsView
     private readonly StackPanel _requestDetail = new() { Margin = new Thickness(6) };
     private readonly ComboBox _typeFilter = new() { Margin = new Thickness(4), ItemsSource = TypeFilters, SelectedIndex = 0 };
     private readonly CheckBox _preserveLog = new() { Content = "Preserve log", Margin = new Thickness(4) };
-    private readonly Dictionary<long, NetworkRow> _rows = [];
-    private long _bodyRequest;
 
     internal ListBox Requests => _requests;
 
@@ -37,19 +36,53 @@ public sealed partial class DevToolsView
 
     private Control CreateNetwork()
     {
+        var network = _inspector.Network;
         var clear = new Button { Content = "Clear", Margin = new Thickness(4) };
-        clear.Click += (_, _) => ClearNetwork();
+        clear.Click += (_, _) => network.Clear();
         _typeFilter.SelectionChanged += (_, _) =>
-        {
-            foreach (var row in _rows.Values)
-            {
-                row.Item.IsVisible = ShowsType(row.Type);
-            }
-        };
+            network.TypeFilter = _typeFilter.SelectedIndex <= 0 ? null : (NetworkResourceType)(_typeFilter.SelectedIndex - 1);
+        _preserveLog.IsCheckedChanged += (_, _) => network.PreserveLog = _preserveLog.IsChecked == true;
         _requests.SelectionChanged += (_, _) =>
         {
-            _bodyRequest = 0;
-            ShowRequestDetail();
+            var row = _requests.SelectedItem is ListBoxItem { Tag: long id } ? network.Rows.FirstOrDefault(r => r.Started.NetworkRequestId == id) : null;
+            if (row != network.SelectedRow)
+            {
+                network.SelectedRow = row;
+            }
+        };
+        network.PropertyChanged += (_, e) =>
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(NetworkModel.TypeFilter):
+                    foreach (var item in _requests.Items.OfType<ListBoxItem>())
+                    {
+                        item.IsVisible = network.Rows.FirstOrDefault(r => r.Started.NetworkRequestId == (long)item.Tag!) is not { } row || network.Shows(row);
+                    }
+
+                    break;
+                case nameof(NetworkModel.SelectedRow):
+                    ShowRequestDetail();
+                    break;
+            }
+        };
+        network.Rows.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is { } added)
+            {
+                foreach (NetworkRequestRow row in added)
+                {
+                    _requests.Items.Add(RowItem(row));
+                }
+            }
+            else
+            {
+                _requests.Items.Clear();
+                foreach (var row in network.Rows)
+                {
+                    _requests.Items.Add(RowItem(row));
+                }
+            }
         };
         ShowRequestDetail();
 
@@ -78,120 +111,66 @@ public sealed partial class DevToolsView
         return grid;
     }
 
-    private void HandleNetworkMessage(EngineMessage message)
+    /// <summary>The list item of a request; it follows the request's messages.</summary>
+    private ListBoxItem RowItem(NetworkRequestRow row)
     {
-        switch (message)
+        var item = new ListBoxItem
         {
-            case NavigationStarted when _preserveLog.IsChecked != true:
-                ClearNetwork();
-                break;
-
-            case NetworkRequestStarted started:
-                var added = new NetworkRow(started);
-                _rows[started.NetworkRequestId] = added;
-                added.Item.IsVisible = ShowsType(started.Type);
-                _requests.Items.Add(added.Item);
-                break;
-
-            case NetworkResponseReceived response when _rows.TryGetValue(response.NetworkRequestId, out var row):
-                row.Response = response;
-                row.Update();
-                RefreshDetail(row);
-                break;
-
-            case NetworkRequestFinished finished when _rows.TryGetValue(finished.NetworkRequestId, out var row):
-                row.Finished = finished;
-                row.Update();
-                RefreshDetail(row);
-                break;
-
-            case NetworkRequestFailed failed when _rows.TryGetValue(failed.NetworkRequestId, out var row):
-                row.Failed = failed;
-                row.Update();
-                RefreshDetail(row);
-                break;
-
-            case ResponseBody body when body.RequestId == _bodyRequest && SelectedRow() is { } selected
-                && selected.Started.NetworkRequestId == body.NetworkRequestId:
-                selected.Body = body;
+            Tag = row.Started.NetworkRequestId,
+            Padding = new Thickness(8, 1, 4, 1),
+            Content = Row("", "", "", "", "", ""),
+            IsVisible = _inspector.Network.Shows(row),
+        };
+        ToolTip.SetTip(item, row.Started.Url);
+        UpdateRow(item, row);
+        row.PropertyChanged += (_, _) =>
+        {
+            UpdateRow(item, row);
+            if (_inspector.Network.SelectedRow == row)
+            {
                 ShowRequestDetail();
-                break;
-        }
+            }
+        };
+        return item;
     }
 
-    private bool ShowsType(NetworkResourceType type) => _typeFilter.SelectedIndex <= 0 || (int)type == _typeFilter.SelectedIndex - 1;
-
-    private NetworkRow? SelectedRow() =>
-        _requests.SelectedItem is ListBoxItem { Tag: long id } ? _rows.GetValueOrDefault(id) : null;
-
-    private void RefreshDetail(NetworkRow row)
+    private static void UpdateRow(ListBoxItem item, NetworkRequestRow row)
     {
-        if (SelectedRow() == row)
+        var cells = ((Grid)item.Content!).Children.OfType<TextBlock>().ToArray();
+        cells[0].Text = row.Name;
+        cells[1].Text = row.Started.Method;
+        cells[2].Text = row.Status;
+        cells[3].Text = row.TypeText;
+        cells[4].Text = row.SizeText;
+        cells[5].Text = row.TimeText;
+        foreach (var cell in cells)
         {
-            ShowRequestDetail();
+            if (row.IsError)
+            {
+                cell.Foreground = ErrorBrush;
+            }
+            else
+            {
+                cell.ClearValue(TextBlock.ForegroundProperty);
+            }
         }
-    }
-
-    private void ClearNetwork()
-    {
-        _requests.Items.Clear();
-        _rows.Clear();
-        _bodyRequest = 0;
-        ShowRequestDetail();
     }
 
     private void ShowRequestDetail()
     {
         _requestDetail.Children.Clear();
-        if (SelectedRow() is not { } row)
+        if (_inspector.Network.SelectedRow is not { } row)
         {
             _requestDetail.Children.Add(new TextBlock { Text = "Select a request to see its headers and response.", Foreground = MutedBrush });
             return;
         }
 
-        if (row.Finished is not null && row.Body is null && _bodyRequest == 0)
+        foreach (var (section, lines) in row.Details())
         {
-            _bodyRequest = ++_nextRequest;
-            Send(new GetResponseBody(Page, _bodyRequest, row.Started.NetworkRequestId));
-        }
-
-        _requestDetail.Children.Add(Heading("General"));
-        AddDetail("Request URL", row.Started.Url);
-        AddDetail("Request method", row.Started.Method);
-        if (row.Response is { } response)
-        {
-            AddDetail("Status", $"{response.Status} {response.StatusText}".TrimEnd());
-            if (response.Url != row.Started.Url)
+            _requestDetail.Children.Add(Heading(section));
+            foreach (var (name, value) in lines)
             {
-                AddDetail("Final URL", response.Url);
-            }
-        }
-
-        if (row.Failed is { } failed)
-        {
-            AddDetail("Error", failed.Error);
-        }
-
-        AddDetail("Type", row.Started.Type.ToString());
-        if (row.Started.Initiator.Length > 0)
-        {
-            AddDetail("Initiator", row.Started.Initiator);
-        }
-
-        if (row.Finished is { } finished)
-        {
-            _requestDetail.Children.Add(Heading("Timing"));
-            AddDetail("Waiting (TTFB)", Milliseconds(finished.WaitMs));
-            AddDetail("Content download", Milliseconds(finished.DurationMs - finished.WaitMs));
-            AddDetail("Total", Milliseconds(finished.DurationMs));
-        }
-
-        if (row.Response is { Headers.Length: > 0 } withHeaders)
-        {
-            _requestDetail.Children.Add(Heading("Response headers"));
-            foreach (var header in withHeaders.Headers)
-            {
-                AddDetail(header.Name, header.Value);
+                AddDetail(name, value);
             }
         }
 
@@ -253,84 +232,5 @@ public sealed partial class DevToolsView
         }
 
         return grid;
-    }
-
-    /// <summary>"512 B", "1.5 kB", "2.3 MB".</summary>
-    internal static string Size(long bytes) => bytes switch
-    {
-        < 1000 => bytes.ToString(CultureInfo.InvariantCulture) + " B",
-        < 1000 * 1000 => (bytes / 1000d).ToString("0.#", CultureInfo.InvariantCulture) + " kB",
-        _ => (bytes / 1000d / 1000d).ToString("0.#", CultureInfo.InvariantCulture) + " MB",
-    };
-
-    private static string Milliseconds(float ms) => Math.Max(0, ms).ToString("0", CultureInfo.InvariantCulture) + " ms";
-
-    /// <summary>A request of the table: its messages so far and its row.</summary>
-    private sealed class NetworkRow
-    {
-        public NetworkRow(NetworkRequestStarted started)
-        {
-            Started = started;
-            Item = new ListBoxItem { Tag = started.NetworkRequestId, Padding = new Thickness(8, 1, 4, 1), Content = Row("", "", "", "", "", "") };
-            ToolTip.SetTip(Item, started.Url);
-            Update();
-        }
-
-        public NetworkRequestStarted Started { get; }
-
-        public NetworkResponseReceived? Response { get; set; }
-
-        public NetworkRequestFinished? Finished { get; set; }
-
-        public NetworkRequestFailed? Failed { get; set; }
-
-        public ResponseBody? Body { get; set; }
-
-        public NetworkResourceType Type => Started.Type;
-
-        public ListBoxItem Item { get; }
-
-        public void Update()
-        {
-            var cells = ((Grid)Item.Content!).Children.OfType<TextBlock>().ToArray();
-            cells[0].Text = Name(Started.Url);
-            cells[1].Text = Started.Method;
-            cells[2].Text = Failed is { } failed ? (failed.Cancelled ? "(canceled)" : "(failed)")
-                : Response is { } response ? response.Status.ToString(CultureInfo.InvariantCulture) : "(pending)";
-            cells[3].Text = Type.ToString().ToLowerInvariant();
-            cells[4].Text = Finished is { } finished ? Size(finished.Size) : "";
-            cells[5].Text = Finished is { } done ? Milliseconds(done.DurationMs) : Failed is { } f ? Milliseconds(f.DurationMs) : "";
-            var bad = Failed is not null || Response is { Status: >= 400 };
-            foreach (var cell in cells)
-            {
-                if (bad)
-                {
-                    cell.Foreground = ErrorBrush;
-                }
-                else
-                {
-                    cell.ClearValue(TextBlock.ForegroundProperty);
-                }
-            }
-        }
-
-        /// <summary>The URL's last path segment with its query ("app.js?v=2"), the host for "/" ("site.test").</summary>
-        private static string Name(string url)
-        {
-            if (url.StartsWith("data:", StringComparison.Ordinal))
-            {
-                return url.Length > 40 ? url[..40] + "…" : url;
-            }
-
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-            {
-                return url;
-            }
-
-            var path = uri.AbsolutePath.TrimEnd('/');
-            var slash = path.LastIndexOf('/');
-            var name = slash >= 0 && slash < path.Length - 1 ? path[(slash + 1)..] : uri.IsFile ? uri.LocalPath : uri.Host;
-            return name + uri.Query;
-        }
     }
 }

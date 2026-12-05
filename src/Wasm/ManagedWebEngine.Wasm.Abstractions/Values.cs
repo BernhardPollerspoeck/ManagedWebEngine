@@ -63,6 +63,12 @@ public readonly struct WasmValue : IEquatable<WasmValue>
 
     public object? AsReference() => Kind(WasmValueKind.Ref) ? _reference : throw Mismatch(WasmValueKind.Ref);
 
+    /// <summary>
+    /// Whether the value is a null reference. A GC reference (struct, array, i31) is an opaque object of the engine: the
+    /// host may hold it, pass it back as a reference of its type and test it for null, but not look inside.
+    /// </summary>
+    public bool IsNull => Kind(WasmValueKind.Ref) ? _reference is null : throw Mismatch(WasmValueKind.Ref);
+
     /// <summary>The raw bits of a number (f32 and f64 as their bit pattern): NaN payloads stay as they are.</summary>
     public long Bits => _low;
 

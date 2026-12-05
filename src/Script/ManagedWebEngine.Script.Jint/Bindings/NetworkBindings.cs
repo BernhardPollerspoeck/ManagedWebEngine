@@ -10,7 +10,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 
 /// <summary>
 /// The network APIs of a realm with a document: fetch with Headers, Request and Response, FormData, URLSearchParams, URL,
-/// Blob and File (in memory), TextEncoder and TextDecoder, ProgressEvent, XMLHttpRequest (asynchronous only) and WebSocket
+/// Blob and File (in memory), TextEncoder and TextDecoder, ProgressEvent, XMLHttpRequest (asynchronous only), WebSocket, EventSource (#1247)
 /// with MessageEvent and CloseEvent. The
 /// interfaces are written in JavaScript (<see cref="Source"/>, on top of the DOM bindings' EventTarget, Event,
 /// AbortController and DOMException); this class gives them the few native operations: sending a request through
@@ -42,6 +42,7 @@ internal sealed class NetworkBindings
             EncodingName(args.Length > 0 ? TypeConverter.ToString(args[0]) : string.Empty) is { } name ? name : JsValue.Null));
         native.Set("decode", Function("decode", Decode));
         native.Set("openWebSocket", Function("openWebSocket", OpenWebSocket));
+        native.Set("openStream", Function("openStream", OpenStream));
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
     }
@@ -163,6 +164,57 @@ internal sealed class NetworkBindings
             return JsValue.Undefined;
         }));
         return result;
+    }
+
+    /// <summary>
+    /// openStream(url, withCredentials, lastEventId, onEvent): an EventSource's request through
+    /// <see cref="IScriptHost.FetchStream"/> (GET, Accept: text/event-stream, Last-Event-ID when not empty, credentials included
+    /// or same-origin) and returns { close() }. onEvent runs later, in the host's tasks: ("response", status, content type),
+    /// ("data", text) with the body decoded as UTF-8 across chunks, ("end") or ("error", message).
+    /// </summary>
+    private JsValue OpenStream(JsValue thisValue, JsValue[] args)
+    {
+        var headers = new List<KeyValuePair<string, string>> { new("Accept", "text/event-stream") };
+        var lastEventId = TypeConverter.ToString(args[2]);
+        if (lastEventId.Length > 0)
+        {
+            headers.Add(new("Last-Event-ID", lastEventId));
+        }
+
+        var request = new ScriptRequest("GET", TypeConverter.ToString(args[0]), headers, [],
+            TypeConverter.ToBoolean(args[1]) ? ScriptCredentials.Include : ScriptCredentials.SameOrigin);
+        var onEvent = args[3];
+        var decoder = new UTF8Encoding(false).GetDecoder();
+        var stream = _host.FetchStream(request, new JintRealm.JintCallback(JsValue.Undefined, [], null)
+        {
+            Native = arguments =>
+            {
+                var kind = (string)arguments[0]!;
+                JsValue[] values = kind switch
+                {
+                    "response" => [kind, JsNumber.Create(Convert.ToDouble(arguments[1], System.Globalization.CultureInfo.InvariantCulture)), arguments[2] is string type ? new JsString(type) : JsValue.Null],
+                    "data" => [kind, Decode(decoder, (string)arguments[1]!)],
+                    "error" => [kind, new JsString((string)arguments[1]!)],
+                    _ => [kind],
+                };
+                _engine.Call(onEvent, JsValue.Undefined, values);
+            },
+        });
+        var result = new JsObject(_engine);
+        result.Set("close", Function("close", (_, _) =>
+        {
+            stream.Close();
+            return JsValue.Undefined;
+        }));
+        return result;
+
+        static JsString Decode(Decoder decoder, string binary)
+        {
+            var bytes = Encoding.Latin1.GetBytes(binary);
+            var chars = new char[decoder.GetCharCount(bytes, flush: false)];
+            var count = decoder.GetChars(bytes, chars, flush: false);
+            return new JsString(new string(chars, 0, count));
+        }
     }
 
     /// <summary>parseUrl(input, base): the absolute URL (href), or null if it does not parse; base null for the document's URL.</summary>
@@ -1217,7 +1269,134 @@ internal sealed class NetworkBindings
             Object.defineProperty(WebSocket.prototype, name, { value, enumerable: true });
           }
 
-          for (const [C, name] of [[TextEncoder, 'TextEncoder'], [TextDecoder, 'TextDecoder'], [Blob, 'Blob'], [File, 'File'],
+          // EventSource (#1247): the stream is parsed here as it arrives (HTML, "Interpreting an event stream"); the host
+          // fetches it and decodes it as UTF-8.
+          const ES_STATES = { CONNECTING: 0, OPEN: 1, CLOSED: 2 };
+          function esConnect(es) {
+            const s = S(es);
+            Object.assign(s, { line: '', cr: false, bom: true, data: '', eventType: '', opened: false, timer: 0 });
+            const stream = native.openStream(s.url, s.withCredentials, s.lastEventId, (kind, a, b) => {
+              if (S(es).stream === stream) esEvent(es, kind, a, b);
+            });
+            s.stream = stream;
+          }
+          function esFail(es) {
+            const s = S(es);
+            s.readyState = ES_STATES.CLOSED;
+            if (s.stream) { s.stream.close(); s.stream = null; }
+            es.dispatchEvent(new Event('error'));
+          }
+          function esReconnect(es) {
+            const s = S(es);
+            if (s.stream) { s.stream.close(); s.stream = null; }
+            if (s.readyState === ES_STATES.CLOSED) return;
+            s.readyState = ES_STATES.CONNECTING;
+            es.dispatchEvent(new Event('error'));
+            if (s.readyState !== ES_STATES.CONNECTING) return;
+            s.timer = setTimeout(() => {
+              s.timer = 0;
+              if (s.readyState === ES_STATES.CONNECTING) esConnect(es);
+            }, s.retry);
+          }
+          function esEvent(es, kind, a, b) {
+            const s = S(es);
+            if (s.readyState === ES_STATES.CLOSED) return;
+            switch (kind) {
+              case 'response': {
+                const type = b === null ? '' : String(b).split(';')[0].trim().toLowerCase();
+                if (a !== 200 || type !== 'text/event-stream') { esFail(es); return; }
+                s.opened = true;
+                s.readyState = ES_STATES.OPEN;
+                es.dispatchEvent(new Event('open'));
+                return;
+              }
+              case 'data':
+                if (s.opened) esParse(es, a);
+                return;
+              case 'end':
+              case 'error':
+                // The pending data of an unfinished event is discarded.
+                esReconnect(es);
+                return;
+            }
+          }
+          function esParse(es, text) {
+            const s = S(es);
+            if (s.bom) {
+              if (text.length === 0) return;
+              if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+              s.bom = false;
+            }
+            let start = 0;
+            for (let i = 0; i < text.length; i++) {
+              const c = text.charCodeAt(i);
+              if (c === 10 && s.cr) { s.cr = false; start = i + 1; continue; }
+              s.cr = false;
+              if (c === 13 || c === 10) {
+                const line = s.line + text.slice(start, i);
+                s.line = '';
+                s.cr = c === 13;
+                start = i + 1;
+                esLine(es, line);
+                if (S(es).stream === null) return;
+              }
+            }
+            s.line += text.slice(start);
+          }
+          function esLine(es, line) {
+            const s = S(es);
+            if (line === '') { esDispatch(es); return; }
+            if (line.charCodeAt(0) === 58) return; // a comment
+            const colon = line.indexOf(':');
+            const field = colon < 0 ? line : line.slice(0, colon);
+            let value = colon < 0 ? '' : line.slice(colon + 1);
+            if (value.charCodeAt(0) === 32) value = value.slice(1);
+            switch (field) {
+              case 'event': s.eventType = value; break;
+              case 'data': s.data += value + '\n'; break;
+              case 'id': if (value.indexOf('\0') < 0) s.idBuffer = value; break;
+              case 'retry': if (/^[0-9]+$/.test(value)) s.retry = parseInt(value, 10); break;
+            }
+          }
+          function esDispatch(es) {
+            const s = S(es);
+            s.lastEventId = s.idBuffer;
+            if (s.data === '') { s.eventType = ''; return; }
+            const data = s.data.slice(0, -1);
+            const type = s.eventType === '' ? 'message' : s.eventType;
+            s.data = '';
+            s.eventType = '';
+            if (s.readyState === ES_STATES.CLOSED) return;
+            es.dispatchEvent(new MessageEvent(type, { data, origin: new URL(s.url).origin, lastEventId: s.lastEventId }));
+          }
+          class EventSource extends EventTarget {
+            constructor(url, init) {
+              if (new.target === undefined) throw new TypeError("Failed to construct 'EventSource': Please use the 'new' operator.");
+              if (arguments.length === 0) throw new TypeError("Failed to construct 'EventSource': 1 argument required, but only 0 present.");
+              super();
+              const href = native.parseUrl(String(url), null);
+              if (href === null) throw new DOMException(`Failed to construct 'EventSource': Cannot open an EventSource to '${url}'. The URL is invalid.`, 'SyntaxError');
+              state.set(this, { url: href, withCredentials: !!(init && init.withCredentials), readyState: ES_STATES.CONNECTING,
+                lastEventId: '', idBuffer: '', retry: 3000, stream: null });
+              esConnect(this);
+            }
+            get url() { return S(this).url; }
+            get withCredentials() { return S(this).withCredentials; }
+            get readyState() { return S(this).readyState; }
+            close() {
+              const s = S(this);
+              s.readyState = ES_STATES.CLOSED;
+              if (s.stream) { s.stream.close(); s.stream = null; }
+              if (s.timer) { clearTimeout(s.timer); s.timer = 0; }
+            }
+          }
+          handlerProperties(EventSource, ['open', 'message', 'error']);
+          for (const [name, value] of Object.entries(ES_STATES)) {
+            Object.defineProperty(EventSource, name, { value, enumerable: true });
+            Object.defineProperty(EventSource.prototype, name, { value, enumerable: true });
+          }
+
+          for (const [C, name] of [[EventSource, 'EventSource'], [TextEncoder, 'TextEncoder'], [TextDecoder, 'TextDecoder'], [Blob, 'Blob'], [File, 'File'],
             [URLSearchParams, 'URLSearchParams'], [URL, 'URL'], [FormData, 'FormData'], [Headers, 'Headers'], [Request, 'Request'],
             [Response, 'Response'], [ProgressEvent, 'ProgressEvent'], [XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget'],
             [XMLHttpRequestUpload, 'XMLHttpRequestUpload'], [XMLHttpRequest, 'XMLHttpRequest'], [MessageEvent, 'MessageEvent'],

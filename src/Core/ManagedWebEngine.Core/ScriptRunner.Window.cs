@@ -2,6 +2,7 @@ using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Layout;
+using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script;
 
@@ -182,7 +183,7 @@ internal sealed partial class ScriptRunner
         }
 
         var boxes = new List<PlacedBox>();
-        CollectBoxes(fragments.Root, default, default, element, boxes, inFixed: false);
+        CollectBoxes(fragments.Root, default, default, element, boxes, inFixed: false, Matrix3D.Identity);
         if (boxes.Count == 0)
         {
             return null;
@@ -216,7 +217,7 @@ internal sealed partial class ScriptRunner
             var parentBoxes = new List<PlacedBox>();
             if (offsetParent is not null)
             {
-                CollectBoxes(fragments.Root, default, default, offsetParent, parentBoxes, inFixed: false);
+                CollectBoxes(fragments.Root, default, default, offsetParent, parentBoxes, inFixed: false, Matrix3D.Identity);
             }
 
             // An offset parent body measures from the initial containing block, as browsers do.
@@ -260,23 +261,47 @@ internal sealed partial class ScriptRunner
 
     /// <summary>
     /// A box fragment of an element with its border box in document coordinates: Layout as laid out, Scrolled moved by the
-    /// scroll offsets of the scroll containers around it. InFixed: inside a fixed box, so the viewport's scroll does not move it.
+    /// scroll offsets of the scroll containers around it and mapped by the transforms on it and around it (the bounds of the
+    /// projected border box, CSSOM View). InFixed: inside a fixed box, so the viewport's scroll does not move it.
     /// </summary>
     private readonly record struct PlacedBox(BoxFragment Fragment, Rect Layout, Rect Scrolled, bool InFixed);
 
+    // toDocument: the matrix the parent box hands its children: its accumulated transform, kept in 3D inside a 3D rendering
+    // context (preserve-3d) and flattened where the context ends; parentPerspective: the perspective it gives its children.
     private void CollectBoxes(Fragment fragment, Point layoutOrigin, Point scrolledOrigin, Element element, List<PlacedBox> boxes,
-        bool inFixed)
+        bool inFixed, Matrix3D toDocument, Matrix3D? parentPerspective = null)
     {
         var layout = new Point(layoutOrigin.X + fragment.Offset.X, layoutOrigin.Y + fragment.Offset.Y);
         var scrolled = new Point(scrolledOrigin.X + fragment.Offset.X, scrolledOrigin.Y + fragment.Offset.Y);
         IReadOnlyList<Fragment> children;
+        Matrix3D? perspective = null;
         switch (fragment)
         {
             case BoxFragment box:
-                if (box.Node == element)
+                var borderBox = new Rect(scrolled.X, scrolled.Y, box.Size.Width, box.Size.Height);
+                if (box.Box is not InlineBox)
+                {
+                    var local = TransformMatrices.Of(box.Style, borderBox) ?? Matrix3D.Identity;
+                    if (parentPerspective is { } parentMatrix)
+                    {
+                        local = Matrix3D.Then(local, parentMatrix);
+                    }
+
+                    var accumulated = local.IsIdentity ? toDocument : Matrix3D.Then(local, toDocument);
+                    if (box.Node == element)
+                    {
+                        boxes.Add(new PlacedBox(box, new Rect(layout.X, layout.Y, box.Size.Width, box.Size.Height),
+                            accumulated.IsIdentity ? borderBox : Bounds(accumulated, borderBox), inFixed));
+                    }
+
+                    // The children stay in this box's 3D space only if it preserves 3D; else they are flattened into its plane.
+                    toDocument = box.Style.TransformStyle == TransformStyle.Preserve3D ? accumulated : accumulated.Flatten();
+                    perspective = TransformMatrices.PerspectiveOf(box.Style, borderBox);
+                }
+                else if (box.Node == element)
                 {
                     boxes.Add(new PlacedBox(box, new Rect(layout.X, layout.Y, box.Size.Width, box.Size.Height),
-                        new Rect(scrolled.X, scrolled.Y, box.Size.Width, box.Size.Height), inFixed));
+                        toDocument.IsIdentity ? borderBox : Bounds(toDocument, borderBox), inFixed));
                 }
 
                 inFixed |= box.Style.Position == Position.Fixed;
@@ -288,7 +313,9 @@ internal sealed partial class ScriptRunner
                 children = box.Children;
                 break;
             case LineFragment line:
+                // A line passes its box's perspective on to the boxes in it.
                 children = line.Children;
+                perspective = parentPerspective;
                 break;
             default:
                 return;
@@ -296,9 +323,16 @@ internal sealed partial class ScriptRunner
 
         foreach (var child in children)
         {
-            CollectBoxes(child, layout, scrolled, element, boxes, inFixed);
+            CollectBoxes(child, layout, scrolled, element, boxes, inFixed, toDocument, perspective);
         }
     }
+
+    // The bounding box of the rect's corners mapped by the matrix (corners behind the viewer left out).
+    private static Rect Bounds(Matrix3D matrix, Rect rect) => Union(((Point[])[new(rect.X, rect.Y), new(rect.X + rect.Width, rect.Y),
+            new(rect.X, rect.Y + rect.Height), new(rect.X + rect.Width, rect.Y + rect.Height)])
+        .Select(matrix.Map)
+        .Where(corner => float.IsFinite(corner.X) && float.IsFinite(corner.Y))
+        .Select(corner => new Rect(corner.X, corner.Y, 0, 0)));
 
     private static Rect Union(IEnumerable<Rect> rects)
     {
@@ -348,7 +382,7 @@ internal sealed partial class ScriptRunner
         }
 
         var boxes = new List<PlacedBox>();
-        CollectBoxes(fragments.Root, default, default, element, boxes, inFixed: false);
+        CollectBoxes(fragments.Root, default, default, element, boxes, inFixed: false, Matrix3D.Identity);
         if (boxes.Count == 0 || boxes[0].InFixed)
         {
             return;
@@ -549,6 +583,13 @@ internal sealed partial class ScriptRunner
     int IScriptHost.HistoryLength => _context is { IsTop: true } context ? context.Page.HistoryLength : 1;
 
     string? IScriptHost.HistoryState => _historyState;
+
+    // The document's identity of now (#1274); a document always shows the identity its requests carry. Workers have no
+    // navigator (no context).
+    ScriptNavigator IScriptHost.Navigator =>
+        _context?.Page.Identity is { } identity
+            ? new ScriptNavigator(identity.UserAgent, identity.AppVersion, identity.Platform, identity.Oscpu)
+            : new ScriptNavigator(string.Empty, string.Empty, string.Empty, null);
 
     private static string WithoutFragment(string href) => href.IndexOf('#') is var hash and >= 0 ? href[..hash] : href;
 }

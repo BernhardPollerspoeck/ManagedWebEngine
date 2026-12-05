@@ -7,6 +7,7 @@ using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
 
@@ -151,6 +152,65 @@ public sealed class AccessibilityTreeTests
         Assert.Empty(await session.TreeAsync());
     }
 
+    private const string SelectPage = """
+        <title>Selects</title>
+        <select id="one" aria-label="One"><option value="a">Alpha</option><option value="b">Beta</option><option value="c" disabled>Gamma</option></select>
+        <select id="many" aria-label="Many" multiple><option value="x">Ex</option><option value="y" selected>Why</option><option>Zed</option></select>
+        <select id="off" aria-label="Off" disabled><option>Only</option></select>
+        <script>
+          var seen = [];
+          function note(e) { seen.push(e.type + ":" + e.target.id + ":" + e.bubbles + ":" + e.isTrusted); document.title = seen.join(","); }
+          document.addEventListener("input", note);
+          document.addEventListener("change", note);
+        </script>
+        """;
+
+    [Fact]
+    public async Task Select_options_chooses_by_value_or_label_fires_input_and_change_and_updates_the_tree()
+    {
+        await using var session = await Session.OpenAsync(SelectPage);
+        var nodes = await session.TreeAsync();
+        var one = Single(nodes, "combobox", "One");
+        var many = Single(nodes, "listbox", "Many");
+        Assert.Equal("Alpha", one.Value);
+        Assert.Equal(AccessibilityStates.Selected, Single(nodes, "option", "Why").States & AccessibilityStates.Selected);
+        Assert.Equal(AccessibilityStates.Selected, Single(nodes, "option", "Alpha").States & AccessibilityStates.Selected);
+
+        Assert.Null(await session.SelectAsync(one.Id, "Beta"));
+        nodes = await session.TreeAsync();
+        Assert.Equal("Beta", Single(nodes, "combobox", "One").Value);
+        Assert.Equal(AccessibilityStates.None, Single(nodes, "option", "Alpha").States & AccessibilityStates.Selected);
+        Assert.Equal(AccessibilityStates.Selected, Single(nodes, "option", "Beta").States & AccessibilityStates.Selected);
+        Assert.Equal("input:one:true:true,change:one:true:true", nodes[0].Name);
+
+        Assert.Null(await session.SelectAsync(many.Id, "x", "Zed"));
+        nodes = await session.TreeAsync();
+        Assert.Equal(["Ex", "Zed"], nodes.Where(n => n is { Role: "option" } && n.States.HasFlag(AccessibilityStates.Selected))
+            .Where(n => n.Parent == many.Id).Select(n => n.Name));
+        Assert.Equal("input:one:true:true,change:one:true:true,input:many:true:true,change:many:true:true", nodes[0].Name);
+    }
+
+    [Fact]
+    public async Task Select_options_refuses_what_a_user_could_not_do_and_changes_nothing()
+    {
+        await using var session = await Session.OpenAsync(SelectPage);
+        var nodes = await session.TreeAsync();
+        var one = Single(nodes, "combobox", "One");
+
+        Assert.Equal("The select is disabled.", await session.SelectAsync(Single(nodes, "combobox", "Off").Id, "Only"));
+        Assert.Equal("No option has the value or label \"nope\".", await session.SelectAsync(one.Id, "nope"));
+        Assert.Equal("The option \"c\" is disabled.", await session.SelectAsync(one.Id, "c"));
+        Assert.Equal("A select without multiple takes exactly one option.", await session.SelectAsync(one.Id, "a", "b"));
+        Assert.Equal("The node is not a select.", await session.SelectAsync(nodes[0].Id, "a"));
+        Assert.Equal("The node is no longer on the page.", await session.SelectAsync(12345, "a"));
+        // Choosing what is selected already is no change: no event.
+        Assert.Null(await session.SelectAsync(one.Id, "Alpha"));
+
+        var after = await session.TreeAsync();
+        Assert.Equal("Selects", after[0].Name);
+        Assert.Equal("Alpha", Single(after, "combobox", "One").Value);
+    }
+
     private static AccessibilityNode Single(AccessibilityNode[] nodes, string role, string name) =>
         Assert.Single(nodes, n => n.Role == role && n.Name == name);
 
@@ -181,6 +241,7 @@ public sealed class AccessibilityTreeTests
                 FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
                     new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
                 PaintPhase = new PaintPhase(),
+                Script = new JintScriptEngine(),
                 Paint = new SkiaPaintBackend(),
                 Compositor = new LayerCompositor(new SkiaPaintBackend()),
             };
@@ -203,6 +264,14 @@ public sealed class AccessibilityTreeTests
             var request = _nextRequest++;
             await SendAsync(new GetAccessibilityTree(Page, request));
             return (await ReadUntilAsync<AccessibilityTree>(m => m.RequestId == request)).Nodes;
+        }
+
+        /// <summary>Chooses options of a select node; the error the engine answers with, null on success.</summary>
+        public async Task<string?> SelectAsync(int node, params string[] choices)
+        {
+            var request = _nextRequest++;
+            await SendAsync(new SelectOptions(Page, request, node, [.. choices.Select(c => new OptionChoice(c))]));
+            return (await ReadUntilAsync<OptionsSelected>(m => m.RequestId == request)).Error;
         }
 
         public async Task<T> ReadUntilAsync<T>(Func<T, bool>? filter = null)

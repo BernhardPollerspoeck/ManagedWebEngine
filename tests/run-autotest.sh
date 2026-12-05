@@ -45,13 +45,14 @@ else
   {
     echo "<Solution>"
     for project in "${selected_tests[@]}" src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj \
-      tests/ManagedWebEngine.Conformance.History/ManagedWebEngine.Conformance.History.csproj; do
+      tests/ManagedWebEngine.Conformance.History/ManagedWebEngine.Conformance.History.csproj \
+      tests/ManagedWebEngine.Conformance.WasmSpec/ManagedWebEngine.Conformance.WasmSpec.csproj; do
       echo "  <Project Path=\"$to_root/$project\" />"
     done
     if [ "$run_html5lib" -eq 1 ]; then
       echo "  <Project Path=\"$to_root/tests/ManagedWebEngine.Conformance.Html5Lib/ManagedWebEngine.Conformance.Html5Lib.csproj\" />"
     fi
-    if [ "$run_wpt" -eq 1 ]; then
+    if [ "$run_wpt" -eq 1 ] || [ "$run_acid2" -eq 1 ]; then
       echo "  <Project Path=\"$to_root/tests/ManagedWebEngine.Conformance.Wpt/ManagedWebEngine.Conformance.Wpt.csproj\" />"
     fi
     if [ "$run_render" -eq 1 ]; then
@@ -143,11 +144,18 @@ if [ "$run_html5lib" -eq 1 ]; then
 fi
 
 # The WPT reftests (with and without scripts): rendered by the headless host, numbers into report.md, never the exit code.
+# On a ticket branch only the changed WPT directories run (wpt_prefixes, tests/test-scope.sh), not compared with the
+# baseline ("-").
+if [ ${#wpt_prefixes[@]} -gt 0 ]; then
+  reftest_args=(- "${wpt_prefixes[@]}")
+else
+  reftest_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline.txt)
+fi
 wpt_status=skipped
 if [ "$run_wpt" -eq 1 ]; then
   phase_begin "WPT reftests"
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    tests/data/wpt "$results/wpt" tests/ManagedWebEngine.Conformance.Wpt/baseline.txt \
+    tests/data/wpt "$results/wpt" "${reftest_args[@]}" \
     2>&1 | tee "$results/wpt.log"
   wpt_status=${PIPESTATUS[0]}
   phase_end
@@ -158,6 +166,13 @@ fi
 # its baseline; --wpt-testharness-all (nightly) runs every vendored testharness.js page against the baseline of all.
 if [ "$testharness_all" -eq 1 ]; then
   testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all.txt)
+elif [ ${#wpt_prefixes[@]} -gt 0 ]; then
+  # On a ticket branch: the pages of the changed WPT directories; the baseline of dom/events/ only when that is all.
+  if [ "${wpt_prefixes[*]}" = "dom/events/" ]; then
+    testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness.txt dom/events/)
+  else
+    testharness_args=(- "${wpt_prefixes[@]}")
+  fi
 else
   testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness.txt dom/events/)
 fi
@@ -170,6 +185,15 @@ if [ "$run_wpt" -eq 1 ]; then
   testharness_status=${PIPESTATUS[0]}
   phase_end
 fi
+
+# The WebAssembly spec tests (every .wast file of tests/data/wasm-spec) against IWasmEngine (the own compiler), in every
+# run, partial runs included (a few seconds): numbers into report.md, never the exit code.
+phase_begin "WebAssembly spec tests"
+dotnet run --project tests/ManagedWebEngine.Conformance.WasmSpec -c Release --no-build -- \
+  tests/data/wasm-spec "$results/wasm-spec" tests/ManagedWebEngine.Conformance.WasmSpec/baseline.txt \
+  2>&1 | tee "$results/wasm-spec.log"
+wasmspec_status=${PIPESTATUS[0]}
+phase_end
 
 # test262 against IScriptEngine (Jint), only with --test262: numbers into report.md, never the exit code.
 test262_status=0
@@ -199,7 +223,7 @@ fi
 # pixel; both PNGs go to <results>/screenshots/acid/, the line "Acid2: passed" or "failed (N differing pixels)" into
 # report.md, never the exit code.
 acid2_status=skipped
-if [ "$run_wpt" -eq 1 ]; then
+if [ "$run_acid2" -eq 1 ]; then
   phase_begin "Acid2"
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
     --acid2 tests/data/acid/acid2 "$results/acid2" "$results/screenshots/acid" \
@@ -372,7 +396,7 @@ report="$results/report.md"
   if [ "$scope_mode" != "full" ]; then
     echo
     echo "Test projects: ${#selected_tests[@]} of ${#all_test_projects[@]}$(for project in "${selected_tests[@]}"; do printf ', `%s`' "$(basename "$project" .csproj)"; done)."
-    echo "html5lib: $([ "$run_html5lib" -eq 1 ] && echo ran || echo left out); WPT reftests, testharness.js pages and Acid2: $([ "$run_wpt" -eq 1 ] && echo ran || echo left out); render step and comparison: $(if [ "$run_render" -eq 0 ]; then echo left out; elif [ ${#render_features[@]} -gt 0 ]; then echo "only \`${render_features[*]}\`"; else echo "every reference page"; fi)."
+    echo "html5lib: $([ "$run_html5lib" -eq 1 ] && echo ran || echo left out); WPT reftests and testharness.js pages: $(if [ "$run_wpt" -eq 0 ]; then echo left out; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo ran; fi); Acid2: $([ "$run_acid2" -eq 1 ] && echo ran || echo left out); render step and comparison: $(if [ "$run_render" -eq 0 ]; then echo left out; elif [ ${#render_features[@]} -gt 0 ]; then echo "only \`${render_features[*]}\`"; else echo "every reference page"; fi)."
   fi
   echo
   echo "## Times"
@@ -442,6 +466,14 @@ report="$results/report.md"
     echo "The WPT testharness.js pages did not run (exit code $testharness_status). See \`wpt-testharness.log\`."
   fi
   echo
+  if [ "$wasmspec_status" -eq 0 ] && [ -f "$results/wasm-spec/report-section.md" ]; then
+    cat "$results/wasm-spec/report-section.md"
+  else
+    echo "## WebAssembly spec tests"
+    echo
+    echo "The WebAssembly spec tests did not run (exit code $wasmspec_status). See \`wasm-spec.log\`."
+  fi
+  echo
   if [ "$run_test262" -eq 1 ]; then
     if [ "$test262_status" -eq 0 ] && [ -f "$results/test262/report-section.md" ]; then
       cat "$results/test262/report-section.md"
@@ -503,7 +535,7 @@ report="$results/report.md"
     echo "Left out by name: \`WebGlIntegrationTests\` (skipped: clear, triangle, textured quad, depth test, read back pixels) and \`WebGl2IntegrationTests\` (skipped: VAO draw, uniform buffer, instanced draw, multiple render targets, 3D texture sample, transform feedback capture): this machine has no Mesa EGL and GLES (\`libEGL.so.1\`, \`libGLESv2.so.2\`; the agent container's image does not bring them), so WebGL is off and \`getContext('webgl')\` and \`getContext('webgl2')\` return null, also on the \`webgl\` and \`webgl2\` reference pages. The validation layer's unit tests run against a fake GL. The integration tests run in the Linux CI job (Mesa installed) and on ANGLE in the Windows CI job."
   fi
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
-  echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\` and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
+  echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\`, the WebAssembly spec tests and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
   echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."
   echo
   echo "## Rendered reference pages"

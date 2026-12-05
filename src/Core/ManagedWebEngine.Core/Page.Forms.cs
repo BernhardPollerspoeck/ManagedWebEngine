@@ -502,6 +502,14 @@ internal sealed partial class Page
             return;
         }
 
+        // The buttons of the engine's own mask warning page (#1274); anywhere else they are ordinary buttons.
+        if (context.UserAgentMaskWarning is { } maskWarning && control.LocalName == "button"
+            && control.GetAttribute("id") is UserAgentMaskWarningPage.AcceptId or UserAgentMaskWarningPage.CancelId)
+        {
+            UserAgentMaskWarningAction(context, maskWarning.Site, control.GetAttribute("id") == UserAgentMaskWarningPage.AcceptId);
+            return;
+        }
+
         if (control.LocalName == "label")
         {
             if (Forms.LabeledControl(control) is { } labeled && !Forms.IsDisabled(labeled))

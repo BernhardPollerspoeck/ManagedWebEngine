@@ -1,4 +1,6 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 using static ManagedWebEngine.Layout.Tests.LayoutHarness;
 
@@ -54,6 +56,71 @@ public sealed class TransformTests
         // Laid out at 400..500 by 0..50, painted at 350..450 by -25..25.
         Assert.Equal(overlay, engine.HitTest(tree, new Point(360, 10)));
         Assert.NotEqual(overlay, engine.HitTest(tree, new Point(480, 10)));
+    }
+
+    [Fact]
+    public void Flipped_card_is_hit_on_its_back_and_the_hidden_front_is_not()
+    {
+        var page = new LayoutHarness();
+        var scene = page.Add(page.Body, "div", BlockStyle with { Width = Px(200), Height = Px(100), Perspective = 600 });
+        var card = page.Add(scene, "div", BlockStyle with
+        {
+            Height = Px(100),
+            Position = Position.Relative,
+            TransformStyle = TransformStyle.Preserve3D,
+            Transform = [new RotateTransform(180, 0, 1, 0)],
+        });
+        var face = BlockStyle with
+        {
+            Position = Position.Absolute, Left = Px(0), Top = Px(0), Width = Px(100), Height = Px(100), BackfaceVisibility = BackfaceVisibility.Hidden,
+        };
+        var front = page.Add(card, "div", face);
+        var back = page.Add(card, "div", face with { Transform = [new RotateTransform(180, 0, 1, 0)] });
+        var engine = new LayoutEngine(page.Services());
+        var tree = engine.Layout(page.Document, new LayoutEnvironment(new Size(800, 600), 1));
+
+        // The card turns about its centre (x 100): both faces, laid out at 0..100, are drawn mirrored at 100..200; the
+        // front shows its back there and is hidden, so the back is hit.
+        Assert.Equal(back, engine.HitTest(tree, new Point(150, 50)));
+        Assert.NotEqual(front, engine.HitTest(tree, new Point(150, 50)));
+        Assert.NotEqual(back, engine.HitTest(tree, new Point(50, 50)));
+    }
+
+    [Fact]
+    public void Hidden_back_face_outside_a_3D_context_is_neither_painted_nor_hit()
+    {
+        var page = new LayoutHarness();
+        var scene = page.Add(page.Body, "div", BlockStyle with { Width = Px(200), Height = Px(100), Perspective = 600 });
+        var face = BlockStyle with { Width = Px(100), Height = Px(50), BackfaceVisibility = BackfaceVisibility.Hidden };
+        var turned = page.Add(scene, "div", face with { BackgroundColor = new Color(255, 0, 0, 255), Transform = [new RotateTransform(180, 0, 1, 0)] });
+        var shown = page.Add(scene, "div", face with { BackgroundColor = new Color(0, 0, 255, 255), Transform = [new RotateTransform(30, 0, 1, 0)] });
+        var engine = new LayoutEngine(page.Services());
+        var tree = engine.Layout(page.Document, new LayoutEnvironment(new Size(800, 600), 1));
+
+        var list = new PaintPhase().BuildDisplayList(tree, new Rect(0, 0, 800, 600));
+
+        Assert.DoesNotContain(list.Items.OfType<FillRect>(), fill => fill.Color == new Color(255, 0, 0, 255));
+        Assert.Contains(list.Items.OfType<FillRect>(), fill => fill.Color == new Color(0, 0, 255, 255));
+        Assert.NotEqual(turned, engine.HitTest(tree, new Point(50, 25)));
+        Assert.Equal(shown, engine.HitTest(tree, new Point(50, 75)));
+    }
+
+    [Fact]
+    public void Paint_draws_a_rotated_child_of_a_perspective_parent_through_a_3D_item_and_translateZ_0_as_2D()
+    {
+        var page = new LayoutHarness();
+        var row = page.Add(page.Body, "div", BlockStyle with { Width = Px(300), Perspective = 500 });
+        page.Add(row, "div", BlockStyle with { Width = Px(100), Height = Px(50), Transform = [new RotateTransform(45, 0, 1, 0)] });
+        page.Add(page.Body, "div", BlockStyle with
+        {
+            Width = Px(100), Height = Px(50), Transform = [new TranslateTransform(new(20, false), default, 0), new TranslateTransform(default, default, 0)],
+        });
+
+        var list = new PaintPhase().BuildDisplayList(page.Layout(), new Rect(0, 0, 800, 600));
+
+        var tilted = Assert.Single(list.Items.OfType<PushTransform3D>());
+        Assert.False(tilted.Matrix.Is2D);
+        Assert.Contains(list.Items.OfType<PushTransform>(), push => push.Matrix == Matrix2D.Translation(20, 0));
     }
 
     [Fact]

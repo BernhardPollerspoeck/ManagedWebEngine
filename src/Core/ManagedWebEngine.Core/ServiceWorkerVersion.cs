@@ -300,7 +300,7 @@ internal sealed class ServiceWorkerVersion
                     (href, timeLeft) => LoadImportedScript(href, timeLeft, created.Cancellation),
                     (request, abort) => _owner.FetchForWorkerAsync(Registration, request, abort),
                     _ => Task.FromResult<ScriptSource?>(new ScriptSource(ScriptText, url)),
-                    worker: created);
+                    worker: created, wasm: services.Wasm);
                 runner.InstallServiceWorkerScope(this, _owner);
                 return runner;
             },

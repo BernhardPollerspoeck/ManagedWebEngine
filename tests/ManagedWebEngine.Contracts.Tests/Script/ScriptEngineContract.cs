@@ -1,5 +1,8 @@
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Script;
+using ManagedWebEngine.TestDoubles;
+using ManagedWebEngine.Wasm;
+using ManagedWebEngine.Wasm.Compiler;
 
 namespace ManagedWebEngine.Contracts.Tests.Script;
 
@@ -802,6 +805,74 @@ public abstract class ScriptEngineContract
         Assert.Equal([expected, "4 36"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
+    // Cross-origin isolation (#1256): ScriptRealmOptions.CrossOriginIsolated and ClonedArrayBuffer.Shared.
+
+    /// <summary>A window realm (with a document) or a worker realm, isolated or not.</summary>
+    private IScriptRealm IsolationRealm(bool isolated, bool window, out RecordingHost host)
+    {
+        var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
+        host = new RecordingHost { Document = document };
+        return CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host)
+        {
+            Document = window ? document : null,
+            Worker = window ? null : new ScriptWorkerScope(new RecordingPort(), "w"),
+            SecureContext = true,
+            CrossOriginIsolated = isolated,
+        });
+    }
+
+    [Theory]
+    [InlineData(true, true, "true function function TypeError")]
+    [InlineData(true, false, "true function function timed-out")]
+    [InlineData(false, true, "false undefined function -")]
+    [InlineData(false, false, "false undefined function -")]
+    public void Only_an_isolated_realm_has_shared_array_buffers_and_only_a_worker_may_wait(bool isolated, bool window, string expected)
+    {
+        using var realm = IsolationRealm(isolated, window, out var host);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            let wait = '-';
+            if (typeof SharedArrayBuffer === 'function') {
+              try { wait = Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 0); } catch (e) { wait = e.name; }
+            }
+            console.log(crossOriginIsolated, typeof SharedArrayBuffer, typeof Atomics.wait, wait);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([expected], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void A_shared_array_buffer_is_cloned_as_its_memory_and_only_into_an_isolated_realm()
+    {
+        using var from = IsolationRealm(isolated: true, window: true, out _);
+        using var to = IsolationRealm(isolated: true, window: false, out _);
+        using var closed = IsolationRealm(isolated: false, window: false, out _);
+        var cells = from.EvaluateValue("globalThis.cells = new Int32Array(new SharedArrayBuffer(8))", new ScriptValueOptions(ObjectGroup: "g"))
+            .Settled().Value!;
+
+        var data = from.Serialize(new ScriptArgument(ObjectId: cells.ObjectId));
+
+        var buffer = Assert.IsType<ClonedTypedArray>(data.Value).Buffer;
+        Assert.True(buffer.Shared);
+        var clone = to.Deserialize(data, new ScriptValueOptions(ObjectGroup: "g"));
+        Assert.Equal("[true,0]", Check(to, clone, "(v) => { const old = Atomics.exchange(v, 1, 42); return [v.buffer instanceof SharedArrayBuffer, old]; }"));
+        Assert.Equal("42", from.EvaluateValue("Atomics.load(cells, 1)", new ScriptValueOptions(true)).Settled().Value!.Json);
+        Assert.Equal("DataCloneError", Assert.Throws<DomException>(() => closed.Deserialize(data, new ScriptValueOptions())).Name);
+    }
+
+    [Fact]
+    public void An_ordinary_array_buffer_is_not_shared_and_a_realm_without_options_is_not_isolated()
+    {
+        var (realm, _) = CreateRealm();
+        var bytes = realm.EvaluateValue("new Uint8Array([1, 2])", new ScriptValueOptions(ObjectGroup: "g")).Settled().Value!;
+
+        var data = realm.Serialize(new ScriptArgument(ObjectId: bytes.ObjectId));
+
+        Assert.False(Assert.IsType<ClonedTypedArray>(data.Value).Buffer.Shared);
+        Assert.False(new ScriptRealmOptions(Url, new RecordingHost()).CrossOriginIsolated);
+    }
+
     private IScriptRealm CreateDomRealm(out RecordingHost host)
     {
         var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
@@ -842,6 +913,69 @@ public abstract class ScriptEngineContract
         Assert.True(realm.Invoke(host.Requests[1].Completion).Succeeded);
 
         Assert.Equal(["AbortError", "200 true application/json 7", "TypeError"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void Structured_clone_and_broadcast_channel_go_through_the_realms_clone_and_the_host()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const log = (...a) => console.log(a.join(' '));
+            const copy = structuredClone({ list: [1, 2], when: new Date(3) });
+            log('clone', copy.list.join(), copy.when.getTime());
+            try { structuredClone(document); } catch (e) { log('clone', e.name); }
+            const bc = new BroadcastChannel('auth');
+            bc.onmessage = (e) => log('message', e.data.user, e instanceof MessageEvent);
+            bc.postMessage({ user: 'ann' });
+            globalThis.bc = bc;
+            """, Url));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var (name, onMessage, channel) = Assert.Single(host.Channels);
+        Assert.Equal("auth", name);
+        var posted = Assert.Single(channel.Posted);
+
+        Assert.True(realm.Invoke(onMessage, [posted]).Succeeded);
+        Assert.True(realm.Evaluate(new ScriptSource("bc.close(); try { bc.postMessage(1); } catch (e) { console.log('closed ' + e.name); }", Url)).Succeeded);
+        Assert.True(realm.Invoke(onMessage, [posted]).Succeeded);
+
+        Assert.True(channel.Closed);
+        Assert.Equal(["clone 1,2 3", "clone DataCloneError", "message ann true", "closed InvalidStateError"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void Event_source_parses_the_streamed_chunks_the_host_reports_and_reconnects_with_the_last_event_id()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const log = (...a) => console.log(a.join(' '));
+            const es = new EventSource('/events', { withCredentials: true });
+            es.onopen = () => log('open', es.readyState);
+            es.onmessage = (e) => log('message', JSON.stringify(e.data), e.lastEventId);
+            es.addEventListener('ping', (e) => log('ping', e.data));
+            es.onerror = () => log('error', es.readyState);
+            globalThis.es = es;
+            """, Url));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var (request, onEvent, stream) = host.Streams[0];
+        Assert.Equal("GET", request.Method);
+        Assert.Equal(ScriptCredentials.Include, request.Credentials);
+        Assert.Contains(new KeyValuePair<string, string>("Accept", "text/event-stream"), request.Headers);
+
+        Assert.True(realm.Invoke(onEvent, ["response", 200, "text/event-stream; charset=utf-8"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["data", "ï»¿data: hÃ"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["data", "©\r\ndata: two\r\nid: 4\r\n\r\n: comment\nevent: ping\ndata: p\n\nretry: 0\n\ndata: lost"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["end"]).Succeeded);
+        var (_, retry, delay, _) = host.Timers[^1];
+        Assert.Equal(0d, delay);
+        Assert.True(realm.Invoke(retry).Succeeded);
+
+        var (again, _, _) = host.Streams[1];
+        Assert.Contains(new KeyValuePair<string, string>("Last-Event-ID", "4"), again.Headers);
+        Assert.True(realm.Evaluate(new ScriptSource("es.close(); console.log('closed ' + es.readyState);", Url)).Succeeded);
+        Assert.True(host.Streams[1].Stream.Closed);
+        Assert.Equal(["open 1", "message \"hé\\ntwo\" 4", "ping p", "error 0", "closed 2"],
             host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
@@ -1092,6 +1226,92 @@ public abstract class ScriptEngineContract
 
     private ScriptCallback Microtask(IScriptRealm realm) => Assert.Single(_hosts[realm].Microtasks);
 
+    // WebAssembly (#1253): a module with f() -> 42, an exported memory and store(address, byte), as a JS Uint8Array literal.
+    private static readonly string WasmBytes = "new Uint8Array([" + string.Join(",", BuildWasmModule()) + "])";
+
+    private static byte[] BuildWasmModule()
+    {
+        var builder = new WasmModuleBuilder();
+        builder.AddMemory(new WasmMemoryType(new WasmLimits(1)));
+        builder.Export("memory", WasmExternKind.Memory, 0);
+        builder.AddExportedFunction("f", new WasmFunctionType([], [WasmValueType.I32]), new WasmCode().I32Const(42));
+        builder.AddExportedFunction("store", new WasmFunctionType([WasmValueType.I32, WasmValueType.I32], []),
+            new WasmCode().LocalGet(0).LocalGet(1).Memory(0x3A));
+        return builder.Build();
+    }
+
+    /// <summary>A realm with a document whose host has the own WebAssembly compiler, or none.</summary>
+    private (IScriptRealm Realm, RecordingHost Host) CreateWasmRealm(bool withEngine = true)
+    {
+        var host = new RecordingHost { Wasm = withEngine ? new WasmCompilerEngine() : null };
+        var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host) { Document = DocumentWithBody() });
+        _hosts[realm] = host;
+        return (realm, host);
+    }
+
+    [Fact]
+    public void The_webassembly_global_passes_through_to_the_hosts_engine_and_is_missing_without_one()
+    {
+        var (realm, host) = CreateWasmRealm();
+        var (without, withoutHost) = CreateWasmRealm(withEngine: false);
+
+        var result = realm.Evaluate(new ScriptSource(
+            $"const i = new WebAssembly.Instance(new WebAssembly.Module({WasmBytes})); i.exports.store(3, 9);" +
+            $"console.log(i.exports.f(), new Uint8Array(i.exports.memory.buffer)[3], WebAssembly.validate({WasmBytes}));", Url));
+        without.Evaluate(new ScriptSource("console.log(typeof WebAssembly);", Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log 42 9 true @{Url}:1"], host.Console);
+        Assert.Equal([$"Log undefined @{Url}:1"], withoutHost.Console);
+        Assert.Empty(host.WasmCompilations);
+    }
+
+    [Fact]
+    public void Asynchronous_compilation_goes_through_the_host_and_resolves_in_its_completion()
+    {
+        var (realm, host) = CreateWasmRealm();
+
+        var result = realm.Evaluate(new ScriptSource(
+            $"WebAssembly.compile({WasmBytes}).then(m => console.log('compiled', m instanceof WebAssembly.Module));", Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Empty(host.Console);
+        var completion = Assert.Single(host.WasmCompilations);
+        Assert.True(realm.Invoke(completion).Succeeded);
+        Assert.Equal(["Log compiled true"], host.Console.Select(line => line[..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void A_compilation_the_host_refuses_is_a_compile_error_and_validate_is_not_asked()
+    {
+        var (realm, host) = CreateWasmRealm();
+        host.WasmRefusal = "Refused by the policy.";
+
+        var result = realm.Evaluate(new ScriptSource(
+            $"try {{ new WebAssembly.Module({WasmBytes}); }} catch (e) {{ console.log(e instanceof WebAssembly.CompileError, e.message); }}" +
+            $"WebAssembly.compile({WasmBytes}); console.log(WebAssembly.validate({WasmBytes}));", Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true Refused by the policy. @{Url}:1", $"Log true @{Url}:1"], host.Console);
+        Assert.Empty(host.WasmCompilations);
+    }
+
+    [Fact]
+    public void A_module_clones_into_another_realm_as_the_same_compiled_module_and_a_memory_does_not_clone()
+    {
+        var (from, _) = CreateWasmRealm();
+        var (to, _) = CreateWasmRealm();
+        var module = from.EvaluateValue($"new WebAssembly.Module({WasmBytes})", new ScriptValueOptions(ObjectGroup: "clone")).Settled().Value!;
+        var memory = from.EvaluateValue("new WebAssembly.Memory({ initial: 1 })", new ScriptValueOptions(ObjectGroup: "clone")).Settled().Value!;
+
+        var data = from.Serialize(new ScriptArgument(ObjectId: module.ObjectId));
+        var clone = to.Deserialize(data, new ScriptValueOptions(ObjectGroup: "clone"));
+
+        Assert.IsType<ClonedWasmModule>(data.Value);
+        Assert.Equal("\"true 42\"", Check(to, clone, "m => (m instanceof WebAssembly.Module) + ' ' + new WebAssembly.Instance(m).exports.f()"));
+        Assert.Equal("DataCloneError", Assert.Throws<DomException>(() => from.Serialize(new ScriptArgument(ObjectId: memory.ObjectId))).Name);
+    }
+
     internal sealed class RecordingHost : IScriptHost
     {
         public List<string> Console { get; } = [];
@@ -1105,6 +1325,30 @@ public abstract class ScriptEngineContract
         public List<string> HandlerChecks { get; } = [];
 
         public string? CheckStringCompilation() => CompilationRefusal;
+
+        /// <summary>The WebAssembly engine the realm's WebAssembly global uses (#1253); null: no WebAssembly global.</summary>
+        public IWasmEngine? Wasm { get; set; }
+
+        /// <summary>Set: every WebAssembly compilation is refused with this message (CheckWasmCompilation).</summary>
+        public string? WasmRefusal { get; set; }
+
+        /// <summary>The completions of <see cref="CompileWasm"/>, which compiles at once; the test invokes them as the host's tasks.</summary>
+        public List<ScriptCallback> WasmCompilations { get; } = [];
+
+        public string? CheckWasmCompilation() => WasmRefusal;
+
+        public Task<IWasmModule> CompileWasm(byte[] bytes, ScriptCallback completion)
+        {
+            WasmCompilations.Add(completion);
+            try
+            {
+                return Task.FromResult(Wasm!.Compile(bytes));
+            }
+            catch (WasmCompileError error)
+            {
+                return Task.FromException<IWasmModule>(error);
+            }
+        }
 
         public bool AllowsEventHandlerAttribute(Element element, string source)
         {
@@ -1308,6 +1552,8 @@ public abstract class ScriptEngineContract
 
         public int HistoryLength => 3;
 
+        public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null);
+
         public string? HistoryState { get; private set; }
 
         /// <summary>The requests the realm sent: each with its outcome, which the test sets before it runs the completion.</summary>
@@ -1322,12 +1568,48 @@ public abstract class ScriptEngineContract
 
         public List<(string Url, IReadOnlyList<string> Protocols, ScriptCallback OnEvent, RecordedWebSocket Socket)> WebSockets { get; } = [];
 
+        public List<(string Name, ScriptCallback OnMessage, RecordedChannel Channel)> Channels { get; } = [];
+
+        public IScriptBroadcastChannel OpenBroadcastChannel(string name, ScriptCallback onMessage)
+        {
+            var channel = new RecordedChannel();
+            Channels.Add((name, onMessage, channel));
+            return channel;
+        }
+
+        public List<(ScriptRequest Request, ScriptCallback OnEvent, RecordedStream Stream)> Streams { get; } = [];
+
+        public IScriptStream FetchStream(ScriptRequest request, ScriptCallback onEvent)
+        {
+            var stream = new RecordedStream();
+            Streams.Add((request, onEvent, stream));
+            return stream;
+        }
+
         public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent)
         {
             var socket = new RecordedWebSocket();
             WebSockets.Add((url, protocols, onEvent, socket));
             return socket;
         }
+    }
+
+    internal sealed class RecordedChannel : IScriptBroadcastChannel
+    {
+        public List<StructuredData> Posted { get; } = [];
+
+        public bool Closed { get; private set; }
+
+        public void PostMessage(StructuredData data) => Posted.Add(data);
+
+        public void Close() => Closed = true;
+    }
+
+    internal sealed class RecordedStream : IScriptStream
+    {
+        public bool Closed { get; private set; }
+
+        public void Close() => Closed = true;
     }
 
     internal sealed class RecordedWebSocket : IScriptWebSocket
