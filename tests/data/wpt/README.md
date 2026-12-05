@@ -135,6 +135,11 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   (JS Promise Integration, ESM integration, the type reflection and GC proposals, `origin.sub.any.js`) are left out as
   above and listed in `needs-javascript.txt`. The `.headers` files that give some resources a wrong or no MIME type are
   wptserve's, so those subtests fail here.
+- File API (#1273), at the same commit: all of `FileAPI/` except `FileAPI/url/` (blob URLs come with the downloads
+  ticket), with its support files and the WPT server's Python handler of `file/resources/` copied unchanged (not run here).
+  Its `.any.js` and `.window.js` tests run through the generated wrapper pages of #1249 in the nightly run of every page;
+  the idlharness tests miss `resources/webidl2/` and the IDL files, and the `-manual`, `.sub.` and `.worker.js` tests are
+  left out as above.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
