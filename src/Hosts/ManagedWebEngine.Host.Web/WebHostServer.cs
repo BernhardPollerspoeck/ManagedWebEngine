@@ -130,7 +130,13 @@ internal sealed class WebHostServer : IAsyncDisposable
 
             using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
             var page = new PageId(Interlocked.Increment(ref _nextPage));
-            var tab = new BrowserTab(_engine, page, socket, StartPageUrl);
+            // A popup of the tab (#1270) becomes another page of the session, registered here so its messages reach it.
+            var tab = new BrowserTab(_engine, page, socket, StartPageUrl)
+            {
+                NextPage = () => new PageId(Interlocked.Increment(ref _nextPage)),
+                Register = (popup, popupTab) => _tabs[popup.Value] = popupTab,
+                Unregister = popup => _tabs.TryRemove(popup.Value, out _),
+            };
             _tabs[page.Value] = tab;
             try
             {
