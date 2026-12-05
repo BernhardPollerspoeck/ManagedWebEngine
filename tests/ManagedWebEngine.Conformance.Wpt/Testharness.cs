@@ -89,6 +89,7 @@ internal static class Testharness
         var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim().Split(" of ")[0], CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
         var change = baseline switch
         {
+            null when baselineFile == "-" => "not compared with a baseline (only some directories ran)",
             null => "no baseline",
             var value when passed == value => $"no change against the baseline ({value} passed)",
             var value => $"{passed - value:+#;-#} against the baseline ({value} passed)",
