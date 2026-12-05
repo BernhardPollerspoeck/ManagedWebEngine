@@ -325,6 +325,26 @@ public class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task Script_dialogs_get_the_defaults_and_are_printed_with_the_console()
+    {
+        var page = Path.Combine(_folder, "dialogs.html");
+        await File.WriteAllTextAsync(page, """
+            <p>text</p><script>alert('Hi'); console.log('confirm ' + confirm('Sure?') + ' prompt ' + prompt('Name?', 'Ann'));</script>
+            """, TestContext.Current.CancellationToken);
+        var output = Path.Combine(_folder, "out", "dialogs.png");
+        var lines = new List<string>();
+
+        var result = await HeadlessRenderer.RenderToPngAsync(new Uri(page).AbsoluteUri, 160, 120, 1, false, output,
+            TestContext.Current.CancellationToken, message => lines.Add(ConsoleLine.Format(message)), outOfProcess: OutOfProcess,
+            dialog: request => lines.Add(ConsoleLine.Format(request)));
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal(["[dialog.alert] Hi (null) -> ok", "[dialog.confirm] Sure? (null) -> false", "[dialog.prompt] Name? (null) -> null"],
+            lines.Take(3));
+        Assert.StartsWith("[console.log] confirm false prompt null", lines[3], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Module_scripts_run_from_a_local_http_server_without_the_old_module_warning()
     {
         var js = "text/javascript";

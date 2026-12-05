@@ -10,4 +10,20 @@ internal static class ConsoleLine
         var position = message.Source.Length == 0 ? string.Empty : message.Line > 0 ? $" ({message.Source}:{message.Line})" : $" ({message.Source})";
         return $"[console.{level}] {message.Text}{position}";
     }
+
+    /// <summary>
+    /// A script dialog and the default the headless host answered it with (#1271):
+    /// "[dialog.confirm] Delete it? (https://example.test) -> false".
+    /// </summary>
+    public static string Format(JavaScriptDialogRequested dialog)
+    {
+        var answer = dialog.Kind switch
+        {
+            JavaScriptDialogKind.Alert => "ok",
+            JavaScriptDialogKind.Confirm => "false",
+            JavaScriptDialogKind.Prompt => "null",
+            _ => "leave",
+        };
+        return $"[dialog.{dialog.Kind.ToString().ToLowerInvariant()}] {dialog.Message} ({dialog.Origin}) -> {answer}";
+    }
 }

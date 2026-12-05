@@ -30,6 +30,7 @@ internal sealed class MainWindow : Window
     private readonly DevToolsView _devTools = new() { IsVisible = false };
     private readonly GridSplitter _devToolsSplitter = new() { ResizeDirection = GridResizeDirection.Rows, Height = 4, IsVisible = false };
     private readonly Grid _pageArea = new() { RowDefinitions = new RowDefinitions("*,Auto,0") };
+    private readonly ScriptDialog _scriptDialog = new();
 
     public MainWindow(IEngineConnection connection, string? startUrl)
     {
@@ -79,7 +80,10 @@ internal sealed class MainWindow : Window
         _devToolsSplitter.Background = Brushes.Gray;
         _pageArea.Children.AddRange([_view, _devToolsSplitter, _devTools]);
         content.Children.AddRange([toolbar, _loading, _errorBar, _pageArea]);
-        Content = content;
+        // The script dialogs (#1271) lie over the whole window, so nothing else can be used while the page waits.
+        var layers = new Grid();
+        layers.Children.AddRange([content, _scriptDialog]);
+        Content = layers;
 
         _view.Connection = connection;
         _devTools.Connection = connection;
@@ -94,6 +98,7 @@ internal sealed class MainWindow : Window
         };
         // The web view shows the crash page with Reload; the log keeps why.
         _view.Crashed += (_, e) => DemoLog.Error($"The page's renderer is gone ({e.Reason}): {e.Message}");
+        _view.JavaScriptDialogRequested += (_, e) => _scriptDialog.Show(e);
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
         {
@@ -106,6 +111,8 @@ internal sealed class MainWindow : Window
     internal WebView WebView => _view;
 
     internal DevToolsView DevTools => _devTools;
+
+    internal ScriptDialog ScriptDialog => _scriptDialog;
 
     /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
     internal void ToggleDevTools()

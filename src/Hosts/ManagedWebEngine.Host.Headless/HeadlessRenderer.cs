@@ -37,10 +37,12 @@ public static class HeadlessRenderer
     /// carries the error. Every console line of the page goes to <paramref name="console"/>, if given. With
     /// <paramref name="animationTime"/> every CSS transition and animation is shown that long after it started (#1184). With
     /// <paramref name="outOfProcess"/> the engine runs in its own process (the renderer program); the result then has no timings.
+    /// A script dialog (alert, confirm, prompt, beforeunload; #1271) gets the defaults at once (alert OK, confirm false, prompt
+    /// null, beforeunload leave) and goes to <paramref name="dialog"/>, if given.
     /// </summary>
     public static async Task<HeadlessRenderResult> RenderToPngAsync(string url, int width, int height, float scale, bool fullPage,
         string outputPath, CancellationToken cancellationToken = default, Action<ConsoleMessage>? console = null,
-        TimeSpan? animationTime = null, bool outOfProcess = false)
+        TimeSpan? animationTime = null, bool outOfProcess = false, Action<JavaScriptDialogRequested>? dialog = null)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(outputPath);
@@ -112,6 +114,12 @@ public static class HeadlessRenderer
 
                 case ConsoleMessage line:
                     console?.Invoke(line);
+                    break;
+
+                case JavaScriptDialogRequested request:
+                    dialog?.Invoke(request);
+                    await connection.SendAsync(new JavaScriptDialogClosed(page, request.RequestId,
+                        request.Kind is JavaScriptDialogKind.Alert or JavaScriptDialogKind.BeforeUnload), cancellationToken);
                     break;
 
                 case DocumentSizeChanged size:

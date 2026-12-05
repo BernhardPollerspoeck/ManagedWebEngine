@@ -94,7 +94,8 @@ using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 try
 {
     var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage, output, timeout.Token,
-        printConsole ? message => Console.WriteLine(ConsoleLine.Format(message)) : null, animationTime, outOfProcess);
+        printConsole ? message => Console.WriteLine(ConsoleLine.Format(message)) : null, animationTime, outOfProcess,
+        printConsole ? request => Console.WriteLine(ConsoleLine.Format(request)) : null);
     if (printTimings && result.Timings is { } timings)
     {
         Console.WriteLine(HeadlessRenderer.FormatTimings(timings));

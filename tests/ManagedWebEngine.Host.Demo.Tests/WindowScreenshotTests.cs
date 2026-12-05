@@ -13,7 +13,7 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
 /// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
-/// the start page links (screenshots/demo/webgpu-sample.png).
+/// the start page links (screenshots/demo/webgpu-sample.png), and a confirm dialog of a page (screenshots/demo/js-dialog.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -423,6 +423,56 @@ public sealed class WindowScreenshotTests
         Assert.True(new FileInfo(result.File).Length > 0);
         Assert.True(result.Lines.Contains("webgl2-sample: drawn") || result.Lines.Contains("webgl2-sample: not available"),
             string.Join("\n", result.Lines));
+    }
+
+    [Fact]
+    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script()
+    {
+        // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).
+        // A fixed name: the address bar in the screenshot stays the same from run to run.
+        var page = Path.Combine(Path.GetTempPath(), "managedwebengine-js-dialog.html");
+        File.WriteAllText(page, """
+            <!DOCTYPE html><title>Drafts</title>
+            <body style="font-family:sans-serif;margin:24px"><h1>Drafts</h1><p>One draft, last saved 5 minutes ago.</p>
+            <script>
+              onload = () => setTimeout(() => console.log('confirm ' + confirm('Delete the draft "Holiday plans"?')), 50);
+            </script></body>
+            """);
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 900, Height = 600 };
+                var view = window.WebView;
+                var lines = new List<string>();
+                view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+                window.Show();
+
+                RunUntil(window, () => window.ScriptDialog.Open is not null && !view.IsLoading && view.LastFrame is not null);
+                var dialog = window.ScriptDialog.Open;
+                Assert.NotNull(dialog);
+                Assert.Equal(JavaScriptDialogKind.Confirm, dialog.Kind);
+                Assert.Equal("Delete the draft \"Holiday plans\"?", dialog.Message);
+                // A file page has an opaque origin: the dialog says "This page says", as Chrome does.
+                Assert.Equal("null", dialog.Origin);
+                var file = Save(window, "js-dialog.png");
+
+                window.ScriptDialog.Close(accept: true);
+                RunUntil(window, () => lines.Contains("confirm true"));
+                window.Close();
+                return (File: file, Lines: lines, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.Contains("confirm true", result.Lines);
+        }
+        finally
+        {
+            File.Delete(page);
+        }
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)
