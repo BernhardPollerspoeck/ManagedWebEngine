@@ -182,6 +182,34 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task TextEncoder_encodeInto_writes_the_whole_code_points_that_fit()
+    {
+        // The .NET WebAssembly runtime's jiterpreter writes its names with encodeInto (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                const encoder = new TextEncoder();
+                const show = (r, a) => r.read + ' ' + r.written + ' ' + Array.from(a).join(',');
+                let a = new Uint8Array(8);
+                console.log(show(encoder.encodeInto('hi', a), a));
+                a = new Uint8Array(4);
+                console.log(show(encoder.encodeInto('aé€', a), a));
+                a = new Uint8Array(4);
+                console.log(show(encoder.encodeInto('😀x', a), a) + ' | ' + show(encoder.encodeInto('x😀', new Uint8Array(3)), new Uint8Array(0)));
+                try { encoder.encodeInto('a', []); } catch (e) { console.log(e.name); }
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["2 2 104,105,0,0,0,0,0,0", "2 3 97,195,169,0", "2 4 240,159,152,128 | 1 1 ", "TypeError", "done"],
+            Texts(messages));
+    }
+
+    [Fact]
     public async Task Function_to_string_returns_the_source_text_of_script_and_module_functions()
     {
         // The .NET WebAssembly runtime finds its imports by the text of emscripten's placeholders (#1258).

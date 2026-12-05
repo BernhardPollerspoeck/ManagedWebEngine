@@ -384,6 +384,25 @@ internal sealed class NetworkBindings
           class TextEncoder {
             get encoding() { return 'utf-8'; }
             encode(input = '') { return utf8(input); }
+            // Encoding: the whole code points of the source that fit into the destination (the .NET runtime's jiterpreter, #1258).
+            encodeInto(source, destination) {
+              if (!(destination instanceof Uint8Array)) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
+              const text = String(source);
+              const all = utf8(text);
+              if (all.length <= destination.length) {
+                destination.set(all);
+                return { read: text.length, written: all.length };
+              }
+              let read = 0, written = 0;
+              for (const ch of text) {
+                const bytes = utf8(ch);
+                if (written + bytes.length > destination.length) break;
+                destination.set(bytes, written);
+                written += bytes.length;
+                read += ch.length;
+              }
+              return { read, written };
+            }
           }
           class TextDecoder {
             constructor(label = 'utf-8', options = {}) {
