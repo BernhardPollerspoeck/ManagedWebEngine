@@ -137,9 +137,10 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
                 async function choose() { g.d = 1; switch (g.d) { case 1: g.d = 2; await null; console.log('switch ok'); break; case 2: console.log('switch WRONG'); } }
                 async function conditional() { g.e = false; const v = g.e ? 'WRONG' : (g.e = true, await null, 'ok'); console.log('conditional ' + v); }
                 async function logical() { g.f = 0; const v = (g.f++, g.f === 1) && await 'ok'; console.log('logical ' + v + ' ' + g.f); }
+                async function nested() { g.i = 0; const v = (g.i++ === 0 && await true) ? (g.i++, await 'ok') : 'WRONG'; console.log('nested ' + v + ' ' + g.i); }
                 const arrow = async () => (g.h ? 'WRONG' : (g.h = true, await null, 'ok'));
                 (async () => {
-                  await ifElse(); await elseIf(); await loop(); await choose(); await conditional(); await logical();
+                  await ifElse(); await elseIf(); await loop(); await choose(); await conditional(); await logical(); await nested();
                   console.log('arrow ' + await arrow());
                 })();
                 </script>
@@ -154,7 +155,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
         var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
 
-        Assert.Equal(["if ok", "else-if ok", "while 1", "switch ok", "conditional ok", "logical ok 1", "arrow ok", "module ok", "done"],
+        Assert.Equal(["if ok", "else-if ok", "while 1", "switch ok", "conditional ok", "logical ok 1", "nested ok 2", "arrow ok", "module ok", "done"],
             Texts(messages));
     }
 

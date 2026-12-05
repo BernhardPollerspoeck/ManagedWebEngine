@@ -121,9 +121,15 @@ internal static class AsyncResumeRewriter
                     var variable = function.NewVariable();
                     var (opens, _) = Parens(s.Start, s.Test.Start);
                     Replace(s.Start, s.Test.Start, $"{{{variable}=!!{opens}");
+                    Walk(s.Test, function);
                     var (_, closes) = Parens(s.Test.End, s.Consequent.Start);
                     Replace(s.Test.End, s.Consequent.Start, $"{closes};if({variable})" + Lines(s.Test.End, s.Consequent.Start));
-                    WalkChildren(node, function);
+                    Walk(s.Consequent, function);
+                    if (s.Alternate is { } alternate)
+                    {
+                        Walk(alternate, function);
+                    }
+
                     Insert(s.End, "}");
                     return;
                 }
@@ -131,9 +137,10 @@ internal static class AsyncResumeRewriter
                 {
                     var (opens, _) = Parens(s.Start, s.Test.Start);
                     Replace(s.Start, s.Test.Start, $"for(;;){{if(!{opens}");
+                    Walk(s.Test, function);
                     var (_, closes) = Parens(s.Test.End, s.Body.Start);
                     Replace(s.Test.End, s.Body.Start, $"{closes})break;" + Lines(s.Test.End, s.Body.Start));
-                    WalkChildren(node, function);
+                    Walk(s.Body, function);
                     Insert(s.End, "}");
                     return;
                 }
@@ -143,9 +150,14 @@ internal static class AsyncResumeRewriter
                     var brace = text.IndexOf('{', s.Discriminant.End);
                     var (opens, _) = Parens(s.Start, s.Discriminant.Start);
                     Replace(s.Start, s.Discriminant.Start, $"{{{variable}={opens}");
+                    Walk(s.Discriminant, function);
                     var (_, closes) = Parens(s.Discriminant.End, brace);
                     Replace(s.Discriminant.End, brace, $"{closes};switch({variable})" + Lines(s.Discriminant.End, brace));
-                    WalkChildren(node, function);
+                    foreach (var switchCase in s.Cases)
+                    {
+                        Walk(switchCase, function);
+                    }
+
                     Insert(s.End, "}");
                     return;
                 }
@@ -167,9 +179,14 @@ internal static class AsyncResumeRewriter
             var variable = function.NewVariable();
             var prefix = _statementStarts.Contains(expression.Start) ? "void 0," : string.Empty;
             Insert(first.Start, $"{prefix}({variable}=(");
+            Walk(first, function);
             var (opens, closes) = Parens(first.End, second.Start);
             Replace(first.End, second.Start, $"{closes}),{variable}{Operator(first.End, second.Start)}{opens}" + Lines(first.End, second.Start));
-            WalkChildren(expression, function);
+            foreach (var child in expression.ChildNodes.Skip(1))
+            {
+                Walk(child, function);
+            }
+
             Insert(expression.End, ")");
         }
 
@@ -306,9 +323,15 @@ internal static class AsyncResumeRewriter
             var at = 0;
             foreach (var edit in edits.OrderBy(e => e.Start))
             {
+                if (edit.Start < at)
+                {
+                    // Overlapping edits would break the script: it runs as written instead.
+                    return text;
+                }
+
                 result.Append(text, at, edit.Start - at);
                 result.Append(edit.Text);
-                at = Math.Max(at, edit.End);
+                at = edit.End;
             }
 
             result.Append(text, at, text.Length - at);
