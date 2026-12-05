@@ -44,6 +44,9 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
     // transition parses a new markup each frame, so its old rasters must not pile up.
     private readonly Stack<ImageId> _freeInlineSvgSlots = [];
 
+    // The source each img shows (#1290): chosen from its srcset, sizes and picture, swapped once the new one has loaded.
+    private readonly Dictionary<Element, ImageSource> _sources = [];
+
     // The base URLs of the documents of nested browsing contexts (iframes), which share the page's image cache.
     private readonly Dictionary<Document, Url> _documentBases = [];
 
@@ -108,9 +111,29 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         return true;
     }
 
+    /// <summary>
+    /// Sets the source an img shows (its current request, #1290); null forgets it. Layout takes the img's image and natural
+    /// size (pixels divided by the source's density) from it.
+    /// </summary>
+    public void SetSource(Element img, ImageSource? source)
+    {
+        if (source is null)
+        {
+            _sources.Remove(img);
+        }
+        else
+        {
+            _sources[img] = source;
+        }
+    }
+
+    /// <summary>The source an img shows (<c>currentSrc</c>); null before its first selection.</summary>
+    public ImageSource? CurrentSource(Element img) => _sources.GetValueOrDefault(img);
+
     public void Clear()
     {
         _byUrl.Clear();
+        _sources.Clear();
         _byElement.Clear();
         _bitmaps.Clear();
         _vectors.Clear();
@@ -144,6 +167,21 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         {
             var bitmap = _bitmaps[image.Value]!;
             naturalSize = new Size(bitmap.Width, bitmap.Height);
+            return true;
+        }
+
+        if (_sources.TryGetValue(element, out var source))
+        {
+            if (!TryGetImage(source.Url, out naturalSize, out image))
+            {
+                return false;
+            }
+
+            if (source.Density > 0 && source.Density != 1)
+            {
+                naturalSize = new Size(naturalSize.Width / source.Density, naturalSize.Height / source.Density);
+            }
+
             return true;
         }
 

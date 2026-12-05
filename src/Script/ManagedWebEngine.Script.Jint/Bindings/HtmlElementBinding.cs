@@ -71,9 +71,14 @@ internal sealed partial class DomBindings
             ("href", Reflect.Url), ("alt", Reflect.Text), ("target", Reflect.Text), ("rel", Reflect.Text));
         Reflected(HtmlInterface("HTMLLinkElement", "HTMLElement", "link"),
             ("href", Reflect.Url), ("rel", Reflect.Text), ("type", Reflect.Text));
-        Reflected(HtmlInterface("HTMLImageElement", "HTMLElement", "img"),
-            ("src", Reflect.Url), ("alt", Reflect.Text), ("name", Reflect.Text), ("width", Reflect.UnsignedLong),
-            ("height", Reflect.UnsignedLong));
+        var image = HtmlInterface("HTMLImageElement", "HTMLElement", "img");
+        Reflected(image, ("src", Reflect.Url), ("srcset", Reflect.Text), ("sizes", Reflect.Text), ("alt", Reflect.Text),
+            ("name", Reflect.Text), ("width", Reflect.UnsignedLong), ("height", Reflect.UnsignedLong));
+        // The URL of the source the engine chose from src, srcset, sizes and the picture (#1290).
+        Accessor(image, "currentSrc", t => Host.ImageCurrentSrc(This<Element>(t)));
+        HtmlInterface("HTMLPictureElement", "HTMLElement", "picture");
+        Reflected(HtmlInterface("HTMLSourceElement", "HTMLElement", "source"), ("src", Reflect.Url), ("srcset", Reflect.Text),
+            ("sizes", Reflect.Text), ("media", Reflect.Text), ("type", Reflect.Text));
         var input = HtmlInterface("HTMLInputElement", "HTMLElement", "input");
         Reflected(input, ("src", Reflect.Url), ("alt", Reflect.Text), ("name", Reflect.Text), ("disabled", Reflect.Bool),
             ("width", Reflect.UnsignedLong), ("height", Reflect.UnsignedLong));

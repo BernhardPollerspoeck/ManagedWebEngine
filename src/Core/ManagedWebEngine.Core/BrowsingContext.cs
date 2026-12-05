@@ -284,8 +284,34 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>The scroll position of the context's viewport, CSS px.</summary>
     public Point Scroll { get; set; }
 
-    /// <summary>The viewport in CSS px: the page's for the top-level context, the iframe's content box for a nested one.</summary>
-    public Size Viewport { get; set; }
+    /// <summary>
+    /// The viewport in CSS px: the page's for the top-level context, the iframe's content box for a nested one. When it or the
+    /// device scale changed, the imgs choose their source again (#1290).
+    /// </summary>
+    public Size Viewport
+    {
+        get;
+        set
+        {
+            field = value;
+            if ((value, _page.DeviceScale) != _imageSelectionEnvironment && _reselectImage is { } reselect && Document is { } document)
+            {
+                _imageSelectionEnvironment = (value, _page.DeviceScale);
+                foreach (var element in Elements(document))
+                {
+                    if (element.LocalName == HtmlNames.Img && element.IsHtml
+                        && (element.HasAttribute(AttributeNames.Srcset) || element.ParentElement?.LocalName == "picture"))
+                    {
+                        reselect(element);
+                    }
+                }
+            }
+        }
+    }
+
+    // The viewport and device scale the imgs last chose their sources for, and how an img of the document chooses again.
+    private (Size Viewport, float Scale) _imageSelectionEnvironment;
+    private Action<Element>? _reselectImage;
 
     public InputState Input { get; private set; } = new();
 
@@ -1110,10 +1136,12 @@ internal sealed class BrowsingContext : IDisposable
         _styleEngine.UpdateStyles(document, new StyleEnvironment(Viewport, _page.DeviceScale));
         _page.AddStyleTime(Stopwatch.GetElapsedTime(styleStart));
         _page.Autofocus(this, document);
+        _imageSelectionEnvironment = (Viewport, _page.DeviceScale);
         var imageUrls = CollectImageUrls(document, baseUrl);
         var images = Task.WhenAll(imageUrls.Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken))
             .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken))));
-        document.ImageSourceChanged = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken);
+        document.ImageSourceChanged = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken, fireEvents: true);
+        _reselectImage = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken, fireEvents: false);
 
         // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them.
         CreateChildren(document, baseUrl);
@@ -1998,27 +2026,35 @@ internal sealed class BrowsingContext : IDisposable
     }
 
     /// <summary>
-    /// An img whose src or srcset a script set after the document was parsed (#1245, e.g. a lazy loader): its image loads
-    /// (once per URL, as the parsed ones), then load or error fires at the element, unless its source changed meanwhile.
-    /// It does not delay the document's load event.
+    /// An img whose src, srcset or sizes a script set after the document was parsed (#1245, e.g. a lazy loader), or one of
+    /// the source elements of its picture, or whose viewport or device scale changed (#1290): it chooses its source again,
+    /// the image loads (once per URL, as the parsed ones) and replaces the shown one only then, so nothing flickers. After a
+    /// script's change load or error fires at the element, unless its source changed meanwhile. It does not delay the
+    /// document's load event.
     /// </summary>
-    private async Task LoadChangedImageAsync(Document document, Element img, Url baseUrl, CancellationToken cancellationToken)
+    private async Task LoadChangedImageAsync(Document document, Element img, Url baseUrl, CancellationToken cancellationToken, bool fireEvents)
     {
-        if (ImageCache.ResolveSource(img, baseUrl) is not { } url)
+        if (ResponsiveImages.Select(img, ImageEnvironmentOf(document), baseUrl) is not { } source)
+        {
+            _page.Images.SetSource(img, null);
+            return;
+        }
+
+        if (!fireEvents && _page.Images.CurrentSource(img) == source)
         {
             return;
         }
 
         try
         {
-            if (_page.Images.TryGetImage(url, out _, out _))
+            if (_page.Images.TryGetImage(source.Url, out _, out _))
             {
                 // Loaded already: the event still comes as a task of its own.
                 await Task.Yield();
             }
             else
             {
-                await LoadImageAsync(document, url, img, cancellationToken);
+                await LoadImageAsync(document, source.Url, img, cancellationToken);
             }
         }
         catch (OperationCanceledException)
@@ -2026,14 +2062,35 @@ internal sealed class BrowsingContext : IDisposable
             return;
         }
 
-        if (cancellationToken.IsCancellationRequested || Document != document || ImageCache.ResolveSource(img, baseUrl)?.Href != url.Href)
+        if (cancellationToken.IsCancellationRequested || Document != document
+            || ResponsiveImages.Select(img, ImageEnvironmentOf(document), baseUrl) != source)
         {
             return;
         }
 
-        img.DispatchEvent(new Event(_page.Images.TryGetImage(url, out _, out _) ? "load" : "error") { IsTrusted = true });
-        _scripts?.RunMicrotasks();
+        _page.Images.SetSource(img, source);
+        document.MarkLayoutDirty();
+        if (fireEvents)
+        {
+            img.DispatchEvent(new Event(_page.Images.TryGetImage(source.Url, out _, out _) ? "load" : "error") { IsTrusted = true });
+            _scripts?.RunMicrotasks();
+        }
+
         _page.RequestFrame();
+    }
+
+    /// <summary>
+    /// The environment of the imgs' source selection (#1290): this context's viewport, the device scale (scale times zoom)
+    /// and media queries evaluated as matchMedia evaluates them.
+    /// </summary>
+    private ImageEnvironment ImageEnvironmentOf(Document document)
+    {
+        var environment = new StyleEnvironment(Viewport, _page.DeviceScale);
+        return new ImageEnvironment(Viewport, _page.DeviceScale, query =>
+        {
+            var sheet = _page.Services.CssParser.ParseStyleSheet("@media " + query + " {}", new CssParseOptions(document.Url, CssOrigin.Author));
+            return sheet.Rules is [MediaRule rule] && _styleEngine.MatchesMedia(rule.Media, environment);
+        });
     }
 
     /// <summary>
@@ -2121,14 +2178,17 @@ internal sealed class BrowsingContext : IDisposable
     /// <c>&lt;img crossorigin&gt;</c> after an <c>&lt;img&gt;</c> without it for the same URL (or the other way round) shares
     /// its load and is not checked on its own. Loading per URL and CORS mode needs an image cache keyed by both.
     /// </summary>
-    private static Dictionary<Url, Element?> CollectImageUrls(Document document, Url baseUrl)
+    private Dictionary<Url, Element?> CollectImageUrls(Document document, Url baseUrl)
     {
         var urls = new Dictionary<Url, Element?>();
+        var environment = ImageEnvironmentOf(document);
         foreach (var element in Elements(document))
         {
-            if (element.LocalName == HtmlNames.Img && ImageCache.ResolveSource(element, baseUrl) is { } source)
+            // The img's source from its src, srcset, sizes and picture (#1290); it shows it once it has loaded.
+            if (element.LocalName == HtmlNames.Img && ResponsiveImages.Select(element, environment, baseUrl) is { } source)
             {
-                urls.TryAdd(source, element);
+                _page.Images.SetSource(element, source);
+                urls.TryAdd(source.Url, element);
             }
 
             // A video's poster is fetched no-cors with credentials (HTML §4.8.12): the video's crossorigin does not apply.
