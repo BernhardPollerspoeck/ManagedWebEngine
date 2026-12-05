@@ -40,6 +40,7 @@ public sealed class FileInputTests : IDisposable
             url.addEventListener('loadend', () => console.log('url ' + url.result));
             url.readAsDataURL(file);
             file.arrayBuffer().then(buffer => console.log('buffer ' + buffer.byteLength));
+            file.slice(6).text().then(text => console.log('slice ' + text));
             fetch('/fetched', { method: 'POST', body: new FormData(document.querySelector('form')) }).then(r => console.log('fetched ' + r.status));
           });
         </script>
@@ -72,7 +73,7 @@ public sealed class FileInputTests : IDisposable
         Assert.Equal("input", await ConsoleAsync(session, "input"));
         Assert.Equal(@"change 1 notes.txt 10 text/plain C:\fakepath\notes.txt true true", await ConsoleAsync(session, "change"));
         var lines = new List<string>();
-        while (lines.Count < 4)
+        while (lines.Count < 5)
         {
             var line = (await session.ReadUntilAsync<ConsoleMessage>()).Text;
             lines.Add(line);
@@ -81,6 +82,7 @@ public sealed class FileInputTests : IDisposable
         Assert.Contains("text Hello file 2", lines);
         Assert.Contains("url data:text/plain;base64," + Convert.ToBase64String(Encoding.ASCII.GetBytes("Hello file")), lines);
         Assert.Contains("buffer 10", lines);
+        Assert.Contains("slice file", lines);
         Assert.Contains("fetched 200", lines);
         var fetched = server.Received.Single(r => r.Target == "/fetched");
         var fetchedBody = Encoding.UTF8.GetString(fetched.Body);

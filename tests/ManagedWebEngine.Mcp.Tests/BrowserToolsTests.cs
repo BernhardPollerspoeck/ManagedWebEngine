@@ -213,7 +213,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
             await File.WriteAllTextAsync(path, "42", TestContext.Current.CancellationToken);
             await CallTextAsync("navigate", new() { ["url"] = UploadPage });
             var tree = await CallTextAsync("read_tree");
-            var doc = RefOf(tree, "\"Document\"");
+            var doc = RefOf(tree, "button \"Document\"");
             var heading = RefOf(tree, "heading \"Upload\"");
 
             var answer = await CallTextAsync("upload", new() { ["ref"] = doc, ["paths"] = new[] { path } });
@@ -233,9 +233,11 @@ public sealed class BrowserToolsTests : IAsyncLifetime
 
     private async Task WaitForTitleAsync(string title)
     {
+        var page = string.Empty;
         for (var attempt = 0; attempt < 100; attempt++)
         {
-            if ((await CallTextAsync("read_page")).Contains("Title: " + title, StringComparison.Ordinal))
+            page = await CallTextAsync("read_page");
+            if (page.Contains("Title: " + title, StringComparison.Ordinal))
             {
                 return;
             }
@@ -243,7 +245,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
             await Task.Delay(50, TestContext.Current.CancellationToken);
         }
 
-        Assert.Fail("The page's title never became: " + title);
+        Assert.Fail($"The page's title never became \"{title}\": {page}");
     }
 
     [Fact]

@@ -12,8 +12,10 @@
 <p><label for="doc">Document</label> <input type="file" id="doc"></p>
 <script>
   const input = document.getElementById('doc');
-  input.addEventListener('change', async () => {
-    document.title = `change ${input.files[0].name} ${await input.files[0].text()}`;
+  input.addEventListener('change', () => {
+    const reader = new FileReader();
+    reader.onload = () => { document.title = `change ${input.files[0].name} ${reader.result}`; };
+    reader.readAsText(input.files[0]);
   });
 </script>
 </body>
