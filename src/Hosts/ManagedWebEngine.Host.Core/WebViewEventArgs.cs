@@ -82,3 +82,32 @@ public sealed class WebViewClipboardEventArgs(string text) : EventArgs
 {
     public string Text { get; } = text;
 }
+
+/// <summary>
+/// "Continue as Firefox" was clicked on the engine's mask warning page for <see cref="Site"/> (#1275). Unless a handler sets
+/// <see cref="Cancel"/>, the view adds the site to its mask list, and the page loads masked.
+/// </summary>
+public sealed class WebViewUserAgentMaskRequestedEventArgs(string site, string ownUserAgent, string maskUserAgent) : EventArgs
+{
+    /// <summary>The site (a scheme-less registrable domain, e.g. "example.com").</summary>
+    public string Site { get; } = site;
+
+    /// <summary>The engine's own User-Agent, as the warning page showed it.</summary>
+    public string OwnUserAgent { get; } = ownUserAgent;
+
+    /// <summary>The masked (Firefox) User-Agent, as the warning page showed it.</summary>
+    public string MaskUserAgent { get; } = maskUserAgent;
+
+    /// <summary>Set it and the site is not added to the mask list.</summary>
+    public bool Cancel { get; set; }
+}
+
+/// <summary>The view's page began or ended sending the masked identity for <see cref="Site"/> (#1275).</summary>
+public sealed class WebViewUserAgentMaskEventArgs(string site, string maskUserAgent) : EventArgs
+{
+    /// <summary>The site (a scheme-less registrable domain, e.g. "example.com").</summary>
+    public string Site { get; } = site;
+
+    /// <summary>The masked (Firefox) User-Agent the page sends, or sent until now.</summary>
+    public string MaskUserAgent { get; } = maskUserAgent;
+}
