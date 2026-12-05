@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- WinForms is Windows-only; EnableWindowsTargeting lets it build in the Linux container too. -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <RootNamespace>ManagedWebEngine.Host.WinForms.Demo</RootNamespace>
+    <Description>The WinForms sample window of ManagedWebEngine: an address bar, back/forward/reload and zoom keys around the ManagedWebEngine.Host.WinForms web view, on the engine composition of the Avalonia demo.</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.WinForms.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Host.WinForms\ManagedWebEngine.Host.WinForms.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The engine composition of the Avalonia demo (DemoEngine.cs, its log and address normalisation), shared as source. -->
+    <Compile Include="..\ManagedWebEngine.Host.Demo\DemoEngine.cs" Link="DemoEngine.cs" />
+    <Compile Include="..\ManagedWebEngine.Host.Demo\DemoLog.cs" Link="DemoLog.cs" />
+    <Compile Include="..\ManagedWebEngine.Host.Demo\AddressNormalizer.cs" Link="AddressNormalizer.cs" />
+    <!-- The demo's start page and the samples it links. -->
+    <None Include="..\ManagedWebEngine.Host.Demo\StartPage.html" Link="StartPage.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\WebGpuSample.html" Link="WebGpuSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\MediaSourceSample.html" Link="MediaSourceSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\WebGl2Sample.html" Link="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The implementations, the process programs and the sandbox: used only by the composition root (DemoEngine.cs), as in the Avalonia demo. -->
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.GpuProcess\ManagedWebEngine.GpuProcess.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Sandbox.Windows\ManagedWebEngine.Sandbox.Windows.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
+    <ProjectReference Include="..\..\Html\ManagedWebEngine.Html.AngleSharp\ManagedWebEngine.Html.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Skia\ManagedWebEngine.Images.Skia.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Svg\ManagedWebEngine.Images.Svg.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Compositor\ManagedWebEngine.Compositor.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
+    <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
+    <ProjectReference Include="..\..\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGpu\ManagedWebEngine.Gpu.WebGpu.csproj" />
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
+    <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.GStreamer\ManagedWebEngine.Media.GStreamer.csproj" />
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.MediaFoundation\ManagedWebEngine.Media.MediaFoundation.csproj" />
+  </ItemGroup>
+</Project>
