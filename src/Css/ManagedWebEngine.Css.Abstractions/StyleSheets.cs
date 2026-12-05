@@ -200,6 +200,9 @@ public enum PropertyId : ushort
     // Sizing, replaced elements and text overflow (ticket #1143)
     AspectRatio, ObjectPosition, TextOverflow,
 
+    // Line clamping (ticket #1291)
+    LineClamp, WebkitLineClamp, WebkitBoxOrient,
+
     // Transforms
     Transform, TransformOrigin, Translate, Rotate, Scale,
 

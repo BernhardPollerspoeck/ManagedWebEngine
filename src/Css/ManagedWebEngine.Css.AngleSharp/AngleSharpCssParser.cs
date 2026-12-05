@@ -46,6 +46,9 @@ public sealed partial class AngleSharpCssParser : ICssParser
         // AngleSharp reads "container: a b" as a name and a type; DeclarationMapper expands the shorthand itself (#1242).
         factory.Unregister("container");
 
+        // AngleSharp drops display: -webkit-box and -webkit-inline-box; DeclarationMapper parses display from its text (#1291).
+        factory.Unregister("display");
+
         // The transition and animation properties are parsed by DeclarationMapper (#1184).
         foreach (var name in DeclarationMapper.AnimationPropertyNames)
         {

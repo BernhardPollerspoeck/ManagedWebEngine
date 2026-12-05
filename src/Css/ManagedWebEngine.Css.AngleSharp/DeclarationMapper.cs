@@ -141,6 +141,9 @@ internal static partial class DeclarationMapper
         ["aspect-ratio"] = PropertyId.AspectRatio,
         ["object-position"] = PropertyId.ObjectPosition,
         ["text-overflow"] = PropertyId.TextOverflow,
+        ["line-clamp"] = PropertyId.LineClamp,
+        ["-webkit-line-clamp"] = PropertyId.WebkitLineClamp,
+        ["-webkit-box-orient"] = PropertyId.WebkitBoxOrient,
         ["transform"] = PropertyId.Transform,
         ["transform-origin"] = PropertyId.TransformOrigin,
         ["translate"] = PropertyId.Translate,
@@ -506,6 +509,23 @@ internal static partial class DeclarationMapper
                 return MapKeyword(text) is { Value: Keyword.Visible or Keyword.Hidden } visibility ? visibility : null;
             case PropertyId.FontFeatureSettings:
                 return MapFeatureSettings(text);
+            // The legacy display values of WebKit exist only with their prefix (ticket #1291).
+            case PropertyId.Display when text.StartsWith('-'):
+                return text.ToLowerInvariant() switch
+                {
+                    "-webkit-box" => new CssKeyword(Keyword.WebkitBox),
+                    "-webkit-inline-box" => new CssKeyword(Keyword.WebkitInlineBox),
+                    _ => null,
+                };
+            case PropertyId.Display when MapKeyword(text) is { Value: Keyword.WebkitBox or Keyword.WebkitInlineBox }:
+                return null;
+            case PropertyId.LineClamp or PropertyId.WebkitLineClamp:
+                // none | <integer [1,∞]> (CSS Overflow 4 §4.3, only the integer form of the shorthand).
+                return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var lines)
+                    ? lines > 0 ? new CssInteger(lines) : null
+                    : MapKeyword(text) is { Value: Keyword.None } noClamp ? noClamp : null;
+            case PropertyId.WebkitBoxOrient:
+                return MapKeyword(text) is { Value: Keyword.Vertical or Keyword.Horizontal } orient ? orient : null;
             case PropertyId.ColumnCount:
                 // A positive integer or auto (CSS Multicol 1, 3.2).
                 return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
