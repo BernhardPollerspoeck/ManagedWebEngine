@@ -276,17 +276,8 @@ internal sealed partial class ScriptRunner
             }
         }
 
-        private Mp4Decryption.Step Decrypt(Mp4Decryption decryption, byte[] data)
-        {
-            try
-            {
-                return decryption.Process(data, (sample, bytes) => source.Element?.MediaKeys?.TryDecrypt(sample, bytes) ?? false);
-            }
-            catch (Exception e) when (e is ArgumentOutOfRangeException or IndexOutOfRangeException or OverflowException)
-            {
-                throw new InvalidDataException("The encrypted MP4 does not parse.", e);
-            }
-        }
+        private Mp4Decryption.Step Decrypt(Mp4Decryption decryption, byte[] data) =>
+            decryption.Process(data, (sample, bytes) => source.Element?.MediaKeys?.TryDecrypt(sample, bytes) ?? false);
 
         public void Remove(double start, double end)
         {

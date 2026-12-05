@@ -32,14 +32,33 @@ internal sealed class Mp4Decryption
     /// <summary>The outcome of <see cref="Process"/>: the bytes for the backend, the pssh boxes of a new initialization segment, and whether a key is missing.</summary>
     public readonly record struct Step(byte[] Output, byte[]? InitData, bool WaitingForKey);
 
-    /// <summary>An abort: the held bytes are dropped.</summary>
-    public void Reset() => _pending = [];
+    /// <summary>An abort: the held bytes are dropped, and the next append is looked at afresh (MP4 or not).</summary>
+    public void Reset()
+    {
+        _pending = [];
+        _passThrough = false;
+    }
 
     /// <summary>
     /// Takes appended bytes and returns what is ready for the backend. Where a fragment needs a key <paramref name="decrypt"/>
     /// does not have, it and everything after it stay held (<see cref="Step.WaitingForKey"/>); call again with no bytes once keys arrived.
+    /// <see cref="InvalidDataException"/> for encryption boxes that do not parse, a sample outside its fragment, or a scheme other
+    /// than cenc and cbcs; the held bytes are dropped then.
     /// </summary>
     public Step Process(ReadOnlySpan<byte> appended, Func<EncryptedSample, Span<byte>, bool> decrypt)
+    {
+        try
+        {
+            return ProcessBoxes(appended, decrypt);
+        }
+        catch (Exception e) when (e is ArgumentOutOfRangeException or IndexOutOfRangeException or OverflowException or InvalidDataException)
+        {
+            _pending = [];
+            throw e as InvalidDataException ?? new InvalidDataException("The encrypted MP4 does not parse.", e);
+        }
+    }
+
+    private Step ProcessBoxes(ReadOnlySpan<byte> appended, Func<EncryptedSample, Span<byte>, bool> decrypt)
     {
         if (_passThrough)
         {
@@ -241,7 +260,14 @@ internal sealed class Mp4Decryption
                         constantIv = data.AsSpan(t + 33, Math.Min(constantSize, tenc.Size - 33)).ToArray();
                     }
 
-                    _tracks[trackId] = new Protection(scheme is "cbcs" or "cbc1" ? EncryptionScheme.Cbcs : EncryptionScheme.Cenc, isProtected,
+                    // Only cenc and cbcs: cens (CTR with a pattern) and cbc1 (CBC chained across subsamples) would decrypt wrongly.
+                    var encryption = scheme switch
+                    {
+                        "cenc" => EncryptionScheme.Cenc,
+                        "cbcs" => EncryptionScheme.Cbcs,
+                        _ => throw new InvalidDataException($"The protection scheme '{scheme}' is not supported (only cenc and cbcs)."),
+                    };
+                    _tracks[trackId] = new Protection(encryption, isProtected,
                         ivSize, keyId, constantIv, pattern >> 4, pattern & 0xF);
                 }
 
@@ -301,13 +327,14 @@ internal sealed class Mp4Decryption
             return true;
         }
 
-        var field = tfhd.Offset + 16;
-        long baseOffset = 0;
-        if ((flags & 0x1) != 0)
+        // MSE's byte stream format places the samples relative to the moof; an absolute base data offset cannot be resolved.
+        if ((flags & 0x1) != 0 && protection.IsProtected)
         {
-            baseOffset = (long)BinaryPrimitives.ReadUInt64BigEndian(data.AsSpan(field));
-            field += 8;
+            throw new InvalidDataException("An encrypted track fragment with an absolute base data offset is not supported.");
         }
+
+        var field = tfhd.Offset + 16 + ((flags & 0x1) != 0 ? 8 : 0);
+        const long baseOffset = 0;
 
         if ((flags & 0x2) != 0)
         {
@@ -329,6 +356,16 @@ internal sealed class Mp4Decryption
             var trunFlags = U32(data, t + 8) & 0xFFFFFF;
             var count = U32(data, t + 12);
             var p = t + 16;
+            // The count must fit the trun's per-sample fields and, without any, the fragment: never more samples than bytes.
+            var perSample = 4 * (((trunFlags & 0x100) != 0 ? 1 : 0) + ((trunFlags & 0x200) != 0 ? 1 : 0) + ((trunFlags & 0x400) != 0 ? 1 : 0)
+                + ((trunFlags & 0x800) != 0 ? 1 : 0));
+            var header = 16 + ((trunFlags & 0x1) != 0 ? 4 : 0) + ((trunFlags & 0x4) != 0 ? 4 : 0);
+            if (count > data.Length || (perSample > 0 && count > (ulong)Math.Max(0, trun.Size - header) / (ulong)perSample)
+                || samples.Count + count > data.Length)
+            {
+                throw new InvalidDataException("The sample count of a trun does not fit the box.");
+            }
+
             var dataOffset = 0;
             if ((trunFlags & 0x1) != 0)
             {
@@ -341,7 +378,7 @@ internal sealed class Mp4Decryption
                 p += 4;
             }
 
-            var position = (int)(baseOffset + dataOffset);
+            var position = baseOffset + dataOffset;
             for (var i = 0; i < count; i++)
             {
                 if ((trunFlags & 0x100) != 0)
@@ -366,8 +403,13 @@ internal sealed class Mp4Decryption
                     p += 4;
                 }
 
-                samples.Add((position, (int)size));
-                position += (int)size;
+                if (protection.IsProtected && (position < 0 || position + size > data.Length))
+                {
+                    throw new InvalidDataException("A sample of an encrypted track lies outside its fragment.");
+                }
+
+                samples.Add(((int)position, (int)size));
+                position += size;
             }
         }
 
@@ -375,7 +417,7 @@ internal sealed class Mp4Decryption
         for (var i = 0; i < samples.Count; i++)
         {
             var (offset, size) = samples[i];
-            if (!protection.IsProtected || offset < 0 || offset + size > data.Length)
+            if (!protection.IsProtected)
             {
                 continue;
             }
@@ -406,6 +448,11 @@ internal sealed class Mp4Decryption
         {
             var hasSubsamples = (U32(data, senc.Offset + 8) & 0x2) != 0;
             var count = U32(data, senc.Offset + 12);
+            if (count > sampleCount)
+            {
+                throw new InvalidDataException("The senc box describes more samples than the track fragment has.");
+            }
+
             var p = senc.Offset + 16;
             for (var i = 0; i < count && p <= senc.Offset + senc.Size; i++)
             {

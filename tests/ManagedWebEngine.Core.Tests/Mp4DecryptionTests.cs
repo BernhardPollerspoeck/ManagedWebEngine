@@ -78,6 +78,54 @@ public sealed class Mp4DecryptionTests
         Assert.Equal(Samples.SelectMany(s => s), Mdat(resumed.Output));
     }
 
+    [Fact]
+    public void Encryption_boxes_that_do_not_fit_fail_as_invalid_data_without_looping()
+    {
+        var (init, segment) = Clear();
+        var (encryptedInit, encrypted) = CencEncryptor.Encrypt(init, [segment], KeyId, Key);
+        var session = Session();
+
+        // A trun of 2^32 - 1 samples without per-sample fields: rejected at once instead of walking billions of samples.
+        var huge = encrypted[0].ToArray();
+        var trun = huge.AsSpan().IndexOf("trun"u8) - 4;
+        BinaryPrimitives.WriteUInt32BigEndian(huge.AsSpan(trun + 8), 0x1);
+        BinaryPrimitives.WriteUInt32BigEndian(huge.AsSpan(trun + 12), uint.MaxValue);
+        Assert.Throws<InvalidDataException>(() => Decrypt(encryptedInit, huge, session));
+
+        // A data offset that puts the samples outside the fragment: an error, not encrypted bytes passed on.
+        var outside = encrypted[0].ToArray();
+        BinaryPrimitives.WriteInt32BigEndian(outside.AsSpan(trun + 16), 1 << 20);
+        Assert.Throws<InvalidDataException>(() => Decrypt(encryptedInit, outside, session));
+
+        // cens (CTR with a pattern) is not supported: it fails instead of decrypting wrongly.
+        var cens = encryptedInit.ToArray();
+        "cens"u8.CopyTo(cens.AsSpan(cens.AsSpan().IndexOf("schm"u8) + 8));
+        Assert.Throws<InvalidDataException>(() => new Mp4Decryption().Process(cens, session.TryDecrypt));
+    }
+
+    [Fact]
+    public void An_abort_after_bytes_that_are_no_mp4_looks_at_the_next_append_afresh()
+    {
+        var (init, segment) = Clear();
+        var (encryptedInit, encrypted) = CencEncryptor.Encrypt(init, [segment], KeyId, Key);
+        var session = Session();
+        var decryption = new Mp4Decryption();
+        decryption.Process("MWEINIT 64 36\n"u8, session.TryDecrypt);
+
+        decryption.Reset();
+        var step = decryption.Process([.. encryptedInit, .. encrypted[0]], session.TryDecrypt);
+
+        Assert.NotNull(step.InitData);
+        Assert.Equal(Samples.SelectMany(s => s), Mdat(step.Output));
+    }
+
+    private static Mp4Decryption.Step Decrypt(byte[] init, byte[] fragment, IKeySession session)
+    {
+        var decryption = new Mp4Decryption();
+        decryption.Process(init, session.TryDecrypt);
+        return decryption.Process(fragment, session.TryDecrypt);
+    }
+
     private static IKeySession Session()
     {
         var session = new ClearKeySystem().CreateSession(KeySessionType.Temporary);
