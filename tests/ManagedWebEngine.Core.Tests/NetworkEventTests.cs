@@ -92,4 +92,54 @@ public sealed class NetworkEventTests
         await session.SendAsync(new GetResponseBody(Id, 8, css));
         Assert.False((await session.ReadUntilAsync<ResponseBody>(b => b.RequestId == 8)).Found);
     }
+
+    [Fact]
+    public async Task Intercepted_requests_wait_for_the_host_which_continues_fulfills_or_fails_them()
+    {
+        await using var server = Server();
+        await using var session = await Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/"));
+
+        await session.SendAsync(new SetExtraRequestHeaders(Id, [new NetworkHeader("X-Extra", "1"), new NetworkHeader("User-Agent", "spoofed")]));
+        await session.SendAsync(new SetRequestInterception(Id, true));
+        await session.SendAsync(new Navigate(Id, new NavigationId(2), server.Url("/page")));
+        var paused = new List<RequestPaused>();
+        await session.ReadUntilAsync<EngineMessage>(m =>
+        {
+            if (m is RequestPaused request)
+            {
+                paused.Add(request);
+                ResolvePausedRequest answer = request.Url switch
+                {
+                    var url when url.EndsWith("/page", StringComparison.Ordinal) => new(Id, request.InterceptId, PausedRequestAction.Continue,
+                        Headers: [new NetworkHeader("X-Routed", "yes")]),
+                    var url when url.EndsWith("/site.css", StringComparison.Ordinal) => new(Id, request.InterceptId, PausedRequestAction.Fulfill,
+                        Status: 200, ResponseHeaders: [new NetworkHeader("Content-Type", "text/css")], Body: "p { color: red }"u8.ToArray()),
+                    _ => new(Id, request.InterceptId, PausedRequestAction.Fail, Error: "BlockedByClient"),
+                };
+                _ = session.SendAsync(answer);
+            }
+
+            return m is LoadStateChanged { State: LoadState.Complete } complete && complete.Navigation == new NavigationId(2);
+        });
+
+        Assert.Equal([server.Url("/page"), server.Url("/site.css"), "http://127.0.0.1:1/gone.png", server.Url("/missing.png")],
+            paused.Select(p => p.Url));
+        Assert.Equal(NetworkResourceType.Stylesheet, paused[1].Type);
+        lock (server.Received)
+        {
+            // Only the continued document went out, with the host's header and the extra one, but the engine's own User-Agent.
+            var document = Assert.Single(server.Received, r => r.Target != "/");
+            Assert.Equal("/page", document.Target);
+            Assert.Contains(new KeyValuePair<string, string>("X-Routed", "yes"), document.Headers);
+            Assert.Contains(new KeyValuePair<string, string>("X-Extra", "1"), document.Headers);
+            Assert.DoesNotContain(document.Headers, h => h.Key == "User-Agent" && h.Value == "spoofed");
+        }
+
+        // Off again: requests go out without waiting.
+        await session.SendAsync(new SetRequestInterception(Id, false));
+        await session.SendAsync(new Navigate(Id, new NavigationId(3), server.Url("/page")));
+        var more = await session.ReadUntilAsync<EngineMessage>(m =>
+            m is RequestPaused || m is LoadStateChanged { State: LoadState.Complete } complete && complete.Navigation == new NavigationId(3));
+        Assert.IsType<LoadStateChanged>(more);
+    }
 }
