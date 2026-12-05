@@ -371,6 +371,48 @@ internal sealed partial class JintRealm : IScriptRealm
             return JsValue.Undefined;
         }));
 
+        // atob and btoa (HTML, forgiving base64) on strings of Latin-1 characters. The .NET loader of a Blazor app decodes
+        // its WebAssembly feature probe with atob.
+        _engine.SetValue("btoa", Function("btoa", (_, args) =>
+        {
+            var text = TypeConverter.ToString(args.Length > 0 ? args[0] : JsValue.Undefined);
+            var bytes = new byte[text.Length];
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (text[i] > 0xFF)
+                {
+                    throw InvalidCharacter("Failed to execute 'btoa': The string to be encoded contains characters outside of the Latin1 range.");
+                }
+
+                bytes[i] = (byte)text[i];
+            }
+
+            return Convert.ToBase64String(bytes);
+        }));
+        _engine.SetValue("atob", Function("atob", (_, args) =>
+        {
+            var text = TypeConverter.ToString(args.Length > 0 ? args[0] : JsValue.Undefined)
+                .Replace(" ", "").Replace("\t", "").Replace("\n", "").Replace("\f", "").Replace("\r", "");
+            if (text.Length % 4 == 0)
+            {
+                text = text.EndsWith("==", StringComparison.Ordinal) ? text[..^2] : text.EndsWith('=') ? text[..^1] : text;
+            }
+
+            if (text.Length % 4 == 1 || !text.All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '/'))
+            {
+                throw InvalidCharacter("Failed to execute 'atob': The string to be decoded is not correctly encoded.");
+            }
+
+            var bytes = Convert.FromBase64String(text.PadRight((text.Length + 3) / 4 * 4, '='));
+            return string.Create(bytes.Length, bytes, (chars, source) =>
+            {
+                for (var i = 0; i < source.Length; i++)
+                {
+                    chars[i] = (char)source[i];
+                }
+            });
+        }));
+
         var location = new JsObject(_engine);
         location.DefineOwnProperty("href", new PropertyDescriptor(_documentUrl, writable: false, enumerable: true, configurable: false));
         location.FastSetProperty("toString", Method("toString", (_, _) => _documentUrl));
@@ -388,6 +430,12 @@ internal sealed partial class JintRealm : IScriptRealm
             _host.ReportError(error);
         }
     }
+
+    /// <summary>An InvalidCharacterError DOMException of atob and btoa; a plain Error in a realm without DOMException.</summary>
+    private JavaScriptException InvalidCharacter(string message) =>
+        _engine.GetValue("DOMException") is global::Jint.Native.Function.Function constructor
+            ? new JavaScriptException(_engine.Construct(constructor, message, "InvalidCharacterError"))
+            : new JavaScriptException(_engine.Intrinsics.Error, message);
 
     /// <summary>Hands a function to the host as a microtask; returns its number (counted up from 1 per realm, in queue order).</summary>
     private long QueueMicrotask(JsValue function)

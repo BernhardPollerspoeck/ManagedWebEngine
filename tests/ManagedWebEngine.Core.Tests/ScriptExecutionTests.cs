@@ -123,6 +123,28 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Atob_and_btoa_convert_latin1_strings_with_forgiving_base64()
+    {
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                function fails(f) { try { f(); return 'no error'; } catch (e) { return e.name; } }
+                console.log(btoa('Hello, ÿ!'));
+                console.log(atob(' SGVs bG8s IP8h ') + '|' + atob('YQ') + '|' + atob('YQ==') + '|' + atob(''));
+                console.log(fails(() => btoa('Ā')) + ' ' + fails(() => atob('YQ=')) + ' ' + fails(() => atob('a')) + ' ' + fails(() => atob('Y*Q=')));
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["SGVsbG8sIP8h", "Hello, ÿ!|a|a|", "InvalidCharacterError InvalidCharacterError InvalidCharacterError InvalidCharacterError", "done"],
+            Texts(messages));
+    }
+
+    [Fact]
     public async Task An_infinite_loop_is_stopped_by_the_limit_and_the_page_still_renders()
     {
         var site = new Site
