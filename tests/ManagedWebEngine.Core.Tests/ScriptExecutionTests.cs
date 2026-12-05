@@ -182,6 +182,34 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Function_to_string_returns_the_source_text_of_script_and_module_functions()
+    {
+        // The .NET WebAssembly runtime finds its imports by the text of emscripten's placeholders (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                function placeholder(){return{runtime_idx:16}}
+                console.log(placeholder.toString());
+                console.log(String(x => x * 2) + ' | ' + ({ m(a) { return a; } }).m.toString());
+                console.log(Math.max.toString());
+                </script>
+                <script type="module">
+                import { f } from './m.js';
+                console.log(f.toString());
+                console.log('done');
+                </script>
+                """),
+            ["m.js"] = Js("export function f(a, b) { return a + b; }"),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["function placeholder(){return{runtime_idx:16}}", "x => x * 2 | m(a) { return a; }", "function max() { [native code] }",
+            "function f(a, b) { return a + b; }", "done"], Texts(messages));
+    }
+
+    [Fact]
     public async Task An_infinite_loop_is_stopped_by_the_limit_and_the_page_still_renders()
     {
         var site = new Site
