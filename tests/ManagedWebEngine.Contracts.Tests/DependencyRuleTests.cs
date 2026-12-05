@@ -188,6 +188,17 @@ public sealed class DependencyRuleTests
         Assert.All(skia.PackageReferences, name => Assert.StartsWith("SkiaSharp", name, StringComparison.Ordinal));
     }
 
+    // #1263: the WPF web view is a thin wrapper of the host core: Host.Abstractions and Host.Core only, no package (WPF is part
+    // of the Windows desktop framework, not a package).
+    [Fact]
+    public void The_wpf_control_references_only_host_abstractions_and_the_host_core_and_no_package()
+    {
+        var wpf = Projects["ManagedWebEngine.Host.Wpf"];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core"], wpf.ProjectReferences.Order());
+        Assert.Empty(wpf.PackageReferences);
+    }
+
     // #1262: the inspector's logic is framework-neutral, so Avalonia, WPF and WinForms views share it: Host.Abstractions only.
     [Fact]
     public void The_devtools_core_references_only_host_abstractions_and_no_package()
