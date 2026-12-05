@@ -11,6 +11,8 @@ namespace ManagedWebEngine.Host.Demo;
 /// <summary>
 /// One window: back, forward, reload, the address bar and a loading indicator above the web view (the page and its
 /// scrollbar). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page; F12 docks the inspector below the page and closes it again.
+/// A popup of the page (<c>window.open</c>, a <c>target=_blank</c> link, #1270) opens in a new window of its own, sized by the
+/// popup's features, and a script's <c>window.close()</c> closes the window.
 /// </summary>
 internal sealed class MainWindow : Window
 {
@@ -30,12 +32,17 @@ internal sealed class MainWindow : Window
     private readonly DevToolsView _devTools = new() { IsVisible = false };
     private readonly GridSplitter _devToolsSplitter = new() { ResizeDirection = GridResizeDirection.Rows, Height = 4, IsVisible = false };
     private readonly Grid _pageArea = new() { RowDefinitions = new RowDefinitions("*,Auto,0") };
+    private readonly IEngineConnection _connection;
+
+    /// <summary>The toolbar's height above the page, added to a popup's requested height.</summary>
+    private const double ToolbarHeight = 48;
 
     public MainWindow(IEngineConnection connection, string? startUrl)
     {
         Title = WindowTitleFor(string.Empty);
         Width = 1100;
         Height = 800;
+        _connection = connection;
 
         foreach (var button in new[] { _back, _forward, _reload })
         {
@@ -94,6 +101,8 @@ internal sealed class MainWindow : Window
         };
         // The web view shows the crash page with Reload; the log keeps why.
         _view.Crashed += (_, e) => DemoLog.Error($"The page's renderer is gone ({e.Reason}): {e.Message}");
+        _view.NewWindowRequested += (_, e) => e.NewWindow = OpenPopup(e.Features).WebView.Core;
+        _view.WindowCloseRequested += (_, _) => Close();
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
         {
@@ -104,6 +113,43 @@ internal sealed class MainWindow : Window
     }
 
     internal WebView WebView => _view;
+
+    /// <summary>The window of the page's last popup; null before the first.</summary>
+    internal MainWindow? LastPopup { get; private set; }
+
+    /// <summary>
+    /// A new demo window for a popup of the page: as large as the features ask (the page area; the toolbar comes on top) and
+    /// where they ask. It is shown after the web view core took it over, so it never reads the connection itself.
+    /// </summary>
+    private MainWindow OpenPopup(WindowFeatures features)
+    {
+        var popup = new MainWindow(_connection, null);
+        if (features.Width is { } width)
+        {
+            popup.Width = width;
+        }
+
+        if (features.Height is { } height)
+        {
+            popup.Height = height + ToolbarHeight;
+        }
+
+        if (features.Left is not null || features.Top is not null)
+        {
+            popup.WindowStartupLocation = WindowStartupLocation.Manual;
+            popup.Position = new PixelPoint(features.Left ?? 0, features.Top ?? 0);
+        }
+
+        // Closing the popup's window closes its page; the opener's handle reports closed.
+        popup.Closed += (_, _) => popup._view.Core.ClosePage();
+        LastPopup = popup;
+        global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            popup._devTools.Page = popup._view.Page;
+            popup.Show();
+        });
+        return popup;
+    }
 
     internal DevToolsView DevTools => _devTools;
 

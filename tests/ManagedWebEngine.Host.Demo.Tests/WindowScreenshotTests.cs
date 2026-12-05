@@ -13,7 +13,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
 /// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
-/// the start page links (screenshots/demo/webgpu-sample.png).
+/// the start page links (screenshots/demo/webgpu-sample.png), and a popup a page opened with window.open in a demo window of
+/// its own (screenshots/demo/popup.png, #1270).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -60,6 +61,66 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    [Fact]
+    public async Task A_popup_opens_in_a_demo_window_of_its_own_and_closes_itself()
+    {
+        // The popup page: a data: URL in the opener's script.
+        const string popupHtml = "<!DOCTYPE html><title>Sign in</title><body style='font:18px sans-serif;margin:24px'>"
+            + "<h1>Signed in</h1><p>This window was opened by window.open with width=520,height=360.</p>"
+            + "<script>window.opener.postMessage('signed in', '*');"
+            + "addEventListener('message', (e) => { if (e.data === 'close') window.close(); });</script>";
+        var openerHtml = "<!DOCTYPE html><title>Opener</title><body style='margin:0;font:20px sans-serif'>"
+            + "<button id=b style='width:100%;height:200px'>Sign in with a popup</button><p id=out>Waiting</p><script>"
+            + "let popup; document.getElementById('b').onclick = () => { popup = window.open('data:text/html," + Uri.EscapeDataString(popupHtml)
+            + "', 'login', 'width=520,height=360'); };"
+            + "addEventListener('message', (e) => { document.getElementById('out').textContent = 'Message: ' + e.data; });</script>";
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, "data:text/html," + Uri.EscapeDataString(openerHtml)) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            var console = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => console.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+
+            _ = connection.SendAsync(new PointerInput(view.Page, PointerAction.Down, 40, 40, MouseButton.Left, MouseButtons.Left, Modifiers.None, 0));
+            _ = connection.SendAsync(new PointerInput(view.Page, PointerAction.Up, 40, 40, MouseButton.Left, MouseButtons.None, Modifiers.None, 50));
+            RunUntil(window, () => window.LastPopup is { IsVisible: true } shown && shown.WebView.Title == "Sign in"
+                && LayOut(shown) && IsDone(shown.WebView, 1));
+            Assert.True(window.LastPopup is not null, string.Join(" | ", console));
+            var popup = window.LastPopup!;
+            Assert.NotEqual(view.Page, popup.WebView.Page);
+            Assert.Equal(520, popup.Width);
+            Assert.Equal("Sign in - ManagedWebEngine Demo", popup.Title);
+
+            var frame = popup.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var file = Path.Combine(ScreenshotFolder(), "demo", "popup.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            frame.Save(file, new PngBitmapEncoderOptions());
+
+            // The opener tells the popup to close itself (window.close): the demo closes the popup's window.
+            var closed = false;
+            popup.Closed += (_, _) => closed = true;
+            _ = connection.SendAsync(new EvaluateScript(view.Page, 1, "popup.postMessage('close', '*')", true, false, null));
+            RunUntil(window, () => closed);
+            Assert.True(closed);
+            window.Close();
+            return (File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    private static bool LayOut(global::Avalonia.Controls.Window window)
+    {
+        window.UpdateLayout();
+        return true;
     }
 
     [Fact]
