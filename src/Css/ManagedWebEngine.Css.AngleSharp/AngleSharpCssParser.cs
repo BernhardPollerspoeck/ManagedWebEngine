@@ -80,10 +80,13 @@ public sealed partial class AngleSharpCssParser : ICssParser
         // AngleSharp drops or mangles :has(), :lang() lists, :user-valid, :user-invalid and ::placeholder: hide them (#1234),
         // after the flattening, so the selectors of nested rules are hidden too.
         rewritten = SelectorEncoding.EncodeSheet(rewritten);
+
+        // AngleSharp drops the page selector and the size of @page (#1301): their blocks are kept aside and read here.
+        var pages = PageRules.Extract(rewritten, out rewritten);
         var sheet = _parser.ParseStyleSheet(rewritten);
         var importIndex = 0;
         var lines = new RuleLines(rewritten, Math.Max(0, options.FirstLine - 1));
-        return new StyleSheet(MapRules(sheet.Rules, options.BaseUrl, importLayers, ref importIndex, lines), options.BaseUrl, options.Origin);
+        return new StyleSheet(MapRules(sheet.Rules, options.BaseUrl, importLayers, ref importIndex, lines, pages), options.BaseUrl, options.Origin);
     }
 
     public DeclarationBlock ParseDeclarations(string text, in CssParseOptions options)
@@ -115,7 +118,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
     }
 
     private List<CssRule> MapRules(ICssRuleList rules, Url baseUrl, List<(bool Layered, string? Name)> importLayers, ref int importIndex,
-        RuleLines lines)
+        RuleLines lines, IReadOnlyList<(string Selector, string Body)> pages)
     {
         var result = new List<CssRule>();
         foreach (var rule in rules)
@@ -130,11 +133,11 @@ public sealed partial class AngleSharpCssParser : ICssParser
                     });
                     break;
                 case ICssMediaRule media:
-                    result.Add(new MediaRule(MapMedia(media.Media), MapRules(media.Rules, baseUrl, importLayers, ref importIndex, lines)));
+                    result.Add(new MediaRule(MapMedia(media.Media), MapRules(media.Rules, baseUrl, importLayers, ref importIndex, lines, pages)));
                     break;
                 case ICssSupportsRule supports:
                     var condition = supports.ConditionText ?? string.Empty;
-                    result.Add(new SupportsRule(condition, new SupportsEvaluator(condition, this).Evaluate(), MapRules(supports.Rules, baseUrl, importLayers, ref importIndex, lines)));
+                    result.Add(new SupportsRule(condition, new SupportsEvaluator(condition, this).Evaluate(), MapRules(supports.Rules, baseUrl, importLayers, ref importIndex, lines, pages)));
                     break;
                 case ICssContainerRule container:
                     var containerName = string.IsNullOrWhiteSpace(container.ContainerName) ? null : container.ContainerName.Trim();
@@ -146,7 +149,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
                         containerName = null;
                     }
 
-                    result.Add(new ContainerRule(containerName, MapContainerCondition(query), MapRules(container.Rules, baseUrl, importLayers, ref importIndex, lines))
+                    result.Add(new ContainerRule(containerName, MapContainerCondition(query), MapRules(container.Rules, baseUrl, importLayers, ref importIndex, lines, pages))
                     {
                         ConditionText = container.ConditionText?.Trim() ?? query,
                     });
@@ -161,7 +164,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
                     break;
                 case ICssLayerRule layer:
                     var name = string.IsNullOrWhiteSpace(layer.Name) ? null : layer.Name.Trim();
-                    result.Add(new LayerBlockRule(name, MapRules(layer.Rules, baseUrl, importLayers, ref importIndex, lines)));
+                    result.Add(new LayerBlockRule(name, MapRules(layer.Rules, baseUrl, importLayers, ref importIndex, lines, pages)));
                     break;
                 case ICssImportRule import:
                     var (layered, layerName) = importIndex < importLayers.Count ? importLayers[importIndex] : (false, null);
@@ -178,6 +181,10 @@ public sealed partial class AngleSharpCssParser : ICssParser
                     break;
                 case ICssKeyframesRule keyframes when MapKeyframes(keyframes, baseUrl) is { } keyframesRule:
                     result.Add(keyframesRule);
+                    break;
+                case ICssPageRule page when PageRules.Index(page) is { } index && index < pages.Count
+                                            && PageRules.Map(pages[index], text => _parser.ParseDeclaration(text), baseUrl) is { } pageRule:
+                    result.Add(pageRule);
                     break;
             }
         }

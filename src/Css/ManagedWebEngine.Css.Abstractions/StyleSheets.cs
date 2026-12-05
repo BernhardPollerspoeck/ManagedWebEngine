@@ -126,6 +126,22 @@ public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;
 /// <c>@keyframes name { ... }</c> (CSS Animations 1, §3): the name as written (case-sensitive), the keyframe blocks in
 /// source order. Which rule of a name wins (the last one, also across sheets) is the style engine's.
 /// </summary>
+/// <summary>
+/// An @page rule (CSS Paged Media 3, #1301): its page selector (none, :first, :left, :right), its size (null: auto) and its
+/// declarations (the margins).
+/// </summary>
+public sealed record PageRule(PageSelector Selector, PageSize? Size, DeclarationBlock Declarations) : CssRule;
+
+public enum PageSelector : byte { None, First, Left, Right }
+
+/// <summary>
+/// The size descriptor of @page: Width and Height for a length or a paper name (null with only an orientation), the
+/// orientation keyword (null without one).
+/// </summary>
+public sealed record PageSize(CssLength? Width, CssLength? Height, PageOrientation? Orientation);
+
+public enum PageOrientation : byte { Portrait, Landscape }
+
 public sealed record KeyframesRule(string Name, IReadOnlyList<Keyframe> Keyframes) : CssRule;
 
 /// <summary>
