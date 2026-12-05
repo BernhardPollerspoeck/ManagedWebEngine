@@ -313,6 +313,24 @@ internal sealed class Engine : IAsyncDisposable
         }
     }
 
+    /// <summary>See <see cref="Page.RenderPrintedPages"/>, run on the engine thread; for the page screenshots of the tests (#1301).</summary>
+    internal Task<IReadOnlyList<(byte[] Pixels, int Width, int Height)>> RenderPrintedPagesAsync(PrintToPdf request)
+    {
+        var done = new TaskCompletionSource<IReadOnlyList<(byte[] Pixels, int Width, int Height)>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _thread.Post(() =>
+        {
+            try
+            {
+                done.SetResult(_pages[request.Page].RenderPrintedPages(request));
+            }
+            catch (Exception exception)
+            {
+                done.SetException(exception);
+            }
+        });
+        return done.Task;
+    }
+
     /// <summary>See <see cref="Page.AnimatesAfterLastFrame"/>; for tests.</summary>
     internal bool AnimatesAfterLastFrame(PageId page) => _pages.TryGetValue(page, out var found) && found.AnimatesAfterLastFrame;
 

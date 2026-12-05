@@ -19,28 +19,47 @@ internal sealed partial class Page
 
     public void PrintToPdf(PrintToPdf request)
     {
-        var (pageCount, error, pdf) = Print(request);
-        if (pdf is not null)
+        using var output = new MemoryStream();
+        int pageCount;
+        string? error;
+        using (var pdf = Services.Paint.CreatePdf(output))
         {
-            for (var offset = 0; offset < pdf.Length; offset += PrintData.MaxChunk)
+            (pageCount, error) = Print(request, pdf);
+        }
+
+        if (error is null)
+        {
+            var bytes = output.ToArray();
+            for (var offset = 0; offset < bytes.Length; offset += PrintData.MaxChunk)
             {
-                Publish(new PrintData(_id, request.RequestId, pdf.AsSpan(offset, Math.Min(PrintData.MaxChunk, pdf.Length - offset)).ToArray()));
+                Publish(new PrintData(_id, request.RequestId, bytes.AsSpan(offset, Math.Min(PrintData.MaxChunk, bytes.Length - offset)).ToArray()));
             }
         }
 
         Publish(new PrintFinished(_id, request.RequestId, pageCount, error));
     }
 
-    private (int PageCount, string? Error, byte[]? Pdf) Print(PrintToPdf request)
+    /// <summary>
+    /// The printed pages as pixels (BGRA8 premultiplied, 1 device pixel per CSS px), painted from the same display lists as
+    /// the PDF's pages; for the page screenshots of the tests.
+    /// </summary>
+    internal IReadOnlyList<(byte[] Pixels, int Width, int Height)> RenderPrintedPages(PrintToPdf request)
+    {
+        using var pages = new RasterPages(Services.Paint);
+        var (_, error) = Print(request, pages);
+        return error is null ? pages.Pages : throw new InvalidOperationException(error);
+    }
+
+    private (int PageCount, string? Error) Print(PrintToPdf request, IPdfDocument pdf)
     {
         if (_top.Document is null)
         {
-            return (0, "The page has no document to print.", null);
+            return (0, "The page has no document to print.");
         }
 
         if (!TryParsePageRanges(request.PageRanges, out var ranges))
         {
-            return (0, $"The page ranges \"{request.PageRanges}\" are not valid.", null);
+            return (0, $"The page ranges \"{request.PageRanges}\" are not valid.");
         }
 
         Printing = true;
@@ -51,7 +70,7 @@ internal sealed partial class Page
             var document = _top.Document;
             if (document is null)
             {
-                return (0, "The page has no document to print.", null);
+                return (0, "The page has no document to print.");
             }
 
             var scale = Math.Clamp(request.Scale is > 0 ? request.Scale : 1, 0.1f, 2f);
@@ -84,48 +103,43 @@ internal sealed partial class Page
                 return Math.Max(1, (box.Size.Height - box.Top - box.Bottom) / scale);
             });
             var links = _top.BaseUrl is { } baseUrl ? PageTextBuilder.Build(fragments, baseUrl).Links : [];
-            using var output = new MemoryStream();
             var written = 0;
-            using (var pdf = Services.Paint.CreatePdf(output))
+            for (var index = 0; index < tops.Count; index++)
             {
-                for (var index = 0; index < tops.Count; index++)
+                if (ranges.Count > 0 && !ranges.Any(range => index + 1 >= range.First && index + 1 <= range.Last))
                 {
-                    if (ranges.Count > 0 && !ranges.Any(range => index + 1 >= range.First && index + 1 <= range.Last))
-                    {
-                        continue;
-                    }
-
-                    var box = BoxOf(index);
-                    var top = tops[index];
-                    var bottom = index + 1 < tops.Count ? tops[index + 1] : fragments.DocumentSize.Height;
-                    var pageContent = new Size(content.Width, Math.Max(1, (box.Size.Height - box.Top - box.Bottom) / scale));
-                    var toPage = new Matrix2D(scale, 0, 0, scale, box.Left, box.Top);
-                    var surface = pdf.BeginPage(box.Size);
-                    pipeline.PaintPrintedPage(fragments, surface, pageContent, top, bottom, toPage, request.Backgrounds);
-                    foreach (var link in links)
-                    {
-                        var visibleTop = Math.Max(link.Y, top);
-                        var visibleBottom = Math.Min(link.Y + link.Height, bottom);
-                        if (visibleBottom > visibleTop && link.Width > 0 && Uri.TryCreate(link.Href, UriKind.Absolute, out _))
-                        {
-                            pdf.AddLink(new Rect(box.Left + link.X * scale, box.Top + (visibleTop - top) * scale, link.Width * scale,
-                                (visibleBottom - visibleTop) * scale), link.Href);
-                        }
-                    }
-
-                    pdf.EndPage();
-                    written++;
+                    continue;
                 }
 
-                if (written == 0)
+                var box = BoxOf(index);
+                var top = tops[index];
+                var bottom = index + 1 < tops.Count ? tops[index + 1] : fragments.DocumentSize.Height;
+                var pageContent = new Size(content.Width, Math.Max(1, (box.Size.Height - box.Top - box.Bottom) / scale));
+                var toPage = new Matrix2D(scale, 0, 0, scale, box.Left, box.Top);
+                var surface = pdf.BeginPage(box.Size);
+                pipeline.PaintPrintedPage(fragments, surface, pageContent, top, bottom, toPage, request.Backgrounds);
+                foreach (var link in links)
                 {
-                    return (0, $"The page ranges \"{request.PageRanges}\" select none of the {tops.Count} pages.", null);
+                    var visibleTop = Math.Max(link.Y, top);
+                    var visibleBottom = Math.Min(link.Y + link.Height, bottom);
+                    if (visibleBottom > visibleTop && link.Width > 0 && Uri.TryCreate(link.Href, UriKind.Absolute, out _))
+                    {
+                        pdf.AddLink(new Rect(box.Left + link.X * scale, box.Top + (visibleTop - top) * scale, link.Width * scale,
+                            (visibleBottom - visibleTop) * scale), link.Href);
+                    }
                 }
 
-                pdf.Close();
+                pdf.EndPage();
+                written++;
             }
 
-            return (written, null, output.ToArray());
+            if (written == 0)
+            {
+                return (0, $"The page ranges \"{request.PageRanges}\" select none of the {tops.Count} pages.");
+            }
+
+            pdf.Close();
+            return (written, null);
         }
         finally
         {
@@ -138,6 +152,40 @@ internal sealed partial class Page
             _top.Scripts?.FireWindowEvent("afterprint");
             RequestFrame();
         }
+    }
+
+    /// <summary>Pages painted onto raster surfaces instead of into a PDF (<see cref="RenderPrintedPages"/>).</summary>
+    private sealed class RasterPages(IPaintBackend backend) : IPdfDocument
+    {
+        private IRenderSurface? _page;
+
+        public List<(byte[] Pixels, int Width, int Height)> Pages { get; } = [];
+
+        public IRenderSurface BeginPage(Size sizeCssPx)
+        {
+            _page = backend.CreateSurface(new PixelSize((int)Math.Ceiling(sizeCssPx.Width), (int)Math.Ceiling(sizeCssPx.Height)));
+            return _page;
+        }
+
+        public void AddLink(Rect rectCssPx, string url)
+        {
+        }
+
+        public void EndPage()
+        {
+            var page = _page ?? throw new InvalidOperationException("No page has begun.");
+            var pixels = new byte[page.Size.Width * page.Size.Height * 4];
+            page.ReadPixels(pixels, page.Size.Width * 4);
+            Pages.Add((pixels, page.Size.Width, page.Size.Height));
+            page.Dispose();
+            _page = null;
+        }
+
+        public void Close()
+        {
+        }
+
+        public void Dispose() => _page?.Dispose();
     }
 
     /// <summary>A page's size and margins in CSS px.</summary>

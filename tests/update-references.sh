@@ -29,4 +29,13 @@ while IFS= read -r page; do
     failed=1
   fi
 done < <(find tests/reference-pages -mindepth 2 -maxdepth 2 -name '*.html' | sort)
+# The printed pages of tests/reference-pages/print/article.html (#1301): article.print-page-1.png and -2.png, written by the
+# Core test that renders them from the paginated display lists.
+if MANAGEDWEBENGINE_UPDATE_REFERENCES=1 dotnet test --project tests/ManagedWebEngine.Core.Tests -c Release -v quiet -- --filter-class "*.PrintTests" > /dev/null; then
+  echo "tests/reference-pages/print/article.print-page-1.png"
+  echo "tests/reference-pages/print/article.print-page-2.png"
+else
+  echo "Failed to render the printed pages" >&2
+  failed=1
+fi
 exit "$failed"
