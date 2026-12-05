@@ -90,12 +90,15 @@ public static class FormValidation
         return null;
     }
 
-    /// <summary>The form owner (HTML 4.10.17.3): the form the form attribute names by id, else the nearest form ancestor.</summary>
+    /// <summary>
+    /// The form owner (HTML 4.10.17.3): the form the form attribute names by id (only while the control is connected), else the
+    /// nearest form ancestor.
+    /// </summary>
     public static Element? FormOwner(Element control)
     {
         if (control.GetAttribute("form") is { } id)
         {
-            return id.Length > 0 && FindById(control.NodeDocument, id) is { LocalName: "form" } named ? named : null;
+            return id.Length > 0 && control.IsConnected && FindById(control.NodeDocument, id) is { LocalName: "form" } named ? named : null;
         }
 
         for (var ancestor = control.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)

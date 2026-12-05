@@ -292,9 +292,9 @@ internal sealed partial class DomBindings
             anchor = args[2] is NodeWrapper { Node: Element element } && element.IsHtml
                 ? element
                 : throw TypeError("Failed to execute 'setValidity': parameter 3 is not of type 'HTMLElement'.");
-            if (!IsShadowIncludingDescendant(anchor, target))
+            if (!IsShadowIncludingInclusiveDescendant(anchor, target))
             {
-                throw DomError("NotFoundError", "Failed to execute 'setValidity': the anchor element is not a shadow-including descendant of the element.");
+                throw DomError("NotFoundError", "Failed to execute 'setValidity': the anchor element is not a shadow-including inclusive descendant of the element.");
             }
         }
 
@@ -303,13 +303,13 @@ internal sealed partial class DomBindings
         return JsValue.Undefined;
     }
 
-    private static bool IsShadowIncludingDescendant(Node node, Element ancestor)
+    private static bool IsShadowIncludingInclusiveDescendant(Node node, Element ancestor)
     {
         for (Node? current = node; current is not null; current = current is ShadowRoot shadow ? shadow.Host : current.ParentNode)
         {
             if (current == ancestor)
             {
-                return current != node;
+                return true;
             }
         }
 
