@@ -135,6 +135,13 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   (JS Promise Integration, ESM integration, the type reflection and GC proposals, `origin.sub.any.js`) are left out as
   above and listed in `needs-javascript.txt`. The `.headers` files that give some resources a wrong or no MIME type are
   wptserve's, so those subtests fail here.
+- New windows (#1270), at the same commit: `html/browsers/windows` and `html/browsers/the-window-object/open-close`
+  (recursively: their testharness.js pages, `.window.js` tests and support pages), with the two helper scripts they name
+  outside the directories, `/common/PrefixedLocalStorage.js` and `/common/PrefixedPostMessage.js`. Left out as above:
+  tentative, `.sub.`, `-manual` and `-print` pages, the webdriver page (`script-closable-webdriver.html`) and the WPT server's
+  Python handler (`resources/window-name-stash.py`). Many pages need cross-origin hosts, `document.domain` or same-origin
+  access through a WindowProxy, which the static server and the engine do not offer, so those subtests fail here. Their pages
+  run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
