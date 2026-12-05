@@ -193,6 +193,46 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Readable_streams_and_the_body_stream_of_a_fetched_response()
+    {
+        // .NET's HttpClient reads fetch responses through response.body.getReader() (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                (async () => {
+                  let n = 0;
+                  const counted = new ReadableStream({ pull(c) { n++; if (n <= 2) c.enqueue('chunk' + n); else c.close(); } });
+                  const reader = counted.getReader();
+                  const seen = [];
+                  for (;;) { const r = await reader.read(); if (r.done) break; seen.push(r.value); }
+                  await reader.closed;
+                  console.log(seen.join(',') + ' ' + counted.locked + ' ' + typeof ReadableStream);
+                  const failing = new ReadableStream({ start(c) { c.error(new TypeError('broken')); } });
+                  try { await failing.getReader().read(); } catch (e) { console.log('error ' + e.message); }
+                  const response = await fetch('data.json');
+                  const body = response.body;
+                  console.log((body instanceof ReadableStream) + ' ' + response.bodyUsed + ' ' + (response.body === body));
+                  const bodyReader = body.getReader();
+                  const parts = [];
+                  for (;;) { const r = await bodyReader.read(); if (r.done) break; parts.push(new TextDecoder().decode(r.value)); }
+                  console.log(parts.join('') + ' ' + response.bodyUsed);
+                  try { await response.text(); } catch (e) { console.log(e.name); }
+                  console.log(new Response(null).body + ' ' + await new Response('x').clone().text());
+                  console.log('done');
+                })().catch((e) => { console.log('failed ' + e + ' ' + e.stack); console.log('done'); });
+                </script>
+                """),
+            ["data.json"] = new Resource("{\"a\":1}"u8.ToArray(), "application/json"),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["chunk1,chunk2 true function", "error broken", "true false true", "{\"a\":1} true", "TypeError", "null x", "done"],
+            Texts(messages));
+    }
+
+    [Fact]
     public async Task A_generator_that_delegates_to_itself_ends()
     {
         // Jint 4.6.2 restarts the loop of a generator that yield*s to itself after it resumes; the temporary rewrite (#1258).
