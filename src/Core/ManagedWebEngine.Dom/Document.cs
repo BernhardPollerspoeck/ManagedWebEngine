@@ -87,6 +87,13 @@ public sealed class Document : Node
     public Action<Node>? DetailsGroupChanged { get; set; }
 
     /// <summary>
+    /// Called after a node was inserted into the document tree (the inserted node, which may hold meta elements) and after the
+    /// http-equiv or content attribute of an HTML meta element in the document tree changed (the element): the engine looks
+    /// for a refresh declaration (#1293). Unset, it costs nothing. One callback per document, engine thread.
+    /// </summary>
+    public Action<Node>? MetaRefreshChanged { get; set; }
+
+    /// <summary>
     /// Called after the src or srcset attribute of an HTML img element of this document was set, changed or removed (#1245):
     /// Core loads the new image and fires load or error at the element. One callback per document, engine thread.
     /// </summary>

@@ -430,6 +430,12 @@ public class Element : Node
             NodeDocument.DetailsGroupChanged?.Invoke(this);
         }
 
+        if (attribute.NamespaceUri is null && attribute.LocalName is "http-equiv" or "content" && IsHtml && LocalName == HtmlNames.Meta
+            && NodeDocument.MetaRefreshChanged is { } metaChanged && InDocumentTree)
+        {
+            metaChanged(this);
+        }
+
         if (_customElementState == CustomElementState.Custom)
         {
             NodeDocument.CustomElementReactions?.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName, oldValue, newValue);
