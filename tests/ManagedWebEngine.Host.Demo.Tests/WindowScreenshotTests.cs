@@ -18,7 +18,7 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
 /// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
 /// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), and a finished download's line below the page
-/// (screenshots/demo/download.png).
+/// (screenshots/demo/download.png), and the context menu of a right click on a link (screenshots/demo/context-menu.png, #1296).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -610,6 +610,57 @@ public sealed class WindowScreenshotTests
         Assert.Equal("export.zip – done, 2.9 KB", result.Line);
         Assert.Equal(3000, new FileInfo(path).Length);
         Directory.Delete(folder, recursive: true);
+    }
+
+    [Fact]
+    public async Task A_right_click_on_a_link_opens_the_demos_context_menu_and_inspect_selects_the_link()
+    {
+        // A fixed name: the address bar in the screenshot stays the same from run to run.
+        var page = Path.Combine(Path.GetTempPath(), "managedwebengine-context-menu.html");
+        File.WriteAllText(page, """
+            <!DOCTYPE html><title>Links</title>
+            <body style="font-family:sans-serif;margin:24px"><h1>Links</h1>
+            <p><a id="docs" href="https://example.com/docs" style="display:inline-block;width:200px;height:40px">The documentation</a></p></body>
+            """);
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 900, Height = 600 };
+                var view = window.WebView;
+                WebViewContextMenuRequestedEventArgs? request = null;
+                view.ContextMenuRequested += (_, e) => request = e;
+                window.Show();
+                RunUntil(window, () => !view.IsLoading && view.LastFrame is not null && view.Title == "Links");
+
+                // The link sits below the heading: 24 px margin, the h1 and the paragraph's margin.
+                view.Core.SendPointer(new WebViewPointerInput(PointerAction.Down, 60, 110, MouseButton.Right, MouseButtons.Right, Modifiers.None, 1000));
+                view.Core.SendPointer(new WebViewPointerInput(PointerAction.Up, 60, 110, MouseButton.Right, MouseButtons.None, Modifiers.None, 1050));
+                RunUntil(window, () => window.PageMenu?.IsOpen == true);
+                Assert.Equal("https://example.com/docs", request!.LinkUrl);
+                var headers = window.PageMenu!.Items.OfType<global::Avalonia.Controls.MenuItem>().Select(item => (string)item.Header!).ToList();
+                var file = Save(window, "context-menu.png");
+
+                // "Untersuchen": the inspector opens with the link selected.
+                var inspect = window.PageMenu.Items.OfType<global::Avalonia.Controls.MenuItem>().Single(item => (string)item.Header! == "Untersuchen");
+                inspect.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
+                RunUntil(window, () => window.DevTools.SelectedNodeId == request.SelectedNodeId);
+                var inspectorOpen = window.DevTools.IsInspectorOpen;
+                window.Close();
+                return (File: file, Headers: headers, InspectorOpen: inspectorOpen, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.Equal(["Link in neuem Fenster öffnen", "Link-Adresse kopieren", "Untersuchen"], result.Headers);
+            Assert.True(result.InspectorOpen);
+        }
+        finally
+        {
+            File.Delete(page);
+        }
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)

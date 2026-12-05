@@ -29,6 +29,9 @@ Every member must be used on the UI thread; the control reads the connection's m
   (`<ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>` with `ApplicationConfiguration.Initialize()`).
 - Maps mouse, wheel (also horizontal), keys and typed characters onto the core's input; the result of an IME
   composition (`WM_IME_COMPOSITION`) goes to the page as committed text, the composition itself stays in the IME's window.
+- Forwards the core's events, among them `ContextMenuRequested` (#1296: a right click, Shift+F10 or the context menu key
+  the page did not cancel; show your own `ContextMenuStrip` at `e.X`, `e.Y` with `LinkUrl`, `MediaUrl`, `SelectionText`,
+  `IsEditable`, `PageUrl`, `FrameUrl` and `SelectedNodeId`; "Save image as" is `Core.DownloadUrl(e.MediaUrl)`).
 - Follows the page's cursor, draws the vertical scrollbar from the core's geometry (click the track, drag the thumb).
 - Shows the crash page (a child control with Reload) when the page's renderer process died or hung.
 - Copies to and pastes from the Windows clipboard (Ctrl+C, Ctrl+V in the page).
