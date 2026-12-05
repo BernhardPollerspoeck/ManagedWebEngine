@@ -122,6 +122,7 @@ public sealed class WebView : FrameworkElement
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
+        Core.FindResultChanged += (_, e) => FindResultChanged?.Invoke(this, e);
         Core.EngineMessageReceived += (_, e) => EngineMessageReceived?.Invoke(this, e);
     }
 
@@ -153,6 +154,9 @@ public sealed class WebView : FrameworkElement
 
     /// <summary>A console line of the page's scripts (console.log and the others, uncaught script errors).</summary>
     public event EventHandler<WebViewConsoleMessageEventArgs>? ConsoleMessageReceived;
+
+    /// <summary>The number of matches of find in page or the active one changed (#1297).</summary>
+    public event EventHandler<WebViewFindResultEventArgs>? FindResultChanged;
 
     /// <summary>
     /// Every engine message of the view's page, on the UI thread, before the view handles it: the view is the connection's
@@ -232,6 +236,15 @@ public sealed class WebView : FrameworkElement
 
     /// <summary>Cancels the running navigation and outstanding loads.</summary>
     public void Stop() => Core.Stop();
+
+    /// <summary>Searches the page's visible text; see <see cref="WebViewCore.Find"/> (#1297).</summary>
+    public void Find(string text, FindOptions? options = null) => Core.Find(text, options);
+
+    /// <summary>Moves to the next (or previous) match of the last <see cref="Find"/>, wrapping around.</summary>
+    public void FindNext(bool forward = true) => Core.FindNext(forward);
+
+    /// <summary>Ends the search and its highlights; with <paramref name="keepSelection"/> the active match becomes the selection.</summary>
+    public void StopFind(bool keepSelection = false) => Core.StopFind(keepSelection);
 
     protected override Visual GetVisualChild(int index) =>
         index == 0 ? _root : throw new ArgumentOutOfRangeException(nameof(index));

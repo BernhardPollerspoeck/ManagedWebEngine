@@ -240,3 +240,24 @@ public sealed class WebViewFilePickerRequestedEventArgs : EventArgs
         }
     }
 }
+
+/// <summary>
+/// The state of find in page (#1297): <see cref="Matches"/> found, <see cref="ActiveMatchOrdinal"/> the active one from 1 (0
+/// without matches), <see cref="FinalUpdate"/> true when the count is complete.
+/// </summary>
+public sealed class WebViewFindResultEventArgs(int matches, int activeMatchOrdinal, bool finalUpdate) : EventArgs
+{
+    public int Matches { get; } = matches;
+
+    public int ActiveMatchOrdinal { get; } = activeMatchOrdinal;
+
+    public bool FinalUpdate { get; } = finalUpdate;
+}
+
+/// <summary>The options of <see cref="WebViewCore.Find"/>: search forward (the default) or backward, and match case (off by default).</summary>
+public sealed record FindOptions
+{
+    public bool Forward { get; init; } = true;
+
+    public bool MatchCase { get; init; }
+}

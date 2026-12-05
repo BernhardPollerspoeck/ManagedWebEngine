@@ -113,6 +113,7 @@ public sealed class WebView : Control
         Core.UserAgentMaskRequested += (_, e) => UserAgentMaskRequested?.Invoke(this, e);
         Core.UserAgentMaskActive += (_, e) => UserAgentMaskActive?.Invoke(this, e);
         Core.UserAgentMaskEnded += (_, e) => UserAgentMaskEnded?.Invoke(this, e);
+        Core.FindResultChanged += (_, e) => FindResultChanged?.Invoke(this, e);
         Core.FilePickerRequested += (_, e) =>
         {
             // Without a handler of the view the choice is cancelled, as on the core: the view has no dialog of its own.
@@ -204,6 +205,9 @@ public sealed class WebView : Control
 
     /// <summary>The page left the masked site, or the site left the mask list: it sends the own identity again.</summary>
     public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskEnded;
+
+    /// <summary>The number of matches of find in page or the active one changed (#1297).</summary>
+    public event EventHandler<WebViewFindResultEventArgs>? FindResultChanged;
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
@@ -370,6 +374,15 @@ public sealed class WebView : Control
 
     /// <summary>Cancels the running navigation and outstanding loads.</summary>
     public void Stop() => Core.Stop();
+
+    /// <summary>Searches the page's visible text; see <see cref="WebViewCore.Find"/> (#1297).</summary>
+    public void Find(string text, FindOptions? options = null) => Core.Find(text, options);
+
+    /// <summary>Moves to the next (or previous) match of the last <see cref="Find"/>, wrapping around.</summary>
+    public void FindNext(bool forward = true) => Core.FindNext(forward);
+
+    /// <summary>Ends the search and its highlights; with <paramref name="keepSelection"/> the active match becomes the selection.</summary>
+    public void StopFind(bool keepSelection = false) => Core.StopFind(keepSelection);
 
     /// <summary>Shows the engine's mask warning page for the current document, in place.</summary>
     public void ShowUserAgentMaskWarning() => Core.ShowUserAgentMaskWarning();
