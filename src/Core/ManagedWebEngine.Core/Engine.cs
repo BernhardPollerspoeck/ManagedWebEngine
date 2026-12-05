@@ -203,6 +203,14 @@ internal sealed class Engine : IAsyncDisposable
                 page.RemoteFrameStateChanged(state.Frame, state.State);
                 break;
 
+            case Find find when _pages.TryGetValue(find.Page, out var page):
+                page.Find(find);
+                break;
+
+            case StopFind stop when _pages.TryGetValue(stop.Page, out var page):
+                page.StopFind(stop);
+                break;
+
             case GetPageText request when _pages.TryGetValue(request.Page, out var page):
                 page.PublishText(request.RequestId);
                 break;
