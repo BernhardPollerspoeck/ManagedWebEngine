@@ -109,6 +109,10 @@ public sealed class NetworkProcessTests : IAsyncDisposable
         var failed = await Until<NavigationFailed>(connection, timeout.Token, TimeSpan.FromSeconds(20));
         Assert.Equal(NavigationError.Certificate, failed.Error);
         Assert.Empty(server.Received);
+        // The warning page is shown once it is complete; the host's answer is for the page it shows.
+        while ((await Until<LoadStateChanged>(connection, timeout.Token)).State != LoadState.Complete)
+        {
+        }
 
         // The host's consent: the network process adds the exception, the page and its wss: connection load.
         await connection.SendAsync(new ContinueWithCertificateError(page, server.Url("/index.html"), "localhost", server.Fingerprint), timeout.Token);
