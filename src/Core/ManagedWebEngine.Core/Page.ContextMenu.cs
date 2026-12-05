@@ -25,7 +25,7 @@ internal sealed partial class Page
 
         var target = context.Input.Focused ?? Body(context.Document) ?? context.Document?.DocumentElement;
         var corner = default(Point);
-        if (target is not null && context.Fragments is { } fragments && FrameRect(fragments, target) is { } box
+        if (InspectorData.BoxModel(_id, 0, 0, target, context.Fragments) is { Found: true, Border: var box }
             && ViewportOrigin(context) is { } origin)
         {
             corner = new Point((origin.X + box.X - context.Scroll.X) * DeviceScale,

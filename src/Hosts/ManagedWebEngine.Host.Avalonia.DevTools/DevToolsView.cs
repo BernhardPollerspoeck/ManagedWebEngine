@@ -116,6 +116,16 @@ public sealed partial class DevToolsView : UserControl
         set => _inspector.IsOpen = value;
     }
 
+    /// <summary>
+    /// "Inspect" of a context menu (#1296): opens the inspector and selects the node in the tree (the context menu's
+    /// <c>SelectedNodeId</c>).
+    /// </summary>
+    public void Inspect(long nodeId)
+    {
+        IsInspectorOpen = true;
+        _inspector.Elements.Inspect(nodeId);
+    }
+
     /// <summary>The framework-neutral inspector the view shows.</summary>
     internal DevToolsInspector Inspector => _inspector;
 
