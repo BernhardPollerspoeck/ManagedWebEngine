@@ -21,6 +21,15 @@ public sealed class WebViewTitleChangedEventArgs(string title) : EventArgs
     public string Title { get; } = title;
 }
 
+/// <summary>The page's icon (#1298): PNG bytes, at most 64 px on each edge, and the URL it came from.</summary>
+public sealed record WebViewFavicon(string Url, byte[] Png);
+
+/// <summary>The page's icon changed: a new one arrived, or a navigation committed and the page has none (null) yet.</summary>
+public sealed class WebViewFaviconChangedEventArgs(WebViewFavicon? favicon) : EventArgs
+{
+    public WebViewFavicon? Favicon { get; } = favicon;
+}
+
 /// <summary>
 /// A link was clicked; <see cref="Url"/> is already absolute. When a handler sets <see cref="Handled"/>, the view does not
 /// navigate, so the host can open the link elsewhere (a new tab, the system browser).
@@ -122,6 +131,69 @@ public sealed class WebViewJavaScriptDialogEventArgs(JavaScriptDialogKind kind, 
     }
 }
 
+/// <summary>
+/// A navigation of the page (top-level or a frame) needs an HTTP login (#1299): the server answered 401 with a Basic or Digest
+/// challenge. Set <see cref="UserName"/> and <see cref="Password"/> (the engine retries with them) or <see cref="Cancel"/> (the
+/// server's 401 page is shown), in the handler or later through <see cref="GetDeferral"/> and <see cref="Complete"/>. Without
+/// a handler, or when the handler set neither, the request is cancelled. Wrong credentials raise the event again, at most three
+/// times per navigation. Only the first answer counts.
+/// </summary>
+public sealed class WebViewAuthenticationEventArgs(string url, string origin, string realm, string scheme, bool isSecure,
+    Action<bool, string, string> answer) : EventArgs
+{
+    private int _answered;
+    private bool _deferred;
+
+    /// <summary>The requested URL.</summary>
+    public string Url { get; } = url;
+
+    /// <summary>The serialized origin of the site that asks (e.g. https://router.local), to name it in the dialog.</summary>
+    public string Origin { get; } = origin;
+
+    /// <summary>The server's realm (its own name for the protected area); may be empty.</summary>
+    public string Realm { get; } = realm;
+
+    /// <summary>"Basic" or "Digest".</summary>
+    public string Scheme { get; } = scheme;
+
+    /// <summary>True for https and loopback; false: the connection is not secure, so warn before the person types a password.</summary>
+    public bool IsSecure { get; } = isSecure;
+
+    /// <summary>The user name to log in with; null leaves the request cancelled unless set before <see cref="Complete"/>.</summary>
+    public string? UserName { get; set; }
+
+    /// <summary>The password to log in with.</summary>
+    public string? Password { get; set; }
+
+    /// <summary>True: the person cancelled, the server's 401 page is shown.</summary>
+    public bool Cancel { get; set; }
+
+    /// <summary>True once the request was answered.</summary>
+    public bool IsAnswered => _answered != 0;
+
+    /// <summary>The handler answers later (e.g. when the person closed the host's dialog) by calling <see cref="Complete"/>.</summary>
+    public void GetDeferral() => _deferred = true;
+
+    /// <summary>Answers with <see cref="UserName"/> and <see cref="Password"/>, or cancels when <see cref="Cancel"/> is set or no user name was given.</summary>
+    public void Complete()
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            var cancelled = Cancel || UserName is null;
+            answer(cancelled, cancelled ? string.Empty : UserName!, cancelled ? string.Empty : Password ?? string.Empty);
+        }
+    }
+
+    /// <summary>After the event: answers at once unless the handler deferred.</summary>
+    internal void CompleteUnlessDeferred()
+    {
+        if (!_deferred)
+        {
+            Complete();
+        }
+    }
+}
+
 /// <summary>The engine reported a fault, or talking to the engine failed unexpectedly.</summary>
 public sealed class WebViewErrorEventArgs(string message, Exception? exception) : EventArgs
 {
@@ -157,6 +229,54 @@ public sealed class WebViewCrashedEventArgs(PageCrashReason reason, string messa
 public sealed class WebViewClipboardEventArgs(string text) : EventArgs
 {
     public string Text { get; } = text;
+}
+
+/// <summary>
+/// The person asked for a context menu (#1296): a right click, Shift+F10 or the context menu key, and the page did not cancel
+/// its <c>contextmenu</c> event. The host shows its own menu at <see cref="X"/>, <see cref="Y"/> (view coordinates; for the
+/// keyboard the focused element's top-left corner) with what is under it. A handler that showed a menu sets
+/// <see cref="Handled"/>, so a later handler leaves it.
+/// </summary>
+public sealed class WebViewContextMenuRequestedEventArgs(double x, double y, string? linkUrl, string? linkText, string? mediaUrl,
+    ContextMenuMediaKind mediaKind, string? selectionText, bool isEditable, string pageUrl, string frameUrl, long? selectedNodeId)
+    : EventArgs
+{
+    /// <summary>The menu's position in the view, in view coordinates.</summary>
+    public double X { get; } = x;
+
+    public double Y { get; } = y;
+
+    /// <summary>The absolute URL of the link under the pointer (the nearest <c>a href</c> or <c>area href</c>), null without.</summary>
+    public string? LinkUrl { get; } = linkUrl;
+
+    /// <summary>The link's text (an area's alt text), null without link.</summary>
+    public string? LinkText { get; } = linkText;
+
+    /// <summary>The current source of the image, video or audio under the pointer, null without.</summary>
+    public string? MediaUrl { get; } = mediaUrl;
+
+    /// <summary>The kind of media under the pointer, <see cref="ContextMenuMediaKind.None"/> without.</summary>
+    public ContextMenuMediaKind MediaKind { get; } = mediaKind;
+
+    /// <summary>The selected text (in a focused text field its selection), null without selection.</summary>
+    public string? SelectionText { get; } = selectionText;
+
+    /// <summary>The menu is over a text field that can be changed (cut, paste).</summary>
+    public bool IsEditable { get; } = isEditable;
+
+    /// <summary>The URL of the top-level document.</summary>
+    public string PageUrl { get; } = pageUrl;
+
+    /// <summary>The URL of the document under the pointer: an iframe's, or the page's.</summary>
+    public string FrameUrl { get; } = frameUrl;
+
+    /// <summary>
+    /// The node for "Inspect", as the DevTools inspector knows it (its <c>SelectedNodeId</c>; an iframe's element for a node
+    /// inside it); null in a cross-site iframe in its own renderer.
+    /// </summary>
+    public long? SelectedNodeId { get; } = selectedNodeId;
+
+    public bool Handled { get; set; }
 }
 
 /// <summary>
@@ -269,4 +389,25 @@ public sealed class WebViewFilePickerRequestedEventArgs : EventArgs
             _answer(files);
         }
     }
+}
+
+/// <summary>
+/// The state of find in page (#1297): <see cref="Matches"/> found, <see cref="ActiveMatchOrdinal"/> the active one from 1 (0
+/// without matches), <see cref="FinalUpdate"/> true when the count is complete.
+/// </summary>
+public sealed class WebViewFindResultEventArgs(int matches, int activeMatchOrdinal, bool finalUpdate) : EventArgs
+{
+    public int Matches { get; } = matches;
+
+    public int ActiveMatchOrdinal { get; } = activeMatchOrdinal;
+
+    public bool FinalUpdate { get; } = finalUpdate;
+}
+
+/// <summary>The options of <see cref="WebViewCore.Find"/>: search forward (the default) or backward, and match case (off by default).</summary>
+public sealed record FindOptions
+{
+    public bool Forward { get; init; } = true;
+
+    public bool MatchCase { get; init; }
 }

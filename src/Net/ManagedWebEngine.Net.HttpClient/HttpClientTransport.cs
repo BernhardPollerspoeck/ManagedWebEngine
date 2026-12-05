@@ -30,6 +30,12 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
         init => _certificates.Exceptions = value;
     }
 
+    /// <summary>
+    /// The Accept-Language sent when a request names none (#1295; Core sets one on every request itself, so this is only a
+    /// fallback). Null sends none.
+    /// </summary>
+    public string? AcceptLanguage { get; init; }
+
     /// <summary>The time a request may take until its response headers arrive when it sets no <see cref="HttpRequest.Timeout"/>.</summary>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(100);
 
@@ -228,6 +234,11 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
         if (request.Headers.Get("User-Agent") is null && UserAgent is { } userAgent)
         {
             message.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+        }
+
+        if (request.Headers.Get("Accept-Language") is null && AcceptLanguage is { } acceptLanguage)
+        {
+            message.Headers.TryAddWithoutValidation("Accept-Language", acceptLanguage);
         }
 
         if (request.Headers.Get("Accept") is null)

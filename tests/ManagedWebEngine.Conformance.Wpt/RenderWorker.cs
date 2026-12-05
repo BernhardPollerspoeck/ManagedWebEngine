@@ -133,7 +133,7 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
         return 0;
     }
 
-    private static async Task<string> RunPageAsync(string url, int width, int height)
+    internal static async Task<string> RunPageAsync(string url, int width, int height)
     {
         await using var connection = HeadlessEngine.Start();
         var page = new PageId(1);

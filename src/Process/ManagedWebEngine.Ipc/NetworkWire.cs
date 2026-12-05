@@ -31,9 +31,15 @@ internal enum NetworkMessageKind : byte
     WebSocketSend = 14,
     WebSocketClose = 15,
 
+    // The engine's known HTTP credentials (#1299), kept here for every renderer: IHttpCredentialStore's four calls.
+    CredentialsFind = 16,
+    CredentialsRemember = 17,
+    CredentialsPreemptive = 18,
+    CredentialsNonceCount = 19,
+
     // A certificate exception (#1300), on a control connection only: host and SHA-256 fingerprint, answered with Reply once
     // the transports accept it.
-    AllowCertificate = 16,
+    AllowCertificate = 27,
 
     // Network process to renderer.
     ResponseHead = 20,
@@ -338,6 +344,19 @@ internal static class NetworkWire
         {
             IsFresh = reader.ReadBoolean(),
         };
+
+    public static void WriteCredential(this BinaryWriter writer, HttpCredential? credential)
+    {
+        writer.Write(credential is not null);
+        if (credential is not null)
+        {
+            writer.Write(credential.UserName);
+            writer.Write(credential.Password);
+        }
+    }
+
+    public static HttpCredential? ReadCredential(this BinaryReader reader) =>
+        reader.ReadBoolean() ? new HttpCredential(reader.ReadString(), reader.ReadString()) : null;
 
     public static void WriteCookieContext(this BinaryWriter writer, CookieContext context)
     {

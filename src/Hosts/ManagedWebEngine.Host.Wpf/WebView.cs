@@ -21,6 +21,9 @@ public sealed class WebView : FrameworkElement
     private static readonly DependencyPropertyKey TitlePropertyKey =
         DependencyProperty.RegisterReadOnly(nameof(Title), typeof(string), typeof(WebView), new PropertyMetadata(string.Empty));
 
+    private static readonly DependencyPropertyKey FaviconPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(Favicon), typeof(WebViewFavicon), typeof(WebView), new PropertyMetadata(null));
+
     private static readonly DependencyPropertyKey IsLoadingPropertyKey =
         DependencyProperty.RegisterReadOnly(nameof(IsLoading), typeof(bool), typeof(WebView), new PropertyMetadata(false));
 
@@ -40,6 +43,8 @@ public sealed class WebView : FrameworkElement
         new PropertyMetadata(null, (o, e) => ((WebView)o).OnSourceChanged((string?)e.NewValue)));
 
     public static readonly DependencyProperty TitleProperty = TitlePropertyKey.DependencyProperty;
+
+    public static readonly DependencyProperty FaviconProperty = FaviconPropertyKey.DependencyProperty;
 
     public static readonly DependencyProperty IsLoadingProperty = IsLoadingPropertyKey.DependencyProperty;
 
@@ -122,12 +127,20 @@ public sealed class WebView : FrameworkElement
         Core.NavigationCommitted += (_, e) => NavigationCommitted?.Invoke(this, e);
         Core.NavigationFailed += (_, e) => NavigationFailed?.Invoke(this, e);
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
+        Core.FaviconChanged += (_, e) =>
+        {
+            SetValue(FaviconPropertyKey, e.Favicon);
+            FaviconChanged?.Invoke(this, e);
+        };
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
+        Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
         Core.CertificateErrorContinueRequested += (_, e) => CertificateErrorContinueRequested?.Invoke(this, e);
+        Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
+        Core.FindResultChanged += (_, e) => FindResultChanged?.Invoke(this, e);
         Core.EngineMessageReceived += (_, e) => EngineMessageReceived?.Invoke(this, e);
     }
 
@@ -142,8 +155,20 @@ public sealed class WebView : FrameworkElement
 
     public event EventHandler<WebViewTitleChangedEventArgs>? TitleChanged;
 
+    /// <summary>
+    /// <see cref="Favicon"/> changed (#1298): the page's icon arrived or changed, or a navigation committed and dropped it.
+    /// </summary>
+    public event EventHandler<WebViewFaviconChangedEventArgs>? FaviconChanged;
+
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
+
+    /// <summary>
+    /// The person asked for a context menu on the page (#1296: a right click, Shift+F10 or the context menu key) and the page
+    /// did not cancel it: show your own menu at the event's position with what is under it (link, media, selection, editable
+    /// field). "Save image as" goes through <see cref="WebViewCore.DownloadUrl"/> of <see cref="Core"/>.
+    /// </summary>
+    public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
 
     /// <summary>
     /// "Continue anyway" was clicked on the engine's warning page for a URL the URL check flagged; unless a handler sets
@@ -164,6 +189,12 @@ public sealed class WebView : FrameworkElement
     /// </summary>
     public bool IsCertificateErrorAllowed => (bool)GetValue(IsCertificateErrorAllowedProperty);
 
+    /// <summary>
+    /// A navigation needs an HTTP login (#1299, Basic or Digest): set UserName and Password or Cancel, at once or later
+    /// through a deferral; without a handler the server's 401 page is shown.
+    /// </summary>
+    public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
+
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
 
@@ -172,6 +203,9 @@ public sealed class WebView : FrameworkElement
 
     /// <summary>A console line of the page's scripts (console.log and the others, uncaught script errors).</summary>
     public event EventHandler<WebViewConsoleMessageEventArgs>? ConsoleMessageReceived;
+
+    /// <summary>The number of matches of find in page or the active one changed (#1297).</summary>
+    public event EventHandler<WebViewFindResultEventArgs>? FindResultChanged;
 
     /// <summary>
     /// Every engine message of the view's page, on the UI thread, before the view handles it: the view is the connection's
@@ -207,6 +241,9 @@ public sealed class WebView : FrameworkElement
     }
 
     public string Title => (string)GetValue(TitleProperty);
+
+    /// <summary>The page's icon as PNG bytes (at most 64 px) and its URL; null while the page has none (#1298).</summary>
+    public WebViewFavicon? Favicon => (WebViewFavicon?)GetValue(FaviconProperty);
 
     public bool IsLoading => (bool)GetValue(IsLoadingProperty);
 
@@ -251,6 +288,15 @@ public sealed class WebView : FrameworkElement
 
     /// <summary>Cancels the running navigation and outstanding loads.</summary>
     public void Stop() => Core.Stop();
+
+    /// <summary>Searches the page's visible text; see <see cref="WebViewCore.Find"/> (#1297).</summary>
+    public void Find(string text, FindOptions? options = null) => Core.Find(text, options);
+
+    /// <summary>Moves to the next (or previous) match of the last <see cref="Find"/>, wrapping around.</summary>
+    public void FindNext(bool forward = true) => Core.FindNext(forward);
+
+    /// <summary>Ends the search and its highlights; with <paramref name="keepSelection"/> the active match becomes the selection.</summary>
+    public void StopFind(bool keepSelection = false) => Core.StopFind(keepSelection);
 
     protected override Visual GetVisualChild(int index) =>
         index == 0 ? _root : throw new ArgumentOutOfRangeException(nameof(index));

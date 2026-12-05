@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
@@ -11,15 +12,17 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
-/// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
+/// saved as screenshots (screenshots/demo/start-page.png with the page's icon next to the address bar, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
 /// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
 /// the start page links (screenshots/demo/webgpu-sample.png), on a local web page the split view of "Seite funktioniert
 /// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
 /// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
-/// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), and a finished download's line below the page
-/// (screenshots/demo/download.png), and "Nicht sicher" at the address bar after continuing past an invalid certificate
-/// (screenshots/demo/not-secure.png, #1300).
+/// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), a finished download's line below the page
+/// (screenshots/demo/download.png), the context menu of a right click on a link (screenshots/demo/context-menu.png, #1296), the find bar
+/// with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297), the login dialog of a page behind HTTP authentication
+/// (screenshots/demo/http-auth.png, #1299),
+/// and "Nicht sicher" at the address bar after continuing past an invalid certificate (screenshots/demo/not-secure.png, #1300).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -44,15 +47,25 @@ public sealed class WindowScreenshotTests
             view.ZoomFactor = zoom;
             window.Show();
 
-            // Done when the page is loaded and the last frame, laid out at the zoom, fills the page surface (the window may
-            // still resize at first, and hiding the loading bar at Complete makes the page area taller).
-            RunUntil(window, () => IsDone(view, zoom));
+            // Done when the page is loaded, its icon arrived (#1298: a data: SVG icon, so a file: page has one too) and the last
+            // frame, laid out at the zoom, fills the page surface (the window may still resize at first, and hiding the loading
+            // bar at Complete makes the page area taller).
+            RunUntil(window, () => IsDone(view, zoom) && view.Favicon is not null);
             var last = view.LastFrame;
             Assert.NotNull(last);
             Assert.True(FillsView(view, last), $"The last frame ({last.Width}x{last.Height}) does not fill the page surface.");
             Assert.Equal((float)zoom, last.DeviceScale);
             Assert.False(view.IsLoading);
             Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
+            // The icon next to the address bar and as the window's icon: 32 px at the zoom, at most 64 px.
+            var favicon = Assert.IsType<WebViewFavicon>(view.Favicon);
+            Assert.StartsWith("data:image/svg+xml,", favicon.Url);
+            using (var icon = new global::Avalonia.Media.Imaging.Bitmap(new MemoryStream(favicon.Png)))
+            {
+                Assert.Equal(Math.Min(64, (int)Math.Round(32 * zoom)), icon.PixelSize.Width);
+            }
+
+            Assert.NotNull(window.Icon);
 
             var frame = window.CaptureRenderedFrame();
             Assert.NotNull(frame);
@@ -574,6 +587,105 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task Ctrl_f_opens_the_find_bar_typing_counts_the_matches_enter_moves_on_and_esc_clears()
+    {
+        // A fixed name: the address bar in the screenshot stays the same from run to run.
+        var page = Path.Combine(Path.GetTempPath(), "managedwebengine-find.html");
+        File.WriteAllText(page, """
+            <!DOCTYPE html><title>Find in page</title>
+            <body style="font-family:sans-serif;margin:24px"><h1>Find in page</h1>
+            <p>The engine renders this page.</p>
+            <p>Find in page searches the text the engine laid out, across <b>inline</b> elements.</p>
+            <p>An ENGINE in capitals counts too.</p></body>
+            """);
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 900, Height = 500 };
+                var view = window.WebView;
+                window.Show();
+                RunUntil(window, () => IsDone(view, 1));
+                Assert.False(window.FindBarOpen);
+
+                window.KeyPressQwerty(PhysicalKey.F, RawInputModifiers.Control);
+                window.KeyReleaseQwerty(PhysicalKey.F, RawInputModifiers.Control);
+                RunUntil(window, () => window.FindBarOpen);
+                window.KeyTextInput("engine");
+                RunUntil(window, () => window.FindCount == "1 von 3");
+                var counted = window.FindCount;
+
+                var before = view.LastFrame!.FrameId;
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                RunUntil(window, () => window.FindCount == "2 von 3" && view.LastFrame!.FrameId > before);
+                var next = window.FindCount;
+                var file = Save(window, "find-in-page.png");
+
+                before = view.LastFrame!.FrameId;
+                window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                RunUntil(window, () => !window.FindBarOpen && view.LastFrame!.FrameId > before);
+                var closed = (window.FindBarOpen, window.FindCount);
+                window.Close();
+                return (File: file, Counted: counted, Next: next, Closed: closed, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.Equal("1 von 3", result.Counted);
+            Assert.Equal("2 von 3", result.Next);
+            Assert.Equal((false, ""), result.Closed);
+        }
+        finally
+        {
+            File.Delete(page);
+        }
+    }
+
+    [Fact]
+    public async Task A_page_behind_http_authentication_shows_the_login_dialog_and_loads_with_its_credentials()
+    {
+        // #1299: a local page that asks for Basic credentials of the realm "Router-Verwaltung".
+        await using var server = LocalHttpServer.Respond(request =>
+            request.Header("Authorization") == "Basic " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("admin:geheim"))
+                ? LocalHttpServer.Response("HTTP/1.1 200 OK", "<!DOCTYPE html><title>Router</title><h1>Willkommen</h1>",
+                    ("Content-Type", "text/html; charset=utf-8"))
+                : LocalHttpServer.Response("HTTP/1.1 401 Unauthorized", "<!DOCTYPE html><title>401</title><h1>401 Unauthorized</h1>",
+                    ("Content-Type", "text/html; charset=utf-8"), ("WWW-Authenticate", "Basic realm=\"Router-Verwaltung\"")));
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, server.Url("/")) { Width = 900, Height = 600 };
+            var view = window.WebView;
+            window.Show();
+
+            // The navigation waits for the answer, so no document has committed yet: only the dialog is waited for.
+            RunUntil(window, () => window.AuthDialog.Open is not null);
+            var request = window.AuthDialog.Open;
+            Assert.NotNull(request);
+            Assert.Equal("Router-Verwaltung", request.Realm);
+            Assert.Equal("Basic", request.Scheme);
+            Assert.True(request.IsSecure);
+            var file = Save(window, "http-auth.png");
+
+            window.AuthDialog.Fill("admin", "geheim");
+            window.AuthDialog.Close(login: true);
+            RunUntil(window, () => view.Title == "Router" && !view.IsLoading);
+            var title = view.Title;
+            window.Close();
+            return (File: file, Title: title, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        // The credentials of the dialog loaded the page behind the login.
+        Assert.Equal("Router", result.Title);
+    }
+
+    [Fact]
     public async Task A_download_is_saved_where_the_person_chose_and_shows_its_line_below_the_page()
     {
         // A fixed name in a folder of its own: the screenshot's line stays the same from run to run.
@@ -611,6 +723,75 @@ public sealed class WindowScreenshotTests
         Assert.Equal("export.zip – done, 2.9 KB", result.Line);
         Assert.Equal(3000, new FileInfo(path).Length);
         Directory.Delete(folder, recursive: true);
+    }
+
+    [Fact]
+    public async Task A_right_click_on_a_link_opens_the_demos_context_menu_whose_entries_inspect_and_open_a_new_window()
+    {
+        // A fixed name: the address bar in the screenshot stays the same from run to run.
+        var page = Path.Combine(Path.GetTempPath(), "managedwebengine-context-menu.html");
+        var target = Path.Combine(Path.GetTempPath(), "managedwebengine-context-menu-target.html");
+        var targetUrl = new Uri(target).AbsoluteUri;
+        File.WriteAllText(target, "<!DOCTYPE html><title>Documentation</title><h1>Documentation</h1>");
+        File.WriteAllText(page, $$"""
+            <!DOCTYPE html><title>Links</title>
+            <body style="font-family:sans-serif;margin:24px"><h1>Links</h1>
+            <p><a id="docs" href="{{targetUrl}}" style="display:inline-block;width:200px;height:40px">The documentation</a></p></body>
+            """);
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 900, Height = 600 };
+                var view = window.WebView;
+                WebViewContextMenuRequestedEventArgs? request = null;
+                view.ContextMenuRequested += (_, e) => request = e;
+                window.Show();
+                RunUntil(window, () => !view.IsLoading && view.LastFrame is not null && view.Title == "Links");
+
+                // The link sits below the heading: 24 px margin, the h1 and the paragraph's margin.
+                view.Core.SendPointer(new WebViewPointerInput(PointerAction.Down, 60, 110, MouseButton.Right, MouseButtons.Right, Modifiers.None, 1000));
+                view.Core.SendPointer(new WebViewPointerInput(PointerAction.Up, 60, 110, MouseButton.Right, MouseButtons.None, Modifiers.None, 1050));
+                RunUntil(window, () => window.PageMenu?.IsOpen == true);
+                Assert.Equal(targetUrl, request!.LinkUrl);
+                var headers = window.PageMenu!.Items.OfType<global::Avalonia.Controls.MenuItem>().Select(item => (string)item.Header!).ToList();
+                var file = Save(window, "context-menu.png");
+
+                // "Untersuchen": the inspector opens with the link selected.
+                var inspect = window.PageMenu.Items.OfType<global::Avalonia.Controls.MenuItem>().Single(item => (string)item.Header! == "Untersuchen");
+                inspect.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
+                RunUntil(window, () => window.DevTools.SelectedNodeId == request.SelectedNodeId);
+                var inspectorOpen = window.DevTools.IsInspectorOpen;
+
+                // "Link in neuem Fenster öffnen": a window with a page of its own; the first window keeps its page.
+                var open = window.PageMenu.Items.OfType<global::Avalonia.Controls.MenuItem>()
+                    .Single(item => (string)item.Header! == "Link in neuem Fenster öffnen");
+                open.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
+                var linkWindow = window.LastLinkWindow;
+                Assert.NotNull(linkWindow);
+                RunUntil(linkWindow, () => linkWindow.WebView.Title == "Documentation" && !linkWindow.WebView.IsLoading);
+                RunUntil(window, () => IsDone(view, 1));
+                var pages = (First: view.Page, Second: linkWindow.WebView.Page);
+                var firstTitle = view.Title;
+                linkWindow.Close();
+                window.Close();
+                return (File: file, Headers: headers, InspectorOpen: inspectorOpen, Pages: pages, FirstTitle: firstTitle, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.Equal(["Link in neuem Fenster öffnen", "Link-Adresse kopieren", "Untersuchen"], result.Headers);
+            Assert.True(result.InspectorOpen);
+            Assert.NotEqual(result.Pages.First, result.Pages.Second);
+            Assert.Equal("Links", result.FirstTitle);
+        }
+        finally
+        {
+            File.Delete(page);
+            File.Delete(target);
+        }
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)
@@ -715,11 +896,12 @@ public sealed class WindowScreenshotTests
         await using var server = LocalHttpServer.Respond(_ =>
             LocalHttpServer.Response("HTTP/1.1 200 OK", IdentityPage, ("Content-Type", "text/html; charset=utf-8")));
         bool Firefox(ReceivedRequest request) => request.Header("User-Agent")?.Contains("Firefox", StringComparison.Ordinal) == true;
+        // The page loads; its icon requests (#1298, /favicon.ico) are not part of this test.
         int Requests()
         {
             lock (server.Received)
             {
-                return server.Received.Count;
+                return server.Received.Count(r => r.Target != "/favicon.ico");
             }
         }
 
@@ -727,7 +909,7 @@ public sealed class WindowScreenshotTests
         {
             lock (server.Received)
             {
-                return Firefox(server.Received[^1]);
+                return Firefox(server.Received.Last(r => r.Target != "/favicon.ico"));
             }
         }
 

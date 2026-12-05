@@ -48,10 +48,12 @@ public static class HeadlessEngine
     /// given, receives the phase timings of each page before its frames (see <see cref="EngineServices.Timings"/>).
     /// <paramref name="animationTime"/> fixes the animation time (see <see cref="EngineServices.AnimationTime"/>).
     /// <paramref name="scriptLimits"/> replaces the default script limits (see <see cref="EngineServices.ScriptLimits"/>).
+    /// <paramref name="userAgent"/> replaces <see cref="UserAgent"/>, e.g. to name the languages (#1295).
     /// </summary>
     public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null,
-        TimeSpan? animationTime = null, Script.ScriptLimits? scriptLimits = null)
+        TimeSpan? animationTime = null, Script.ScriptLimits? scriptLimits = null, UserAgentOptions? userAgent = null)
     {
+        userAgent ??= UserAgent;
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var paint = new SkiaPaintBackend();
         // The certificate exceptions of the warning page (#1300), in memory, shared by both transports.
@@ -60,10 +62,18 @@ public static class HeadlessEngine
         var inline = new InlineFormattingContext();
         return InProcessEngine.Start(new EngineServices
         {
-            Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent, CertificateExceptions = certificates },
-            WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent, CertificateExceptions = certificates },
+            Http = new HttpClientTransport
+            {
+                UserAgent = UserAgents.Own(userAgent).UserAgent, AcceptLanguage = UserAgents.AcceptLanguage(UserAgents.Languages(userAgent), false),
+                CertificateExceptions = certificates,
+            },
+            WebSockets = new ClientWebSocketTransport
+            {
+                UserAgent = UserAgents.Own(userAgent).UserAgent, AcceptLanguage = UserAgents.AcceptLanguage(UserAgents.Languages(userAgent), false),
+                CertificateExceptions = certificates,
+            },
             CertificateExceptions = certificates,
-            UserAgent = UserAgent,
+            UserAgent = userAgent,
             Cookies = new InMemoryCookieStore(),
             Storage = new MemoryStorageBackend(),
             IndexedDb = new MemoryIndexedDbBackend(),
@@ -108,7 +118,7 @@ public static class HeadlessEngine
     /// the connection to it; see <see cref="IpcEngineConnection"/>. The phase timings stay in that process. As in
     /// <see cref="Start"/>, the caret of a focused field stays on and <paramref name="animationTime"/> fixes the animation time.
     /// </summary>
-    public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null)
+    public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null, UserAgentOptions? userAgent = null)
     {
         List<string> arguments = ["--no-caret-blink"];
         if (useSystemFonts)
@@ -121,7 +131,7 @@ public static class HeadlessEngine
             arguments.AddRange(["--animation-time", time.TotalMilliseconds.ToString(CultureInfo.InvariantCulture)]);
         }
 
-        return IpcEngineConnection.Start(RendererPath, arguments, options: new RendererProcessOptions { UserAgent = UserAgent });
+        return IpcEngineConnection.Start(RendererPath, arguments, options: new RendererProcessOptions { UserAgent = userAgent ?? UserAgent });
     }
 
     /// <summary>The renderer program, copied next to the headless host by the build.</summary>

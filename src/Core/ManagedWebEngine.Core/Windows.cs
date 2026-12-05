@@ -129,14 +129,17 @@ internal sealed class WindowHandle
             : new FormSubmitted(page.Id, url, method, body, contentType));
     }
 
-    /// <summary>Delivers a message from <paramref name="source"/> (with its origin) when <paramref name="targetOrigin"/> matches.</summary>
-    public void PostMessage(StructuredData data, string targetOrigin, string sourceOrigin, WindowHandle? source)
+    /// <summary>
+    /// Delivers a message from <paramref name="source"/> (with its origin) when <paramref name="targetOrigin"/> matches; a
+    /// message of a frame names the frame (<paramref name="sourceFrame"/>), which the receiver sees as a window of its frame tree.
+    /// </summary>
+    public void PostMessage(StructuredData data, string targetOrigin, string sourceOrigin, WindowHandle? source, BrowsingContext? sourceFrame = null)
     {
         if (Closed || Page?.Top.Scripts is not { } runner || Origin is not { } origin || (targetOrigin != "*" && targetOrigin != origin))
         {
             return;
         }
 
-        runner.DeliverWindowMessage(data, sourceOrigin, runner.Wrap(source));
+        runner.DeliverWindowMessage(data, sourceOrigin, sourceFrame is not null && sourceFrame.Page == Page ? runner.WindowOf(sourceFrame) : runner.Wrap(source));
     }
 }

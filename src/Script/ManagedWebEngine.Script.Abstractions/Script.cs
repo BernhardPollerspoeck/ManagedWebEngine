@@ -273,8 +273,11 @@ public enum ScriptDialogKind { Alert, Confirm, Prompt }
 public readonly record struct ScriptDialogAnswer(bool Accepted, string? Text);
 
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>
-/// <summary>The identity values of <c>navigator</c> (<see cref="IScriptHost.Navigator"/>).</summary>
-public sealed record ScriptNavigator(string UserAgent, string AppVersion, string Platform, string? Oscpu);
+/// <summary>
+/// The identity values of <c>navigator</c> (<see cref="IScriptHost.Navigator"/>). <paramref name="Languages"/> is
+/// <c>navigator.languages</c> (<c>navigator.language</c> is its first entry, #1295).
+/// </summary>
+public sealed record ScriptNavigator(string UserAgent, string AppVersion, string Platform, string? Oscpu, IReadOnlyList<string> Languages);
 
 public interface IScriptHost
 {
@@ -375,12 +378,18 @@ public interface IScriptHost
     /// <summary>
     /// Sets the scroll offset of an element's scroll container (<c>scrollTop</c>/<c>scrollLeft</c>, <c>element.scrollTo</c>),
     /// clamped; for the document's root element (and the body in quirks mode) it scrolls the viewport. Ignored for an element
-    /// that is no scroll container.
+    /// that is no scroll container. <paramref name="behavior"/> is the call's <c>behavior</c> (#1292): smooth, or auto on a
+    /// scroller with <c>scroll-behavior: smooth</c>, animates; a scroll snap container snaps (<paramref name="relative"/> for
+    /// <c>scrollBy</c>, which snaps in its direction).
     /// </summary>
-    void ScrollElement(Element element, double left, double top);
+    void ScrollElement(Element element, double left, double top, ScriptScrollBehavior behavior = ScriptScrollBehavior.Auto,
+        bool relative = false);
 
-    /// <summary><c>element.scrollIntoView</c>: scrolls the viewport so the element's border box starts at the top (or ends at the bottom).</summary>
-    void ScrollIntoView(Element element, bool alignToTop);
+    /// <summary>
+    /// <c>element.scrollIntoView</c>: scrolls the viewport so the element's border box starts at the top (or ends at the
+    /// bottom), with the call's <c>behavior</c> as for <see cref="ScrollElement"/>.
+    /// </summary>
+    void ScrollIntoView(Element element, bool alignToTop, ScriptScrollBehavior behavior = ScriptScrollBehavior.Auto);
 
     /// <summary>The viewport: <c>innerWidth</c>, <c>innerHeight</c>, <c>devicePixelRatio</c>, <c>scrollX</c> and <c>scrollY</c>.</summary>
     ScriptViewport GetViewport();
@@ -515,8 +524,11 @@ public interface IScriptHost
     {
     }
 
-    /// <summary><c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm): clamped by the engine.</summary>
-    void ScrollViewport(double x, double y);
+    /// <summary>
+    /// <c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm, <paramref name="relative"/>):
+    /// clamped by the engine, with the call's <c>behavior</c> as for <see cref="ScrollElement"/>.
+    /// </summary>
+    void ScrollViewport(double x, double y, ScriptScrollBehavior behavior = ScriptScrollBehavior.Auto, bool relative = false);
 
     /// <summary>
     /// <c>requestAnimationFrame</c>: the callback runs once, in the next rendering update before the frame is painted, with
@@ -601,6 +613,12 @@ public interface IScriptHost
     /// evaluates <c>@media</c>; a query that does not parse is <c>not all</c> (false).
     /// </summary>
     bool MatchMedia(string query);
+
+    /// <summary>
+    /// <c>img.currentSrc</c> (#1290): the absolute URL of the source the img shows, chosen from its src, srcset, sizes and
+    /// picture; the empty string before one was chosen.
+    /// </summary>
+    string ImageCurrentSrc(Element img) => string.Empty;
 
     /// <summary>
     /// The URL of the document as script sees it in <c>location</c> and <c>document.URL</c>; it changes with
@@ -788,6 +806,25 @@ public interface IScriptHost
     /// </summary>
     IScriptWindow? OwnWindow => null;
 
+    /// <summary>
+    /// <c>window.parent</c> (#1287): the window of the document that embeds this one. The realm's own window (<see cref="OwnWindow"/>)
+    /// for a top-level document, the realm itself where the host has no windows (null); in a frame a window the realm sees through
+    /// the restricted proxy of <see cref="IScriptWindow"/>: the documents of different frames live in realms of their own.
+    /// </summary>
+    IScriptWindow? ParentWindow => OwnWindow;
+
+    /// <summary><c>window.top</c> (#1287): the top-level window of the frame tree; as <see cref="ParentWindow"/>, the realm's own window for a top-level document.</summary>
+    IScriptWindow? TopWindow => OwnWindow;
+
+    /// <summary><c>window.length</c> and <c>frames.length</c> (#1287): the number of iframes of the document.</summary>
+    int FrameCount => 0;
+
+    /// <summary>
+    /// <c>window.frameElement</c> (#1287): the &lt;iframe&gt; element that embeds this document, when the document around it is
+    /// of the same origin; null for a top-level document, a cross-origin frame and a host without frames.
+    /// </summary>
+    Element? FrameElement => null;
+
     /// <summary><c>window.opener</c>: the window that opened this one; null for none, after noopener or after <see cref="DisownOpener"/>.</summary>
     IScriptWindow? Opener => null;
 
@@ -857,6 +894,15 @@ public interface IScriptWindow
 
     /// <summary>The window's own opener as this realm sees it; null for none.</summary>
     IScriptWindow? Opener { get; }
+
+    /// <summary>
+    /// <c>parent</c> of the window as this realm sees it (#1287): the window of the document around it, null for the window itself
+    /// (a top-level window, or one the host does not link to a frame tree).
+    /// </summary>
+    IScriptWindow? Parent => null;
+
+    /// <summary><c>top</c> of the window (#1287): the top-level window of its frame tree; null for the window itself.</summary>
+    IScriptWindow? Top => null;
 
     /// <summary><c>close()</c>: asks the host to close the window, if a script may close it (it was opened by a script).</summary>
     void Close();
@@ -954,6 +1000,14 @@ public enum ScriptResizeBox
 /// </summary>
 public sealed record ScriptResizeEntry(Element Target, Rect ContentRect, Size BorderBoxSize, Size ContentBoxSize,
     Size DevicePixelContentBoxSize);
+
+/// <summary>The <c>behavior</c> of a scroll call's options (CSSOM View 1, ScrollBehavior): auto follows the scroller's scroll-behavior.</summary>
+public enum ScriptScrollBehavior
+{
+    Auto,
+    Instant,
+    Smooth,
+}
 
 /// <summary>The viewport for script, CSS px: its size, the device pixel ratio and the scroll position.</summary>
 public readonly record struct ScriptViewport(double InnerWidth, double InnerHeight, double DevicePixelRatio, double ScrollX, double ScrollY);

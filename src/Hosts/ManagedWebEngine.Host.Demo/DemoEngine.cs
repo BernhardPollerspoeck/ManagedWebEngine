@@ -43,6 +43,9 @@ internal static class DemoEngine
     /// </summary>
     public static UserAgentOptions UserAgent { get; } = new();
 
+    // The transports' fallback Accept-Language (#1295): the engine sets one on every request itself, from the same languages.
+    private static string FallbackAcceptLanguage => UserAgents.AcceptLanguage(UserAgents.Languages(UserAgent), false);
+
     /// <summary>The demo's mask list (#1275): the sites the person confirmed to get the Firefox identity, as a JSON array.</summary>
     public static string UserAgentMasksFile { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "UserAgentMasks.json");
@@ -103,8 +106,14 @@ internal static class DemoEngine
         var certificates = new CertificateExceptionList();
         return new EngineServices
         {
-            Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent, CertificateExceptions = certificates },
-            WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent, CertificateExceptions = certificates },
+            Http = new HttpClientTransport
+            {
+                UserAgent = UserAgents.Own(UserAgent).UserAgent, AcceptLanguage = FallbackAcceptLanguage, CertificateExceptions = certificates,
+            },
+            WebSockets = new ClientWebSocketTransport
+            {
+                UserAgent = UserAgents.Own(UserAgent).UserAgent, AcceptLanguage = FallbackAcceptLanguage, CertificateExceptions = certificates,
+            },
             CertificateExceptions = certificates,
             UserAgent = UserAgent,
             Cookies = SharedCookies.Value,

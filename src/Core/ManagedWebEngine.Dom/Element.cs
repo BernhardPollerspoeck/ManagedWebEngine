@@ -430,14 +430,39 @@ public class Element : Node
             NodeDocument.DetailsGroupChanged?.Invoke(this);
         }
 
+        if (attribute.NamespaceUri is null && attribute.LocalName is "http-equiv" or "content" && IsHtml && LocalName == HtmlNames.Meta
+            && NodeDocument.MetaRefreshChanged is { } metaChanged && InDocumentTree)
+        {
+            metaChanged(this);
+        }
+
         if (_customElementState == CustomElementState.Custom)
         {
             NodeDocument.CustomElementReactions?.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName, oldValue, newValue);
         }
 
-        if (attribute.NamespaceUri is null && IsHtml && LocalName == HtmlNames.Img && attribute.LocalName is "src" or "srcset")
+        if (attribute.NamespaceUri is null && IsHtml && LocalName == HtmlNames.Img && attribute.LocalName is "src" or "srcset" or "sizes")
         {
             NodeDocument.ImageSourceChanged?.Invoke(this);
+        }
+
+        // A source element of a picture (#1290): the picture's img chooses its source again.
+        if (attribute.NamespaceUri is null && IsHtml && LocalName == "source" && attribute.LocalName is "srcset" or "sizes" or "media" or "type"
+            && ParentElement is { IsHtml: true, LocalName: "picture" } picture)
+        {
+            foreach (var child in picture.ChildNodes)
+            {
+                if (child is Element { IsHtml: true, LocalName: HtmlNames.Img } img)
+                {
+                    NodeDocument.ImageSourceChanged?.Invoke(img);
+                    break;
+                }
+            }
+        }
+
+        if (attribute.NamespaceUri is null && IsHtml && LocalName == "link" && attribute.LocalName is "rel" or "href" or "sizes" or "type")
+        {
+            NodeDocument.LinkChanged?.Invoke(this);
         }
     }
 

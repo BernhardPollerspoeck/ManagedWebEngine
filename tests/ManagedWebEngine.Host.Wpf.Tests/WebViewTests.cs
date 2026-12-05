@@ -99,6 +99,21 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task The_context_menu_request_is_forwarded_with_the_view_as_sender() => Run(async (view, engine) =>
+    {
+        WebViewContextMenuRequestedEventArgs? requested = null;
+        object? sender = null;
+        view.ContextMenuRequested += (s, e) => (sender, requested) = (s, e);
+
+        engine.Deliver(new ContextMenuRequested(Page, 30, 40, null, null, "https://start.test/a.png", ContextMenuMediaKind.Image, null,
+            false, "https://start.test/", "https://start.test/", 7));
+        await Sta.Until(() => requested is not null);
+
+        Assert.Same(view, sender);
+        Assert.Equal(("https://start.test/a.png", ContextMenuMediaKind.Image, 7L), (requested!.MediaUrl, requested.MediaKind, requested.SelectedNodeId));
+    });
+
+    [Fact]
     public Task Events_and_title_are_forwarded_with_the_view_as_sender() => Run(async (view, engine) =>
     {
         var events = new List<string>();

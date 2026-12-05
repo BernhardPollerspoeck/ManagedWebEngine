@@ -22,7 +22,7 @@ namespace ManagedWebEngine.Core;
 /// &lt;iframe&gt; of a document gets a nested context of its own, in the same process and on the engine thread, whose
 /// navigation the host never sees. Every member runs on the engine thread.
 /// </summary>
-internal sealed class BrowsingContext : IDisposable
+internal sealed partial class BrowsingContext : IDisposable
 {
     /// <summary>How deep iframes nest; an iframe deeper than this stays empty (a page that frames itself ends here).</summary>
     internal const int MaxDepth = 8;
@@ -48,6 +48,9 @@ internal sealed class BrowsingContext : IDisposable
     private readonly Dictionary<Element, string> _pendingToggles = [];
     private Action? _createScripts;
     private ImportMap _importMap = new();
+
+    /// <summary>The icon last chosen for the shown document (#1298); null before the first choice.</summary>
+    private Url? _favicon;
     private ServiceWorkerClient? _serviceWorkerClient;
 
     // The referrer policy of the shown document (meta name=referrer, else the Referrer-Policy header of its response, else
@@ -61,6 +64,14 @@ internal sealed class BrowsingContext : IDisposable
 
     // The Content-Security-Policy(-Report-Only) header policies of the response being shown next.
     private IReadOnlyList<CspPolicy> _responseCsp = [];
+
+    // The declarative refresh of the shown document (#1293): the Refresh header of the response being shown, whether the shared
+    // refresh steps ran for the document ("will declaratively refresh"), a refresh declared before the document completely
+    // loaded, and the pending timer.
+    private string? _responseRefresh;
+    private bool _willRefresh;
+    private (TimeSpan Delay, Url Target)? _refreshWaiting;
+    private CancellationTokenSource? _refresh;
 
     // The CSP list of every shown document (its policy container): header and meta policies, or the parent's for about:srcdoc
     // and about:blank documents of nested contexts.
@@ -79,7 +90,11 @@ internal sealed class BrowsingContext : IDisposable
         _loader.UserAgent = (url, destination) => parent is null && destination == RequestDestination.Document
             ? page.IdentityForNavigation(url).UserAgent
             : page.Identity.UserAgent;
+        _loader.AcceptLanguage = (url, destination) => parent is null && destination == RequestDestination.Document
+            ? page.AcceptLanguageForNavigation(url)
+            : page.AcceptLanguage;
         _loader.Blobs = page.BlobUrls;
+        _loader.Auth = page.HttpAuth;
         if (parent is null && page.ServiceWorkers is not null)
         {
             _loader.Intercept = InterceptAsync;
@@ -284,13 +299,42 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>The scroll position of the context's viewport, CSS px.</summary>
     public Point Scroll { get; set; }
 
-    /// <summary>The viewport in CSS px: the page's for the top-level context, the iframe's content box for a nested one.</summary>
-    public Size Viewport { get; set; }
+    /// <summary>
+    /// The viewport in CSS px: the page's for the top-level context, the iframe's content box for a nested one. When it or the
+    /// device scale changed, the imgs choose their source again (#1290).
+    /// </summary>
+    public Size Viewport
+    {
+        get;
+        set
+        {
+            field = value;
+            if ((value, _page.DeviceScale) != _imageSelectionEnvironment && _reselectImage is { } reselect && Document is { } document)
+            {
+                _imageSelectionEnvironment = (value, _page.DeviceScale);
+                foreach (var element in Elements(document))
+                {
+                    if (element.LocalName == HtmlNames.Img && element.IsHtml
+                        && (element.HasAttribute(AttributeNames.Srcset) || element.ParentElement?.LocalName == "picture"))
+                    {
+                        reselect(element);
+                    }
+                }
+            }
+        }
+    }
+
+    // The viewport and device scale the imgs last chose their sources for, and how an img of the document chooses again.
+    private (Size Viewport, float Scale) _imageSelectionEnvironment;
+    private Action<Element>? _reselectImage;
 
     public InputState Input { get; private set; } = new();
 
     /// <summary>The text selection in the context's document.</summary>
     public TextSelection Selection { get; } = new();
+
+    /// <summary>The highlights of find in page (#1297) in this context's document, per text node; null without matches.</summary>
+    public IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? FindHighlights { get; set; }
 
     /// <summary>The scroll offsets of the document's scroll containers per element (fragments are rebuilt), CSS px.</summary>
     public Dictionary<Node, Point> ElementScroll { get; } = [];
@@ -726,6 +770,8 @@ internal sealed class BrowsingContext : IDisposable
         _loading?.Cancel();
         _loading?.Dispose();
         _loading = null;
+        // A navigation that starts first, and the unloading of the document, cancel its pending refresh.
+        CancelRefresh();
         foreach (var child in _children)
         {
             child.Stop();
@@ -780,6 +826,9 @@ internal sealed class BrowsingContext : IDisposable
     {
         _urlWarning = null;
         _certificateWarning = null;
+        // A Refresh header belongs to the response it came with: a navigation cancelled before its document was shown must not
+        // leave it to the next document (for example the URL check's warning page).
+        _responseRefresh = null;
         try
         {
             Publish(new NavigationStarted(_page.Id, navigation, urlText));
@@ -801,6 +850,7 @@ internal sealed class BrowsingContext : IDisposable
                 _page.AddParseTime(inlineTime);
                 _responseReferrerPolicy = null;
                 _responseCsp = [];
+                _responseRefresh = null;
                 // An about:srcdoc document has the embedder policy of the document around it.
                 _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
                 _responseEmbedderPolicy = Parent?.EmbedderPolicy ?? CrossOriginEmbedderPolicy.UnsafeNone;
@@ -834,7 +884,8 @@ internal sealed class BrowsingContext : IDisposable
                                : await controller.FetchAsync(url!, "GET", [], "navigate", "document", null, "include", cancellationToken,
                                    _page.Services.UrlCheck is null ? null : CheckRedirectAsync))
                            ?? await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
-                               beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync, client: Parent?.Document?.Origin);
+                               beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync, client: Parent?.Document?.Origin,
+                               authenticate: _page.AskCredentialsAsync);
             }
             catch (UnsafeRedirectException blocked)
             {
@@ -858,6 +909,11 @@ internal sealed class BrowsingContext : IDisposable
                 StartDownload(resource, null);
                 (_currentUrl, CurrentRequest) = _shown;
                 LoadsDone |= !IsTop;
+                if (IsTop)
+                {
+                    _page.TopNavigationKeptDocument();
+                }
+
                 Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.Download, "The URL is a download."));
                 Publish(new LoadStateChanged(_page.Id, navigation, LoadState.Complete));
                 return;
@@ -919,6 +975,7 @@ internal sealed class BrowsingContext : IDisposable
                 controller is not null && _page.ServiceWorkers!.Match(resource.Url) == controller.Registration ? controller : null);
             _responseReferrerPolicy = Referrers.ParseHeader(resource.Headers.Get("Referrer-Policy"));
             _responseCsp = responseCsp;
+            _responseRefresh = resource.Headers.Get("Refresh");
             _responseOpenerPolicy = CrossOriginIsolation.ParseOpenerPolicy(resource.Headers.Get("Cross-Origin-Opener-Policy"));
             _responseEmbedderPolicy = CrossOriginIsolation.ParseEmbedderPolicy(resource.Headers.Get("Cross-Origin-Embedder-Policy"));
             // :lang() falls back to the Content-Language header when it names exactly one language (#1234).
@@ -934,6 +991,11 @@ internal sealed class BrowsingContext : IDisposable
         {
             // A nested context that broke counts as loaded, so the top-level Complete does not wait for it forever.
             LoadsDone = !IsTop;
+            if (IsTop)
+            {
+                _page.TopNavigationKeptDocument();
+            }
+
             _page.Publish(new EngineFault(_page.Id, $"Navigation to {urlText} failed: {exception.Message}"));
         }
     }
@@ -1102,6 +1164,9 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         Document = document;
+        CancelRefresh();
+        _willRefresh = false;
+        _refreshWaiting = null;
         _pendingToggles.Clear();
         document.DetailsOpenChanged = DetailsOpenChanged;
         Details.KeepFirstOpenOfEachGroup(document);
@@ -1114,6 +1179,8 @@ internal sealed class BrowsingContext : IDisposable
         Fragments = null;
         Scroll = default;
         ElementScroll.Clear();
+        ScrollAnimations.Clear();
+        SnapTargets.Clear();
         ScrollContainers = [];
         KeyScrollTarget = null;
         Input = new InputState();
@@ -1123,6 +1190,7 @@ internal sealed class BrowsingContext : IDisposable
         document.FocusRequested = element => input.Focus(element, visible: false);
         document.IsFocusable = InputState.IsFocusable;
         Selection.Clear();
+        FindHighlights = null;
         LoadsDone = false;
         _scriptsReady = false;
         _scripts?.Dispose();
@@ -1157,10 +1225,12 @@ internal sealed class BrowsingContext : IDisposable
         _styleEngine.UpdateStyles(document, new StyleEnvironment(Viewport, _page.DeviceScale));
         _page.AddStyleTime(Stopwatch.GetElapsedTime(styleStart));
         _page.Autofocus(this, document);
+        _imageSelectionEnvironment = (Viewport, _page.DeviceScale);
         var imageUrls = CollectImageUrls(document, baseUrl);
         var images = Task.WhenAll(imageUrls.Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken))
             .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken))));
-        document.ImageSourceChanged = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken);
+        document.ImageSourceChanged = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken, fireEvents: true);
+        _reselectImage = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken, fireEvents: false);
 
         // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them.
         CreateChildren(document, baseUrl);
@@ -1172,6 +1242,7 @@ internal sealed class BrowsingContext : IDisposable
         // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
         // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
         document.ReadyState = DocumentReadyState.Loading;
+        DeclareRefreshesOf(document, enginePage);
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _scriptsReady = true;
@@ -1183,6 +1254,15 @@ internal sealed class BrowsingContext : IDisposable
         FireLoadEvent(document, new Event("DOMContentLoaded") { Bubbles = true, IsTrusted = true });
         _page.RequestFrame();
 
+        // The page's icon (#1298): chosen once the parser-blocking scripts ran, again when a link changes; never delays load.
+        // The engine's own pages have none; the URL warning page keeps the flagged URL, which must not be asked for an icon.
+        _favicon = null;
+        if (IsTop && !enginePage && _urlWarning?.Document != document)
+        {
+            _ = LoadFaviconAsync(document, baseUrl, cancellationToken);
+            document.LinkChanged = link => { _ = LoadFaviconAsync(document, baseUrl, cancellationToken); };
+        }
+
         await Task.WhenAll(images, asyncScripts);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -1193,7 +1273,158 @@ internal sealed class BrowsingContext : IDisposable
             FireLoadEvent(window, new Event("load") { IsTrusted = true });
         }
 
+        // The document has completely loaded: a declared refresh starts its timer now.
+        if (_refreshWaiting is { } waiting && Document == document)
+        {
+            _refreshWaiting = null;
+            ScheduleRefresh(document, waiting.Delay, waiting.Target);
+        }
+
         _page.RequestFrame();
+    }
+
+    /// <summary>
+    /// The refresh declarations of a shown document (#1293): its <c>Refresh</c> response header first, then the first valid
+    /// <c>&lt;meta http-equiv="refresh"&gt;</c> in the tree. Until a refresh is declared, a meta element a script inserts or
+    /// changes later is looked at too.
+    /// </summary>
+    private void DeclareRefreshesOf(Document document, bool enginePage)
+    {
+        var header = _responseRefresh;
+        _responseRefresh = null;
+        if (enginePage)
+        {
+            return;
+        }
+
+        if (header is not null)
+        {
+            DeclareRefresh(document, header);
+        }
+
+        document.MetaRefreshChanged = null;
+        if (_willRefresh)
+        {
+            return;
+        }
+
+        foreach (var element in Elements(document))
+        {
+            DeclareMetaRefresh(document, element);
+        }
+
+        if (!_willRefresh)
+        {
+            document.MetaRefreshChanged = node => DeclareMetaRefreshIn(document, node);
+        }
+    }
+
+    private void DeclareMetaRefreshIn(Document document, Node node)
+    {
+        if (node is not Element element)
+        {
+            return;
+        }
+
+        DeclareMetaRefresh(document, element);
+        foreach (var descendant in Elements(element))
+        {
+            DeclareMetaRefresh(document, descendant);
+        }
+    }
+
+    private void DeclareMetaRefresh(Document document, Element element)
+    {
+        if (!_willRefresh && element.LocalName == HtmlNames.Meta && element.GetAttribute("http-equiv")?.Trim() is { } equiv
+            && equiv.Equals("refresh", StringComparison.OrdinalIgnoreCase) && element.GetAttribute("content") is { } content)
+        {
+            DeclareRefresh(document, content);
+        }
+    }
+
+    /// <summary>
+    /// HTML "shared declarative refresh steps": only the first valid declaration of a document counts. Invalid content and a
+    /// URL the navigation does not fetch (javascript:, mailto:) are ignored. The timer starts when the document has
+    /// completely loaded, or now if it has.
+    /// </summary>
+    private void DeclareRefresh(Document document, string input)
+    {
+        if (_willRefresh || Document != document || !DeclarativeRefresh.TryParse(input, document.Url, out var delay, out var target)
+            || !DeclarativeRefresh.IsFetchScheme(target))
+        {
+            return;
+        }
+
+        _willRefresh = true;
+        document.MetaRefreshChanged = null;
+        if (LoadsDone)
+        {
+            ScheduleRefresh(document, delay, target);
+        }
+        else
+        {
+            _refreshWaiting = (delay, target);
+        }
+    }
+
+    private void ScheduleRefresh(Document document, TimeSpan delay, Url target)
+    {
+        CancelRefresh();
+        if (delay == TimeSpan.Zero && IsTop)
+        {
+            // The host's navigation request, as for location.replace: it goes out before this load's Complete.
+            RefreshNow(document, target);
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        _refresh = cancellation;
+        _ = RefreshAfterAsync(document, delay, target, cancellation.Token);
+    }
+
+    private async Task RefreshAfterAsync(Document document, TimeSpan delay, Url target, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // A refresh without delay of an iframe navigates after the running script (the navigation replaces this realm).
+            if (delay > TimeSpan.Zero)
+            {
+                await Task.Delay(delay, cancellationToken);
+            }
+            else
+            {
+                await Task.Yield();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (!cancellationToken.IsCancellationRequested && Document == document)
+        {
+            RefreshNow(document, target);
+        }
+    }
+
+    /// <summary>The refresh navigates with history handling "replace": the top-level context asks the host, an iframe loads itself.</summary>
+    private void RefreshNow(Document document, Url target)
+    {
+        if (IsTop)
+        {
+            _page.Publish(new NavigationRequested(_page.Id, target.Href, true));
+        }
+        else
+        {
+            Navigate(default, target.Href, revalidate: false);
+        }
+    }
+
+    private void CancelRefresh()
+    {
+        _refresh?.Cancel();
+        _refresh?.Dispose();
+        _refresh = null;
     }
 
     /// <summary>The bytes of a media resource for the backend: Range requests through this context's loader (#1202).</summary>
@@ -1797,6 +2028,7 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         headers.Add("User-Agent", _page.Identity.UserAgent);
+        headers.Add("Accept-Language", _page.AcceptLanguage);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
         IWebSocketConnection connection;
         try
@@ -2057,27 +2289,96 @@ internal sealed class BrowsingContext : IDisposable
     }
 
     /// <summary>
-    /// An img whose src or srcset a script set after the document was parsed (#1245, e.g. a lazy loader): its image loads
-    /// (once per URL, as the parsed ones), then load or error fires at the element, unless its source changed meanwhile.
-    /// It does not delay the document's load event.
+    /// Chooses the document's icon (<see cref="Favicons.Choose"/>) and, when it is another one than the last chosen, fetches it
+    /// through the page's loader (its cookies and proxy; CSP img-src applies), decodes it, scales it to at most 64 px and
+    /// sends it to the host as PNG (<see cref="FaviconChanged"/>). A failed fetch, an error status or an undecodable icon
+    /// gives no icon and no console message; an icon that is no longer the chosen one when it arrives is dropped.
     /// </summary>
-    private async Task LoadChangedImageAsync(Document document, Element img, Url baseUrl, CancellationToken cancellationToken)
+    private async Task LoadFaviconAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
     {
-        if (ImageCache.ResolveSource(img, baseUrl) is not { } url)
+        var vectors = _page.Services.VectorImages;
+        if (Favicons.Choose(document, baseUrl, _page.DeviceScale, vectors is not null) is not { } url || url.Href == _favicon?.Href)
+        {
+            return;
+        }
+
+        _favicon = url;
+        var csp = CspOf(document);
+        var requested = csp.Upgrade(url);
+        if (Refused(csp.CheckFetch(CspFetch.Image, requested, document.Origin), document))
         {
             return;
         }
 
         try
         {
-            if (_page.Images.TryGetImage(url, out _, out _))
+            var resource = await _loader.LoadAsync(requested, RequestDestination.Image, SubresourceCookies(document), cancellationToken,
+                policy: PolicyFor(document, null), initiator: document.Url.Href);
+            if (resource.Status is < 200 or >= 300 || RefusedAfterRedirect(CspFetch.Image, requested, resource, document))
+            {
+                return;
+            }
+
+            var size = Math.Min(Favicons.MaxPixels, (int)MathF.Round(Favicons.TargetCssPx * _page.DeviceScale));
+            var png = await Task.Run(() =>
+            {
+                var bitmap = ImageCache.IsSvg(resource.Body, resource.MimeType)
+                    ? vectors?.Decode(resource.Body, resource.MimeType)?.Rasterize(size, size)
+                    : _page.Services.Images.Decode(resource.Body, resource.MimeType);
+                return bitmap is null || bitmap.Width == 0 || bitmap.Height == 0 ? null : Favicons.ToPng(bitmap);
+            }, cancellationToken);
+            if (png is not null && !cancellationToken.IsCancellationRequested && Document == document && _favicon?.Href == url.Href)
+            {
+                Publish(new FaviconChanged(_page.Id, url.Href, png));
+            }
+        }
+        catch (NetException)
+        {
+            // No icon.
+        }
+        catch (OperationCanceledException)
+        {
+            // The document went away.
+        }
+    }
+
+    /// <summary>
+    /// An img whose src, srcset or sizes a script set after the document was parsed (#1245, e.g. a lazy loader), or one of
+    /// the source elements of its picture, or whose viewport or device scale changed (#1290): it chooses its source again,
+    /// the image loads (once per URL, as the parsed ones) and replaces the shown one only then, so nothing flickers. After a
+    /// script's change load or error fires at the element, unless its source changed meanwhile. It does not delay the
+    /// document's load event.
+    /// </summary>
+    private async Task LoadChangedImageAsync(Document document, Element img, Url baseUrl, CancellationToken cancellationToken, bool fireEvents)
+    {
+        if (ResponsiveImages.Select(img, ImageEnvironmentOf(document), baseUrl) is not { } source)
+        {
+            _page.Images.SetSource(img, null);
+            return;
+        }
+
+        if (!fireEvents && _page.Images.CurrentSource(img) == source)
+        {
+            return;
+        }
+
+        // Without a current request the new one becomes current at once (currentSrc names it while it loads); otherwise the
+        // shown image stays until the new one has loaded.
+        if (_page.Images.CurrentSource(img) is null)
+        {
+            _page.Images.SetSource(img, source);
+        }
+
+        try
+        {
+            if (_page.Images.TryGetImage(source.Url, out _, out _))
             {
                 // Loaded already: the event still comes as a task of its own.
                 await Task.Yield();
             }
             else
             {
-                await LoadImageAsync(document, url, img, cancellationToken);
+                await LoadImageAsync(document, source.Url, img, cancellationToken);
             }
         }
         catch (OperationCanceledException)
@@ -2085,14 +2386,35 @@ internal sealed class BrowsingContext : IDisposable
             return;
         }
 
-        if (cancellationToken.IsCancellationRequested || Document != document || ImageCache.ResolveSource(img, baseUrl)?.Href != url.Href)
+        if (cancellationToken.IsCancellationRequested || Document != document
+            || ResponsiveImages.Select(img, ImageEnvironmentOf(document), baseUrl) != source)
         {
             return;
         }
 
-        img.DispatchEvent(new Event(_page.Images.TryGetImage(url, out _, out _) ? "load" : "error") { IsTrusted = true });
-        _scripts?.RunMicrotasks();
+        _page.Images.SetSource(img, source);
+        document.MarkLayoutDirty();
+        if (fireEvents)
+        {
+            img.DispatchEvent(new Event(_page.Images.TryGetImage(source.Url, out _, out _) ? "load" : "error") { IsTrusted = true });
+            _scripts?.RunMicrotasks();
+        }
+
         _page.RequestFrame();
+    }
+
+    /// <summary>
+    /// The environment of the imgs' source selection (#1290): this context's viewport, the device scale (scale times zoom)
+    /// and media queries evaluated as matchMedia evaluates them.
+    /// </summary>
+    private ImageEnvironment ImageEnvironmentOf(Document document)
+    {
+        var environment = new StyleEnvironment(Viewport, _page.DeviceScale);
+        return new ImageEnvironment(Viewport, _page.DeviceScale, query =>
+        {
+            var sheet = _page.Services.CssParser.ParseStyleSheet("@media " + query + " {}", new CssParseOptions(document.Url, CssOrigin.Author));
+            return sheet.Rules is [MediaRule rule] && _styleEngine.MatchesMedia(rule.Media, environment);
+        });
     }
 
     /// <summary>
@@ -2171,8 +2493,8 @@ internal sealed class BrowsingContext : IDisposable
         }
     }
 
-    /// <summary>TrueType, OpenType and WOFF 1.0; a source without format() is tried. WOFF2 is not supported yet.</summary>
-    private static bool IsSupportedFontFormat(string? format) => format is null or "truetype" or "opentype" or "woff";
+    /// <summary>TrueType, OpenType, WOFF 1.0 and WOFF2; a source without format() is tried.</summary>
+    private static bool IsSupportedFontFormat(string? format) => format is null or "truetype" or "opentype" or "woff" or "woff2";
 
     /// <summary>
     /// The image URLs of the document, each with the first img element that shows it (null for a background only). Each URL
@@ -2180,14 +2502,17 @@ internal sealed class BrowsingContext : IDisposable
     /// <c>&lt;img crossorigin&gt;</c> after an <c>&lt;img&gt;</c> without it for the same URL (or the other way round) shares
     /// its load and is not checked on its own. Loading per URL and CORS mode needs an image cache keyed by both.
     /// </summary>
-    private static Dictionary<Url, Element?> CollectImageUrls(Document document, Url baseUrl)
+    private Dictionary<Url, Element?> CollectImageUrls(Document document, Url baseUrl)
     {
         var urls = new Dictionary<Url, Element?>();
+        var environment = ImageEnvironmentOf(document);
         foreach (var element in Elements(document))
         {
-            if (element.LocalName == HtmlNames.Img && ImageCache.ResolveSource(element, baseUrl) is { } source)
+            // The img's source from its src, srcset, sizes and picture (#1290); it shows it once it has loaded.
+            if (element.LocalName == HtmlNames.Img && ResponsiveImages.Select(element, environment, baseUrl) is { } source)
             {
-                urls.TryAdd(source, element);
+                _page.Images.SetSource(element, source);
+                urls.TryAdd(source.Url, element);
             }
 
             // A video's poster is fetched no-cors with credentials (HTML §4.8.12): the video's crossorigin does not apply.

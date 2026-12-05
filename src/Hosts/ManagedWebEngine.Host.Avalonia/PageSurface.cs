@@ -323,6 +323,9 @@ internal sealed class PageSurface : Control
         Key.Home => "Home",
         Key.End => "End",
         Key.Space => " ",
+        // The context menu key and Shift+F10 open the host's context menu (#1296).
+        Key.Apps => "ContextMenu",
+        Key.F10 => "F10",
         Key.A => "a",
         Key.C => "c",
         Key.V => "v",

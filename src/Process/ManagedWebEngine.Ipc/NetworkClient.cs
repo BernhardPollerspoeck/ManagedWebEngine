@@ -33,6 +33,7 @@ public sealed class NetworkClient : IAsyncDisposable
         _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10);
         Http = new Transport(this);
         Cookies = new CookieStore(this);
+        Credentials = new CredentialStore(this);
         WebSockets = new WebSocketTransport(this);
         Cache = new HttpCache(this);
         CertificateExceptions = new AddedByHost();
@@ -49,6 +50,7 @@ public sealed class NetworkClient : IAsyncDisposable
         _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10);
         Http = new Transport(this);
         Cookies = new CookieStore(this);
+        Credentials = new CredentialStore(this);
         WebSockets = new WebSocketTransport(this);
         Cache = new HttpCache(this);
         CertificateExceptions = new AddedByHost();
@@ -57,6 +59,9 @@ public sealed class NetworkClient : IAsyncDisposable
     public IHttpTransport Http { get; }
 
     public ICookieStore Cookies { get; }
+
+    /// <summary>The engine's known HTTP credentials, kept by the network process for all its renderers (#1299).</summary>
+    public IHttpCredentialStore Credentials { get; }
 
     /// <summary>The WebSocket connections of the renderer's pages, opened by the network process.</summary>
     public IWebSocketTransport WebSockets { get; }
@@ -632,6 +637,41 @@ public sealed class NetworkClient : IAsyncDisposable
         }
 
         public void Clear() => client.Call(NetworkMessageKind.ClearCookies, _ => { }).Dispose();
+    }
+
+    private sealed class CredentialStore(NetworkClient client) : IHttpCredentialStore
+    {
+        public HttpCredential? Find(Url url, string realm)
+        {
+            using var reader = client.Call(NetworkMessageKind.CredentialsFind, w =>
+            {
+                w.WriteUrl(url);
+                w.Write(realm);
+            });
+            return reader.ReadCredential();
+        }
+
+        public void Remember(Url url, string realm, bool basic, HttpCredential credential) =>
+            client.Call(NetworkMessageKind.CredentialsRemember, w =>
+            {
+                w.WriteUrl(url);
+                w.Write(realm);
+                w.Write(basic);
+                w.WriteCredential(credential);
+            }).Dispose();
+
+        public (string Realm, HttpCredential Credential)? Preemptive(Url url)
+        {
+            using var reader = client.Call(NetworkMessageKind.CredentialsPreemptive, w => w.WriteUrl(url));
+            var realm = reader.ReadString();
+            return reader.ReadCredential() is { } credential ? (realm, credential) : null;
+        }
+
+        public int NextNonceCount(string nonce)
+        {
+            using var reader = client.Call(NetworkMessageKind.CredentialsNonceCount, w => w.Write(nonce));
+            return reader.ReadInt32();
+        }
     }
 
     private sealed class HttpCache(NetworkClient client) : IHttpCache
