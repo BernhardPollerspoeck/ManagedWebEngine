@@ -10,6 +10,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Wpf.Tests" />
+    <!-- The inspector screenshots of the sample window wait for its frames (#1265). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Wpf.DevTools.Tests" />
   </ItemGroup>
   <ItemGroup>
     <!-- The package's own README instead of the repository's. -->

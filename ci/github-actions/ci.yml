@@ -74,7 +74,9 @@ jobs:
       # on ANGLE of Avalonia's package (D3D11, WARP without a GPU).
       # The WPF web view's tests (tests/ManagedWebEngine.Host.Wpf.Tests, #1263: control logic, input and IME mapping,
       # automation peers, the sample window's start page screenshot) need WPF and so run only here; tests/run-autotest.sh
-      # builds the project on Linux but leaves it out of the test run by name. Their screenshot is uploaded below.
+      # builds the project on Linux but leaves it out of the test run by name. Their screenshot is uploaded below. So do the
+      # WPF inspector's tests (tests/ManagedWebEngine.Host.Wpf.DevTools.Tests, #1265: the four tabs against the scripted
+      # connection, the F12 dock of the sample window and its screenshots wpf/inspector*.png).
       # The html5lib conformance run, the render step
       # of the reference pages and the render comparison against the committed reference images belong to
       # tests/run-autotest.sh and run in the Linux job only. The Windows job skips the comparison: the references are

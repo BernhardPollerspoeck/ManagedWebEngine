@@ -3,14 +3,14 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using ManagedWebEngine.Host.Demo;
+using ManagedWebEngine.Host.Wpf.DevTools;
 
 namespace ManagedWebEngine.Host.Wpf.Demo;
 
 /// <summary>
 /// One window: back, forward, reload, the address bar and a loading indicator above the web view (the page and its
 /// scrollbar). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page, F5 and Ctrl+R reload, Alt+Left and Alt+Right go back and
-/// forward, Ctrl+L selects the address. Below the page is the dock of the F12 inspector, empty and collapsed until the WPF
-/// DevTools ticket fills it (<see cref="InspectorDock"/>, <see cref="ToggleInspector"/>).
+/// forward, Ctrl+L selects the address. F12 docks the inspector below the page and closes it again, as in the Avalonia demo.
 /// </summary>
 internal sealed class MainWindow : Window
 {
@@ -27,6 +27,7 @@ internal sealed class MainWindow : Window
     private readonly TextBlock _error = new() { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4, 8, 4) };
     private readonly Border _errorBar;
     private readonly WebView _view = new();
+    private readonly DevToolsView _devTools = new();
     private readonly Border _inspectorDock = new() { Visibility = Visibility.Collapsed };
     private readonly GridSplitter _inspectorSplitter = new()
     {
@@ -95,6 +96,11 @@ internal sealed class MainWindow : Window
         Content = content;
 
         _view.Connection = connection;
+        _inspectorDock.Child = _devTools;
+        _devTools.Connection = connection;
+        _devTools.Page = _view.Page;
+        // The web view reads the connection; the inspector gets the page's messages from it.
+        _view.EngineMessageReceived += (_, message) => _devTools.HandleMessage(message);
         _view.NavigationCommitted += (_, _) => ShowError(null);
         _view.TitleChanged += (_, _) => Title = WindowTitleFor(_view.Title);
         _view.Core.StateChanged += (_, _) => SyncState();
@@ -118,24 +124,20 @@ internal sealed class MainWindow : Window
 
     internal TextBox Address => _address;
 
-    /// <summary>
-    /// The dock of the F12 inspector below the page: the WPF DevTools ticket puts its view in here (with the page's messages
-    /// from <see cref="WebView.EngineMessageReceived"/>). Empty until then, so F12 does nothing yet.
-    /// </summary>
+    /// <summary>The dock of the F12 inspector below the page.</summary>
     internal Border InspectorDock => _inspectorDock;
 
-    /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it; only once there is one.</summary>
+    /// <summary>The F12 inspector in the dock; it gets the page's messages from <see cref="WebView.EngineMessageReceived"/>.</summary>
+    internal DevToolsView DevTools => _devTools;
+
+    /// <summary>F12: docks the inspector below the page (a third of the window, resizable) and opens it, or closes it.</summary>
     internal void ToggleInspector()
     {
-        if (_inspectorDock.Child is null)
-        {
-            return;
-        }
-
-        var open = _inspectorDock.Visibility != Visibility.Visible;
+        var open = !_devTools.IsInspectorOpen;
         _pageArea.RowDefinitions[2].Height = open ? new GridLength(Math.Max(200, ActualHeight / 3)) : new GridLength(0);
         _inspectorDock.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         _inspectorSplitter.Visibility = _inspectorDock.Visibility;
+        _devTools.IsInspectorOpen = open;
     }
 
     /// <summary>The window title for a page title.</summary>
