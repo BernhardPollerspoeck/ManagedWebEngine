@@ -131,17 +131,23 @@ public static class NetworkServer
                     if (kind == NetworkMessageKind.AllowCertificate)
                     {
                         // A certificate exception the person agreed to on the engine's warning page (#1300): it applies to every
-                        // renderer, so only the host adds one, never a renderer. Without a list none is kept.
-                        if (control)
+                        // renderer, so only the host adds one, never a renderer, and only for a certificate this process's
+                        // transports really refused for that host (a renderer's message names host and fingerprint itself).
+                        using var reader = NetworkWire.Reader(payload);
+                        var host = reader.ReadString();
+                        var fingerprint = reader.ReadString();
+                        if (!control)
                         {
-                            using var reader = NetworkWire.Reader(payload);
-                            var host = reader.ReadString();
-                            certificateExceptions?.Allow(host, reader.ReadString());
-                            await Write(NetworkWire.Message(NetworkMessageKind.Reply, id)).ConfigureAwait(false);
+                            await Write(Failure(id, NetErrorKind.Other, "Only the host adds certificate exceptions.")).ConfigureAwait(false);
+                        }
+                        else if (certificateExceptions is null || !certificateExceptions.WasRefused(host, fingerprint))
+                        {
+                            await Write(Failure(id, NetErrorKind.Other, $"No connection to {host} met that certificate.")).ConfigureAwait(false);
                         }
                         else
                         {
-                            await Write(Failure(id, NetErrorKind.Other, "Only the host adds certificate exceptions.")).ConfigureAwait(false);
+                            certificateExceptions.Allow(host, fingerprint);
+                            await Write(NetworkWire.Message(NetworkMessageKind.Reply, id)).ConfigureAwait(false);
                         }
 
                         continue;

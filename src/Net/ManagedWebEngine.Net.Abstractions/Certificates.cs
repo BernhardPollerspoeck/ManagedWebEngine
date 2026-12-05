@@ -32,6 +32,7 @@ public interface ICertificateExceptions
 public sealed class CertificateExceptionList : ICertificateExceptions
 {
     private readonly ConcurrentDictionary<(string Host, string Fingerprint), byte> _allowed = new();
+    private readonly ConcurrentDictionary<(string Host, string Fingerprint), byte> _refused = new();
 
     public void Allow(string host, string sha256Fingerprint)
     {
@@ -41,6 +42,15 @@ public sealed class CertificateExceptionList : ICertificateExceptions
     }
 
     public bool IsAllowed(string host, string sha256Fingerprint) => _allowed.ContainsKey(Key(host, sha256Fingerprint));
+
+    /// <summary>The transports note every certificate they refused for a host, so an exception can be limited to those.</summary>
+    public void NoteRefused(string host, string sha256Fingerprint) => _refused[Key(host, sha256Fingerprint)] = 0;
+
+    /// <summary>
+    /// True when a transport of this list refused exactly this certificate for this host: the network process takes an exception
+    /// only for such a pair, so nobody can get a certificate accepted that no connection of the engine ever met.
+    /// </summary>
+    public bool WasRefused(string host, string sha256Fingerprint) => _refused.ContainsKey(Key(host, sha256Fingerprint));
 
     public Task AllowAsync(string host, string sha256Fingerprint, CancellationToken cancellationToken)
     {

@@ -344,8 +344,8 @@ public abstract class HttpTransportContract
             server.Fingerprint), refused.Certificate);
 
         // Another host's exception and another fingerprint do not count; exactly this one does, and the response says so.
-        await CertificateExceptions.AllowAsync("127.0.0.1", server.Fingerprint, Token);
-        await CertificateExceptions.AllowAsync("localhost", new string('A', 64), Token);
+        await TryAllow(CertificateExceptions, "127.0.0.1", server.Fingerprint);
+        await TryAllow(CertificateExceptions, "localhost", new string('A', 64));
         Assert.NotNull((await Assert.ThrowsAsync<NetException>(() => Get(server.Url("/")))).Certificate);
         await CertificateExceptions.AllowAsync("localhost", server.Fingerprint, Token);
         await using var response = await Get(server.Url("/"));
@@ -362,6 +362,21 @@ public abstract class HttpTransportContract
         await using var response = await Get(server.Url("/"));
 
         Assert.False(response.CertificateErrorAllowed);
+    }
+
+    /// <summary>
+    /// Adds an exception for a pair no connection met: a plain list keeps it (it matches nothing), the network process refuses it
+    /// at once (#1300). Either way it lets no other certificate through.
+    /// </summary>
+    internal static async Task TryAllow(ICertificateExceptions exceptions, string host, string fingerprint)
+    {
+        try
+        {
+            await exceptions.AllowAsync(host, fingerprint, Token);
+        }
+        catch (IOException)
+        {
+        }
     }
 
     /// <summary>A self-signed test certificate: expired, not yet valid, for another name, or only self-signed (all for localhost otherwise).</summary>

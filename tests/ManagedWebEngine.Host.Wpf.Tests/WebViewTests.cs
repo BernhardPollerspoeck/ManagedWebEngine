@@ -50,6 +50,8 @@ public sealed class WebViewTests
             requested.Add(e.Host);
             e.Cancel = true;
         };
+        view.Navigate("https://router.test/");
+        engine.Deliver(new NavigationFailed(Page, LastNavigate(engine).Navigation, "https://router.test/", NavigationError.Certificate, "untrusted"));
         engine.Deliver(new CertificateErrorContinueRequested(Page, "https://router.test/", "router.test", CertificateErrorKind.Untrusted,
             "CN=router.test", "CN=router.test", 0, 1, "AB12"));
         await Sta.Until(() => requested.Count == 1);

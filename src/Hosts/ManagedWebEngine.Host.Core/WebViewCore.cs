@@ -25,6 +25,8 @@ public sealed class WebViewCore
     private PageId _page = new(1);
     private long _nextNavigation;
     private NavigationId _currentNavigation;
+    // The current navigation's certificate error (#1300): its navigation and the URL the engine's warning page stands for.
+    private (NavigationId Navigation, string Url)? _certificateFailure;
     private (string Url, string? Method, byte[]? Body, string? ContentType)? _pendingNavigation;
     private readonly List<WebViewCore> _popups = [];
     private WebViewCore? _openerCore;
@@ -625,6 +627,7 @@ public sealed class WebViewCore
         switch (message)
         {
             case Host.NavigationStarted started when started.Navigation == _currentNavigation:
+                _certificateFailure = null;
                 _navigationStarted = true;
                 SetLoading(true);
                 NavigationStarted?.Invoke(this, new WebViewNavigationEventArgs(started.Url));
@@ -684,6 +687,11 @@ public sealed class WebViewCore
                 {
                     // An engine page (error or warning page) replaced the document.
                     SetCertificateErrorAllowed(false);
+                }
+
+                if (failed.Error == NavigationError.Certificate)
+                {
+                    _certificateFailure = (failed.Navigation, failed.Url);
                 }
 
                 NavigationFailed?.Invoke(this, new WebViewNavigationFailedEventArgs(failed.Url, failed.Error, failed.Message));
@@ -765,7 +773,10 @@ public sealed class WebViewCore
 
                 break;
 
-            case Host.CertificateErrorContinueRequested certificate:
+            case Host.CertificateErrorContinueRequested certificate
+                when _certificateFailure is { } failure && failure.Navigation == _currentNavigation && failure.Url == certificate.Url:
+                // Only while the current navigation ended on the certificate warning page for this URL: the request comes from
+                // the renderer, which must not get certificates accepted on its own.
                 var certificateArgs = new WebViewCertificateErrorContinueRequestedEventArgs(certificate.Url, certificate.Host, certificate.Reason,
                     certificate.Issuer, certificate.Subject, DateTimeOffset.FromUnixTimeMilliseconds(certificate.NotBefore),
                     DateTimeOffset.FromUnixTimeMilliseconds(certificate.NotAfter), certificate.Sha256Fingerprint);

@@ -1016,7 +1016,8 @@ internal sealed class BrowsingContext : IDisposable
     {
         DropServiceWorkerClient();
         var canContinue = _page.Services.CertificateExceptions is not null && !_page.Hsts.IsKnownHost(certificate.Host);
-        Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.Certificate,
+        // The warning page's URL, as its continue request names it (#1300).
+        Publish(new NavigationFailed(_page.Id, navigation, url.Href, NavigationError.Certificate,
             $"{CertificateWarningPage.Title}: {CertificateWarningPage.ReasonText(certificate.Reason)}"));
         var bytes = CertificateWarningPage.Build(certificate, canContinue);
         var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);

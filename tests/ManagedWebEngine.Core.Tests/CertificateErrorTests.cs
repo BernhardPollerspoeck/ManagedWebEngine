@@ -49,8 +49,8 @@ public sealed class CertificateErrorTests : IAsyncDisposable
         Assert.Contains(messages, m => m is TitleChanged { Title: "Your connection is not private" });
         Assert.DoesNotContain("/index.html", server.Received);
 
-        // "Advanced" opens the certificate's details and the way on.
-        var frame = await OpenAdvancedAsync();
+        // "Advanced" opens the certificate's details and the way on; the taller frame shows all of it, down to the continue link.
+        var frame = await OpenAdvancedAsync(height: 900);
         Assert.Equal((185, 28, 28), PixelOf(frame, 5, 5));
         SaveScreenshot(frame, "warning-page.png");
         await _connection!.SendAsync(new FrameAck(Page, frame.FrameId), TestContext.Current.CancellationToken);
@@ -134,7 +134,8 @@ public sealed class CertificateErrorTests : IAsyncDisposable
         var messages = await NavigateAsync(new NavigationId(2), server.Url("/index.html"));
 
         Assert.Equal(NavigationError.Certificate, Assert.Single(messages.OfType<NavigationFailed>()).Error);
-        var advanced = await OpenAdvancedAsync();
+        var advanced = await OpenAdvancedAsync(height: 900);
+        SaveScreenshot(advanced, "warning-page-hsts.png");
         await _connection!.SendAsync(new FrameAck(Page, advanced.FrameId), TestContext.Current.CancellationToken);
         var text = await PageTextAsync();
         Assert.Contains("HSTS", text.Text, StringComparison.Ordinal);
@@ -211,8 +212,11 @@ public sealed class CertificateErrorTests : IAsyncDisposable
         return await ReadUntilAsync(m => m is LoadStateChanged { State: LoadState.Complete } state && state.Navigation == navigation);
     }
 
-    /// <summary>Clicks "Advanced" (its box from the accessibility tree) and returns the first frame with the details open.</summary>
-    private async Task<FrameReady> OpenAdvancedAsync()
+    /// <summary>
+    /// Clicks "Advanced" (its box from the accessibility tree) and returns the first frame with the details open, with the
+    /// viewport <paramref name="height"/> px tall (a screenshot shows the whole page then).
+    /// </summary>
+    private async Task<FrameReady> OpenAdvancedAsync(int height = 600)
     {
         var tree = (AccessibilityTree)(await SendUntilAsync(new GetAccessibilityTree(Page, 7), m => m is AccessibilityTree))[^1];
         // The summary, or the run of text in it.
@@ -225,9 +229,9 @@ public sealed class CertificateErrorTests : IAsyncDisposable
         {
             if ((await PageTextAsync()).Text.Contains("SHA-256 fingerprint", StringComparison.Ordinal))
             {
-                await _connection!.SendAsync(new Resize(Page, 800, 601, 1), TestContext.Current.CancellationToken);
-                await _connection.SendAsync(new Resize(Page, 800, 600, 1), TestContext.Current.CancellationToken);
-                return (FrameReady)(await ReadUntilAsync(m => m is FrameReady { Width: 800, Height: 600 }, acknowledgeLast: false))[^1];
+                await _connection!.SendAsync(new Resize(Page, 800, height + 1, 1), TestContext.Current.CancellationToken);
+                await _connection.SendAsync(new Resize(Page, 800, height, 1), TestContext.Current.CancellationToken);
+                return (FrameReady)(await ReadUntilAsync(m => m is FrameReady { Width: 800 } frame && frame.Height == height, acknowledgeLast: false))[^1];
             }
 
             await ReadUntilAsync(m => m is FrameReady);

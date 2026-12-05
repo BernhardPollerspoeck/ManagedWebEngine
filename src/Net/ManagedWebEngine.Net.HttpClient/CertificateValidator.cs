@@ -38,6 +38,7 @@ internal sealed class CertificateValidator(CertificateExceptionList? exceptions)
             return true;
         }
 
+        exceptions?.NoteRefused(host, fingerprint);
         _refused[host] = new CertificateError(host, ReasonOf(full, chain, errors), full.Issuer, full.Subject,
             new DateTimeOffset(full.NotBefore.ToUniversalTime(), TimeSpan.Zero), new DateTimeOffset(full.NotAfter.ToUniversalTime(), TimeSpan.Zero),
             fingerprint);

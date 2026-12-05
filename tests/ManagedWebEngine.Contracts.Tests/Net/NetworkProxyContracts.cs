@@ -163,7 +163,8 @@ public sealed class IpcHttpCacheContract : HttpCacheContract, IAsyncDisposable
 
 /// <summary>
 /// Certificate exceptions apply to every renderer of the engine (#1300), so the network process takes them only from the host's
-/// control connection: a renderer's connection is refused, and the renderer's own end sends nothing.
+/// control connection, and only for a certificate its transports refused for that host: a renderer's connection is refused,
+/// the renderer's own end sends nothing, and a pair no connection met is refused even from the host.
 /// </summary>
 public sealed class NetworkCertificateExceptionTests : IAsyncDisposable
 {
@@ -187,7 +188,11 @@ public sealed class NetworkCertificateExceptionTests : IAsyncDisposable
         await _network.Client.CertificateExceptions.AllowAsync("localhost", server.Fingerprint, token);
         Assert.NotNull((await Assert.ThrowsAsync<NetException>(() => _network.Client.Http.SendAsync(request, token))).Certificate);
 
-        // The host's control connection adds it.
+        // Not even the host adds a certificate no connection met for that host (a renderer's request names both itself).
+        await Assert.ThrowsAnyAsync<IOException>(() => _network.HostCertificateExceptions.AllowAsync("bank.test", server.Fingerprint, token));
+        await Assert.ThrowsAnyAsync<IOException>(() => _network.HostCertificateExceptions.AllowAsync("localhost", new string('B', 64), token));
+
+        // The host's control connection adds the certificate the transport refused.
         await _network.HostCertificateExceptions.AllowAsync("localhost", server.Fingerprint, token);
         await using var response = await _network.Client.Http.SendAsync(request, token);
         Assert.Equal(200, response.Status);

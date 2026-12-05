@@ -294,12 +294,24 @@ public sealed class WebViewCoreTests
         };
         var from = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-        harness.Deliver(new CertificateErrorContinueRequested(Page, "https://router.test/", "router.test", CertificateErrorKind.Untrusted,
-            "CN=router.test", "CN=router.test", from.ToUnixTimeMilliseconds(), from.AddYears(1).ToUnixTimeMilliseconds(), "AB12"));
-        harness.Deliver(new CertificateErrorContinueRequested(Page, "https://nas.test/", "nas.test", CertificateErrorKind.NameMismatch,
-            "CN=other", "CN=other", from.ToUnixTimeMilliseconds(), from.AddYears(1).ToUnixTimeMilliseconds(), "CD34"));
+        CertificateErrorContinueRequested Request(string url, string host, CertificateErrorKind reason, string fingerprint) =>
+            new(Page, url, host, reason, "CN=" + host, "CN=" + host, from.ToUnixTimeMilliseconds(), from.AddYears(1).ToUnixTimeMilliseconds(),
+                fingerprint);
 
-        // The URL check's event and answer stay apart from the certificate's.
+        // Without a certificate error of the current navigation, a request (only the renderer sends it) goes nowhere.
+        core.Navigate("https://router.test/");
+        harness.Deliver(Request("https://router.test/", "router.test", CertificateErrorKind.Untrusted, "AB12"));
+        Assert.Empty(requested);
+
+        // The current navigation ended on the warning page: its URL's request reaches the handler, another URL's does not.
+        harness.Deliver(new NavigationFailed(Page, harness.LastNavigate.Navigation, "https://router.test/", NavigationError.Certificate, "untrusted"));
+        harness.Deliver(Request("https://bank.test/", "bank.test", CertificateErrorKind.Untrusted, "EF56"));
+        harness.Deliver(Request("https://router.test/", "router.test", CertificateErrorKind.Untrusted, "AB12"));
+        core.Navigate("https://nas.test/");
+        harness.Deliver(new NavigationFailed(Page, harness.LastNavigate.Navigation, "https://nas.test/", NavigationError.Certificate, "name"));
+        harness.Deliver(Request("https://nas.test/", "nas.test", CertificateErrorKind.NameMismatch, "CD34"));
+
+        // The URL check's event and answer stay apart from the certificate's; the cancelled one sends nothing.
         Assert.Equal(new ContinueWithCertificateError(Page, "https://router.test/", "router.test", "AB12"),
             Assert.Single(harness.Engine.Sent.OfType<ContinueWithCertificateError>()));
         Assert.Empty(harness.Engine.Sent.OfType<ContinueToUnsafeUrl>());

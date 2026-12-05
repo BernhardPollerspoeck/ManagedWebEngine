@@ -202,7 +202,7 @@ public abstract class WebSocketTransportContract
         Assert.Equal(("localhost", reason, server.Fingerprint, server.Certificate.Subject),
             (refused.Certificate?.Host, refused.Certificate?.Reason, refused.Certificate?.Sha256Fingerprint, refused.Certificate?.Subject));
 
-        await CertificateExceptions.AllowAsync("localhost", new string('A', 64), Token);
+        await HttpTransportContract.TryAllow(CertificateExceptions, "localhost", new string('A', 64));
         await Assert.ThrowsAsync<NetException>(() => Connect(server.WebSocketUrl("/echo")));
         await CertificateExceptions.AllowAsync("localhost", server.Fingerprint, Token);
         await using var connection = await Connect(server.WebSocketUrl("/echo"));
