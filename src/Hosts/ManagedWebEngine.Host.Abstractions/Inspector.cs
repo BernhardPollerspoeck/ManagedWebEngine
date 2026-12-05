@@ -40,6 +40,12 @@ public sealed record ClearHighlight(PageId Page) : HostMessage(Page);
 /// </summary>
 public sealed record SetInspectMode(PageId Page, bool Enabled) : HostMessage(Page);
 
+/// <summary>
+/// "Inspect" of the context menu (#1296): the engine highlights the node of the top-level document and answers with
+/// <see cref="NodeInspected"/>, as a click in inspect mode; an unknown node is ignored.
+/// </summary>
+public sealed record InspectNode(PageId Page, long NodeId) : HostMessage(Page);
+
 // Engine to host
 
 /// <summary>

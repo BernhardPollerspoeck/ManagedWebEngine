@@ -395,6 +395,41 @@ public class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task A_page_that_refreshes_to_a_second_page_after_0_seconds_ends_on_the_second_page()
+    {
+        // #1293: the meta refresh asks the host to navigate (replace); the render follows it and writes the second page, red
+        // bar and "Refreshing" before, green bar and "Target page" after.
+        var files = new Dictionary<string, (string ContentType, byte[] Body)>
+        {
+            ["/first.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(
+                "<html><head><meta http-equiv=\"refresh\" content=\"0; url=second.html\"></head>"
+                + "<body style=\"margin:0;font:16px sans-serif\"><div style=\"height:40px;background-color:#ff0000\"></div>"
+                + "<p style=\"margin:8px\">Refreshing to second.html ...</p></body></html>")),
+            ["/second.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(
+                "<html><body style=\"margin:0;font:16px sans-serif\"><div style=\"height:40px;background-color:#00ff00\"></div>"
+                + "<p style=\"margin:8px\">Target page: reached by &lt;meta http-equiv=\"refresh\" content=\"0; url=second.html\"&gt;</p>"
+                + "</body></html>")),
+        };
+        await using var server = LocalServer.Start(files);
+        var output = Path.Combine(_folder, "refresh.png");
+
+        var result = await Render(server.Url("/first.html"), 480, 100, 1, fullPage: false, output, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        var bytes = await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken);
+        PngReader.Read(bytes).AssertColor(240, 20, 0, 255, 0);
+        Assert.Contains("/second.html", server.Requested);
+        if (!OutOfProcess)
+        {
+            var folder = Path.Combine(Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } root
+                ? root
+                : Path.Combine(AppContext.BaseDirectory, "screenshots"), "refresh");
+            Directory.CreateDirectory(folder);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "meta-refresh-target.png"), bytes, TestContext.Current.CancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task An_unsupported_content_type_fails_and_writes_the_engines_error_page()
     {
         await using var server = LocalServer.Start(Files());

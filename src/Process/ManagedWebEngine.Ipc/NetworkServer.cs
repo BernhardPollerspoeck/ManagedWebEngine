@@ -21,10 +21,12 @@ public static class NetworkServer
     /// one no connection can grant, and no renderer reads files through this process.
     /// </param>
     /// <param name="webSockets">The WebSocket transport of the renderers' pages; without one every WebSocket connection fails.</param>
+    /// <param name="credentials">The known HTTP credentials of every renderer (#1299); null keeps them in this server's memory.</param>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
         Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null,
-        string? controlSecret = null, IWebSocketTransport? webSockets = null)
+        string? controlSecret = null, IWebSocketTransport? webSockets = null, IHttpCredentialStore? credentials = null)
     {
+        credentials ??= new MemoryHttpCredentialStore();
         var grants = new FileGrants();
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(cookies);
@@ -39,7 +41,7 @@ public static class NetworkServer
                 lock (connections)
                 {
                     connections.RemoveAll(c => c.IsCompleted);
-                    connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, stream, grants, controlSecret, webSockets, cancellationToken), CancellationToken.None));
+                    connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, credentials, stream, grants, controlSecret, webSockets, cancellationToken), CancellationToken.None));
                 }
             }, cancellationToken, allowedIdentity).ConfigureAwait(false);
         }
@@ -56,7 +58,8 @@ public static class NetworkServer
         await Task.WhenAll(running).ConfigureAwait(false);
     }
 
-    private static async Task ServeConnectionAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, Stream stream,
+    private static async Task ServeConnectionAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache,
+        IHttpCredentialStore credentials, Stream stream,
         FileGrants grants, string? controlSecret, IWebSocketTransport? webSockets, CancellationToken cancellationToken)
     {
         // Set by the connection's first message only: the host's, before it hands the connection to a renderer or uses it itself.
@@ -171,7 +174,7 @@ public static class NetworkServer
                     byte[] reply;
                     try
                     {
-                        reply = Answer(cookies, cache, kind, id, payload);
+                        reply = Answer(cookies, cache, credentials, kind, id, payload);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
@@ -348,11 +351,37 @@ public static class NetworkServer
             w.Write(message);
         });
 
-    private static byte[] Answer(ICookieStore cookies, IHttpCache cache, NetworkMessageKind kind, int id, ArraySegment<byte> payload)
+    private static byte[] Answer(ICookieStore cookies, IHttpCache cache, IHttpCredentialStore credentials, NetworkMessageKind kind, int id,
+        ArraySegment<byte> payload)
     {
         using var reader = NetworkWire.Reader(payload);
         switch (kind)
         {
+            case NetworkMessageKind.CredentialsFind:
+            {
+                var known = credentials.Find(reader.ReadUrl(), reader.ReadString());
+                return NetworkWire.Message(NetworkMessageKind.Reply, id, w => w.WriteCredential(known));
+            }
+
+            case NetworkMessageKind.CredentialsRemember:
+                credentials.Remember(reader.ReadUrl(), reader.ReadString(), reader.ReadBoolean(), reader.ReadCredential()!);
+                return NetworkWire.Message(NetworkMessageKind.Reply, id);
+            case NetworkMessageKind.CredentialsPreemptive:
+            {
+                var preemptive = credentials.Preemptive(reader.ReadUrl());
+                return NetworkWire.Message(NetworkMessageKind.Reply, id, w =>
+                {
+                    w.Write(preemptive?.Realm ?? string.Empty);
+                    w.WriteCredential(preemptive?.Credential);
+                });
+            }
+
+            case NetworkMessageKind.CredentialsNonceCount:
+            {
+                var count = credentials.NextNonceCount(reader.ReadString());
+                return NetworkWire.Message(NetworkMessageKind.Reply, id, w => w.Write(count));
+            }
+
             case NetworkMessageKind.GetCookies:
             {
                 var found = cookies.GetCookies(reader.ReadUrl(), reader.ReadCookieContext());

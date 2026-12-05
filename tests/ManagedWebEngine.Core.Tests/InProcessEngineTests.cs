@@ -118,7 +118,7 @@ public sealed class InProcessEngineTests
                 ("https://example.test/page", "hop=1"),
                 ("https://example.test/site.css", "hop=1; session=abc"),
             ],
-            site.Requests);
+            site.Requests.Where(r => r.Url != "https://example.test/favicon.ico"));
     }
 
     /// <summary>Every message that arrives within the time span.</summary>

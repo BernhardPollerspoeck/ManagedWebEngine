@@ -90,4 +90,71 @@ public sealed class UserAgentTests
         Assert.Equal(options, IpcSerializer.DeserializeUserAgent(IpcSerializer.SerializeUserAgent(options)));
         Assert.Equal(new UserAgentOptions(), IpcSerializer.DeserializeUserAgent(IpcSerializer.SerializeUserAgent(new UserAgentOptions())));
     }
+
+    // Accept-Language and navigator.languages (#1295).
+
+    [Theory]
+    [InlineData("de-AT", "de-AT")]
+    [InlineData("de-AT,de", "de-AT,de;q=0.9")]
+    [InlineData("de-AT,de,en", "de-AT,de;q=0.9,en;q=0.8")]
+    public void Accept_language_is_written_like_chrome_unmasked(string languages, string expected) =>
+        Assert.Equal(expected, UserAgents.AcceptLanguage(languages.Split(','), masked: false));
+
+    [Fact]
+    public void Accept_language_unmasked_falls_in_steps_of_a_tenth_and_never_below_a_tenth()
+    {
+        var languages = Enumerable.Range(1, 12).Select(i => "l" + i).ToArray();
+
+        Assert.Equal("l1,l2;q=0.9,l3;q=0.8,l4;q=0.7,l5;q=0.6,l6;q=0.5,l7;q=0.4,l8;q=0.3,l9;q=0.2,l10;q=0.1,l11;q=0.1,l12;q=0.1",
+            UserAgents.AcceptLanguage(languages, masked: false));
+    }
+
+    [Theory]
+    [InlineData("en", "en")]
+    [InlineData("de,en", "de,en;q=0.5")]
+    [InlineData("de,en,fr", "de,en;q=0.7,fr;q=0.3")]
+    [InlineData("de-AT,de,en,fr", "de-AT,de;q=0.8,en;q=0.5,fr;q=0.3")]
+    public void Accept_language_is_written_like_firefox_when_masked(string languages, string expected) =>
+        Assert.Equal(expected, UserAgents.AcceptLanguage(languages.Split(','), masked: true));
+
+    [Fact]
+    public void Accept_language_masked_never_goes_below_a_tenth()
+    {
+        var value = UserAgents.AcceptLanguage(Enumerable.Range(1, 40).Select(i => "l" + i).ToArray(), masked: true);
+
+        Assert.DoesNotContain("q=0.0", value, StringComparison.Ordinal);
+        Assert.EndsWith("l40;q=0.1", value, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("de-AT", new[] { "de-AT", "de", "en" })]
+    [InlineData("de-DE", new[] { "de-DE", "de", "en" })]
+    [InlineData("en-US", new[] { "en-US", "en" })]
+    [InlineData("en", new[] { "en" })]
+    [InlineData("fr", new[] { "fr", "en" })]
+    [InlineData("", new[] { "en" })]
+    public void Default_languages_are_the_ui_culture_its_neutral_language_and_english(string culture, string[] expected) =>
+        Assert.Equal(expected, UserAgents.Languages(new UserAgentOptions(), culture));
+
+    [Fact]
+    public void The_hosts_own_list_replaces_the_default_and_is_kept_in_order()
+    {
+        var options = new UserAgentOptions { Languages = [" fr-CH ", "", "fr", "de"] };
+
+        Assert.Equal(["fr-CH", "fr", "de"], UserAgents.Languages(options, "de-AT"));
+        Assert.Equal("fr-CH,fr;q=0.9,de;q=0.8", UserAgents.AcceptLanguage(UserAgents.Languages(options), masked: false));
+        // An empty list is no list: the default stands.
+        Assert.Equal(["de-AT", "de", "en"],
+            UserAgents.Languages(new UserAgentOptions { Languages = [] }, "de-AT"));
+    }
+
+    [Fact]
+    public void The_languages_survive_the_option_serialization_of_the_process_boundary()
+    {
+        var options = new UserAgentOptions { HostProduct = "Vandle", Languages = ["de-AT", "de", "en"] };
+
+        var read = IpcSerializer.DeserializeUserAgent(IpcSerializer.SerializeUserAgent(options));
+
+        Assert.Equal(["de-AT", "de", "en"], read.Languages);
+    }
 }

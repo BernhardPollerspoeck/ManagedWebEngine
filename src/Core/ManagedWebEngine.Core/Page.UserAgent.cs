@@ -23,6 +23,17 @@ internal sealed partial class Page
 
     public UserAgentIdentity MaskedIdentity => _maskedIdentity ??= UserAgents.Masked(Services.UserAgent);
 
+    /// <summary>The languages of the page's users (#1295): <c>navigator.languages</c> and, formatted, the <c>Accept-Language</c> header.</summary>
+    public IReadOnlyList<string> Languages => _languages ??= UserAgents.Languages(Services.UserAgent);
+
+    private IReadOnlyList<string>? _languages;
+
+    /// <summary>The <c>Accept-Language</c> value of the page's requests: Chrome's format, Firefox's while masked.</summary>
+    public string AcceptLanguage => UserAgents.AcceptLanguage(Languages, IsMasked);
+
+    /// <summary>The <c>Accept-Language</c> value of a top-level navigation request to <paramref name="url"/>: by the site of the target.</summary>
+    public string AcceptLanguageForNavigation(Url url) => UserAgents.AcceptLanguage(Languages, MaskedForNavigation(url));
+
     /// <summary>True while the page's requests carry the masked identity.</summary>
     public bool IsMasked => _maskTest || (_topSite is not null && _maskSites.Contains(_topSite));
 
@@ -30,8 +41,9 @@ internal sealed partial class Page
     public UserAgentIdentity Identity => IsMasked ? MaskedIdentity : OwnIdentity;
 
     /// <summary>The identity of a top-level navigation request to <paramref name="url"/>: by the site of the target.</summary>
-    public UserAgentIdentity IdentityForNavigation(Url url) =>
-        _maskTest || (Sites.SiteOf(url) is { } site && _maskSites.Contains(site)) ? MaskedIdentity : OwnIdentity;
+    public UserAgentIdentity IdentityForNavigation(Url url) => MaskedForNavigation(url) ? MaskedIdentity : OwnIdentity;
+
+    private bool MaskedForNavigation(Url url) => _maskTest || (Sites.SiteOf(url) is { } site && _maskSites.Contains(site));
 
     /// <summary>
     /// The host's complete mask list. A page that shows the mask warning page for a site that is now on the list loads the

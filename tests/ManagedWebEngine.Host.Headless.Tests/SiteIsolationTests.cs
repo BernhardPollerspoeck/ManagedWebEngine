@@ -68,6 +68,16 @@ public sealed class SiteIsolationTests
         await reader.UntilAsync(_ => reader.Color(CrossSite, 5, 5) == Red);
         Assert.Equal(Blue, reader.Color(CrossSite, 100, 300));
 
+        // A right click inside it asks the host for its context menu (#1296) as the top-level page, at the point in the page,
+        // with the frame's URL and the page's.
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Down, 6, 7, MouseButton.Right, MouseButtons.Right, Modifiers.None, 3), timeout.Token);
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Up, 6, 7, MouseButton.Right, MouseButtons.None, Modifiers.None, 4), timeout.Token);
+        var menu = (ContextMenuRequested)await reader.UntilAsync(m => m is ContextMenuRequested);
+        Assert.Equal((CrossSite, 6f, 7f), (menu.Page, menu.X, menu.Y));
+        Assert.StartsWith(server.Url("localhost", "/"), menu.FrameUrl, StringComparison.Ordinal);
+        Assert.StartsWith(server.Url("127.0.0.1", "/page.html"), menu.PageUrl, StringComparison.Ordinal);
+        Assert.Null(menu.NodeId);
+
         // Killing the iframe's process shows the crashed frame inside the page; the page itself does not crash.
         using (var process = Process.GetProcessById(frameProcess))
         {

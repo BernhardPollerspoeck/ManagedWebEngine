@@ -616,6 +616,21 @@ public abstract class StyleEngineContract
     }
 
     [Fact]
+    public void Line_clamp_properties_reach_the_computed_style()
+    {
+        var (document, body) = Page();
+        var legacy = Add(document, body, "p", ("class", "legacy"));
+        var standard = Add(document, body, "p", ("class", "standard"));
+        Update(document, ".legacy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3 } .standard { line-clamp: 2 }");
+
+        Assert.True(Style(legacy).Display.WebkitBox);
+        Assert.Equal(DisplayInside.FlowRoot, Style(legacy).Display.Inside);
+        Assert.Equal(3, Style(legacy).EffectiveLineClamp);
+        Assert.Equal(2, Style(standard).EffectiveLineClamp);
+        Assert.Null(Style(body).EffectiveLineClamp);
+    }
+
+    [Fact]
     public void Container_properties_reach_the_computed_style_and_containers_are_reported()
     {
         var (document, body) = Page();

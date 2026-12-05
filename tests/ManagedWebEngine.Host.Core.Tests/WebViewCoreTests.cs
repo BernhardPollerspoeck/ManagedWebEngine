@@ -102,6 +102,34 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task The_favicon_follows_the_engine_and_a_committed_navigation_resets_it()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+        var events = new List<string?>();
+        core.FaviconChanged += (_, e) => events.Add(e.Favicon?.Url);
+        var navigation = harness.LastNavigate.Navigation;
+        harness.Deliver(new NavigationStarted(Page, navigation, "https://start.test/"));
+        harness.Deliver(new NavigationCommitted(Page, navigation, "https://start.test/", 200));
+        Assert.Null(core.Favicon);
+        Assert.Empty(events);
+
+        harness.Deliver(new FaviconChanged(Page, "https://start.test/favicon.ico", [1, 2, 3]));
+        harness.Deliver(new FaviconChanged(Page, "https://start.test/unread.png", [4, 5]));
+        Assert.Equal("https://start.test/unread.png", core.Favicon?.Url);
+        Assert.Equal([4, 5], core.Favicon!.Png);
+
+        core.Navigate("https://next.test/");
+        var next = harness.LastNavigate.Navigation;
+        harness.Deliver(new NavigationStarted(Page, next, "https://next.test/"));
+        Assert.NotNull(core.Favicon);
+        harness.Deliver(new NavigationCommitted(Page, next, "https://next.test/", 200));
+
+        Assert.Null(core.Favicon);
+        Assert.Equal(["https://start.test/favicon.ico", "https://start.test/unread.png", null], events);
+    }
+
+    [Fact]
     public async Task Every_message_of_the_page_is_passed_on_and_other_pages_are_not()
     {
         await using var harness = CoreHarness.Start();
@@ -339,6 +367,23 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task A_refresh_replaces_the_refreshing_page_so_back_does_not_return_to_it()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+        harness.Deliver(new NavigationRequested(Page, "https://start.test/refreshing", false));
+        Assert.Equal(["https://start.test/", "https://start.test/refreshing"], core.History.Entries);
+
+        // The engine's meta refresh (#1293) asks with Replace: the refreshing page's entry becomes the target.
+        harness.Deliver(new NavigationRequested(Page, "https://start.test/target", true));
+
+        Assert.Equal("https://start.test/target", harness.LastNavigate.Url);
+        Assert.Equal(["https://start.test/", "https://start.test/target"], core.History.Entries);
+        core.GoBack();
+        Assert.Equal("https://start.test/", harness.LastNavigate.Url);
+    }
+
+    [Fact]
     public async Task After_going_back_a_pushed_entry_drops_the_forward_entries_and_the_engine_gets_the_length_again()
     {
         await using var harness = CoreHarness.Start();
@@ -544,6 +589,28 @@ public sealed class WebViewCoreTests
 
         Assert.Equal(["copy copied", "cursor Pointer", "scroll 40 40", "console Warn careful", "error The engine reported an error: boom"],
             events);
+    }
+
+    [Fact]
+    public async Task Find_find_next_and_stop_find_go_to_the_engine_and_its_results_are_raised()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+        var results = new List<string>();
+        core.FindResultChanged += (_, e) => results.Add($"{e.ActiveMatchOrdinal} of {e.Matches} {e.FinalUpdate}");
+
+        // Without a search, find next has nothing to look for.
+        core.FindNext();
+        core.Find("Hello", new FindOptions { MatchCase = true });
+        core.FindNext(forward: false);
+        core.StopFind(keepSelection: true);
+        core.FindNext();
+        harness.Pump(() => harness.Engine.Sent.OfType<StopFind>().Any());
+        harness.Deliver(new FindResult(Page, 12, 3, true));
+
+        Assert.Equal<HostMessage>([new Find(Page, "Hello", true, true, false), new Find(Page, "Hello", false, true, true), new StopFind(Page, true)],
+            [.. harness.Engine.Sent.Where(message => message is Find or StopFind)]);
+        Assert.Equal(["3 of 12 True"], results);
     }
 
     [Fact]

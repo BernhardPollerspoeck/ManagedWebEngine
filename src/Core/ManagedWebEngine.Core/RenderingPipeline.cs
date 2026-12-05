@@ -213,12 +213,13 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     /// </summary>
     public PaintedFrame PaintFrame(FragmentTree fragments, IRenderSurface surface, float devicePixelRatio,
         Span<byte> destination, int stride, Point scroll, TextRange? selection, IReadOnlyDictionary<Node, Point>? scrollOffsets,
-        Node? highlight, bool allowCompositing = true, ISurfaceProvider? surfaces = null)
+        Node? highlight, bool allowCompositing = true, ISurfaceProvider? surfaces = null,
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? findHighlights = null)
     {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
         var start = Stopwatch.GetTimestamp();
-        var inputs = new PaintInputs(viewport, devicePixelRatio, scroll, selection, highlight, Snapshot(scrollOffsets));
+        var inputs = new PaintInputs(viewport, devicePixelRatio, scroll, selection, highlight, Snapshot(scrollOffsets), findHighlights);
         // The inspector's overlay follows the highlighted box, so a frame with it always paints.
         var displayList = allowCompositing && highlight is null && !_paintNeeded && _layerStyles.Count > 0 && _lastList is { } last
             && inputs.SameFrameAs(_lastInputs)
@@ -229,7 +230,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         {
             _layerIds = new Dictionary<Node, LayerId>(_wantedLayers);
             displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height),
-                selection, scrollOffsets, _layerIds);
+                selection, scrollOffsets, _layerIds, findHighlights);
             if (highlight is not null)
             {
                 // The inspector's overlay over the highlighted node, on top of the page.
@@ -302,11 +303,13 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
     /// <summary>What a display list was painted for; a frame for the same inputs may reuse it with new layer properties.</summary>
     private readonly record struct PaintInputs(Size Viewport, float DevicePixelRatio, Point Scroll,
-        TextRange? Selection, Node? Highlight, KeyValuePair<Node, Point>[] ScrollOffsets)
+        TextRange? Selection, Node? Highlight, KeyValuePair<Node, Point>[] ScrollOffsets,
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? FindHighlights)
     {
         public bool SameFrameAs(PaintInputs last) =>
             Viewport == last.Viewport && DevicePixelRatio == last.DevicePixelRatio && Scroll == last.Scroll && Selection == last.Selection
-            && Highlight == last.Highlight && ScrollOffsets.AsSpan().SequenceEqual(last.ScrollOffsets);
+            && Highlight == last.Highlight && ScrollOffsets.AsSpan().SequenceEqual(last.ScrollOffsets)
+            && ReferenceEquals(FindHighlights, last.FindHighlights);
     }
 
     // The fragment with the box fragments of the changed elements carrying their new style; unchanged subtrees are shared.
@@ -358,6 +361,9 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
     /// <summary>The text position nearest to a point of the document in CSS px (the layout's text hit test).</summary>
     public TextPosition? HitTestText(FragmentTree fragments, Point pointCssPx) => layoutEngine.HitTestText(fragments, pointCssPx);
+
+    /// <summary>The rectangles of the text of a range, document coordinates in CSS px (see <see cref="ILayoutEngine.GetSelectionRects"/>).</summary>
+    public IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range) => layoutEngine.GetSelectionRects(fragments, range);
 
     /// <summary>A scroll position kept inside the document: from 0 to the document's size minus the viewport.</summary>
     public static Point ClampScroll(Point scroll, Size documentSize, Size viewport) => new(
