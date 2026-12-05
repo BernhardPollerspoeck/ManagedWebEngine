@@ -89,7 +89,6 @@ internal sealed partial class DomBindings
         Method(node, "isSameNode", 1, (t, args) => This<Node>(t) == ToNullableNode(args, 0, "isSameNode"));
     }
 
-    /// <summary>ParentNode (Document, DocumentFragment, Element): element children, append/prepend and the selector queries.</summary>
     /// <summary>
     /// The document base URL (HTML): the href of the first base element with one, in tree order, parsed against the
     /// document's URL; otherwise the document's URL. Blazor reads it as document.baseURI for its navigation manager.
@@ -120,6 +119,7 @@ internal sealed partial class DomBindings
             : document.Url.Href;
     }
 
+    /// <summary>ParentNode (Document, DocumentFragment, Element): element children, append/prepend and the selector queries.</summary>
     private void DefineParentNode(ObjectInstance prototype)
     {
         Accessor(prototype, "children", t =>

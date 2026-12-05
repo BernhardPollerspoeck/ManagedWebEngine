@@ -1231,10 +1231,6 @@ internal sealed class BrowsingContext : IDisposable
         _scripts?.RunMicrotasks();
     }
 
-    /// <summary>
-    /// Fires DOMContentLoaded (at the document, after the deferred scripts) or load (at the window, after every load of the
-    /// document), then runs the microtasks the listeners queued.
-    /// </summary>
     /// <summary>Updates the document's readiness and fires readystatechange at it (HTML "update the current document readiness").</summary>
     private void SetReadyState(Document document, DocumentReadyState state)
     {
@@ -1242,6 +1238,10 @@ internal sealed class BrowsingContext : IDisposable
         FireLoadEvent(document, new Event("readystatechange") { IsTrusted = true });
     }
 
+    /// <summary>
+    /// Fires DOMContentLoaded (at the document, after the deferred scripts) or load (at the window, after every load of the
+    /// document), then runs the microtasks the listeners queued.
+    /// </summary>
     private void FireLoadEvent(EventTarget target, Event @event)
     {
         target.DispatchEvent(@event);
