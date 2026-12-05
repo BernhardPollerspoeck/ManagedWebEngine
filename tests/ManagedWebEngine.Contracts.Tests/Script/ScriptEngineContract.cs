@@ -846,6 +846,69 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Structured_clone_and_broadcast_channel_go_through_the_realms_clone_and_the_host()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const log = (...a) => console.log(a.join(' '));
+            const copy = structuredClone({ list: [1, 2], when: new Date(3) });
+            log('clone', copy.list.join(), copy.when.getTime());
+            try { structuredClone(document); } catch (e) { log('clone', e.name); }
+            const bc = new BroadcastChannel('auth');
+            bc.onmessage = (e) => log('message', e.data.user, e instanceof MessageEvent);
+            bc.postMessage({ user: 'ann' });
+            globalThis.bc = bc;
+            """, Url));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var (name, onMessage, channel) = Assert.Single(host.Channels);
+        Assert.Equal("auth", name);
+        var posted = Assert.Single(channel.Posted);
+
+        Assert.True(realm.Invoke(onMessage, [posted]).Succeeded);
+        Assert.True(realm.Evaluate(new ScriptSource("bc.close(); try { bc.postMessage(1); } catch (e) { console.log('closed ' + e.name); }", Url)).Succeeded);
+        Assert.True(realm.Invoke(onMessage, [posted]).Succeeded);
+
+        Assert.True(channel.Closed);
+        Assert.Equal(["clone 1,2 3", "clone DataCloneError", "message ann true", "closed InvalidStateError"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void Event_source_parses_the_streamed_chunks_the_host_reports_and_reconnects_with_the_last_event_id()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const log = (...a) => console.log(a.join(' '));
+            const es = new EventSource('/events', { withCredentials: true });
+            es.onopen = () => log('open', es.readyState);
+            es.onmessage = (e) => log('message', JSON.stringify(e.data), e.lastEventId);
+            es.addEventListener('ping', (e) => log('ping', e.data));
+            es.onerror = () => log('error', es.readyState);
+            globalThis.es = es;
+            """, Url));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        var (request, onEvent, stream) = host.Streams[0];
+        Assert.Equal("GET", request.Method);
+        Assert.Equal(ScriptCredentials.Include, request.Credentials);
+        Assert.Contains(new KeyValuePair<string, string>("Accept", "text/event-stream"), request.Headers);
+
+        Assert.True(realm.Invoke(onEvent, ["response", 200, "text/event-stream; charset=utf-8"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["data", "ï»¿data: hÃ"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["data", "©\r\ndata: two\r\nid: 4\r\n\r\n: comment\nevent: ping\ndata: p\n\nretry: 0\n\ndata: lost"]).Succeeded);
+        Assert.True(realm.Invoke(onEvent, ["end"]).Succeeded);
+        var (_, retry, delay, _) = host.Timers[^1];
+        Assert.Equal(0d, delay);
+        Assert.True(realm.Invoke(retry).Succeeded);
+
+        var (again, _, _) = host.Streams[1];
+        Assert.Contains(new KeyValuePair<string, string>("Last-Event-ID", "4"), again.Headers);
+        Assert.True(realm.Evaluate(new ScriptSource("es.close(); console.log('closed ' + es.readyState);", Url)).Succeeded);
+        Assert.True(host.Streams[1].Stream.Closed);
+        Assert.Equal(["open 1", "message \"hé\\ntwo\" 4", "ping p", "error 0", "closed 2"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
     public void WebSocket_reports_open_messages_and_close_in_order_and_sends_through_the_host()
     {
         using var realm = CreateDomRealm(out var host);
@@ -1322,12 +1385,48 @@ public abstract class ScriptEngineContract
 
         public List<(string Url, IReadOnlyList<string> Protocols, ScriptCallback OnEvent, RecordedWebSocket Socket)> WebSockets { get; } = [];
 
+        public List<(string Name, ScriptCallback OnMessage, RecordedChannel Channel)> Channels { get; } = [];
+
+        public IScriptBroadcastChannel OpenBroadcastChannel(string name, ScriptCallback onMessage)
+        {
+            var channel = new RecordedChannel();
+            Channels.Add((name, onMessage, channel));
+            return channel;
+        }
+
+        public List<(ScriptRequest Request, ScriptCallback OnEvent, RecordedStream Stream)> Streams { get; } = [];
+
+        public IScriptStream FetchStream(ScriptRequest request, ScriptCallback onEvent)
+        {
+            var stream = new RecordedStream();
+            Streams.Add((request, onEvent, stream));
+            return stream;
+        }
+
         public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent)
         {
             var socket = new RecordedWebSocket();
             WebSockets.Add((url, protocols, onEvent, socket));
             return socket;
         }
+    }
+
+    internal sealed class RecordedChannel : IScriptBroadcastChannel
+    {
+        public List<StructuredData> Posted { get; } = [];
+
+        public bool Closed { get; private set; }
+
+        public void PostMessage(StructuredData data) => Posted.Add(data);
+
+        public void Close() => Closed = true;
+    }
+
+    internal sealed class RecordedStream : IScriptStream
+    {
+        public bool Closed { get; private set; }
+
+        public void Close() => Closed = true;
     }
 
     internal sealed class RecordedWebSocket : IScriptWebSocket

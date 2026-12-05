@@ -55,6 +55,14 @@ internal sealed record DocumentRequest(string Method, byte[] Body, string? Conte
     /// a GET drops their Content-Type with the body.
     /// </summary>
     public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = [];
+
+    /// <summary>
+    /// Set: the http response body is not collected (an EventSource, #1247). The request skips the HTTP cache, and once the
+    /// final response's headers arrived (after redirects, cookies and the CORS check) the loader calls this with its URL,
+    /// status, headers and the open body stream, read while the server sends it; the load completes when it returns, with an
+    /// empty body. Other schemes, and a response of a service worker, collect the body as usual.
+    /// </summary>
+    public Func<Url, int, HeaderList, Stream, CancellationToken, Task>? Streamed { get; init; }
 }
 
 /// <summary>
@@ -260,7 +268,9 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 Origin = origin,
                 Referrer = referrer,
             };
-            var (status, statusText, responseHeaders, responseBody) = await FetchAsync(request, cookieContext, credentials, entry, cancellationToken);
+            var (status, statusText, responseHeaders, responseBody, open) = await FetchAsync(request, cookieContext, credentials, entry,
+                document?.Streamed is not null, cancellationToken);
+            await using var streamed = open;
             hsts?.Note(url, responseHeaders);
             if (cors && !Cors.Check(responseHeaders, origin!, policy!.Credentials == RequestCredentials.Include))
             {
@@ -303,6 +313,11 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 }
 
                 continue;
+            }
+
+            if (streamed is not null)
+            {
+                await document!.Streamed!(url, status, responseHeaders, streamed.Body, cancellationToken);
             }
 
             var (mimeType, charset) = ParseContentType(responseHeaders.Get("Content-Type"));
@@ -402,17 +417,33 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         _preflights.Store(origin, url, credentials, result);
     }
 
-    /// <summary>One hop: a fresh cached response, or the network with a conditional request for a stale one (304 = the cached body).</summary>
-    private async Task<(int Status, string StatusText, HeaderList Headers, byte[] Body)> FetchAsync(HttpRequest request,
-        CookieContext cookieContext, bool credentials, NetworkLog.Entry? entry, CancellationToken cancellationToken)
+    /// <summary>
+    /// One hop: a fresh cached response, or the network with a conditional request for a stale one (304 = the cached body).
+    /// With <paramref name="stream"/> the network only, and the response stays open (Open, the caller disposes it) with an
+    /// empty Body.
+    /// </summary>
+    private async Task<(int Status, string StatusText, HeaderList Headers, byte[] Body, HttpResponse? Open)> FetchAsync(HttpRequest request,
+        CookieContext cookieContext, bool credentials, NetworkLog.Entry? entry, bool stream, CancellationToken cancellationToken)
     {
+        if (stream)
+        {
+            var open = await http.SendAsync(request, cancellationToken);
+            entry?.ResponseArrived();
+            if (credentials)
+            {
+                cookies.SetCookies(request.Url, open.Headers, cookieContext);
+            }
+
+            return (open.Status, open.StatusText, open.Headers, [], open);
+        }
+
         // Only GET responses come from (and go into) the cache.
         var cacheable = request.Method == "GET";
         var cached = cacheable ? cache?.Lookup(request) : null;
         if (cached is { IsFresh: true })
         {
             entry?.ResponseArrived();
-            return (cached.Status, cached.StatusText, cached.Headers, cached.Body);
+            return (cached.Status, cached.StatusText, cached.Headers, cached.Body, null);
         }
 
         if (cached is not null)
@@ -430,7 +461,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         if (cached is not null && response.Status == 304)
         {
             var freshened = cache!.Freshen(request, cached, response);
-            return (freshened.Status, response.StatusText, freshened.Headers, freshened.Body);
+            return (freshened.Status, response.StatusText, freshened.Headers, freshened.Body, null);
         }
 
         using var buffer = new MemoryStream();
@@ -441,7 +472,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             cache?.Store(request, response, body);
         }
 
-        return (response.Status, response.StatusText, response.Headers, body);
+        return (response.Status, response.StatusText, response.Headers, body, null);
     }
 
     // A plain GET without cookies, cache or redirects: the transport (the network process) reads the file or refuses it.

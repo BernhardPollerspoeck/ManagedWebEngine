@@ -111,6 +111,23 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   The runner's static server generates the page wptserve generates for them (`<name>.any.html`, `<name>.window.html`:
   testharness.js, testharnessreport.js, the META scripts, title and timeout, the test script), one page per
   `// META: variant=`. Only the `dom/events` ones run in the default run; all run in the nightly run of every page.
+- Web APIs (#1247), at the same commit: `html/webappapis/structured-clone`, `webmessaging/broadcastchannel` and
+  `eventsource`, their testharness.js pages, `.any.js` and `.window.js` tests and support files (`resources/` folders
+  without the WPT server's Python handlers), with `/service-workers/service-worker/resources/test-helpers.sub.js`, which
+  three broadcastchannel pages load. Left out as above: tentative (`cross-partition.https.tentative.html`) and `-crash`
+  tests (`structured-clone-detached-window-crash.html`), `META.yml` and READMEs, `eventsource/shared-worker/`
+  (SharedWorker is not in the engine) and the `.worker.js` test (listed in `needs-javascript.txt`). Left out because they
+  need the WPT server's Python handlers (`resources/message.py`, `message2.py`, `last-event-id.py`, `last-event-id2.py`,
+  `reconnect-fail.py`, `status-error.py`, `status-reconnect.py`, `cors.py`, `cors-cookie.py`): the `.any.js` and
+  `.window.js` tests `event-data`, `eventsource-close`, `eventsource-constructor-document-domain`,
+  `eventsource-constructor-stringify`, `eventsource-cross-origin-redirect-origin`, `eventsource-cross-origin`,
+  `eventsource-eventtarget`, `eventsource-onmessage-trusted`, `eventsource-onmessage`, `eventsource-onopen`,
+  `eventsource-prototype`, `eventsource-reconnect`, `eventsource-request-cancellation`, `eventsource-url`, every `format-*`
+  test, `request-cache-control`, `request-credentials`, `request-redirect` and `request-status-error` (listed in
+  `needs-javascript.txt`), the pages `eventsource-constructor-url-multi-window.htm` and `eventsource-onmessage-realm.htm`,
+  and in `eventsource/dedicated-worker/` the pages `eventsource-close`, `eventsource-close2`, `eventsource-onmessage`,
+  `eventsource-onopen`, `eventsource-prototype` and `eventsource-url` with their scripts. Their pages run in the nightly
+  run of every page (`--wpt-testharness-all`), not in the default one.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.

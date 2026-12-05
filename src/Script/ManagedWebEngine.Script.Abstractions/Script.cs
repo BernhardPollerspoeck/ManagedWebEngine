@@ -620,6 +620,30 @@ public interface IScriptHost
     }
 
     /// <summary>
+    /// <c>new BroadcastChannel(name)</c> (#1247): joins the channel <paramref name="name"/> of the document's (or worker's)
+    /// origin. A message posted on the returned channel reaches every other open channel of the same name and origin in the
+    /// engine (other pages, frames and workers, not the sender itself), in the order of posting: the host invokes
+    /// <paramref name="onMessage"/> of each of them with the <see cref="StructuredData"/> as a task of its own on that realm's
+    /// thread, then a microtask checkpoint. Nothing reaches a closed channel or a realm that is gone. A document or worker
+    /// with an opaque origin reaches no other realm.
+    /// </summary>
+    IScriptBroadcastChannel OpenBroadcastChannel(string name, ScriptCallback onMessage) =>
+        throw new NotSupportedException("This host has no broadcast channels.");
+
+    /// <summary>
+    /// The request of an <c>EventSource</c> (#1247): sends <paramref name="request"/> through the page's resource loader like
+    /// <see cref="Fetch"/> (its cookies, proxy, CORS and redirects apply; never from the HTTP cache) and returns at once. The
+    /// response body is not collected: the host reports it while the response is open by invoking
+    /// <paramref name="onEvent"/>, each time as a task of its own on this realm's thread followed by a microtask checkpoint,
+    /// never inside the call that started the request, in this order: ("response", status, content type or null) once the
+    /// headers arrived, ("data", bytes as a binary string, one character per byte) for every chunk as it arrives, and at the
+    /// end ("end") when the server closed the body, or ("error", text) for a network error or a failed CORS check. Nothing
+    /// is invoked after <see cref="IScriptStream.Close"/> or when the realm is gone.
+    /// </summary>
+    IScriptStream FetchStream(ScriptRequest request, ScriptCallback onEvent) =>
+        throw new NotSupportedException("This host cannot stream responses.");
+
+    /// <summary>
     /// <c>new WebSocket(url, protocols)</c>: opens a connection to <paramref name="url"/> (absolute ws: or wss:, checked by the
     /// realm) offering <paramref name="protocols"/>, through the page's proxy with the page's cookies, and returns at once. The
     /// host reports what happens by invoking <paramref name="onEvent"/>, each time as a task of its own on the engine thread
@@ -691,6 +715,23 @@ public interface IScriptStorage
     void RemoveItem(string key);
 
     void Clear();
+}
+
+/// <summary>A channel of <see cref="IScriptHost.OpenBroadcastChannel"/>, used on its realm's thread.</summary>
+public interface IScriptBroadcastChannel
+{
+    /// <summary>Sends <paramref name="data"/> to the other open channels of the same name and origin.</summary>
+    void PostMessage(StructuredData data);
+
+    /// <summary>Leaves the channel: nothing is delivered to it any more; posting does nothing.</summary>
+    void Close();
+}
+
+/// <summary>A streamed response of <see cref="IScriptHost.FetchStream"/>, used on its realm's thread.</summary>
+public interface IScriptStream
+{
+    /// <summary>Aborts the request; no further event is reported.</summary>
+    void Close();
 }
 
 /// <summary>A WebSocket connection of <see cref="IScriptHost.OpenWebSocket"/>, used on the engine thread.</summary>

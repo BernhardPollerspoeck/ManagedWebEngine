@@ -307,6 +307,7 @@ internal sealed class BrowsingContext : IDisposable
             (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken),
             href => LoadWorkerScriptAsync(created!, href, document, cancellationToken), this,
             connectWebSocket: (url, protocols, abort) => ConnectWebSocketForScriptAsync(url, protocols, document, abort, cancellationToken),
+            fetchStream: (request, stream, abort) => FetchForScriptAsync(request, document, abort, cancellationToken, stream),
             // Only a document created while the page's debugger is on gets a debuggable realm: Jint's debug mode makes scripts
             // slower and allocate more per call (a page can run into the memory limit), so it stays off otherwise.
             debugger: IsTop && _page.Debugging.Enabled ? _page.Debugging : null);
@@ -1376,8 +1377,13 @@ internal sealed class BrowsingContext : IDisposable
     /// the server does not allow is a network error, and of an allowed one the script sees only the exposed headers. The
     /// load of the document does not wait for it.
     /// </summary>
+    /// <remarks>
+    /// With <paramref name="stream"/> (an EventSource, #1247) the body is not collected: <paramref name="stream"/> gets the
+    /// final response's status, Content-Type and open body while the server sends it (after redirects, the CORS check and the
+    /// CSP check of the final URL), and the returned response has an empty body.
+    /// </remarks>
     private async Task<ScriptResponse> FetchForScriptAsync(ScriptRequest request, Document document, CancellationToken abort,
-        CancellationToken pageCancellation)
+        CancellationToken pageCancellation, Func<int, string?, Stream, CancellationToken, Task>? stream = null)
     {
         if (!Url.TryParse(request.Url, document.Url, out var url))
         {
@@ -1408,12 +1414,33 @@ internal sealed class BrowsingContext : IDisposable
             Referrer = document.Url, ReferrerPolicy = _referrerPolicy,
         };
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
+        var streamed = false;
         var resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), linked.Token,
-            new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers }, policy,
+            new DocumentRequest(request.Method, request.Body, null)
+            {
+                Headers = request.Headers,
+                Streamed = stream is null ? null : async (final, status, responseHeaders, body, cancellation) =>
+                {
+                    if (!final.Equals(url) && Refused(csp.CheckFetch(CspFetch.Connect, final, document.Origin), document))
+                    {
+                        throw new NetException(NetErrorKind.Other, "Failed to fetch: refused by the Content Security Policy.");
+                    }
+
+                    streamed = true;
+                    await stream(status, responseHeaders.Get("Content-Type"), body, cancellation);
+                },
+            }, policy,
             initiator: document.Url.Href);
         if (RefusedAfterRedirect(CspFetch.Connect, url, resource, document))
         {
             throw new NetException(NetErrorKind.Other, "Failed to fetch: refused by the Content Security Policy.");
+        }
+
+        if (stream is not null && !streamed)
+        {
+            // Not from the network (data:, file:, a service worker's response): the whole body as one stream.
+            var type = resource.Headers.Get("Content-Type") ?? resource.MimeType;
+            await stream(resource.Status, type, new MemoryStream(resource.Body), linked.Token);
         }
 
         var headers = resource.Tainting == ResponseTainting.Cors
