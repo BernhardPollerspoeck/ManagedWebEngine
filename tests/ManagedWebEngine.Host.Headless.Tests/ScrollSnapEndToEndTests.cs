@@ -5,7 +5,7 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// <summary>
 /// Smooth scrolling and scroll snap through the headless engine (#1292): Shift+wheel over a mandatory carousel animates to
 /// the next item with scroll events on the way and scrollend at the end; a resize re-snaps to the item it rested on; a
-/// fragment navigation on a page with scroll-behavior: smooth animates. The pages report through their title.
+/// fragment navigation on a page with scroll-behavior: smooth animates. The pages report through the console.
 /// </summary>
 public sealed class ScrollSnapEndToEndTests
 {
@@ -20,7 +20,7 @@ public sealed class ScrollSnapEndToEndTests
         <script>
           var c = document.getElementById('c'), scrolls = 0;
           c.addEventListener('scroll', () => scrolls++);
-          c.addEventListener('scrollend', () => document.title = 'done:' + scrolls + ':' + c.scrollLeft);
+          c.addEventListener('scrollend', () => console.log('done:' + scrolls + ':' + c.scrollLeft));
         </script></body>
         """;
 
@@ -47,8 +47,8 @@ public sealed class ScrollSnapEndToEndTests
             <script>
               var c = document.getElementById('c');
               c.scrollTo({ left: 300 });
-              document.title = 'before:' + c.scrollLeft;
-              addEventListener('resize', () => requestAnimationFrame(() => requestAnimationFrame(() => document.title = 'done:' + c.scrollLeft)));
+              
+              addEventListener('resize', () => requestAnimationFrame(() => requestAnimationFrame(() => console.log('done:' + c.scrollLeft))));
             </script></body>
             """;
 
@@ -61,12 +61,12 @@ public sealed class ScrollSnapEndToEndTests
     public async Task Fragment_navigation_on_a_smooth_page_animates()
     {
         const string html = """
-            <html style="scroll-behavior:smooth"><body style="margin:0"><div style="height:2000px"></div><p id="far">far</p>
+            <html style="scroll-behavior:smooth"><body style="margin:0"><div style="height:2000px"></div><p id="far" style="margin:0">far</p>
             <div style="height:2000px"></div>
             <script>
               var scrolls = 0;
               addEventListener('scroll', () => scrolls++);
-              document.addEventListener('scrollend', () => document.title = 'done:' + scrolls + ':' + scrollY);
+              document.addEventListener('scrollend', () => console.log('done:' + scrolls + ':' + scrollY));
               setTimeout(() => location.hash = '#far', 0);
             </script></body></html>
             """;
@@ -78,8 +78,8 @@ public sealed class ScrollSnapEndToEndTests
         Assert.True(int.Parse(parts[1]) > 1, $"Only {parts[1]} scroll event(s): the jump did not animate.");
     }
 
-    // Loads the page, sends the input once it is complete and its first frame is there, and returns the first title that
-    // starts with "done:".
+    // Loads the page, sends the input once it is complete and its first frame is there, and returns the first console message
+    // that starts with "done:".
     private static async Task<string> RunAsync(string html, Func<PageId, HostMessage>? input)
     {
         var cancellation = TestContext.Current.CancellationToken;
@@ -102,8 +102,8 @@ public sealed class ScrollSnapEndToEndTests
                 case LoadStateChanged { State: LoadState.Complete } state when state.Navigation == navigation:
                     complete = true;
                     break;
-                case TitleChanged { Title: var title } when title.StartsWith("done:", StringComparison.Ordinal):
-                    return title;
+                case ConsoleMessage { Text: var text } when text.StartsWith("done:", StringComparison.Ordinal):
+                    return text;
                 case FrameReady frame:
                     await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellation);
                     if (complete && !sent && input is not null)

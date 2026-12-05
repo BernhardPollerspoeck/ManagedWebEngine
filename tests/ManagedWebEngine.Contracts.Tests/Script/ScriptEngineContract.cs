@@ -329,6 +329,28 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Scroll_calls_pass_their_behavior_option_on()
+    {
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            scrollTo({ top: 50, behavior: 'smooth' });
+            scrollBy({ top: 10, behavior: 'instant' });
+            scroll({ left: 5 });
+            document.body.scrollTo({ top: 7, behavior: 'smooth' });
+            document.body.scrollIntoView({ behavior: 'smooth' });
+            document.body.scrollIntoView(true);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(
+        [
+            "scrollViewport 0 50 smooth", "scrollViewport 0 40 instant", "scrollViewport 5 30", "scrollElement 0 7 smooth",
+            "scrollIntoView True smooth", "scrollIntoView True",
+        ], host.Window);
+    }
+
+    [Fact]
     public void Observers_and_idle_callbacks_go_through_the_host_and_get_the_hosts_entries()
     {
         var document = DocumentWithBody();
