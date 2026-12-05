@@ -58,7 +58,7 @@ public sealed class PlaywrightTests : IAsyncLifetime
         """;
 
     private readonly string _folder = Directory.CreateTempSubdirectory("mwe-playwright-").FullName;
-    private Host.IEngineConnection _engine = null!;
+    private RecordingEngineConnection _engine = null!;
     private CdpServer _server = null!;
 
     public async ValueTask InitializeAsync()
@@ -70,7 +70,7 @@ public sealed class PlaywrightTests : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_folder, "file.html"), FilePage);
         await File.WriteAllTextAsync(Path.Combine(_folder, "one.txt"), "first");
         await File.WriteAllTextAsync(Path.Combine(_folder, "two.txt"), "second");
-        _engine = HeadlessEngine.Start();
+        _engine = new RecordingEngineConnection(HeadlessEngine.Start());
         _server = await CdpServer.StartAsync(_engine, new CdpServerOptions { Port = 0, Width = 320, Height = 240 });
     }
 
@@ -168,11 +168,21 @@ public sealed class PlaywrightTests : IAsyncLifetime
         await page.WaitForLoadStateAsync(LoadState.Load);
         await page.GotoAsync(new Uri(Path.Combine(_folder, "download.html")).AbsoluteUri);
 
-        var download = await page.RunAndWaitForDownloadAsync(() => page.ClickAsync("#dl"));
+        try
+        {
+            var download = await page.RunAndWaitForDownloadAsync(() => page.ClickAsync("#dl"));
 
-        Assert.Equal("hello.txt", download.SuggestedFilename);
-        Assert.Equal("hello download", await File.ReadAllTextAsync(await download.PathAsync(), TestContext.Current.CancellationToken));
-        Assert.Equal("Downloads", await page.TitleAsync());
+            Assert.Equal("hello.txt", download.SuggestedFilename);
+            Assert.Equal("hello download", await File.ReadAllTextAsync(await download.PathAsync(), TestContext.Current.CancellationToken));
+            Assert.Equal("Downloads", await page.TitleAsync());
+        }
+        catch
+        {
+            // #1286: this test once waited 30 s for the download in a full run and never failed again; on a failure its
+            // output says how far the click came.
+            TestContext.Current.TestOutputHelper?.WriteLine(_engine.Describe());
+            throw;
+        }
     }
 
     [Fact]
