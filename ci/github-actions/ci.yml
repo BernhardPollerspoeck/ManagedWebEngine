@@ -81,17 +81,18 @@ jobs:
       # rendered in the Linux container, and that Windows renders them pixel for pixel the same (Skia raster and
       # HarfBuzz shaping on another native build) has not been verified. The comparison's own unit tests
       # (tests/ManagedWebEngine.RenderCompare.Tests) do run here.
-      # Tests that render write their PNGs below this folder (the WinForms sample's screenshots/winforms/start-page.png, #1264);
-      # it is uploaded below.
+      # Tests that render write their PNGs below this folder (the WinForms sample's screenshots/winforms/start-page.png, #1264,
+      # and the WinForms inspector's winforms/inspector-*.png, #1266); it is uploaded below.
       - run: >-
           dotnet test --solution ManagedWebEngine.slnx -c Release --no-build
           --filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerMediaBackendContractTests"
           --filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract"
         env:
           MANAGEDWEBENGINE_SCREENSHOTS: ${{ github.workspace }}/artifacts/screenshots-windows
-      # The WinForms web view's tests (ManagedWebEngine.Host.WinForms.Tests, #1264) run only here, in the step above:
-      # tests/run-autotest.sh builds them on Linux and leaves them out by name. Their screenshots (the sample window with the
-      # start page, winforms/start-page.png) are uploaded, also when a test failed.
+      # The WinForms web view's tests (ManagedWebEngine.Host.WinForms.Tests, #1264) and the WinForms inspector's tests
+      # (ManagedWebEngine.Host.WinForms.DevTools.Tests, #1266) run only here, in the step above: tests/run-autotest.sh builds
+      # them on Linux and leaves them out by name. Their screenshots (the sample window with the start page,
+      # winforms/start-page.png, and each inspector tab, winforms/inspector-*.png) are uploaded, also when a test failed.
       - name: Upload the Windows screenshots
         if: always()
         uses: actions/upload-artifact@v7

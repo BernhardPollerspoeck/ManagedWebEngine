@@ -89,7 +89,8 @@ done
 phase_begin "Build (Release)"
 dotnet build "$solution" -c Release -v quiet 2>&1 | tee "$results/build.log"
 build_status=${PIPESTATUS[0]}
-# The Windows-only test projects (the WinForms web view, #1264) build here too; their tests run in the Windows CI job.
+# The Windows-only test projects (the WinForms web view, #1264, and inspector, #1266) build here too; their tests run in
+# the Windows CI job.
 for project in "${windows_tests_built[@]}"; do
   dotnet build "$project" -c Release -v quiet 2>&1 | tee -a "$results/build.log"
   if [ "${PIPESTATUS[0]}" -ne 0 ] && [ "$build_status" -eq 0 ]; then build_status=1; fi
@@ -552,8 +553,11 @@ report="$results/report.md"
   if [[ " ${selected_tests[*]} " == *" $wpf_tests "* ]]; then
     echo "Left out by name: the project \`ManagedWebEngine.Host.Wpf.Tests\` (the WPF web view and sample window: control logic, input mapping with the IME, automation peers, the screenshot \`screenshots/wpf/start-page.png\`): WPF needs Windows. It is built here (\`EnableWindowsTargeting\`) but its tests run only in the Windows job of \`ci/github-actions/ci.yml\`."
   fi
-  if [ ${#windows_tests_built[@]} -gt 0 ]; then
+  if [[ " ${windows_tests_built[*]} " == *"/ManagedWebEngine.Host.WinForms.Tests.csproj "* ]]; then
     echo "Left out by name: \`ManagedWebEngine.Host.WinForms.Tests\` (the WinForms web view and its sample window, #1264: input and IME mapping, the crash page, the accessible objects, the screenshot \`screenshots/winforms/start-page.png\`): WinForms needs the Windows desktop runtime. The control, the sample and the tests are built here (\`EnableWindowsTargeting\`); the tests run in the Windows job of \`ci/github-actions/ci.yml\`."
+  fi
+  if [[ " ${windows_tests_built[*]} " == *"/ManagedWebEngine.Host.WinForms.DevTools.Tests.csproj "* ]]; then
+    echo "Left out by name: \`ManagedWebEngine.Host.WinForms.DevTools.Tests\` (the WinForms inspector \`DevToolsView\`, #1266: the Elements, Console, Network and Sources tabs in the scenarios of the Avalonia inspector's tests, the screenshots \`screenshots/winforms/inspector-elements.png\`, \`inspector-console.png\`, \`inspector-network.png\` and \`inspector-sources.png\`): WinForms needs the Windows desktop runtime. The inspector and its tests are built here (\`EnableWindowsTargeting\`); the tests run in the Windows job of \`ci/github-actions/ci.yml\`."
   fi
   echo "Left out by name: \`MediaFoundationBackendContractTests\` (Contracts.Tests): the Media Foundation media backend needs Windows (Media Foundation, Direct3D 11, the H.264 sink writer of its test video); it runs in the Windows job of \`ci/github-actions/ci.yml\`."
   if [ -n "$webgpu_adapter" ]; then

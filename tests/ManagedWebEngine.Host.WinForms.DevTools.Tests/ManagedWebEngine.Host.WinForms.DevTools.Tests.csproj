@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The WinForms inspector: Windows-only. It builds in the Linux container (EnableWindowsTargeting), but its tests need the
+    Windows desktop runtime, so tests/run-autotest.sh leaves it out by name on Linux and the Windows job of
+    ci/github-actions/ci.yml runs it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.WinForms.DevTools\ManagedWebEngine.Host.WinForms.DevTools.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The WinForms web view tests' UI thread harness (STA thread, message loop, screenshot folder), shared as source. -->
+    <Compile Include="..\ManagedWebEngine.Host.WinForms.Tests\WinFormsHarness.cs" Link="WinFormsHarness.cs" />
+  </ItemGroup>
+</Project>

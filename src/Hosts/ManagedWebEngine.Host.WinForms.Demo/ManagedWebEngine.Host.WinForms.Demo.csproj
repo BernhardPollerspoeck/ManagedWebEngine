@@ -7,7 +7,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RootNamespace>ManagedWebEngine.Host.WinForms.Demo</RootNamespace>
-    <Description>The WinForms sample window of ManagedWebEngine: an address bar, back/forward/reload and zoom keys around the ManagedWebEngine.Host.WinForms web view, on the engine composition of the Avalonia demo.</Description>
+    <Description>The WinForms sample window of ManagedWebEngine: an address bar, back/forward/reload and zoom keys around the ManagedWebEngine.Host.WinForms web view, F12 docks the inspector below the page, on the engine composition of the Avalonia demo.</Description>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
@@ -16,6 +16,8 @@
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.Host.WinForms\ManagedWebEngine.Host.WinForms.csproj" />
+    <!-- The F12 inspector, docked below the page (#1266). -->
+    <ProjectReference Include="..\ManagedWebEngine.Host.WinForms.DevTools\ManagedWebEngine.Host.WinForms.DevTools.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The engine composition of the Avalonia demo (DemoEngine.cs, its log and address normalisation), shared as source. -->

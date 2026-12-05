@@ -9,8 +9,8 @@ using static ManagedWebEngine.Host.WinForms.Tests.WinFormsHarness;
 namespace ManagedWebEngine.Host.WinForms.Tests;
 
 /// <summary>
-/// The WinForms sample window: its logic against the scripted engine (links, back and forward, zoom keys, the F12 hook) and
-/// the start page with the real engine of DemoEngine.cs, saved as the screenshot <c>screenshots/winforms/start-page.png</c>
+/// The WinForms sample window: its logic against the scripted engine (links, back and forward, zoom keys, F12 docking the
+/// inspector) and the start page with the real engine of DemoEngine.cs, saved as the screenshot <c>screenshots/winforms/start-page.png</c>
 /// (DrawToBitmap of the window; it opens off to the side of the screen for the time of the test).
 /// </summary>
 public sealed class MainFormTests
@@ -33,8 +33,6 @@ public sealed class MainFormTests
     {
         var engine = new ScriptedEngineConnection();
         using var form = new MainForm(engine, "https://start.test/") { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0) };
-        var inspector = 0;
-        form.InspectorRequested += (_, _) => inspector++;
         form.Show();
         Pump(() => engine.Sent.OfType<Navigate>().Any());
         var view = form.WebView;
@@ -54,8 +52,16 @@ public sealed class MainFormTests
         Assert.Equal(1.1, view.ZoomFactor);
         Assert.True(form.HandleShortcut(Keys.Control | Keys.D0));
         Assert.Equal(1, view.ZoomFactor);
+        // F12 docks the inspector below the page, opens it on the page's connection, and closes it again.
+        Assert.True(form.PageArea.Panel2Collapsed);
         Assert.True(form.HandleShortcut(Keys.F12));
-        Assert.Equal(1, inspector);
+        Assert.False(form.PageArea.Panel2Collapsed);
+        Assert.True(form.DevTools.IsInspectorOpen);
+        Assert.Contains(new SetInspectorEnabled(Page, true), engine.Sent);
+        Assert.True(form.HandleShortcut(Keys.F12));
+        Assert.True(form.PageArea.Panel2Collapsed);
+        Assert.False(form.DevTools.IsInspectorOpen);
+        Assert.Equal(new SetInspectorEnabled(Page, false), engine.Sent[^1]);
         Assert.False(form.HandleShortcut(Keys.A));
 
         DeliverAndWait(view, engine, new TitleChanged(Page, "Docs"));
