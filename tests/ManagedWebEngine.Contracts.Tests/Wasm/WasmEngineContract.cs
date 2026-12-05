@@ -1326,19 +1326,49 @@ public abstract partial class WasmEngineContract
         Assert.Throws<NotSupportedException>(() => engine.CreateMemory(new WasmMemoryType(new WasmLimits(1, 1))).WaiterList = list);
     }
 
+    [Theory]
+    [InlineData(1, -1L, 1)]
+    [InlineData(0, 0L, 2)]
+    public void A_wasm_waiter_that_a_count_limited_notify_picked_but_that_does_not_wait_passes_the_notify_on(int expected, long timeout, int returned)
+    {
+        // A notify of count 1 picks the wasm waiter right after it was added, before it compared the value (or as it times
+        // out); a host waiter queues behind it. The wasm waiter returns without waiting, so the notify must reach the host's.
+        var (engine, module, memory) = WaitModule();
+        var list = new RecordingWaiterList();
+        memory.WaiterList = list;
+        var instance = SharedInstance(engine, module, memory);
+        object? later = null;
+        var counted = 0;
+        list.Added = address =>
+        {
+            list.Added = null;
+            counted = list.Notify(address, 1);
+            later = list.Add(address);
+        };
+
+        Assert.Equal(returned, Call(instance, "wait", WasmValue.I32(expected), WasmValue.I64(timeout)).Single().AsI32());
+        Assert.Equal(1, counted);
+        Assert.True(list.Wait(later!, 0));
+    }
+
     /// <summary>A waiter list as a host keeps one: waiters per address, oldest first.</summary>
     private sealed class RecordingWaiterList : IWasmWaiterList
     {
         private readonly Dictionary<long, List<StrongBox<bool>>> _waiters = [];
 
+        /// <summary>Runs after each <see cref="Add"/>, outside the lock: a notify or another waiter racing in right then.</summary>
+        public Action<long>? Added { get; set; }
+
         public object Add(long address)
         {
+            var waiter = new StrongBox<bool>();
             lock (_waiters)
             {
-                var waiter = new StrongBox<bool>();
                 (_waiters.TryGetValue(address, out var list) ? list : _waiters[address] = []).Add(waiter);
-                return waiter;
             }
+
+            Added?.Invoke(address);
+            return waiter;
         }
 
         public bool Wait(object waiter, int milliseconds)
@@ -1355,7 +1385,7 @@ public abstract partial class WasmEngineContract
             }
         }
 
-        public void Remove(long address, object waiter)
+        public bool Remove(long address, object waiter)
         {
             lock (_waiters)
             {
@@ -1363,6 +1393,8 @@ public abstract partial class WasmEngineContract
                 {
                     list.Remove((StrongBox<bool>)waiter);
                 }
+
+                return ((StrongBox<bool>)waiter).Value;
             }
         }
 

@@ -51,7 +51,8 @@ public interface IWasmMemory : IWasmExtern
     /// unshared memory exactly <see cref="Length"/> long; growing replaces the array with a new, longer one, and the old one
     /// keeps its old contents and is no longer the memory. A shared memory has one array for its whole life, as long as its
     /// maximum: its first <see cref="Length"/> bytes are the memory, growing makes more of it the memory, and the rest is zero
-    /// (its <c>Memory.buffer</c> is a SharedArrayBuffer over this array).
+    /// unless a host wrote there (its <c>Memory.buffer</c> is a growable SharedArrayBuffer over this array; growing that buffer
+    /// from script lets script write past the memory's length, and those bytes show in the pages a later grow adds).
     /// </summary>
     byte[] Bytes => throw new NotSupportedException("This memory does not expose its bytes.");
 
@@ -80,8 +81,13 @@ public interface IWasmWaiterList
     /// <summary>Blocks up to <paramref name="milliseconds"/> until a notify of its address reaches <paramref name="waiter"/>; true once it has.</summary>
     bool Wait(object waiter, int milliseconds);
 
-    /// <summary>Removes <paramref name="waiter"/> from the waiters of <paramref name="address"/>, notified or not.</summary>
-    void Remove(long address, object waiter);
+    /// <summary>
+    /// Removes <paramref name="waiter"/> from the waiters of <paramref name="address"/>, notified or not; returns whether a notify
+    /// had reached it. Once this returns, no notify reaches the waiter any more. A waiter that leaves without having been woken
+    /// (a different value, a timeout, an interrupt) but was notified passes the notify on with <see cref="Notify"/>, so the notify
+    /// still wakes as many waiters as it counted.
+    /// </summary>
+    bool Remove(long address, object waiter);
 
     /// <summary>Notifies at most <paramref name="count"/> waiters of the byte <paramref name="address"/>, oldest first; returns how many.</summary>
     int Notify(long address, int count);

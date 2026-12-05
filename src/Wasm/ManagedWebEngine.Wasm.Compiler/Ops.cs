@@ -409,11 +409,14 @@ internal static unsafe partial class Ops
 
     /// <summary>
     /// A wait in the host's waiter list (JavaScript's Atomics on the same bytes): the waiter is added before the value is
-    /// compared, so a store and notify after the comparison always reach it.
+    /// compared, so a store and notify after the comparison always reach it. A notify can therefore pick this waiter between
+    /// adding and comparing (or just as it times out or is interrupted); a waiter that leaves without having been woken passes
+    /// such a notify on to the next waiter, so the notify wakes as many waiters as it counted.
     /// </summary>
     private static int AtomicWait(Instance instance, IWasmWaiterList list, long address, byte* pointer, ulong expected, int size, long deadline)
     {
         var waiter = list.Add(address);
+        var woken = false;
         try
         {
             if (AtomicRead(pointer, size) != expected)
@@ -436,13 +439,17 @@ internal static unsafe partial class Ops
 
                 if (list.Wait(waiter, (int)Math.Clamp(left * 1000 / System.Diagnostics.Stopwatch.Frequency, 1, 50)))
                 {
+                    woken = true;
                     return 0;
                 }
             }
         }
         finally
         {
-            list.Remove(address, waiter);
+            if (list.Remove(address, waiter) && !woken)
+            {
+                list.Notify(address, 1);
+            }
         }
     }
 

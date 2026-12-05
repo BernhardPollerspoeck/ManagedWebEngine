@@ -111,13 +111,16 @@ internal static class JintSharedBuffers
             }
         }
 
-        public void Remove(long address, object waiter)
+        public bool Remove(long address, object waiter)
         {
+            // Jint marks a waiter Notified under its list's lock as it takes it out, so after RemoveSync the flag is final.
             var members = Jint.Value;
             if (members.Lists[members.Key(data, (int)address)] is { } list)
             {
                 members.RemoveSync.Invoke(list, [waiter]);
             }
+
+            return (bool)members.Notified.Invoke(waiter, null)!;
         }
 
         public int Notify(long address, int count)
