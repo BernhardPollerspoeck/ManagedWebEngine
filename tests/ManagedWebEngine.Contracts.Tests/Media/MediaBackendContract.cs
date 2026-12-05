@@ -214,15 +214,15 @@ public abstract class MediaBackendContract
         var (encryptedInit, encrypted) = CencEncryptor.Encrypt(init, [first, second], keyId, key);
         Assert.NotEqual(first.Length, encrypted[0].Length);
 
-        var session = new Drm.ClearKey.ClearKeySystem().CreateSession(Drm.KeySessionType.Temporary);
+        var session = new ManagedWebEngine.Drm.ClearKey.ClearKeySystem().CreateSession(ManagedWebEngine.Drm.KeySessionType.Temporary);
         var decryption = new ManagedWebEngine.Core.Mp4Decryption();
         var initStep = decryption.Process(encryptedInit, session.TryDecrypt);
         Assert.NotNull(initStep.InitData);
         var request = System.Text.Encoding.UTF8.GetString(session.GenerateRequest("cenc", initStep.InitData).Message);
-        Assert.Contains(Drm.ClearKey.ClearKeyLicense.Base64Url(keyId), request, StringComparison.Ordinal);
+        Assert.Contains(ManagedWebEngine.Drm.ClearKey.ClearKeyLicense.Base64Url(keyId), request, StringComparison.Ordinal);
         Assert.True(decryption.Process(encrypted[0], session.TryDecrypt).WaitingForKey);
         session.Update(System.Text.Encoding.UTF8.GetBytes(
-            $$"""{"keys":[{"kty":"oct","k":"{{Drm.ClearKey.ClearKeyLicense.Base64Url(key)}}","kid":"{{Drm.ClearKey.ClearKeyLicense.Base64Url(keyId)}}"}]}"""));
+            $$"""{"keys":[{"kty":"oct","k":"{{ManagedWebEngine.Drm.ClearKey.ClearKeyLicense.Base64Url(key)}}","kid":"{{ManagedWebEngine.Drm.ClearKey.ClearKeyLicense.Base64Url(keyId)}}"}]}"""));
         var firstClear = decryption.Process([], session.TryDecrypt);
         var secondClear = decryption.Process(encrypted[1], session.TryDecrypt);
         Assert.False(firstClear.WaitingForKey || secondClear.WaitingForKey);
