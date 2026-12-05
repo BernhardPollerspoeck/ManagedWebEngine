@@ -160,9 +160,10 @@ public sealed class DependencyRuleTests
     }
 
     // Section 6: the Avalonia controls carry no engine: Host.Abstractions and Avalonia only; the web view also names the URL
-    // check contract, which its UrlCheck property hands to the host's composition root (#1194).
+    // check contract, which its UrlCheck property hands to the host's composition root (#1194), and the host core it wraps (#1261).
     [Theory]
-    [InlineData("ManagedWebEngine.Host.Avalonia", new[] { "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.UrlCheck.Abstractions" })]
+    [InlineData("ManagedWebEngine.Host.Avalonia",
+        new[] { "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core", "ManagedWebEngine.UrlCheck.Abstractions" })]
     [InlineData("ManagedWebEngine.Host.Avalonia.DevTools", new[] { "ManagedWebEngine.Host.Abstractions" })]
     public void Avalonia_controls_reference_only_host_abstractions_and_avalonia(string name, string[] references)
     {
@@ -170,6 +171,19 @@ public sealed class DependencyRuleTests
 
         Assert.Equal(references, project.ProjectReferences.Order());
         Assert.Equal(["Avalonia"], project.PackageReferences);
+    }
+
+    // #1261: the host core is framework-neutral (Host.Abstractions only, no package); the raw Skia host adds only SkiaSharp.
+    [Fact]
+    public void The_host_core_references_only_host_abstractions_and_the_skia_host_only_the_core_and_skiasharp()
+    {
+        var core = Projects["ManagedWebEngine.Host.Core"];
+        var skia = Projects["ManagedWebEngine.Host.Skia"];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions"], core.ProjectReferences);
+        Assert.Empty(core.PackageReferences);
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core"], skia.ProjectReferences.Order());
+        Assert.All(skia.PackageReferences, name => Assert.StartsWith("SkiaSharp", name, StringComparison.Ordinal));
     }
 
     // Section 6 (#1217): the process boundary starts the renderer in the platform's sandbox, so Ipc names it.

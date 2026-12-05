@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Host.Skia</RootNamespace>
+    <Description>The raw SkiaSharp host of ManagedWebEngine: draws a web view core's frame, scrollbar and crash page into an SKCanvas, for custom integrations (games, own UI toolkits) on top of ManagedWebEngine.Host.Core.</Description>
+    <PackageTags>browser;web-engine;webview;skia</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Core.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's own README instead of the repository's. -->
+    <None Remove="$(MSBuildThisFileDirectory)..\..\..\README.md" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Host.Core\ManagedWebEngine.Host.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" />
+  </ItemGroup>
+</Project>

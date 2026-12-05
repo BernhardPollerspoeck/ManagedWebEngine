@@ -1,4 +1,4 @@
-namespace ManagedWebEngine.Host.Avalonia;
+namespace ManagedWebEngine.Host;
 
 /// <summary>
 /// The back/forward list of a web view: the entries and the current position. Every entry knows the document it belongs to:
