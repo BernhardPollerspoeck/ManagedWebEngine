@@ -93,7 +93,7 @@ public sealed class NetworkProcessTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task An_http_login_through_the_network_process_asks_the_host_and_retries_with_its_credentials()
+    public async Task An_http_login_through_the_network_process_asks_the_host_once_for_all_renderers()
     {
         // #1299: the renderer's engine answers the 401 itself, the network process only carries the Authorization header.
         using var timeout = Timeout();
@@ -109,6 +109,11 @@ public sealed class NetworkProcessTests : IAsyncDisposable
         await connection.SendAsync(new AuthenticationAnswered(page, request.RequestId, false, "anna", "pässwort"), timeout.Token);
 
         Assert.Equal("welcome", (await Next<TitleChanged>(connection, timeout.Token)).Title);
+
+        // The network process keeps the credentials for every renderer: a page in a second renderer is not asked again.
+        await using var second = IpcEngineConnection.Start(HeadlessEngine.RendererPath, network: network);
+        Assert.NotEqual(connection.ProcessId, second.ProcessId);
+        Assert.Equal("welcome", await TitleOf(second, _server.Url("/protected"), timeout.Token));
     }
 
     private static CancellationTokenSource Timeout()
@@ -139,6 +144,9 @@ public sealed class NetworkProcessTests : IAsyncDisposable
                     return wanted;
                 case EngineFault fault:
                     Assert.Fail(fault.Message);
+                    break;
+                case AuthenticationRequested login:
+                    Assert.Fail($"Unexpected login request for {login.Url}.");
                     break;
                 case NavigationFailed navigationFailed when navigation is null || navigationFailed.Navigation == navigation:
                     Assert.Fail($"{navigationFailed.Error}: {navigationFailed.Message}");

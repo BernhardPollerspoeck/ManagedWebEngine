@@ -32,7 +32,7 @@ public sealed partial class HttpAuthenticationTests : IAsyncDisposable
             ? Page($"<title>other</title><script>fetch('{_server.Url("/basic/data")}', {{ mode: 'no-cors', credentials: 'include' }})"
                 + ".then(r => console.log('fetch ' + r.status), () => console.log('fetch failed'));</script>")
             : Page("<title>other</title>"));
-        _loader = new ResourceLoader(new HttpClientTransport(), new InMemoryCookieStore()) { Auth = new HttpAuthStore() };
+        _loader = new ResourceLoader(new HttpClientTransport(), new InMemoryCookieStore()) { Auth = new MemoryHttpCredentialStore() };
     }
 
     public async ValueTask DisposeAsync()

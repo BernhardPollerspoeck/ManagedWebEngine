@@ -1,4 +1,5 @@
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Net;
 using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
@@ -20,8 +21,9 @@ internal sealed class Engine : IAsyncDisposable
     // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
     private readonly HstsStore _hsts = new();
 
-    // The known HTTP credentials per origin and realm, shared by every page of the engine, in memory only (#1299).
-    private readonly HttpAuthStore _httpAuth = new();
+    // The known HTTP credentials per origin and realm, shared by every page of the engine, in memory only (#1299): the host's
+    // store (out of process the network process's, shared by all renderers), or the engine's own.
+    private readonly IHttpCredentialStore _httpAuth;
 
     // The debugger side of every page, reached from the host's thread while a page is paused (Page.Debugger.cs).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, Page.DebugHost> _debugHosts = [];
@@ -34,6 +36,7 @@ internal sealed class Engine : IAsyncDisposable
         Services = services;
         _connection = connection;
         _storage = new WebStorage(services.Storage);
+        _httpAuth = services.HttpCredentials ?? new MemoryHttpCredentialStore();
         _windows = new Windows(!services.PopupsWithoutOpener);
         _serviceWorkers = services.Script is null ? null : new ServiceWorkers(services);
         _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: RenderPages, onError: ReportFault);

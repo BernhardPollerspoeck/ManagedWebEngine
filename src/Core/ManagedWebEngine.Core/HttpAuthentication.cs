@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using ManagedWebEngine.Net;
 using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Core;
@@ -19,9 +20,6 @@ internal sealed record AuthChallenge(string Scheme, IReadOnlyDictionary<string, 
     /// <summary>A Digest challenge with <c>stale=true</c>: the nonce expired, the credentials were right.</summary>
     public bool Stale => string.Equals(Parameters.GetValueOrDefault("stale"), "true", StringComparison.OrdinalIgnoreCase);
 }
-
-/// <summary>A user name and password for a protection space.</summary>
-internal sealed record HttpCredential(string UserName, string Password);
 
 /// <summary>
 /// HTTP authentication of the engine (#1299): Basic (RFC 7617, UTF-8) and Digest (RFC 7616, MD5 and SHA-256, qop auth). The
@@ -190,78 +188,4 @@ internal static class HttpAuthentication
 
     /// <summary>A fresh client nonce for Digest.</summary>
     public static string ClientNonce() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-}
-
-/// <summary>
-/// The credentials the engine knows (#1299), per protection space (origin and realm), in memory for the engine's lifetime and
-/// never on disk. Basic credentials go pre-emptively with later requests at or below the path they worked for (RFC 7617,
-/// 2.2); Digest counts the requests per nonce. Shared by every page of the engine.
-/// </summary>
-internal sealed class HttpAuthStore
-{
-    private const int MaxNonces = 1000;
-
-    private readonly object _lock = new();
-    private readonly Dictionary<(string Origin, string Realm), HttpCredential> _credentials = [];
-    private readonly List<(string Origin, string Directory, AuthChallenge Challenge)> _basicSpaces = [];
-    private readonly Dictionary<string, int> _nonceCounts = new(StringComparer.Ordinal);
-
-    /// <summary>The known credentials of the protection space; null if none.</summary>
-    public HttpCredential? Find(Origin origin, string realm)
-    {
-        lock (_lock)
-        {
-            return _credentials.GetValueOrDefault((origin.Serialize(), realm));
-        }
-    }
-
-    /// <summary>The credentials worked for <paramref name="url"/> (a response other than 401): they are kept.</summary>
-    public void Remember(Url url, AuthChallenge challenge, HttpCredential credential)
-    {
-        var origin = url.Origin.Serialize();
-        lock (_lock)
-        {
-            _credentials[(origin, challenge.Realm)] = credential;
-            if (challenge.IsBasic)
-            {
-                var directory = url.Path[..(url.Path.LastIndexOf('/') + 1)];
-                _basicSpaces.RemoveAll(space => space.Origin == origin && space.Directory == directory);
-                _basicSpaces.Add((origin, directory, challenge));
-            }
-        }
-    }
-
-    /// <summary>The Basic credentials to send pre-emptively with a request to <paramref name="url"/>; null if none.</summary>
-    public (AuthChallenge Challenge, HttpCredential Credential)? Preemptive(Url url)
-    {
-        var origin = url.Origin.Serialize();
-        lock (_lock)
-        {
-            for (var i = _basicSpaces.Count - 1; i >= 0; i--)
-            {
-                var (spaceOrigin, directory, challenge) = _basicSpaces[i];
-                if (spaceOrigin == origin && url.Path.StartsWith(directory, StringComparison.Ordinal)
-                    && _credentials.TryGetValue((origin, challenge.Realm), out var credential))
-                {
-                    return (challenge, credential);
-                }
-            }
-
-            return null;
-        }
-    }
-
-    /// <summary>The next nonce count of a Digest nonce: 1 for its first request.</summary>
-    public int NextNonceCount(string nonce)
-    {
-        lock (_lock)
-        {
-            if (_nonceCounts.Count >= MaxNonces && !_nonceCounts.ContainsKey(nonce))
-            {
-                _nonceCounts.Clear();
-            }
-
-            return _nonceCounts[nonce] = _nonceCounts.GetValueOrDefault(nonce) + 1;
-        }
-    }
 }

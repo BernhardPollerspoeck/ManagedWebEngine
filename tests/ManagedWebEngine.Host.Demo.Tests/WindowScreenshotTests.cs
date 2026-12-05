@@ -590,7 +590,8 @@ public sealed class WindowScreenshotTests
             var view = window.WebView;
             window.Show();
 
-            RunUntil(window, () => window.AuthDialog.Open is not null && view.LastFrame is not null);
+            // The navigation waits for the answer, so no document has committed yet: only the dialog is waited for.
+            RunUntil(window, () => window.AuthDialog.Open is not null);
             var request = window.AuthDialog.Open;
             Assert.NotNull(request);
             Assert.Equal("Router-Verwaltung", request.Realm);
@@ -601,13 +602,16 @@ public sealed class WindowScreenshotTests
             window.AuthDialog.Fill("admin", "geheim");
             window.AuthDialog.Close(login: true);
             RunUntil(window, () => view.Title == "Router" && !view.IsLoading);
+            var title = view.Title;
             window.Close();
-            return (File: file, Connection: connection);
+            return (File: file, Title: title, Connection: connection);
         }, TestContext.Current.CancellationToken);
 
         await result.Connection.DisposeAsync();
 
         Assert.True(new FileInfo(result.File).Length > 0);
+        // The credentials of the dialog loaded the page behind the login.
+        Assert.Equal("Router", result.Title);
     }
 
     [Fact]

@@ -62,10 +62,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
         InProcessConnection connection, HstsStore hsts, WebStorage storage, BroadcastChannels broadcasts,
-        ServiceWorkers? serviceWorkers = null, HttpAuthStore? httpAuth = null)
+        ServiceWorkers? serviceWorkers = null, IHttpCredentialStore? httpAuth = null)
     {
         Broadcasts = broadcasts;
-        HttpAuth = httpAuth ?? new HttpAuthStore();
+        HttpAuth = httpAuth ?? new MemoryHttpCredentialStore();
         Hsts = hsts;
         Storage = storage;
         storage.Add(this);
@@ -112,7 +112,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     internal NetworkLog Network { get; }
 
     /// <summary>The engine's known HTTP credentials, shared by its pages, in memory only (#1299).</summary>
-    internal HttpAuthStore HttpAuth { get; }
+    internal IHttpCredentialStore HttpAuth { get; }
 
     /// <summary>The engine's known HSTS hosts, shared by its pages (#1193).</summary>
     internal HstsStore Hsts { get; }

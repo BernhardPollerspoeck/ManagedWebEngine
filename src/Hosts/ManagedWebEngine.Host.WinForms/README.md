@@ -32,6 +32,8 @@ Every member must be used on the UI thread; the control reads the connection's m
 - Follows the page's cursor, draws the vertical scrollbar from the core's geometry (click the track, drag the thumb).
 - Shows the crash page (a child control with Reload) when the page's renderer process died or hung.
 - Copies to and pastes from the Windows clipboard (Ctrl+C, Ctrl+V in the page).
+- Raises `AuthenticationRequested` when a navigation needs an HTTP login (Basic or Digest): set `UserName` and `Password`
+  or `Cancel`, also later after `GetDeferral()` with `Complete()`; without a handler the server's 401 page is shown.
 - Exposes the page's accessibility tree to screen readers as accessible objects (MSAA, and UI Automation through
   WinForms' providers): roles, names, descriptions, values, states, bounds, the focused node and the default actions.
   The page's focus and change events name the node itself (its id as an application-defined object id, which the control

@@ -9,7 +9,8 @@ namespace ManagedWebEngine.Host.Demo;
 /// <summary>
 /// The demo's login dialog of HTTP authentication (#1299): "Anmeldung erforderlich", naming the site and the server's realm,
 /// with a warning when the connection is not secure, a user name and a password box, and Anmelden and Abbrechen. Built like
-/// <see cref="ScriptDialog"/>: a modal box over a dimmed layer; the navigation waits until the person answers.
+/// <see cref="ScriptDialog"/>: a modal box over a dimmed layer; the navigation waits until the person answers. Requests that
+/// arrive while one is open (the page and a frame, or two frames) wait in turn and are shown one after the other.
 /// </summary>
 internal sealed class AuthDialog : Grid
 {
@@ -29,6 +30,7 @@ internal sealed class AuthDialog : Grid
         Content = "Abbrechen", MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center, Margin = new Thickness(8, 0, 0, 0),
     };
     private WebViewAuthenticationEventArgs? _open;
+    private readonly Queue<WebViewAuthenticationEventArgs> _waiting = new();
 
     public AuthDialog()
     {
@@ -76,13 +78,22 @@ internal sealed class AuthDialog : Grid
     /// <summary>The request that waits for the person; null when none is open.</summary>
     public WebViewAuthenticationEventArgs? Open => _open;
 
-    /// <summary>Shows the dialog for <paramref name="request"/>; the navigation waits until the person answers.</summary>
+    /// <summary>Shows the dialog for <paramref name="request"/>, or after the open one; the navigation waits until the person answers.</summary>
     public void Show(WebViewAuthenticationEventArgs request)
     {
-        // A request still open (another frame asking) is cancelled first.
-        Close(login: false);
-        _open = request;
         request.GetDeferral();
+        if (_open is not null)
+        {
+            _waiting.Enqueue(request);
+            return;
+        }
+
+        Display(request);
+    }
+
+    private void Display(WebViewAuthenticationEventArgs request)
+    {
+        _open = request;
         _site.Text = $"{request.Origin} verlangt einen Benutzernamen und ein Passwort.";
         _realm.Text = request.Realm.Length == 0 ? string.Empty : $"Bereich: „{request.Realm}“";
         _realm.IsVisible = request.Realm.Length > 0;
@@ -121,5 +132,9 @@ internal sealed class AuthDialog : Grid
         }
 
         request.Complete();
+        if (_waiting.TryDequeue(out var next))
+        {
+            Display(next);
+        }
     }
 }

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Net;
 using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Core;

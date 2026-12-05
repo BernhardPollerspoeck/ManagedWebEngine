@@ -112,7 +112,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// The engine's known HTTP credentials (#1299): a 401 with a Basic or Digest challenge is answered with them, and Basic
     /// ones go pre-emptively to the same protection space. Null: 401 responses are returned as they are.
     /// </summary>
-    public HttpAuthStore? Auth { get; set; }
+    public IHttpCredentialStore? Auth { get; set; }
 
     /// <summary>The page's blob URL store (#1272): blob: URLs load from it; a revoked or unknown one fails.</summary>
     public BlobUrls? Blobs { get; set; }
@@ -310,7 +310,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             {
                 if (authorization is null && Auth.Preemptive(url) is { } preemptive)
                 {
-                    sent = preemptive;
+                    sent = (new AuthChallenge("Basic", new Dictionary<string, string> { ["realm"] = preemptive.Realm }), preemptive.Credential);
                     authorization = HttpAuthentication.Basic(preemptive.Credential);
                 }
 
@@ -368,7 +368,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                     next = urlCredential;
                     urlCredential = null;
                 }
-                else if (!triedKnown && Auth.Find(url.Origin, challenge.Realm) is { } known && known != sent?.Credential)
+                else if (!triedKnown && Auth.Find(url, challenge.Realm) is { } known && known != sent?.Credential)
                 {
                     next = known;
                     triedKnown = true;
@@ -392,7 +392,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             }
             else if (Auth is not null && status != 401 && sent is { } worked)
             {
-                Auth.Remember(url, worked.Challenge, worked.Credential);
+                Auth.Remember(url, worked.Challenge.Realm, worked.Challenge.IsBasic, worked.Credential);
             }
 
             sent = null;
