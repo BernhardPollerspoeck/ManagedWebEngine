@@ -64,7 +64,8 @@ public sealed class ContextMenuTests
         var plain = await RightClickAsync(session, 20, 165);
         Assert.Equal((null, null, false, null), (plain!.LinkUrl, plain.MediaUrl, plain.IsEditable, plain.SelectionText));
 
-        // With a selection (Ctrl+A in the page) its text comes along.
+        // With a selection (Ctrl+A in the page, once a click on the text took the focus from the field) its text comes along.
+        await session.ClickAsync(20, 165, 3000);
         await session.KeyAsync("a", Modifiers.Control);
         var selected = await RightClickAsync(session, 20, 165);
         Assert.Contains("plain words", selected!.SelectionText, StringComparison.Ordinal);
@@ -111,6 +112,19 @@ public sealed class ContextMenuTests
 
         Assert.Equal((0f, 100f), (menu.X, menu.Y));
         Assert.True(menu.IsEditable);
+    }
+
+    [Fact]
+    public async Task A_right_click_focuses_the_text_field_under_it()
+    {
+        await using var session = await OpenAsync();
+
+        Assert.True((await RightClickAsync(session, 20, 115))!.IsEditable);
+        // The context menu key now opens the menu at the field: it has the focus.
+        await session.SendAsync(new KeyInput(Page, KeyAction.Down, "ContextMenu", "ContextMenu", Modifiers.None, false, 2000));
+        var menu = (await session.SyncAsync()).OfType<ContextMenuRequested>().Single();
+
+        Assert.Equal((0f, 100f, true), (menu.X, menu.Y, menu.IsEditable));
     }
 
     [Fact]

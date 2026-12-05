@@ -613,14 +613,17 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
-    public async Task A_right_click_on_a_link_opens_the_demos_context_menu_and_inspect_selects_the_link()
+    public async Task A_right_click_on_a_link_opens_the_demos_context_menu_whose_entries_inspect_and_open_a_new_window()
     {
         // A fixed name: the address bar in the screenshot stays the same from run to run.
         var page = Path.Combine(Path.GetTempPath(), "managedwebengine-context-menu.html");
-        File.WriteAllText(page, """
+        var target = Path.Combine(Path.GetTempPath(), "managedwebengine-context-menu-target.html");
+        var targetUrl = new Uri(target).AbsoluteUri;
+        File.WriteAllText(target, "<!DOCTYPE html><title>Documentation</title><h1>Documentation</h1>");
+        File.WriteAllText(page, $$"""
             <!DOCTYPE html><title>Links</title>
             <body style="font-family:sans-serif;margin:24px"><h1>Links</h1>
-            <p><a id="docs" href="https://example.com/docs" style="display:inline-block;width:200px;height:40px">The documentation</a></p></body>
+            <p><a id="docs" href="{{targetUrl}}" style="display:inline-block;width:200px;height:40px">The documentation</a></p></body>
             """);
         try
         {
@@ -638,7 +641,7 @@ public sealed class WindowScreenshotTests
                 view.Core.SendPointer(new WebViewPointerInput(PointerAction.Down, 60, 110, MouseButton.Right, MouseButtons.Right, Modifiers.None, 1000));
                 view.Core.SendPointer(new WebViewPointerInput(PointerAction.Up, 60, 110, MouseButton.Right, MouseButtons.None, Modifiers.None, 1050));
                 RunUntil(window, () => window.PageMenu?.IsOpen == true);
-                Assert.Equal("https://example.com/docs", request!.LinkUrl);
+                Assert.Equal(targetUrl, request!.LinkUrl);
                 var headers = window.PageMenu!.Items.OfType<global::Avalonia.Controls.MenuItem>().Select(item => (string)item.Header!).ToList();
                 var file = Save(window, "context-menu.png");
 
@@ -647,8 +650,20 @@ public sealed class WindowScreenshotTests
                 inspect.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 RunUntil(window, () => window.DevTools.SelectedNodeId == request.SelectedNodeId);
                 var inspectorOpen = window.DevTools.IsInspectorOpen;
+
+                // "Link in neuem Fenster öffnen": a window with a page of its own; the first window keeps its page.
+                var open = window.PageMenu.Items.OfType<global::Avalonia.Controls.MenuItem>()
+                    .Single(item => (string)item.Header! == "Link in neuem Fenster öffnen");
+                open.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
+                var linkWindow = window.LastLinkWindow;
+                Assert.NotNull(linkWindow);
+                RunUntil(linkWindow, () => linkWindow.WebView.Title == "Documentation" && !linkWindow.WebView.IsLoading);
+                RunUntil(window, () => IsDone(view, 1));
+                var pages = (First: view.Page, Second: linkWindow.WebView.Page);
+                var firstTitle = view.Title;
+                linkWindow.Close();
                 window.Close();
-                return (File: file, Headers: headers, InspectorOpen: inspectorOpen, Connection: connection);
+                return (File: file, Headers: headers, InspectorOpen: inspectorOpen, Pages: pages, FirstTitle: firstTitle, Connection: connection);
             }, TestContext.Current.CancellationToken);
 
             await result.Connection.DisposeAsync();
@@ -656,10 +671,13 @@ public sealed class WindowScreenshotTests
             Assert.True(new FileInfo(result.File).Length > 0);
             Assert.Equal(["Link in neuem Fenster öffnen", "Link-Adresse kopieren", "Untersuchen"], result.Headers);
             Assert.True(result.InspectorOpen);
+            Assert.NotEqual(result.Pages.First, result.Pages.Second);
+            Assert.Equal("Links", result.FirstTitle);
         }
         finally
         {
             File.Delete(page);
+            File.Delete(target);
         }
     }
 
