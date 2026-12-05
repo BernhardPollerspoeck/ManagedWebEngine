@@ -51,7 +51,8 @@ internal sealed partial class JintRealm : IScriptRealm
     private readonly WasmBindings? _wasm;
 
     // The realm's time limit: a script's own time, without the time WebAssembly code runs inside it (#1258).
-    private readonly ScriptTimeLimit? _timeLimit;
+    private readonly ScriptTimeLimit _timeLimit;
+    private readonly TimeSpan? _wasmCallTimeout;
     private readonly bool _isWorker;
     private bool _crossOriginIsolated;
 
@@ -61,8 +62,9 @@ internal sealed partial class JintRealm : IScriptRealm
         _documentUrl = options.DocumentUrl;
         var limits = options.Limits;
         _isWorker = options.Worker is not null;
-        var timeLimit = limits.Timeout is { } timeout ? new ScriptTimeLimit(timeout) : null;
+        var timeLimit = new ScriptTimeLimit(limits.Timeout);
         _timeLimit = timeLimit;
+        _wasmCallTimeout = limits.WasmCallTimeout;
         _engine = new Engine(engineOptions =>
         {
             engineOptions.EnableModules(new HostModuleLoader(this));
@@ -78,10 +80,7 @@ internal sealed partial class JintRealm : IScriptRealm
                 engineOptions.CancellationToken(options.Cancellation);
             }
 
-            if (timeLimit is not null)
-            {
-                engineOptions.Constraint(timeLimit);
-            }
+            engineOptions.Constraint(timeLimit);
 
             if (limits.MaxStatements is { } statements)
             {
@@ -134,7 +133,7 @@ internal sealed partial class JintRealm : IScriptRealm
         // WebAssembly in window and worker realms (#1253); no WebAssembly global without the host's engine.
         if (_bindings is not null && _host.Wasm is { } wasm)
         {
-            _wasm = new WasmBindings(_engine, _host, wasm, _timeLimit);
+            _wasm = new WasmBindings(_engine, _host, wasm, _timeLimit, _wasmCallTimeout);
         }
     }
 

@@ -1267,7 +1267,8 @@ public abstract class ScriptEngineContract
         var host = new RecordingHost { Wasm = new WasmCompilerEngine() };
         var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host)
         {
-            Document = DocumentWithBody(), Limits = new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(1000) },
+            Document = DocumentWithBody(),
+            Limits = new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(1000), WasmCallTimeout = TimeSpan.FromMilliseconds(1000) },
         });
         _hosts[realm] = host;
         var instance = $"const i = new WebAssembly.Instance(new WebAssembly.Module({WaitBytes}), {{ env: {{ now: () => Date.now() }} }});";
@@ -1280,6 +1281,9 @@ public abstract class ScriptEngineContract
             $"{{ const i = new WebAssembly.Instance(new WebAssembly.Module({WaitBytes}), {{ env: {{ now: () => {{ for (let n = 0; n < 2000; n++) {{}} return Date.now(); }} }} }}); i.exports.wait(100000); }}", Url));
 
         Assert.True(calls.Succeeded, calls.Error?.Message);
+        // By default a WebAssembly call may run longer than a script (a .NET runtime starting on a busy machine, #1258).
+        Assert.Equal(TimeSpan.FromSeconds(5), ScriptLimits.Default.Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(30), ScriptLimits.Default.WasmCallTimeout);
         Assert.Equal(ScriptErrorKind.Limit, tooLong.Error?.Kind);
         Assert.Contains("WebAssembly code ran longer than the time limit", tooLong.Error!.Message, StringComparison.Ordinal);
         Assert.Equal(ScriptErrorKind.Limit, script.Error?.Kind);

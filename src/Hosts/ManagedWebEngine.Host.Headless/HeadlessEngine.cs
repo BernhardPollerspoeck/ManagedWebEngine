@@ -46,9 +46,10 @@ public static class HeadlessEngine
     /// adds the system fonts, with the embedded ones as fallback (the MCP server's option). <paramref name="timings"/>, if
     /// given, receives the phase timings of each page before its frames (see <see cref="EngineServices.Timings"/>).
     /// <paramref name="animationTime"/> fixes the animation time (see <see cref="EngineServices.AnimationTime"/>).
+    /// <paramref name="scriptLimits"/> replaces the default script limits (see <see cref="EngineServices.ScriptLimits"/>).
     /// </summary>
     public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null,
-        TimeSpan? animationTime = null)
+        TimeSpan? animationTime = null, Script.ScriptLimits? scriptLimits = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var paint = new SkiaPaintBackend();
@@ -93,6 +94,7 @@ public static class HeadlessEngine
             // Frames of the headless host are screenshots: the caret of a focused field stays on.
             CaretBlinkInterval = null,
             AnimationTime = animationTime,
+            ScriptLimits = scriptLimits ?? Script.ScriptLimits.Default,
         });
     }
 

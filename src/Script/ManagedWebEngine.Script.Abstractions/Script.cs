@@ -197,10 +197,17 @@ public enum ScriptErrorKind
 /// </summary>
 public sealed record ScriptLimits
 {
-    /// <summary>Default: 5 s per script, no statement limit, 256 MB, a call depth of 256.</summary>
+    /// <summary>Default: 5 s per script, 30 s per WebAssembly call, no statement limit, 256 MB, a call depth of 256.</summary>
     public static ScriptLimits Default { get; } = new();
 
+    /// <summary>The time of a script, without the time of the WebAssembly code it calls (#1258).</summary>
     public TimeSpan? Timeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The WebAssembly time of one outermost call from a script into WebAssembly, without the scripts it calls in turn (#1258):
+    /// longer than <see cref="Timeout"/>, so a .NET runtime starting on a busy machine is not stopped.
+    /// </summary>
+    public TimeSpan? WasmCallTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     public long? MaxStatements { get; init; }
 

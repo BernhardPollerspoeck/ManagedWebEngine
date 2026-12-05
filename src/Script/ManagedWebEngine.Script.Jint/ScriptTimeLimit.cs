@@ -5,25 +5,24 @@ namespace ManagedWebEngine.Script.Jint;
 
 /// <summary>
 /// The realm's time limit (#1258), in place of Jint's own TimeoutInterval: the time of the running evaluation or call without
-/// the time WebAssembly code runs inside it. WebAssembly code has a limit of its own, the same length for each outermost call
+/// the time WebAssembly code runs inside it (null: no limit, only the WebAssembly time is kept). WebAssembly code has a limit of
+/// its own for each outermost call (ScriptLimits.WasmCallTimeout)
 /// (WasmBindings arms the interrupt with it and enters and leaves the WebAssembly time here), so a .NET runtime that starts
 /// across many calls is not stopped by the wall time of the whole task, and endless loops in JavaScript and in WebAssembly
 /// are each still stopped. Jint resets it, as its own time limit, at every evaluation and host call into script, except inside
 /// WebAssembly calls (<see cref="Nested"/>).
 /// </summary>
-internal sealed class ScriptTimeLimit(TimeSpan limit) : Constraint
+internal sealed class ScriptTimeLimit(TimeSpan? limit) : Constraint
 {
     // The time is read every so many checks only: Jint checks before every statement.
     private const int CheckEvery = 64;
-    private readonly long _limitTicks = (long)(limit.TotalSeconds * Stopwatch.Frequency);
+    private readonly long _limitTicks = limit is { } time ? (long)(time.TotalSeconds * Stopwatch.Frequency) : long.MaxValue;
     private long _started;
     private long _wasmAtStart;
     private long _wasmTicks;
     private long _wasmSince;
     private bool _inWasm;
     private int _checks;
-
-    public TimeSpan Limit => limit;
 
     /// <summary>
     /// Scripts called from WebAssembly code (imported functions) run: Jint resets its constraints at each such call and after
@@ -46,7 +45,7 @@ internal sealed class ScriptTimeLimit(TimeSpan limit) : Constraint
 
     public override void Check()
     {
-        if (++_checks % CheckEvery != 0)
+        if (_limitTicks == long.MaxValue || ++_checks % CheckEvery != 0)
         {
             return;
         }

@@ -28,7 +28,8 @@ internal sealed partial class WasmBindings : IDisposable
     private readonly Engine _engine;
     private readonly IScriptHost _host;
     private readonly IWasmEngine _wasm;
-    private readonly ScriptTimeLimit? _timeLimit;
+    private readonly ScriptTimeLimit _timeLimit;
+    private readonly TimeSpan? _callTimeout;
     // The WebAssembly time at the start of the outermost running call: its own limit counts from there.
     private long _callWasmMark;
 
@@ -60,12 +61,13 @@ internal sealed partial class WasmBindings : IDisposable
     private JsValue _linkError = JsValue.Undefined;
     private JsValue _runtimeError = JsValue.Undefined;
 
-    public WasmBindings(Engine engine, IScriptHost host, IWasmEngine wasm, ScriptTimeLimit? timeLimit)
+    public WasmBindings(Engine engine, IScriptHost host, IWasmEngine wasm, ScriptTimeLimit timeLimit, TimeSpan? callTimeout)
     {
         _engine = engine;
         _host = host;
         _wasm = wasm;
         _timeLimit = timeLimit;
+        _callTimeout = callTimeout;
         _timer = new Timer(_ => _interrupt.Request());
         _rangeError = engine.Global.Get("RangeError");
 
@@ -294,12 +296,9 @@ internal sealed partial class WasmBindings : IDisposable
 
         JsValue result;
         // The script runs under the script's time limit, not under the WebAssembly call's.
-        var inWasm = _timeLimit?.LeaveWasm() ?? false;
+        var inWasm = _timeLimit.LeaveWasm();
         _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        if (_timeLimit is not null)
-        {
-            _timeLimit.Nested++;
-        }
+        _timeLimit.Nested++;
 
         try
         {
@@ -312,15 +311,11 @@ internal sealed partial class WasmBindings : IDisposable
         }
         finally
         {
-            if (_timeLimit is not null)
+            _timeLimit.Nested--;
+            _timeLimit.Restore(inWasm);
+            if (_wasmDepth > 0 && _callTimeout is { } callTimeout)
             {
-                _timeLimit.Nested--;
-            }
-
-            _timeLimit?.Restore(inWasm);
-            if (_wasmDepth > 0 && _timeLimit is { } timeLimit)
-            {
-                var left = timeLimit.Limit - timeLimit.WasmTimeSince(_callWasmMark);
+                var left = callTimeout - _timeLimit.WasmTimeSince(_callWasmMark);
                 _timer.Change(left > TimeSpan.Zero ? left : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
             }
         }
@@ -379,19 +374,19 @@ internal sealed partial class WasmBindings : IDisposable
     }
 
     /// <summary>
-    /// Runs WebAssembly code under its own time limit (#1258): each outermost call may run WebAssembly code for the realm's
-    /// time limit (the time of scripts it calls does not count; they run under the script's limit), and that time does not count
+    /// Runs WebAssembly code under its own time limit (#1258): each outermost call may run WebAssembly code for
+    /// ScriptLimits.WasmCallTimeout (the time of scripts it calls does not count; they run under the script's limit), and that time does not count
     /// to the script around the call. The timer requests the interrupt; an interrupted call ends the script with its own console
     /// error.
     /// </summary>
     private T Run<T>(Func<T> call)
     {
-        var inWasm = _timeLimit?.EnterWasm() ?? false;
-        if (_wasmDepth++ == 0 && _timeLimit is { } timeLimit)
+        var inWasm = _timeLimit.EnterWasm();
+        if (_wasmDepth++ == 0 && _callTimeout is { } callTimeout)
         {
             _interrupt.Reset();
-            _callWasmMark = timeLimit.WasmMark();
-            _timer.Change(timeLimit.Limit, Timeout.InfiniteTimeSpan);
+            _callWasmMark = _timeLimit.WasmMark();
+            _timer.Change(callTimeout, Timeout.InfiniteTimeSpan);
         }
 
         try
@@ -410,7 +405,7 @@ internal sealed partial class WasmBindings : IDisposable
                 _interrupt.Reset();
             }
 
-            _timeLimit?.Restore(inWasm);
+            _timeLimit.Restore(inWasm);
         }
     }
 
