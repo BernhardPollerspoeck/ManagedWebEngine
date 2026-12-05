@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Select page</title>
+<style>
+  html { background: #ffffff; }
+  body { margin: 0; font-family: sans-serif; font-size: 16px; }
+</style>
+</head>
+<body>
+<h1>Order</h1>
+<p><label for="colour">Colour</label>
+  <select id="colour">
+    <option value="r">Red</option>
+    <option value="g">Green</option>
+    <option value="b" label="Sky">Blue</option>
+    <option value="x" disabled>Grey</option>
+  </select></p>
+<p><label for="tags">Tags</label>
+  <select id="tags" multiple size="4">
+    <option value="a">Alpha</option>
+    <option value="b">Beta</option>
+    <option>Gamma</option>
+    <option value="d" selected>Delta</option>
+  </select></p>
+<p><select id="locked" aria-label="Locked" disabled><option value="1">One</option></select></p>
+<script>
+  // The title shows what the handlers saw: every input and change event with the selection at that moment.
+  var log = [];
+  function chosen(select) {
+    var options = select.querySelectorAll("option"), values = [];
+    for (var i = 0; i < options.length; i++) {
+      if (options[i].selected) values.push(options[i].value);
+    }
+    return values.join("+");
+  }
+  ["colour", "tags"].forEach(function (id) {
+    var select = document.getElementById(id);
+    ["input", "change"].forEach(function (type) {
+      select.addEventListener(type, function () {
+        log.push(type + " " + id + "=" + chosen(select));
+        document.title = log.join("; ");
+      });
+    });
+  });
+</script>
+</body>
+</html>

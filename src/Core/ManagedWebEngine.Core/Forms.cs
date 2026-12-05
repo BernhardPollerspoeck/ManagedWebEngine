@@ -204,6 +204,11 @@ internal static class Forms
     /// <summary>The option's value: its value attribute, else its text with white space stripped and collapsed.</summary>
     public static string OptionValue(Element option) => FormValidation.OptionValue(option);
 
+    /// <summary>The label of an option (HTML 4.10.10): the label attribute if it is not empty, else its text, white space collapsed.</summary>
+    public static string OptionLabel(Element option) => option.GetAttribute("label") is { Length: > 0 } label
+        ? label
+        : string.Join(' ', (option.TextContent ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     /// <summary>The reset algorithm of every control of the form (HTML 4.10.21.4): back to the attributes and the text.</summary>
     public static void Reset(Element form)
     {

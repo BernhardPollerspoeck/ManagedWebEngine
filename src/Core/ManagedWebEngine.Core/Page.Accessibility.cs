@@ -64,6 +64,90 @@ internal sealed partial class Page
         }
     }
 
+    /// <summary>
+    /// Chooses options of the select of a node of the last published tree as a user does (<see cref="SelectOptions"/>): each
+    /// choice is an option's value or else its label; a single select takes one choice, a multiple select exactly the options
+    /// chosen. If the selection changed, <c>input</c> and <c>change</c> fire at the select. Answers with
+    /// <see cref="OptionsSelected"/>; nothing changes when it carries an error.
+    /// </summary>
+    public void ChooseOptions(SelectOptions request)
+    {
+        Publish(new OptionsSelected(_id, request.RequestId, ChooseOptions(request.Node, request.Choices)));
+    }
+
+    private string? ChooseOptions(int nodeId, OptionChoice[] choices)
+    {
+        if (!_accessibilityTargets.TryGetValue(nodeId, out var target) || !target.IsConnected)
+        {
+            return "The node is no longer on the page.";
+        }
+
+        if (target is not Element { IsHtml: true, LocalName: "select" } select)
+        {
+            return "The node is not a select.";
+        }
+
+        if (Forms.IsDisabled(select))
+        {
+            return "The select is disabled.";
+        }
+
+        var multiple = select.HasAttribute("multiple");
+        if (!multiple && choices.Length != 1)
+        {
+            return "A select without multiple takes exactly one option.";
+        }
+
+        var options = Forms.Options(select);
+        var chosen = new List<Element>();
+        foreach (var choice in choices)
+        {
+            var text = choice.Text;
+            var option = options.FirstOrDefault(o => Forms.OptionValue(o) == text) ?? options.FirstOrDefault(o => Forms.OptionLabel(o) == text);
+            if (option is null)
+            {
+                return $"No option has the value or label \"{text}\".";
+            }
+
+            if (Forms.IsDisabled(option))
+            {
+                return $"The option \"{text}\" is disabled.";
+            }
+
+            if (!chosen.Contains(option))
+            {
+                chosen.Add(option);
+            }
+        }
+
+        Forms.SelectStateOf(select);
+        var before = options.Select(o => o.FormState!.Selected).ToArray();
+        if (chosen.Count == 0)
+        {
+            foreach (var option in options)
+            {
+                option.FormState!.Selected = false;
+            }
+        }
+        else
+        {
+            Forms.SelectOption(select, chosen[0]);
+            foreach (var option in chosen.Skip(1))
+            {
+                Forms.SelectOption(select, option, add: true);
+            }
+        }
+
+        if (!options.Select(o => o.FormState!.Selected).SequenceEqual(before))
+        {
+            UserChanged(select);
+            select.DispatchEvent(new Event("input") { Bubbles = true, Composed = true, IsTrusted = true });
+            select.DispatchEvent(new Event("change") { Bubbles = true, IsTrusted = true });
+        }
+
+        return null;
+    }
+
     // The focus moves to an element of the top-level document (if focusable), which becomes the focused context; a text
     // field's caret starts blinking.
     private void FocusTopElement(Element element, bool visible)

@@ -184,6 +184,25 @@ public sealed class MessageSerializabilityTests
             new AccessibilityTreeChanged(new PageId(1), [Node()], [4]));
     }
 
+    [Fact]
+    public void Select_options_compares_its_choices_by_content_and_travels_over_the_wire()
+    {
+        SelectOptions Request(params string[] choices) => new(new PageId(1), 5, 9, [.. choices.Select(c => new OptionChoice(c))]);
+
+        Assert.Equal(Request("a", "Beta"), Request("a", "Beta"));
+        Assert.NotEqual(Request("a", "Beta"), Request("a"));
+        Assert.NotEqual(Request("a"), Request("b"));
+
+        var json = IpcSerializer.Serialize(Request("a", "Beta"));
+        Assert.Contains("\"$type\":\"SelectOptions\"", System.Text.Encoding.UTF8.GetString(json), StringComparison.Ordinal);
+        Assert.Equal(Request("a", "Beta"), IpcSerializer.DeserializeHostMessage(json));
+
+        var answer = new OptionsSelected(new PageId(1), 5, "The select is disabled.");
+        Assert.Equal(answer, IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(answer)));
+        var ok = new OptionsSelected(new PageId(1), 5, null);
+        Assert.Equal(ok, IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(ok)));
+    }
+
     private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
 
     // int, long, float, bool, string, enums of Host.Abstractions, byte[], int[] (ids), other plain records of Host.Abstractions and

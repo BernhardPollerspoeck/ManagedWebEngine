@@ -1447,6 +1447,7 @@ public abstract record EngineMessage(PageId Page);
 | `GetPageText` | `Page`, `long RequestId` | Asks for the page as text; the engine answers with `PageText` and the same `RequestId` (#1161). |
 | `GetAccessibilityTree` | `Page`, `long RequestId` | Asks for the accessibility tree; the engine answers with `AccessibilityTree` and the same `RequestId`, and from then on sends `AccessibilityTreeChanged` (#1207). |
 | `PerformAccessibilityAction` | `Page`, `int Node`, `AccessibilityAction Action` (Focus, Click, ScrollIntoView) | An action on a node of the tree; unknown ids are ignored; the effects come as the usual messages (#1207). |
+| `SelectOptions` | `Page`, `long RequestId`, `int Node`, `OptionChoice[] Choices` (`OptionChoice(string Text)`) | Chooses options of the select node as a user does: each choice is an option's value or else its label; a single select takes one, a multiple select exactly the options chosen. The engine fires `input` and `change` at the select if its selection changed and answers with `OptionsSelected` and the same `RequestId` (#1248). |
 | `FrameAck` | `Page`, `long FrameId` | The host is done with the frame's buffer; the engine may reuse it and may send the next frame. |
 
 ### 5.2 Engine to host
@@ -1463,6 +1464,7 @@ public abstract record EngineMessage(PageId Page);
 | `PageText` | `Page`, `long RequestId`, `string Title`, `string Url`, `string Text`, `PageTextLink[] Links` | The answer to `GetPageText`, read from the fragments of the last frame: the rendered, visible text in reading order, one paragraph per block container, headings marked `#` to `######` by level, each link marked `[n] ` before its text. `PageTextLink(int Index, string Text, string Href, float X, float Y, float Width, float Height)`: Index from 1, Href resolved against the base URL, bounds in document CSS px (union of the link's fragments). All empty without a document (#1161). |
 | `AccessibilityTree` | `Page`, `long RequestId`, `AccessibilityNode[] Nodes` | The answer to `GetAccessibilityTree`: every node in tree order (parent before children), the document node first; empty without a document (#1207). |
 | `AccessibilityTreeChanged` | `Page`, `AccessibilityNode[] Changed`, `int[] Removed` | The new and changed nodes and the ids of the removed ones since the last tree or update; at most once per frame, only after the host asked for the tree (#1207). |
+| `OptionsSelected` | `Page`, `long RequestId`, `string? Error` | The answer to `SelectOptions`: `Error` is null when the options were chosen, else why nothing changed (no select, disabled select or option, no option for a choice, not exactly one choice for a single select) (#1248). |
 | `EngineFault` | `Page`, `string Message` | An unexpected error inside the engine for this page (bug), so the host can show it instead of hanging. |
 | `PageCrashed` | `Page`, `PageCrashReason Reason` (Exited, Unresponsive), `string Message` | The page's renderer process died or missed its heartbeat (then it is ended); only this page is gone, until the host sends `Reload` or `Navigate`, which starts a new renderer for it (#1214, see 9.33). |
 
