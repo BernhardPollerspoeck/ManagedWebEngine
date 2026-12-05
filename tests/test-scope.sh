@@ -229,3 +229,20 @@ else
     scope_reason="${#changed_files[@]} changed paths"
   fi
 fi
+
+# Test projects that need Windows (the WinForms web view and its sample window, #1264): they build here (with
+# EnableWindowsTargeting), but their tests need the Windows desktop runtime. tests/run-autotest.sh builds the ones the
+# changed paths reach (all of them in a full run) and leaves them out of the test run by name; the Windows job of
+# ci/github-actions/ci.yml runs them. Sets windows_tests_built and takes them out of selected_tests and all_test_projects.
+windows_only_tests=(tests/ManagedWebEngine.Host.WinForms.Tests/ManagedWebEngine.Host.WinForms.Tests.csproj)
+windows_tests_built=()
+kept=()
+for csproj in "${selected_tests[@]}"; do
+  if [[ " ${windows_only_tests[*]} " == *" $csproj "* ]]; then windows_tests_built+=("$csproj"); else kept+=("$csproj"); fi
+done
+selected_tests=("${kept[@]}")
+kept=()
+for csproj in "${all_test_projects[@]}"; do
+  [[ " ${windows_only_tests[*]} " == *" $csproj "* ]] || kept+=("$csproj")
+done
+all_test_projects=("${kept[@]}")

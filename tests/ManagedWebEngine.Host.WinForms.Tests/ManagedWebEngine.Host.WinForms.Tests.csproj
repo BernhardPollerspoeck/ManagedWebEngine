@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The WinForms web view and sample window: Windows-only. It builds in the Linux container (EnableWindowsTargeting), but
+    its tests need the Windows desktop runtime, so tests/run-autotest.sh leaves it out by name on Linux and the Windows job
+    of ci/github-actions/ci.yml runs it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.WinForms.Demo\ManagedWebEngine.Host.WinForms.Demo.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+  </ItemGroup>
+</Project>

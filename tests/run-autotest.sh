@@ -39,7 +39,11 @@ source tests/test-scope.sh
 # selected test projects, the headless host and the runners of the steps that run.
 to_root=$(realpath --relative-to="$results" .)
 if [ "$scope_mode" = "full" ]; then
-  solution=ManagedWebEngine.slnx
+  # The whole solution without the Windows-only test projects (tests/test-scope.sh: built on their own below, run in the
+  # Windows CI job).
+  solution="$results/full.slnx"
+  to_root=$(realpath --relative-to="$results" .)
+  grep -v -F -f <(printf '%s\n' "${windows_only_tests[@]}") ManagedWebEngine.slnx | sed "s#Path=\"#Path=\"$to_root/#" > "$solution"
 else
   solution="$results/selected.slnx"
   {
@@ -70,7 +74,9 @@ fi
 wpf_tests=tests/ManagedWebEngine.Host.Wpf.Tests/ManagedWebEngine.Host.Wpf.Tests.csproj
 test_solution="$results/test.slnx"
 if [ "$scope_mode" = "full" ]; then
-  sed -E "s#Path=\"([^\"]*)\"#Path=\"$to_root/\1\"#" ManagedWebEngine.slnx | grep -v "ManagedWebEngine.Host.Wpf.Tests.csproj" > "$test_solution"
+  # The Windows-only test projects (tests/test-scope.sh) are left out here too.
+  sed -E "s#Path=\"([^\"]*)\"#Path=\"$to_root/\1\"#" ManagedWebEngine.slnx | grep -v "ManagedWebEngine.Host.Wpf.Tests.csproj" \
+    | grep -v -F -f <(printf '%s\n' "${windows_only_tests[@]}") > "$test_solution"
 else
   grep -v "ManagedWebEngine.Host.Wpf.Tests.csproj" "$solution" > "$test_solution"
 fi
@@ -83,6 +89,11 @@ done
 phase_begin "Build (Release)"
 dotnet build "$solution" -c Release -v quiet 2>&1 | tee "$results/build.log"
 build_status=${PIPESTATUS[0]}
+# The Windows-only test projects (the WinForms web view, #1264) build here too; their tests run in the Windows CI job.
+for project in "${windows_tests_built[@]}"; do
+  dotnet build "$project" -c Release -v quiet 2>&1 | tee -a "$results/build.log"
+  if [ "${PIPESTATUS[0]}" -ne 0 ] && [ "$build_status" -eq 0 ]; then build_status=1; fi
+done
 phase_end
 # Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
@@ -540,6 +551,9 @@ report="$results/report.md"
   fi
   if [[ " ${selected_tests[*]} " == *" $wpf_tests "* ]]; then
     echo "Left out by name: the project \`ManagedWebEngine.Host.Wpf.Tests\` (the WPF web view and sample window: control logic, input mapping with the IME, automation peers, the screenshot \`screenshots/wpf/start-page.png\`): WPF needs Windows. It is built here (\`EnableWindowsTargeting\`) but its tests run only in the Windows job of \`ci/github-actions/ci.yml\`."
+  fi
+  if [ ${#windows_tests_built[@]} -gt 0 ]; then
+    echo "Left out by name: \`ManagedWebEngine.Host.WinForms.Tests\` (the WinForms web view and its sample window, #1264: input and IME mapping, the crash page, the accessible objects, the screenshot \`screenshots/winforms/start-page.png\`): WinForms needs the Windows desktop runtime. The control, the sample and the tests are built here (\`EnableWindowsTargeting\`); the tests run in the Windows job of \`ci/github-actions/ci.yml\`."
   fi
   echo "Left out by name: \`MediaFoundationBackendContractTests\` (Contracts.Tests): the Media Foundation media backend needs Windows (Media Foundation, Direct3D 11, the H.264 sink writer of its test video); it runs in the Windows job of \`ci/github-actions/ci.yml\`."
   if [ -n "$webgpu_adapter" ]; then

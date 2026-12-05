@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- WinForms is Windows-only; EnableWindowsTargeting lets it build in the Linux container too (its tests run on Windows). -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>ManagedWebEngine.Host.WinForms</RootNamespace>
+    <Description>The WinForms web view control of ManagedWebEngine: shows a page of an engine connection the host passes in, with navigation, back/forward history, events, zoom, IME text input, the crash page and screen readers (accessible objects of the page's accessibility tree).</Description>
+    <PackageTags>browser;web-engine;webview;winforms</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.WinForms.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's own README instead of the repository's. -->
+    <None Remove="$(MSBuildThisFileDirectory)..\..\..\README.md" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <!-- The framework-neutral core: the control is its WinForms wrapper (input, drawing, accessible objects). -->
+    <ProjectReference Include="..\ManagedWebEngine.Host.Core\ManagedWebEngine.Host.Core.csproj" />
+    <!-- The URL check contract: WebView.UrlCheck hands the host's check to its composition root (#1194). -->
+    <ProjectReference Include="..\..\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />
+  </ItemGroup>
+</Project>
