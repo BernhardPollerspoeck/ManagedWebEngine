@@ -46,7 +46,9 @@ public sealed class FileInputScreenshotTests : IDisposable
 
     private async Task<byte[]> ChooseImageAsync(IEngineConnection connection)
     {
-        var cancellation = TestContext.Current.CancellationToken;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        var cancellation = timeout.Token;
         var image = Path.Combine(_folder, "red.bmp");
         await File.WriteAllBytesAsync(image, RedBitmap(16, 16), cancellation);
         var url = new Uri(Path.Combine(RepositoryRoot(), "tests", "reference-pages", "forms-input", "file-input.html")).AbsoluteUri;
@@ -59,22 +61,46 @@ public sealed class FileInputScreenshotTests : IDisposable
         await connection.SendAsync(Pointer(page, PointerAction.Down, PhotoX, PhotoY, MouseButton.Left, MouseButtons.Left), cancellation);
         await connection.SendAsync(Pointer(page, PointerAction.Up, PhotoX, PhotoY, MouseButton.Left, MouseButtons.None), cancellation);
         FilePickerRequested? request = null;
-        await NextFrameAfterAsync(connection, messages, page, m => (request ??= m as FilePickerRequested) is not null);
-        Assert.Equal([new FileAcceptToken("image/*")], request!.Accept);
-        await connection.SendAsync(new FilesChosen(page, request.RequestId, [new ChosenFile(image)]), cancellation);
-
-        // The file is read, then FileReader and the image load run in later tasks: frames until the preview is red.
-        for (var attempt = 0; attempt < 200; attempt++)
+        while (request is null && await messages.MoveNextAsync())
         {
-            var png = await FrameAfterSyncAsync(connection, messages, page);
-            if (PngReader.Read(png).Pixel(PreviewX, PreviewY) is (255, 0, 0, _))
+            switch (messages.Current)
             {
-                return png;
+                case FilePickerRequested picker:
+                    request = picker;
+                    break;
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellation);
+                    break;
+                case EngineFault fault:
+                    Assert.Fail(fault.Message);
+                    break;
             }
         }
 
-        Assert.Fail("The preview of the chosen image never appeared.");
-        return [];
+        Assert.NotNull(request);
+        Assert.Equal([new FileAcceptToken("image/*")], request.Accept);
+        await connection.SendAsync(new FilesChosen(page, request.RequestId, [new ChosenFile(image)]), cancellation);
+
+        // The file is read, then FileReader and the image load run in later tasks: each of them brings a frame, the last one
+        // shows the preview.
+        while (await messages.MoveNextAsync())
+        {
+            if (messages.Current is FrameReady frame && frame.Page == page)
+            {
+                var png = PngEncoder.Encode(connection.Frames.GetPixels(frame.Buffer), frame.Width, frame.Height, frame.Buffer.Stride);
+                await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellation);
+                if (PngReader.Read(png).Pixel(PreviewX, PreviewY) is (255, 0, 0, _))
+                {
+                    return png;
+                }
+            }
+            else if (messages.Current is EngineFault fault)
+            {
+                Assert.Fail(fault.Message);
+            }
+        }
+
+        throw new InvalidOperationException("The engine stopped before the preview.");
     }
 
     // A 24-bit BMP of one red colour (rows bottom-up, each padded to four bytes).
