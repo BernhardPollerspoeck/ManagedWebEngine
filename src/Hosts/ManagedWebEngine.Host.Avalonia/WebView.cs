@@ -99,6 +99,8 @@ public sealed class WebView : Control
         Core.NavigationFailed += (_, e) => NavigationFailed?.Invoke(this, e);
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
+        Core.NewWindowRequested += (_, e) => NewWindowRequested?.Invoke(this, e);
+        Core.WindowCloseRequested += (_, e) => WindowCloseRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
@@ -119,6 +121,15 @@ public sealed class WebView : Control
 
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
+
+    /// <summary>
+    /// The page asks for a new window (#1270), see <see cref="WebViewCore.NewWindowRequested"/>: set
+    /// <see cref="WebViewNewWindowRequestedEventArgs.NewWindow"/> to the <see cref="Core"/> of a new web view to open it.
+    /// </summary>
+    public event EventHandler<WebViewNewWindowRequestedEventArgs>? NewWindowRequested;
+
+    /// <summary>A script closed its window (#1270), see <see cref="WebViewCore.WindowCloseRequested"/>.</summary>
+    public event EventHandler? WindowCloseRequested;
 
     /// <summary>
     /// "Continue anyway" was clicked on the engine's warning page for a URL the URL check flagged; unless a handler sets

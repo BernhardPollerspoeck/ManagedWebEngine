@@ -141,6 +141,58 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task A_new_window_without_a_handler_is_declined()
+    {
+        await using var harness = CoreHarness.Start();
+
+        harness.Deliver(new NewWindowRequested(Page, 7, "https://start.test/popup", "", default, false, true));
+
+        Assert.Equal(new DeclineNewWindow(Page, 7), harness.Engine.Sent.OfType<DeclineNewWindow>().Single());
+        Assert.Equal(["https://start.test/"], harness.Core.History.Entries);
+    }
+
+    [Fact]
+    public async Task A_new_window_from_a_handler_gets_its_own_page_with_the_opener_and_its_messages()
+    {
+        await using var harness = CoreHarness.Start();
+        var popup = new WebViewCore(harness.Context);
+        WebViewNewWindowRequestedEventArgs? asked = null;
+        harness.Core.NewWindowRequested += (_, e) =>
+        {
+            asked = e;
+            e.NewWindow = popup;
+        };
+        var closeRequested = 0;
+        popup.WindowCloseRequested += (_, _) => closeRequested++;
+
+        harness.Deliver(new NewWindowRequested(Page, 3, "https://start.test/login", "auth", new WindowFeatures(null, null, 480, 600, true),
+            false, true, "POST", [1, 2], "text/plain"));
+        popup.StartReading();
+        popup.SetViewport(480, 600, 1);
+        harness.Pump(() => harness.Engine.Sent.OfType<Navigate>().Any(n => n.Page == popup.Page));
+
+        Assert.Equal("auth", asked!.Name);
+        Assert.Equal(480, asked.Features.Width);
+        Assert.NotEqual(Page, popup.Page);
+        var create = harness.Engine.Sent.OfType<CreatePage>().Single(c => c.Page == popup.Page);
+        Assert.Equal((Page, 3L), (create.Opener, create.OpenerRequest));
+        var navigate = harness.Engine.Sent.OfType<Navigate>().Single(n => n.Page == popup.Page);
+        Assert.Equal(("https://start.test/login", "POST"), (navigate.Url, navigate.Method));
+        Assert.Empty(harness.Engine.Sent.OfType<DeclineNewWindow>());
+
+        // The opener's core reads the connection and passes the popup's messages on.
+        harness.Engine.Deliver(new TitleChanged(popup.Page, "Sign in"));
+        harness.Engine.Deliver(new WindowCloseRequested(popup.Page));
+        harness.Pump(() => closeRequested == 1);
+        Assert.Equal("Sign in", popup.Title);
+        Assert.Equal(string.Empty, harness.Core.Title);
+        Assert.Equal(1, closeRequested);
+
+        popup.ClosePage();
+        harness.Pump(() => harness.Engine.Sent.OfType<ClosePage>().Any(c => c.Page == popup.Page));
+    }
+
+    [Fact]
     public async Task Continue_anyway_on_the_warning_page_goes_on_unless_a_handler_takes_it()
     {
         await using var harness = CoreHarness.Start();

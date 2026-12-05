@@ -82,3 +82,31 @@ public sealed class WebViewClipboardEventArgs(string text) : EventArgs
 {
     public string Text { get; } = text;
 }
+
+/// <summary>
+/// The page asks for a new window (#1270): <c>window.open</c>, or a link or form with a target of another window. A handler
+/// that opens one sets <see cref="NewWindow"/> to a new web view core (of any wrapper, not shown yet): the core takes it over
+/// on the same connection (a page id of its own, the opener, the navigation to <see cref="Url"/>) and passes it its page's
+/// messages. Left null, the request is declined and the page's popup reports <c>closed</c>.
+/// </summary>
+public sealed class WebViewNewWindowRequestedEventArgs(string url, string name, WindowFeatures features, bool noOpener, bool userGesture)
+    : EventArgs
+{
+    /// <summary>The absolute URL the new window loads ("about:blank" for none).</summary>
+    public string Url { get; } = url;
+
+    /// <summary>The window's name ("" for <c>_blank</c>).</summary>
+    public string Name { get; } = name;
+
+    /// <summary>The size and position the page asked for, in CSS px (null: not given).</summary>
+    public WindowFeatures Features { get; } = features;
+
+    /// <summary>The new window has no <c>window.opener</c>.</summary>
+    public bool NoOpener { get; } = noOpener;
+
+    /// <summary>The request came from a click or key press (the engine blocks popups without one).</summary>
+    public bool UserGesture { get; } = userGesture;
+
+    /// <summary>The core of the new window; null declines it.</summary>
+    public WebViewCore? NewWindow { get; set; }
+}
