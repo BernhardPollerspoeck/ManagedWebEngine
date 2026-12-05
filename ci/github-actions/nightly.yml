@@ -1,5 +1,6 @@
 # Nightly run of the automated test suite with its conformance numbers (html5lib tree-construction, WPT reftests, every
-# WPT testharness.js page, test262), Speedometer 3 in the engine and in Playwright's Chromium
+# WPT testharness.js page, test262), Speedometer 3 in the engine and in Playwright's Chromium, the real-site check (the
+# sites of tests/real-sites.txt in both, side by side)
 # and their curve over time (conformance history, from the git history of the baseline files), kept as a downloadable
 # artifact. No secrets, nothing is published.
 name: Nightly conformance
@@ -33,14 +34,15 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
-      # Speedometer's comparison browser: Playwright's Chromium (headless shell) of the Microsoft.Playwright version the
-      # Speedometer program references. Downloaded here, before the run; the run itself needs no network.
-      - name: Install Playwright's Chromium for Speedometer
+      # The comparison browser of Speedometer and the real-site check: Playwright's Chromium (headless shell) of the
+      # Microsoft.Playwright version both programs reference (central, Directory.Packages.props). Downloaded here, before
+      # the run; only the real-site check uses the network during the run.
+      - name: Install Playwright's Chromium for Speedometer and the real-site check
         run: |
           dotnet build tests/ManagedWebEngine.Benchmarks.Speedometer -c Release
           pwsh tests/ManagedWebEngine.Benchmarks.Speedometer/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
-      - name: Run tests/run-autotest.sh with test262, every WPT reftest and testharness.js page and Speedometer
-        run: tests/run-autotest.sh --test262 --wpt-all --wpt-testharness-all --speedometer artifacts/autotest
+      - name: Run tests/run-autotest.sh with test262, every WPT reftest and testharness.js page, Speedometer and the real sites
+        run: tests/run-autotest.sh --test262 --wpt-all --wpt-testharness-all --speedometer --real-sites artifacts/autotest
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7
