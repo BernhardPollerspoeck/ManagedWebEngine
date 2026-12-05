@@ -81,7 +81,8 @@ public static class AccessibleNames
                     ? AccessibilityTreeBuilder.Collapse(SelectedOptions(element).FirstOrDefault()?.TextContent ?? "")
                     : "";
             case "slider" or "spinbutton" or "progressbar" or "meter" or "scrollbar":
-                return element.GetAttribute("aria-valuetext") ?? element.GetAttribute("aria-valuenow")
+                return (element.GetAttribute("aria-valuetext") ?? element.Internals?.Aria("aria-valuetext"))
+                    ?? (element.GetAttribute("aria-valuenow") ?? element.Internals?.Aria("aria-valuenow"))
                     ?? element.GetAttribute("value") ?? string.Empty;
             default:
                 return string.Empty;
@@ -154,7 +155,7 @@ public static class AccessibleNames
         }
 
         // 2D: aria-label.
-        if (element.GetAttribute("aria-label") is { } label && !string.IsNullOrWhiteSpace(label))
+        if ((element.GetAttribute("aria-label") ?? element.Internals?.Aria("aria-label")) is { } label && !string.IsNullOrWhiteSpace(label))
         {
             return label;
         }
@@ -212,6 +213,12 @@ public static class AccessibleNames
         if (!element.IsHtml)
         {
             return null;
+        }
+
+        // A form-associated custom element is labelable: its label elements name it (#1307).
+        if (FormValidation.IsFormAssociatedCustomElement(element))
+        {
+            return recursion ? null : NonEmpty(Labels(element, root));
         }
 
         switch (element.LocalName)

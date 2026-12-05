@@ -36,6 +36,14 @@ public static class FormValidation
         element.IsHtml && (element.LocalName == "textarea"
             || (element.LocalName == "input" && !NonTextTypes.Contains(InputType(element))));
 
+    /// <summary>
+    /// A form-associated custom element (HTML 4.13.7, #1307): an autonomous custom element whose definition is
+    /// form-associated, while its constructor runs for an upgrade and once it ran.
+    /// </summary>
+    public static bool IsFormAssociatedCustomElement(Element element) =>
+        element.Internals is { FormAssociated: true }
+        && element.CustomElementState is CustomElementState.Custom or CustomElementState.Precustomized;
+
     /// <summary>A select shown as a drop-down box: neither multiple nor a size above 1.</summary>
     public static bool IsDropDown(Element select) => !select.HasAttribute("multiple")
         && !(int.TryParse(select.GetAttribute("size")?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var size) && size > 1);
@@ -134,6 +142,22 @@ public static class FormValidation
         return null;
     }
 
+    /// <summary>The control a label labels (HTML 4.10.4): the element its for attribute names, else its first labelable descendant.</summary>
+    public static Element? LabeledControl(Element label)
+    {
+        if (label.GetAttribute("for") is { } id)
+        {
+            return FindById(label.NodeDocument, id) is { } target && IsLabelable(target) ? target : null;
+        }
+
+        return Descendants(label).FirstOrDefault(IsLabelable);
+    }
+
+    /// <summary>A labelable element: button, input other than hidden, select, textarea and form-associated custom elements (#1307).</summary>
+    public static bool IsLabelable(Element element) => element.IsHtml
+        && (element.LocalName is "select" or "textarea" or "button" || element.LocalName == "input" && InputType(element) != "hidden"
+            || IsFormAssociatedCustomElement(element));
+
     /// <summary>The radio button group (HTML 4.10.5.1.18): radio buttons with the same non-empty name and form owner.</summary>
     public static List<Element> RadioGroup(Element radio)
     {
@@ -191,6 +215,12 @@ public static class FormValidation
         if (IsDisabled(control) || control.HasAttribute("readonly") && control.LocalName != "select")
         {
             return null;
+        }
+
+        // A form-associated custom element is invalid while a flag of its setValidity is set; its message may be empty.
+        if (IsFormAssociatedCustomElement(control))
+        {
+            return control.Internals!.Validity == ValidityFlags.None ? null : control.Internals.ValidationMessage;
         }
 
         var required = control.HasAttribute("required");
