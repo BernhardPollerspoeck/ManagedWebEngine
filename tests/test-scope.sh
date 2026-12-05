@@ -184,10 +184,11 @@ else
       { scope_reaches "$html5lib_project" || scope_touches tests/data/html5lib-tests; } && run_html5lib=1 || run_html5lib=0
     fi
     # The render step on a ticket branch (ticket and narrow alike, #1282): only the feature folders of changed reference
-    # pages, every page only when the comparison runner itself changes. An engine change that breaks another reference
-    # page shows up in the review package's full run, which renders and compares every page.
+    # pages, every page only when the comparison runner itself changes (its folder or the WPT runner's pixel comparison
+    # files it links in). An engine change that breaks another reference page shows up in the review package's full run,
+    # which renders and compares every page.
     render_all=0
-    scope_touches "$(dirname "$compare_project")" && render_all=1
+    scope_reaches "$compare_project" direct && render_all=1
     if [ "$render_all" -eq 1 ]; then
       run_render=1
     else
