@@ -123,13 +123,15 @@ public sealed class NetworkEventTests
             return m is LoadStateChanged { State: LoadState.Complete } complete && complete.Navigation == new NavigationId(2);
         });
 
+        // The page's icon request (#1298) pauses too, but whether before or after the load event is not part of this test.
+        paused.RemoveAll(p => p.Url.EndsWith("/favicon.ico", StringComparison.Ordinal));
         Assert.Equal([server.Url("/page"), server.Url("/site.css"), "http://127.0.0.1:1/gone.png", server.Url("/missing.png")],
             paused.Select(p => p.Url));
         Assert.Equal(NetworkResourceType.Stylesheet, paused[1].Type);
         lock (server.Received)
         {
             // Only the continued document went out, with the host's header and the extra one, but the engine's own User-Agent.
-            var document = Assert.Single(server.Received, r => r.Target != "/");
+            var document = Assert.Single(server.Received, r => r.Target is not ("/" or "/favicon.ico"));
             Assert.Equal("/page", document.Target);
             Assert.Contains(new KeyValuePair<string, string>("X-Routed", "yes"), document.Headers);
             Assert.Contains(new KeyValuePair<string, string>("X-Extra", "1"), document.Headers);
@@ -140,7 +142,8 @@ public sealed class NetworkEventTests
         await session.SendAsync(new SetRequestInterception(Id, false));
         await session.SendAsync(new Navigate(Id, new NavigationId(3), server.Url("/page")));
         var more = await session.ReadUntilAsync<EngineMessage>(m =>
-            m is RequestPaused || m is LoadStateChanged { State: LoadState.Complete } complete && complete.Navigation == new NavigationId(3));
+            m is RequestPaused { Url: var url } && !url.EndsWith("/favicon.ico", StringComparison.Ordinal)
+            || m is LoadStateChanged { State: LoadState.Complete } complete && complete.Navigation == new NavigationId(3));
         Assert.IsType<LoadStateChanged>(more);
     }
 }
