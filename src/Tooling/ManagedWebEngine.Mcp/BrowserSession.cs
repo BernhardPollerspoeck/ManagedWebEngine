@@ -260,9 +260,9 @@ internal sealed class BrowserSession : IAsyncDisposable
                     target = _clickedLink;
                 }
 
-                if (await FollowNewWindowAsync(cancellationToken) is { } opened)
+                if (await FollowNewWindowAsync(cancellationToken) is { } openedByNode)
                 {
-                    return $"Clicked {Describe(node)}. {opened}";
+                    return $"Clicked {Describe(node)}. {openedByNode}";
                 }
 
                 return target is null

@@ -27,6 +27,7 @@ public sealed class WebViewCore
     private readonly List<WebViewCore> _popups = [];
     private WebViewCore? _openerCore;
     private (PageId Page, long Request)? _opener;
+    private bool _pageClosed;
     private (int Width, int Height, float Scale) _reportedViewport;
     private (double Width, double Height, double Scale) _view = (0, 0, 1);
     private float _documentHeight;
@@ -227,7 +228,7 @@ public sealed class WebViewCore
     public void StartReading()
     {
         _context ??= SynchronizationContext.Current;
-        if (_reading is null && _openerCore is null && _connection is { } connection)
+        if (_reading is null && _openerCore is null && !_pageClosed && _connection is { } connection)
         {
             _reading = new CancellationTokenSource();
             _ = ReadAsync(connection, _reading.Token);
@@ -374,12 +375,14 @@ public sealed class WebViewCore
     /// </summary>
     public void ClosePage()
     {
-        if (IsPageCreated)
+        if (IsPageCreated && !_pageClosed)
         {
             Send(new Host.ClosePage(_page));
-            IsPageCreated = false;
         }
 
+        // The view stays without a page: no new page, no reading.
+        _pageClosed = true;
+        StopReading();
         _openerCore?._popups.Remove(this);
         _openerCore = null;
     }
@@ -718,7 +721,7 @@ public sealed class WebViewCore
         var width = (int)Math.Ceiling(_view.Width * scale);
         var height = (int)Math.Ceiling(_view.Height * scale);
         var viewport = (width, height, (float)(scale * _zoomFactor));
-        if (_connection is null || width <= 0 || height <= 0 || viewport == _reportedViewport)
+        if (_connection is null || _pageClosed || width <= 0 || height <= 0 || viewport == _reportedViewport)
         {
             return;
         }
