@@ -135,6 +135,19 @@ internal static class CdpRuntime
                 await CallOnNodeAsync(target, parameters, ScrollIntoViewFunction, byValue: true, null).ConfigureAwait(false);
                 return [];
 
+            case "DOM.setFileInputFiles":
+                // Playwright's setInputFiles (#1273): an open file chooser gets the files; otherwise the input is focused and
+                // activated by Enter, and the target answers its request for files with them.
+                var files = (parameters["files"] as JsonArray ?? throw new CdpException(ServerError, "Invalid parameters: files"))
+                    .Select(file => Path.GetFullPath(file!.GetValue<string>())).ToArray();
+                if (!target.AnswerFileChooser(files))
+                {
+                    await CallOnNodeAsync(target, parameters, FocusFileInputFunction, byValue: true, null).ConfigureAwait(false);
+                    await target.ChooseFilesAsync(files).ConfigureAwait(false);
+                }
+
+                return [];
+
             case "DOM.querySelector":
                 var selector = CdpClient.RequiredString(parameters, "selector");
                 var found = await CallOnNodeAsync(target, parameters, "function(selector) { return this.querySelector(selector); }",
@@ -271,6 +284,13 @@ internal static class CdpRuntime
 
         return result.Result!.Value;
     }
+
+    private const string FocusFileInputFunction = """
+        function() {
+          if (this.localName !== 'input' || String(this.type).toLowerCase() !== 'file') throw new Error('Node is not a file input element');
+          this.focus();
+        }
+        """;
 
     private const string DescribeNodeFunction = """
         function() {

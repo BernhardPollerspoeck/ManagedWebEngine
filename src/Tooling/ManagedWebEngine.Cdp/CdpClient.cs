@@ -406,7 +406,16 @@ internal sealed class CdpClient
 
             // Calls of Playwright's and Puppeteer's page set-up that change nothing here (no overrides, no interception,
             // no auxiliary targets): they succeed, as in Chrome.
-            case "Page.setLifecycleEventsEnabled" or "Page.setInterceptFileChooserDialog" or "Page.setBypassCSP" or "Page.bringToFront"
+            case "Page.setInterceptFileChooserDialog":
+                // While on, a file input's request for files waits for DOM.setFileInputFiles after Page.fileChooserOpened (#1273).
+                lock (_browser.Gate)
+                {
+                    session.Target.InterceptFileChooser = parameters["enabled"]?.GetValue<bool>() == true;
+                }
+
+                return [];
+
+            case "Page.setLifecycleEventsEnabled" or "Page.setBypassCSP" or "Page.bringToFront"
                 or "Page.setDownloadBehavior" or "Page.setFontFamilies" or "Page.setAdBlockingEnabled" or "Page.disable"
                 or "Target.setAutoAttach" or "Log.enable" or "Log.disable" or "Network.enable" or "Network.disable"
                 or "Network.setCacheDisabled" or "Network.setExtraHTTPHeaders" or "Network.setUserAgentOverride"

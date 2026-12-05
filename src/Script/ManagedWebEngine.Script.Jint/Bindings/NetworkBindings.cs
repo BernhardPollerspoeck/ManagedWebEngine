@@ -44,6 +44,7 @@ internal sealed class NetworkBindings
         native.Set("openWebSocket", Function("openWebSocket", OpenWebSocket));
         native.Set("openStream", Function("openStream", OpenStream));
         native.Set("inputFiles", Function("inputFiles", InputFiles));
+        native.Set("setInputFiles", Function("setInputFiles", SetInputFiles));
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
     }
@@ -325,6 +326,26 @@ internal sealed class NetworkBindings
         var entries = files.Select(file => (JsValue)new JsArray(_engine,
             [file.Name, file.Type, file.LastModified, Binary(file.Bytes), file.RelativePath])).ToArray();
         return new JsArray(_engine, [stamp, new JsArray(_engine, entries)]);
+    }
+
+    /// <summary>setInputFiles(input, [[name, type, lastModified, bytes, relativePath], ...]): the files of a FileList a script assigned.</summary>
+    private JsValue SetInputFiles(JsValue thisValue, JsValue[] args)
+    {
+        if (args.Length < 2 || args[0] is not NodeWrapper { Node: Dom.Element input } || args[1] is not JsArray entries)
+        {
+            return JsValue.Undefined;
+        }
+
+        var files = new List<Dom.SelectedFile>();
+        foreach (var entry in entries)
+        {
+            var file = (JsArray)entry;
+            files.Add(new Dom.SelectedFile(TypeConverter.ToString(file[0]), TypeConverter.ToString(file[1]), (long)TypeConverter.ToNumber(file[2]),
+                FromBinary(TypeConverter.ToString(file[3])), TypeConverter.ToString(file[4])));
+        }
+
+        input.GetOrCreateFormState(string.Empty).Files = files;
+        return JsValue.Undefined;
     }
 
     private static string Binary(byte[] bytes) => Encoding.Latin1.GetString(bytes);
@@ -1482,8 +1503,36 @@ internal sealed class NetworkBindings
                 inputLists.set(this, { stamp: fresh ? fresh[0] : 0, list });
                 return list;
               },
+              set(value) {
+                // HTML: setting files to a FileList (e.g. of a DataTransfer) replaces the chosen files; null is ignored.
+                if (String(this.type).toLowerCase() !== 'file' || value === null) return;
+                if (!(value instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': The provided value is not of type 'FileList'.");
+                native.setInputFiles(this, S(value).files.map((file) => [file.name, file.type, file.lastModified, bytesToBin(blobBytes.get(file)), file.webkitRelativePath]));
+              },
               enumerable: true, configurable: true,
             });
+          }
+          // DataTransfer as far as files go (#1273): items.add(file) and files, for scripts that assign files to an input.
+          class DataTransferItemList {
+            constructor() { throw new TypeError('Illegal constructor'); }
+            get length() { return S(this).files.length; }
+            add(data, type = undefined) {
+              if (!(data instanceof File)) throw new TypeError("Failed to execute 'add' on 'DataTransferItemList': only files are supported.");
+              S(this).files.push(data);
+              return null;
+            }
+            clear() { S(this).files.length = 0; }
+          }
+          class DataTransfer {
+            constructor() {
+              const files = [];
+              const items = Object.create(DataTransferItemList.prototype);
+              state.set(items, { files });
+              state.set(this, { files, items });
+            }
+            get items() { return S(this).items; }
+            get files() { return fileList(S(this).files.slice()); }
+            get types() { return S(this).files.length ? ['Files'] : []; }
           }
           Object.defineProperty(File.prototype, 'webkitRelativePath', { get() { return S(this).relativePath || ''; }, enumerable: true, configurable: true });
 
@@ -1498,6 +1547,24 @@ internal sealed class NetworkBindings
               out += BASE64[(n >> 18) & 63] + BASE64[(n >> 12) & 63] + (i + 1 < bytes.length ? BASE64[(n >> 6) & 63] : '=') + (i + 2 < bytes.length ? BASE64[n & 63] : '=');
             }
             return out;
+          }
+          // atob and btoa (HTML 8.3): forgiving base64 over Latin-1 strings.
+          function atob(data) {
+            let text = String(data).replace(/[\t\n\f\r ]/g, '');
+            if (text.length % 4 === 0) text = text.replace(/==?$/, '');
+            if (text.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(text)) throw new DOMException("Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded.", 'InvalidCharacterError');
+            let out = '', buffer = 0, bits = 0;
+            for (const c of text) {
+              buffer = (buffer << 6) | BASE64.indexOf(c);
+              bits += 6;
+              if (bits >= 8) { bits -= 8; out += String.fromCharCode((buffer >> bits) & 255); }
+            }
+            return out;
+          }
+          function btoa(data) {
+            const text = String(data);
+            if (/[^\x00-\xff]/.test(text)) throw new DOMException("Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range.", 'InvalidCharacterError');
+            return base64(binToBytes(text));
           }
           class FileReader extends EventTarget {
             constructor() { super(); state.set(this, { readyState: 0, result: null, error: null, handlers: null, read: 0 }); }
@@ -1556,13 +1623,14 @@ internal sealed class NetworkBindings
 
           for (const [C, name] of [[EventSource, 'EventSource'], [TextEncoder, 'TextEncoder'], [TextDecoder, 'TextDecoder'], [Blob, 'Blob'], [File, 'File'],
             [URLSearchParams, 'URLSearchParams'], [URL, 'URL'], [FormData, 'FormData'], [Headers, 'Headers'], [Request, 'Request'],
-            [Response, 'Response'], [ProgressEvent, 'ProgressEvent'], [FileList, 'FileList'], [FileReader, 'FileReader'], [XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget'],
+            [Response, 'Response'], [ProgressEvent, 'ProgressEvent'], [FileList, 'FileList'], [FileReader, 'FileReader'], [DataTransfer, 'DataTransfer'], [DataTransferItemList, 'DataTransferItemList'], [XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget'],
             [XMLHttpRequestUpload, 'XMLHttpRequestUpload'], [XMLHttpRequest, 'XMLHttpRequest'], [MessageEvent, 'MessageEvent'],
             [CloseEvent, 'CloseEvent'], [WebSocket, 'WebSocket']]) {
             tag(C, name);
             define(name, C);
           }
           define('fetch', fetch);
+          if (typeof g.atob !== 'function') { define('atob', atob); define('btoa', btoa); }
         })
         """;
 }
