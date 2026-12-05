@@ -329,6 +329,9 @@ internal sealed partial class BrowsingContext : IDisposable
     /// <summary>The text selection in the context's document.</summary>
     public TextSelection Selection { get; } = new();
 
+    /// <summary>The highlights of find in page (#1297) in this context's document, per text node; null without matches.</summary>
+    public IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? FindHighlights { get; set; }
+
     /// <summary>The scroll offsets of the document's scroll containers per element (fragments are rebuilt), CSS px.</summary>
     public Dictionary<Node, Point> ElementScroll { get; } = [];
 
@@ -1135,6 +1138,7 @@ internal sealed partial class BrowsingContext : IDisposable
         document.FocusRequested = element => input.Focus(element, visible: false);
         document.IsFocusable = InputState.IsFocusable;
         Selection.Clear();
+        FindHighlights = null;
         LoadsDone = false;
         _scriptsReady = false;
         _scripts?.Dispose();

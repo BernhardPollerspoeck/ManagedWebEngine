@@ -51,6 +51,10 @@ public sealed class WebViewCore
     private bool _navigationStarted;
     private TaskCompletionSource<bool>? _closeRequest;
 
+    // The text and case option of the last Find, for FindNext (#1297); null when no search is on.
+    private string? _findText;
+    private bool _findMatchCase;
+
     /// <param name="context">
     /// The context the core raises its events on (the wrapper's UI thread); null takes the current one when reading starts.
     /// </param>
@@ -156,6 +160,12 @@ public sealed class WebViewCore
 
     /// <summary>Ctrl+V on the page: the wrapper reads its window's clipboard and passes the text to <see cref="Paste"/>.</summary>
     public event EventHandler? PasteRequested;
+
+    /// <summary>
+    /// Find in page (#1297): the number of matches and the active one changed, after <see cref="Find"/>,
+    /// <see cref="FindNext"/>, a change of the page's text while the search is on, or a new document (no matches).
+    /// </summary>
+    public event EventHandler<WebViewFindResultEventArgs>? FindResultChanged;
 
     /// <summary>
     /// The page offers a file for download (#1272): accept it with a target stream or path, or cancel it; without a handler
@@ -553,6 +563,36 @@ public sealed class WebViewCore
     }
 
     /// <summary>
+    /// Searches the page's visible text for <paramref name="text"/> (#1297): every match is highlighted, the active one in its
+    /// own colour and scrolled into view; <see cref="FindResultChanged"/> reports the count. Case-insensitive unless
+    /// <see cref="FindOptions.MatchCase"/>; the same text again stays on the active match. An empty text ends the search.
+    /// </summary>
+    public void Find(string text, FindOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        options ??= new FindOptions();
+        _findText = text;
+        _findMatchCase = options.MatchCase;
+        Send(new Host.Find(_page, text, options.Forward, options.MatchCase, FindNext: false));
+    }
+
+    /// <summary>Moves to the next match of the last <see cref="Find"/> (or the previous one), wrapping around at the ends.</summary>
+    public void FindNext(bool forward = true)
+    {
+        if (_findText is { Length: > 0 } text)
+        {
+            Send(new Host.Find(_page, text, forward, _findMatchCase, FindNext: true));
+        }
+    }
+
+    /// <summary>Ends the search and its highlights; with <paramref name="keepSelection"/> the active match becomes the selection.</summary>
+    public void StopFind(bool keepSelection = false)
+    {
+        _findText = null;
+        Send(new Host.StopFind(_page, keepSelection));
+    }
+
+    /// <summary>
     /// A screen reader reached the view: the core asks the engine for the accessibility tree and its updates and keeps
     /// <see cref="Accessibility"/> filled from now on.
     /// </summary>
@@ -705,6 +745,10 @@ public sealed class WebViewCore
                 ContextMenuRequested?.Invoke(this, new WebViewContextMenuRequestedEventArgs(menu.X / _view.Scale, menu.Y / _view.Scale,
                     menu.LinkUrl, menu.LinkText, menu.MediaUrl, menu.MediaKind, menu.SelectionText, menu.IsEditable, menu.PageUrl,
                     menu.FrameUrl, menu.NodeId));
+                break;
+
+            case FindResult found:
+                FindResultChanged?.Invoke(this, new WebViewFindResultEventArgs(found.Matches, found.ActiveMatchOrdinal, found.Final));
                 break;
 
             case CopyToClipboard copy:

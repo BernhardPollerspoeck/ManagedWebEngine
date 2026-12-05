@@ -1133,13 +1133,15 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        // A search in the page follows the new layout: its count and highlights (#1297).
+        UpdateFind();
         var fragments = _top.Fragments!;
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
         // The nested documents are painted into the page's display list, so only a page without them composites alone.
         var (paint, raster, composited, holes) = _top.Pipeline.PaintFrame(fragments, _surface, DeviceScale,
             _connection.FrameBuffers.GetBuffer(handle), stride, _top.Scroll, _top.Selection.Range, _top.ElementScroll, _highlight,
-            allowCompositing: _top.Children.Count == 0, surfaces: Media);
+            allowCompositing: _top.Children.Count == 0, surfaces: Media, findHighlights: _top.FindHighlights);
         AnimatesAfterLastFrame = false;
         foreach (var context in _top.Descendants())
         {
@@ -1303,7 +1305,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     {
         if (_frames.TryGetValue(element, out var context) && context.Fragments is { } fragments)
         {
-            content = new FrameContent(fragments, context.Scroll, context.Selection.Range, context.ElementScroll);
+            content = new FrameContent(fragments, context.Scroll, context.Selection.Range, context.ElementScroll, context.FindHighlights);
             return true;
         }
 
@@ -1355,6 +1357,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             _focusedContext = null;
             _drag = null;
             ResetSelection();
+            FindDocumentReplaced();
             InspectorDocumentReplaced();
             _publishedDocumentSize = default;
             _interactiveSent = false;

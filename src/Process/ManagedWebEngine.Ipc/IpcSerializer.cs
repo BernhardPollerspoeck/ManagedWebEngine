@@ -25,7 +25,7 @@ public static class IpcSerializer
         typeof(SetNetworkEnabled), typeof(GetResponseBody),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
-        typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode),
+        typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -42,7 +42,7 @@ public static class IpcSerializer
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
         typeof(ResponseBody), typeof(MediaFullscreenRequested),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
-        typeof(CloseAllowed), typeof(CloseCancelled),
+        typeof(CloseAllowed), typeof(CloseCancelled), typeof(FindResult),
         typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested),
     ];
 
@@ -115,6 +115,9 @@ public static class IpcSerializer
 [JsonSerializable(typeof(PopState))]
 [JsonSerializable(typeof(SetHistoryLength))]
 [JsonSerializable(typeof(GetPageText))]
+[JsonSerializable(typeof(Find))]
+[JsonSerializable(typeof(StopFind))]
+[JsonSerializable(typeof(FindResult))]
 [JsonSerializable(typeof(FrameAck))]
 [JsonSerializable(typeof(SerializeDocument))]
 [JsonSerializable(typeof(EvaluateScript))]

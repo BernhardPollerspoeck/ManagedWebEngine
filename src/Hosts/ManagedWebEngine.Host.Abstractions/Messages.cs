@@ -143,6 +143,19 @@ public sealed record ScrollTo(PageId Page, float X, float Y) : HostMessage(Page)
 /// <summary>Asks for the page as text; the engine answers with <see cref="PageText"/> carrying the same RequestId.</summary>
 public sealed record GetPageText(PageId Page, long RequestId) : HostMessage(Page);
 
+/// <summary>
+/// Find in page (#1297): searches the rendered text of the page and its same-process iframes, in document order, for Text
+/// (white space collapsed as rendered; case-insensitive unless MatchCase). All matches are highlighted and the active one
+/// is scrolled into view. FindNext false starts a search (the same text as the last search keeps its active match), true
+/// moves the active match by one in the direction of Forward, wrapping around at the ends. The engine answers with
+/// <see cref="FindResult"/>, and again whenever the count changes while the search is on (the page's text changed). An empty
+/// Text ends the search like <see cref="StopFind"/> without a selection.
+/// </summary>
+public sealed record Find(PageId Page, string Text, bool Forward, bool MatchCase, bool FindNext) : HostMessage(Page);
+
+/// <summary>Ends find in page: the highlights go away; with KeepSelection the active match becomes the page's text selection.</summary>
+public sealed record StopFind(PageId Page, bool KeepSelection) : HostMessage(Page);
+
 /// <summary>The host is done with the frame's buffer; the engine may reuse it and may send the next frame.</summary>
 public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
 
@@ -507,6 +520,12 @@ public sealed record PageText(PageId Page, long RequestId, string Title, string 
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Title, Url, Text, Links.Length);
 }
+
+/// <summary>
+/// The state of find in page (<see cref="Find"/>): the number of matches and the 1-based ordinal of the active one (0 without
+/// matches). Final is true when the count is complete (the engine searches at once, so always today).
+/// </summary>
+public sealed record FindResult(PageId Page, int Matches, int ActiveMatchOrdinal, bool Final) : EngineMessage(Page);
 
 /// <summary>A link of <see cref="PageText"/>: Index from 1 in reading order, Href resolved, bounds in document CSS px.</summary>
 public readonly record struct PageTextLink(int Index, string Text, string Href, float X, float Y, float Width, float Height);
