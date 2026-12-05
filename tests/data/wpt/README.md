@@ -118,6 +118,12 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   The runner's static server generates the page wptserve generates for them (`<name>.any.html`, `<name>.window.html`:
   testharness.js, testharnessreport.js, the META scripts, title and timeout, the test script), one page per
   `// META: variant=`. Only the `dom/events` ones run in the default run; all run in the nightly run of every page.
+- Inline SVG (#1267), at the same commit: the reftests of `svg/painting/` and `svg/struct/` (recursively) that are HTML
+  pages (`.html`, `.htm`; not the `.svg` and `.xhtml` tests) with inline SVG (`<svg` in the page) and whose page and
+  whole reference chain contain no `<script>` and no testharness.js, with their references and the files they use (in
+  `href`, `src`, `xlink:href`, `url()` and `@import`, recursively, e.g. the SVG and HTML resources in
+  `svg/struct/reftests/support/`). Left out as
+  above: tentative, `.sub.`, `-manual`, `-print` and `-crash` tests.
 - Web APIs (#1247), at the same commit: `html/webappapis/structured-clone`, `webmessaging/broadcastchannel` and
   `eventsource`, their testharness.js pages, `.any.js` and `.window.js` tests and support files (`resources/` folders
   without the WPT server's Python handlers), with `/service-workers/service-worker/resources/test-helpers.sub.js`, which
@@ -146,8 +152,8 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
-  `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/` and
-  `resize-observer/`; its testharness run takes every testharness.js page that is no reftest and the generated window
+  `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
+  `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window
   pages of the `.any.js` and `.window.js` tests.
 - Left out: the `.worker.js` tests and the worker variants of the `.any.js` tests (an `.any.js` test whose globals have
   no window is left out whole); with the tentative, `.sub.` and crashtest script tests of the directories above they are

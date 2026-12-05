@@ -50,7 +50,7 @@ public static class AccessibleRoles
             }
         }
 
-        return element.IsHtml ? Implicit(element) : "generic";
+        return element.IsHtml ? Implicit(element) : element.IsOuterSvg ? "img" : "generic";
     }
 
     /// <summary>The heading level: aria-level, else the level of h1 to h6, else 2 for a heading role; 0 for other roles.</summary>

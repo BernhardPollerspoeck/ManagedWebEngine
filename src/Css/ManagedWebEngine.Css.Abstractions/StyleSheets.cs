@@ -241,4 +241,7 @@ public enum PropertyId : ushort
 
     // Counters, list-style-image and quotes (ticket #1237)
     CounterReset, CounterIncrement, CounterSet, ListStyleImage, Quotes,
+
+    // SVG presentation properties of inline SVG (ticket #1267); opacity, display, visibility and color are above.
+    Fill, Stroke, StrokeWidth, StrokeLinecap, StrokeLinejoin, StrokeDasharray, FillOpacity, StrokeOpacity, FillRule,
 }

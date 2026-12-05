@@ -166,6 +166,15 @@ internal static partial class DeclarationMapper
         ["pointer-events"] = PropertyId.PointerEvents,
         ["container-type"] = PropertyId.ContainerType,
         ["container-name"] = PropertyId.ContainerName,
+        ["fill"] = PropertyId.Fill,
+        ["stroke"] = PropertyId.Stroke,
+        ["stroke-width"] = PropertyId.StrokeWidth,
+        ["stroke-linecap"] = PropertyId.StrokeLinecap,
+        ["stroke-linejoin"] = PropertyId.StrokeLinejoin,
+        ["stroke-dasharray"] = PropertyId.StrokeDasharray,
+        ["fill-opacity"] = PropertyId.FillOpacity,
+        ["stroke-opacity"] = PropertyId.StrokeOpacity,
+        ["fill-rule"] = PropertyId.FillRule,
     };
 
     private static readonly HashSet<PropertyId> GridTrackProperties =
@@ -186,7 +195,7 @@ internal static partial class DeclarationMapper
     private static readonly HashSet<PropertyId> NumberProperties =
     [
         PropertyId.Opacity, PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.LineHeight, PropertyId.FontWeight,
-        PropertyId.Scale,
+        PropertyId.Scale, PropertyId.StrokeWidth, PropertyId.StrokeDasharray, PropertyId.FillOpacity, PropertyId.StrokeOpacity,
     ];
 
     // Background longhands with one value per layer (CSS Backgrounds 3, §3); background-repeat is combined in Map.
@@ -434,6 +443,12 @@ internal static partial class DeclarationMapper
                 return MapKeyword(text.Split(',')[^1].Trim());
             case PropertyId.FontFamily:
                 return MapFontFamily(text);
+            case PropertyId.Fill or PropertyId.Stroke:
+                return MapSvgPaint(text);
+            case PropertyId.StrokeDasharray:
+                // Commas and spaces both separate the dashes (SVG 2 §13.5.6).
+                text = text.Replace(',', ' ');
+                break;
             case PropertyId.Content:
                 return MapContent(text);
             case PropertyId.CounterReset or PropertyId.CounterIncrement or PropertyId.CounterSet:
@@ -759,6 +774,22 @@ internal static partial class DeclarationMapper
         }
 
         return raw is AsColor color ? new CssColorValue(new Color(color.R, color.G, color.B, color.A)) : null;
+    }
+
+    // fill and stroke (SVG 2 §13.2): AngleSharp does not know them, so the color is parsed from the text. url(#id) keeps
+    // only the fragment (paint servers are elements of the same document); its fallback is dropped.
+    private static CssValue? MapSvgPaint(string text)
+    {
+        if (text.StartsWith("url(", StringComparison.OrdinalIgnoreCase))
+        {
+            var end = text.IndexOf(')', StringComparison.Ordinal);
+            var reference = end < 0 ? string.Empty : text[4..end].Trim().Trim('"', '\'').Trim();
+            // The parser may hand the URL over resolved against the document; only the fragment counts.
+            var hash = reference.IndexOf('#', StringComparison.Ordinal);
+            return hash >= 0 && hash < reference.Length - 1 ? new CssFunction("url", [new CssString(reference[(hash + 1)..])]) : null;
+        }
+
+        return MapKeyword(text) is { Value: Keyword.None } none ? none : GradientParser.ParseColor(text);
     }
 
     private static CssValue? MapFontFamily(string text)
