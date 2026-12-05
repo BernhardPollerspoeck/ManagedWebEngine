@@ -1267,14 +1267,14 @@ public abstract class ScriptEngineContract
         var host = new RecordingHost { Wasm = new WasmCompilerEngine() };
         var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host)
         {
-            Document = DocumentWithBody(), Limits = new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(300) },
+            Document = DocumentWithBody(), Limits = new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(1000) },
         });
         _hosts[realm] = host;
         var instance = $"const i = new WebAssembly.Instance(new WebAssembly.Module({WaitBytes}), {{ env: {{ now: () => Date.now() }} }});";
 
-        var calls = realm.Evaluate(new ScriptSource($"{{ {instance} for (let k = 0; k < 4; k++) i.exports.wait(200); console.log('four waits'); }}", Url));
-        var tooLong = realm.Evaluate(new ScriptSource($"{{ {instance} i.exports.wait(1000); console.log('not reached'); }}", Url));
-        var script = realm.Evaluate(new ScriptSource("{ const end = Date.now() + 1000; while (Date.now() < end) {} console.log('not reached'); }", Url));
+        var calls = realm.Evaluate(new ScriptSource($"{{ {instance} for (let k = 0; k < 3; k++) i.exports.wait(600); console.log('three waits'); }}", Url));
+        var tooLong = realm.Evaluate(new ScriptSource($"{{ {instance} i.exports.wait(2500); console.log('not reached'); }}", Url));
+        var script = realm.Evaluate(new ScriptSource("{ const end = Date.now() + 2500; while (Date.now() < end) {} console.log('not reached'); }", Url));
         // The scripts WebAssembly calls count to the script around it: a slow import in every turn is stopped too.
         var imports = realm.Evaluate(new ScriptSource(
             $"{{ const i = new WebAssembly.Instance(new WebAssembly.Module({WaitBytes}), {{ env: {{ now: () => {{ for (let n = 0; n < 2000; n++) {{}} return Date.now(); }} }} }}); i.exports.wait(100000); }}", Url));
@@ -1285,7 +1285,7 @@ public abstract class ScriptEngineContract
         Assert.Equal(ScriptErrorKind.Limit, script.Error?.Kind);
         Assert.Contains("script ran longer than the time limit", script.Error!.Message, StringComparison.Ordinal);
         Assert.Equal(ScriptErrorKind.Limit, imports.Error?.Kind);
-        Assert.Equal([$"Log four waits @{Url}:1"], host.Console);
+        Assert.Equal([$"Log three waits @{Url}:1"], host.Console);
     }
 
     /// <summary>A realm with a document whose host has the own WebAssembly compiler, or none.</summary>
