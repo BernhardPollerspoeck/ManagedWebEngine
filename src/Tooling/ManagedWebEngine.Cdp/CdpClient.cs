@@ -17,6 +17,12 @@ internal sealed class CdpSession(string? id, CdpTarget target)
     public bool PageEnabled { get; set; }
 
     public bool RuntimeEnabled { get; set; }
+
+    /// <summary>Network.enable: the session gets the Network domain's events.</summary>
+    public bool NetworkEnabled { get; set; }
+
+    /// <summary>Fetch.enable: the session gets Fetch.requestPaused.</summary>
+    public bool FetchEnabled { get; set; }
 }
 
 /// <summary>
@@ -105,8 +111,14 @@ internal sealed class CdpClient
     /// <summary>Called under the browser's lock.</summary>
     public void EmitPageEvent(CdpTarget target, string method, JsonObject parameters)
     {
-        var runtime = method.StartsWith("Runtime.", StringComparison.Ordinal);
-        foreach (var session in Sessions().Where(s => s.Target == target && (runtime ? s.RuntimeEnabled : s.PageEnabled)))
+        var domain = method[..method.IndexOf('.', StringComparison.Ordinal)];
+        foreach (var session in Sessions().Where(s => s.Target == target && domain switch
+        {
+            "Runtime" => s.RuntimeEnabled,
+            "Network" => s.NetworkEnabled,
+            "Fetch" => s.FetchEnabled,
+            _ => s.PageEnabled,
+        }))
         {
             SendEvent(method, (JsonObject)parameters.DeepClone(), session.Id);
         }
@@ -437,11 +449,48 @@ internal sealed class CdpClient
 
                 return [];
 
+            // The Network and Fetch domains (#1309). Network.setUserAgentOverride stays a no-op below: the identity is the
+            // engine's decision (#1274/#1275), a client cannot override it.
+            case "Network.enable" or "Network.disable":
+                lock (_browser.Gate)
+                {
+                    session.NetworkEnabled = method == "Network.enable";
+                }
+
+                await target.Network.SetEnabledAsync(method == "Network.enable").ConfigureAwait(false);
+                return [];
+
+            case "Network.setExtraHTTPHeaders":
+                await target.Network.SetExtraHeadersAsync(parameters["headers"] as JsonObject).ConfigureAwait(false);
+                return [];
+
+            case "Network.setCacheDisabled":
+                await target.Network.SetCacheDisabledAsync(parameters["cacheDisabled"]?.GetValue<bool>() == true).ConfigureAwait(false);
+                return [];
+
+            case "Network.getResponseBody":
+                return await target.Network.GetResponseBodyAsync(RequiredString(parameters, "requestId")).ConfigureAwait(false);
+
+            case "Network.getRequestPostData":
+                return target.Network.GetRequestPostData(RequiredString(parameters, "requestId"));
+
+            case "Fetch.enable" or "Fetch.disable":
+                lock (_browser.Gate)
+                {
+                    session.FetchEnabled = method == "Fetch.enable";
+                }
+
+                await target.Network.SetInterceptionAsync(parameters["patterns"] as JsonArray, method == "Fetch.enable").ConfigureAwait(false);
+                return [];
+
+            case "Fetch.continueRequest" or "Fetch.fulfillRequest" or "Fetch.failRequest":
+                await target.Network.ResolveAsync(method, parameters).ConfigureAwait(false);
+                return [];
+
             case "Page.setLifecycleEventsEnabled" or "Page.setBypassCSP" or "Page.bringToFront"
                 or "Page.setDownloadBehavior" or "Page.setFontFamilies" or "Page.setAdBlockingEnabled" or "Page.disable"
-                or "Target.setAutoAttach" or "Log.enable" or "Log.disable" or "Network.enable" or "Network.disable"
-                or "Network.setCacheDisabled" or "Network.setExtraHTTPHeaders" or "Network.setUserAgentOverride"
-                or "Network.emulateNetworkConditions" or "Network.setBypassServiceWorker" or "Fetch.enable" or "Fetch.disable"
+                or "Target.setAutoAttach" or "Log.enable" or "Log.disable" or "Network.setUserAgentOverride"
+                or "Network.emulateNetworkConditions" or "Network.setBypassServiceWorker"
                 or "Security.setIgnoreCertificateErrors" or "Inspector.enable" or "Performance.enable" or "CSS.enable" or "Overlay.enable"
                 or "ServiceWorker.enable" or "Audits.enable" or "Emulation.setFocusEmulationEnabled" or "Emulation.setEmulatedMedia"
                 or "Emulation.setTouchEmulationEnabled" or "Emulation.setUserAgentOverride" or "Emulation.setLocaleOverride"

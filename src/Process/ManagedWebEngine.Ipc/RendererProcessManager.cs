@@ -150,6 +150,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 case SetNetworkEnabled network:
                     page.NetworkEnabled = network.Enabled;
                     break;
+                case SetRequestInterception interception:
+                    page.Interception = interception.Enabled;
+                    break;
+                case SetExtraRequestHeaders headers:
+                    page.ExtraHeaders = headers;
+                    break;
+                case SetCacheDisabled cache:
+                    page.CacheDisabled = cache.Disabled;
+                    break;
                 case ClosePage:
                     _pages.Remove(message.Page);
                     EndFrames(page);
@@ -289,6 +298,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             .. page.InspectorEnabled ? [new SetInspectorEnabled(id, true)] : Array.Empty<HostMessage>(),
             .. page.InspectMode ? [new SetInspectMode(id, true)] : Array.Empty<HostMessage>(),
             .. page.NetworkEnabled ? [new SetNetworkEnabled(id, true)] : Array.Empty<HostMessage>(),
+            .. page.Interception ? [new SetRequestInterception(id, true)] : Array.Empty<HostMessage>(),
+            .. page.ExtraHeaders is { } extraHeaders ? [extraHeaders] : Array.Empty<HostMessage>(),
+            .. page.CacheDisabled ? [new SetCacheDisabled(id, true)] : Array.Empty<HostMessage>(),
             .. page.InitScripts is { } initScripts ? [initScripts] : Array.Empty<HostMessage>(),
             .. page.Masks is { } masks ? [masks] : Array.Empty<HostMessage>(),
             .. page.MaskTest ? [new SetUserAgentMaskTest(id, true)] : Array.Empty<HostMessage>(),
@@ -711,6 +723,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The host asked for the network events (<see cref="SetNetworkEnabled"/>).</summary>
         public bool NetworkEnabled { get; set; }
+
+        /// <summary>The host intercepts the page's requests (<see cref="SetRequestInterception"/>).</summary>
+        public bool Interception { get; set; }
+
+        /// <summary>The page's extra request headers (<see cref="SetExtraRequestHeaders"/>), null if none were set.</summary>
+        public SetExtraRequestHeaders? ExtraHeaders { get; set; }
+
+        /// <summary>The page's requests bypass the HTTP cache (<see cref="SetCacheDisabled"/>).</summary>
+        public bool CacheDisabled { get; set; }
 
         /// <summary>The host's scripts for every new document (<see cref="SetInitScripts"/>).</summary>
         public SetInitScripts? InitScripts { get; set; }
