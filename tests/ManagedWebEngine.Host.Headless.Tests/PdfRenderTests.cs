@@ -38,6 +38,15 @@ public sealed partial class PdfRenderTests
         }
     }
 
+    [Fact]
+    public async Task A_pdf_cannot_be_combined_with_a_full_page_png_and_a_png_needs_a_path()
+    {
+        await Assert.ThrowsAsync<ArgumentException>("fullPage", () => HeadlessRenderer.RenderToPngAsync("about:blank", 800, 600, 1,
+            true, "out.png", TestContext.Current.CancellationToken, pdfPath: "out.pdf"));
+        await Assert.ThrowsAsync<ArgumentException>("outputPath", () => HeadlessRenderer.RenderToPngAsync("about:blank", 800, 600, 1,
+            false, string.Empty, TestContext.Current.CancellationToken));
+    }
+
     [GeneratedRegex(@"/Type /Page\b(?!s)")]
     private static partial Regex PageObject();
 }

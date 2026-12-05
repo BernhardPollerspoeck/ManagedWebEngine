@@ -2,7 +2,8 @@
 # Regenerates every image README.md shows, into docs/images/, and prints each file it writes:
 # - the gallery: the reference pages in the list below, rendered by the headless host in Release;
 # - the hero image: the demo window with the F12 inspector, taken by the demo's own screenshot test;
-# - the Blazor image: the template app's Counter page, taken by the Blazor end-to-end test.
+# - the Blazor image: the template app's Counter page, taken by the Blazor end-to-end test;
+# - the printing images: the first two printed pages of print/article, taken by the Core print test (#1301).
 # Run it when a ticket changes what a person sees, then check the changed images and commit them (CLAUDE.md, "README").
 # Needs no network, no Docker and no secrets. Exits non-zero when an image fails to render.
 # Usage: tests/update-readme-images.sh
@@ -75,6 +76,21 @@ if MANAGEDWEBENGINE_SCREENSHOTS="$screenshots" dotnet test --project tests/Manag
 else
   cat "$screenshots/blazor.log" >&2
   echo "Failed to take the Blazor screenshot (blazor/counter.png)" >&2
+  failed=1
+fi
+# The printing gallery images (#1301): the first two pages of print/article as printed, painted from the paginated display
+# lists by the Core print test.
+if MANAGEDWEBENGINE_SCREENSHOTS="$screenshots" dotnet test --project tests/ManagedWebEngine.Core.Tests -c Release \
+    --no-ansi --no-progress \
+    --filter-class "ManagedWebEngine.Core.Tests.PrintTests" > "$screenshots/print.log" 2>&1 \
+  && [ -f "$screenshots/print/page-1.png" ] && [ -f "$screenshots/print/page-2.png" ]; then
+  cp "$screenshots/print/page-1.png" docs/images/print-page-1.png
+  cp "$screenshots/print/page-2.png" docs/images/print-page-2.png
+  echo "docs/images/print-page-1.png"
+  echo "docs/images/print-page-2.png"
+else
+  cat "$screenshots/print.log" >&2
+  echo "Failed to take the printed pages (print/page-1.png, print/page-2.png)" >&2
   failed=1
 fi
 exit "$failed"

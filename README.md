@@ -44,6 +44,8 @@ tests/update-readme-images.sh
 | **Inline SVG:** em-sized icons with `fill: currentColor` in coloured links, a sprite sheet through `<use>`, a logo scaled by CSS (`svg-images/inline-svg`) | **Multi-column layout:** balanced columns, a spanning headline, column rules and a figure that is not split (`multicol/article`) |
 | ![The Counter page of the Blazor WebAssembly template app after three clicks](docs/images/blazor-counter.png) | ![Cards with titles and teasers clamped to one, two and three lines](docs/images/line-clamp.png) |
 | **Blazor WebAssembly:** the unchanged template app, .NET running as WebAssembly inside the engine, after three clicks on the Counter page (from `BlazorTests`, not a reference page) | **Line clamping:** card titles and teasers clamped to one, two or three lines with an ellipsis, legacy `-webkit-line-clamp` and standard `line-clamp`, across nested blocks and in right-to-left text (`block-inline/line-clamp-cards`) |
+| ![The first printed page of an article: a fixed header, the heading and a line shown only in print](docs/images/print-page-1.png) | ![The second printed page: the fixed header repeated and a figure moved to it whole](docs/images/print-page-2.png) |
+| **Printing, page 1:** `@page` size A6 with a wider `:first` margin, `@media print` showing a print-only line, no background graphics (from `PrintTests`, the printed pages of `print/article`) | **Printing, page 2:** the fixed header repeated on every page, a `break-inside: avoid` figure moved to the next page whole |
 
 ## What works today
 

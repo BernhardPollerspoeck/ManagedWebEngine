@@ -106,4 +106,22 @@ public sealed class PaginationTests
 
         Assert.Equal([0f, 50f, 150f, 250f], tops);
     }
+
+    [Fact]
+    public void A_box_taller_than_a_shorter_first_page_leaves_every_page_within_its_own_height()
+    {
+        var page = new LayoutHarness();
+        page.Add(page.Body, "div", Height(120));
+        page.Add(page.Body, "div", Height(60));
+        page.Add(page.Body, "div", Height(60));
+        static float PageHeight(int index) => index == 0 ? 50 : 100;
+
+        var tops = new LayoutEngine(page.Services()).Paginate(page.Layout(800, 100), PageHeight);
+
+        Assert.Equal([0f, 50f, 120f, 180f], tops);
+        for (var i = 0; i + 1 < tops.Count; i++)
+        {
+            Assert.True(tops[i + 1] - tops[i] <= PageHeight(i), $"page {i + 1} is {tops[i + 1] - tops[i]}px high");
+        }
+    }
 }

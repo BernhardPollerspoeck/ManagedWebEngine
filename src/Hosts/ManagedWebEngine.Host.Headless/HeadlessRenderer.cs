@@ -49,7 +49,8 @@ public static class HeadlessRenderer
     /// A script dialog (alert, confirm, prompt, beforeunload; #1271) gets the defaults at once (alert OK, confirm false, prompt
     /// null, beforeunload leave) and goes to <paramref name="dialog"/>, if given. With <paramref name="pdfPath"/> the loaded page
     /// is also printed to that PDF (#1301: A4, default margins, no backgrounds) before its PNG is written; an empty
-    /// <paramref name="outputPath"/> then writes no PNG.
+    /// <paramref name="outputPath"/> then writes no PNG. A PDF path with <paramref name="fullPage"/>, or neither a PDF path
+    /// nor an output path, throws <see cref="ArgumentException"/>.
     /// </summary>
     public static async Task<HeadlessRenderResult> RenderToPngAsync(string url, int width, int height, float scale, bool fullPage,
         string outputPath, CancellationToken cancellationToken = default, Action<ConsoleMessage>? console = null,
@@ -58,6 +59,16 @@ public static class HeadlessRenderer
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(outputPath);
+        if (pdfPath is not null && fullPage)
+        {
+            throw new ArgumentException("A PDF prints the page as laid out for print: it cannot be combined with a full-page PNG.", nameof(fullPage));
+        }
+
+        if (pdfPath is null && outputPath.Length == 0)
+        {
+            throw new ArgumentException("Without a PDF path the PNG needs an output path.", nameof(outputPath));
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scale);

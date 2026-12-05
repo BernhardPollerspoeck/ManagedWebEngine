@@ -158,7 +158,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     /// <summary>
     /// Paints the slice of the print layout from <paramref name="top"/> to <paramref name="bottom"/> onto a PDF page's surface:
     /// the viewport (<paramref name="content"/>, fixed boxes in it on every page) scrolled to the slice's top, clipped to the
-    /// slice and mapped onto the page by <paramref name="toPage"/>.
+    /// slice (never beyond the page's content height) and mapped onto the page by <paramref name="toPage"/>.
     /// </summary>
     public void PaintPrintedPage(FragmentTree fragments, IRenderSurface surface, Size content, float top, float bottom, Matrix2D toPage,
         bool backgrounds)
@@ -166,7 +166,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var list = paintPhase.BuildPrintDisplayList(fragments, new Rect(0, top, content.Width, content.Height), backgrounds);
         list = list with
         {
-            Items = [new PushTransform(toPage), new PushClip(new Rect(0, 0, content.Width, bottom - top), default), .. list.Items, new PopClip(), new PopTransform()],
+            Items = [new PushTransform(toPage), new PushClip(new Rect(0, 0, content.Width, Math.Min(bottom - top, content.Height)), default), .. list.Items, new PopClip(), new PopTransform()],
         };
         if (images is not null)
         {

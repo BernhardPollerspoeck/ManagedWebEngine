@@ -46,6 +46,9 @@ internal sealed class MainWindow : Window
     private readonly PageConnections _pages;
     private readonly Button _notWorking = new() { Content = "Seite funktioniert nicht?", Margin = new Thickness(4, 0, 0, 0) };
     private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
+    /// <summary>The menu entry "Als PDF drucken…" of the window's menu "⋮" (#1301).</summary>
+    internal MenuItem PrintToPdfMenuItem { get; } = new() { Header = "Als PDF drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
+
     private readonly Button _menu = new() { Content = "⋮", Width = 36, Margin = new Thickness(4, 0, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0"), RowDefinitions = new RowDefinitions("Auto,*") };
     private readonly TextBlock _ownCaption = new() { Text = "Eigene Kennung", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4), IsVisible = false };
@@ -114,9 +117,8 @@ internal sealed class MainWindow : Window
         };
         _masked.Flyout = new MenuFlyout { Items = { endMask } };
         // The window's menu (#1301): printing to PDF, also Ctrl+P and the page's window.print().
-        var printToPdf = new MenuItem { Header = "Als PDF drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
-        printToPdf.Click += (_, _) => _ = PrintToPdfAsync();
-        _menu.Flyout = new MenuFlyout { Items = { printToPdf } };
+        PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
+        _menu.Flyout = new MenuFlyout { Items = { PrintToPdfMenuItem } };
         ToolTip.SetTip(_menu, "Menü");
         _address.KeyDown += (_, e) =>
         {

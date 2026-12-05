@@ -61,9 +61,11 @@ internal static class Fragmentation
         box.Children.Count > 0 && !box.IsScrollContainer && !box.Style.IsMulticolContainer
         && box.Box is BlockContainerBox or TableWrapperBox or TableBox or TableRowGroupBox;
 
-    // The column (or page) starts that fill columns of the given height (by column index) one after the other: each column ends at the last break that
+    // The column (or page) starts that fill columns of the given height (by column index) one after the other; with cutAtLimit
+    // (pages) no fragmentainer is taller than its height: each column ends at the last break that
     // fits (one to avoid only if no other fits), at a forced break, or, when nothing fits, at the first break after it.
-    public static List<float> Fill(List<Break> breaks, float start, float end, Func<int, float> height, out float used)
+    public static List<float> Fill(List<Break> breaks, float start, float end, Func<int, float> height, out float used,
+        bool cutAtLimit = false)
     {
         var starts = new List<float> { start };
         used = 0;
@@ -117,14 +119,30 @@ internal static class Fragmentation
                 chosen = fitting ?? avoided ?? (index < breaks.Count ? index : null);
             }
 
-            if (chosen is not { } next)
+            float nextStart;
+            if (chosen is { } next)
+            {
+                nextStart = breaks[next].Y;
+            }
+            else if (cutAtLimit && end > limit + Epsilon)
+            {
+                nextStart = limit;
+            }
+            else
             {
                 used = Math.Max(used, end - columnStart);
                 return starts;
             }
 
-            used = Math.Max(used, breaks[next].Y - columnStart);
-            columnStart = breaks[next].Y;
+            // Pages (cutAtLimit): a monolithic box taller than its page is cut where the page ends, so no page is taller than
+            // its own height and the next page starts with the rest.
+            if (cutAtLimit && nextStart > limit + Epsilon)
+            {
+                nextStart = limit;
+            }
+
+            used = Math.Max(used, nextStart - columnStart);
+            columnStart = nextStart;
             starts.Add(columnStart);
         }
     }

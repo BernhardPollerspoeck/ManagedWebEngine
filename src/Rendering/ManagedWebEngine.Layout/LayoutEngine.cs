@@ -83,26 +83,8 @@ public sealed class LayoutEngine : ILayoutEngine
         Fragmentation.CollectBreaks([fragments.Root], 0, false, breaks, pages: true);
         breaks.RemoveAll(b => b.Y <= 0.01f || b.Y >= end - 0.01f);
         breaks.Sort((a, b) => a.Y.CompareTo(b.Y));
-        var starts = Fragmentation.Fill(breaks, 0, end, pageHeight, out _);
-
-        // A monolithic box taller than its page is cut where the page ends.
-        var tops = new List<float>();
-        for (var i = 0; i < starts.Count; i++)
-        {
-            var top = starts[i];
-            var next = i + 1 < starts.Count ? starts[i + 1] : end;
-            tops.Add(top);
-            while (next - top > pageHeight(tops.Count - 1) + 0.01f)
-            {
-                top += Math.Max(1, pageHeight(tops.Count - 1));
-                if (next - top > 0.01f)
-                {
-                    tops.Add(top);
-                }
-            }
-        }
-
-        return tops;
+        // A monolithic box taller than its page is cut where the page ends; each page keeps its own height.
+        return Fragmentation.Fill(breaks, 0, end, pageHeight, out _, cutAtLimit: true);
     }
 
     // The scrollable size: the viewport grown to the right and bottom edges of every fragment, not into clipped content
