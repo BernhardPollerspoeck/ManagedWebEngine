@@ -83,6 +83,12 @@ public sealed class ElementsModel : ObservableModel
         _inspector.Send(new HighlightNode(_inspector.Page, nodeId));
     }
 
+    /// <summary>
+    /// "Inspect" of a context menu (#1296): the engine reports the node with its path, and the tree expands to it and selects
+    /// it, as after a pick in the select-element mode. The node id is the context menu's <c>SelectedNodeId</c>.
+    /// </summary>
+    public void Inspect(long nodeId) => _inspector.Send(new InspectNode(_inspector.Page, nodeId));
+
     /// <summary>The pointer is over a node's line: the page highlights it.</summary>
     public void Hover(long nodeId) => _inspector.Send(new HighlightNode(_inspector.Page, nodeId));
 

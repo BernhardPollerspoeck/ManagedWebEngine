@@ -1,0 +1,17 @@
+# The real-site check (#1302): the sites the engine is measured against, each in ManagedWebEngine and in Playwright's
+# Chromium (tests/ManagedWebEngine.RealSites, tests/run-autotest.sh --real-sites, nightly).
+# One site per line: a short name (lower-case letters, digits and hyphens; the folder of its screenshots) and its URL.
+wikipedia        https://de.wikipedia.org/wiki/Wien
+github           https://github.com/BernhardPollerspoeck/ManagedWebEngine
+microsoft-learn  https://learn.microsoft.com/de-de/dotnet/csharp/
+heise            https://www.heise.de/
+orf              https://orf.at/
+wordpress-news   https://wordpress.org/news/
+hacker-news      https://news.ycombinator.com/
+reddit           https://www.reddit.com/r/dotnet/
+timelane         https://timelane.cloud/
+proxypass        https://proxypass.cloud/
+nodus            https://nodus.qsp.app/
+qsp              https://qsp.app/
+vandle           https://vandle.qsp.app/
+anvil            https://anvil.qsp.app/

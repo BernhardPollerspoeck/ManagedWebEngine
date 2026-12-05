@@ -57,6 +57,17 @@ internal sealed partial class Page
         _inspectMode = enabled;
     }
 
+    /// <summary>"Inspect" of the host's context menu (#1296): highlights the node and reports it as a click in inspect mode would.</summary>
+    public void InspectNode(long nodeId)
+    {
+        if (Inspector() is { } inspector && inspector.Find(nodeId) is Element element)
+        {
+            _inspectMode = false;
+            SetHighlight(element);
+            Publish(new NodeInspected(_id, element.NodeId, inspector.PathTo(element)));
+        }
+    }
+
     /// <summary>The inspector of the shown document (created on first use), null without document.</summary>
     private DomInspector? Inspector()
     {

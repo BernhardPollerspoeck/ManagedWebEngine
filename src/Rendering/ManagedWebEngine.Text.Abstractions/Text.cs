@@ -28,7 +28,7 @@ public interface IFontSystem
 public interface IPageFontSystem : IFontSystem, IDisposable
 {
     /// <summary>
-    /// Adds a web font face (TrueType, OpenType or WOFF 1.0 bytes) under the descriptor's family, weight, slant and
+    /// Adds a web font face (TrueType, OpenType, WOFF 1.0 or WOFF2 bytes) under the descriptor's family, weight, slant and
     /// unicode-range. A broken or unsupported font file throws <see cref="FontLoadException"/>.
     /// </summary>
     FontFace AddWebFont(ReadOnlyMemory<byte> fontData, WebFontDescriptor descriptor);

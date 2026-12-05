@@ -83,10 +83,11 @@ public interface IFrameLookup
 
 /// <summary>
 /// The fragments of a nested document, the scroll position of its viewport (CSS px of the nested document), its text
-/// selection and the scroll offsets of its scroll containers, painted as by <see cref="IPaintPhase.BuildDisplayList"/>.
+/// selection, the scroll offsets of its scroll containers and its find in page highlights (#1297), painted as by
+/// <see cref="IPaintPhase.BuildDisplayList"/>.
 /// </summary>
 public sealed record FrameContent(FragmentTree Fragments, Point Scroll, TextRange? Selection = null,
-    IReadOnlyDictionary<Node, Point>? ScrollOffsets = null);
+    IReadOnlyDictionary<Node, Point>? ScrollOffsets = null, IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? Highlights = null);
 
 /// <summary>The services <see cref="ILayoutEngine"/>'s implementation receives in its constructor.</summary>
 public sealed record LayoutServices(IFontSystem Fonts, ITextShaper Shaper, ILineBreaker LineBreaker, IImageLookup Images,
@@ -129,6 +130,16 @@ public interface IPaintPhase
     DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
         IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers) =>
         BuildDisplayList(fragments, viewportCssPx, selection, scrollOffsets);
+
+    /// <summary>
+    /// <see cref="BuildDisplayList(FragmentTree, in Rect, TextRange?, IReadOnlyDictionary{Node, Point}?, IReadOnlyDictionary{Node, LayerId}?)"/>
+    /// with the matches of find in page (#1297): per DOM text node the highlights that touch it, each painted under the
+    /// glyphs of its characters (<see cref="TextHighlight"/>). The default paints no highlights.
+    /// </summary>
+    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
+        IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers,
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights) =>
+        BuildDisplayList(fragments, viewportCssPx, selection, scrollOffsets, layers);
 
     /// <summary>
     /// The list <paramref name="previous"/> (built with layers) with the layer properties the new styles of

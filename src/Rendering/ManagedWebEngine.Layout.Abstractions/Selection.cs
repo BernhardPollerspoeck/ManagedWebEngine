@@ -5,6 +5,12 @@ namespace ManagedWebEngine.Layout;
 /// <summary>A position in the data of a DOM text node: before the UTF-16 unit at <paramref name="Offset"/>.</summary>
 public readonly record struct TextPosition(Node Node, int Offset);
 
+/// <summary>
+/// A highlighted match of find in page (#1297): painted under the text it covers like a selection, in yellow, the active
+/// match in orange; the text keeps its colour. The selection is painted over it.
+/// </summary>
+public readonly record struct TextHighlight(TextRange Range, bool Active);
+
 /// <summary>A DOM range between two text positions; <see cref="Start"/> is at or before <see cref="End"/> in tree order.</summary>
 public sealed record TextRange
 {

@@ -1194,6 +1194,12 @@ internal sealed class BrowserTab
                     await SendAsync(new JsonObject { ["type"] = "copy", ["text"] = copy.Text }, cancellationToken).ConfigureAwait(false);
                     break;
 
+                case AuthenticationRequested login:
+                    // The test browser has no login dialog (#1299): cancelled, the server's 401 page is shown.
+                    await _engine.SendAsync(new AuthenticationAnswered(_page, login.RequestId, Cancelled: true), cancellationToken)
+                        .ConfigureAwait(false);
+                    break;
+
                 case JavaScriptDialogRequested dialog:
                     // The page waits until the client answers with a "dialog" command of the same id.
                     await SendAsync(new JsonObject

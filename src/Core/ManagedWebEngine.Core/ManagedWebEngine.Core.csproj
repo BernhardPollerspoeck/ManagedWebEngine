@@ -11,6 +11,10 @@
     <EmbeddedResource Include="Pages\ua-mask-warning.*.html" WithCulture="false" LogicalName="ManagedWebEngine.Core.Pages.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The headless host's own PNG encoder, shared as source: the page's icon goes to the host as PNG bytes (#1298). -->
+    <Compile Include="..\..\Hosts\ManagedWebEngine.Host.Headless\PngEncoder.cs" Link="PngEncoder.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
     <ProjectReference Include="..\..\Html\ManagedWebEngine.Html.Abstractions\ManagedWebEngine.Html.Abstractions.csproj" />

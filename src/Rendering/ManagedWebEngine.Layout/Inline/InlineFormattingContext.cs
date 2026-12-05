@@ -516,6 +516,143 @@ public sealed class InlineFormattingContext : IFormattingContext
         return new LineFragment(line.Offset, line.Size, children, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak };
     }
 
+    // The last line of a clamped box (line-clamp, CSS Overflow 4 §4.3) ends with "…" (shaped with the block container's
+    // font) right after its last glyph, at the end of the line in its direction: in a left-to-right line after the right
+    // edge of its content, in a right-to-left one before its left edge. Where the ellipsis does not fit, the glyphs that do
+    // fit stay, as with text-overflow: ellipsis.
+    internal static LineFragment EllipsizeClampedLine(LineFragment line, ComputedStyle style, ILayoutContext context)
+    {
+        var ellipsis = context.Shaper.Shape("\u2026", LayoutHelpers.ShapeOptionsOf(style));
+        var width = line.Size.Width;
+        List<Fragment> children;
+        float x;
+        if (style.Direction == Direction.Rtl)
+        {
+            var start = LeftEdge(line.Children, width);
+            if (start - ellipsis.Width >= -Epsilon)
+            {
+                children = [.. line.Children];
+            }
+            else
+            {
+                start = width;
+                children = CutLeft(line.Children, 0, Math.Min(width, ellipsis.Width), ref start);
+            }
+
+            x = start - ellipsis.Width;
+        }
+        else
+        {
+            var end = RightEdge(line.Children, 0);
+            if (end + ellipsis.Width <= width + Epsilon)
+            {
+                children = [.. line.Children];
+            }
+            else
+            {
+                end = 0;
+                children = Cut(line.Children, 0, Math.Max(0, width - ellipsis.Width), ref end);
+            }
+
+            x = end;
+        }
+
+        var metrics = LayoutHelpers.MetricsOf(style, context.Fonts);
+        foreach (var run in ellipsis.Runs)
+        {
+            children.Add(new TextFragment(new Point(x, line.Baseline - metrics.Ascent), new Size(run.Width, metrics.Ascent + metrics.Descent),
+                null, style, run, metrics.Ascent));
+            x += run.Width;
+        }
+
+        return new LineFragment(line.Offset, line.Size, children, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak };
+    }
+
+    private static float LeftEdge(IReadOnlyList<Fragment> fragments, float empty)
+    {
+        var left = empty;
+        foreach (var fragment in fragments)
+        {
+            left = Math.Min(left, fragment.Offset.X);
+        }
+
+        return left;
+    }
+
+    // The fragments right of limit (line coordinates), the mirror of Cut; start shrinks to the left edge of what is kept.
+    // A cut inline box keeps its place and size; only its content is cut.
+    private static List<Fragment> CutLeft(IReadOnlyList<Fragment> fragments, float originX, float limit, ref float start)
+    {
+        var kept = new List<Fragment>();
+        foreach (var fragment in fragments)
+        {
+            var left = originX + fragment.Offset.X;
+            var right = left + fragment.Size.Width;
+            if (left >= limit - Epsilon)
+            {
+                kept.Add(fragment);
+                start = Math.Min(start, left);
+                continue;
+            }
+
+            if (right <= limit)
+            {
+                continue;
+            }
+
+            switch (fragment)
+            {
+                case TextFragment text when CutRunLeft(text.Glyphs, limit - left) is ({ } run, var dropped):
+                    kept.Add(new TextFragment(new Point(text.Offset.X + dropped, text.Offset.Y), new Size(run.Width, text.Size.Height), text.Node,
+                        text.Style, run, text.Baseline)
+                    {
+                        Text = text.Text,
+                        SourceOffsets = text.SourceOffsets,
+                    });
+                    start = Math.Min(start, left + dropped);
+                    break;
+                case BoxFragment { Box: InlineBox } inline:
+                    var children = CutLeft(inline.Children, left, limit, ref start);
+                    kept.Add(new BoxFragment(inline.Offset, inline.Size, inline.Box, inline.Style, inline.Border, inline.Padding, children,
+                        inline.ClipsOverflow, inline.Background));
+                    break;
+            }
+        }
+
+        return kept;
+    }
+
+    // The trailing glyphs of a run (its visual right part) left after dropping at least width; null if none is left.
+    private static (GlyphRun? Run, float Dropped) CutRunLeft(GlyphRun run, float width)
+    {
+        var count = 0;
+        var dropped = 0f;
+        while (count < run.Advances.Length && dropped < width - Epsilon)
+        {
+            dropped += run.Advances[count];
+            count++;
+        }
+
+        if (count >= run.Advances.Length)
+        {
+            return (null, dropped);
+        }
+
+        var clusters = run.Clusters[count..];
+        var textStart = clusters.Min();
+        var textEnd = run.TextStart + run.TextLength;
+        foreach (var cluster in run.Clusters[..count])
+        {
+            if (cluster > textStart && cluster < textEnd)
+            {
+                textEnd = cluster;
+            }
+        }
+
+        return (new GlyphRun(run.Font, run.SizePx, textStart, Math.Max(0, textEnd - textStart), run.GlyphIds[count..],
+            run.Advances[count..], run.Offsets[count..], clusters, run.Width - dropped), dropped);
+    }
+
     private static float RightEdge(IReadOnlyList<Fragment> fragments, float originX)
     {
         var right = 0f;

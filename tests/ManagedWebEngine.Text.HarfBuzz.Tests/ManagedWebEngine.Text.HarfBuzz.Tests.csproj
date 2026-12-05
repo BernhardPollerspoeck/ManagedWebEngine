@@ -2,4 +2,12 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The WOFF2 tests: Liberation Mono (SIL OFL 1.1) of the web fonts reference page as TrueType and as WOFF2, and a WOFF2 of
+         the WPT suite made by another encoder. -->
+    <None Include="..\reference-pages\web-fonts\LiberationMono-Regular.ttf" Link="Fonts\LiberationMono-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\reference-pages\web-fonts\LiberationMono-Regular.woff2" Link="Fonts\LiberationMono-Regular.woff2" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\reference-pages\web-fonts\LiberationMono-Icons.woff2" Link="Fonts\LiberationMono-Icons.woff2" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\data\wpt\css\css-values\resources\IcTestFullWidth.woff2" Link="Fonts\IcTestFullWidth.woff2" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

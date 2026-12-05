@@ -54,7 +54,7 @@ internal sealed partial class Page
     {
         if (FocusedTextControl is { } field && FireBeforeInput(field, text, inputType) && TextFields.Insert(field, text) && UserChanged(field))
         {
-            Edited();
+            Edited(field, inputType, text);
         }
     }
 
@@ -94,7 +94,7 @@ internal sealed partial class Page
                     Publish(new CopyToClipboard(_id, cut));
                     if (TextFields.DeleteBackward(field, word: false) && UserChanged(field))
                     {
-                        Edited();
+                        Edited(field, "deleteByCut", null);
                     }
                 }
 
@@ -107,7 +107,7 @@ internal sealed partial class Page
             case "Backspace":
                 if (TextFields.DeleteBackward(field, control) && UserChanged(field))
                 {
-                    Edited();
+                    Edited(field, control ? "deleteWordBackward" : "deleteContentBackward", null);
                 }
 
                 return true;
@@ -115,7 +115,7 @@ internal sealed partial class Page
             case "Delete":
                 if (TextFields.DeleteForward(field, control) && UserChanged(field))
                 {
-                    Edited();
+                    Edited(field, control ? "deleteWordForward" : "deleteContentForward", null);
                 }
 
                 return true;
@@ -132,7 +132,7 @@ internal sealed partial class Page
                 }
                 else if (!control && TextFields.Insert(field, "\n") && UserChanged(field))
                 {
-                    Edited();
+                    Edited(field, "insertLineBreak", null);
                 }
 
                 return true;
@@ -152,12 +152,16 @@ internal sealed partial class Page
     }
 
     /// <summary>
-    /// The value of the focused field changed through the user. Hook for the JavaScript bindings (#1172): fire input
-    /// here (and change when the field loses the focus), and honour preventDefault of keydown and beforeinput before the
-    /// edit is applied.
+    /// The value of the focused field changed through the user: input fires at it (HTML 4.10.5.5), and change follows when
+    /// the field loses the focus (<see cref="InputState.EditedControl"/>).
     /// </summary>
-    private void Edited()
+    private void Edited(Element field, string inputType, string? data)
     {
+        (_focusedContext ?? _top).Input.EditedControl = field;
+        field.DispatchEvent(new InputEvent("input")
+        {
+            Bubbles = true, Composed = true, IsTrusted = true, View = field.NodeDocument.DefaultView, Data = data, InputType = inputType,
+        });
         HideValidationMessage();
         CaretMoved();
     }
@@ -544,8 +548,7 @@ internal sealed partial class Page
 
         if (Forms.IsCheckbox(control) || Forms.IsRadio(control))
         {
-            Forms.Activate(control);
-            UserChanged(control);
+            Activate(control);
         }
         else if (control.LocalName == "input" && Forms.InputType(control) == "file")
         {
@@ -641,6 +644,19 @@ internal sealed partial class Page
         _openSelect = null;
     }
 
+    // A checkbox or radio button activated by the user: a changed checkedness fires input and change (HTML 4.10.5.1.16, .17).
+    private static void Activate(Element control)
+    {
+        var was = FormControlState.IsChecked(control);
+        Forms.Activate(control);
+        UserChanged(control);
+        if (FormControlState.IsChecked(control) != was)
+        {
+            control.DispatchEvent(new Event("input") { Bubbles = true, Composed = true, IsTrusted = true });
+            control.DispatchEvent(new Event("change") { Bubbles = true, IsTrusted = true });
+        }
+    }
+
     // The user changed the control (or tried to submit its form): from now on :user-valid and :user-invalid match it (#1234).
     // A radio button's whole group counts, as do the other radio buttons whose validity follows the group's checkedness.
     private static bool UserChanged(Element control)
@@ -696,8 +712,7 @@ internal sealed partial class Page
 
         if (key.Key == " " && (Forms.IsCheckbox(focused) || Forms.IsRadio(focused)))
         {
-            Forms.Activate(focused);
-            UserChanged(focused);
+            Activate(focused);
             return true;
         }
 
@@ -817,7 +832,7 @@ internal sealed partial class Page
 
     /// <summary>
     /// Submits <paramref name="form"/> (HTML 4.10.21.3): validates its constraints unless novalidate or formnovalidate says
-    /// otherwise, then plans the request and hands it to the host (top level) or navigates the iframe.
+    /// otherwise, fires submit (a canceled one ends it), then plans the request and hands it to the host (top level) or navigates the iframe.
     /// </summary>
     internal void Submit(BrowsingContext context, Element form, Element? submitter)
     {
@@ -842,6 +857,12 @@ internal sealed partial class Page
             _invalidShown = invalid;
             context.Input.FocusElement(invalid, visible: true);
             UpdateCaret();
+            return;
+        }
+
+        // The submit event (HTML 4.10.21.3, step 6): a listener that cancels it stops the submission, as script-driven forms do.
+        if (!form.DispatchEvent(new Event("submit") { Bubbles = true, Cancelable = true, IsTrusted = true }) || !form.IsConnected)
+        {
             return;
         }
 

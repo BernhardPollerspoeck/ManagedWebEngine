@@ -17,6 +17,12 @@ internal sealed class InputState
     /// <summary>The element with the focus; null if none (the document itself).</summary>
     public Element? Focused { get; private set; }
 
+    /// <summary>
+    /// The focused text control the user changed since it got the focus: change fires at it when it loses the focus (HTML
+    /// 4.10.5.5), before blur.
+    /// </summary>
+    public Element? EditedControl { get; set; }
+
     /// <summary>The pointer is over <paramref name="target"/> (null: over nothing or outside the page): it and its ancestors hover.</summary>
     public void Hover(Node? target) => SetChain(_hovered, target, ElementState.Hover);
 
@@ -147,6 +153,12 @@ internal sealed class InputState
         if (old == element)
         {
             return;
+        }
+
+        if (old is not null && old == EditedControl)
+        {
+            EditedControl = null;
+            old.DispatchEvent(new Event("change") { Bubbles = true, IsTrusted = true });
         }
 
         if (old is not null)
