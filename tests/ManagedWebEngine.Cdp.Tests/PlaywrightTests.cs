@@ -205,6 +205,109 @@ public sealed class PlaywrightTests : IAsyncLifetime
         Assert.Equal(1, await page.EvaluateAsync<int>("() => document.getElementById('file').files.length"));
     }
 
+    [Fact]
+    public async Task Playwright_fills_types_presses_and_checks_form_controls()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_folder, "form.html"), """
+            <!DOCTYPE html>
+            <html><head><title>Form page</title></head>
+            <body style="margin:0">
+            <form id="form" action="javascript:void 0">
+              <input id="name" value="old name" style="display:block;width:200px">
+              <textarea id="notes" style="display:block;width:200px;height:40px">old notes</textarea>
+              <input id="agree" type="checkbox" style="display:block">
+              <input id="query" style="display:block;width:200px">
+              <button id="send" style="display:block;width:100px;height:30px">Send</button>
+            </form>
+            <p id="events"></p>
+            <p id="submitted">none</p>
+            <script>
+              const log = [];
+              for (const id of ['name', 'notes']) {
+                const field = document.getElementById(id);
+                field.addEventListener('input', () => log.push(id + ':input'));
+                field.addEventListener('change', () => log.push(id + ':change'));
+              }
+              let submits = 0;
+              document.getElementById('form').addEventListener('submit', event => {
+                event.preventDefault();
+                submits++;
+                document.getElementById('submitted').textContent = submits + ':' + document.getElementById('query').value;
+              });
+              window.formLog = log;
+            </script>
+            </body></html>
+            """, TestContext.Current.CancellationToken);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{_server.Port}");
+        var page = await Assert.Single(browser.Contexts).NewPageAsync();
+        await page.GotoAsync(new Uri(Path.Combine(_folder, "form.html")).AbsoluteUri);
+
+        await page.FillAsync("#name", "Ann Smith");
+        await page.Locator("#notes").FillAsync("first line\nsecond line");
+        // The change event of a text field fires when it loses focus.
+        await page.FocusAsync("#query");
+
+        Assert.Equal("Ann Smith", await page.InputValueAsync("#name"));
+        Assert.Equal("first line\nsecond line", await page.Locator("#notes").InputValueAsync());
+        var events = await page.EvaluateAsync<string[]>("() => window.formLog");
+        Assert.Contains("name:input", events);
+        Assert.Contains("name:change", events);
+        Assert.Contains("notes:input", events);
+        Assert.Contains("notes:change", events);
+
+        await page.CheckAsync("#agree");
+        Assert.True(await page.IsCheckedAsync("#agree"));
+        await page.UncheckAsync("#agree");
+        Assert.False(await page.IsCheckedAsync("#agree"));
+
+        var query = page.Locator("#query");
+        await query.PressSequentiallyAsync("cats");
+        await query.PressAsync("Enter");
+        await Assertions.Expect(page.Locator("#submitted")).ToHaveTextAsync("1:cats");
+    }
+
+    [Fact]
+    public async Task Playwright_awaits_timers_and_waits_for_elements_that_appear_change_and_disappear()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_folder, "later.html"), """
+            <!DOCTYPE html>
+            <html><head><title>Later page</title></head>
+            <body style="margin:0">
+            <p id="message">Loading</p>
+            <p id="spinner">Busy</p>
+            <p id="status">Waiting</p>
+            <script>
+              // The button comes 500 ms after the load; its click changes the message and removes the spinner later.
+              addEventListener('load', () => setTimeout(() => {
+                const button = document.createElement('button');
+                button.id = 'late';
+                button.textContent = 'Late';
+                button.style.cssText = 'width:120px;height:30px';
+                button.onclick = () => {
+                  document.getElementById('status').textContent = 'Clicked late';
+                  setTimeout(() => { document.getElementById('message').textContent = 'Ready'; }, 300);
+                  setTimeout(() => { document.getElementById('spinner').remove(); }, 400);
+                };
+                document.body.appendChild(button);
+              }, 500));
+            </script>
+            </body></html>
+            """, TestContext.Current.CancellationToken);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{_server.Port}");
+        var page = await Assert.Single(browser.Contexts).NewPageAsync();
+        await page.GotoAsync(new Uri(Path.Combine(_folder, "later.html")).AbsoluteUri);
+
+        // The locator waits for the button the page inserts 500 ms after the load.
+        await page.Locator("#late").ClickAsync();
+        Assert.Equal("Clicked late", await page.Locator("#status").TextContentAsync());
+
+        await Assertions.Expect(page.Locator("#message")).ToHaveTextAsync("Ready");
+        await page.WaitForSelectorAsync("#spinner", new() { State = WaitForSelectorState.Hidden });
+        Assert.Equal(42, await page.EvaluateAsync<int>("async () => { await new Promise(r => setTimeout(r, 200)); return 42; }"));
+    }
+
     // Polls the status text (the file is read in later tasks of the page).
     private static async Task StatusAsync(IPage page, string expected)
     {
