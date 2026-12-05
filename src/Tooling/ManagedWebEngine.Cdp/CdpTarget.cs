@@ -434,7 +434,7 @@ internal sealed class CdpTarget
     }
 
     // A file input asked for files: the files of DOM.setFileInputFiles, else Page.fileChooserOpened while interception is on
-    // (with the focused input as its node), else a cancel, as a browser without a person at it.
+    // (with the focused file input as its node), else a cancel, as a browser without a person at it.
     private async Task FilePickerAsync(FilePickerRequested picker)
     {
         string[]? files;
@@ -457,7 +457,8 @@ internal sealed class CdpTarget
             return;
         }
 
-        var input = await EvaluateAsync("document.activeElement", false, false, null).ConfigureAwait(false);
+        // The activated input has the focus (the engine has no document.activeElement yet, :focus matches it).
+        var input = await EvaluateAsync("document.querySelector('input[type=file]:focus')", false, false, null).ConfigureAwait(false);
         var backendNodeId = input.Result?.ObjectId is { } objectId ? AddNode(objectId) : 0;
         _browser.EmitPageEvent(this, "Page.fileChooserOpened", new JsonObject
         {

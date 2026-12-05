@@ -81,7 +81,7 @@ public sealed class PlaywrightTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Playwright_sets_input_files_and_the_page_reads_them()
+    public async Task Playwright_sets_input_files_directly_and_through_the_file_chooser()
     {
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{_server.Port}");
@@ -91,7 +91,11 @@ public sealed class PlaywrightTests : IAsyncLifetime
         await page.SetInputFilesAsync("#file", Path.Combine(_folder, "one.txt"));
         await StatusAsync(page, "one.txt:first");
 
-        await page.SetInputFilesAsync("#file", Path.Combine(_folder, "two.txt"));
+        var chooser = page.WaitForFileChooserAsync();
+        await page.ClickAsync("#file");
+        var opened = await chooser;
+        Assert.False(opened.IsMultiple);
+        await opened.SetFilesAsync(Path.Combine(_folder, "two.txt"));
         await StatusAsync(page, "two.txt:second");
         Assert.Equal(1, await page.EvaluateAsync<int>("() => document.getElementById('file').files.length"));
     }
