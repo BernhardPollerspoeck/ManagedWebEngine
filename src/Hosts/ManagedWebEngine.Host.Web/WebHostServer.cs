@@ -16,7 +16,9 @@ namespace ManagedWebEngine.Host.Web;
 /// <summary>
 /// The test browser's server on Kestrel: serves the client page (<c>/</c>, <c>/app.js</c>, <c>/app.css</c>) and the WebSocket
 /// <c>/ws</c>. Every WebSocket (browser tab) gets its own page on one shared engine; the page is closed with the socket.
-/// One pump reads the engine's messages and hands them to the tab of their page.
+/// One pump reads the engine's messages and hands them to the tab of their page (its own page or its split view's test page).
+/// The server keeps the engine-wide User-Agent mask list (#1276) in memory for its lifetime: every tab sends it to its page at
+/// creation and on every change.
 /// </summary>
 internal sealed class WebHostServer : IAsyncDisposable
 {
@@ -31,6 +33,11 @@ internal sealed class WebHostServer : IAsyncDisposable
     private readonly WebApplication _app;
     private readonly IEngineConnection _engine;
     private readonly ConcurrentDictionary<int, BrowserTab> _tabs = new();
+    // The split views' mask test pages, by page: their messages go to the tab that opened them.
+    private readonly ConcurrentDictionary<int, BrowserTab> _testPages = new();
+    private readonly Lock _masksLock = new();
+    // Guarded by _masksLock.
+    private readonly SortedSet<string> _maskSites = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _stop = new();
     private readonly string _address;
     private Task _pump = Task.CompletedTask;
@@ -51,6 +58,54 @@ internal sealed class WebHostServer : IAsyncDisposable
 
     /// <summary>The pages open right now: one per connected browser tab.</summary>
     public int PageCount => _tabs.Count;
+
+    /// <summary>The split views' mask test pages open right now.</summary>
+    public int TestPageCount => _testPages.Count;
+
+    /// <summary>The mask list: the sites whose pages every tab loads with the masked (Firefox) identity.</summary>
+    public UserAgentMaskSite[] MaskSites
+    {
+        get
+        {
+            lock (_masksLock)
+            {
+                return [.. _maskSites.Select(site => new UserAgentMaskSite(site))];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Puts a site on the mask list or takes it off; on a change every tab sends the new list to its page. The distribution
+    /// ends only with the server, not with the tab that asked, so no tab keeps an old list.
+    /// </summary>
+    public async Task SetMaskedAsync(string site, bool masked)
+    {
+        site = site.Trim().TrimEnd('.').ToLowerInvariant();
+        bool changed;
+        lock (_masksLock)
+        {
+            changed = site.Length > 0 && (masked ? _maskSites.Add(site) : _maskSites.Remove(site));
+        }
+
+        if (changed)
+        {
+            foreach (var tab in _tabs.Values)
+            {
+                await tab.SendMasksAsync(_stop.Token).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>A new page for the split view of <paramref name="tab"/>: its messages go to the tab.</summary>
+    public PageId OpenTestPage(BrowserTab tab)
+    {
+        var page = new PageId(Interlocked.Increment(ref _nextPage));
+        _testPages[page.Value] = tab;
+        return page;
+    }
+
+    /// <summary>The test page is closed: its messages still on the way are dropped (frames released by the pump).</summary>
+    public void CloseTestPage(PageId page) => _testPages.TryRemove(page.Value, out _);
 
     /// <summary>The <c>file:</c> URL of the start page next to the program.</summary>
     public static string StartPageUrl => new Uri(Path.Combine(AppContext.BaseDirectory, "StartPage.html")).AbsoluteUri;
@@ -131,7 +186,7 @@ internal sealed class WebHostServer : IAsyncDisposable
             using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
             var page = new PageId(Interlocked.Increment(ref _nextPage));
             // A popup of the tab (#1270) becomes another page of the session, registered here so its messages reach it.
-            var tab = new BrowserTab(_engine, page, socket, StartPageUrl)
+            var tab = new BrowserTab(this, _engine, page, socket, StartPageUrl)
             {
                 NextPage = () => new PageId(Interlocked.Increment(ref _nextPage)),
                 Register = (popup, popupTab) => _tabs[popup.Value] = popupTab,
@@ -208,7 +263,7 @@ internal sealed class WebHostServer : IAsyncDisposable
     {
         await foreach (var message in _engine.ReadMessagesAsync(_stop.Token).ConfigureAwait(false))
         {
-            if (_tabs.TryGetValue(message.Page.Value, out var tab))
+            if (_tabs.TryGetValue(message.Page.Value, out var tab) || _testPages.TryGetValue(message.Page.Value, out tab))
             {
                 tab.Post(message);
             }

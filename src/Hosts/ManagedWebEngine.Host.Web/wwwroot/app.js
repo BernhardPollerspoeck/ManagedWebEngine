@@ -1,11 +1,13 @@
 // The test browser's client: one WebSocket to the server. Text messages are JSON; every binary message is a PNG described by
-// the text message right before it ("frame", "fullshot" or "download").
+// the text message right before it ("frame", "fullshot" or "download"). A frame, cursor or input with "side": "test" belongs
+// to the split view's test page (the page loaded with the Firefox identity), everything else to the tab's own page.
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const canvas = $('page'), context = canvas.getContext('2d'), stage = $('stage'), input = $('input');
+  const canvas = $('page'), context = canvas.getContext('2d'), input = $('input');
+  const mainView = $('main-view'), testView = $('test-view'), testCanvas = $('test-page'), testContext = testCanvas.getContext('2d');
   const zoomSteps = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500];
-  const state = { zoom: 100, preset: 'window', lastFrame: null, pendingBinary: null, loading: false, errors: 0, timings: new Map(), navigation: 0, sentViewport: '' };
+  const state = { zoom: 100, preset: 'window', lastFrame: null, pendingBinary: null, loading: false, errors: 0, timings: new Map(), navigation: 0, sentViewport: '', split: false, sentTestViewport: '', inputSide: 'main', maskSite: null };
 
   const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   socket.binaryType = 'blob';
@@ -16,22 +18,32 @@
     return true;
   };
 
-  // Viewport: the client area in CSS px (the stage, or a fixed preset), the device pixel ratio and the zoom.
-  function viewportSize() {
-    if (state.preset === 'window') return { width: Math.max(1, Math.floor(stage.clientWidth)), height: Math.max(1, Math.floor(stage.clientHeight)) };
+  // Viewport: the client area in CSS px (the left pane, or a fixed preset), the device pixel ratio and the zoom.
+  function viewportSize(view) {
+    if (state.preset === 'window') return { width: Math.max(1, Math.floor(view.clientWidth)), height: Math.max(1, Math.floor(view.clientHeight)) };
     const [width, height] = state.preset.split('x').map(Number);
     return { width, height };
   }
+  const viewportOf = view => {
+    const size = viewportSize(view);
+    return { type: 'viewport', width: size.width, height: size.height, dpr: window.devicePixelRatio || 1, zoom: state.zoom / 100 };
+  };
   function sendViewport() {
-    const size = viewportSize();
-    const message = { type: 'viewport', width: size.width, height: size.height, dpr: window.devicePixelRatio || 1, zoom: state.zoom / 100 };
+    const message = viewportOf(mainView);
     const key = JSON.stringify(message);
-    $('size').textContent = `${size.width} × ${size.height} CSS px at ${state.zoom} %`;
+    $('size').textContent = `${message.width} × ${message.height} CSS px at ${state.zoom} %`;
+    if (state.split) {
+      const test = { ...viewportOf(testView), side: 'test' };
+      const testKey = JSON.stringify(test);
+      if (testKey !== state.sentTestViewport && send(test)) state.sentTestViewport = testKey;
+    }
     if (key === state.sentViewport) return;
     // Remembered only once sent: a resize reported before the socket opened is sent again on open.
     if (send(message)) state.sentViewport = key;
   }
-  new ResizeObserver(() => { if (state.preset === 'window') sendViewport(); }).observe(stage);
+  const resized = new ResizeObserver(() => { if (state.preset === 'window') sendViewport(); });
+  resized.observe(mainView);
+  resized.observe(testView);
   window.addEventListener('resize', sendViewport);
   $('preset').addEventListener('change', e => { state.preset = e.target.value; sendViewport(); });
 
@@ -52,6 +64,7 @@
   socket.addEventListener('message', event => {
     if (typeof event.data !== 'string') { onBinary(event.data); return; }
     const message = JSON.parse(event.data);
+    if (message.side === 'test' && onTestMessage(message)) return;
     switch (message.type) {
       case 'frame': case 'fullshot': case 'download': state.pendingBinary = message; break;
       case 'download-failed': showError(`Download of ${message.name} failed: ${message.message}`); break;
@@ -61,7 +74,9 @@
       case 'failed': setLoading(false); showError(`Navigation failed (${message.error}): ${message.message} – ${message.url}`); break;
       case 'load': setLoading(message.state !== 'complete'); break;
       case 'title': $('title').textContent = message.title; document.title = (message.title ? message.title + ' – ' : '') + 'Testbrowser'; break;
-      case 'cursor': canvas.style.cursor = message.cursor; break;
+      case 'cursor': (message.side === 'test' ? testCanvas : canvas).style.cursor = message.cursor; break;
+      case 'mask-active': showMask(message.site); break;
+      case 'mask-ended': if (state.maskSite === message.site) showMask(null); break;
       case 'copy': copyText(message.text); break;
       case 'filepicker': showFilePicker(message); break;
       case 'console': addConsoleLine(message); break;
@@ -112,16 +127,19 @@
     if (header.type === 'download') { download(new Blob([blob], { type: header.mime }), header.name); return; }
     const png = new Blob([blob], { type: 'image/png' });
     if (header.type === 'fullshot') { download(png, 'whole-page.png'); $('shot-status').textContent = 'Downloaded.'; return; }
-    state.lastFrame = png;
+    const test = header.side === 'test';
+    if (test && !state.split) return;
+    if (!test) state.lastFrame = png;
     const image = await createImageBitmap(png);
+    const target = test ? testCanvas : canvas;
     const dpr = window.devicePixelRatio || 1;
-    if (canvas.width !== header.width || canvas.height !== header.height) {
-      canvas.width = header.width;
-      canvas.height = header.height;
+    if (target.width !== header.width || target.height !== header.height) {
+      target.width = header.width;
+      target.height = header.height;
     }
-    canvas.style.width = header.width / dpr + 'px';
-    canvas.style.height = header.height / dpr + 'px';
-    context.drawImage(image, 0, 0);
+    target.style.width = header.width / dpr + 'px';
+    target.style.height = header.height / dpr + 'px';
+    (test ? testContext : context).drawImage(image, 0, 0);
     image.close();
   }
 
@@ -155,6 +173,59 @@
   $('js-dialog-text').addEventListener('keydown', event => {
     if (event.key === 'Enter') { event.preventDefault(); jsDialog.close('ok'); }
   });
+
+  // Split view: left the page as it is, right a test load of the current address with the Firefox identity. The person
+  // judges which side works; nothing is masked before "Seite funktioniert nicht?" is used.
+  function setSplit(open) {
+    state.split = open;
+    state.sentTestViewport = '';
+    $('test-status').hidden = true;
+    $('test-pane').hidden = !open;
+    $('split-bar').hidden = !open;
+    document.querySelector('#stage .pane .caption').hidden = !open;
+    if (!open) {
+      testContext.clearRect(0, 0, testCanvas.width, testCanvas.height);
+      if (state.inputSide === 'test') state.inputSide = 'main';
+    }
+  }
+  $('split-open').onclick = () => {
+    hideNotice();
+    setSplit(true);
+    // The main page shrinks to the left half first; the test page starts at the size of the right half.
+    sendViewport();
+    send({ ...viewportOf(testView), type: 'split-open' });
+  };
+  const closeSplit = () => { setSplit(false); send({ type: 'split-close' }); sendViewport(); canvas.focus(); };
+  $('split-close').onclick = closeSplit;
+  $('split-right').onclick = () => { closeSplit(); send({ type: 'mask-warning' }); };
+  $('split-neither').onclick = () => {
+    closeSplit();
+    showNotice('Die Seite geht auch mit der Firefox-Kennung nicht: die Ursache liegt in der Engine, nicht an der Browser-Kennung.');
+  };
+
+  // A failed test load, a fault or a crash of the test page shows on the right side, so the person can judge it.
+  function onTestMessage(message) {
+    const text = {
+      failed: () => `Testladung fehlgeschlagen (${message.error}): ${message.message}`,
+      fault: () => 'Fehler der Testseite: ' + message.message,
+      crashed: () => 'Die Testseite ist abgestürzt: ' + message.message,
+    }[message.type];
+    if (!text) return false;
+    if (state.split) { $('test-status').textContent = text(); $('test-status').hidden = false; }
+    return true;
+  }
+
+  // The indicator while the tab's page is masked; "Maskierung beenden" takes the site off the list and loads it again.
+  function showMask(site) {
+    state.maskSite = site;
+    $('mask').hidden = !site;
+    $('mask').title = site ? site + ' wird mit der Firefox-Kennung geladen.' : '';
+  }
+  $('mask-end').onclick = () => { if (state.maskSite) send({ type: 'unmask', site: state.maskSite }); canvas.focus(); };
+
+  function showNotice(text) { $('notice-text').textContent = text; $('notice').hidden = false; }
+  function hideNotice() { $('notice').hidden = true; }
+  $('notice-close').onclick = hideNotice;
 
   function onNavigation(message) {
     state.navigation = message.id;
@@ -288,29 +359,34 @@
 
   // Input: pointer and wheel in device px of the frame (zoom included, since the frame keeps its device size).
   const modifiers = e => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
-  function point(e) {
-    const rect = canvas.getBoundingClientRect();
-    return { x: (e.clientX - rect.left) * canvas.width / Math.max(1, rect.width), y: (e.clientY - rect.top) * canvas.height / Math.max(1, rect.height) };
+  // Both sides of the split view take input alike; keys and text go to the side clicked last.
+  function point(target, e) {
+    const rect = target.getBoundingClientRect();
+    return { x: (e.clientX - rect.left) * target.width / Math.max(1, rect.width), y: (e.clientY - rect.top) * target.height / Math.max(1, rect.height) };
   }
-  const pointer = (action, e) => send({ type: 'pointer', action, ...point(e), button: e.button, buttons: e.buttons, modifiers: modifiers(e) });
-  canvas.addEventListener('pointermove', e => pointer('move', e));
-  canvas.addEventListener('pointerdown', e => { e.preventDefault(); canvas.setPointerCapture(e.pointerId); input.focus({ preventScroll: true }); pointer('down', e); });
-  canvas.addEventListener('pointerup', e => pointer('up', e));
-  canvas.addEventListener('pointerleave', e => pointer('leave', e));
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
-  canvas.addEventListener('wheel', e => { e.preventDefault(); send({ type: 'wheel', ...point(e), dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, modifiers: modifiers(e) }); }, { passive: false });
-  canvas.addEventListener('focus', () => input.focus({ preventScroll: true }));
+  function attachInput(target, side) {
+    const pointer = (action, e) => send({ type: 'pointer', side, action, ...point(target, e), button: e.button, buttons: e.buttons, modifiers: modifiers(e) });
+    target.addEventListener('pointermove', e => pointer('move', e));
+    target.addEventListener('pointerdown', e => { e.preventDefault(); target.setPointerCapture(e.pointerId); state.inputSide = side; input.focus({ preventScroll: true }); pointer('down', e); });
+    target.addEventListener('pointerup', e => pointer('up', e));
+    target.addEventListener('pointerleave', e => pointer('leave', e));
+    target.addEventListener('contextmenu', e => e.preventDefault());
+    target.addEventListener('wheel', e => { e.preventDefault(); send({ type: 'wheel', side, ...point(target, e), dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, modifiers: modifiers(e) }); }, { passive: false });
+    target.addEventListener('focus', () => { state.inputSide = side; input.focus({ preventScroll: true }); });
+  }
+  attachInput(canvas, 'main');
+  attachInput(testCanvas, 'test');
 
   // Keys go from the hidden textarea, which also receives committed text (and IME compositions).
-  const key = (action, e) => send({ type: 'key', action, key: e.key, code: e.code, modifiers: modifiers(e), repeat: e.repeat });
+  const key = (action, e) => send({ type: 'key', side: state.inputSide, action, key: e.key, code: e.code, modifiers: modifiers(e), repeat: e.repeat });
   input.addEventListener('keydown', e => {
     if (e.isComposing) return;
     key('down', e);
     if (['Tab', 'Backspace', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) e.preventDefault();
   });
   input.addEventListener('keyup', e => { if (!e.isComposing) key('up', e); });
-  input.addEventListener('input', e => { if (e.isComposing) return; if (input.value) send({ type: 'text', text: input.value }); input.value = ''; });
-  input.addEventListener('compositionend', () => { if (input.value) send({ type: 'text', text: input.value }); input.value = ''; });
+  input.addEventListener('input', e => { if (e.isComposing) return; if (input.value) send({ type: 'text', side: state.inputSide, text: input.value }); input.value = ''; });
+  input.addEventListener('compositionend', () => { if (input.value) send({ type: 'text', side: state.inputSide, text: input.value }); input.value = ''; });
 
   // Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page, wherever the focus is.
   window.addEventListener('keydown', e => {
