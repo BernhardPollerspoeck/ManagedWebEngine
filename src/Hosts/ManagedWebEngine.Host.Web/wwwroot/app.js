@@ -63,6 +63,7 @@
       case 'cursor': canvas.style.cursor = message.cursor; break;
       case 'copy': copyText(message.text); break;
       case 'console': addConsoleLine(message); break;
+      case 'dialog': showDialog(message); break;
       case 'timings': updateTimings(message); break;
       case 'source': $('source').textContent = message.html; break;
       case 'fault': showError('Engine fault: ' + message.message); break;
@@ -89,6 +90,37 @@
     context.drawImage(image, 0, 0);
     image.close();
   }
+
+  // Script dialogs (alert, confirm, prompt, beforeunload): an HTML dialog over the frame; the page waits for its answer.
+  const jsDialog = $('js-dialog');
+  let openDialog = null;
+  function showDialog(message) {
+    openDialog = message;
+    const leave = message.kind === 'beforeunload';
+    const origin = !message.origin || message.origin === 'null' ? 'This page' : message.origin;
+    $('js-dialog-title').textContent = leave ? 'Leave site?' : `${origin} says`;
+    $('js-dialog-message').textContent = leave ? 'Changes you made may not be saved.' : message.message;
+    $('js-dialog-text').hidden = message.kind !== 'prompt';
+    $('js-dialog-text').value = message.defaultText || '';
+    $('js-dialog-ok').textContent = leave ? 'Leave' : 'OK';
+    $('js-dialog-cancel').textContent = leave ? 'Stay' : 'Cancel';
+    $('js-dialog-cancel').hidden = message.kind === 'alert';
+    jsDialog.returnValue = '';
+    jsDialog.showModal();
+    if (message.kind === 'prompt') $('js-dialog-text').select();
+  }
+  // Closed by a button or Escape (Cancel; OK for an alert).
+  jsDialog.addEventListener('close', () => {
+    if (!openDialog) return;
+    const accept = jsDialog.returnValue === 'ok' || openDialog.kind === 'alert';
+    send({ type: 'dialog', id: openDialog.id, accept, text: accept && openDialog.kind === 'prompt' ? $('js-dialog-text').value : null });
+    openDialog = null;
+    canvas.focus();
+  });
+  // Enter in the prompt's text box is OK.
+  $('js-dialog-text').addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); jsDialog.close('ok'); }
+  });
 
   function onNavigation(message) {
     state.navigation = message.id;

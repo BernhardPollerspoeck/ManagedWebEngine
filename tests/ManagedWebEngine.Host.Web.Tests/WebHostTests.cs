@@ -31,6 +31,26 @@ public sealed class WebHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_prompt_arrives_as_a_dialog_message_and_the_clients_answer_goes_back_to_the_page()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+
+        await client.NavigateAsync(Page("dialog.html"));
+
+        var dialog = (await client.WaitForTypeAsync("dialog")).Message;
+        Assert.Equal("prompt", dialog["kind"]!.GetValue<string>());
+        Assert.Equal("Your name?", dialog["message"]!.GetValue<string>());
+        Assert.Equal("Ann", dialog["defaultText"]!.GetValue<string>());
+        await client.SendAsync(new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "dialog", ["id"] = dialog["id"]!.GetValue<long>(), ["accept"] = true, ["text"] = "Bob",
+        });
+
+        var title = await client.WaitAsync(m => m.Type == "title" && m.Message["title"]!.GetValue<string>() == "Name Bob", what: "title Name Bob");
+        Assert.NotNull(title);
+    }
+
+    [Fact]
     public async Task The_title_arrives()
     {
         await using var client = await WebHostClient.ConnectAsync(_server.Port);

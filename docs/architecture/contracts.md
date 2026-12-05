@@ -1454,6 +1454,8 @@ public abstract record EngineMessage(PageId Page);
 | `SetUserAgentMasks` | `Page`, `UserAgentMaskSite[] Sites` | The host's complete mask list (scheme-less registrable domains); see 9.71 (#1274). |
 | `SetUserAgentMaskTest` | `Page`, `bool Enabled` | The page is the split view's test page: masked for all its requests, no mask events (#1274). |
 | `ShowUserAgentMaskWarning` | `Page` | Shows the mask warning page in place for the current document (#1274). |
+| `JavaScriptDialogClosed` | `Page`, `long RequestId`, `bool Accepted`, `string? Text` | The answer to `JavaScriptDialogRequested` with the same id: OK or Leave (Accepted), Cancel or Stay; Text is what an accepted prompt returns (null: its default). Delivered to the waiting page past the engine thread's queue; see 9.79 (#1271). |
+| `RequestClose` | `Page` | The host wants to close the page: `beforeunload` may ask; the engine answers `CloseAllowed` (then the host sends `ClosePage`) or `CloseCancelled` (#1271). |
 
 ### 5.2 Engine to host
 
@@ -1474,6 +1476,9 @@ public abstract record EngineMessage(PageId Page);
 | `UserAgentMaskRequested` | `Page`, `string Site`, `string OwnUserAgent`, `string MaskUserAgent` | "Continue as Firefox" on the mask warning page; the host answers by adding the site to the list (#1274). |
 | `UserAgentMaskActive` | `Page`, `string Site`, `string MaskUserAgent` | A top-level document of a listed site committed; the page's requests are masked (#1274). |
 | `UserAgentMaskEnded` | `Page`, `string Site` | The masked page left the site, or the site left the list; requests carry the own identity again (#1274). |
+| `JavaScriptDialogRequested` | `Page`, `long RequestId`, `JavaScriptDialogKind Kind` (Alert, Confirm, Prompt, BeforeUnload), `string Message`, `string? DefaultText`, `string Origin` | A script called `alert`, `confirm` or `prompt`, or `beforeunload` asks to stay; the page waits for `JavaScriptDialogClosed` with the same id (#1271, 9.79). |
+| `CloseAllowed` | `Page` | The answer to `RequestClose`: the page may be closed (#1271). |
+| `CloseCancelled` | `Page` | The answer to `RequestClose`: the person chose to stay (#1271). |
 | `PageCrashed` | `Page`, `PageCrashReason Reason` (Exited, Unresponsive), `string Message` | The page's renderer process died or missed its heartbeat (then it is ended); only this page is gone, until the host sends `Reload` or `Navigate`, which starts a new renderer for it (#1214, see 9.33). |
 
 ```csharp
@@ -2933,3 +2938,35 @@ The engine no longer poses as Chrome. It names itself to websites under its own 
 | Security | — | `CrossOriginIsolation`: `ParseOpenerPolicy`/`ParseEmbedderPolicy` (structured-header tokens, parameters ignored, unknown values are `unsafe-none`), `IsIsolated(secure, coop, coep)`, `AllowsResponse(origin, url, corp, coep, credentials)` (the CORP check: `same-origin`/`same-site`/`cross-origin`; without a header a cross-origin response is blocked under `require-corp`, under `credentialless` only with credentials) | HTML and Fetch |
 | 4.8 Core | — | the browsing context parses COOP and COEP of the document response (about:srcdoc takes its parent's COEP); under a parent with a COEP a frame's document needs a COEP of its own and, from another origin, a CORP that lets the parent embed it, else it is blocked (console error, error page); a remote frame of site isolation is not checked yet (its document loads in another renderer that does not know the parent's policy); a top-level document is isolated with COOP `same-origin` and a COEP in a secure context, a frame with an isolated parent and a COEP of its own, a cross-origin frame only with `allow="cross-origin-isolated"` (the permissions policy's default allowlist is 'self', as in Chrome); dedicated workers inherit; no-cors requests carry the document's embedder policy (`RequestPolicy.EmbedderPolicy`) and the loader blocks a response that fails the CORP check; under `credentialless` cross-origin no-cors requests go without credentials | the ticket |
 | tests | — | `ScriptEngineContract`: `crossOriginIsolated`, `SharedArrayBuffer` and `Atomics.wait` in window and worker realms, isolated or not; a shared buffer serializes as `ClonedArrayBuffer.Shared` and deserializes as the same memory, not into a realm that is not isolated. `WasmEngineContract`: atomics on two threads, wait/notify with and without timeout, misaligned atomics, shared limits. Core `CrossOriginIsolationTests`: pages with and without COOP/COEP from a local server (isolation, a shared memory a worker waits on, images and frames blocked under COEP, the permissions policy of cross-origin frames); the headless end-to-end screenshot `security/coep-images-and-frames.png`; `ThreadsSpecTests` (Wasm.Compiler.Tests) runs atomic.wast, exports.wast and imports.wast of the threads proposal (no thread blocks are vendored; the proposal's pre-2.0 "multiple tables" assertions left out) | acceptance criteria |
+
+### 9.79 Script dialogs: alert, confirm, prompt and beforeunload (#1271)
+
+The engine and the controls stay UI-free: the engine asks the host with a message and waits; the host core offers an event whose
+handler answers, at once or later; without a handler the defaults apply (alert OK, confirm false, prompt null, beforeunload leave).
+
+The flow of a dialog: a script calls `confirm("Sure?")` → `IScriptHost.ShowDialog` → Core publishes
+`JavaScriptDialogRequested(Page, RequestId, Confirm, "Sure?", null, Origin)` and the engine thread waits in
+`Page.ScriptDialogHost.Show` → the host shows its dialog and sends `JavaScriptDialogClosed(Page, RequestId, Accepted, Text)` →
+`Engine.Enqueue` hands it to the waiting page on the host's thread (like the paused debugger, 9.55) → the script goes on with
+the answer. While it waits the engine thread runs no other task (no timers, input, rendering, navigation: HTML "pause"), so the
+last frame stays; every other message waits in the queue. `ClosePage` (or the engine's end) ends the wait with the defaults.
+
+The flow of leaving a page: `Navigate`, `Reload` and `RequestClose` first fire `beforeunload` (`BeforeUnloadEvent`, cancelable)
+at the top-level document's window. When it was canceled (`preventDefault()`, a non-empty `returnValue`, or an `onbeforeunload`
+handler that returned a value) and the document has sticky user activation (a mouse button or key was pressed in the page since
+it was shown), the engine asks with `JavaScriptDialogRequested(…, BeforeUnload, "", null, Origin)`. Leave goes on; Stay ends
+the navigation with `NavigationFailed(Cancelled)` before `NavigationStarted` (the host core then restores its history entry and
+address), or answers `RequestClose` with `CloseCancelled`. A page without handlers, or one the person never used, leaves at once.
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 5 | — | host → engine `JavaScriptDialogClosed`, `RequestClose`; engine → host `JavaScriptDialogRequested`, `CloseAllowed`, `CloseCancelled`; `JavaScriptDialogKind` (byte). All in `IpcSerializer` | the ticket; "answered by permission" is `CloseAllowed` |
+| 3.3 Script | — | `IScriptHost.ShowDialog(ScriptDialogKind, message, defaultText)` → `ScriptDialogAnswer(Accepted, Text)` (default implementation: the defaults). Jint defines `alert`, `confirm`, `prompt` and `print` (a no-op) on windows only, not in workers; the time a dialog was open does not count against the script's time limit (the constraints restart) | the ticket |
+| 2 Dom | — | `BeforeUnloadEvent` (`ReturnValue`), `Document.HasStickyUserActivation`; the bindings: the `BeforeUnloadEvent` interface (not constructible), `onbeforeunload` on the window and `<body onbeforeunload>` (window-reflecting), the "OnBeforeUnloadEventHandler" return value rule | HTML |
+| 4.8 Core | — | `Page.Dialogs.cs` (`ScriptDialogHost`, `MayLeave`), `ScriptRunner.Dialogs.cs`. A cross-origin iframe gets no dialog (the defaults and a console warning), as Chrome does. Only the top-level document's `beforeunload` is fired; iframes' are not yet. Hidden pages: the engine has no visibility state, so a page's dialog is always asked (the host decides when it shows it) | Chrome |
+| Ipc | — | no change: the renderer's heartbeat is answered by `IpcEngineServer`'s read loop, not by the engine thread, so a renderer whose page waits for a dialog does not count as hung, and the answer reaches `Engine.Enqueue` from that loop | the ticket's open point |
+| in-process | — | the engine thread is shared by the pages of an in-process engine: while one page waits for a dialog, the other pages of that engine wait too (out of process each page has its own renderer) | known limit |
+| Host.Core | — | `WebViewCore.JavaScriptDialogRequested` (`WebViewJavaScriptDialogEventArgs`: `Kind`, `Message`, `DefaultText`, `Origin`, `Handled`, `Accept(text?)`, `Dismiss()`, only the first answer counts), `RequestCloseAsync()`; the Avalonia `WebView` forwards both | the ticket |
+| hosts | — | the demo window shows a small modal box over the window (title with the origin, "This page" for an opaque one); the test browser an HTML `<dialog>` over the frame; headless `render` answers with the defaults and prints `[dialog.confirm] … -> false` with `--console`; CDP `Page.javascriptDialogOpening`/`javascriptDialogClosed` and `Page.handleJavaScriptDialog` (without a client with Page enabled the defaults answer at once); MCP reports the dialog in the tool's result, `handle_dialog(accept, text?)` answers it, other tools fail naming it | the ticket |
+| tests | — | Core `ScriptDialogTests` (confirm, prompt, the script waits, beforeunload stays and leaves, no handler or no activation leaves at once, `RequestClose`), Host.Core `JavaScriptDialogTests` (defaults, answers later, history restored, `RequestCloseAsync`), the headless end-to-end test (in and out of process), MCP `handle_dialog`, a Playwright dialog test, the web host's dialog message and the demo screenshot `screenshots/demo/js-dialog.png` | acceptance criteria |
+
