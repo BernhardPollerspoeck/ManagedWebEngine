@@ -52,18 +52,16 @@ fi
 # selected test projects, the headless host and the runners of the steps that run.
 to_root=$(realpath --relative-to="$results" .)
 if [ "$scope_mode" = "full" ]; then
-  # The whole solution, the Windows-only test projects included (tests/test-scope.sh): they build here in the same build
-  # (a second dotnet build of their own re-checked every project they reference, about 2 minutes, #1282) and are left
-  # out of the test run below; the Windows CI job runs them.
+  # The whole solution without the Windows-only test projects (tests/test-scope.sh: built on their own below, run in the
+  # Windows CI job).
   solution="$results/full.slnx"
-  sed "s#Path=\"#Path=\"$to_root/#" ManagedWebEngine.slnx > "$solution"
+  to_root=$(realpath --relative-to="$results" .)
+  grep -v -F -f <(printf '%s\n' "${windows_only_tests[@]}") ManagedWebEngine.slnx | sed "s#Path=\"#Path=\"$to_root/#" > "$solution"
 else
   solution="$results/selected.slnx"
   {
     echo "<Solution>"
-    # The Windows-only test projects the changed paths reach build in the same build and stay out of the test run.
-    for project in "${selected_tests[@]}" "${windows_tests_built[@]}" \
-      src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj \
+    for project in "${selected_tests[@]}" src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj \
       tests/ManagedWebEngine.Conformance.History/ManagedWebEngine.Conformance.History.csproj \
       tests/ManagedWebEngine.Conformance.WasmSpec/ManagedWebEngine.Conformance.WasmSpec.csproj; do
       echo "  <Project Path=\"$to_root/$project\" />"
@@ -93,8 +91,7 @@ if [ "$scope_mode" = "full" ]; then
   sed -E "s#Path=\"([^\"]*)\"#Path=\"$to_root/\1\"#" ManagedWebEngine.slnx | grep -v "ManagedWebEngine.Host.Wpf.Tests.csproj" \
     | grep -v -F -f <(printf '%s\n' "${windows_only_tests[@]}") > "$test_solution"
 else
-  grep -v "ManagedWebEngine.Host.Wpf.Tests.csproj" "$solution" | grep -v -F -f <(printf '%s\n' "${windows_only_tests[@]}") \
-    > "$test_solution"
+  grep -v "ManagedWebEngine.Host.Wpf.Tests.csproj" "$solution" > "$test_solution"
 fi
 runnable_tests=0
 for project in "${selected_tests[@]}"; do
@@ -105,6 +102,11 @@ done
 phase_begin "Build (Release)"
 dotnet build "$solution" -c Release -v quiet 2>&1 | tee "$results/build.log"
 build_status=${PIPESTATUS[0]}
+# The Windows-only test projects (the WinForms web view, #1264) build here too; their tests run in the Windows CI job.
+for project in "${windows_tests_built[@]}"; do
+  dotnet build "$project" -c Release -v quiet 2>&1 | tee -a "$results/build.log"
+  if [ "${PIPESTATUS[0]}" -ne 0 ] && [ "$build_status" -eq 0 ]; then build_status=1; fi
+done
 phase_end
 # Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
