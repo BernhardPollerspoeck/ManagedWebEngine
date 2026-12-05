@@ -9,6 +9,29 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// <summary>Document, HTMLDocument, DocumentType and DocumentFragment.</summary>
 internal sealed partial class DomBindings
 {
+    /// <summary>
+    /// document.activeElement (HTML 6.6.5): the engine's focused element retargeted against the document (a focused element in
+    /// a shadow tree shows as its host), otherwise the body, or the document element without one.
+    /// </summary>
+    private static Element? ActiveElement(Document document)
+    {
+        if (document.FocusedElement?.Invoke() is { } focused)
+        {
+            Node node = focused;
+            while (node.GetRootNode() is ShadowRoot shadow)
+            {
+                node = shadow.Host;
+            }
+
+            if (node.GetRootNode() == document)
+            {
+                return (Element)node;
+            }
+        }
+
+        return document.Body ?? document.DocumentElement;
+    }
+
     private void DefineDocument()
     {
         var document = Interface("Document", "Node");
@@ -32,6 +55,7 @@ internal sealed partial class DomBindings
             _ => "complete",
         });
         Accessor(document, "currentScript", t => Wrap(This<Document>(t).CurrentScript));
+        Accessor(document, "activeElement", t => Wrap(ActiveElement(This<Document>(t))));
         Accessor(document, "defaultView", t => This<Document>(t) == Document ? Engine.Global : JsValue.Null);
 
         Method(document, "createElement", 1, (t, args) =>

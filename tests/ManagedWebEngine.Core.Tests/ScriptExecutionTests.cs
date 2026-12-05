@@ -160,6 +160,39 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Focus_and_blur_move_the_engines_focus_and_activeElement_follows()
+    {
+        // Blazor focuses the heading after each navigation (tabIndex = -1, then focus(); #1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <a id="i" href="#x">a</a><div id="b" tabindex="0">b</div><h1 id="h">x</h1>
+                <script>
+                const i = document.getElementById('i'), b = document.getElementById('b'), h = document.getElementById('h');
+                i.addEventListener('focus', () => console.log('focus i'));
+                i.addEventListener('blur', () => console.log('blur i'));
+                console.log(document.activeElement === document.body, i.tabIndex, b.tabIndex, h.tabIndex);
+                i.focus();
+                console.log(document.activeElement.id);
+                h.focus();
+                console.log(document.activeElement.id);
+                h.tabIndex = -1;
+                h.focus();
+                console.log(document.activeElement.id + ' ' + h.getAttribute('tabindex') + ' ' + h.tabIndex);
+                h.blur();
+                b.blur();
+                console.log(document.activeElement === document.body);
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["true 0 0 -1", "focus i", "i", "i", "blur i", "h -1 -1", "true", "done"], Texts(messages));
+    }
+
+    [Fact]
     public async Task A_generator_that_delegates_to_itself_ends()
     {
         // Jint 4.6.2 restarts the loop of a generator that yield*s to itself after it resumes; the temporary rewrite (#1258).
@@ -516,7 +549,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
         var messages = new List<EngineMessage>();
         await foreach (var message in _connection.ReadMessagesAsync(timeout.Token))
         {
-            Assert.IsNotType<EngineFault>(message);
+            Assert.False(message is EngineFault, message.ToString());
             messages.Add(message);
             await AcknowledgeAsync(message);
             if (until(message))

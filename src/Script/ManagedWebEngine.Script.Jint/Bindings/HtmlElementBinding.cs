@@ -37,12 +37,13 @@ internal sealed partial class DomBindings
             ("inert", Reflect.Bool));
         DefineStyleAndDataset(html);
         DefinePopover(html);
+        DefineFocus(html);
 
         // HTMLUnknownElement (no constructor): here only the result of a custom element constructor that threw in createElement.
         Interface("HTMLUnknownElement", "HTMLElement");
 
         // The SVG element interfaces, without own members yet: Blazor's link interception checks instanceof SVGAElement (#1258).
-        Interface("SVGElement", "Element");
+        DefineFocus(Interface("SVGElement", "Element"));
         Interface("SVGGraphicsElement", "SVGElement");
         Interface("SVGSVGElement", "SVGGraphicsElement");
         Interface("SVGAElement", "SVGGraphicsElement");
@@ -158,6 +159,74 @@ internal sealed partial class DomBindings
             Dialogs.RequestClose(This<Element>(t), OptionalString(args));
             return JsValue.Undefined;
         });
+    }
+
+    // tabIndex, focus() and blur() of HTMLOrSVGElement (HTML 6.6.3 and 6.6.4; Blazor focuses the heading after each navigation,
+    // #1258), through the engine's focus hooks of the document: focus() on an element that cannot take the focus does nothing,
+    // blur() takes the focus only from the focused element.
+    private void DefineFocus(ObjectInstance prototype)
+    {
+        Accessor(prototype, "tabIndex", t =>
+        {
+            var element = This<Element>(t);
+            if (ParseHtmlInteger(element.GetAttribute("tabindex")) is { } index)
+            {
+                return index;
+            }
+
+            return element.NodeDocument.IsFocusable?.Invoke(element) == true ? 0 : -1;
+        }, (t, value) => This<Element>(t).SetAttribute("tabindex", TypeConverter.ToInt32(value).ToString(CultureInfo.InvariantCulture)));
+        Method(prototype, "focus", 0, (t, _) =>
+        {
+            var element = This<Element>(t);
+            var document = element.NodeDocument;
+            if (element.IsConnected && document.IsFocusable?.Invoke(element) == true && document.FocusedElement?.Invoke() != element)
+            {
+                document.FocusRequested?.Invoke(element);
+            }
+
+            return JsValue.Undefined;
+        });
+        Method(prototype, "blur", 0, (t, _) =>
+        {
+            var element = This<Element>(t);
+            if (element.NodeDocument.FocusedElement?.Invoke() == element)
+            {
+                element.NodeDocument.FocusRequested?.Invoke(null);
+            }
+
+            return JsValue.Undefined;
+        });
+    }
+
+    /// <summary>The rules for parsing integers (HTML 2.3.4.1): leading whitespace, a sign, digits; null without digits.</summary>
+    private static int? ParseHtmlInteger(string? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        var text = value.AsSpan().TrimStart(" \t\n\f\r");
+        var negative = text.Length > 0 && text[0] == '-';
+        if (text.Length > 0 && text[0] is '-' or '+')
+        {
+            text = text[1..];
+        }
+
+        var digits = 0;
+        while (digits < text.Length && char.IsAsciiDigit(text[digits]))
+        {
+            digits++;
+        }
+
+        if (digits == 0 || !long.TryParse(text[..digits], NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+        {
+            return null;
+        }
+
+        number = negative ? -number : number;
+        return number is >= int.MinValue and <= int.MaxValue ? (int)number : null;
     }
 
     // The popover API of HTMLElement (#1236): the popover attribute (auto, manual or null), showPopover, hidePopover and
