@@ -42,8 +42,8 @@ tests/update-readme-images.sh
 | **clip-path and masks:** circle, polygon, inset, ellipse, path, xywh and rect shapes, a slanted hero, fade-out text, SVG icon masks, PNG alpha, luminance and composited masks (`effects/clip-and-mask`) | **3D transforms:** a flip card with `preserve-3d` and hidden back faces, a row in `perspective`, a tilted hero image (`transforms/3d`) |
 | ![Inline SVG icons, a sprite sheet and a logo](docs/images/inline-svg.png) | ![A newspaper article in three balanced columns with a spanning headline and column rules](docs/images/multicol.png) |
 | **Inline SVG:** em-sized icons with `fill: currentColor` in coloured links, a sprite sheet through `<use>`, a logo scaled by CSS (`svg-images/inline-svg`) | **Multi-column layout:** balanced columns, a spanning headline, column rules and a figure that is not split (`multicol/article`) |
-| ![The Counter page of the Blazor WebAssembly template app after three clicks](docs/images/blazor-counter.png) | |
-| **Blazor WebAssembly:** the unchanged template app, .NET running as WebAssembly inside the engine, after three clicks on the Counter page (from `BlazorTests`, not a reference page) | |
+| ![The Counter page of the Blazor WebAssembly template app after three clicks](docs/images/blazor-counter.png) | ![Cards with titles and teasers clamped to one, two and three lines](docs/images/line-clamp.png) |
+| **Blazor WebAssembly:** the unchanged template app, .NET running as WebAssembly inside the engine, after three clicks on the Counter page (from `BlazorTests`, not a reference page) | **Line clamping:** card titles and teasers clamped to one, two or three lines with an ellipsis, legacy `-webkit-line-clamp` and standard `line-clamp`, across nested blocks and in right-to-left text (`block-inline/line-clamp-cards`) |
 
 ## What works today
 

@@ -58,11 +58,54 @@ public sealed class LineClampValueTests
         Assert.Null(StyledDocument.Declarations(declarations).WebkitLineClamp);
     }
 
-    [Fact]
-    public void Unprefixed_webkit_box_is_no_display_value()
+    [Theory]
+    [InlineData("webkit-box")]
+    [InlineData("-moz-box")]
+    [InlineData("hidden")]
+    [InlineData("0")]
+    public void An_invalid_display_value_drops_out_and_keeps_the_fallback_of_the_same_block(string value)
     {
-        var display = StyledDocument.Declarations("display: inline-block; display: webkit-box").Display;
+        Assert.Equal(new Display(DisplayOutside.Inline, DisplayInside.FlowRoot, false),
+            StyledDocument.Declarations("display: inline-block; display: " + value).Display);
+    }
 
-        Assert.False(display.WebkitBox);
+    [Fact]
+    public void An_important_webkit_box_is_kept()
+    {
+        Assert.True(StyledDocument.Declarations("display: -webkit-box !important").Display.WebkitBox);
+    }
+
+    [Fact]
+    public void A_webkit_box_fallback_is_kept_after_an_unknown_prefixed_box()
+    {
+        Assert.True(StyledDocument.Declarations("display: -webkit-box; display: -moz-box").Display.WebkitBox);
+    }
+
+    [Theory]
+    [InlineData("hidden")]
+    [InlineData("auto")]
+    [InlineData("0")]
+    [InlineData("-moz-box")]
+    public void An_invalid_display_value_does_not_win_the_cascade_over_the_user_agent_block(string value)
+    {
+        var page = new StyledDocument();
+        var div = page.Add("div", ("class", "box"));
+        page.Style(".box { display: " + value + " }");
+
+        Assert.Equal(DisplayOutside.Block, StyledDocument.Of(div).Display.Outside);
+    }
+
+    [Theory]
+    [InlineData("-webkit-box", true)]
+    [InlineData("-webkit-inline-box", true)]
+    [InlineData("hidden", false)]
+    [InlineData("webkit-box", false)]
+    public void Supports_knows_the_legacy_display_values(string value, bool supported)
+    {
+        var page = new StyledDocument();
+        var p = page.Add("p");
+        page.Style("@supports (display: " + value + ") { p { color: red } }");
+
+        Assert.Equal(supported, StyledDocument.Of(p).Color == new ManagedWebEngine.Primitives.Color(255, 0, 0, 255));
     }
 }
