@@ -2,13 +2,14 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Windows.Forms;
 using ManagedWebEngine.Host.Demo;
+using ManagedWebEngine.Host.WinForms.DevTools;
 
 namespace ManagedWebEngine.Host.WinForms.Demo;
 
 /// <summary>
 /// One window: back, forward, reload, the address bar and a loading indicator above the web view (the page and its
 /// scrollbar). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page; F5 or Ctrl+R reload, Alt+Left and Alt+Right go back and
-/// forward, Ctrl+L selects the address. F12 raises <see cref="InspectorRequested"/>, the hook the WinForms inspector docks to.
+/// forward, Ctrl+L selects the address. F12 docks the inspector (<see cref="DevToolsView"/>) below the page and closes it again.
 /// </summary>
 [DesignerCategory("Code")]
 internal sealed class MainForm : Form
@@ -29,6 +30,11 @@ internal sealed class MainForm : Form
         Padding = new Padding(8, 4, 8, 4), Visible = false,
     };
     private readonly WebView _view = new() { Dock = DockStyle.Fill };
+    private readonly DevToolsView _devTools = new() { Dock = DockStyle.Fill };
+    private readonly SplitContainer _pageArea = new()
+    {
+        Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 4, Panel2Collapsed = true,
+    };
 
     public MainForm(IEngineConnection connection, string? startUrl)
     {
@@ -60,9 +66,16 @@ internal sealed class MainForm : Form
         var toolbar = new Panel { Dock = DockStyle.Top, Height = _address.PreferredHeight + 12, Padding = new Padding(6) };
         // Docked controls are laid out from the last added: the address fills what the buttons leave.
         toolbar.Controls.AddRange([_address, _reload, _forward, _back]);
-        Controls.AddRange([_view, _error, _loading, toolbar]);
+        // The page above, the inspector below it (collapsed until F12).
+        _pageArea.Panel1.Controls.Add(_view);
+        _pageArea.Panel2.Controls.Add(_devTools);
+        Controls.AddRange([_pageArea, _error, _loading, toolbar]);
 
         _view.Connection = connection;
+        _devTools.Connection = connection;
+        _devTools.Page = _view.Page;
+        // The web view reads the connection; the inspector gets the page's messages from it.
+        _view.EngineMessageReceived += (_, message) => _devTools.HandleMessage(message);
         _view.StateChanged += (_, _) => SyncState();
         _view.Error += (_, e) =>
         {
@@ -80,13 +93,11 @@ internal sealed class MainForm : Form
         SyncState();
     }
 
-    /// <summary>
-    /// F12: the hook of the F12 inspector. The WinForms DevTools view docks itself below the page here (its own ticket);
-    /// until then nothing handles it.
-    /// </summary>
-    public event EventHandler? InspectorRequested;
-
     internal WebView WebView => _view;
+
+    internal DevToolsView DevTools => _devTools;
+
+    internal SplitContainer PageArea => _pageArea;
 
     internal TextBox Address => _address;
 
@@ -103,6 +114,22 @@ internal sealed class MainForm : Form
 
     /// <summary>The next zoom step below <paramref name="zoom"/>, at least the first one.</summary>
     internal static double ZoomOut(double zoom) => ZoomSteps.LastOrDefault(step => step < zoom - 0.001, ZoomSteps[0]);
+
+    /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
+    internal void ToggleDevTools()
+    {
+        var open = !_devTools.IsInspectorOpen;
+        _pageArea.Panel2Collapsed = !open;
+        if (open)
+        {
+            // The inspector takes a third of the area, at least 200 px where the window has room for it.
+            var page = _pageArea.Height - _pageArea.SplitterWidth - Math.Max(200, _pageArea.Height / 3);
+            _pageArea.SplitterDistance = Math.Clamp(page, _pageArea.Panel1MinSize,
+                Math.Max(_pageArea.Panel1MinSize, _pageArea.Height - _pageArea.Panel2MinSize - _pageArea.SplitterWidth));
+        }
+
+        _devTools.IsInspectorOpen = open;
+    }
 
     /// <summary>Shows an error (the renderer did not start, an unexpected error) until the next navigation.</summary>
     internal void ShowError(string? message)
@@ -131,7 +158,7 @@ internal sealed class MainForm : Form
         }
         else if (key == Keys.F12 && modifiers == Keys.None)
         {
-            InspectorRequested?.Invoke(this, EventArgs.Empty);
+            ToggleDevTools();
         }
         else if (key == Keys.L && modifiers == Keys.Control)
         {
