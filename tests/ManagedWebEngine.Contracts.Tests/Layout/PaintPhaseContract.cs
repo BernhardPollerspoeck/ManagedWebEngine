@@ -502,6 +502,29 @@ public abstract class PaintPhaseContract
     }
 
     [Fact]
+    public void Find_highlights_are_painted_under_the_glyphs_of_their_characters_the_active_one_in_its_own_colour()
+    {
+        var (root, node) = SelectableText(ComputedStyle.Initial with { Color = Green });
+        var first = TextRange.Between(new TextPosition(node, 0), new TextPosition(node, 1));
+        var second = TextRange.Between(new TextPosition(node, 2), new TextPosition(node, 4));
+        var highlights = new Dictionary<Node, IReadOnlyList<TextHighlight>>
+        {
+            [node] = [new TextHighlight(first, Active: false), new TextHighlight(second, Active: true)],
+        };
+
+        var items = CreatePaintPhase().BuildDisplayList(new FragmentTree(root, root.Size), Viewport, null, null, null, highlights).Items;
+
+        var inactive = Assert.IsType<FillRect>(items[0]);
+        var active = Assert.IsType<FillRect>(items[1]);
+        Assert.Equal(new Rect(0, 0, 8, 20), inactive.Rect);
+        Assert.Equal(new Rect(16, 0, 16, 20), active.Rect);
+        Assert.NotEqual(inactive.Color, active.Color);
+        // The text keeps its colour.
+        var glyphs = Assert.IsType<DrawGlyphs>(Assert.Single(items.Skip(2)));
+        Assert.Equal(Green, glyphs.Color);
+    }
+
+    [Fact]
     public void Selected_text_with_user_select_none_is_painted_as_usual()
     {
         var (root, node) = SelectableText(ComputedStyle.Initial with { Color = Green, UserSelect = UserSelect.None });

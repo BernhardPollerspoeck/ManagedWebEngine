@@ -94,6 +94,9 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 {
     private const int MaxRedirects = 20;
 
+    // How often the host is asked for the credentials of one load before the 401 page is shown (#1299).
+    private const int MaxAuthenticationAttempts = 3;
+
     private readonly CorsPreflightCache _preflights = new();
 
     /// <summary>The proxy every http and https request (redirects included) goes through; null connects directly.</summary>
@@ -104,6 +107,12 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// own; a null result (no respondWith) sends the request to the network.
     /// </summary>
     public Func<Url, RequestDestination, DocumentRequest?, RequestPolicy?, CancellationToken, Task<LoadedResource?>>? Intercept { get; set; }
+
+    /// <summary>
+    /// The engine's known HTTP credentials (#1299): a 401 with a Basic or Digest challenge is answered with them, and Basic
+    /// ones go pre-emptively to the same protection space. Null: 401 responses are returned as they are.
+    /// </summary>
+    public IHttpCredentialStore? Auth { get; set; }
 
     /// <summary>The page's blob URL store (#1272): blob: URLs load from it; a revoked or unknown one fails.</summary>
     public BlobUrls? Blobs { get; set; }
@@ -122,6 +131,16 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
     private string UserAgentFor(Url url, RequestDestination destination) => UserAgent?.Invoke(url, destination) ?? DefaultUserAgent;
 
+    /// <summary>
+    /// The Accept-Language of each http hop (#1295), asked like <see cref="UserAgent"/> (the hop's URL and destination), so the
+    /// languages and the format (Chrome's, Firefox's while masked) are always Core's decision. Without one every request carries
+    /// the default languages of the system's UI culture.
+    /// </summary>
+    public Func<Url, RequestDestination, string>? AcceptLanguage { get; set; }
+
+    private string AcceptLanguageFor(Url url, RequestDestination destination) =>
+        AcceptLanguage?.Invoke(url, destination) ?? UserAgents.AcceptLanguage(UserAgents.Languages(new UserAgentOptions()), false);
+
     /// <param name="cookieContext">The SameSite context: a top-level navigation or a subresource of a document.</param>
     /// <param name="request">The method and body of a document navigation; null (and for every scheme but http and https) is GET.</param>
     /// <param name="beforeRedirect">
@@ -135,10 +154,14 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// The origin of the document that makes the request, for the mixed content check; null takes the origin of
     /// <paramref name="policy"/>, and without either (a top-level navigation) there is no mixed content check.
     /// </param>
+    /// <param name="authenticate">
+    /// Asks the host for the credentials of a 401's challenge (#1299, only for document navigations): null cancels, and the
+    /// 401 response is returned. Without it only known credentials and those in the URL are tried.
+    /// </param>
     public async Task<LoadedResource> LoadAsync(Url url, RequestDestination destination, CookieContext cookieContext,
         CancellationToken cancellationToken, DocumentRequest? request = null, RequestPolicy? policy = null,
         Func<Url, CancellationToken, Task>? beforeRedirect = null, NetworkResourceType? type = null, string initiator = "",
-        Origin? client = null)
+        Origin? client = null, Func<Url, AuthChallenge, CancellationToken, Task<HttpCredential?>>? authenticate = null)
     {
         var resourceType = type ?? TypeOf(destination, request);
         var mixed = new MixedContentClient(client ?? policy?.Origin, resourceType);
@@ -154,7 +177,8 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             }
 
             var resource = fulfilled
-                ?? await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, mixed, entry, cancellationToken);
+                ?? await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, mixed, entry, authenticate,
+                    cancellationToken);
             entry?.Finish(resource);
             return resource;
         }
@@ -250,7 +274,8 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
     private async Task<LoadedResource> LoadCoreAsync(Url url, RequestDestination destination, CookieContext cookieContext,
         DocumentRequest? request, RequestPolicy? policy, Func<Url, CancellationToken, Task>? beforeRedirect, MixedContentClient mixed,
-        NetworkLog.Entry? entry, CancellationToken cancellationToken)
+        NetworkLog.Entry? entry, Func<Url, AuthChallenge, CancellationToken, Task<HttpCredential?>>? authenticate,
+        CancellationToken cancellationToken)
     {
         switch (url.Scheme)
         {
@@ -264,7 +289,8 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                     return handled;
                 }
 
-                return await LoadHttpAsync(url, destination, cookieContext, request, policy, beforeRedirect, mixed, entry, cancellationToken);
+                return await LoadHttpAsync(url, destination, cookieContext, request, policy, beforeRedirect, mixed, entry, authenticate,
+                    cancellationToken);
             case "file" when filesThroughHttp:
                 return await LoadFileThroughHttpAsync(url, destination, cancellationToken);
             case "file":
@@ -282,9 +308,19 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
     private async Task<LoadedResource> LoadHttpAsync(Url url, RequestDestination destination, CookieContext cookieContext,
         DocumentRequest? document, RequestPolicy? policy, Func<Url, CancellationToken, Task>? beforeRedirect, MixedContentClient mixed,
-        NetworkLog.Entry? entry, CancellationToken cancellationToken)
+        NetworkLog.Entry? entry, Func<Url, AuthChallenge, CancellationToken, Task<HttpCredential?>>? authenticate,
+        CancellationToken cancellationToken)
     {
         var method = document?.Method.ToUpperInvariant() ?? "GET";
+        // HTTP authentication (#1299): credentials in the URL are tried first and never sent in the request line; the
+        // Authorization of the next hop, the credentials and challenge it carries, and the host's attempts of this load.
+        var urlCredential = HttpAuthentication.FromUrl(url);
+        url = url.WithoutUserInfo();
+        string? authorization = null;
+        (AuthChallenge Challenge, HttpCredential Credential)? sent = null;
+        var asked = 0;
+        var staleRetries = 0;
+        var triedKnown = false;
         var body = document?.Body ?? [];
         var contentType = document?.ContentType;
         var extraHeaders = document?.Headers ?? [];
@@ -342,6 +378,11 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
             // After the preflight check: the browser's own User-Agent is no author header (Fetch, CORS-unsafe request-header names).
             headers.Add("User-Agent", UserAgentFor(url, destination));
+            // A script's own Accept-Language of fetch and XHR wins (Fetch, "append a request Accept-Language header").
+            if (headers.Get("Accept-Language") is null)
+            {
+                headers.Add("Accept-Language", AcceptLanguageFor(url, destination));
+            }
 
             // The host's extra headers (CDP Network.setExtraHTTPHeaders); never a User-Agent of its own (#1274).
             foreach (var (name, value) in network?.ExtraHeaders ?? [])
@@ -362,6 +403,22 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             {
                 headers.Add("Cache-Control", "max-age=0");
             }
+
+            if (Auth is not null && credentials && headers.Get("Authorization") is null)
+            {
+                if (authorization is null && Auth.Preemptive(url) is { } preemptive)
+                {
+                    sent = (new AuthChallenge("Basic", new Dictionary<string, string> { ["realm"] = preemptive.Realm }), preemptive.Credential);
+                    authorization = HttpAuthentication.Basic(preemptive.Credential);
+                }
+
+                if (authorization is not null)
+                {
+                    headers.Add("Authorization", authorization);
+                }
+            }
+
+            authorization = null;
 
             if (method != "GET" && contentType is not null)
             {
@@ -395,6 +452,48 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                     $"The response of {url.Href} was blocked: the document's Cross-Origin-Embedder-Policy needs a Cross-Origin-Resource-Policy header or CORS.");
             }
 
+            if (Auth is not null && credentials && status == 401 && responseHeaders.Get("WWW-Authenticate") is { } challengeHeader
+                && HttpAuthentication.Choose(HttpAuthentication.ParseChallenges(challengeHeader)) is { } challenge)
+            {
+                HttpCredential? next = null;
+                if (challenge.IsDigest && challenge.Stale && sent is { Challenge.IsDigest: true } && staleRetries++ < 3)
+                {
+                    // RFC 7616, 3.3: the credentials were right, only the nonce expired; retried without asking.
+                    next = sent.Value.Credential;
+                }
+                else if (urlCredential is not null)
+                {
+                    next = urlCredential;
+                    urlCredential = null;
+                }
+                else if (!triedKnown && Auth.Find(url, challenge.Realm) is { } known && known != sent?.Credential)
+                {
+                    next = known;
+                    triedKnown = true;
+                }
+                else if (authenticate is not null && asked++ < MaxAuthenticationAttempts)
+                {
+                    next = await authenticate(url, challenge, cancellationToken);
+                }
+
+                if (next is not null)
+                {
+                    sent = (challenge, next);
+                    authorization = challenge.IsDigest
+                        ? HttpAuthentication.Digest(next, challenge, method, HttpAuthentication.RequestTarget(url),
+                            Auth.NextNonceCount(challenge.Parameters.GetValueOrDefault("nonce") ?? string.Empty), HttpAuthentication.ClientNonce())
+                        : HttpAuthentication.Basic(next);
+                    // The same URL once more; an authentication round is no redirect.
+                    redirects--;
+                    continue;
+                }
+            }
+            else if (Auth is not null && status != 401 && sent is { } worked)
+            {
+                Auth.Remember(url, worked.Challenge.Realm, worked.Challenge.IsBasic, worked.Credential);
+            }
+
+            sent = null;
             var location = responseHeaders.Get("Location");
             if (status is 301 or 302 or 303 or 307 or 308 && location is not null)
             {
@@ -421,6 +520,8 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 }
 
                 url = next!;
+                // Credentials of the URL belong to its first request only.
+                urlCredential = null;
                 if (status is 303 && method != "HEAD" || status is 301 or 302 && method == "POST")
                 {
                     method = "GET";
@@ -508,6 +609,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
         var preflightHeaders = new HeaderList();
         preflightHeaders.Add("User-Agent", UserAgentFor(url, RequestDestination.Other));
+        preflightHeaders.Add("Accept-Language", AcceptLanguageFor(url, RequestDestination.Other));
         preflightHeaders.Add("Accept", "*/*");
         preflightHeaders.Add("Access-Control-Request-Method", method);
         if (names.Count > 0)
@@ -598,6 +700,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     {
         var headers = new HeaderList();
         headers.Add("User-Agent", UserAgentFor(url, destination));
+        headers.Add("Accept-Language", AcceptLanguageFor(url, destination));
         var request = new HttpRequest(url, "GET", headers) { Destination = destination };
         await using var response = await http.SendAsync(request, cancellationToken);
         using var body = new MemoryStream();

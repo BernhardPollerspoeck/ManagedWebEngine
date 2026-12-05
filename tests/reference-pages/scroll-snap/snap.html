@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scroll snap: carousel and full-page sections</title>
+<style>
+  html { scroll-behavior: smooth; }
+  body { margin: 0; padding: 20px; background: #fff; font-family: sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  h2 { font-size: 16px; margin: 20px 0 8px; }
+  p { width: 640px; color: #444; margin: 0 0 8px; }
+  nav a { margin-right: 16px; }
+  /* A horizontal carousel: it rests with an item 20 px from its left edge. */
+  .carousel { display: flex; width: 640px; height: 170px; overflow-x: auto; overflow-y: hidden; border: 1px solid #99a;
+    scroll-snap-type: x mandatory; scroll-padding-left: 20px; }
+  .card { flex: none; width: 200px; height: 150px; margin-right: 20px; scroll-snap-align: start; color: #fff;
+    font-size: 48px; line-height: 150px; text-align: center; }
+  /* Full-height sections in a vertical scroller: it rests on a whole section. */
+  .slides { width: 640px; height: 240px; overflow-y: auto; border: 1px solid #99a; scroll-snap-type: y mandatory; }
+  .slide { height: 240px; scroll-snap-align: start; color: #fff; font-size: 48px; line-height: 240px; text-align: center; }
+  .c1 { background: #c0392b; } .c2 { background: #d35400; } .c3 { background: #27ae60; }
+  .c4 { background: #2980b9; } .c5 { background: #8e44ad; } .c6 { background: #2c3e50; }
+  #end { margin-top: 700px; }
+</style>
+</head>
+<body id="top">
+<h1>Scroll snap</h1>
+<p>The script scrolls the carousel to 250 px and the sections to 330 px: both snap, the carousel to card 2 at 200 px (its
+start 20 px inside the left edge), the sections to section 2 at 240 px. Wheel or Shift+wheel over them in the demo stops on
+the next item; the links below jump smoothly (scroll-behavior: smooth on the page).</p>
+<nav><a href="#end">Jump to the end</a><a href="#slides-title">Jump to the sections</a></nav>
+<h2>Carousel (scroll-snap-type: x mandatory)</h2>
+<div class="carousel" id="carousel">
+  <div class="card c1">1</div><div class="card c2">2</div><div class="card c3">3</div>
+  <div class="card c4">4</div><div class="card c5">5</div><div class="card c6">6</div>
+</div>
+<h2 id="slides-title">Sections (scroll-snap-type: y mandatory)</h2>
+<div class="slides" id="slides">
+  <div class="slide c4">Section 1</div><div class="slide c5">Section 2</div><div class="slide c6">Section 3</div>
+  <div class="slide c3">Section 4</div>
+</div>
+<p id="end">The end. <a href="#top">Back to the top</a></p>
+<script>
+  document.getElementById('carousel').scrollLeft = 250;
+  document.getElementById('slides').scrollTop = 330;
+</script>
+</body>
+</html>

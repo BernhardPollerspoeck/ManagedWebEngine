@@ -71,9 +71,14 @@ internal sealed partial class DomBindings
             ("href", Reflect.Url), ("alt", Reflect.Text), ("target", Reflect.Text), ("rel", Reflect.Text));
         Reflected(HtmlInterface("HTMLLinkElement", "HTMLElement", "link"),
             ("href", Reflect.Url), ("rel", Reflect.Text), ("type", Reflect.Text));
-        Reflected(HtmlInterface("HTMLImageElement", "HTMLElement", "img"),
-            ("src", Reflect.Url), ("alt", Reflect.Text), ("name", Reflect.Text), ("width", Reflect.UnsignedLong),
-            ("height", Reflect.UnsignedLong));
+        var image = HtmlInterface("HTMLImageElement", "HTMLElement", "img");
+        Reflected(image, ("src", Reflect.Url), ("srcset", Reflect.Text), ("sizes", Reflect.Text), ("alt", Reflect.Text),
+            ("name", Reflect.Text), ("width", Reflect.UnsignedLong), ("height", Reflect.UnsignedLong));
+        // The URL of the source the engine chose from src, srcset, sizes and the picture (#1290).
+        Accessor(image, "currentSrc", t => Host.ImageCurrentSrc(This<Element>(t)));
+        HtmlInterface("HTMLPictureElement", "HTMLElement", "picture");
+        Reflected(HtmlInterface("HTMLSourceElement", "HTMLElement", "source"), ("src", Reflect.Url), ("srcset", Reflect.Text),
+            ("sizes", Reflect.Text), ("media", Reflect.Text), ("type", Reflect.Text));
         var input = HtmlInterface("HTMLInputElement", "HTMLElement", "input");
         Reflected(input, ("src", Reflect.Url), ("alt", Reflect.Text), ("name", Reflect.Text), ("disabled", Reflect.Bool),
             ("width", Reflect.UnsignedLong), ("height", Reflect.UnsignedLong));
@@ -101,6 +106,8 @@ internal sealed partial class DomBindings
                 var text = TypeConverter.ToString(value);
                 element.GetOrCreateFormState(element.TextContent ?? string.Empty).SetValue(text, text.Length);
             });
+        DefineTextSelection(input);
+        DefineTextSelection(textarea);
         var option = HtmlInterface("HTMLOptionElement", "HTMLElement", "option");
         Reflected(option, ("disabled", Reflect.Bool));
         Accessor(option, "selected", t => FormControlState.IsSelected(This<Element>(t)) ? JsBoolean.True : JsBoolean.False,
@@ -131,6 +138,93 @@ internal sealed partial class DomBindings
         var template = HtmlInterface("HTMLTemplateElement", "HTMLElement", "template");
         Accessor(template, "content", t => Wrap(This<TemplateElement>(t).Content));
     }
+
+    // The selection API of text controls (HTML 4.10.18.6, #1308): select(), setSelectionRange() and selectionStart, selectionEnd and
+    // selectionDirection, on the form control state's selection; Playwright's fill selects the old value with them.
+    private void DefineTextSelection(ObjectInstance prototype)
+    {
+        Method(prototype, "select", 0, (t, _) =>
+        {
+            if (TextState(This<Element>(t), selectionAttributes: false) is { } state)
+            {
+                state.Select(0, state.Value.Length);
+            }
+
+            return JsValue.Undefined;
+        });
+        Method(prototype, "setSelectionRange", 2, (t, args) =>
+        {
+            var state = SelectableState(This<Element>(t));
+            SetSelectionRange(state, SelectionOffset(args, 0), SelectionOffset(args, 1),
+                args.Length > 2 && !args[2].IsUndefined() ? TypeConverter.ToString(args[2]) : null);
+            return JsValue.Undefined;
+        });
+        Accessor(prototype, "selectionStart",
+            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(state.SelectionStart) : JsValue.Null,
+            (t, value) =>
+            {
+                var state = SelectableState(This<Element>(t));
+                var start = SelectionOffset([value], 0);
+                SetSelectionRange(state, start, Math.Max(start, state.SelectionEnd), Direction(state));
+            });
+        Accessor(prototype, "selectionEnd",
+            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(state.SelectionEnd) : JsValue.Null,
+            (t, value) =>
+            {
+                var state = SelectableState(This<Element>(t));
+                SetSelectionRange(state, state.SelectionStart, SelectionOffset([value], 0), Direction(state));
+            });
+        Accessor(prototype, "selectionDirection",
+            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? new JsString(Direction(state)) : JsValue.Null,
+            (t, value) =>
+            {
+                var state = SelectableState(This<Element>(t));
+                SetSelectionRange(state, state.SelectionStart, state.SelectionEnd, TypeConverter.ToString(value));
+            });
+    }
+
+    // The state of a text control the selection API applies to, created from its value; null for other inputs. The selection
+    // attributes and setSelectionRange do not apply to the email and number types (select() does).
+    private static FormControlState? TextState(Element element, bool selectionAttributes)
+    {
+        if (!FormValidation.IsTextControl(element)
+            || (selectionAttributes && element.LocalName == "input" && EnumeratedType(element, "text") is "email" or "number"))
+        {
+            return null;
+        }
+
+        return element.LocalName == "textarea"
+            ? element.GetOrCreateFormState(element.TextContent ?? string.Empty)
+            : element.GetOrCreateFormState(InputValue(element).AsString());
+    }
+
+    private static FormControlState SelectableState(Element element) =>
+        TextState(element, selectionAttributes: true)
+        ?? throw new DomException("InvalidStateError", $"The input element's type ('{EnumeratedType(element, "text")}') does not support selection.");
+
+    private static int SelectionOffset(JsValue[] args, int index) =>
+        (int)Math.Min(int.MaxValue, TypeConverter.ToUint32(args.Length > index ? args[index] : JsValue.Undefined));
+
+    // setSelectionRange: a start after the end moves to the end; "backward" puts the caret at the start.
+    private static void SetSelectionRange(FormControlState state, int start, int end, string? direction)
+    {
+        start = Math.Min(start, end);
+        if (direction == "backward")
+        {
+            state.Select(end, start);
+        }
+        else
+        {
+            state.Select(start, end);
+        }
+    }
+
+    private static string Direction(FormControlState state) => state.SelectionDirection switch
+    {
+        SelectionDirection.Forward => "forward",
+        SelectionDirection.Backward => "backward",
+        _ => "none",
+    };
 
     // HTMLDialogElement (#1236): open, returnValue, show, showModal, close and requestClose.
     private void DefineDialog()

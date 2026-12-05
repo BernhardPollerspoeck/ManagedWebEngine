@@ -36,6 +36,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private bool _needsFrame;
     private bool _interactiveSent;
     private bool _completeSent;
+
+    // A top-level navigation started and its document is not shown yet: the shown document's load states are not reported under
+    // the new navigation's id (#1293: a refresh of a document that has not reported Complete yet would otherwise end the new
+    // navigation at once).
+    private bool _navigating;
     private bool _frameTickPending;
 
     private IRenderSurface? _surface;
@@ -62,9 +67,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
         InProcessConnection connection, HstsStore hsts, WebStorage storage, BroadcastChannels broadcasts,
-        ServiceWorkers? serviceWorkers = null)
+        ServiceWorkers? serviceWorkers = null, IHttpCredentialStore? httpAuth = null)
     {
         Broadcasts = broadcasts;
+        HttpAuth = httpAuth ?? new MemoryHttpCredentialStore();
         Hsts = hsts;
         Storage = storage;
         storage.Add(this);
@@ -109,6 +115,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     /// <summary>The network events of the page's requests (<see cref="SetNetworkEnabled"/>), shared by all its browsing contexts.</summary>
     internal NetworkLog Network { get; }
+
+    /// <summary>The engine's known HTTP credentials, shared by its pages, in memory only (#1299).</summary>
+    internal IHttpCredentialStore HttpAuth { get; }
 
     /// <summary>The engine's known HSTS hosts, shared by its pages (#1193).</summary>
     internal HstsStore Hsts { get; }
@@ -159,15 +168,32 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     }
 
     /// <summary>Scrolls the top-level viewport to <paramref name="position"/> in CSS px; the rendering update clamps it.</summary>
-    public void ScrollTo(Point position) => _top.ScrollTo(position);
+    public void ScrollTo(Point position)
+    {
+        // The host's own scrollbar moves the viewport at once: a smooth scroll of it stops (#1292).
+        if (_top.Document is { } document)
+        {
+            _top.ScrollAnimations.Cancel(document);
+            _top.ForgetSnap(document);
+        }
+
+        _top.ScrollTo(position);
+    }
 
     /// <summary>
     /// Wheel deltas follow the DOM: positive DeltaY scrolls down; Pixel deltas are in device px. In the innermost context
     /// under the pointer the innermost scroll container that can still scroll in the wheel's direction scrolls, else the
     /// next one out, else the context's viewport; at its end the scroll goes on in the context around it (scroll chaining).
+    /// Shift with a vertical-only wheel scrolls horizontally (#1292, as browsers do), so carousels scroll with it. A scroll
+    /// snap container animates to the snap position in the wheel's direction (BrowsingContext.UserScrollBy).
     /// </summary>
     public void Wheel(WheelInput wheel)
     {
+        if ((wheel.Modifiers & Modifiers.Shift) != 0 && wheel.DeltaX == 0)
+        {
+            wheel = wheel with { DeltaX = wheel.DeltaY, DeltaY = 0 };
+        }
+
         var path = Route(wheel.X, wheel.Y);
         if (WheelToRemoteFrame(wheel, path))
         {
@@ -197,7 +223,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             }
 
             var viewportFactor = WheelFactor(wheel.Mode, context.Viewport.Height);
-            if (context.ScrollTo(new Point(context.Scroll.X + wheel.DeltaX * viewportFactor, context.Scroll.Y + wheel.DeltaY * viewportFactor)))
+            if (context.UserScrollBy(null, new Point(wheel.DeltaX * viewportFactor, wheel.DeltaY * viewportFactor)))
             {
                 return;
             }
@@ -235,10 +261,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     private bool ScrollContainerBy(BrowsingContext context, ScrollContainer container, Point delta)
     {
-        var current = ElementScrollOffset(context, container.Element);
-        var target = new Point(container.UserScrollableX ? current.X + delta.X : current.X,
-            container.UserScrollableY ? current.Y + delta.Y : current.Y);
-        return SetElementScroll(context, container, target);
+        return context.UserScrollBy(container, new Point(container.UserScrollableX ? delta.X : 0, container.UserScrollableY ? delta.Y : 0));
     }
 
     /// <summary>Sets a container's offset, clamped to its range; false if that did not change it.</summary>
@@ -246,6 +269,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     {
         var current = ElementScrollOffset(context, container.Element);
         var clamped = container.Clamp(offset);
+        context.ScrollAnimations.Cancel(container.Element);
+        context.ForgetSnap(container.Element);
         if (clamped == current)
         {
             return false;
@@ -315,7 +340,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             Activate();
         }
 
-        if (!FireKey(context, key) || EscapeKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
+        if (!FireKey(context, key) || ContextMenuKey(context, key) || EscapeKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
         {
             return;
         }
@@ -367,7 +392,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         };
         if (target is { } position)
         {
-            context.ScrollTo(position);
+            context.UserScrollBy(null, new Point(position.X - scroll.X, position.Y - scroll.Y));
         }
     }
 
@@ -453,7 +478,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 else if (Scrollbars.VerticalThumb(box, offset.Y) is { } before)
                 {
                     var step = box.Scrollport.Height * PageScrollShare;
-                    SetElementScroll(context, container, new Point(offset.X, offset.Y + (local.Y < before.Y ? -step : step)));
+                    context.UserScrollBy(container, new Point(0, local.Y < before.Y ? -step : step));
                 }
 
                 return true;
@@ -469,7 +494,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 else if (Scrollbars.HorizontalThumb(box, offset.X) is { } before)
                 {
                     var step = box.Scrollport.Width * PageScrollShare;
-                    SetElementScroll(context, container, new Point(offset.X + (local.X < before.X ? -step : step), offset.Y));
+                    context.UserScrollBy(container, new Point(local.X < before.X ? -step : step, 0));
                 }
 
                 return true;
@@ -528,12 +553,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 // A move without the left button: it was released outside the view, the drag ends.
                 case PointerAction.Move when (pointer.Buttons & MouseButtons.Left) == 0:
                     _drag = null;
+                    drag.Context.SnapAfterUserScroll(drag.Context.ScrollContainerOf(drag.Container.Element));
                     break;
                 case PointerAction.Move:
                     ScrollbarDragMove(drag, pointer.X, pointer.Y);
                     return;
                 case PointerAction.Up:
                     _drag = null;
+                    drag.Context.SnapAfterUserScroll(drag.Context.ScrollContainerOf(drag.Container.Element));
                     return;
                 case PointerAction.Leave:
                     // The pointer left the view while dragging: the drag goes on until the button is released.
@@ -612,6 +639,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 }
 
                 context.Input.Press(target, focus: downNotCanceled);
+                break;
+
+            case PointerAction.Down when pointer.Button == MouseButton.Right && downNotCanceled
+                                         && element is { IsHtml: true } field && TextFields.IsTextControl(field):
+                // A right press focuses the text field under it, as in browsers: its context menu (#1296) acts on that field.
+                _focusedContext = context;
+                context.Input.FocusElement(field, visible: true);
+                UpdateCaret();
                 break;
 
             case PointerAction.Up when pointer.Button == MouseButton.Left:
@@ -976,11 +1011,16 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _navigationStarted = Stopwatch.GetTimestamp();
         _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
         _compositedFrames = 0;
+        _navigating = true;
         _top.Navigate(navigation, url, revalidate, request);
     }
 
     /// <summary>Cancels the running navigation and its outstanding loads, also those of the iframes.</summary>
-    public void Stop() => _top.Stop();
+    public void Stop()
+    {
+        _navigating = false;
+        _top.Stop();
+    }
 
     /// <summary>
     /// The buttons of the URL check's warning page (#1194). "Continue anyway" asks the host (<see cref="UnsafeUrlContinueRequested"/>),
@@ -1050,6 +1090,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        // Smooth scrolls move first, so this frame's scroll events see their positions (#1292).
+        foreach (var context in _top.Descendants())
+        {
+            context.TickScrollAnimations();
+        }
+
         var requested = _needsFrame;
         _needsFrame = false;
         RunRenderingSteps();
@@ -1058,7 +1104,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
-        if (_top.AllLoaded && _interactiveSent && !_completeSent)
+        if (_top.AllLoaded && _interactiveSent && !_completeSent && !_navigating)
         {
             _completeSent = true;
             Publish(new LoadStateChanged(_id, _navigation, LoadState.Complete));
@@ -1091,18 +1137,20 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        // A search in the page follows the new layout: its count and highlights (#1297).
+        UpdateFind();
         var fragments = _top.Fragments!;
         var stride = Width * 4;
         var handle = _connection.FrameBuffers.Allocate(stride, Height);
         // The nested documents are painted into the page's display list, so only a page without them composites alone.
         var (paint, raster, composited, holes) = _top.Pipeline.PaintFrame(fragments, _surface, DeviceScale,
             _connection.FrameBuffers.GetBuffer(handle), stride, _top.Scroll, _top.Selection.Range, _top.ElementScroll, _highlight,
-            allowCompositing: _top.Children.Count == 0, surfaces: Media);
+            allowCompositing: _top.Children.Count == 0, surfaces: Media, findHighlights: _top.FindHighlights);
         AnimatesAfterLastFrame = false;
         foreach (var context in _top.Descendants())
         {
             context.Animations?.Events.Clear();
-            AnimatesAfterLastFrame |= context.IsLaidOut && context.Animations is { NeedsFrames: true };
+            AnimatesAfterLastFrame |= context.IsLaidOut && (context.Animations is { NeedsFrames: true } || context.ScrollAnimations.Running);
         }
 
         if (AnimatesAfterLastFrame)
@@ -1135,7 +1183,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         UpdateAccessibilityTree(_top.Document);
 
         // Interactive follows the script phases: the parser-blocking and the deferred scripts have run.
-        if (!_interactiveSent && _top.ScriptsReady)
+        if (!_interactiveSent && _top.ScriptsReady && !_navigating)
         {
             _interactiveSent = true;
             Publish(new LoadStateChanged(_id, _navigation, LoadState.Interactive));
@@ -1222,6 +1270,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         context.ScrollContainers = laidOut.ScrollContainers;
         context.DocumentSize = laidOut.Fragments.DocumentSize;
         context.Scroll = RenderingPipeline.ClampScroll(context.Scroll, laidOut.Fragments.DocumentSize, context.Viewport);
+        context.Resnap();
     }
 
     /// <summary>
@@ -1260,7 +1309,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     {
         if (_frames.TryGetValue(element, out var context) && context.Fragments is { } fragments)
         {
-            content = new FrameContent(fragments, context.Scroll, context.Selection.Range, context.ElementScroll);
+            content = new FrameContent(fragments, context.Scroll, context.Selection.Range, context.ElementScroll, context.FindHighlights);
             return true;
         }
 
@@ -1296,6 +1345,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
     }
 
+    /// <summary>
+    /// Called by the top-level context when its navigation ended without a new document (a download, a failure): the shown
+    /// document reports its load states again.
+    /// </summary>
+    internal void TopNavigationKeptDocument() => _navigating = false;
+
     /// <summary>Called by a context when its new document replaced the previous one.</summary>
     internal void DocumentShown(BrowsingContext context)
     {
@@ -1306,10 +1361,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             _focusedContext = null;
             _drag = null;
             ResetSelection();
+            FindDocumentReplaced();
             InspectorDocumentReplaced();
             _publishedDocumentSize = default;
             _interactiveSent = false;
             _completeSent = false;
+            _navigating = false;
         }
 
         if (context == (_focusedContext ?? _top))
@@ -1339,6 +1396,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     {
         Storage.Remove(this);
         Downloads.CancelAll();
+        CancelAuthentications();
         _top.Dispose();
         Canvases.Dispose();
         Media.Clear();

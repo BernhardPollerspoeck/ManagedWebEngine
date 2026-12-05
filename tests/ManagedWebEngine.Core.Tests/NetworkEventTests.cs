@@ -40,7 +40,8 @@ public sealed class NetworkEventTests
             return m is LoadStateChanged { State: LoadState.Complete } complete && complete.Navigation == new NavigationId(2);
         });
 
-        var started = seen.OfType<NetworkRequestStarted>().ToList();
+        // The page's icon request (#1298, /favicon.ico after the document is parsed) is not part of this test.
+        var started = seen.OfType<NetworkRequestStarted>().Where(s => !s.Url.EndsWith("/favicon.ico", StringComparison.Ordinal)).ToList();
         Assert.Equal(
             [
                 ("GET", server.Url("/page"), NetworkResourceType.Document, ""),
