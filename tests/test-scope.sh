@@ -1,26 +1,32 @@
 # Sourced by tests/run-autotest.sh from the repository root. Decides which part of the suite runs.
-# - Without HUAIBRIDGE_TEST_SCOPE=ticket (review packages, CI, nightly, a local run) everything runs.
+# - Without HUAIBRIDGE_TEST_SCOPE=ticket (review packages, CI, nightly, a local run) every test project, html5lib,
+#   Acid2 and the render step with its comparison of every reference page run; the WPT runs (reftests and testharness.js
+#   pages) only for the WPT directories the changed paths touch (#1282, as on a ticket branch below; the changed paths
+#   come from HUAIBRIDGE_CHANGED_FILES when given, otherwise from git diff origin/main...HEAD). Every WPT test runs with
+#   tests/run-autotest.sh --wpt-all (the nightly workflow, and a ticket that moves a WPT pass count).
 # - With HUAIBRIDGE_TEST_SCOPE=ticket and HUAIBRIDGE_CHANGED_FILES (a file with one changed path per line) only the parts
 #   the changed paths reach run: a test project runs when a changed path lies in its own folder, in the folder of a
 #   project it references (directly or through other projects) or is a file it links in from elsewhere
 #   (<Compile Include="..\...">), or is a file its tests read at run time (scope_data_rules below: the reference
-#   pages, the WebAssembly spec suite, the test262 harness, THIRD-PARTY-NOTICES.md, the src project files). The html5lib suite runs when its runner's projects or its data change, the WPT runs
-#   (reftests, testharness.js pages) only for the WPT directories that hold a changed path, and for the default subset
-#   dom/events/ when the WPT runner's code or the shared WPT folders change; Acid2 only when the WPT runner's code or
-#   the Acid data change (they never fail the run, and all WPT reftests alone take longer than a ticket run may; a
-#   changed baseline file runs nothing), and the render
-#   step with its comparison when the headless host's projects change (every reference page) or only reference pages
-#   change (the pages of the changed feature folders). A change to a build-wide file (Directory.Build.props,
-#   Directory.Packages.props, global.json, tests/Directory.Build.props) runs everything; the solution file only lists
-#   the projects, whose own folders select them. Documentation, CI files and the test scripts map to no test project.
+#   pages, the WebAssembly spec suite, the test262 harness, THIRD-PARTY-NOTICES.md, the src project files). The html5lib
+#   suite runs when its runner's projects or its data change, the WPT runs (reftests, testharness.js pages) only for the
+#   WPT directories that hold a changed path, and for the default subset dom/events/ when the WPT runner's code or the
+#   shared WPT folders change; Acid2 only when the WPT runner's code or the Acid data change (they never fail the run,
+#   and all WPT reftests alone take longer than a ticket run may; a changed baseline file runs nothing), and the render
+#   step with its comparison only for the feature folders of changed reference pages (#1282; every page when the
+#   comparison runner changes; the review package's full run renders every page). A change to a build-wide file
+#   (Directory.Build.props, Directory.Packages.props, global.json, tests/Directory.Build.props) runs everything but the
+#   WPT runs, which stay by directory; the solution file only lists the projects, whose own folders select them.
+#   Documentation, CI files and the test scripts map to no test project. The Windows-only WPF and WinForms test
+#   projects (built here, run in the Windows CI job) build only when their own folders change (#1282, also narrow).
 # - With HUAIBRIDGE_TEST_NARROW=1 as well (the rerun after a ticket run timed out) only what the changed paths reach
 #   directly runs: the test projects whose own folder holds a changed path or that reference a changed project
 #   themselves, the render step only for changed reference pages, the conformance suites only when their own runner or
 #   data change (the WPT runs for the changed directories, as above); build-wide files map to nothing.
-# Sets: scope_mode (full, ticket or narrow), scope_reason, selected_tests (the test projects' .csproj paths),
-# run_html5lib, run_wpt (WPT reftests and testharness.js pages), run_acid2, run_render (0 or 1), wpt_prefixes (the WPT
-# directories the WPT runs take, e.g. css/css-masking/; empty: every reftest and the default testharness pages) and
-# render_features (empty: every feature folder).
+# Sets: scope_mode (full, ticket or narrow), scope_reason, changed_source, selected_tests (the test projects' .csproj
+# paths), run_html5lib, run_wpt (WPT reftests and testharness.js pages), run_acid2, run_render (0 or 1), wpt_prefixes
+# (the WPT directories the WPT runs take, e.g. css/css-masking/; empty with run_wpt=1 only after --wpt-all: every
+# reftest and the default testharness pages) and render_features (empty: every feature folder).
 
 scope_mode=full
 scope_reason="full run"
@@ -37,17 +43,28 @@ for csproj in tests/*/*.csproj; do
   grep -q '<IsTestProject>false</IsTestProject>' "$csproj" || all_test_projects+=("$csproj")
 done
 
+# The changed paths: HUAIBRIDGE_CHANGED_FILES when given (ticket branches; also used by a full run that gets it),
+# otherwise, for the WPT runs of a full run only, the paths changed since the branch left origin/main (empty on main
+# itself or without origin/main). changed_source names where they came from, for report.md.
 changed_files=()
+changed_source="none"
+if [ -n "${HUAIBRIDGE_CHANGED_FILES:-}" ] && [ -r "$HUAIBRIDGE_CHANGED_FILES" ]; then
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    [ -n "$line" ] && changed_files+=("$line")
+  done < "$HUAIBRIDGE_CHANGED_FILES"
+  changed_source="HUAIBRIDGE_CHANGED_FILES"
+fi
 if [ "${HUAIBRIDGE_TEST_SCOPE:-}" = "ticket" ]; then
-  if [ -n "${HUAIBRIDGE_CHANGED_FILES:-}" ] && [ -r "$HUAIBRIDGE_CHANGED_FILES" ]; then
-    while IFS= read -r line; do
-      line=${line%$'\r'}
-      [ -n "$line" ] && changed_files+=("$line")
-    done < "$HUAIBRIDGE_CHANGED_FILES"
+  if [ "$changed_source" = "HUAIBRIDGE_CHANGED_FILES" ]; then
     if [ "${HUAIBRIDGE_TEST_NARROW:-}" = "1" ]; then scope_mode=narrow; else scope_mode=ticket; fi
   else
     scope_reason="HUAIBRIDGE_TEST_SCOPE=ticket without a readable HUAIBRIDGE_CHANGED_FILES: full run"
   fi
+fi
+if [ "$changed_source" = "none" ] && git rev-parse --verify -q origin/main > /dev/null 2>&1; then
+  mapfile -t changed_files < <(git diff --name-only --no-renames origin/main...HEAD 2> /dev/null)
+  changed_source="git diff origin/main...HEAD"
 fi
 
 # The direct project references and the files linked in from outside the project folder (Include="..\...") of every
@@ -163,55 +180,18 @@ else
       if scope_touches_glob "$pattern" && [[ " ${selected_tests[*]} " != *" $csproj "* ]]; then selected_tests+=("$csproj"); fi
     done
     html5lib_project=tests/ManagedWebEngine.Conformance.Html5Lib/ManagedWebEngine.Conformance.Html5Lib.csproj
-    wpt_project=tests/ManagedWebEngine.Conformance.Wpt/ManagedWebEngine.Conformance.Wpt.csproj
-    headless_project=src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj
     compare_project=tests/ManagedWebEngine.RenderCompare/ManagedWebEngine.RenderCompare.csproj
     if [ "$scope_mode" = "narrow" ]; then
       scope_touches "$(dirname "$html5lib_project")" tests/data/html5lib-tests && run_html5lib=1 || run_html5lib=0
-      render_all=0
-      scope_touches "$(dirname "$compare_project")" && render_all=1
     else
       { scope_reaches "$html5lib_project" || scope_touches tests/data/html5lib-tests; } && run_html5lib=1 || run_html5lib=0
-      render_all=0
-      { scope_reaches "$headless_project" || scope_reaches "$compare_project"; } && render_all=1
     fi
-    # The WPT runs are numbers that never fail the run, all WPT reftests alone take longer than a ticket run may, and the
-    # WPT runner reaches almost all of src: on a ticket branch (ticket and narrow alike) they run only for the WPT
-    # directories that hold a changed path (cut before a support, reference or resources folder, as the runner never
-    # runs those), and for the default subset dom/events/ when the runner's code or a shared WPT folder (resources,
-    # common, fonts, images, media) changes. A changed baseline file or a file directly in tests/data/wpt (README,
-    # needs-javascript.txt) runs nothing. Acid2 runs when the runner's code or the Acid data change. The review
-    # package's full run reports every WPT test for every change.
-    run_acid2=0
-    for path in "${changed_files[@]}"; do
-      prefix=""
-      case "$path" in
-        "$(dirname "$wpt_project")"/baseline*.txt) ;;
-        "$(dirname "$wpt_project")"/*) prefix=dom/events/; run_acid2=1 ;;
-        tests/data/acid/*) run_acid2=1 ;;
-        tests/data/wpt/resources/* | tests/data/wpt/common/* | tests/data/wpt/fonts/* | tests/data/wpt/images/* | \
-          tests/data/wpt/media/*) prefix=dom/events/ ;;
-        tests/data/wpt/*/*)
-          IFS=/ read -ra parts <<< "${path#tests/data/wpt/}"
-          for part in "${parts[@]:0:${#parts[@]}-1}"; do
-            case "$part" in support | reference | references | resources) break ;; esac
-            prefix+="$part/"
-          done
-          ;;
-      esac
-      if [ -n "$prefix" ] && [[ " ${wpt_prefixes[*]} " != *" $prefix "* ]]; then wpt_prefixes+=("$prefix"); fi
-    done
-    # A prefix below another one adds nothing (encrypted-media/util/ below encrypted-media/).
-    kept=()
-    for prefix in "${wpt_prefixes[@]}"; do
-      covered=0
-      for other in "${wpt_prefixes[@]}"; do
-        if [ "$other" != "$prefix" ] && [[ "$prefix" == "$other"* ]]; then covered=1; fi
-      done
-      if [ "$covered" -eq 0 ]; then kept+=("$prefix"); fi
-    done
-    wpt_prefixes=("${kept[@]}")
-    if [ ${#wpt_prefixes[@]} -gt 0 ]; then run_wpt=1; else run_wpt=0; fi
+    # The render step on a ticket branch (ticket and narrow alike, #1282): only the feature folders of changed reference
+    # pages, every page only when the comparison runner itself changes (its folder or the WPT runner's pixel comparison
+    # files it links in). An engine change that breaks another reference page shows up in the review package's full run,
+    # which renders and compares every page.
+    render_all=0
+    scope_reaches "$compare_project" direct && render_all=1
     if [ "$render_all" -eq 1 ]; then
       run_render=1
     else
@@ -230,6 +210,69 @@ else
     fi
     scope_reason="${#changed_files[@]} changed paths"
   fi
+fi
+
+# The WPT runs are numbers that never fail the run, all WPT reftests alone take longer than a ticket run may (and
+# about half of a review package's full run), and the WPT runner reaches almost all of src: in every run (full, ticket
+# and narrow alike, #1282) they run only for the WPT directories that hold a changed path (cut before a support, reference or resources folder, as the runner never
+# runs those), and for the default subset dom/events/ when the runner's code or a shared WPT folder (resources,
+# common, fonts, images, media) changes. A changed baseline file or a file directly in tests/data/wpt (README,
+# needs-javascript.txt) runs nothing. On a ticket branch Acid2 runs when the runner's code or the Acid data
+# change; a full run keeps it (a few seconds). Every WPT test and Acid2 run with tests/run-autotest.sh --wpt-all, as
+# the nightly workflow does and as a ticket that moves a WPT pass count does to update the baselines.
+wpt_project=tests/ManagedWebEngine.Conformance.Wpt/ManagedWebEngine.Conformance.Wpt.csproj
+[ "$scope_mode" = "full" ] || run_acid2=0
+for path in "${changed_files[@]}"; do
+  prefix=""
+  case "$path" in
+    "$(dirname "$wpt_project")"/baseline*.txt) ;;
+    "$(dirname "$wpt_project")"/*) prefix=dom/events/; run_acid2=1 ;;
+    tests/data/acid/*) run_acid2=1 ;;
+    tests/data/wpt/resources/* | tests/data/wpt/common/* | tests/data/wpt/fonts/* | tests/data/wpt/images/* | \
+      tests/data/wpt/media/*) prefix=dom/events/ ;;
+    tests/data/wpt/*/*)
+      IFS=/ read -ra parts <<< "${path#tests/data/wpt/}"
+      for part in "${parts[@]:0:${#parts[@]}-1}"; do
+        case "$part" in support | reference | references | resources) break ;; esac
+        prefix+="$part/"
+      done
+      ;;
+  esac
+  if [ -n "$prefix" ] && [[ " ${wpt_prefixes[*]} " != *" $prefix "* ]]; then wpt_prefixes+=("$prefix"); fi
+done
+# A prefix below another one adds nothing (encrypted-media/util/ below encrypted-media/).
+kept=()
+for prefix in "${wpt_prefixes[@]}"; do
+  covered=0
+  for other in "${wpt_prefixes[@]}"; do
+    if [ "$other" != "$prefix" ] && [[ "$prefix" == "$other"* ]]; then covered=1; fi
+  done
+  if [ "$covered" -eq 0 ]; then kept+=("$prefix"); fi
+done
+wpt_prefixes=("${kept[@]}")
+if [ ${#wpt_prefixes[@]} -gt 0 ]; then run_wpt=1; else run_wpt=0; fi
+
+# The Windows-only test projects (the WPF and WinForms web views and their sample windows) only build on Linux, their
+# tests run in the Windows CI job. On a ticket branch (ticket and narrow alike, #1282) they build only when a changed
+# path lies in their own folders (the control, its sample and its tests); a shared change that breaks only them (for
+# example the demo engine file the samples link in) shows up in the review package's full run, which builds them all.
+# Sets windows_builds_left_out to the ones a ticket run leaves out.
+windows_builds_left_out=()
+if [ "$scope_mode" != "full" ]; then
+  windows_own_folders=(
+    "tests/ManagedWebEngine.Host.Wpf.Tests/ManagedWebEngine.Host.Wpf.Tests.csproj|src/Hosts/ManagedWebEngine.Host.Wpf src/Hosts/ManagedWebEngine.Host.Wpf.Demo tests/ManagedWebEngine.Host.Wpf.Tests"
+    "tests/ManagedWebEngine.Host.WinForms.Tests/ManagedWebEngine.Host.WinForms.Tests.csproj|src/Hosts/ManagedWebEngine.Host.WinForms src/Hosts/ManagedWebEngine.Host.WinForms.Demo tests/ManagedWebEngine.Host.WinForms.Tests"
+  )
+  for rule in "${windows_own_folders[@]}"; do
+    csproj=${rule%%|*}
+    read -ra folders <<< "${rule#*|}"
+    if [[ " ${selected_tests[*]} " == *" $csproj "* ]] && ! scope_touches "${folders[@]}"; then
+      windows_builds_left_out+=("$csproj")
+      kept=()
+      for project in "${selected_tests[@]}"; do [ "$project" = "$csproj" ] || kept+=("$project"); done
+      selected_tests=("${kept[@]}")
+    fi
+  done
 fi
 
 # Test projects that need Windows (the WinForms web view and its sample window, #1264; the WPF inspector, #1265; the
