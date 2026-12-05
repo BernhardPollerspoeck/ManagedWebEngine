@@ -22,7 +22,7 @@ namespace ManagedWebEngine.Core;
 /// &lt;iframe&gt; of a document gets a nested context of its own, in the same process and on the engine thread, whose
 /// navigation the host never sees. Every member runs on the engine thread.
 /// </summary>
-internal sealed class BrowsingContext : IDisposable
+internal sealed partial class BrowsingContext : IDisposable
 {
     /// <summary>How deep iframes nest; an iframe deeper than this stays empty (a page that frames itself ends here).</summary>
     internal const int MaxDepth = 8;
@@ -1067,6 +1067,8 @@ internal sealed class BrowsingContext : IDisposable
         Fragments = null;
         Scroll = default;
         ElementScroll.Clear();
+        ScrollAnimations.Clear();
+        SnapTargets.Clear();
         ScrollContainers = [];
         KeyScrollTarget = null;
         Input = new InputState();

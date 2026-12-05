@@ -159,15 +159,31 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     }
 
     /// <summary>Scrolls the top-level viewport to <paramref name="position"/> in CSS px; the rendering update clamps it.</summary>
-    public void ScrollTo(Point position) => _top.ScrollTo(position);
+    public void ScrollTo(Point position)
+    {
+        // The host's own scrollbar moves the viewport at once: a smooth scroll of it stops (#1292).
+        if (_top.Document is { } document)
+        {
+            _top.ScrollAnimations.Cancel(document);
+        }
+
+        _top.ScrollTo(position);
+    }
 
     /// <summary>
     /// Wheel deltas follow the DOM: positive DeltaY scrolls down; Pixel deltas are in device px. In the innermost context
     /// under the pointer the innermost scroll container that can still scroll in the wheel's direction scrolls, else the
     /// next one out, else the context's viewport; at its end the scroll goes on in the context around it (scroll chaining).
+    /// Shift with a vertical-only wheel scrolls horizontally (#1292, as browsers do), so carousels scroll with it. A scroll
+    /// snap container animates to the snap position in the wheel's direction (BrowsingContext.UserScrollBy).
     /// </summary>
     public void Wheel(WheelInput wheel)
     {
+        if ((wheel.Modifiers & Modifiers.Shift) != 0 && wheel.DeltaX == 0)
+        {
+            wheel = wheel with { DeltaX = wheel.DeltaY, DeltaY = 0 };
+        }
+
         var path = Route(wheel.X, wheel.Y);
         if (WheelToRemoteFrame(wheel, path))
         {
@@ -197,7 +213,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             }
 
             var viewportFactor = WheelFactor(wheel.Mode, context.Viewport.Height);
-            if (context.ScrollTo(new Point(context.Scroll.X + wheel.DeltaX * viewportFactor, context.Scroll.Y + wheel.DeltaY * viewportFactor)))
+            if (context.UserScrollBy(null, new Point(wheel.DeltaX * viewportFactor, wheel.DeltaY * viewportFactor)))
             {
                 return;
             }
@@ -235,10 +251,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     private bool ScrollContainerBy(BrowsingContext context, ScrollContainer container, Point delta)
     {
-        var current = ElementScrollOffset(context, container.Element);
-        var target = new Point(container.UserScrollableX ? current.X + delta.X : current.X,
-            container.UserScrollableY ? current.Y + delta.Y : current.Y);
-        return SetElementScroll(context, container, target);
+        return context.UserScrollBy(container, new Point(container.UserScrollableX ? delta.X : 0, container.UserScrollableY ? delta.Y : 0));
     }
 
     /// <summary>Sets a container's offset, clamped to its range; false if that did not change it.</summary>
@@ -246,6 +259,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     {
         var current = ElementScrollOffset(context, container.Element);
         var clamped = container.Clamp(offset);
+        context.ScrollAnimations.Cancel(container.Element);
         if (clamped == current)
         {
             return false;
@@ -367,7 +381,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         };
         if (target is { } position)
         {
-            context.ScrollTo(position);
+            context.UserScrollBy(null, new Point(position.X - scroll.X, position.Y - scroll.Y));
         }
     }
 
@@ -453,7 +467,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 else if (Scrollbars.VerticalThumb(box, offset.Y) is { } before)
                 {
                     var step = box.Scrollport.Height * PageScrollShare;
-                    SetElementScroll(context, container, new Point(offset.X, offset.Y + (local.Y < before.Y ? -step : step)));
+                    context.UserScrollBy(container, new Point(0, local.Y < before.Y ? -step : step));
                 }
 
                 return true;
@@ -469,7 +483,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 else if (Scrollbars.HorizontalThumb(box, offset.X) is { } before)
                 {
                     var step = box.Scrollport.Width * PageScrollShare;
-                    SetElementScroll(context, container, new Point(offset.X + (local.X < before.X ? -step : step), offset.Y));
+                    context.UserScrollBy(container, new Point(local.X < before.X ? -step : step, 0));
                 }
 
                 return true;
@@ -528,12 +542,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 // A move without the left button: it was released outside the view, the drag ends.
                 case PointerAction.Move when (pointer.Buttons & MouseButtons.Left) == 0:
                     _drag = null;
+                    drag.Context.SnapAfterUserScroll(drag.Context.ScrollContainerOf(drag.Container.Element));
                     break;
                 case PointerAction.Move:
                     ScrollbarDragMove(drag, pointer.X, pointer.Y);
                     return;
                 case PointerAction.Up:
                     _drag = null;
+                    drag.Context.SnapAfterUserScroll(drag.Context.ScrollContainerOf(drag.Container.Element));
                     return;
                 case PointerAction.Leave:
                     // The pointer left the view while dragging: the drag goes on until the button is released.
@@ -1050,6 +1066,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        // Smooth scrolls move first, so this frame's scroll events see their positions (#1292).
+        foreach (var context in _top.Descendants())
+        {
+            context.TickScrollAnimations();
+        }
+
         var requested = _needsFrame;
         _needsFrame = false;
         RunRenderingSteps();
@@ -1102,7 +1124,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         foreach (var context in _top.Descendants())
         {
             context.Animations?.Events.Clear();
-            AnimatesAfterLastFrame |= context.IsLaidOut && context.Animations is { NeedsFrames: true };
+            AnimatesAfterLastFrame |= context.IsLaidOut && (context.Animations is { NeedsFrames: true } || context.ScrollAnimations.Running);
         }
 
         if (AnimatesAfterLastFrame)
@@ -1222,6 +1244,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         context.ScrollContainers = laidOut.ScrollContainers;
         context.DocumentSize = laidOut.Fragments.DocumentSize;
         context.Scroll = RenderingPipeline.ClampScroll(context.Scroll, laidOut.Fragments.DocumentSize, context.Viewport);
+        context.Resnap();
     }
 
     /// <summary>

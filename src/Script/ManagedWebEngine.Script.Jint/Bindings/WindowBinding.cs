@@ -189,9 +189,20 @@ internal sealed partial class DomBindings
     {
         var viewport = Host.GetViewport();
         var (x, y) = ScrollArguments(args, relative ? 0 : viewport.ScrollX, relative ? 0 : viewport.ScrollY);
-        Host.ScrollViewport(relative ? viewport.ScrollX + x : x, relative ? viewport.ScrollY + y : y);
+        Host.ScrollViewport(relative ? viewport.ScrollX + x : x, relative ? viewport.ScrollY + y : y, BehaviorOf(args), relative);
         return JsValue.Undefined;
     }
+
+    /// <summary>The behavior member of a scroll call's options object (#1292): auto when there is none, or an unknown value.</summary>
+    private static ScriptScrollBehavior BehaviorOf(JsValue[] args) =>
+        args.Length > 0 && args[0] is ObjectInstance options
+            ? options.Get("behavior").ToString() switch
+            {
+                "smooth" => ScriptScrollBehavior.Smooth,
+                "instant" => ScriptScrollBehavior.Instant,
+                _ => ScriptScrollBehavior.Auto,
+            }
+            : ScriptScrollBehavior.Auto;
 
     /// <summary>The x and y of scroll arguments: two numbers, or an options object whose missing left or top keep the given values.</summary>
     private static (double X, double Y) ScrollArguments(JsValue[] args, double currentX, double currentY)
@@ -258,7 +269,7 @@ internal sealed partial class DomBindings
         {
             var alignToTop = args.Length == 0 || args[0].IsUndefined()
                 || (args[0] is ObjectInstance options ? options.Get("block").ToString() != "end" : TypeConverter.ToBoolean(args[0]));
-            Host.ScrollIntoView(This<Element>(t), alignToTop);
+            Host.ScrollIntoView(This<Element>(t), alignToTop, BehaviorOf(args));
             return JsValue.Undefined;
         });
         Accessor(element, "clientTop", t => Host.GetElementLayout(This<Element>(t))?.Client.Y ?? 0);
@@ -308,7 +319,7 @@ internal sealed partial class DomBindings
         var left = layout?.ScrollLeft ?? 0;
         var top = layout?.ScrollTop ?? 0;
         var (x, y) = ScrollArguments(args, relative ? 0 : left, relative ? 0 : top);
-        Host.ScrollElement(element, relative ? left + x : x, relative ? top + y : y);
+        Host.ScrollElement(element, relative ? left + x : x, relative ? top + y : y, BehaviorOf(args), relative);
         return JsValue.Undefined;
     }
 

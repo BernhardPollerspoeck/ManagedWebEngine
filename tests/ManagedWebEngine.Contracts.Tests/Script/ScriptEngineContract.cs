@@ -1680,13 +1680,19 @@ public abstract class ScriptEngineContract
         public ElementLayout? GetElementLayout(Element element) => element.HasAttribute("data-nobox") ? null :
             new([new Primitives.Rect(10, 20, 100, 50)], null, new Primitives.Rect(10, 20, 100, 50), new Primitives.Rect(1, 1, 98, 48), 0, 0, 98, 48);
 
-        public void ScrollElement(Element element, double left, double top) => Window.Add($"scrollElement {left} {top}");
+        public void ScrollElement(Element element, double left, double top, ScriptScrollBehavior behavior, bool relative) =>
+            Window.Add($"scrollElement {left} {top}" + Behavior(behavior));
 
-        public void ScrollIntoView(Element element, bool alignToTop) => Window.Add($"scrollIntoView {alignToTop}");
+        public void ScrollIntoView(Element element, bool alignToTop, ScriptScrollBehavior behavior) =>
+            Window.Add($"scrollIntoView {alignToTop}" + Behavior(behavior));
 
         public ScriptViewport GetViewport() => new(800, 600, 2, 0, 30);
 
-        public void ScrollViewport(double x, double y) => Window.Add($"scrollViewport {x} {y}");
+        public void ScrollViewport(double x, double y, ScriptScrollBehavior behavior, bool relative) =>
+            Window.Add($"scrollViewport {x} {y}" + Behavior(behavior));
+
+        // The call's behavior when it is not auto (#1292), so the older expectations keep their text.
+        private static string Behavior(ScriptScrollBehavior behavior) => behavior == ScriptScrollBehavior.Auto ? "" : " " + behavior.ToString().ToLowerInvariant();
 
         public int RequestAnimationFrame(ScriptCallback callback)
         {
