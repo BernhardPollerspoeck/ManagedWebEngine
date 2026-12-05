@@ -339,6 +339,23 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task A_refresh_replaces_the_refreshing_page_so_back_does_not_return_to_it()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+        harness.Deliver(new NavigationRequested(Page, "https://start.test/refreshing", false));
+        Assert.Equal(["https://start.test/", "https://start.test/refreshing"], core.History.Entries);
+
+        // The engine's meta refresh (#1293) asks with Replace: the refreshing page's entry becomes the target.
+        harness.Deliver(new NavigationRequested(Page, "https://start.test/target", true));
+
+        Assert.Equal("https://start.test/target", harness.LastNavigate.Url);
+        Assert.Equal(["https://start.test/", "https://start.test/target"], core.History.Entries);
+        core.GoBack();
+        Assert.Equal("https://start.test/", harness.LastNavigate.Url);
+    }
+
+    [Fact]
     public async Task After_going_back_a_pushed_entry_drops_the_forward_entries_and_the_engine_gets_the_length_again()
     {
         await using var harness = CoreHarness.Start();

@@ -395,6 +395,28 @@ public class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task A_page_that_refreshes_to_a_second_page_after_0_seconds_ends_on_the_second_page()
+    {
+        // #1293: the meta refresh asks the host to navigate (replace); the render follows it and writes the second page.
+        var files = new Dictionary<string, (string ContentType, byte[] Body)>
+        {
+            ["/first.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(
+                "<html><head><meta http-equiv=\"refresh\" content=\"0; url=second.html\"></head>"
+                + "<body style=\"margin:0\"><div style=\"height:100px;background-color:#ff0000\"></div></body></html>")),
+            ["/second.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(
+                "<html><body style=\"margin:0\"><div style=\"height:100px;background-color:#00ff00\"></div></body></html>")),
+        };
+        await using var server = LocalServer.Start(files);
+        var output = Path.Combine(_folder, "refresh.png");
+
+        var result = await Render(server.Url("/first.html"), 200, 100, 1, fullPage: false, output, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)).AssertColor(100, 50, 0, 255, 0);
+        Assert.Contains("/second.html", server.Requested);
+    }
+
+    [Fact]
     public async Task An_unsupported_content_type_fails_and_writes_the_engines_error_page()
     {
         await using var server = LocalServer.Start(Files());
