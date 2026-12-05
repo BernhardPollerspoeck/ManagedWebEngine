@@ -68,10 +68,16 @@ public sealed class ClonedSet
     public List<object?> Values { get; } = [];
 }
 
-/// <summary>An ArrayBuffer: a copy of its bytes (or, transferred, the bytes it held before it was detached).</summary>
-public sealed class ClonedArrayBuffer(byte[] data)
+/// <summary>
+/// An ArrayBuffer: a copy of its bytes (or, transferred, the bytes it held before it was detached). A SharedArrayBuffer
+/// (<see cref="Shared"/>, only from and into cross-origin isolated realms): <see cref="Data"/> is its memory itself, not a
+/// copy, so the realm that deserializes it works on the same bytes, also on another thread.
+/// </summary>
+public sealed class ClonedArrayBuffer(byte[] data, bool shared = false)
 {
     public byte[] Data { get; } = data;
+
+    public bool Shared { get; } = shared;
 }
 
 /// <summary>

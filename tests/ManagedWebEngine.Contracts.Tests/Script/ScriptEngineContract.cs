@@ -805,6 +805,74 @@ public abstract class ScriptEngineContract
         Assert.Equal([expected, "4 36"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
+    // Cross-origin isolation (#1256): ScriptRealmOptions.CrossOriginIsolated and ClonedArrayBuffer.Shared.
+
+    /// <summary>A window realm (with a document) or a worker realm, isolated or not.</summary>
+    private IScriptRealm IsolationRealm(bool isolated, bool window, out RecordingHost host)
+    {
+        var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
+        host = new RecordingHost { Document = document };
+        return CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host)
+        {
+            Document = window ? document : null,
+            Worker = window ? null : new ScriptWorkerScope(new RecordingPort(), "w"),
+            SecureContext = true,
+            CrossOriginIsolated = isolated,
+        });
+    }
+
+    [Theory]
+    [InlineData(true, true, "true function function TypeError")]
+    [InlineData(true, false, "true function function timed-out")]
+    [InlineData(false, true, "false undefined function -")]
+    [InlineData(false, false, "false undefined function -")]
+    public void Only_an_isolated_realm_has_shared_array_buffers_and_only_a_worker_may_wait(bool isolated, bool window, string expected)
+    {
+        using var realm = IsolationRealm(isolated, window, out var host);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            let wait = '-';
+            if (typeof SharedArrayBuffer === 'function') {
+              try { wait = Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 0); } catch (e) { wait = e.name; }
+            }
+            console.log(crossOriginIsolated, typeof SharedArrayBuffer, typeof Atomics.wait, wait);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([expected], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void A_shared_array_buffer_is_cloned_as_its_memory_and_only_into_an_isolated_realm()
+    {
+        using var from = IsolationRealm(isolated: true, window: true, out _);
+        using var to = IsolationRealm(isolated: true, window: false, out _);
+        using var closed = IsolationRealm(isolated: false, window: false, out _);
+        var cells = from.EvaluateValue("globalThis.cells = new Int32Array(new SharedArrayBuffer(8))", new ScriptValueOptions(ObjectGroup: "g"))
+            .Settled().Value!;
+
+        var data = from.Serialize(new ScriptArgument(ObjectId: cells.ObjectId));
+
+        var buffer = Assert.IsType<ClonedTypedArray>(data.Value).Buffer;
+        Assert.True(buffer.Shared);
+        var clone = to.Deserialize(data, new ScriptValueOptions(ObjectGroup: "g"));
+        Assert.Equal("[true,0]", Check(to, clone, "(v) => { const old = Atomics.exchange(v, 1, 42); return [v.buffer instanceof SharedArrayBuffer, old]; }"));
+        Assert.Equal("42", from.EvaluateValue("Atomics.load(cells, 1)", new ScriptValueOptions(true)).Settled().Value!.Json);
+        Assert.Equal("DataCloneError", Assert.Throws<DomException>(() => closed.Deserialize(data, new ScriptValueOptions())).Name);
+    }
+
+    [Fact]
+    public void An_ordinary_array_buffer_is_not_shared_and_a_realm_without_options_is_not_isolated()
+    {
+        var (realm, _) = CreateRealm();
+        var bytes = realm.EvaluateValue("new Uint8Array([1, 2])", new ScriptValueOptions(ObjectGroup: "g")).Settled().Value!;
+
+        var data = realm.Serialize(new ScriptArgument(ObjectId: bytes.ObjectId));
+
+        Assert.False(Assert.IsType<ClonedTypedArray>(data.Value).Buffer.Shared);
+        Assert.False(new ScriptRealmOptions(Url, new RecordingHost()).CrossOriginIsolated);
+    }
+
     private IScriptRealm CreateDomRealm(out RecordingHost host)
     {
         var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());

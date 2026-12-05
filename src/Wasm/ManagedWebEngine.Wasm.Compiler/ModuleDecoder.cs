@@ -370,7 +370,8 @@ internal static class ModuleDecoder
         shared = false;
         if (memory && flags is 2 or 3)
         {
-            throw WasmReader.Unsupported("threads (shared memory)", offset);
+            shared = true;
+            flags -= 2;
         }
 
         if (memory && flags is >= 4 and <= 7)

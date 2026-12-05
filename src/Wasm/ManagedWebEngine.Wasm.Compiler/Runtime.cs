@@ -10,6 +10,10 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// so a memory reaches at most <see cref="MaximumPages"/> pages (just under 2 GiB, the largest array .NET allows). Compiled code
 /// reads <see cref="Base"/> and <see cref="Length"/> on every access and checks the bounds before it touches a byte. Growing
 /// allocates a new array and copies; the old one stays as it was (a JS buffer on it is detached by the binding).
+/// A shared memory (threads, #1256) is one block in native memory used by instances on several threads: it is allocated at its
+/// maximum up front, so <see cref="Base"/> never moves, and grows only its <see cref="Length"/> (under a lock, published with a
+/// volatile write); its waiters of memory.atomic.wait32/wait64 queue per address under <see cref="WaitLock"/>. It has no
+/// <see cref="Bytes"/>.
 /// </summary>
 internal sealed unsafe class Memory : IWasmMemory
 {
@@ -28,26 +32,77 @@ internal sealed unsafe class Memory : IWasmMemory
         }
 
         var length = checked((long)type.Limits.Minimum * WasmMemoryType.PageSize);
+        if (type.Shared)
+        {
+            // A shared memory takes its maximum at once (calloc: on Linux its pages are backed only once touched; on Windows the
+            // whole block is committed). The GC hears only of the pages in use, as for other memories.
+            Base = (byte*)NativeMemory.AllocZeroed((nuint)Math.Max((long)_maximumPages * WasmMemoryType.PageSize, 1));
+            Length = length;
+            GC.AddMemoryPressure(Math.Max(length, 1));
+            return;
+        }
+
+        GC.SuppressFinalize(this);
         Attach(GC.AllocateArray<byte>((int)length, pinned: true));
+    }
+
+    ~Memory()
+    {
+        NativeMemory.Free(Base);
+        GC.RemoveMemoryPressure(Math.Max(Length, 1));
     }
 
     internal byte* Base;
 
     internal long Length;
 
-    /// <summary>The memory's bytes; a pinned array on the pinned object heap, so <see cref="Base"/> never moves.</summary>
-    public byte[] Bytes { get; private set; } = [];
+    /// <summary>The memory's bytes; a pinned array on the pinned object heap, so <see cref="Base"/> never moves. A shared memory
+    /// lives in native memory and has none.</summary>
+    public byte[] Bytes
+    {
+        get => Type.Shared ? throw new NotSupportedException("A shared memory does not expose its bytes as an array.") : _bytes;
+        private set => _bytes = value;
+    }
+
+    private byte[] _bytes = [];
+
+    /// <summary>The lock of the waiters of a shared memory.</summary>
+    internal readonly object WaitLock = new();
+
+    /// <summary>The waiters of a shared memory by effective address, oldest first; guarded by <see cref="WaitLock"/>.</summary>
+    internal readonly Dictionary<ulong, List<Waiter>> Waiters = [];
 
     public WasmMemoryType Type { get; }
 
     public WasmExternType ExternType => Type;
 
-    public uint Pages => (uint)(Length / WasmMemoryType.PageSize);
+    public uint Pages => (uint)(Volatile.Read(ref Length) / WasmMemoryType.PageSize);
 
-    long IWasmMemory.Length => Length;
+    long IWasmMemory.Length => Volatile.Read(ref Length);
 
     public long Grow(uint deltaPages)
     {
+        if (Type.Shared)
+        {
+            lock (WaitLock)
+            {
+                var current = (ulong)Pages;
+                if (current + deltaPages > _maximumPages)
+                {
+                    return -1;
+                }
+
+                var grown = (long)(current + deltaPages) * WasmMemoryType.PageSize;
+                if (grown > Math.Max(Length, 1))
+                {
+                    GC.AddMemoryPressure(grown - Math.Max(Length, 1));
+                }
+
+                Volatile.Write(ref Length, grown);
+                return (long)current;
+            }
+        }
+
         var old = (ulong)Pages;
         var pages = old + deltaPages;
         if (pages > _maximumPages)
@@ -79,6 +134,12 @@ internal sealed unsafe class Memory : IWasmMemory
         Bytes = bytes;
         Base = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(bytes));
         Length = bytes.LongLength;
+    }
+
+    /// <summary>A thread waiting in memory.atomic.wait32/wait64 until a notify sets <see cref="Notified"/>.</summary>
+    internal sealed class Waiter
+    {
+        public bool Notified;
     }
 
     public Span<byte> GetSpan(long offset, int length)

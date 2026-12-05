@@ -69,6 +69,12 @@ public enum WasmTrapKind
     NullReference,
     /// <summary>The call stack is exhausted (see <see cref="WasmExhaustionError"/>).</summary>
     CallStackExhausted,
+    /// <summary>An atomic access (or memory.atomic.wait/notify) at an address that is not a multiple of its size (threads).</summary>
+    UnalignedAtomic,
+    /// <summary>memory.atomic.wait32/wait64 on a memory that is not shared.</summary>
+    ExpectedSharedMemory,
+    /// <summary>memory.atomic.wait32/wait64 on a thread that may not block (see <see cref="WasmThread.MayBlock"/>), such as a window's thread.</summary>
+    WaitNotAllowed,
 }
 
 /// <summary>
@@ -135,6 +141,9 @@ public class WasmRuntimeError : WasmException
         WasmTrapKind.IndirectCallTypeMismatch => "indirect call type mismatch",
         WasmTrapKind.NullReference => "uninitialized element",
         WasmTrapKind.CallStackExhausted => "call stack exhausted",
+        WasmTrapKind.UnalignedAtomic => "unaligned atomic",
+        WasmTrapKind.ExpectedSharedMemory => "expected shared memory",
+        WasmTrapKind.WaitNotAllowed => "atomics wait not allowed on this thread",
         _ => trap.ToString(),
     };
 }

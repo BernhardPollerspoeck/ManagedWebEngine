@@ -874,6 +874,175 @@ public abstract partial class WasmEngineContract
         Assert.Equal(Enumerable.Range(0, 8).Select(i => (1000 + i) * (1001 + i) / 2).Order(), results.Order());
     }
 
+    // Threads: shared memories and atomics.
+
+    private static readonly WasmMemoryType SharedMemory = new(new WasmLimits(1, 1), Shared: true);
+
+    /// <summary>A module importing "env.memory" (shared) with the given exported functions.</summary>
+    private IWasmInstance SharedInstance(IWasmEngine engine, IWasmModule module, IWasmMemory memory) =>
+        engine.Instantiate(module, import => import.Name == "memory" ? memory : null);
+
+    [Fact]
+    public void Two_threads_increment_a_shared_counter_atomically()
+    {
+        var engine = CreateEngine();
+        var memory = engine.CreateMemory(SharedMemory);
+        var builder = new WasmModuleBuilder();
+        builder.ImportMemory("env", "memory", SharedMemory);
+        // f(n): n times i32.atomic.rmw.add [0] += 1.
+        builder.AddExportedFunction("f", Fn([I32], []), new WasmCode()
+            .Block().Loop()
+            .LocalGet(0).Op(0x45).BrIf(1)
+            .I32Const(0).I32Const(1).Atomic(0x1E, 2).Op(0x1A)
+            .LocalGet(0).I32Const(1).Op(0x6B).LocalSet(0)
+            .Br(0).End().End());
+        builder.AddExportedFunction("get", Fn([], I32), new WasmCode().I32Const(0).Atomic(0x10, 2));
+        var module = engine.Compile(builder.Build());
+
+        var threads = Enumerable.Range(0, 2).Select(_ => new Thread(() => Call(SharedInstance(engine, module, memory), "f", WasmValue.I32(200_000)))).ToList();
+        threads.ForEach(t => t.Start());
+        threads.ForEach(t => t.Join());
+
+        Assert.Equal(400_000, Call(SharedInstance(engine, module, memory), "get").Single().AsI32());
+        Assert.True(memory.Type.Shared);
+    }
+
+    [Fact]
+    public void Atomic_operations_return_the_old_value_and_compare_exchange_only_on_a_match()
+    {
+        var builder = new WasmModuleBuilder();
+        builder.AddMemory(SharedMemory);
+        builder.AddExportedFunction("xchg8", Fn([I32], I32), new WasmCode().I32Const(8).LocalGet(0).Atomic(0x41 + 2, 0));
+        builder.AddExportedFunction("cmpxchg64", Fn([I64, I64], I64), new WasmCode().I32Const(16).LocalGet(0).LocalGet(1).Atomic(0x49, 3));
+        builder.AddExportedFunction("load64", Fn([], I64), new WasmCode().I32Const(16).Atomic(0x11, 3));
+        builder.AddExportedFunction("sub16", Fn([I32], I32), new WasmCode().I32Const(24).LocalGet(0).Atomic(0x25 + 3, 1));
+        var instance = Instantiate(builder);
+
+        Assert.Equal(0, Call(instance, "xchg8", WasmValue.I32(0x1FF)).Single().AsI32());
+        Assert.Equal(0xFF, Call(instance, "xchg8", WasmValue.I32(1)).Single().AsI32());
+        Assert.Equal(0L, Call(instance, "cmpxchg64", WasmValue.I64(5), WasmValue.I64(7)).Single().AsI64());
+        Assert.Equal(0L, Call(instance, "load64").Single().AsI64());
+        Assert.Equal(0L, Call(instance, "cmpxchg64", WasmValue.I64(0), WasmValue.I64(7)).Single().AsI64());
+        Assert.Equal(7L, Call(instance, "load64").Single().AsI64());
+        Assert.Equal(0, Call(instance, "sub16", WasmValue.I32(1)).Single().AsI32());
+        Assert.Equal(0xFFFF, Call(instance, "sub16", WasmValue.I32(1)).Single().AsI32());
+    }
+
+    [Theory]
+    [InlineData(0x10u, 2u, 2)] // i32.atomic.load at 2
+    [InlineData(0x11u, 3u, 4)] // i64.atomic.load at 4
+    [InlineData(0x13u, 1u, 1)] // i32.atomic.load16_u at 1
+    public void Misaligned_atomic_accesses_trap(uint opcode, uint align, int address)
+    {
+        var builder = new WasmModuleBuilder();
+        builder.AddMemory(new WasmMemoryType(new WasmLimits(1, 1)));
+        var result = opcode == 0x11 ? I64 : I32;
+        builder.AddExportedFunction("f", Fn([I32], result), new WasmCode().LocalGet(0).Atomic(opcode, align));
+        builder.AddExportedFunction("store", Fn([I32], []), new WasmCode().LocalGet(0).I32Const(1).Atomic(0x17, 2));
+        builder.AddExportedFunction("notify", Fn([I32], I32), new WasmCode().LocalGet(0).I32Const(1).Atomic(0x00, 2));
+        var instance = Instantiate(builder);
+
+        Assert.Equal(WasmTrapKind.UnalignedAtomic, Assert.Throws<WasmRuntimeError>(() => Call(instance, "f", WasmValue.I32(address))).Trap);
+        Assert.Equal(WasmTrapKind.UnalignedAtomic, Assert.Throws<WasmRuntimeError>(() => Call(instance, "store", WasmValue.I32(6))).Trap);
+        Assert.Equal(WasmTrapKind.UnalignedAtomic, Assert.Throws<WasmRuntimeError>(() => Call(instance, "notify", WasmValue.I32(3))).Trap);
+        Assert.Equal("unaligned atomic", Assert.Throws<WasmRuntimeError>(() => Call(instance, "f", WasmValue.I32(address))).Message);
+        Assert.Equal(WasmTrapKind.MemoryOutOfBounds, Assert.Throws<WasmRuntimeError>(() => Call(instance, "store", WasmValue.I32(65536))).Trap);
+        Call(instance, "f", WasmValue.I32(8));
+    }
+
+    private (IWasmEngine Engine, IWasmModule Module, IWasmMemory Memory) WaitModule()
+    {
+        var engine = CreateEngine();
+        var builder = new WasmModuleBuilder();
+        builder.ImportMemory("env", "memory", SharedMemory);
+        builder.AddExportedFunction("wait", Fn([I32, I64], I32), new WasmCode().I32Const(0).LocalGet(0).LocalGet(1).Atomic(0x01, 2));
+        builder.AddExportedFunction("wait64", Fn([I64, I64], I32), new WasmCode().I32Const(8).LocalGet(0).LocalGet(1).Atomic(0x02, 3));
+        builder.AddExportedFunction("notify", Fn([I32], I32), new WasmCode().I32Const(0).LocalGet(0).Atomic(0x00, 2));
+        builder.AddExportedFunction("waiting", Fn([], I32), new WasmCode().I32Const(0).I32Const(0).Atomic(0x00, 2));
+        return (engine, engine.Compile(builder.Build()), engine.CreateMemory(SharedMemory));
+    }
+
+    [Fact]
+    public void Wait_with_a_timeout_times_out_and_a_different_value_returns_at_once()
+    {
+        var (engine, module, memory) = WaitModule();
+        var instance = SharedInstance(engine, module, memory);
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(2, Call(instance, "wait", WasmValue.I32(0), WasmValue.I64(50_000_000)).Single().AsI32());
+        Assert.InRange(started.ElapsedMilliseconds, 40, 5000);
+        Assert.Equal(2, Call(instance, "wait64", WasmValue.I64(0), WasmValue.I64(0)).Single().AsI32());
+        Assert.Equal(1, Call(instance, "wait", WasmValue.I32(1), WasmValue.I64(-1)).Single().AsI32());
+        Assert.Equal(0, Call(instance, "notify", WasmValue.I32(1)).Single().AsI32());
+    }
+
+    [Fact]
+    public void Wait_without_a_timeout_blocks_until_another_thread_notifies()
+    {
+        var (engine, module, memory) = WaitModule();
+        var main = SharedInstance(engine, module, memory);
+        var result = -1;
+        var worker = new Thread(() => result = Call(SharedInstance(engine, module, memory), "wait", WasmValue.I32(0), WasmValue.I64(-1)).Single().AsI32());
+        worker.Start();
+
+        // Notify until the worker has queued (notify returns how many woke).
+        var woken = 0;
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (woken == 0 && DateTime.UtcNow < deadline)
+        {
+            woken = Call(main, "notify", WasmValue.I32(1)).Single().AsI32();
+            Thread.Yield();
+        }
+
+        Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, woken);
+        Assert.Equal(0, result);
+    }
+
+    [Fact]
+    public void Wait_traps_on_an_unshared_memory_and_on_a_thread_that_may_not_block()
+    {
+        var builder = new WasmModuleBuilder();
+        builder.AddMemory(new WasmMemoryType(new WasmLimits(1, 1)));
+        builder.AddExportedFunction("wait", Fn([], I32), new WasmCode().I32Const(0).I32Const(0).I64Const(0).Atomic(0x01, 2));
+        builder.AddExportedFunction("notify", Fn([], I32), new WasmCode().I32Const(0).I32Const(1).Atomic(0x00, 2));
+        var unshared = Instantiate(builder);
+        var (engine, module, memory) = WaitModule();
+        var shared = SharedInstance(engine, module, memory);
+
+        Assert.Equal(WasmTrapKind.ExpectedSharedMemory, Assert.Throws<WasmRuntimeError>(() => Call(unshared, "wait")).Trap);
+        Assert.Equal(0, Call(unshared, "notify").Single().AsI32());
+        WasmThread.MayBlock = false;
+        try
+        {
+            Assert.Equal(WasmTrapKind.WaitNotAllowed,
+                Assert.Throws<WasmRuntimeError>(() => Call(shared, "wait", WasmValue.I32(0), WasmValue.I64(0))).Trap);
+        }
+        finally
+        {
+            WasmThread.MayBlock = true;
+        }
+    }
+
+    [Fact]
+    public void Shared_memories_need_a_maximum_and_match_only_shared_imports()
+    {
+        var engine = CreateEngine();
+        var noMaximum = new WasmModuleBuilder();
+        noMaximum.AddMemory(new WasmMemoryType(new WasmLimits(1), Shared: true));
+        var importsShared = new WasmModuleBuilder();
+        importsShared.ImportMemory("env", "memory", SharedMemory);
+        var unshared = engine.CreateMemory(new WasmMemoryType(new WasmLimits(1, 1)));
+
+        Assert.Equal("shared memory must have maximum", engine.Validate(noMaximum.Build())?.Reason);
+        Assert.Throws<WasmLinkError>(() => engine.Instantiate(engine.Compile(importsShared.Build()), _ => unshared));
+        Assert.Throws<ArgumentException>(() => engine.CreateMemory(new WasmMemoryType(new WasmLimits(1), Shared: true)));
+        var shared = engine.CreateMemory(new WasmMemoryType(new WasmLimits(1, 3), Shared: true));
+        Assert.Equal(1, shared.Grow(2));
+        Assert.Equal(-1, shared.Grow(1));
+        Assert.Equal(3 * WasmMemoryType.PageSize, shared.Length);
+    }
+
     // Exception handling.
 
     /// <summary>A module exporting the tag "e" (param i32) and "throw" (i32), which throws it.</summary>
@@ -1036,8 +1205,6 @@ public abstract partial class WasmEngineContract
 
     public static TheoryData<string, string> UnsupportedFeatures() => new()
     {
-        { "atomics", "threads" },
-        { "shared-memory", "threads" },
         { "legacy-try", "legacy exception handling" },
         { "gc-type", "GC" },
         { "gc-opcode", "GC" },
@@ -1053,8 +1220,6 @@ public abstract partial class WasmEngineContract
         byte[] Body(params byte[] code) => [0x03, 0x02, 0x01, 0x00, 0x0A, (byte)(code.Length + 4), 0x01, (byte)(code.Length + 2), 0x00, .. code, 0x0B];
         byte[] bytes = module switch
         {
-            "atomics" => [.. header, .. typeVoid, .. Body(0xFE, 0x03, 0x00)],
-            "shared-memory" => [.. header, 0x05, 0x04, 0x01, 0x03, 0x01, 0x01],
             "legacy-try" => [.. header, .. typeVoid, .. Body(0x06, 0x40, 0x0B)],
             "gc-type" => [.. header, 0x01, 0x03, 0x01, 0x5E, 0x7F],
             "gc-opcode" => [.. header, .. typeVoid, .. Body(0xFB, 0x1C)],

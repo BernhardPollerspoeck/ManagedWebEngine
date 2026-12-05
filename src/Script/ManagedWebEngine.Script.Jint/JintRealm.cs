@@ -54,6 +54,7 @@ internal sealed partial class JintRealm : IScriptRealm
     private readonly TimeSpan? _timeout;
     private long _callStarted;
     private readonly bool _isWorker;
+    private bool _crossOriginIsolated;
 
     public JintRealm(ScriptRealmOptions options)
     {
@@ -116,6 +117,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new StorageBindings(_engine, _host);
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
+            DefineCrossOriginIsolation(options.CrossOriginIsolated, window: true);
         }
         else if (options.Worker is { } worker)
         {
@@ -125,6 +127,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new NetworkBindings(_engine, _host, _documentUrl);
             _crypto = new CryptoBindings(_engine, options.SecureContext);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, worker);
+            DefineCrossOriginIsolation(options.CrossOriginIsolated, window: false);
         }
 
         // WebAssembly in window and worker realms (#1253); no WebAssembly global without the host's engine.
@@ -132,6 +135,25 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             _wasm = new WasmBindings(_engine, _host, wasm, TimeLeft);
         }
+    }
+
+    /// <summary>
+    /// <c>crossOriginIsolated</c> on the global; without isolation no <c>SharedArrayBuffer</c> constructor on the global (as
+    /// in Chrome). A window's thread may not block: there <c>Atomics.wait</c> throws a TypeError, as in browsers.
+    /// </summary>
+    private void DefineCrossOriginIsolation(bool isolated, bool window)
+    {
+        _crossOriginIsolated = isolated;
+        _engine.Evaluate($$"""
+            (function (g, isolated, window) {
+              Object.defineProperty(g, 'crossOriginIsolated', { get: () => isolated, enumerable: true, configurable: true });
+              if (!isolated) delete g.SharedArrayBuffer;
+              if (window) {
+                const wait = { wait() { throw new TypeError('Atomics.wait cannot be called in this context'); } }.wait;
+                Object.defineProperty(Atomics, 'wait', { value: wait, writable: true, enumerable: false, configurable: true });
+              }
+            })(globalThis, {{(isolated ? "true" : "false")}}, {{(window ? "true" : "false")}});
+            """);
     }
 
     public ScriptResult Evaluate(ScriptSource source)

@@ -83,7 +83,7 @@ internal sealed partial class ScriptRunner
             {
                 await (_fetchStream ?? throw new NotSupportedException("This page cannot stream responses."))(request, stream, abort);
                 return true;
-            }), wasm: _wasm);
+            }), wasm: _wasm, crossOriginIsolated: IsCrossOriginIsolated);
         runner._workerBroadcasts = Broadcasts;
         return runner;
     }

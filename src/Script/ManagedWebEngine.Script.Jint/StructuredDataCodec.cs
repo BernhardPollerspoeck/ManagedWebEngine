@@ -112,6 +112,8 @@ internal static class StructuredDataCodec
                 }
 
                 break;
+            case ClonedArrayBuffer { Shared: true }:
+                throw new Dom.DomException("DataCloneError", "A SharedArrayBuffer could not be stored.");
             case ClonedArrayBuffer buffer:
                 writer.Write((byte)Tag.ArrayBuffer);
                 writer.Write(buffer.Data.Length);

@@ -36,6 +36,10 @@ internal static class ModuleValidator
         foreach (var memory in module.Memories)
         {
             CheckLimits(memory.Limits, WasmMemoryType.MaximumPages, "memory size must be at most 65536 pages (4GiB)");
+            if (memory.Shared && memory.Limits.Maximum is null)
+            {
+                throw WasmReader.Invalid("shared memory must have maximum", -1);
+            }
         }
 
         var references = new HashSet<uint>();

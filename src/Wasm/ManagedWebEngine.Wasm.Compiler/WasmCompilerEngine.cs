@@ -115,7 +115,7 @@ public sealed class WasmCompilerEngine : IWasmEngine
                         && LimitsMatch(table.Size, table.Type.Limits.Maximum, type.Limits) ? table : throw Incompatible(import);
                     break;
                 case WasmMemoryType type:
-                    memories[m++] = resolved is Memory memory && LimitsMatch(memory.Pages, memory.Type.Limits.Maximum, type.Limits)
+                    memories[m++] = resolved is Memory memory && memory.Type.Shared == type.Shared && LimitsMatch(memory.Pages, memory.Type.Limits.Maximum, type.Limits)
                         ? memory
                         : throw Incompatible(import);
                     break;
@@ -233,9 +233,9 @@ public sealed class WasmCompilerEngine : IWasmEngine
 
     public IWasmMemory CreateMemory(WasmMemoryType type)
     {
-        if (type.Shared)
+        if (type.Shared && type.Limits.Maximum is null)
         {
-            throw new ArgumentException("Shared memories (threads) are not supported yet.", nameof(type));
+            throw new ArgumentException("A shared memory must have a maximum.", nameof(type));
         }
 
         if (type.Limits.Minimum > WasmMemoryType.MaximumPages || type.Limits.Maximum > WasmMemoryType.MaximumPages
