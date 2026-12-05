@@ -84,6 +84,8 @@ internal static class RendererEngine
             Script = new JintScriptEngine(),
             AnimationTime = animationTime,
             SiteIsolation = siteIsolation,
+            // One page per renderer process: a popup cannot reach its opener here (#1270).
+            PopupsWithoutOpener = true,
             // The host's identity options (#1274), from --user-agent.
             UserAgent = userAgent ?? new UserAgentOptions(),
         };

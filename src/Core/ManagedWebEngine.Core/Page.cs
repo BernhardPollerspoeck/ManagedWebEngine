@@ -297,6 +297,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         var context = _focusedContext ?? _top;
+        if (key.Action == KeyAction.Down && key.Key is not ("Escape" or "Shift" or "Control" or "Alt" or "Meta"))
+        {
+            Activate();
+        }
+
         if (!FireKey(context, key) || EscapeKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
         {
             return;
@@ -525,6 +530,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         var (context, target) = path.Count > 0 ? (path[^1].Context, path[^1].Node) : (_top, null);
+        if (pointer.Action == PointerAction.Down)
+        {
+            // A press is an activation-triggering input event (HTML, user activation): window.open may open a popup now.
+            Activate();
+        }
+
         if (pointer.Action == PointerAction.Down && pointer.Button == MouseButton.Left && ScrollbarPress(context, target, pointer.X, pointer.Y))
         {
             return;
@@ -709,10 +720,22 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
-        var target = LinkElement(node)?.GetAttribute("target")?.Trim().ToLowerInvariant();
+        var link = LinkElement(node);
+        var name = (link?.GetAttribute("target") ?? BaseTarget(context))?.Trim() ?? string.Empty;
+        var target = name.ToLowerInvariant();
+        if (target is not ("" or "_self" or "_parent" or "_top"))
+        {
+            // Another window (#1270): a target=_blank link opens without opener unless rel=opener (HTML, "follow the hyperlink").
+            var rel = (link?.GetAttribute("rel") ?? string.Empty).ToLowerInvariant().Split([' ', '\t', '\n', '\f', '\r'],
+                StringSplitOptions.RemoveEmptyEntries);
+            var noOpener = rel.Contains("noopener") || rel.Contains("noreferrer") || (target == "_blank" && !rel.Contains("opener"));
+            OpenWindow(url, name, noOpener, default, context.Document?.Url.Href ?? string.Empty);
+            return;
+        }
+
         var destination = context.IsTop ? null : target switch
         {
-            null or "" or "_self" => context,
+            "" or "_self" => context,
             "_parent" => context.Parent!.IsTop ? null : context.Parent,
             _ => null,
         };
@@ -724,6 +747,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
         destination.Navigate(default, url, revalidate: false);
     }
+
+    /// <summary>The target of the document's first <c>&lt;base target&gt;</c> (the default target of its links and forms); null for none.</summary>
+    internal static string? BaseTarget(BrowsingContext context) =>
+        context.Document is { } document
+            ? FormValidation.Descendants(document)
+                .FirstOrDefault(element => element is { IsHtml: true, LocalName: HtmlNames.Base } && element.HasAttribute("target"))
+                ?.GetAttribute("target")
+            : null;
 
     /// <summary>
     /// The URL of the link that contains <paramref name="node"/>: the href of its nearest <c>&lt;a href&gt;</c> (or

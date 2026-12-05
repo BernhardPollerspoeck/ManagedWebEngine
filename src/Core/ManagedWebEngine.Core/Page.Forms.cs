@@ -878,10 +878,20 @@ internal sealed partial class Page
             }
         }
 
-        var target = plan.Target?.ToLowerInvariant();
+        var name = (plan.Target ?? BaseTarget(context))?.Trim() ?? string.Empty;
+        var target = name.ToLowerInvariant();
+        if (target is not ("" or "_self" or "_parent" or "_top"))
+        {
+            // Another window (#1270): a new window gets the form's method and body; forms open with opener (HTML: rel applies).
+            var rel = (form.GetAttribute("rel") ?? string.Empty).ToLowerInvariant();
+            OpenWindow(plan.Url, name, rel.Contains("noopener") || rel.Contains("noreferrer"), default, document.Url.Href, plan.Method,
+                plan.Body, plan.ContentType);
+            return;
+        }
+
         var destination = context.IsTop ? null : target switch
         {
-            null or "" or "_self" => context,
+            "" or "_self" => context,
             "_parent" => context.Parent!.IsTop ? null : context.Parent,
             _ => null,
         };

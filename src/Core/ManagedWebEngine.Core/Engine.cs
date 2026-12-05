@@ -15,6 +15,7 @@ internal sealed class Engine : IAsyncDisposable
     private readonly ServiceWorkers? _serviceWorkers;
     private readonly WebStorage _storage;
     private readonly BroadcastChannels _broadcasts = new();
+    private readonly Windows _windows;
 
     // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
     private readonly HstsStore _hsts = new();
@@ -27,6 +28,7 @@ internal sealed class Engine : IAsyncDisposable
         Services = services;
         _connection = connection;
         _storage = new WebStorage(services.Storage);
+        _windows = new Windows(!services.PopupsWithoutOpener);
         _serviceWorkers = services.Script is null ? null : new ServiceWorkers(services);
         _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: RenderPages, onError: ReportFault);
     }
@@ -77,12 +79,19 @@ internal sealed class Engine : IAsyncDisposable
                 var created = _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy,
                     Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers);
                 _debugHosts[create.Page] = created.Debugging;
+                created.Windows = _windows;
+                created.Window = _windows.Attach(created, create.Opener, create.OpenerRequest);
                 _connection.Publish(new PageCreated(create.Page));
                 break;
 
             case ClosePage close when _pages.Remove(close.Page, out var closed):
                 _debugHosts.TryRemove(close.Page, out _);
+                _windows.Detach(closed.Window);
                 closed.Dispose();
+                break;
+
+            case DeclineNewWindow decline:
+                _windows.Decline(decline.Page, decline.RequestId);
                 break;
 
             case Resize resize when _pages.TryGetValue(resize.Page, out var page):
