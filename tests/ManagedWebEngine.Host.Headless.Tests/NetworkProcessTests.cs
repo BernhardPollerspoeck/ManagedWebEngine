@@ -92,6 +92,25 @@ public sealed class NetworkProcessTests : IAsyncDisposable
         }
     }
 
+    [Fact]
+    public async Task An_http_login_through_the_network_process_asks_the_host_and_retries_with_its_credentials()
+    {
+        // #1299: the renderer's engine answers the 401 itself, the network process only carries the Authorization header.
+        using var timeout = Timeout();
+        await using var network = NetworkProcess.Start(NetworkProgram);
+        await using var connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, network: network);
+        var page = new PageId(1);
+        await connection.SendAsync(new CreatePage(page, 200, 100, 1), timeout.Token);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), _server.Url("/protected")), timeout.Token);
+
+        var request = await Next<AuthenticationRequested>(connection, timeout.Token);
+        Assert.Equal("Admin", request.Realm);
+        Assert.Equal("Basic", request.Scheme);
+        await connection.SendAsync(new AuthenticationAnswered(page, request.RequestId, false, "anna", "pässwort"), timeout.Token);
+
+        Assert.Equal("welcome", (await Next<TitleChanged>(connection, timeout.Token)).Title);
+    }
+
     private static CancellationTokenSource Timeout()
     {
         var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -194,6 +213,18 @@ public sealed class NetworkProcessTests : IAsyncDisposable
                     case "/login":
                         context.Response.AppendHeader("Set-Cookie", "login=secret; Max-Age=3600; Path=/; HttpOnly");
                         title = "logged-in";
+                        break;
+                    case "/protected":
+                        // Basic "anna:pässwort" in UTF-8 (#1299).
+                        if (context.Request.Headers["Authorization"] != "Basic YW5uYTpww6Rzc3dvcnQ=")
+                        {
+                            context.Response.StatusCode = 401;
+                            context.Response.AppendHeader("WWW-Authenticate", "Basic realm=\"Admin\"");
+                            title = "denied";
+                            break;
+                        }
+
+                        title = "welcome";
                         break;
                     case "/check":
                         title = "cookie:" + context.Request.Headers["Cookie"];

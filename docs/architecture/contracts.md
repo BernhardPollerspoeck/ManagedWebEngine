@@ -1456,6 +1456,7 @@ public abstract record EngineMessage(PageId Page);
 | `SetUserAgentMaskTest` | `Page`, `bool Enabled` | The page is the split view's test page: masked for all its requests, no mask events (#1274). |
 | `ShowUserAgentMaskWarning` | `Page` | Shows the mask warning page in place for the current document (#1274). |
 | `JavaScriptDialogClosed` | `Page`, `long RequestId`, `bool Accepted`, `string? Text` | The answer to `JavaScriptDialogRequested` with the same id: OK or Leave (Accepted), Cancel or Stay; Text is what an accepted prompt returns (null: its default). Delivered to the waiting page past the engine thread's queue; see 9.79 (#1271). |
+| `AuthenticationAnswered` | `Page`, `long RequestId`, `bool Cancelled`, `string UserName`, `string Password` | The answer to `AuthenticationRequested` with the same id: the credentials the engine retries with, or Cancelled (the server's 401 page is shown). An unknown id is ignored (#1299). |
 | `RequestClose` | `Page` | The host wants to close the page: `beforeunload` may ask; the engine answers `CloseAllowed` (then the host sends `ClosePage`) or `CloseCancelled` (#1271). |
 
 ### 5.2 Engine to host
@@ -1479,6 +1480,7 @@ public abstract record EngineMessage(PageId Page);
 | `UserAgentMaskActive` | `Page`, `string Site`, `string MaskUserAgent` | A top-level document of a listed site committed; the page's requests are masked (#1274). |
 | `UserAgentMaskEnded` | `Page`, `string Site` | The masked page left the site, or the site left the list; requests carry the own identity again (#1274). |
 | `JavaScriptDialogRequested` | `Page`, `long RequestId`, `JavaScriptDialogKind Kind` (Alert, Confirm, Prompt, BeforeUnload), `string Message`, `string? DefaultText`, `string Origin` | A script called `alert`, `confirm` or `prompt`, or `beforeunload` asks to stay; the page waits for `JavaScriptDialogClosed` with the same id (#1271, 9.79). |
+| `AuthenticationRequested` | `Page`, `long RequestId`, `string Url`, `string Origin`, `string Realm`, `string Scheme` ("Basic" or "Digest"), `bool IsSecure` (https or loopback) | A top-level or frame navigation got a 401 with a Basic or Digest challenge and the engine knows no working credentials: the navigation waits, without blocking the engine thread, for `AuthenticationAnswered` with the same id; wrong credentials ask again, at most three times per navigation. Credentials are kept per origin and realm in memory for the engine's lifetime and sent again to the same space (Basic pre-emptively); subresources, fetch and XHR never ask (#1299). |
 | `CloseAllowed` | `Page` | The answer to `RequestClose`: the page may be closed (#1271). |
 | `CloseCancelled` | `Page` | The answer to `RequestClose`: the person chose to stay (#1271). |
 | `PageCrashed` | `Page`, `PageCrashReason Reason` (Exited, Unresponsive), `string Message` | The page's renderer process died or missed its heartbeat (then it is ended); only this page is gone, until the host sends `Reload` or `Navigate`, which starts a new renderer for it (#1214, see 9.33). |
