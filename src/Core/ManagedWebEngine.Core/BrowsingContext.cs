@@ -1140,8 +1140,9 @@ internal sealed class BrowsingContext : IDisposable
         _page.RequestFrame();
 
         // The page's icon (#1298): chosen once the parser-blocking scripts ran, again when a link changes; never delays load.
+        // The engine's own pages have none; the URL warning page keeps the flagged URL, which must not be asked for an icon.
         _favicon = null;
-        if (IsTop && !enginePage)
+        if (IsTop && !enginePage && _urlWarning?.Document != document)
         {
             _ = LoadFaviconAsync(document, baseUrl, cancellationToken);
             document.LinkChanged = link => { _ = LoadFaviconAsync(document, baseUrl, cancellationToken); };

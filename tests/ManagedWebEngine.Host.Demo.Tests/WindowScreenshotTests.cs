@@ -692,11 +692,12 @@ public sealed class WindowScreenshotTests
         await using var server = LocalHttpServer.Respond(_ =>
             LocalHttpServer.Response("HTTP/1.1 200 OK", IdentityPage, ("Content-Type", "text/html; charset=utf-8")));
         bool Firefox(ReceivedRequest request) => request.Header("User-Agent")?.Contains("Firefox", StringComparison.Ordinal) == true;
+        // The page loads; its icon requests (#1298, /favicon.ico) are not part of this test.
         int Requests()
         {
             lock (server.Received)
             {
-                return server.Received.Count;
+                return server.Received.Count(r => r.Target != "/favicon.ico");
             }
         }
 
@@ -704,7 +705,7 @@ public sealed class WindowScreenshotTests
         {
             lock (server.Received)
             {
-                return Firefox(server.Received[^1]);
+                return Firefox(server.Received.Last(r => r.Target != "/favicon.ico"));
             }
         }
 
