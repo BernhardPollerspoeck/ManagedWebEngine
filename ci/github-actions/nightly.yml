@@ -39,8 +39,8 @@ jobs:
         run: |
           dotnet build tests/ManagedWebEngine.Benchmarks.Speedometer -c Release
           pwsh tests/ManagedWebEngine.Benchmarks.Speedometer/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
-      - name: Run tests/run-autotest.sh with test262, every WPT testharness.js page and Speedometer
-        run: tests/run-autotest.sh --test262 --wpt-testharness-all --speedometer artifacts/autotest
+      - name: Run tests/run-autotest.sh with test262, every WPT reftest and testharness.js page and Speedometer
+        run: tests/run-autotest.sh --test262 --wpt-all --wpt-testharness-all --speedometer artifacts/autotest
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7
