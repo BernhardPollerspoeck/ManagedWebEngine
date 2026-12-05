@@ -949,6 +949,25 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Create_object_url_hands_a_blobs_bytes_and_type_to_the_host_and_revoke_passes_the_url_on()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const url = URL.createObjectURL(new Blob(['h', new Uint8Array([0xE9, 0])], { type: 'Text/CSV' }));
+            URL.revokeObjectURL(url);
+            let refused = '';
+            try { URL.createObjectURL('text'); } catch (e) { refused = e.name; }
+            console.log(url, refused);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.StartsWith("Log blob:test/1 TypeError @", Assert.Single(host.Console));
+        Assert.Equal([(byte)'h', 0xE9, 0], host.Blobs[0].Bytes);
+        Assert.Equal("text/csv", host.Blobs[0].Type);
+        Assert.Equal(["blob:test/1"], host.Revoked);
+    }
+
+    [Fact]
     public void Fetch_sends_through_the_host_and_settles_when_the_host_runs_the_completion()
     {
         using var realm = CreateDomRealm(out var host);
@@ -1461,6 +1480,18 @@ public abstract class ScriptEngineContract
         public ScriptSource? ImportScript(string url) => Imports.TryGetValue(url, out var text) ? new ScriptSource(text, url) : null;
 
         public bool WorkerClosed { get; private set; }
+
+        public List<(byte[] Bytes, string Type)> Blobs { get; } = [];
+
+        public List<string> Revoked { get; } = [];
+
+        public string CreateBlobUrl(byte[] bytes, string type)
+        {
+            Blobs.Add((bytes, type));
+            return $"blob:test/{Blobs.Count}";
+        }
+
+        public void RevokeObjectUrl(string url) => Revoked.Add(url);
 
         public void CloseWorker() => WorkerClosed = true;
 

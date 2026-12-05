@@ -85,6 +85,7 @@ internal sealed partial class ScriptRunner
                 return true;
             }), wasm: _wasm, crossOriginIsolated: IsCrossOriginIsolated);
         runner._workerBroadcasts = Broadcasts;
+        runner._workerBlobUrls = _blobUrls;
         return runner;
     }
 

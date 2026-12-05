@@ -43,6 +43,22 @@ internal sealed class NetworkBindings
         native.Set("decode", Function("decode", Decode));
         native.Set("openWebSocket", Function("openWebSocket", OpenWebSocket));
         native.Set("openStream", Function("openStream", OpenStream));
+        native.Set("createBlobUrl", Function("createBlobUrl", (_, args) =>
+        {
+            try
+            {
+                return _host.CreateBlobUrl(FromBinary(TypeConverter.ToString(args[0])), TypeConverter.ToString(args[1]));
+            }
+            catch (NotSupportedException)
+            {
+                return JsValue.Null;
+            }
+        }));
+        native.Set("revokeObjectURL", Function("revokeObjectURL", (_, args) =>
+        {
+            _host.RevokeObjectUrl(TypeConverter.ToString(args[0]));
+            return JsValue.Undefined;
+        }));
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
     }
@@ -562,6 +578,18 @@ internal sealed class NetworkBindings
               setHref(this, href, false);
             }
             static canParse(url, base = undefined) { try { new URL(url, base); return true; } catch { return false; } }
+            // URL.createObjectURL(blob) and URL.revokeObjectURL(url) (#1272): a blob: URL of the document's or worker's store.
+            static createObjectURL(obj) {
+              if (arguments.length < 1) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': 1 argument required, but only 0 present.");
+              if (!(obj instanceof Blob)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+              const url = native.createBlobUrl(bytesToBin(blobBytes.get(obj)), obj.type);
+              if (url === null) throw new DOMException("Failed to execute 'createObjectURL' on 'URL': Object URLs are not available.", 'NotSupportedError');
+              return url;
+            }
+            static revokeObjectURL(url) {
+              if (arguments.length < 1) throw new TypeError("Failed to execute 'revokeObjectURL' on 'URL': 1 argument required, but only 0 present.");
+              native.revokeObjectURL(String(url));
+            }
             static parse(url, base = undefined) { try { return new URL(url, base); } catch { return null; } }
             get href() { return S(this).href; }
             set href(value) { if (!setHref(this, String(value), true)) throw new TypeError(`Failed to set the 'href' property on 'URL': Invalid URL`); }

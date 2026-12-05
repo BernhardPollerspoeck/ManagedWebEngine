@@ -282,6 +282,12 @@ internal sealed class CdpClient
                 return [];
 
             case "Browser.setDownloadBehavior":
+                lock (_browser.Gate)
+                {
+                    _browser.DownloadBehavior = (parameters?["behavior"]?.GetValue<string>() ?? "default",
+                        parameters?["downloadPath"]?.GetValue<string>(), this);
+                }
+
                 return [];
         }
 

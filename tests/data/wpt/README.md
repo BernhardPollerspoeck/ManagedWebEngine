@@ -166,6 +166,14 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   Python handler (`resources/window-name-stash.py`). Many pages need cross-origin hosts, `document.domain` or same-origin
   access through a WindowProxy, which the static server and the engine do not offer, so those subtests fail here. Their pages
   run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- Downloads and blob URLs (#1272), at the same commit: `FileAPI/url/` (its testharness.js pages, `.any.js` and
+  `.window.js` tests, the reftest `url_xmlhttprequest_img.html` with its reference, and `resources/`) and
+  `html/semantics/links/downloading-resources/` (the `download-referrerpolicy` pages and their script), with
+  `/images/blue96x96.png` and `/resources/chromium/enable-hyperlink-auditing.js`, which they load. Left out as above: the
+  `.sub.html` pages (`cross-global-revoke`, `multi-global-origin-serialization`, `unicode-origin`) and the `-manual`
+  pages; left out because they need the WPT server's Python handler `resources/inspect-header.py`: every `header-origin*`
+  and `header-referrer*` page with `header-origin.js` and `header-referrer.js`. Their pages run in the nightly run of
+  every page (`--wpt-testharness-all`), and on a ticket branch that changes them.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.

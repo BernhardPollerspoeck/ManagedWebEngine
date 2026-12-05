@@ -7,6 +7,9 @@ public readonly record struct PageId(int Value);
 
 public readonly record struct NavigationId(long Value);
 
+/// <summary>A download of a page (#1272), numbered by the engine.</summary>
+public readonly record struct DownloadId(long Value);
+
 /// <summary>Pixel format is always BGRA8 premultiplied.</summary>
 public readonly record struct FrameBufferHandle(int BufferIndex, int Stride, long ByteLength);
 
@@ -232,7 +235,46 @@ public sealed record PopState(PageId Page, string Url, string? State) : HostMess
 /// </summary>
 public sealed record SetHistoryLength(PageId Page, int Length) : HostMessage(Page);
 
+/// <summary>
+/// The host takes the download of <see cref="DownloadStarted"/> (#1272): the engine sends its bytes as <see cref="DownloadData"/>
+/// chunks, then <see cref="DownloadFinished"/>.
+/// </summary>
+public sealed record AcceptDownload(PageId Page, DownloadId Download) : HostMessage(Page);
+
+/// <summary>
+/// The host refuses the download of <see cref="DownloadStarted"/>, or stops it while it runs (#1272): the engine sends no more
+/// data and ends it with <see cref="DownloadFinished"/> (Failed, "Cancelled."). The page keeps its document.
+/// </summary>
+public sealed record CancelDownload(PageId Page, DownloadId Download) : HostMessage(Page);
+
 // Engine to host
+
+/// <summary>
+/// The page offers a file for download (#1272): a navigation response with <c>Content-Disposition: attachment</c> or of a content
+/// type the engine neither renders nor shows, or an <c>&lt;a download&gt;</c>. SuggestedFileName is sanitised (from
+/// Content-Disposition, else from the URL); TotalBytes is null when unknown. The engine waits for <see cref="AcceptDownload"/>
+/// or <see cref="CancelDownload"/>; the page stays on its document.
+/// </summary>
+public sealed record DownloadStarted(PageId Page, DownloadId Download, string Url, string SuggestedFileName, string MimeType,
+    long? TotalBytes) : EngineMessage(Page);
+
+/// <summary>A chunk of an accepted download's bytes (#1272), at most <see cref="MaxChunk"/> bytes, in order.</summary>
+public sealed record DownloadData(PageId Page, DownloadId Download, byte[] Chunk) : EngineMessage(Page)
+{
+    /// <summary>The largest chunk: 64 KiB.</summary>
+    public const int MaxChunk = 64 * 1024;
+
+    public bool Equals(DownloadData? other) =>
+        other is not null && base.Equals(other) && Download == other.Download && Chunk.AsSpan().SequenceEqual(other.Chunk);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Download, Chunk.Length);
+}
+
+/// <summary>
+/// The download ended (#1272): all data sent (Failed false), or it failed or was cancelled (Failed true, Reason says why).
+/// Always the last message of a download, also after <see cref="CancelDownload"/>.
+/// </summary>
+public sealed record DownloadFinished(PageId Page, DownloadId Download, bool Failed, string Reason) : EngineMessage(Page);
 
 /// <summary>The page exists and accepts messages.</summary>
 public sealed record PageCreated(PageId Page) : EngineMessage(Page);
@@ -650,8 +692,9 @@ public enum KeyAction : byte { Down, Up }
 /// <summary>
 /// Why a navigation failed. UnsafeUrl: the host's URL check flagged the URL; the engine shows its warning page instead of the
 /// document (see <see cref="UnsafeUrlContinueRequested"/>).
+/// Download: the response is a file to save (#1272, <see cref="DownloadStarted"/>); the page keeps its document and its history.
 /// </summary>
-public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other, UnsafeUrl }
+public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other, UnsafeUrl, Download }
 
 public enum LoadState : byte { Loading, Interactive, Complete }
 

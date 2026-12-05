@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using ManagedWebEngine.Host.Avalonia;
 using ManagedWebEngine.Host.Avalonia.DevTools;
 
@@ -15,6 +16,7 @@ namespace ManagedWebEngine.Host.Demo;
 /// load with the Firefox identity on the right; "Maskiert als Firefox" shows while the page is masked and ends it.
 /// A popup of the page (<c>window.open</c>, a <c>target=_blank</c> link, #1270) opens in a new window of its own, sized by the
 /// popup's features, and a script's <c>window.close()</c> closes the window.
+/// A download asks where to save it (the Downloads folder first) and shows a line with its progress and Cancel below the page.
 /// </summary>
 internal sealed class MainWindow : Window
 {
@@ -49,6 +51,12 @@ internal sealed class MainWindow : Window
 
     /// <summary>The toolbar's height above the page, added to a popup's requested height.</summary>
     private const double ToolbarHeight = 48;
+    private readonly TextBlock _downloadText = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0) };
+    private readonly ProgressBar _downloadProgress = new() { Width = 160, Height = 6, MinHeight = 6, Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _downloadCancel = new() { Content = "Cancel", Margin = new Thickness(4, 0) };
+    private readonly Button _downloadClose = new() { Content = "✕", Margin = new Thickness(4, 0) };
+    private readonly DockPanel _downloadBar = new() { IsVisible = false, Margin = new Thickness(4) };
+    private WebViewDownload? _download;
 
     public MainWindow(IEngineConnection connection, string? startUrl)
         : this(new PageConnections(connection), startUrl)
@@ -59,6 +67,7 @@ internal sealed class MainWindow : Window
     private MainWindow(PageConnections pages, string? startUrl)
     {
         Title = WindowTitleFor(string.Empty);
+        ChooseDownloadPath = AskForDownloadPathAsync;
         Width = 1100;
         Height = 800;
         var connection = pages.Engine;
@@ -131,7 +140,14 @@ internal sealed class MainWindow : Window
         Grid.SetRow(_devTools, 2);
         _devToolsSplitter.Background = Brushes.Gray;
         _pageArea.Children.AddRange([_split, _devToolsSplitter, _devTools]);
-        content.Children.AddRange([toolbar, _loading, _errorBar, _noticeBar, _splitBar, _pageArea]);
+        DockPanel.SetDock(_downloadClose, Dock.Right);
+        DockPanel.SetDock(_downloadCancel, Dock.Right);
+        DockPanel.SetDock(_downloadProgress, Dock.Right);
+        _downloadBar.Children.AddRange([_downloadClose, _downloadCancel, _downloadProgress, _downloadText]);
+        _downloadCancel.Click += (_, _) => _download?.Cancel();
+        _downloadClose.Click += (_, _) => _downloadBar.IsVisible = _download?.State is WebViewDownloadState.InProgress;
+        DockPanel.SetDock(_downloadBar, Dock.Bottom);
+        content.Children.AddRange([toolbar, _loading, _errorBar, _noticeBar, _splitBar, _downloadBar, _pageArea]);
         // The script dialogs (#1271) lie over the whole window, so nothing else can be used while the page waits.
         var layers = new Grid();
         layers.Children.AddRange([content, _scriptDialog]);
@@ -156,6 +172,9 @@ internal sealed class MainWindow : Window
         _view.WindowCloseRequested += (_, _) => Close();
         _view.JavaScriptDialogRequested += (_, e) => _scriptDialog.Show(e);
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
+        _view.DownloadRequested += (_, e) => _ = SaveDownloadAsync(e.Download);
+        _view.DownloadProgressChanged += (_, e) => ShowDownload(e.Download);
+        _view.DownloadCompleted += (_, e) => ShowDownload(e.Download);
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
         {
             _view.Navigate(start);
@@ -203,6 +222,91 @@ internal sealed class MainWindow : Window
         });
         return popup;
     }
+
+    /// <summary>
+    /// Asks where to save a download: the save dialog of the window's storage provider, starting in the Downloads folder with
+    /// the page's file name; null cancels it. Tests replace it.
+    /// </summary>
+    internal Func<WebViewDownload, Task<string?>> ChooseDownloadPath { get; set; }
+
+    /// <summary>The download line's text, e.g. "report.pdf – 12 KB of 200 KB".</summary>
+    internal string DownloadLine => _downloadText.Text ?? string.Empty;
+
+    private async Task<string?> AskForDownloadPathAsync(WebViewDownload download)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save download",
+            SuggestedFileName = download.SuggestedFileName,
+            SuggestedStartLocation = await StorageProvider.TryGetWellKnownFolderAsync(WellKnownFolder.Downloads),
+        });
+        return file?.TryGetLocalPath();
+    }
+
+    private async Task SaveDownloadAsync(WebViewDownload download)
+    {
+        string? path;
+        try
+        {
+            path = await ChooseDownloadPath(download);
+        }
+        catch (Exception exception)
+        {
+            DemoLog.Error($"The save dialog failed: {exception.Message}", exception);
+            path = null;
+        }
+
+        if (path is null)
+        {
+            download.Cancel();
+            return;
+        }
+
+        _download?.Cancel();
+        _download = download;
+        try
+        {
+            download.Accept(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            download.Cancel();
+            ShowError($"{download.SuggestedFileName} cannot be saved: {exception.Message}");
+            return;
+        }
+
+        ShowDownload(download);
+    }
+
+    private void ShowDownload(WebViewDownload download)
+    {
+        if (download != _download)
+        {
+            return;
+        }
+
+        _downloadBar.IsVisible = true;
+        var name = System.IO.Path.GetFileName(download.Path) ?? download.SuggestedFileName;
+        _downloadText.Text = download.State switch
+        {
+            WebViewDownloadState.Completed => $"{name} – done, {Size(download.ReceivedBytes)}",
+            WebViewDownloadState.Cancelled => $"{name} – cancelled",
+            WebViewDownloadState.Failed => $"{name} – failed: {download.Reason}",
+            _ when download.TotalBytes is { } total => $"{name} – {Size(download.ReceivedBytes)} of {Size(total)}",
+            _ => $"{name} – {Size(download.ReceivedBytes)}",
+        };
+        _downloadProgress.Value = download.State == WebViewDownloadState.Completed ? 1
+            : download.TotalBytes is { } size and > 0 ? (double)download.ReceivedBytes / size : 0;
+        _downloadProgress.IsIndeterminate = download.State == WebViewDownloadState.InProgress && download.TotalBytes is null;
+        _downloadCancel.IsVisible = download.State is WebViewDownloadState.InProgress;
+    }
+
+    private static string Size(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KB",
+        _ => $"{bytes / (1024.0 * 1024):0.#} MB",
+    };
 
     internal DevToolsView DevTools => _devTools;
 

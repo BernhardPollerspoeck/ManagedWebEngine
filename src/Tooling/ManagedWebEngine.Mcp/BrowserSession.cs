@@ -40,6 +40,9 @@ internal sealed class BrowserSession : IAsyncDisposable
     private bool _complete;
     private bool _settled;
     private string? _failure;
+
+    // The download the current navigation turned out to be (#1272): named to the agent, never saved.
+    private DownloadStarted? _download;
     private string? _fault;
     private string _title = string.Empty;
     private string _url = string.Empty;
@@ -619,10 +622,12 @@ internal sealed class BrowserSession : IAsyncDisposable
             _historyBeforeNavigation = ([.. _history], _historyIndex);
         }
 
+        (List<HistoryEntry> Entries, int Index)? before = null;
         if (addToHistory)
         {
             lock (_lock)
             {
+                before = ([.. _history], _historyIndex);
                 _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
                 _history.Add(new HistoryEntry(url, null, ++_lastDocument));
                 _historyIndex = _history.Count - 1;
@@ -633,8 +638,24 @@ internal sealed class BrowserSession : IAsyncDisposable
 
         var navigation = StartNavigation();
         await _connection.SendAsync(new Navigate(_page, navigation, url, form?.Method, form?.Body, form?.ContentType), cancellationToken);
-        return await AwaitLoadAsync(url, cancellationToken);
+        var loaded = await AwaitLoadAsync(url, cancellationToken);
+        if (loaded.StartsWith(DownloadAnswer, StringComparison.Ordinal) && before is { } previous)
+        {
+            // A download leaves the page and the history as they were.
+            lock (_lock)
+            {
+                _history.Clear();
+                _history.AddRange(previous.Entries);
+                _historyIndex = previous.Index;
+            }
+
+            await SendHistoryLengthAsync(cancellationToken);
+        }
+
+        return loaded;
     }
+
+    private const string DownloadAnswer = "The URL is a download";
 
     /// <summary>
     /// Moves <paramref name="delta"/> entries through the history: to an entry of the shown document with PopState (nothing
@@ -738,6 +759,7 @@ internal sealed class BrowserSession : IAsyncDisposable
             _complete = false;
             _settled = false;
             _failure = null;
+            _download = null;
             return _navigation;
         }
     }
@@ -748,6 +770,13 @@ internal sealed class BrowserSession : IAsyncDisposable
         await WaitOrThrowAsync(() => _settled, $"{url} to load", cancellationToken);
         lock (_lock)
         {
+            if (_download is { } download)
+            {
+                var size = download.TotalBytes is { } total ? $", {total} bytes" : string.Empty;
+                return $"{DownloadAnswer}: the file \"{download.SuggestedFileName}\" ({download.MimeType}{size}). It was not saved; "
+                    + $"the page stays on {_url}.";
+            }
+
             if (_failure is { } failure)
             {
                 throw new McpException($"Navigation to {url} failed: {failure} The engine's error page is shown.");
@@ -1050,6 +1079,16 @@ internal sealed class BrowserSession : IAsyncDisposable
             case NavigationCommitted committed when committed.Navigation == _navigation:
                 _url = committed.Url;
                 _status = committed.HttpStatus;
+                break;
+
+            case DownloadStarted download:
+                // The MCP server names a download and does not save it (#1272).
+                _download = download;
+                _ = _connection.SendAsync(new CancelDownload(_page, download.Download)).AsTask();
+                break;
+
+            case NavigationFailed { Error: NavigationError.Download } failed when failed.Navigation == _navigation:
+                _settled = true;
                 break;
 
             case NavigationFailed failed when failed.Navigation == _navigation:

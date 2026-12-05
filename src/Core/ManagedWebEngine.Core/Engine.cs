@@ -284,6 +284,14 @@ internal sealed class Engine : IAsyncDisposable
                 page.SetInspectMode(mode.Enabled);
                 break;
 
+            case AcceptDownload accept when _pages.TryGetValue(accept.Page, out var page):
+                page.Downloads.Accept(accept.Download);
+                break;
+
+            case CancelDownload cancel when _pages.TryGetValue(cancel.Page, out var page):
+                page.Downloads.Cancel(cancel.Download);
+                break;
+
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):
                 page.Acknowledge(ack.FrameId);
                 break;

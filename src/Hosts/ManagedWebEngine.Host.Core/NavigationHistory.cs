@@ -76,15 +76,18 @@ internal sealed class NavigationHistory
         }
     }
 
-    /// <summary>The entries and the position, to go back to with <see cref="Restore"/> (a page that kept its document, #1271).</summary>
-    public (HistoryEntry[] Entries, int Index) Save() => ([.. _entries], _index);
+    /// <summary>The list as it is, to go back to when a navigation turns out to be a download (#1272), or when the page kept its document (#1271).</summary>
+    public Snapshot Save() => new([.. _entries], _index, _lastDocument);
 
-    public void Restore((HistoryEntry[] Entries, int Index) saved)
+    public void Restore(Snapshot snapshot)
     {
         _entries.Clear();
-        _entries.AddRange(saved.Entries);
-        _index = saved.Index;
+        _entries.AddRange(snapshot.Entries);
+        _index = snapshot.Index;
+        _lastDocument = snapshot.LastDocument;
     }
+
+    internal sealed record Snapshot(HistoryEntry[] Entries, int Index, int LastDocument);
 
     public string? GoBack() => Go(-1)?.Entry.Url;
 

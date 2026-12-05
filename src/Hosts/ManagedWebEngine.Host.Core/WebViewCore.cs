@@ -18,6 +18,8 @@ public sealed class WebViewCore
     private static int s_lastPopupPage = 1 << 30;
 
     private readonly NavigationHistory _history = new();
+    private readonly Dictionary<DownloadId, WebViewDownload> _downloads = [];
+    private (NavigationId Navigation, NavigationHistory.Snapshot History, string? Source)? _beforeNavigation;
     private SynchronizationContext? _context;
     private IEngineConnection? _connection;
     private PageId _page = new(1);
@@ -43,8 +45,8 @@ public sealed class WebViewCore
     private string _maskUserAgent = string.Empty;
 
     // The history before the navigation that is running, restored when the page keeps its document (beforeunload, #1271).
-    private (HistoryEntry[] Entries, int Index)? _historyBefore;
-    private (HistoryEntry[] Entries, int Index)? _historyOfNavigation;
+    private NavigationHistory.Snapshot? _historyBefore;
+    private NavigationHistory.Snapshot? _historyOfNavigation;
     private string? _sourceOfNavigation;
     private bool _navigationStarted;
     private TaskCompletionSource<bool>? _closeRequest;
@@ -146,6 +148,18 @@ public sealed class WebViewCore
 
     /// <summary>Ctrl+V on the page: the wrapper reads its window's clipboard and passes the text to <see cref="Paste"/>.</summary>
     public event EventHandler? PasteRequested;
+
+    /// <summary>
+    /// The page offers a file for download (#1272): accept it with a target stream or path, or cancel it; without a handler
+    /// the core cancels it. The page stays on its document and the history as it was.
+    /// </summary>
+    public event EventHandler<WebViewDownloadRequestedEventArgs>? DownloadRequested;
+
+    /// <summary>Bytes of an accepted download were written.</summary>
+    public event EventHandler<WebViewDownloadEventArgs>? DownloadProgressChanged;
+
+    /// <summary>A download ended: completed, failed or cancelled (<see cref="WebViewDownload.State"/>).</summary>
+    public event EventHandler<WebViewDownloadEventArgs>? DownloadCompleted;
 
     /// <summary>The engine's end of the channel; set it before reading starts. The host owns and disposes it.</summary>
     public IEngineConnection? Connection
@@ -407,9 +421,10 @@ public sealed class WebViewCore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
         RememberHistory();
+        var before = _history.Save();
         _history.Push(url);
         OnHistoryChanged();
-        SendNavigate(url);
+        SendNavigate(url, before: before);
     }
 
     public void GoBack() => Go(-1);
@@ -601,6 +616,36 @@ public sealed class WebViewCore
                 NavigationCommitted?.Invoke(this, new WebViewNavigationEventArgs(committed.Url));
                 break;
 
+            case Host.NavigationFailed { Error: NavigationError.Download } download when download.Navigation == _currentNavigation:
+                // The URL was a file (#1272): the page keeps its document, the history and the address go back to it.
+                if (_beforeNavigation is { } before && before.Navigation == download.Navigation)
+                {
+                    _history.Restore(before.History);
+                    OnHistoryChanged();
+                    if (before.Source is { } previous)
+                    {
+                        SetSource(previous);
+                    }
+                }
+
+                _beforeNavigation = null;
+                SetLoading(false);
+                break;
+
+            case DownloadStarted started:
+                OnDownloadStarted(started);
+                break;
+
+            case DownloadData data when _downloads.TryGetValue(data.Download, out var receiving):
+                await receiving.WriteAsync(data.Chunk);
+                DownloadProgressChanged?.Invoke(this, new WebViewDownloadEventArgs(receiving));
+                break;
+
+            case DownloadFinished finished when _downloads.Remove(finished.Download, out var ended):
+                ended.End(finished.Failed ? WebViewDownloadState.Failed : WebViewDownloadState.Completed, finished.Reason);
+                DownloadCompleted?.Invoke(this, new WebViewDownloadEventArgs(ended));
+                break;
+
             case Host.NavigationFailed failed when failed.Navigation == _currentNavigation:
                 // The engine shows its error page; Complete for it ends the loading state.
                 if (failed.Error == NavigationError.Cancelled)
@@ -724,6 +769,7 @@ public sealed class WebViewCore
             case NavigationRequested requested:
                 RememberHistory();
                 // A script set location: a new entry, or with Replace the current one replaced (location.replace, reload).
+                var beforeRequested = _history.Save();
                 if (requested.Replace)
                 {
                     _history.Replace(requested.Url);
@@ -734,7 +780,7 @@ public sealed class WebViewCore
                 }
 
                 OnHistoryChanged();
-                SendNavigate(requested.Url);
+                SendNavigate(requested.Url, before: beforeRequested);
                 break;
 
             case HistoryEntryChanged entry:
@@ -772,9 +818,10 @@ public sealed class WebViewCore
             case FormSubmitted form:
                 RememberHistory();
                 // A submitted form: a new history entry, loaded with the form's method and body (the engine resends a POST on reload).
+                var beforeForm = _history.Save();
                 _history.Push(form.Url);
                 OnHistoryChanged();
-                SendNavigate(form.Url, form.Method, form.Body, form.ContentType);
+                SendNavigate(form.Url, form.Method, form.Body, form.ContentType, beforeForm);
                 break;
 
             case AccessibilityTree tree when _accessibilityEnabled && tree.RequestId == _nextAccessibilityRequest:
@@ -1018,8 +1065,10 @@ public sealed class WebViewCore
         }
     }
 
-    private void SendNavigate(string url, string? method = null, byte[]? body = null, string? contentType = null)
+    private void SendNavigate(string url, string? method = null, byte[]? body = null, string? contentType = null,
+        NavigationHistory.Snapshot? before = null)
     {
+        var source = Source;
         SetSource(url);
         if (!IsPageCreated)
         {
@@ -1034,6 +1083,7 @@ public sealed class WebViewCore
         _historyOfNavigation = _historyBefore;
         _sourceOfNavigation = _historyBefore is { } saved && saved.Index >= 0 ? saved.Entries[saved.Index].Url : null;
         _historyBefore = null;
+        _beforeNavigation = before is { } snapshot ? (_currentNavigation, snapshot, source) : null;
         SetLoading(true);
         Send(new Navigate(_page, _currentNavigation, url, method, body, contentType));
         if (crashed)
@@ -1108,6 +1158,29 @@ public sealed class WebViewCore
         {
             SetSource(source);
         }
+    }
+
+    private void OnDownloadStarted(DownloadStarted started)
+    {
+        var download = new WebViewDownload(started.Download, started.Url, started.SuggestedFileName, started.MimeType, started.TotalBytes,
+            accepted => Send(new AcceptDownload(_page, accepted.Id)),
+            cancelled =>
+            {
+                Send(new CancelDownload(_page, cancelled.Id));
+                if (_downloads.Remove(cancelled.Id))
+                {
+                    // The engine's DownloadFinished for it no longer finds it: the event goes out here, once the state is set.
+                    _context?.Post(_ => DownloadCompleted?.Invoke(this, new WebViewDownloadEventArgs(cancelled)), null);
+                }
+            });
+        _downloads[started.Download] = download;
+        if (DownloadRequested is null)
+        {
+            download.Cancel();
+            return;
+        }
+
+        DownloadRequested.Invoke(this, new WebViewDownloadRequestedEventArgs(download));
     }
 
     private void RequestAccessibilityTree() => Send(new GetAccessibilityTree(_page, ++_nextAccessibilityRequest));

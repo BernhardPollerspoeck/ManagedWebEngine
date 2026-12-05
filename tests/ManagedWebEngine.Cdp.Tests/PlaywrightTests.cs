@@ -134,4 +134,25 @@ public sealed class PlaywrightTests : IAsyncLifetime
         Assert.Equal("Name Bob", await page.EvaluateAsync<string>("() => document.getElementById('status').textContent"));
         Assert.Equal(["prompt Your name? Ann"], seen);
     }
+
+    [Fact]
+    public async Task Playwright_waits_for_a_download_and_reads_the_saved_file()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_folder, "download.html"), """
+            <!DOCTYPE html><title>Downloads</title>
+            <a id="dl" download="hello.txt" href="data:text/plain,hello%20download" style="display:block;width:160px;height:40px">Save</a>
+            """, TestContext.Current.CancellationToken);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{_server.Port}");
+        var page = await Assert.Single(browser.Contexts).NewPageAsync();
+        // The new page's about:blank loads first, so the navigation below does not race it.
+        await page.WaitForLoadStateAsync(LoadState.Load);
+        await page.GotoAsync(new Uri(Path.Combine(_folder, "download.html")).AbsoluteUri);
+
+        var download = await page.RunAndWaitForDownloadAsync(() => page.ClickAsync("#dl"));
+
+        Assert.Equal("hello.txt", download.SuggestedFilename);
+        Assert.Equal("hello download", await File.ReadAllTextAsync(await download.PathAsync(), TestContext.Current.CancellationToken));
+        Assert.Equal("Downloads", await page.TitleAsync());
+    }
 }

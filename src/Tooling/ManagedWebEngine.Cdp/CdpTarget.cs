@@ -427,11 +427,34 @@ internal sealed class CdpTarget
         }
     }
 
+    // The downloads of the page being saved (#1272): the file, its guid and the bytes so far.
+    private readonly Dictionary<DownloadId, (FileStream File, string Guid, long? Total, long Received)> _downloads = [];
+
     /// <summary>Handles one engine message of this page; runs on the browser's pump.</summary>
     public async Task HandleAsync(EngineMessage message)
     {
         switch (message)
         {
+            case DownloadStarted started:
+                await StartDownloadAsync(started).ConfigureAwait(false);
+                break;
+
+            case DownloadData data when _downloads.TryGetValue(data.Download, out var saving):
+                await saving.File.WriteAsync(data.Chunk).ConfigureAwait(false);
+                _downloads[data.Download] = saving with { Received = saving.Received + data.Chunk.Length };
+                EmitDownloadProgress(saving.Guid, saving.Total, saving.Received + data.Chunk.Length, "inProgress");
+                break;
+
+            case DownloadFinished finished when _downloads.Remove(finished.Download, out var saved):
+                await saved.File.DisposeAsync().ConfigureAwait(false);
+                if (finished.Failed)
+                {
+                    File.Delete(saved.File.Name);
+                }
+
+                EmitDownloadProgress(saved.Guid, saved.Total, saved.Received, finished.Failed ? "canceled" : "completed");
+                break;
+
             case NavigationCommitted committed:
                 bool superseded;
                 lock (_browser.Gate)
@@ -826,8 +849,41 @@ internal sealed class CdpTarget
             ? uri.GetLeftPart(UriPartial.Authority)
             : "://";
 
+    /// <summary>
+    /// A download of the page (#1272): saved into the folder of Browser.setDownloadBehavior ("allow": its suggested name,
+    /// "allowAndName": its guid), announced with Browser.downloadWillBegin; refused without such a behavior.
+    /// </summary>
+    private async Task StartDownloadAsync(DownloadStarted started)
+    {
+        var behavior = _browser.DownloadBehavior;
+        if (behavior is not ({ Behavior: "allow" or "allowAndName", Path: { Length: > 0 } }) || behavior.Value.Path is not { } folder)
+        {
+            await Engine.SendAsync(new CancelDownload(Page, started.Download)).ConfigureAwait(false);
+            return;
+        }
+
+        var guid = Guid.NewGuid().ToString();
+        Directory.CreateDirectory(folder);
+        var file = new FileStream(Path.Combine(folder, behavior.Value.Behavior == "allow" ? started.SuggestedFileName : guid),
+            FileMode.Create, FileAccess.Write, FileShare.Read);
+        _downloads[started.Download] = (file, guid, started.TotalBytes, 0);
+        _browser.EmitDownloadEvent("Browser.downloadWillBegin", new JsonObject
+        {
+            ["frameId"] = Id, ["guid"] = guid, ["url"] = started.Url, ["suggestedFilename"] = started.SuggestedFileName,
+        });
+        EmitDownloadProgress(guid, started.TotalBytes, 0, "inProgress");
+        await Engine.SendAsync(new AcceptDownload(Page, started.Download)).ConfigureAwait(false);
+    }
+
+    private void EmitDownloadProgress(string guid, long? total, long received, string state) =>
+        _browser.EmitDownloadEvent("Browser.downloadProgress", new JsonObject
+        {
+            ["guid"] = guid, ["totalBytes"] = total ?? 0, ["receivedBytes"] = received, ["state"] = state,
+        });
+
     private static string ErrorText(NavigationError error) => error switch
     {
+        NavigationError.Download => "net::ERR_ABORTED",
         NavigationError.NameResolution => "net::ERR_NAME_NOT_RESOLVED",
         NavigationError.ConnectionFailed => "net::ERR_CONNECTION_REFUSED",
         NavigationError.Timeout => "net::ERR_TIMED_OUT",

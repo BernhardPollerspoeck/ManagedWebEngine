@@ -17,7 +17,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// the start page links (screenshots/demo/webgpu-sample.png), on a local web page the split view of "Seite funktioniert
 /// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
 /// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
-/// (screenshots/demo/popup.png, #1270), and a confirm dialog of a page (screenshots/demo/js-dialog.png).
+/// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), and a finished download's line below the page
+/// (screenshots/demo/download.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -569,6 +570,46 @@ public sealed class WindowScreenshotTests
         {
             File.Delete(page);
         }
+    }
+
+    [Fact]
+    public async Task A_download_is_saved_where_the_person_chose_and_shows_its_line_below_the_page()
+    {
+        // A fixed name in a folder of its own: the screenshot's line stays the same from run to run.
+        var folder = Directory.CreateTempSubdirectory("mwe-demo-download-").FullName;
+        var path = Path.Combine(folder, "export.zip");
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            string? offered = null;
+            window.ChooseDownloadPath = download =>
+            {
+                offered = download.SuggestedFileName;
+                return Task.FromResult<string?>(path);
+            };
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+
+            // A data: URL of a type the engine does not show: a download, the start page stays.
+            view.Navigate("data:application/zip;base64," + Convert.ToBase64String(new byte[3000]));
+            RunUntil(window, () => window.DownloadLine.Contains("done", StringComparison.Ordinal) && !view.IsLoading);
+            Assert.Equal("download", offered);
+            Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
+            Assert.False(view.CanGoBack);
+
+            var file = Save(window, "download.png");
+            var line = window.DownloadLine;
+            window.Close();
+            return (File: file, Line: line, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.Equal("export.zip – done, 2.9 KB", result.Line);
+        Assert.Equal(3000, new FileInfo(path).Length);
+        Directory.Delete(folder, recursive: true);
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)

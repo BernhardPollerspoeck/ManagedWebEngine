@@ -480,7 +480,13 @@ public interface IScriptHost
     /// <summary><c>URL.createObjectURL(mediaSource)</c> (#1205): a new blob: URL a media element's src attaches the source with.</summary>
     string CreateObjectUrl(IScriptMediaSource source) => throw new NotSupportedException("Object URLs are not available.");
 
-    /// <summary><c>URL.revokeObjectURL(url)</c>: the URL no longer attaches its object; unknown URLs are ignored.</summary>
+    /// <summary>
+    /// <c>URL.createObjectURL(blob)</c> (#1272): a new blob: URL of the realm's document or worker for the blob's bytes and
+    /// type, which fetch, XHR, images, links and navigations load until it is revoked or its document or worker ends.
+    /// </summary>
+    string CreateBlobUrl(byte[] bytes, string type) => throw new NotSupportedException("Object URLs are not available.");
+
+    /// <summary><c>URL.revokeObjectURL(url)</c>: the URL no longer attaches its object (a MediaSource or a blob); unknown URLs are ignored.</summary>
     void RevokeObjectUrl(string url)
     {
     }

@@ -82,6 +82,17 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Navigate_to_a_download_names_the_file_does_not_save_it_and_stays_on_the_page()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        var text = await CallTextAsync("navigate", new() { ["url"] = "data:application/zip;base64,UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==" });
+
+        Assert.StartsWith("The URL is a download: the file \"download\" (application/zip, 22 bytes). It was not saved;", text);
+        Assert.Contains("title \"First page\"", await CallTextAsync("reload"));
+    }
+
+    [Fact]
     public async Task Read_page_lists_the_links_with_markers_and_marks_headings()
     {
         await CallTextAsync("navigate", new() { ["url"] = FirstPage });
