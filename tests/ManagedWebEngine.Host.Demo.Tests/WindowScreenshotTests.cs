@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
@@ -17,8 +18,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// the start page links (screenshots/demo/webgpu-sample.png), on a local web page the split view of "Seite funktioniert
 /// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
 /// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
-/// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), and a finished download's line below the page
-/// (screenshots/demo/download.png).
+/// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), a finished download's line below the page
+/// (screenshots/demo/download.png), and the find bar with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -565,6 +566,63 @@ public sealed class WindowScreenshotTests
 
             Assert.True(new FileInfo(result.File).Length > 0);
             Assert.Contains("confirm true", result.Lines);
+        }
+        finally
+        {
+            File.Delete(page);
+        }
+    }
+
+    [Fact]
+    public async Task Ctrl_f_opens_the_find_bar_typing_counts_the_matches_enter_moves_on_and_esc_clears()
+    {
+        // A fixed name: the address bar in the screenshot stays the same from run to run.
+        var page = Path.Combine(Path.GetTempPath(), "managedwebengine-find.html");
+        File.WriteAllText(page, """
+            <!DOCTYPE html><title>Find in page</title>
+            <body style="font-family:sans-serif;margin:24px"><h1>Find in page</h1>
+            <p>The engine renders this page.</p>
+            <p>Find in page searches the text the engine laid out, across <b>inline</b> elements.</p>
+            <p>An ENGINE in capitals counts too.</p></body>
+            """);
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 900, Height = 500 };
+                var view = window.WebView;
+                window.Show();
+                RunUntil(window, () => IsDone(view, 1));
+                Assert.False(window.FindBarOpen);
+
+                window.KeyPressQwerty(PhysicalKey.F, RawInputModifiers.Control);
+                window.KeyReleaseQwerty(PhysicalKey.F, RawInputModifiers.Control);
+                RunUntil(window, () => window.FindBarOpen);
+                window.KeyTextInput("engine");
+                RunUntil(window, () => window.FindCount == "1 von 3");
+                var counted = window.FindCount;
+
+                var before = view.LastFrame!.FrameId;
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                RunUntil(window, () => window.FindCount == "2 von 3" && view.LastFrame!.FrameId > before);
+                var next = window.FindCount;
+                var file = Save(window, "find-in-page.png");
+
+                before = view.LastFrame!.FrameId;
+                window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                RunUntil(window, () => !window.FindBarOpen && view.LastFrame!.FrameId > before);
+                var closed = (window.FindBarOpen, window.FindCount);
+                window.Close();
+                return (File: file, Counted: counted, Next: next, Closed: closed, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.Equal("1 von 3", result.Counted);
+            Assert.Equal("2 von 3", result.Next);
+            Assert.Equal((false, ""), result.Closed);
         }
         finally
         {
