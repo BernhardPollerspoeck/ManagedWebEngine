@@ -291,8 +291,51 @@ public sealed class InlineFormattingContext : IFormattingContext
         }
     }
 
-    // One shaping call per run of one bidi level, in that level's direction; clusters are indices into the item's text.
+    // In a vertical line, a character that stands upright takes a cell of 1em along the line (ticket #1294).
     private static ShapedText Shape(InlineItem item, ILayoutContext context)
+    {
+        var shaped = ShapeRuns(item, context);
+        return item.Box.Style.IsVerticalWritingMode ? WithUprightCells(shaped, item.Text, item.Box.Style) : shaped;
+    }
+
+    // Each upright character advances by 1em (its vertical advance in an em-square font) and is centred in its cell by its
+    // horizontal offset; the paint phase stands it upright there. The other characters keep their advances.
+    private static ShapedText WithUprightCells(ShapedText shaped, string text, ComputedStyle style)
+    {
+        var runs = new List<GlyphRun>(shaped.Runs.Count);
+        var width = 0f;
+        foreach (var run in shaped.Runs)
+        {
+            var advances = (float[])run.Advances.Clone();
+            var offsets = (Point[])run.Offsets.Clone();
+            for (var i = 0; i < run.GlyphIds.Length && i < advances.Length; i++)
+            {
+                var cluster = i < run.Clusters.Length ? run.Clusters[i] : -1;
+                var sameCluster = i > 0 && i - 1 < run.Clusters.Length && run.Clusters[i - 1] == cluster;
+                if (cluster < 0 || sameCluster || !VerticalOrientation.IsUpright(style, text, cluster))
+                {
+                    continue;
+                }
+
+                var offset = i < offsets.Length ? offsets[i] : default;
+                if (i < offsets.Length)
+                {
+                    offsets[i] = new Point(offset.X + (run.SizePx - advances[i]) / 2, offset.Y);
+                }
+
+                advances[i] = run.SizePx;
+            }
+
+            var runWidth = advances.Sum();
+            runs.Add(run with { Advances = advances, Offsets = offsets, Width = runWidth });
+            width += runWidth;
+        }
+
+        return new ShapedText(runs, width);
+    }
+
+    // One shaping call per run of one bidi level, in that level's direction; clusters are indices into the item's text.
+    private static ShapedText ShapeRuns(InlineItem item, ILayoutContext context)
     {
         var options = LayoutHelpers.ShapeOptionsOf(item.Box.Style);
         if (item.Levels.Length == 0)
