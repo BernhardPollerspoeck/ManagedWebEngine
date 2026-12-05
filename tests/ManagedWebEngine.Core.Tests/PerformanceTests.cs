@@ -69,6 +69,7 @@ public sealed class PerformanceTests
             seen.push('buffered ' + names(list.getEntries()) + ' ' + (observer === buffered) + ' ' + (list instanceof PerformanceObserverEntryList));
           });
           buffered.observe({ type: 'mark', buffered: true });
+          buffered.observe({ type: 'mark', buffered: true });
           const plain = new PerformanceObserver((list) => {
             seen.push('plain ' + names(list.getEntries()) + ' ' + names(list.getEntriesByType('measure')) + ' ' + names(list.getEntriesByName('late')));
             plainDone();

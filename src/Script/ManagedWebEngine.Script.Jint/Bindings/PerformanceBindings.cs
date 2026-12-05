@@ -42,7 +42,10 @@ internal sealed class PerformanceBindings
             }
             catch (DomException exception)
             {
-                throw new JavaScriptException(_engine.Construct("DOMException", new JsString(exception.Message), new JsString(exception.Name)));
+                // A DataCloneError DOMException; a plain Error in a realm without DOMException (test262's).
+                throw _engine.GetValue("DOMException") is global::Jint.Native.Function.Function constructor
+                    ? new JavaScriptException(_engine.Construct(constructor, new JsString(exception.Message), new JsString(exception.Name)))
+                    : new JavaScriptException(_engine.Intrinsics.Error, exception.Message);
             }
         }));
         native.Set("queueTask", Function("queueTask", (_, args) =>
@@ -246,7 +249,8 @@ internal sealed class PerformanceBindings
                 const index = s.options.findIndex((o) => o.type === type);
                 if (index >= 0) s.options[index] = { type };
                 else s.options.push({ type });
-                if (options.buffered) {
+                // The buffered entries only when the type is new for this observer: observing it again does not repeat them.
+                if (options.buffered && index < 0) {
                   s.buffer.push(...filter(buffer, undefined, type));
                   s.dropped = 0;
                   queueObserverTask();
