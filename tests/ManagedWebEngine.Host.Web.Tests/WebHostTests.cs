@@ -35,7 +35,8 @@ public sealed class WebHostTests : IAsyncLifetime
     {
         await using var client = await WebHostClient.ConnectAsync(_server.Port);
 
-        await client.NavigateAsync(Page("dialog.html"));
+        // The page asks after its load and then waits: no frame follows until the answer, so only the dialog is awaited.
+        await client.SendAsync(new System.Text.Json.Nodes.JsonObject { ["type"] = "navigate", ["url"] = Page("dialog.html") });
 
         var dialog = (await client.WaitForTypeAsync("dialog")).Message;
         Assert.Equal("prompt", dialog["kind"]!.GetValue<string>());
@@ -46,8 +47,8 @@ public sealed class WebHostTests : IAsyncLifetime
             ["type"] = "dialog", ["id"] = dialog["id"]!.GetValue<long>(), ["accept"] = true, ["text"] = "Bob",
         });
 
-        var title = await client.WaitAsync(m => m.Type == "title" && m.Message["title"]!.GetValue<string>() == "Name Bob", what: "title Name Bob");
-        Assert.NotNull(title);
+        var line = await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "Name Bob", what: "console Name Bob");
+        Assert.NotNull(line);
     }
 
     [Fact]
