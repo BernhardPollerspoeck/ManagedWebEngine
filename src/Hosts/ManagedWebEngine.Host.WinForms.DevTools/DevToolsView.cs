@@ -31,7 +31,9 @@ public sealed partial class DevToolsView : UserControl
     private readonly FlowLayoutPanel _styles = Lines();
     private readonly Dictionary<DomTreeNode, TreeNode> _items = [];
     private readonly Dictionary<TreeNode, (DomTreeNode Node, Action Unsubscribe)> _nodes = [];
+    private readonly ToolTip _tips = new();
     private TreeNode? _hovered;
+    private int _syncing;
 
     public DevToolsView()
     {
@@ -44,10 +46,12 @@ public sealed partial class DevToolsView : UserControl
         });
         var elements = _inspector.Elements;
         _inspect.CheckedChanged += (_, _) => elements.InspectMode = _inspect.Checked;
-        new ToolTip().SetToolTip(_inspect, "Select an element in the page to inspect it");
+        _tips.SetToolTip(_inspect, "Select an element in the page to inspect it");
         _tree.AfterSelect += (_, _) =>
         {
-            if (_tree.SelectedNode is { Tag: DomTreeNode node } && node.NodeId != elements.SelectedNodeId)
+            // While the tree follows the model, the selection the tree moves itself (a removed or moved item) is not the
+            // person's: SyncItems puts the model's selection back afterwards.
+            if (_syncing == 0 && _tree.SelectedNode is { Tag: DomTreeNode node } && node.NodeId != elements.SelectedNodeId)
             {
                 elements.Select(node.NodeId);
             }
@@ -186,6 +190,36 @@ public sealed partial class DevToolsView : UserControl
     /// the selection stays), new DOM nodes get new tree nodes, a node with unloaded children shows a placeholder.
     /// </summary>
     private void SyncItems(TreeNodeCollection list, IList<DomTreeNode> nodes, bool hasUnloaded)
+    {
+        _syncing++;
+        try
+        {
+            SyncItemsCore(list, nodes, hasUnloaded);
+        }
+        finally
+        {
+            _syncing--;
+        }
+
+        if (_syncing > 0)
+        {
+            return;
+        }
+
+        // Removing or moving the selected item makes the tree select a neighbour; the tree shows the model's selection again
+        // (none when the selected node left the document).
+        var selected = _inspector.Elements.SelectedNodeId is { } id && _inspector.Elements.Find(id) is { } node
+            ? _items.GetValueOrDefault(node)
+            : null;
+        if (_tree.SelectedNode != selected)
+        {
+            _syncing++;
+            _tree.SelectedNode = selected;
+            _syncing--;
+        }
+    }
+
+    private void SyncItemsCore(TreeNodeCollection list, IList<DomTreeNode> nodes, bool hasUnloaded)
     {
         var desired = nodes.Select(n => _items.TryGetValue(n, out var item) ? item : CreateItem(n)).ToList();
         // Removed items go first, so items still there only move when the order really changed.

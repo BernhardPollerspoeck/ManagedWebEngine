@@ -166,7 +166,9 @@ public sealed partial class DevToolsView
         if (line.Source.Length > 0)
         {
             var source = new LinkLabel { Text = line.SourceLink, AutoSize = true, Dock = DockStyle.Right, LinkColor = LinkColor, UseMnemonic = false };
-            new ToolTip().SetToolTip(source, line.Source);
+            _tips.SetToolTip(source, line.Source);
+            // The view keeps one tooltip component: a line that goes (Clear) leaves it.
+            source.Disposed += (_, _) => _tips.SetToolTip(source, null);
             source.LinkClicked += (_, _) => SourceLinkClicked?.Invoke(this, new DevToolsSourceEventArgs(line.Source, line.Line));
             panel.Controls.Add(source);
         }

@@ -171,6 +171,91 @@ public sealed class DevToolsViewTests
     });
 
     [Fact]
+    public void A_sibling_removed_before_an_expanded_node_keeps_its_item_expanded_and_selected() => Run((view, engine) =>
+    {
+        LoadToParagraph(view, engine);
+        var body = view.ItemOf(Body.NodeId)!;
+        var header = new DomNode(16, DomNodeKind.Element, "header", "", 0);
+        view.HandleMessage(new DomChildrenChanged(Page, Body.NodeId, 2));
+        view.HandleMessage(new DomChildren(Page, Assert.IsType<GetDomChildren>(engine.Sent[^1]).RequestId, Body.NodeId,
+            [header, Paragraph with { ChildCount = 1 }], []));
+        var paragraph = view.ItemOf(Paragraph.NodeId)!;
+        paragraph.Expand();
+        var text = new DomNode(15, DomNodeKind.Text, "#text", "Hello", 0);
+        view.HandleMessage(new DomChildren(Page, engine.Sent.OfType<GetDomChildren>().Last().RequestId, Paragraph.NodeId, [text], []));
+        view.Tree.SelectedNode = paragraph;
+        var textItem = view.ItemOf(text.NodeId);
+        var styleRequests = engine.Sent.OfType<GetNodeStyles>().Count();
+
+        // A script removed the header before the paragraph.
+        view.HandleMessage(new DomChildrenChanged(Page, Body.NodeId, 1));
+        view.HandleMessage(new DomChildren(Page, Assert.IsType<GetDomChildren>(engine.Sent[^1]).RequestId, Body.NodeId,
+            [Paragraph with { ChildCount = 1 }], []));
+
+        Assert.Same(paragraph, Assert.Single(body.Nodes.Cast<TreeNode>()));
+        Assert.Same(paragraph, view.ItemOf(Paragraph.NodeId));
+        Assert.True(paragraph.IsExpanded);
+        Assert.Same(textItem, Assert.Single(paragraph.Nodes.Cast<TreeNode>()));
+        Assert.Same(paragraph, view.Tree.SelectedNode);
+        Assert.Equal(Paragraph.NodeId, view.SelectedNodeId);
+        Assert.Equal(styleRequests, engine.Sent.OfType<GetNodeStyles>().Count());
+        Assert.Null(view.ItemOf(header.NodeId));
+
+        // The paragraph's children still follow the engine (its item has one set of handlers, no stale item takes them).
+        var bold = new DomNode(17, DomNodeKind.Element, "b", "", 0);
+        view.HandleMessage(new DomChildrenChanged(Page, Paragraph.NodeId, 2));
+        view.HandleMessage(new DomChildren(Page, Assert.IsType<GetDomChildren>(engine.Sent[^1]).RequestId, Paragraph.NodeId, [text, bold], []));
+        Assert.Equal([text.NodeId, bold.NodeId], paragraph.Nodes.Cast<TreeNode>().Select(NodeId));
+    });
+
+    [Fact]
+    public void A_removed_selected_node_ends_the_selection_and_no_neighbour_is_selected() => Run((view, engine) =>
+    {
+        LoadToParagraph(view, engine);
+        view.Tree.SelectedNode = view.ItemOf(Paragraph.NodeId);
+        var sent = engine.Sent.Count;
+
+        // A script removed the selected paragraph: the tree would select its parent or a sibling on its own.
+        view.HandleMessage(new DomChildrenChanged(Page, Body.NodeId, 0));
+        view.HandleMessage(new DomChildren(Page, Assert.IsType<GetDomChildren>(engine.Sent[^1]).RequestId, Body.NodeId, [], []));
+
+        Assert.Null(view.SelectedNodeId);
+        Assert.Null(view.Tree.SelectedNode);
+        Assert.DoesNotContain(engine.Sent.Skip(sent), m => m is GetNodeStyles or GetBoxModel or HighlightNode);
+    });
+
+    [Fact]
+    public void Stepping_the_history_puts_the_caret_at_the_end_also_for_the_same_text() => Run((view, engine) =>
+    {
+        view.Tabs.SelectedIndex = 1;
+        view.ConsoleInput.Text = "1 + 1";
+        view.SubmitConsoleInput();
+        view.ConsoleInput.Text = "1 + 1";
+        view.ConsoleInput.SelectionStart = 0;
+
+        view.StepHistory(-1);
+
+        Assert.Equal("1 + 1", view.ConsoleInput.Text);
+        Assert.Equal(5, view.ConsoleInput.SelectionStart);
+    });
+
+    [Fact]
+    public void A_new_document_ends_a_running_reveal() => Run((view, engine) =>
+    {
+        var open = Assert.IsType<GetDomChildren>(engine.Sent[1]);
+        view.HandleMessage(new DomChildren(Page, open.RequestId, 0, [Doctype, Html], []));
+        view.HandleMessage(new NodeInspected(Page, Paragraph.NodeId, [Html, Body, Paragraph]));
+
+        view.HandleMessage(new DomDocumentReplaced(Page));
+        var top = Assert.IsType<GetDomChildren>(engine.Sent[^1]);
+        // The new document has nodes with the old ids no more; its top level does not expand anything.
+        view.HandleMessage(new DomChildren(Page, top.RequestId, 0, [Doctype with { NodeId = 20 }, Html with { NodeId = 21 }], []));
+
+        Assert.Equal(top, engine.Sent[^1]);
+        Assert.Null(view.SelectedNodeId);
+    });
+
+    [Fact]
     public void Switching_select_element_off_highlights_the_selection_again() => Run((view, engine) =>
     {
         LoadToParagraph(view, engine);
