@@ -197,6 +197,59 @@ public sealed class OutOfProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task Find_in_page_counts_and_moves_through_the_matches_across_the_process_boundary()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        await using var connection = HeadlessEngine.StartOutOfProcess();
+        var page = new PageId(1);
+        var path = Path.Combine(_folder, "find.html");
+        File.WriteAllText(path, "<html><body><p>Find me here, and find <b>me</b> there.</p></body></html>");
+        await connection.SendAsync(new CreatePage(page, 320, 240, 1), timeout.Token);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), new Uri(path).AbsoluteUri), timeout.Token);
+
+        var complete = false;
+        var results = new List<(int, int)>();
+        await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+        {
+            switch (message)
+            {
+                case EngineFault fault:
+                    Assert.Fail(fault.Message);
+                    break;
+                case LoadStateChanged { State: LoadState.Complete }:
+                    complete = true;
+                    break;
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(page, frame.FrameId), timeout.Token);
+                    if (complete && results.Count == 0)
+                    {
+                        // The first frame after the load: the text is laid out.
+                        complete = false;
+                        await connection.SendAsync(new Find(page, "find ME", Forward: true, MatchCase: false, FindNext: false), timeout.Token);
+                    }
+
+                    break;
+                case FindResult result:
+                    results.Add((result.Matches, result.ActiveMatchOrdinal));
+                    if (results.Count == 1)
+                    {
+                        await connection.SendAsync(new Find(page, "find ME", Forward: true, MatchCase: false, FindNext: true), timeout.Token);
+                    }
+
+                    break;
+            }
+
+            if (results.Count == 2)
+            {
+                break;
+            }
+        }
+
+        Assert.Equal([(2, 1), (2, 2)], results);
+    }
+
+    [Fact]
     public void A_self_contained_renderer_starts_from_its_executable_without_a_dotnet_host()
     {
         var executable = Path.Combine(_folder, OperatingSystem.IsWindows() ? "ManagedWebEngine.Renderer.exe" : "ManagedWebEngine.Renderer");
