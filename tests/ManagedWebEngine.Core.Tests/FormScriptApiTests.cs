@@ -92,6 +92,8 @@ public sealed class FormScriptApiTests
               <input id="text" type="number" value="abc">
               <input id="mail" type="email" value="x">
               <input id="pat" pattern="[a-z]+" value="A1">
+              <input id="short" minlength="3">
+              <input id="long" maxlength="2">
               <input id="ok" value="fine">
               <input id="hidden" type="hidden">
               <button id="plain" type="button">B</button>
@@ -100,9 +102,11 @@ public sealed class FormScriptApiTests
               function run() {
               const $ = (id) => document.getElementById(id);
               const r = [];
+              $('short').value = 'ab';
+              $('long').value = 'abcd';
               const v = (id) => Object.entries(Object.getOwnPropertyDescriptors(ValidityState.prototype))
                 .filter(([name, d]) => d.get && $(id).validity[name] === true).map(([name]) => name).join('+');
-              r.push(v('req'), v('num'), v('big'), v('text'), v('mail'), v('pat'), v('ok'));
+              r.push(v('req'), v('num'), v('big'), v('text'), v('mail'), v('pat'), v('short'), v('long'), v('ok'));
               r.push($('req').validationMessage, $('ok').validationMessage, $('req').validity === $('req').validity);
               r.push($('ok').willValidate, $('hidden').willValidate, $('plain').willValidate);
               let invalid = [];
@@ -115,16 +119,25 @@ public sealed class FormScriptApiTests
               $('ok').setCustomValidity('');
               r.push(v('ok'), $('ok').matches(':valid'));
               $('hidden').setCustomValidity('ignored');
-              r.push($('hidden').validity.valid, $('hidden').validationMessage);
-              $('req').addEventListener('invalid', e => e.preventDefault());
-              r.push($('req').reportValidity());
+              // A custom message is a custom error even on a control barred from validation, which still validates.
+              r.push($('hidden').validity.valid, $('hidden').validity.customError, $('hidden').validationMessage, $('hidden').checkValidity());
+              let cancelReq = true;
+              $('req').addEventListener('invalid', e => { if (cancelReq) e.preventDefault(); });
+              r.push($('req').reportValidity(), document.activeElement === $('req'));
+              // Not canceled: the engine shows the bubble at the control and focuses it.
+              cancelReq = false;
+              r.push($('req').reportValidity(), document.activeElement.id);
+              // The form's reportValidity: an invalid event at every invalid control, the first one not canceled is reported.
+              cancelReq = true;
+              invalid = [];
+              r.push($('f').reportValidity(), invalid.join(','), document.activeElement.id);
               console.log('result ' + JSON.stringify(r));
               }
             </script>
             """, scripts: true);
 
         Assert.Equal("""
-            ["valueMissing","rangeUnderflow+stepMismatch","rangeOverflow","badInput","typeMismatch","patternMismatch","valid","Please fill in this field.","",true,true,false,false,false,"req!,num!,big!,text!,mail!,pat!",true,false,"req!","customError","Nope",true,false,"valid",true,true,"",false]
+            ["valueMissing","rangeUnderflow+stepMismatch","rangeOverflow","badInput","typeMismatch","patternMismatch","tooShort","tooLong","valid","Please fill in this field.","",true,true,false,false,false,"req!,num!,big!,text!,mail!,pat!,short!,long!",true,false,"req!","customError","Nope",true,false,"valid",true,false,true,"",true,false,false,false,"req",false,"req!,num!,big!,text!,mail!,pat!,short!,long!","num"]
             """, await RunAsync(session, "result "));
     }
 
@@ -143,7 +156,8 @@ public sealed class FormScriptApiTests
               const field = document.getElementById('field');
               field.setCustomValidity('Not this one');
               field.addEventListener('invalid', () => console.log('invalid'));
-              f.addEventListener('submit', () => console.log('submit'));
+              // A requestSubmit() inside the submit listener does nothing while the form fires its submission events.
+              f.addEventListener('submit', () => { console.log('submit'); f.requestSubmit(); });
               document.getElementById('request').onclick = () => {
                 try { f.requestSubmit(document.getElementById('request')); } catch (e) { console.log('error ' + e.name); }
                 f.requestSubmit();
@@ -206,13 +220,18 @@ public sealed class FormScriptApiTests
               r.push(resets, f.elements.a.value, f.elements.c.checked);
               f.reset();
               r.push(resets, f.elements.a.value, f.elements.c.checked);
+              // A reset() inside a reset listener does nothing: the form is locked for reset.
+              let nested = 0;
+              f.onreset = () => { nested++; f.reset(); };
+              f.reset();
+              r.push(nested);
               console.log('result ' + JSON.stringify(r));
               }
             </script>
             """, scripts: true);
 
         Assert.Equal("""
-            ["a=start&c=on&_charset_=UTF-8&outside=o","a=start&c=on&_charset_=UTF-8&btn=pressed&outside=o","NotFoundError","TypeError",1,"changed",false,2,"start",true]
+            ["a=start&c=on&_charset_=UTF-8&outside=o","a=start&c=on&_charset_=UTF-8&btn=pressed&outside=o","NotFoundError","TypeError",1,"changed",false,2,"start",true,1]
             """, await RunAsync(session, "result "));
     }
 }
