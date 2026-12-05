@@ -72,6 +72,9 @@ build_status=${PIPESTATUS[0]}
 phase_end
 # Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
+# Tests that measure write Markdown table rows below this folder; report.md collects them (BlazorTests: blazor-*.md).
+mkdir -p "$results/reports"
+export MANAGEDWEBENGINE_REPORTS="$(cd "$results/reports" && pwd)"
 
 # The renderer's Windows sandbox (AppContainer, job object) and the Media Foundation media backend are tested in the
 # Windows CI job only: left out here by name.
@@ -466,6 +469,16 @@ report="$results/report.md"
     echo "The WPT testharness.js pages did not run (exit code $testharness_status). See \`wpt-testharness.log\`."
   fi
   echo
+  if compgen -G "$results/reports/blazor-*.md" > /dev/null; then
+    echo "## Blazor WebAssembly"
+    echo
+    echo "The Blazor WebAssembly template app (\`tests/fixtures/BlazorSample\`, BlazorTests): seconds from the navigation to the rendered Home page and to an interactive Counter (its first click counted), on this machine."
+    echo
+    echo "| Engine | Home rendered | Counter interactive |"
+    echo "|---|---|---|"
+    cat "$results/reports"/blazor-*.md
+    echo
+  fi
   if [ "$wasmspec_status" -eq 0 ] && [ -f "$results/wasm-spec/report-section.md" ]; then
     cat "$results/wasm-spec/report-section.md"
   else

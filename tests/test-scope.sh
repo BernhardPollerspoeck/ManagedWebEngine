@@ -107,6 +107,7 @@ scope_touches_glob() {
 }
 
 # The files tests read from the repository at run time, as "<path pattern>|<test project that reads them>":
+# - the Blazor template app (BlazorTests publishes it);
 # - the reference pages: the interaction and state screenshot tests of the headless host load them (dialog/modal.html,
 #   selectors/form-states.html, ...), and the demo's inspector test loads web-components/shadow-dom.html;
 # - the WebAssembly spec suite (SpecSuiteTests), the test262 harness (Test262RunnerTests) and the WPT media-source clip
@@ -114,6 +115,7 @@ scope_touches_glob() {
 # - THIRD-PARTY-NOTICES.md (ThirdPartyNoticesTests) and every project file under src (DependencyRuleTests).
 scope_data_rules=(
   "tests/reference-pages|tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj"
+  "tests/fixtures/BlazorSample|tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj"
   "tests/reference-pages|tests/ManagedWebEngine.Host.Demo.Tests/ManagedWebEngine.Host.Demo.Tests.csproj"
   "tests/data/wasm-spec|tests/ManagedWebEngine.Wasm.Text.Tests/ManagedWebEngine.Wasm.Text.Tests.csproj"
   "tests/data/test262/harness|tests/ManagedWebEngine.Conformance.Test262.Tests/ManagedWebEngine.Conformance.Test262.Tests.csproj"
