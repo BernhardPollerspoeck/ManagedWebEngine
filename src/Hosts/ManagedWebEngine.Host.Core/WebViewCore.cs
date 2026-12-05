@@ -29,6 +29,10 @@ public sealed class WebViewCore
     private double _zoomFactor = 1;
     private bool _accessibilityEnabled;
     private long _nextAccessibilityRequest;
+    private UserAgentMaskList _userAgentMasks = UserAgentMaskList.Default;
+    private bool _userAgentMaskTest;
+    private string[]? _sentUserAgentMasks;
+    private string _maskUserAgent = string.Empty;
 
     /// <param name="context">
     /// The context the core raises its events on (the wrapper's UI thread); null takes the current one when reading starts.
@@ -59,6 +63,18 @@ public sealed class WebViewCore
     /// </summary>
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
 
+    /// <summary>
+    /// "Continue as Firefox" was clicked on the engine's mask warning page (#1275); unless a handler sets Cancel, the view
+    /// adds the site to <see cref="UserAgentMasks"/> and the page loads masked.
+    /// </summary>
+    public event EventHandler<WebViewUserAgentMaskRequestedEventArgs>? UserAgentMaskRequested;
+
+    /// <summary>A document of a site on the mask list committed: the page sends the masked identity from now on (#1275).</summary>
+    public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskActive;
+
+    /// <summary>The page left the masked site, or the site left the mask list: it sends the own identity again (#1275).</summary>
+    public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskEnded;
+
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
 
@@ -76,7 +92,8 @@ public sealed class WebViewCore
 
     /// <summary>
     /// A state property changed (<see cref="Source"/>, <see cref="Title"/>, <see cref="IsLoading"/>, <see cref="CanGoBack"/>,
-    /// <see cref="CanGoForward"/>, <see cref="IsCrashed"/>, <see cref="ZoomFactor"/>, the scrollbar's range): the wrapper
+    /// <see cref="CanGoForward"/>, <see cref="IsCrashed"/>, <see cref="ZoomFactor"/>, <see cref="IsUserAgentMasked"/>,
+    /// <see cref="MaskedSite"/>, the scrollbar's range): the wrapper
     /// updates its own properties and controls.
     /// </summary>
     public event EventHandler? StateChanged;
@@ -197,6 +214,60 @@ public sealed class WebViewCore
     /// <summary>The page exists in the engine (the core reported its first viewport).</summary>
     public bool IsPageCreated { get; private set; }
 
+    /// <summary>
+    /// The mask list the view sends to its page (#1275): at creation and on every change. Default is
+    /// <see cref="UserAgentMaskList.Default"/>, the one list of the process, so the list is engine-wide without host code.
+    /// </summary>
+    public UserAgentMaskList UserAgentMasks
+    {
+        get => _userAgentMasks;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (value == _userAgentMasks)
+            {
+                return;
+            }
+
+            if (_reading is not null)
+            {
+                _userAgentMasks.Changed -= OnUserAgentMasksChanged;
+                value.Changed += OnUserAgentMasksChanged;
+            }
+
+            _userAgentMasks = value;
+            SendUserAgentMasks();
+        }
+    }
+
+    /// <summary>
+    /// Makes the view the split view's test side (#1275): every request of its page carries the masked (Firefox) identity,
+    /// whatever the site, and the page raises none of the mask events. Set it before navigating.
+    /// </summary>
+    public bool UserAgentMaskTest
+    {
+        get => _userAgentMaskTest;
+        set
+        {
+            if (value == _userAgentMaskTest)
+            {
+                return;
+            }
+
+            _userAgentMaskTest = value;
+            if (IsPageCreated)
+            {
+                Send(new SetUserAgentMaskTest(_page, value));
+            }
+        }
+    }
+
+    /// <summary>The page sends the masked (Firefox) identity for <see cref="MaskedSite"/> (#1275).</summary>
+    public bool IsUserAgentMasked { get; private set; }
+
+    /// <summary>The site the page is masked for, while <see cref="IsUserAgentMasked"/>.</summary>
+    public string? MaskedSite { get; private set; }
+
     internal NavigationHistory History => _history;
 
     /// <summary>The last frame message shown.</summary>
@@ -209,6 +280,9 @@ public sealed class WebViewCore
         if (_reading is null && _connection is { } connection)
         {
             _reading = new CancellationTokenSource();
+            _userAgentMasks.Changed += OnUserAgentMasksChanged;
+            // The list may have changed while the view did not follow it.
+            SendUserAgentMasks();
             _ = ReadAsync(connection, _reading.Token);
         }
     }
@@ -216,8 +290,29 @@ public sealed class WebViewCore
     /// <summary>Stops reading the connection's messages (the wrapper calls it when the view is hidden or closed).</summary>
     public void StopReading()
     {
+        if (_reading is not null)
+        {
+            _userAgentMasks.Changed -= OnUserAgentMasksChanged;
+        }
+
         _reading?.Cancel();
         _reading = null;
+    }
+
+    /// <summary>
+    /// Shows the engine's mask warning page for the current document, in place (#1275): the person confirms there that the
+    /// site gets the Firefox identity ("Continue as Firefox" raises <see cref="UserAgentMaskRequested"/>) or cancels.
+    /// </summary>
+    public void ShowUserAgentMaskWarning() => Send(new Host.ShowUserAgentMaskWarning(_page));
+
+    /// <summary>Removes the site from <see cref="UserAgentMasks"/> and reloads the page with the own identity (#1275).</summary>
+    public void EndUserAgentMask(string site)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(site);
+        _userAgentMasks.Remove(site);
+        // The page gets the list before the reload, whatever thread the list's change notification reached the view on.
+        SendUserAgentMasks();
+        Reload();
     }
 
     /// <summary>
@@ -440,6 +535,34 @@ public sealed class WebViewCore
 
                 break;
 
+            case Host.UserAgentMaskRequested requested:
+                var maskArgs = new WebViewUserAgentMaskRequestedEventArgs(requested.Site, requested.OwnUserAgent, requested.MaskUserAgent);
+                UserAgentMaskRequested?.Invoke(this, maskArgs);
+                if (!maskArgs.Cancel)
+                {
+                    // The page shows the warning page for the site: with the site on the list it loads the URL masked. The
+                    // list goes to the page even when the site was on it already, or the warning page would stay.
+                    _userAgentMasks.Add(requested.Site);
+                    SendUserAgentMasks(always: true);
+                }
+
+                break;
+
+            case Host.UserAgentMaskActive active:
+                _maskUserAgent = active.MaskUserAgent;
+                SetMasked(active.Site);
+                UserAgentMaskActive?.Invoke(this, new WebViewUserAgentMaskEventArgs(active.Site, active.MaskUserAgent));
+                break;
+
+            case Host.UserAgentMaskEnded ended:
+                if (MaskedSite == ended.Site)
+                {
+                    SetMasked(null);
+                }
+
+                UserAgentMaskEnded?.Invoke(this, new WebViewUserAgentMaskEventArgs(ended.Site, _maskUserAgent));
+                break;
+
             case UnsafeUrlBackRequested:
                 // "Back to safety": the previous entry, or about:blank in place of the flagged one when there is none.
                 if (CanGoBack)
@@ -656,6 +779,12 @@ public sealed class WebViewCore
         IsPageCreated = true;
         Send(new CreatePage(_page, width, height, viewport.Item3));
         SendHistoryLength();
+        SendUserAgentMasks();
+        if (_userAgentMaskTest)
+        {
+            Send(new SetUserAgentMaskTest(_page, true));
+        }
+
         if (_accessibilityEnabled)
         {
             RequestAccessibilityTree();
@@ -686,6 +815,45 @@ public sealed class WebViewCore
         {
             // The navigation starts a new renderer whose page knows no history yet.
             SendHistoryLength();
+        }
+    }
+
+    /// <summary>The list changed (on any thread): the page gets the complete list on the view's context.</summary>
+    private void OnUserAgentMasksChanged(object? sender, EventArgs e) =>
+        _ = OnContextAsync(() =>
+        {
+            SendUserAgentMasks();
+            return Task.CompletedTask;
+        });
+
+    /// <summary>
+    /// Sends the complete mask list to the page once it exists: when it differs from the one sent last, or
+    /// <paramref name="always"/>.
+    /// </summary>
+    private void SendUserAgentMasks(bool always = false)
+    {
+        if (!IsPageCreated)
+        {
+            return;
+        }
+
+        var sites = _userAgentMasks.Sites.ToArray();
+        if (!always && _sentUserAgentMasks is { } sent && sent.SequenceEqual(sites))
+        {
+            return;
+        }
+
+        _sentUserAgentMasks = sites;
+        Send(new SetUserAgentMasks(_page, [.. sites.Select(site => new UserAgentMaskSite(site))]));
+    }
+
+    private void SetMasked(string? site)
+    {
+        if (MaskedSite != site)
+        {
+            MaskedSite = site;
+            IsUserAgentMasked = site is not null;
+            OnStateChanged();
         }
     }
 

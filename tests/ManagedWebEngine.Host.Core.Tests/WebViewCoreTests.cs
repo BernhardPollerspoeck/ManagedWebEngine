@@ -14,6 +14,7 @@ public sealed class WebViewCoreTests
         Assert.Collection(harness.Engine.Sent,
             m => Assert.Equal(new CreatePage(Page, 800, 600, 2), m),
             m => Assert.Equal(new SetHistoryLength(Page, 1), m),
+            m => Assert.Equal(new SetUserAgentMasks(Page, []), m),
             m => Assert.Equal("https://start.test/", Assert.IsType<Navigate>(m).Url));
         Assert.True(core.IsPageCreated);
         Assert.True(core.IsLoading);
@@ -499,4 +500,120 @@ public sealed class WebViewCoreTests
     private static AccessibilityNode Node(int id, int parent, int index, string role, string name, AccessibilityStates states = default,
         float y = 0) =>
         new(id, parent, index, role, name, string.Empty, string.Empty, states, 0, 10, y, 80, 20);
+
+    [Fact]
+    public async Task Continue_as_firefox_adds_the_site_to_the_list_by_default_and_the_mask_events_follow()
+    {
+        var masks = new UserAgentMaskList();
+        await using var harness = CoreHarness.Start(startUrl: null);
+        var core = harness.Core;
+        core.UserAgentMasks = masks;
+        core.Navigate("https://www.example.com/");
+        var events = new List<string>();
+        core.UserAgentMaskActive += (_, e) => events.Add($"active {e.Site} {e.MaskUserAgent}");
+        core.UserAgentMaskEnded += (_, e) => events.Add($"ended {e.Site} {e.MaskUserAgent}");
+
+        core.ShowUserAgentMaskWarning();
+        Assert.Equal(new ShowUserAgentMaskWarning(Page), harness.Engine.Sent[^1]);
+
+        harness.Deliver(new UserAgentMaskRequested(Page, "example.com", "own", "firefox"));
+        Assert.Equal(["example.com"], masks.Sites);
+        Assert.Equal(new SetUserAgentMasks(Page, [new UserAgentMaskSite("example.com")]), harness.Engine.Sent[^1]);
+        Assert.False(core.IsUserAgentMasked);
+
+        harness.Deliver(new UserAgentMaskActive(Page, "example.com", "firefox"));
+        Assert.True(core.IsUserAgentMasked);
+        Assert.Equal("example.com", core.MaskedSite);
+
+        // Another site: the engine ends the mask.
+        harness.Deliver(new UserAgentMaskEnded(Page, "example.com"));
+        Assert.False(core.IsUserAgentMasked);
+        Assert.Null(core.MaskedSite);
+        Assert.Equal(["active example.com firefox", "ended example.com firefox"], events);
+
+        // Confirmed again for a site on the list already: the page still gets the list, which loads the warning page's URL.
+        var sent = harness.Engine.Sent.Count;
+        harness.Deliver(new UserAgentMaskRequested(Page, "example.com", "own", "firefox"));
+        Assert.Equal(sent + 1, harness.Engine.Sent.Count);
+        Assert.Equal(new SetUserAgentMasks(Page, [new UserAgentMaskSite("example.com")]), harness.Engine.Sent[^1]);
+    }
+
+    [Fact]
+    public async Task A_handler_that_cancels_keeps_the_site_off_the_list()
+    {
+        var masks = new UserAgentMaskList();
+        await using var harness = CoreHarness.Start();
+        harness.Core.UserAgentMasks = masks;
+        WebViewUserAgentMaskRequestedEventArgs? asked = null;
+        harness.Core.UserAgentMaskRequested += (_, e) =>
+        {
+            asked = e;
+            e.Cancel = true;
+        };
+        var sent = harness.Engine.Sent.Count;
+
+        harness.Deliver(new UserAgentMaskRequested(Page, "example.com", "own", "firefox"));
+
+        Assert.Equal(("example.com", "own", "firefox"), (asked!.Site, asked.OwnUserAgent, asked.MaskUserAgent));
+        Assert.Empty(masks.Sites);
+        Assert.Equal(sent, harness.Engine.Sent.Count);
+    }
+
+    [Fact]
+    public async Task Two_cores_share_a_list_and_each_sends_every_change_to_its_page_and_ending_a_mask_reloads()
+    {
+        Assert.Same(UserAgentMaskList.Default, new WebViewCore().UserAgentMasks);
+        var masks = new UserAgentMaskList();
+        masks.Add("kept.test");
+        await using var first = CoreHarness.Start(startUrl: null);
+        await using var second = CoreHarness.Start(startUrl: null);
+        first.Core.UserAgentMasks = masks;
+        second.Core.UserAgentMasks = masks;
+        Assert.Equal(new SetUserAgentMasks(Page, [new UserAgentMaskSite("kept.test")]), first.Engine.Sent[^1]);
+        Assert.Equal(new SetUserAgentMasks(Page, [new UserAgentMaskSite("kept.test")]), second.Engine.Sent[^1]);
+
+        first.Core.Navigate("https://www.example.com/");
+        first.Deliver(new UserAgentMaskRequested(Page, "Example.com", "own", "firefox"));
+        var both = new SetUserAgentMasks(Page, [new UserAgentMaskSite("example.com"), new UserAgentMaskSite("kept.test")]);
+        Assert.Equal(both, first.Engine.Sent[^1]);
+        second.Pump(() => second.Engine.Sent[^1].Equals(both));
+
+        // Ending the mask: the list without the site goes to the page before the reload.
+        first.Core.EndUserAgentMask("example.com");
+        var kept = new SetUserAgentMasks(Page, [new UserAgentMaskSite("kept.test")]);
+        Assert.Equal(kept, first.Engine.Sent[^2]);
+        Assert.IsType<Reload>(first.Engine.Sent[^1]);
+        second.Pump(() => second.Engine.Sent[^1].Equals(kept));
+        Assert.Equal(["kept.test"], masks.Sites);
+
+        // A stopped core no longer follows the list.
+        second.Core.StopReading();
+        var sent = second.Engine.Sent.Count;
+        masks.Add("other.test");
+        second.Context.RunPending();
+        Assert.Equal(sent, second.Engine.Sent.Count);
+    }
+
+    [Fact]
+    public async Task The_test_mode_is_sent_with_the_page_before_its_first_navigation()
+    {
+        var context = new QueueContext();
+        var engine = new TestDoubles.ScriptedEngineConnection();
+        var core = new WebViewCore(context) { Connection = engine, UserAgentMasks = new UserAgentMaskList(), UserAgentMaskTest = true };
+        core.Navigate("https://www.example.com/");
+        core.StartReading();
+        core.SetViewport(400, 300, 1);
+
+        Assert.Collection(engine.Sent,
+            m => Assert.IsType<CreatePage>(m),
+            m => Assert.IsType<SetHistoryLength>(m),
+            m => Assert.Equal(new SetUserAgentMasks(Page, []), m),
+            m => Assert.Equal(new SetUserAgentMaskTest(Page, true), m),
+            m => Assert.Equal("https://www.example.com/", Assert.IsType<Navigate>(m).Url));
+
+        core.UserAgentMaskTest = false;
+        Assert.Equal(new SetUserAgentMaskTest(Page, false), engine.Sent[^1]);
+        core.StopReading();
+        await engine.DisposeAsync();
+    }
 }

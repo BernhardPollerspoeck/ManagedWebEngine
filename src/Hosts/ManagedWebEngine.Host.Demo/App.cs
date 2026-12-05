@@ -30,6 +30,8 @@ internal sealed class App : Application
                 connection = DemoEngine.Start();
             }
 
+            // The engine-wide mask list every web view of the demo shares, kept in the app-data folder (#1275).
+            DemoEngine.KeepUserAgentMasks(UserAgentMaskList.Default, DemoEngine.UserAgentMasksFile);
             var startUrl = args.FirstOrDefault(a => a.Length > 0 && a is not ("--out-of-process" or "--no-sandbox")) ?? Program.StartPageUrl;
             var window = new MainWindow(connection, startUrl);
             if (startError is not null)

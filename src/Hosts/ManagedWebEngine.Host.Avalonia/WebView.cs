@@ -42,6 +42,12 @@ public sealed class WebView : Control
     public static readonly DirectProperty<WebView, double> ZoomFactorProperty =
         AvaloniaProperty.RegisterDirect<WebView, double>(nameof(ZoomFactor), o => o.ZoomFactor, (o, v) => o.ZoomFactor = v, 1);
 
+    public static readonly DirectProperty<WebView, bool> IsUserAgentMaskedProperty =
+        AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(IsUserAgentMasked), o => o.IsUserAgentMasked);
+
+    public static readonly DirectProperty<WebView, string?> MaskedSiteProperty =
+        AvaloniaProperty.RegisterDirect<WebView, string?>(nameof(MaskedSite), o => o.MaskedSite);
+
     private readonly PageSurface _surface;
     private readonly ScrollBar _scrollBar = new() { Orientation = Orientation.Vertical, Minimum = 0, Maximum = 0, AllowAutoHide = false };
     private readonly Border _crashPage;
@@ -55,6 +61,8 @@ public sealed class WebView : Control
     private bool _canGoForward;
     private bool _isCrashed;
     private double _zoomFactor = 1;
+    private bool _isUserAgentMasked;
+    private string? _maskedSite;
 
     public WebView()
     {
@@ -100,6 +108,9 @@ public sealed class WebView : Control
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.UserAgentMaskRequested += (_, e) => UserAgentMaskRequested?.Invoke(this, e);
+        Core.UserAgentMaskActive += (_, e) => UserAgentMaskActive?.Invoke(this, e);
+        Core.UserAgentMaskEnded += (_, e) => UserAgentMaskEnded?.Invoke(this, e);
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
@@ -125,6 +136,18 @@ public sealed class WebView : Control
     /// Handled, the view lets the person go on to it.
     /// </summary>
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
+
+    /// <summary>
+    /// "Continue as Firefox" was clicked on the engine's mask warning page; unless a handler sets Cancel, the view adds the
+    /// site to <see cref="UserAgentMasks"/> and the page loads masked.
+    /// </summary>
+    public event EventHandler<WebViewUserAgentMaskRequestedEventArgs>? UserAgentMaskRequested;
+
+    /// <summary>A document of a site on the mask list committed: the page sends the masked identity from now on.</summary>
+    public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskActive;
+
+    /// <summary>The page left the masked site, or the site left the mask list: it sends the own identity again.</summary>
+    public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskEnded;
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
@@ -224,6 +247,37 @@ public sealed class WebView : Control
         set => Core.ZoomFactor = value;
     }
 
+    /// <summary>
+    /// The mask list the view sends to its page (default <see cref="UserAgentMaskList.Default"/>, the one list of the process
+    /// that all views share).
+    /// </summary>
+    public UserAgentMaskList UserAgentMasks
+    {
+        get => Core.UserAgentMasks;
+        set => Core.UserAgentMasks = value;
+    }
+
+    /// <summary>The split view's test side: every request carries the masked identity, no mask events. Set it before navigating.</summary>
+    public bool UserAgentMaskTest
+    {
+        get => Core.UserAgentMaskTest;
+        set => Core.UserAgentMaskTest = value;
+    }
+
+    /// <summary>The page sends the masked (Firefox) identity for <see cref="MaskedSite"/>.</summary>
+    public bool IsUserAgentMasked
+    {
+        get => _isUserAgentMasked;
+        private set => SetAndRaise(IsUserAgentMaskedProperty, ref _isUserAgentMasked, value);
+    }
+
+    /// <summary>The site the page is masked for, while <see cref="IsUserAgentMasked"/>.</summary>
+    public string? MaskedSite
+    {
+        get => _maskedSite;
+        private set => SetAndRaise(MaskedSiteProperty, ref _maskedSite, value);
+    }
+
     /// <summary>The page exists in the engine (the view reported its first viewport).</summary>
     internal bool IsPageCreated => Core.IsPageCreated;
 
@@ -249,6 +303,12 @@ public sealed class WebView : Control
 
     /// <summary>Cancels the running navigation and outstanding loads.</summary>
     public void Stop() => Core.Stop();
+
+    /// <summary>Shows the engine's mask warning page for the current document, in place.</summary>
+    public void ShowUserAgentMaskWarning() => Core.ShowUserAgentMaskWarning();
+
+    /// <summary>Removes the site from <see cref="UserAgentMasks"/> and reloads the page with the own identity.</summary>
+    public void EndUserAgentMask(string site) => Core.EndUserAgentMask(site);
 
     /// <summary>Focus on the view goes to its page surface, which takes the keys.</summary>
     protected override void OnGotFocus(FocusChangedEventArgs e)
@@ -330,6 +390,8 @@ public sealed class WebView : Control
         CanGoForward = Core.CanGoForward;
         IsCrashed = Core.IsCrashed;
         SetAndRaise(ZoomFactorProperty, ref _zoomFactor, Core.ZoomFactor);
+        MaskedSite = Core.MaskedSite;
+        IsUserAgentMasked = Core.IsUserAgentMasked;
 
         var scrollbar = Core.Scrollbar;
         _scrollBar.ViewportSize = scrollbar.ViewportSize;
