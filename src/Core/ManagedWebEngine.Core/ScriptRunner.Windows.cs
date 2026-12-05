@@ -41,7 +41,7 @@ internal sealed partial class ScriptRunner
             case "_parent":
                 var parent = context.Parent!;
                 _ = NavigateParentLaterAsync();
-                return null;
+                return noOpener ? null : ((IScriptHost)this).ParentWindow;
 
                 async Task NavigateParentLaterAsync()
                 {
@@ -62,8 +62,7 @@ internal sealed partial class ScriptRunner
     IScriptWindow? IScriptHost.ParentWindow =>
         _context is not { } context ? null
         : context.Parent is not { } parent ? ((IScriptHost)this).OwnWindow
-        : parent.IsTop ? Wrap(context.Page.Window)
-        : ContextWindowOf(parent);
+        : WindowOf(parent);
 
     IScriptWindow? IScriptHost.TopWindow =>
         _context is not { } context ? null
@@ -146,6 +145,9 @@ internal sealed partial class ScriptRunner
         return window;
     }
 
+    /// <summary>The window of a context of this runner's page as this runner's realm sees it: the page's window, or the frame's.</summary>
+    internal IScriptWindow? WindowOf(BrowsingContext target) => target.IsTop ? Wrap(target.Page.Window) : ContextWindowOf(target);
+
     private IScriptWindow ContextWindowOf(BrowsingContext target)
     {
         if (!_contextWindows.TryGetValue(target, out var window))
@@ -191,7 +193,7 @@ internal sealed partial class ScriptRunner
 
         public IScriptWindow? Opener => null;
 
-        public IScriptWindow? Parent => target.Parent is not { } parent ? null : parent.IsTop ? runner.Wrap(target.Page.Window) : runner.ContextWindowOf(parent);
+        public IScriptWindow? Parent => target.Parent is { } parent ? runner.WindowOf(parent) : null;
 
         public IScriptWindow? Top => runner.Wrap(target.Page.Window);
 
@@ -215,7 +217,9 @@ internal sealed partial class ScriptRunner
                 var origin = document.Origin.Serialize();
                 if (targetOrigin == "*" || targetOrigin == origin)
                 {
-                    scripts.DeliverWindowMessage(data, runner._document.Origin.Serialize(), null);
+                    // The receiver sees the sending frame as a window of its own frame tree (event.source).
+                    scripts.DeliverWindowMessage(data, runner._document.Origin.Serialize(),
+                        runner._context is { } sender ? scripts.WindowOf(sender) : null);
                 }
             }
         }
@@ -235,6 +239,7 @@ internal sealed partial class ScriptRunner
         public void Navigate(string url) => handle.Navigate(url);
 
         public void PostMessage(StructuredData data, string targetOrigin) =>
-            handle.PostMessage(data, targetOrigin, runner._document.Origin.Serialize(), runner.OwnHandle);
+            handle.PostMessage(data, targetOrigin, runner._document.Origin.Serialize(), runner.OwnHandle,
+                runner._context is { IsTop: false } frame ? frame : null);
     }
 }

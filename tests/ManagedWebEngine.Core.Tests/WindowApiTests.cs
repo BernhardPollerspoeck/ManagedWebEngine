@@ -516,6 +516,29 @@ public sealed class WindowApiTests
         Assert.Contains("inner true true true true iframe 0", console);
     }
 
+    [Fact]
+    public async Task A_frame_message_to_its_parent_names_the_frame_as_source_and_the_reply_comes_from_the_parent()
+    {
+        await using var session = await Session.OpenAsync("""
+            <script>
+              onmessage = (e) => {
+                console.log('top got', e.data, e.source !== window, e.source.parent === window, e.source.top === window);
+                e.source.postMessage('back', '*');
+              };
+            </script>
+            <iframe srcdoc="<script>
+              onmessage = (e) => console.log('frame got', e.data, e.source === parent);
+              parent.postMessage('hi', '*');
+            </script>"></iframe>
+            """);
+        await session.FramePixelsAsync();
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("top got hi true true true", console);
+        Assert.Contains("frame got back true", console);
+    }
+
     private sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
