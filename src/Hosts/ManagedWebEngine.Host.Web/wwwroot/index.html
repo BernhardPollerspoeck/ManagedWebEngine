@@ -15,12 +15,30 @@
     <input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="Address or path on the server">
     <span id="loading" class="loading" hidden>Loading&hellip;</span>
   </form>
+  <button id="split-open" title="Lädt die Seite zum Vergleich mit der Firefox-Kennung">Seite funktioniert nicht?</button>
+  <span id="mask" class="mask" hidden><span id="mask-text">maskiert als Firefox</span><button id="mask-end">Maskierung beenden</button></span>
   <span id="title" class="title"></span>
 </header>
 <div id="error" class="error" hidden><span id="error-text"></span><button id="error-close" title="Close">&#215;</button></div>
+<div id="notice" class="notice" hidden><span id="notice-text"></span><button id="notice-close" title="Close">&#215;</button></div>
+<div id="split-bar" class="split-bar" hidden>
+  <span>Welche Seite funktioniert?</span>
+  <button id="split-right">Rechts funktioniert</button>
+  <button id="split-neither">Geht beides nicht</button>
+  <button id="split-close">Schließen</button>
+</div>
 <main id="stage" class="stage">
-  <canvas id="page" tabindex="0"></canvas>
-  <div id="crash" class="crash" hidden><h2 id="crash-title"></h2><p id="crash-text"></p><button id="crash-reload">Reload</button></div>
+  <section class="pane">
+    <div class="caption" hidden>Eigene Kennung</div>
+    <div id="main-view" class="view">
+      <canvas id="page" tabindex="0"></canvas>
+      <div id="crash" class="crash" hidden><h2 id="crash-title"></h2><p id="crash-text"></p><button id="crash-reload">Reload</button></div>
+    </div>
+  </section>
+  <section id="test-pane" class="pane test" hidden>
+    <div class="caption">Als Firefox (Test)</div>
+    <div id="test-view" class="view"><canvas id="test-page" tabindex="0"></canvas></div>
+  </section>
   <textarea id="input" class="input" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true"></textarea>
 </main>
 <section class="drawer">

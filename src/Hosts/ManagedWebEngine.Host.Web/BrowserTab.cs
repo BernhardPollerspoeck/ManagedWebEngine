@@ -15,12 +15,16 @@ namespace ManagedWebEngine.Host.Web;
 /// host messages; the engine's messages of the page become JSON text messages, and every frame a PNG binary message right
 /// after its "frame" header. A frame is acknowledged only after it was sent, so the engine waits for a slow client.
 /// The engine never navigates on its own: on a clicked link the tab navigates and keeps the history.
+/// The split view (#1276) adds a second page of the same engine, the mask test page: it loads the current URL with the masked
+/// (Firefox) identity, takes input like the tab's own page and streams its frames with <c>"side": "test"</c>. The tab sends the
+/// server's mask list to its page, asks the server to add a site on "Continue as Firefox" and reports the mask to the client.
 /// </summary>
 internal sealed class BrowserTab
 {
     public const double MinZoom = 0.25;
     public const double MaxZoom = 5;
 
+    private readonly WebHostServer _server;
     private readonly IEngineConnection _engine;
     private readonly PageId _page;
     private readonly WebSocket _socket;
@@ -29,6 +33,8 @@ internal sealed class BrowserTab
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly Lock _lock = new();
     private readonly CancellationTokenSource _stop = new();
+    // Sends the mask list to the page one at a time, so the last list sent is the newest.
+    private readonly SemaphoreSlim _masksGate = new(1, 1);
 
     // Guarded by _lock.
     // Every entry knows its document's number: entries a document added (pushState, fragments) share it, so going between
@@ -43,9 +49,14 @@ internal sealed class BrowserTab
     private int _height;
     private float _scale;
     private long _nextRequest;
+    // The split view's mask test page while it is open, with its viewport and its last navigation.
+    private PageId? _testPage;
+    private (int Width, int Height, float Scale) _testViewport;
+    private long _testNavigation;
 
-    public BrowserTab(IEngineConnection engine, PageId page, WebSocket socket, string startPage)
+    public BrowserTab(WebHostServer server, IEngineConnection engine, PageId page, WebSocket socket, string startPage)
     {
+        _server = server;
         _engine = engine;
         _page = page;
         _socket = socket;
@@ -57,7 +68,7 @@ internal sealed class BrowserTab
     {
         if (!_inbox.Writer.TryWrite(message) && message is FrameReady frame)
         {
-            _ = _engine.SendAsync(new FrameAck(_page, frame.FrameId)).AsTask();
+            _ = _engine.SendAsync(new FrameAck(frame.Page, frame.FrameId)).AsTask();
         }
     }
 
@@ -86,7 +97,7 @@ internal sealed class BrowserTab
         }
     }
 
-    /// <summary>Closes the page: frames still queued are released first.</summary>
+    /// <summary>Closes the page and the split view's test page: frames still queued are released first.</summary>
     public async Task CloseAsync()
     {
         _inbox.Writer.TryComplete();
@@ -94,9 +105,11 @@ internal sealed class BrowserTab
         {
             if (message is FrameReady frame)
             {
-                await _engine.SendAsync(new FrameAck(_page, frame.FrameId)).ConfigureAwait(false);
+                await _engine.SendAsync(new FrameAck(frame.Page, frame.FrameId)).ConfigureAwait(false);
             }
         }
+
+        await CloseTestPageAsync(CancellationToken.None).ConfigureAwait(false);
 
         bool created;
         lock (_lock)
@@ -150,11 +163,35 @@ internal sealed class BrowserTab
         }
     }
 
+    /// <summary>Sends the server's mask list of now to the page, once it exists.</summary>
+    public async Task SendMasksAsync(CancellationToken cancellationToken)
+    {
+        await _masksGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (IsCreated())
+            {
+                await _engine.SendAsync(new SetUserAgentMasks(_page, _server.MaskSites), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _masksGate.Release();
+        }
+    }
+
     private async Task HandleCommandAsync(JsonObject command, CancellationToken cancellationToken)
     {
         var time = Environment.TickCount64;
+        // Input and viewport commands with "side": "test" go to the split view's test page while it is open.
+        var target = Text(command, "side") == "test" ? TestPage() : _page;
         switch (Text(command, "type"))
         {
+            case "viewport" when Text(command, "side") == "test":
+                await SetTestViewportAsync(Number(command, "width"), Number(command, "height"), Number(command, "dpr", 1),
+                    Number(command, "zoom", 1), cancellationToken).ConfigureAwait(false);
+                break;
+
             case "viewport":
                 await SetViewportAsync(Number(command, "width"), Number(command, "height"), Number(command, "dpr", 1),
                     Number(command, "zoom", 1), cancellationToken).ConfigureAwait(false);
@@ -184,7 +221,7 @@ internal sealed class BrowserTab
                 await _engine.SendAsync(new Stop(_page), cancellationToken).ConfigureAwait(false);
                 break;
 
-            case "pointer" when IsCreated():
+            case "pointer" when IsCreated() && target is { } pointerPage:
                 var action = Text(command, "action") switch
                 {
                     "down" => PointerAction.Down,
@@ -204,24 +241,24 @@ internal sealed class BrowserTab
                         _ => MouseButton.None,
                     }
                     : MouseButton.None;
-                await _engine.SendAsync(new PointerInput(_page, action, (float)Number(command, "x"), (float)Number(command, "y"), button,
+                await _engine.SendAsync(new PointerInput(pointerPage, action, (float)Number(command, "x"), (float)Number(command, "y"), button,
                     (MouseButtons)((int)Number(command, "buttons") & 31), ModifiersOf(command), time), cancellationToken).ConfigureAwait(false);
                 break;
 
-            case "wheel" when IsCreated():
-                await _engine.SendAsync(new WheelInput(_page, (float)Number(command, "x"), (float)Number(command, "y"),
+            case "wheel" when IsCreated() && target is { } wheelPage:
+                await _engine.SendAsync(new WheelInput(wheelPage, (float)Number(command, "x"), (float)Number(command, "y"),
                     (float)Number(command, "dx"), (float)Number(command, "dy"), (WheelDeltaMode)Math.Clamp((int)Number(command, "mode"), 0, 2),
                     ModifiersOf(command), time), cancellationToken).ConfigureAwait(false);
                 break;
 
-            case "key" when IsCreated():
-                await _engine.SendAsync(new KeyInput(_page, Text(command, "action") == "up" ? KeyAction.Up : KeyAction.Down,
+            case "key" when IsCreated() && target is { } keyPage:
+                await _engine.SendAsync(new KeyInput(keyPage, Text(command, "action") == "up" ? KeyAction.Up : KeyAction.Down,
                     Text(command, "key") ?? string.Empty, Text(command, "code") ?? string.Empty, ModifiersOf(command),
                     Flag(command, "repeat"), time), cancellationToken).ConfigureAwait(false);
                 break;
 
-            case "text" when IsCreated() && Text(command, "text") is { Length: > 0 } text:
-                await _engine.SendAsync(new TextInput(_page, text), cancellationToken).ConfigureAwait(false);
+            case "text" when IsCreated() && target is { } textPage && Text(command, "text") is { Length: > 0 } text:
+                await _engine.SendAsync(new TextInput(textPage, text), cancellationToken).ConfigureAwait(false);
                 break;
 
             case "source" when IsCreated():
@@ -232,7 +269,128 @@ internal sealed class BrowserTab
             case "fullshot" when IsCreated():
                 _ = Task.Run(() => SendFullPageScreenshotAsync(_stop.Token), CancellationToken.None);
                 break;
+
+            case "split-open" when IsCreated():
+                await OpenTestPageAsync(Number(command, "width"), Number(command, "height"), Number(command, "dpr", 1),
+                    Number(command, "zoom", 1), cancellationToken).ConfigureAwait(false);
+                break;
+
+            case "split-close":
+                await CloseTestPageAsync(cancellationToken).ConfigureAwait(false);
+                break;
+
+            case "mask-warning" when IsCreated():
+                await _engine.SendAsync(new ShowUserAgentMaskWarning(_page), cancellationToken).ConfigureAwait(false);
+                break;
+
+            case "unmask" when IsCreated() && Text(command, "site") is { Length: > 0 } site:
+                // Off the list (every tab's page ends its mask), then this page loads again with the own identity.
+                await _server.SetMaskedAsync(site, masked: false, cancellationToken).ConfigureAwait(false);
+                await ReloadAsync(cancellationToken).ConfigureAwait(false);
+                break;
         }
+    }
+
+    private PageId? TestPage()
+    {
+        lock (_lock)
+        {
+            return _testPage;
+        }
+    }
+
+    /// <summary>
+    /// Opens the split view's test page: a second page of the same engine, marked as mask test page before its first
+    /// navigation, so it loads the current URL with the masked identity. An open test page loads the current URL again.
+    /// </summary>
+    private async Task OpenTestPageAsync(double width, double height, double dpr, double zoom, CancellationToken cancellationToken)
+    {
+        if (DeviceViewport(width, height, dpr, zoom) is not { } viewport)
+        {
+            return;
+        }
+
+        PageId? created = null;
+        PageId page;
+        NavigationId navigation;
+        string url;
+        lock (_lock)
+        {
+            if (_testPage is null)
+            {
+                _testPage = created = _server.OpenTestPage(this);
+                _testViewport = viewport;
+            }
+
+            page = _testPage.Value;
+            navigation = new NavigationId(++_testNavigation);
+            url = _url;
+        }
+
+        if (created is not null)
+        {
+            await _engine.SendAsync(new CreatePage(page, viewport.Width, viewport.Height, viewport.Scale), cancellationToken).ConfigureAwait(false);
+            await _engine.SendAsync(new SetUserAgentMaskTest(page, true), cancellationToken).ConfigureAwait(false);
+        }
+
+        await _engine.SendAsync(new Navigate(page, navigation, url), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Navigates the test page (a link, form or script of its document); the tab's history stays as it is.</summary>
+    private async Task NavigateTestPageAsync(string url, FormSubmitted? form, CancellationToken cancellationToken)
+    {
+        PageId page;
+        NavigationId navigation;
+        lock (_lock)
+        {
+            if (_testPage is not { } open)
+            {
+                return;
+            }
+
+            page = open;
+            navigation = new NavigationId(++_testNavigation);
+        }
+
+        await _engine.SendAsync(new Navigate(page, navigation, url, form?.Method, form?.Body, form?.ContentType), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task SetTestViewportAsync(double width, double height, double dpr, double zoom, CancellationToken cancellationToken)
+    {
+        PageId page;
+        lock (_lock)
+        {
+            if (_testPage is not { } open || DeviceViewport(width, height, dpr, zoom) is not { } viewport || viewport == _testViewport)
+            {
+                return;
+            }
+
+            page = open;
+            _testViewport = viewport;
+        }
+
+        await _engine.SendAsync(new Resize(page, _testViewport.Width, _testViewport.Height, _testViewport.Scale), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Closes the split view's test page, if one is open.</summary>
+    private async Task CloseTestPageAsync(CancellationToken cancellationToken)
+    {
+        PageId page;
+        lock (_lock)
+        {
+            if (_testPage is not { } open)
+            {
+                return;
+            }
+
+            page = open;
+            _testPage = null;
+        }
+
+        _server.CloseTestPage(page);
+        await _engine.SendAsync(new ClosePage(page), cancellationToken).ConfigureAwait(false);
     }
 
     private bool IsCreated()
@@ -249,14 +407,13 @@ internal sealed class BrowserTab
     /// </summary>
     private async Task SetViewportAsync(double width, double height, double dpr, double zoom, CancellationToken cancellationToken)
     {
-        if (!(width >= 1 && height >= 1 && dpr > 0 && double.IsFinite(width * height * dpr)))
+        if (DeviceViewport(width, height, dpr, zoom) is not { } viewport)
         {
             return;
         }
 
-        var deviceWidth = Math.Clamp((int)Math.Round(width * dpr), 1, 8192);
-        var deviceHeight = Math.Clamp((int)Math.Round(height * dpr), 1, 8192);
-        var scale = (float)(dpr * Math.Clamp(double.IsFinite(zoom) ? zoom : 1, MinZoom, MaxZoom));
+        var (deviceWidth, deviceHeight, scale) = viewport;
+
         HostMessage message;
         lock (_lock)
         {
@@ -272,6 +429,23 @@ internal sealed class BrowserTab
         }
 
         await _engine.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        if (message is CreatePage)
+        {
+            // The server's mask list, before the page's first navigation.
+            await SendMasksAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>A client area in CSS px, device pixel ratio and zoom as the engine's viewport; null for an invalid one.</summary>
+    private static (int Width, int Height, float Scale)? DeviceViewport(double width, double height, double dpr, double zoom)
+    {
+        if (!(width >= 1 && height >= 1 && dpr > 0 && double.IsFinite(width * height * dpr)))
+        {
+            return null;
+        }
+
+        return (Math.Clamp((int)Math.Round(width * dpr), 1, 8192), Math.Clamp((int)Math.Round(height * dpr), 1, 8192),
+            (float)(dpr * Math.Clamp(double.IsFinite(zoom) ? zoom : 1, MinZoom, MaxZoom)));
     }
 
     /// <param name="form">A submitted form: the navigation carries its method, body and content type.</param>
@@ -491,6 +665,12 @@ internal sealed class BrowserTab
     {
         await foreach (var item in _inbox.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
+            if (item is EngineMessage message && message.Page != _page)
+            {
+                await DeliverTestAsync(message, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
             long current;
             lock (_lock)
             {
@@ -614,6 +794,20 @@ internal sealed class BrowserTab
                     await SendAsync(new JsonObject { ["type"] = "fault", ["message"] = fault.Message }, cancellationToken).ConfigureAwait(false);
                     break;
 
+                case UserAgentMaskRequested requested:
+                    // "Continue as Firefox" on the warning page: the site goes on the server's list, so the page loads it masked.
+                    await _server.SetMaskedAsync(requested.Site, masked: true, cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case UserAgentMaskActive active:
+                    await SendAsync(new JsonObject { ["type"] = "mask-active", ["site"] = active.Site, ["userAgent"] = active.MaskUserAgent },
+                        cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case UserAgentMaskEnded ended:
+                    await SendAsync(new JsonObject { ["type"] = "mask-ended", ["site"] = ended.Site }, cancellationToken).ConfigureAwait(false);
+                    break;
+
                 case PageCrashed crashed:
                     // Only an engine with a renderer process per page sends it; the client shows its crash page with Reload.
                     await SendAsync(new JsonObject
@@ -624,6 +818,63 @@ internal sealed class BrowserTab
                     }, cancellationToken).ConfigureAwait(false);
                     break;
             }
+        }
+    }
+
+    /// <summary>
+    /// The messages of the split view's test page: its frames and cursor (with <c>"side": "test"</c>), and its own navigations
+    /// (links, forms, scripts) without touching the tab's history. Messages of a test page closed meanwhile are dropped.
+    /// </summary>
+    private async Task DeliverTestAsync(EngineMessage message, CancellationToken cancellationToken)
+    {
+        var open = TestPage() == message.Page;
+        switch (message)
+        {
+            case FrameReady frame when open:
+                try
+                {
+                    var png = PngEncoder.Encode(_engine.Frames.GetPixels(frame.Buffer), frame.Width, frame.Height, frame.Buffer.Stride);
+                    await SendWithBinaryAsync(new JsonObject
+                    {
+                        ["type"] = "frame",
+                        ["side"] = "test",
+                        ["id"] = frame.FrameId,
+                        ["width"] = frame.Width,
+                        ["height"] = frame.Height,
+                        ["scale"] = frame.DeviceScale,
+                    }, png, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await _engine.SendAsync(new FrameAck(frame.Page, frame.FrameId), CancellationToken.None).ConfigureAwait(false);
+                }
+
+                break;
+
+            case FrameReady frame:
+                await _engine.SendAsync(new FrameAck(frame.Page, frame.FrameId), CancellationToken.None).ConfigureAwait(false);
+                break;
+
+            case CursorChanged cursor when open:
+                await SendAsync(new JsonObject { ["type"] = "cursor", ["side"] = "test", ["cursor"] = CssCursor(cursor.Cursor) },
+                    cancellationToken).ConfigureAwait(false);
+                break;
+
+            case LinkClicked clicked when open:
+                await NavigateTestPageAsync(clicked.Url, null, cancellationToken).ConfigureAwait(false);
+                break;
+
+            case FormSubmitted form when open:
+                await NavigateTestPageAsync(form.Url, form, cancellationToken).ConfigureAwait(false);
+                break;
+
+            case NavigationRequested requested when open:
+                await NavigateTestPageAsync(requested.Url, null, cancellationToken).ConfigureAwait(false);
+                break;
+
+            case CopyToClipboard copy when open:
+                await SendAsync(new JsonObject { ["type"] = "copy", ["text"] = copy.Text }, cancellationToken).ConfigureAwait(false);
+                break;
         }
     }
 
