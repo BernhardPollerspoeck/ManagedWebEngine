@@ -363,10 +363,10 @@ internal sealed partial class DomBindings
     private static IEnumerable<Element> Labels(Element element) =>
         FormValidation.Descendants(element.GetRootNode(false)).Where(e => e.IsHtml && e.LocalName == "label" && FormValidation.LabeledControl(e) == element);
 
-    // HTML 4.10.2: the listed elements.
+    // HTML 4.10.2: the listed elements; a form-associated custom element once its constructor ran.
     private static bool IsListedElement(Element element) =>
         element.IsHtml && element.LocalName is "button" or "fieldset" or "input" or "object" or "output" or "select" or "textarea"
-        || FormValidation.IsFormAssociatedCustomElement(element);
+        || FormValidation.IsFormAssociatedCustomElement(element) && element.CustomElementState == CustomElementState.Custom;
 
     /// <summary>A form-associated definition: the element gets its internals state and is followed after mutations.</summary>
     private void TrackFormAssociated(Element element, CustomElementDefinition definition)

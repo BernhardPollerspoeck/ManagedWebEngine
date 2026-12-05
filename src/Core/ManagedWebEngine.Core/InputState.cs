@@ -97,6 +97,12 @@ internal sealed class InputState
             return false;
         }
 
+        // A disabled form-associated custom element takes no focus, not even with a tabindex (#1307).
+        if (FormValidation.IsFormAssociatedCustomElement(element) && FormValidation.IsDisabled(element))
+        {
+            return false;
+        }
+
         if (TabIndex(element) is not null)
         {
             return true;
