@@ -651,6 +651,10 @@ public abstract partial class Node : EventTarget
         if (node is Element)
         {
             _document.DetailsGroupChanged?.Invoke(node);
+            if (_document.MetaRefreshChanged is { } metaChanged && InDocumentTree)
+            {
+                metaChanged(node);
+            }
         }
 
         if (_document.CustomElementReactions is { } reactions && IsConnected)

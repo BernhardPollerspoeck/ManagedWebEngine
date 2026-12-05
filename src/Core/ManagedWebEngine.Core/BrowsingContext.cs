@@ -62,6 +62,14 @@ internal sealed class BrowsingContext : IDisposable
     // The Content-Security-Policy(-Report-Only) header policies of the response being shown next.
     private IReadOnlyList<CspPolicy> _responseCsp = [];
 
+    // The declarative refresh of the shown document (#1293): the Refresh header of the response being shown, whether the shared
+    // refresh steps ran for the document ("will declaratively refresh"), a refresh declared before the document completely
+    // loaded, and the pending timer.
+    private string? _responseRefresh;
+    private bool _willRefresh;
+    private (TimeSpan Delay, Url Target)? _refreshWaiting;
+    private CancellationTokenSource? _refresh;
+
     // The CSP list of every shown document (its policy container): header and meta policies, or the parent's for about:srcdoc
     // and about:blank documents of nested contexts.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Document, CspList> DocumentPolicies = new();
@@ -708,6 +716,8 @@ internal sealed class BrowsingContext : IDisposable
         _loading?.Cancel();
         _loading?.Dispose();
         _loading = null;
+        // A navigation that starts first, and the unloading of the document, cancel its pending refresh.
+        CancelRefresh();
         foreach (var child in _children)
         {
             child.Stop();
@@ -761,6 +771,9 @@ internal sealed class BrowsingContext : IDisposable
         CancellationToken cancellationToken, DocumentRequest? request = null, bool skipUrlCheck = false)
     {
         _urlWarning = null;
+        // A Refresh header belongs to the response it came with: a navigation cancelled before its document was shown must not
+        // leave it to the next document (for example the URL check's warning page).
+        _responseRefresh = null;
         try
         {
             Publish(new NavigationStarted(_page.Id, navigation, urlText));
@@ -782,6 +795,7 @@ internal sealed class BrowsingContext : IDisposable
                 _page.AddParseTime(inlineTime);
                 _responseReferrerPolicy = null;
                 _responseCsp = [];
+                _responseRefresh = null;
                 // An about:srcdoc document has the embedder policy of the document around it.
                 _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
                 _responseEmbedderPolicy = Parent?.EmbedderPolicy ?? CrossOriginEmbedderPolicy.UnsafeNone;
@@ -834,6 +848,11 @@ internal sealed class BrowsingContext : IDisposable
                 StartDownload(resource, null);
                 (_currentUrl, CurrentRequest) = _shown;
                 LoadsDone |= !IsTop;
+                if (IsTop)
+                {
+                    _page.TopNavigationKeptDocument();
+                }
+
                 Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.Download, "The URL is a download."));
                 Publish(new LoadStateChanged(_page.Id, navigation, LoadState.Complete));
                 return;
@@ -892,6 +911,7 @@ internal sealed class BrowsingContext : IDisposable
                 controller is not null && _page.ServiceWorkers!.Match(resource.Url) == controller.Registration ? controller : null);
             _responseReferrerPolicy = Referrers.ParseHeader(resource.Headers.Get("Referrer-Policy"));
             _responseCsp = responseCsp;
+            _responseRefresh = resource.Headers.Get("Refresh");
             _responseOpenerPolicy = CrossOriginIsolation.ParseOpenerPolicy(resource.Headers.Get("Cross-Origin-Opener-Policy"));
             _responseEmbedderPolicy = CrossOriginIsolation.ParseEmbedderPolicy(resource.Headers.Get("Cross-Origin-Embedder-Policy"));
             // :lang() falls back to the Content-Language header when it names exactly one language (#1234).
@@ -907,6 +927,11 @@ internal sealed class BrowsingContext : IDisposable
         {
             // A nested context that broke counts as loaded, so the top-level Complete does not wait for it forever.
             LoadsDone = !IsTop;
+            if (IsTop)
+            {
+                _page.TopNavigationKeptDocument();
+            }
+
             _page.Publish(new EngineFault(_page.Id, $"Navigation to {urlText} failed: {exception.Message}"));
         }
     }
@@ -1055,6 +1080,9 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         Document = document;
+        CancelRefresh();
+        _willRefresh = false;
+        _refreshWaiting = null;
         _pendingToggles.Clear();
         document.DetailsOpenChanged = DetailsOpenChanged;
         Details.KeepFirstOpenOfEachGroup(document);
@@ -1125,6 +1153,7 @@ internal sealed class BrowsingContext : IDisposable
         // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
         // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
         document.ReadyState = DocumentReadyState.Loading;
+        DeclareRefreshesOf(document, enginePage);
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _scriptsReady = true;
@@ -1146,7 +1175,158 @@ internal sealed class BrowsingContext : IDisposable
             FireLoadEvent(window, new Event("load") { IsTrusted = true });
         }
 
+        // The document has completely loaded: a declared refresh starts its timer now.
+        if (_refreshWaiting is { } waiting && Document == document)
+        {
+            _refreshWaiting = null;
+            ScheduleRefresh(document, waiting.Delay, waiting.Target);
+        }
+
         _page.RequestFrame();
+    }
+
+    /// <summary>
+    /// The refresh declarations of a shown document (#1293): its <c>Refresh</c> response header first, then the first valid
+    /// <c>&lt;meta http-equiv="refresh"&gt;</c> in the tree. Until a refresh is declared, a meta element a script inserts or
+    /// changes later is looked at too.
+    /// </summary>
+    private void DeclareRefreshesOf(Document document, bool enginePage)
+    {
+        var header = _responseRefresh;
+        _responseRefresh = null;
+        if (enginePage)
+        {
+            return;
+        }
+
+        if (header is not null)
+        {
+            DeclareRefresh(document, header);
+        }
+
+        document.MetaRefreshChanged = null;
+        if (_willRefresh)
+        {
+            return;
+        }
+
+        foreach (var element in Elements(document))
+        {
+            DeclareMetaRefresh(document, element);
+        }
+
+        if (!_willRefresh)
+        {
+            document.MetaRefreshChanged = node => DeclareMetaRefreshIn(document, node);
+        }
+    }
+
+    private void DeclareMetaRefreshIn(Document document, Node node)
+    {
+        if (node is not Element element)
+        {
+            return;
+        }
+
+        DeclareMetaRefresh(document, element);
+        foreach (var descendant in Elements(element))
+        {
+            DeclareMetaRefresh(document, descendant);
+        }
+    }
+
+    private void DeclareMetaRefresh(Document document, Element element)
+    {
+        if (!_willRefresh && element.LocalName == HtmlNames.Meta && element.GetAttribute("http-equiv")?.Trim() is { } equiv
+            && equiv.Equals("refresh", StringComparison.OrdinalIgnoreCase) && element.GetAttribute("content") is { } content)
+        {
+            DeclareRefresh(document, content);
+        }
+    }
+
+    /// <summary>
+    /// HTML "shared declarative refresh steps": only the first valid declaration of a document counts. Invalid content and a
+    /// URL the navigation does not fetch (javascript:, mailto:) are ignored. The timer starts when the document has
+    /// completely loaded, or now if it has.
+    /// </summary>
+    private void DeclareRefresh(Document document, string input)
+    {
+        if (_willRefresh || Document != document || !DeclarativeRefresh.TryParse(input, document.Url, out var delay, out var target)
+            || !DeclarativeRefresh.IsFetchScheme(target))
+        {
+            return;
+        }
+
+        _willRefresh = true;
+        document.MetaRefreshChanged = null;
+        if (LoadsDone)
+        {
+            ScheduleRefresh(document, delay, target);
+        }
+        else
+        {
+            _refreshWaiting = (delay, target);
+        }
+    }
+
+    private void ScheduleRefresh(Document document, TimeSpan delay, Url target)
+    {
+        CancelRefresh();
+        if (delay == TimeSpan.Zero && IsTop)
+        {
+            // The host's navigation request, as for location.replace: it goes out before this load's Complete.
+            RefreshNow(document, target);
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        _refresh = cancellation;
+        _ = RefreshAfterAsync(document, delay, target, cancellation.Token);
+    }
+
+    private async Task RefreshAfterAsync(Document document, TimeSpan delay, Url target, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // A refresh without delay of an iframe navigates after the running script (the navigation replaces this realm).
+            if (delay > TimeSpan.Zero)
+            {
+                await Task.Delay(delay, cancellationToken);
+            }
+            else
+            {
+                await Task.Yield();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (!cancellationToken.IsCancellationRequested && Document == document)
+        {
+            RefreshNow(document, target);
+        }
+    }
+
+    /// <summary>The refresh navigates with history handling "replace": the top-level context asks the host, an iframe loads itself.</summary>
+    private void RefreshNow(Document document, Url target)
+    {
+        if (IsTop)
+        {
+            _page.Publish(new NavigationRequested(_page.Id, target.Href, true));
+        }
+        else
+        {
+            Navigate(default, target.Href, revalidate: false);
+        }
+    }
+
+    private void CancelRefresh()
+    {
+        _refresh?.Cancel();
+        _refresh?.Dispose();
+        _refresh = null;
     }
 
     /// <summary>The bytes of a media resource for the backend: Range requests through this context's loader (#1202).</summary>

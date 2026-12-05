@@ -36,6 +36,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private bool _needsFrame;
     private bool _interactiveSent;
     private bool _completeSent;
+
+    // A top-level navigation started and its document is not shown yet: the shown document's load states are not reported under
+    // the new navigation's id (#1293: a refresh of a document that has not reported Complete yet would otherwise end the new
+    // navigation at once).
+    private bool _navigating;
     private bool _frameTickPending;
 
     private IRenderSurface? _surface;
@@ -976,11 +981,16 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _navigationStarted = Stopwatch.GetTimestamp();
         _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
         _compositedFrames = 0;
+        _navigating = true;
         _top.Navigate(navigation, url, revalidate, request);
     }
 
     /// <summary>Cancels the running navigation and its outstanding loads, also those of the iframes.</summary>
-    public void Stop() => _top.Stop();
+    public void Stop()
+    {
+        _navigating = false;
+        _top.Stop();
+    }
 
     /// <summary>
     /// The buttons of the URL check's warning page (#1194). "Continue anyway" asks the host (<see cref="UnsafeUrlContinueRequested"/>),
@@ -1058,7 +1068,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
-        if (_top.AllLoaded && _interactiveSent && !_completeSent)
+        if (_top.AllLoaded && _interactiveSent && !_completeSent && !_navigating)
         {
             _completeSent = true;
             Publish(new LoadStateChanged(_id, _navigation, LoadState.Complete));
@@ -1135,7 +1145,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         UpdateAccessibilityTree(_top.Document);
 
         // Interactive follows the script phases: the parser-blocking and the deferred scripts have run.
-        if (!_interactiveSent && _top.ScriptsReady)
+        if (!_interactiveSent && _top.ScriptsReady && !_navigating)
         {
             _interactiveSent = true;
             Publish(new LoadStateChanged(_id, _navigation, LoadState.Interactive));
@@ -1296,6 +1306,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
     }
 
+    /// <summary>
+    /// Called by the top-level context when its navigation ended without a new document (a download, a failure): the shown
+    /// document reports its load states again.
+    /// </summary>
+    internal void TopNavigationKeptDocument() => _navigating = false;
+
     /// <summary>Called by a context when its new document replaced the previous one.</summary>
     internal void DocumentShown(BrowsingContext context)
     {
@@ -1310,6 +1326,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             _publishedDocumentSize = default;
             _interactiveSent = false;
             _completeSent = false;
+            _navigating = false;
         }
 
         if (context == (_focusedContext ?? _top))
