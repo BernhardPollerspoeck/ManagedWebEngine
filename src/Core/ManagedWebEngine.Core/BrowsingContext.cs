@@ -2112,8 +2112,8 @@ internal sealed class BrowsingContext : IDisposable
         }
     }
 
-    /// <summary>TrueType, OpenType and WOFF 1.0; a source without format() is tried. WOFF2 is not supported yet.</summary>
-    private static bool IsSupportedFontFormat(string? format) => format is null or "truetype" or "opentype" or "woff";
+    /// <summary>TrueType, OpenType, WOFF 1.0 and WOFF2; a source without format() is tried.</summary>
+    private static bool IsSupportedFontFormat(string? format) => format is null or "truetype" or "opentype" or "woff" or "woff2";
 
     /// <summary>
     /// The image URLs of the document, each with the first img element that shows it (null for a background only). Each URL
