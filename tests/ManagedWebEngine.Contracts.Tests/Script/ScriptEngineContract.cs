@@ -1378,6 +1378,37 @@ public abstract class ScriptEngineContract
         Assert.Equal([$"Log four waits @{Url}:1"], host.Console);
     }
 
+    // outer() calls the imported env.callback(); spin() loops forever.
+    private static readonly string CallbackBytes = "new Uint8Array([" + string.Join(",", BuildCallbackModule()) + "])";
+
+    private static byte[] BuildCallbackModule()
+    {
+        var builder = new WasmModuleBuilder();
+        var callback = builder.ImportFunction("env", "callback", new WasmFunctionType([], []));
+        builder.AddExportedFunction("outer", new WasmFunctionType([], []), new WasmCode().Call(callback));
+        builder.AddExportedFunction("spin", new WasmFunctionType([], []), new WasmCode().Loop().Br(0).End());
+        return builder.Build();
+    }
+
+    [Fact]
+    public void An_endless_loop_in_WebAssembly_that_a_script_called_from_WebAssembly_started_is_stopped()
+    {
+        // WebAssembly -> imported script -> exported WebAssembly that never ends (emscripten and .NET call back like this).
+        var host = new RecordingHost { Wasm = new WasmCompilerEngine() };
+        var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host)
+        {
+            Document = DocumentWithBody(),
+            Limits = new ScriptLimits { Timeout = TimeSpan.FromSeconds(5), WasmCallTimeout = TimeSpan.FromMilliseconds(500) },
+        });
+        _hosts[realm] = host;
+
+        var result = realm.Evaluate(new ScriptSource(
+            $"const i = new WebAssembly.Instance(new WebAssembly.Module({CallbackBytes}), {{ env: {{ callback: () => i.exports.spin() }} }}); i.exports.outer();", Url));
+
+        Assert.Equal(ScriptErrorKind.Limit, result.Error?.Kind);
+        Assert.Contains("WebAssembly code ran longer than the time limit", result.Error!.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>A realm with a document whose host has the own WebAssembly compiler, or none.</summary>
     private (IScriptRealm Realm, RecordingHost Host) CreateWasmRealm(bool withEngine = true)
     {

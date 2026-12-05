@@ -313,10 +313,9 @@ internal sealed partial class WasmBindings : IDisposable
         {
             _timeLimit.Nested--;
             _timeLimit.Restore(inWasm);
-            if (_wasmDepth > 0 && _callTimeout is { } callTimeout)
+            if (_wasmDepth > 0)
             {
-                var left = callTimeout - _timeLimit.WasmTimeSince(_callWasmMark);
-                _timer.Change(left > TimeSpan.Zero ? left : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+                ArmTimer();
             }
         }
 
@@ -382,11 +381,17 @@ internal sealed partial class WasmBindings : IDisposable
     private T Run<T>(Func<T> call)
     {
         var inWasm = _timeLimit.EnterWasm();
-        if (_wasmDepth++ == 0 && _callTimeout is { } callTimeout)
+        if (_wasmDepth++ == 0)
         {
             _interrupt.Reset();
             _callWasmMark = _timeLimit.WasmMark();
-            _timer.Change(callTimeout, Timeout.InfiniteTimeSpan);
+        }
+
+        // WebAssembly starts running: the outermost call, or a call from a script that WebAssembly called (an import calling
+        // back into an export), whose timer stood still while the script ran. Both count to the outermost call's limit.
+        if (!inWasm)
+        {
+            ArmTimer();
         }
 
         try
@@ -404,8 +409,23 @@ internal sealed partial class WasmBindings : IDisposable
                 _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
                 _interrupt.Reset();
             }
+            else if (!inWasm)
+            {
+                // Back in the script that WebAssembly called: its time is the script's.
+                _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
 
             _timeLimit.Restore(inWasm);
+        }
+    }
+
+    /// <summary>Arms the interrupt with what is left of the outermost call's WebAssembly time.</summary>
+    private void ArmTimer()
+    {
+        if (_callTimeout is { } callTimeout)
+        {
+            var left = callTimeout - _timeLimit.WasmTimeSince(_callWasmMark);
+            _timer.Change(left > TimeSpan.Zero ? left : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
         }
     }
 
