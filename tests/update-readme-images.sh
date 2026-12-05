@@ -30,6 +30,7 @@ gallery=(
   "webgpu/cube.html|webgpu.png|--width 1024 --height 100 --scale 2 --full-page"
   "effects/clip-and-mask.html|clip-and-mask.png|--width 1024 --height 100 --scale 2 --full-page"
   "transforms/3d.html|transforms-3d.png|--width 1024 --height 100 --scale 2 --full-page"
+  "multicol/article.html|multicol.png|--width 1024 --height 100 --scale 2 --full-page"
 )
 
 failed=0

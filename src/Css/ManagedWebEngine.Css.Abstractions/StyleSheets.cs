@@ -244,4 +244,7 @@ public enum PropertyId : ushort
 
     // SVG presentation properties of inline SVG (ticket #1267); opacity, display, visibility and color are above.
     Fill, Stroke, StrokeWidth, StrokeLinecap, StrokeLinejoin, StrokeDasharray, FillOpacity, StrokeOpacity, FillRule,
+    // Multi-column layout (ticket #1241); AngleSharp expands columns and column-rule into these.
+    ColumnCount, ColumnWidth, ColumnFill, ColumnSpan, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
+    BreakBefore, BreakAfter, BreakInside,
 }

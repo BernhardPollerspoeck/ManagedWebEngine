@@ -210,4 +210,7 @@ public enum Keyword : ushort
 
     // SVG stroke-linecap and stroke-linejoin (round, square and none above; fill-rule's nonzero and evenodd too)
     Butt, Miter, Bevel,
+    // multi-column layout: column-fill, break-before, break-after, break-inside (ticket #1241; auto, all, column, left
+    // and right above)
+    Balance, BalanceAll, Avoid, AvoidPage, AvoidColumn, Page, Recto, Verso,
 }

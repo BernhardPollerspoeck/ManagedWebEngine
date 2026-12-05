@@ -382,10 +382,10 @@ public sealed partial class BoxTreeBuilder
 
         BuildContent(element, style, children);
         // A flex or grid item establishes an independent formatting context (CSS Flexbox 1 §4, CSS Grid 1 §6.2), and so does
-        // a float (CSS 2.2 §9.4.1).
+        // a float (CSS 2.2 §9.4.1), and a multi-column container (CSS Multicol 1, 2).
         var establishesBfc = isRoot || inlineLevel || display.Inside != DisplayInside.Flow || style.Float != Float.None
             || parentStyle.Display.Inside is DisplayInside.Flex or DisplayInside.Grid || style.OverflowX != Overflow.Visible || style.OverflowY != Overflow.Visible
-            || IsOutOfFlow(style);
+            || IsOutOfFlow(style) || style.IsMulticolContainer;
         output.Add(CreateBlockContainer(element, style, children, establishesBfc, background));
     }
 

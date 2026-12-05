@@ -50,6 +50,8 @@ internal static partial class StyleComputer
         Dictionary<PropertyId, CssValue>? layerValues = null;
         var outlineWidth = MediumBorder;
         var outlineCurrentColor = true;
+        var columnRuleWidth = MediumBorder;
+        var columnRuleCurrentColor = true;
 
         foreach (var (property, value) in values)
         {
@@ -93,6 +95,14 @@ internal static partial class StyleComputer
                 else if (property == PropertyId.OutlineColor)
                 {
                     outlineCurrentColor = !fromParent;
+                }
+                else if (property == PropertyId.ColumnRuleWidth)
+                {
+                    columnRuleWidth = fromParent ? parentStyle.ColumnRuleWidth : MediumBorder;
+                }
+                else if (property == PropertyId.ColumnRuleColor)
+                {
+                    columnRuleCurrentColor = !fromParent;
                 }
 
                 continue;
@@ -176,6 +186,25 @@ internal static partial class StyleComputer
                     }
 
                     break;
+                case PropertyId.ColumnRuleWidth:
+                    if (BorderWidth(value, lengths) is { } rule)
+                    {
+                        columnRuleWidth = rule;
+                    }
+
+                    break;
+                case PropertyId.ColumnRuleColor:
+                    if (value is CssKeyword { Value: Keyword.CurrentColor })
+                    {
+                        columnRuleCurrentColor = true;
+                    }
+                    else if (value is CssColorValue ruleColor)
+                    {
+                        columnRuleCurrentColor = false;
+                        style = style with { ColumnRuleColor = ruleColor.Value };
+                    }
+
+                    break;
                 default:
                     style = Apply(style, property, value, parentStyle, lengths, isPseudo);
                     break;
@@ -221,6 +250,8 @@ internal static partial class StyleComputer
             BackgroundColor = backgroundCurrentColor ? style.Color : style.BackgroundColor,
             OutlineWidth = style.OutlineStyle != OutlineStyle.None ? outlineWidth : 0,
             OutlineColor = outlineCurrentColor ? style.Color : style.OutlineColor,
+            ColumnRuleWidth = Visible(style.ColumnRuleStyle) ? columnRuleWidth : 0,
+            ColumnRuleColor = columnRuleCurrentColor ? style.Color : style.ColumnRuleColor,
         };
 
         if (layerValues is not null)
@@ -494,7 +525,9 @@ internal static partial class StyleComputer
             case PropertyId.RowGap:
                 return Gap(value, lengths) is { } rowGap ? s with { RowGap = rowGap } : s;
             case PropertyId.ColumnGap:
-                return Gap(value, lengths) is { } columnGap ? s with { ColumnGap = columnGap } : s;
+                return Gap(value, lengths) is { } columnGap
+                    ? s with { ColumnGap = columnGap, ColumnGapIsNormal = value is CssKeyword { Value: Keyword.Normal } }
+                    : s;
             // Grid
             case PropertyId.GridTemplateColumns:
                 return GridTemplate(value, lengths) is { } templateColumns ? s with { GridTemplateColumns = templateColumns } : s;
@@ -623,6 +656,28 @@ internal static partial class StyleComputer
                 return Enum<BlendMode>(value) is { } blendMode ? s with { MixBlendMode = blendMode } : s;
             case PropertyId.Isolation:
                 return Enum<Isolation>(value) is { } isolation ? s with { Isolation = isolation } : s;
+            case PropertyId.ColumnCount:
+                return value switch
+                {
+                    CssInteger { Value: > 0 } count => s with { ColumnCount = count.Value },
+                    CssKeyword { Value: Keyword.Auto } => s with { ColumnCount = null },
+                    _ => s,
+                };
+            case PropertyId.ColumnWidth:
+                return value is CssKeyword { Value: Keyword.Auto } ? s with { ColumnWidth = null }
+                    : lengths.Px(value) is { } columnWidth && columnWidth >= 0 ? s with { ColumnWidth = columnWidth } : s;
+            case PropertyId.ColumnFill:
+                return Enum<ColumnFill>(value) is { } columnFill ? s with { ColumnFill = columnFill } : s;
+            case PropertyId.ColumnSpan:
+                return value is CssKeyword { Value: var span and (Keyword.All or Keyword.None) } ? s with { ColumnSpanAll = span == Keyword.All } : s;
+            case PropertyId.ColumnRuleStyle:
+                return Enum<BorderStyle>(value) is { } ruleStyle ? s with { ColumnRuleStyle = ruleStyle } : s;
+            case PropertyId.BreakBefore:
+                return Enum<BreakBetween>(value) is { } breakBefore ? s with { BreakBefore = breakBefore } : s;
+            case PropertyId.BreakAfter:
+                return Enum<BreakBetween>(value) is { } breakAfter ? s with { BreakAfter = breakAfter } : s;
+            case PropertyId.BreakInside:
+                return Enum<BreakInside>(value) is { } breakInside ? s with { BreakInside = breakInside } : s;
             case PropertyId.ContainerType:
                 return value is CssCustomIdent { Value: var containerType } ? s with
                 {
@@ -838,7 +893,7 @@ internal static partial class StyleComputer
         PropertyId.FlexBasis => s with { FlexBasis = source.FlexBasis },
         PropertyId.Order => s with { Order = source.Order },
         PropertyId.RowGap => s with { RowGap = source.RowGap },
-        PropertyId.ColumnGap => s with { ColumnGap = source.ColumnGap },
+        PropertyId.ColumnGap => s with { ColumnGap = source.ColumnGap, ColumnGapIsNormal = source.ColumnGapIsNormal },
         PropertyId.GridTemplateColumns => s with { GridTemplateColumns = source.GridTemplateColumns },
         PropertyId.GridTemplateRows => s with { GridTemplateRows = source.GridTemplateRows },
         PropertyId.GridTemplateAreas => s with { GridTemplateAreas = source.GridTemplateAreas },
@@ -898,6 +953,16 @@ internal static partial class StyleComputer
         PropertyId.BackdropFilter => s with { BackdropFilter = source.BackdropFilter },
         PropertyId.MixBlendMode => s with { MixBlendMode = source.MixBlendMode },
         PropertyId.Isolation => s with { Isolation = source.Isolation },
+        PropertyId.ColumnCount => s with { ColumnCount = source.ColumnCount },
+        PropertyId.ColumnWidth => s with { ColumnWidth = source.ColumnWidth },
+        PropertyId.ColumnFill => s with { ColumnFill = source.ColumnFill },
+        PropertyId.ColumnSpan => s with { ColumnSpanAll = source.ColumnSpanAll },
+        PropertyId.ColumnRuleWidth => s with { ColumnRuleWidth = source.ColumnRuleWidth },
+        PropertyId.ColumnRuleStyle => s with { ColumnRuleStyle = source.ColumnRuleStyle },
+        PropertyId.ColumnRuleColor => s with { ColumnRuleColor = source.ColumnRuleColor },
+        PropertyId.BreakBefore => s with { BreakBefore = source.BreakBefore },
+        PropertyId.BreakAfter => s with { BreakAfter = source.BreakAfter },
+        PropertyId.BreakInside => s with { BreakInside = source.BreakInside },
         PropertyId.ContainerType => s with { ContainerType = source.ContainerType },
         PropertyId.ContainerName => s with { ContainerName = source.ContainerName },
         PropertyId.Fill => s with { Fill = source.Fill },

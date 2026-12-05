@@ -42,6 +42,28 @@ public abstract class PaintPhaseContract
     }
 
     [Fact]
+    public void Column_rules_are_painted_after_the_border_and_before_the_descendants()
+    {
+        var style = Block(Red) with { ColumnRuleStyle = BorderStyle.Dashed, ColumnRuleColor = Blue, ColumnRuleWidth = 2 };
+        var child = Box(new Point(10, 10), new Size(20, 20), Block(Green));
+        var root = Box(default, new Size(100, 50), style, [child]);
+        root = new BoxFragment(root.Offset, root.Size, root.Box, root.Style, root.Border, root.Padding, root.Children, false, null)
+        {
+            ColumnRules = [new Rect(49, 0, 2, 50)],
+        };
+
+        var items = Build(root);
+
+        var side = new BorderSide(Blue, BorderLineStyle.Dashed);
+        Assert.Equal<DisplayItem>(
+        [
+            new FillRect(new Rect(0, 0, 100, 50), Red),
+            new DrawBorder(new Rect(49, 0, 2, 50), new Edges(0, 0, 0, 2), side, side, side, side, default),
+            new FillRect(new Rect(10, 10, 20, 20), Green),
+        ], items);
+    }
+
+    [Fact]
     public void Viewport_origin_is_subtracted()
     {
         var root = Box(new Point(0, 0), new Size(100, 500), Block(Red));

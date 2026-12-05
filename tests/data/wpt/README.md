@@ -10,7 +10,7 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `css/css-backgrounds`, `css/css-values`, `css/css-text-decor`, `css/css-nesting`, `css/css-conditional/container-queries`,
   (#1237, same commit) `css/css-lists`, `css/css-content`,
   `css/css-masking` (#1239, with its SVG reftests and testharness.js pages; the runner takes only `.html`, `.htm`, `.xht`
-  and `.xhtml` pages), and `css/css-transforms` (#1240).
+  and `.xhtml` pages), `css/css-transforms` (#1240), and `css/css-multicol` (#1241, same commit).
 - Copied, unchanged and at their upstream paths: every reftest of these directories (a page with `<link rel=match>` or
   `<link rel=mismatch>`) whose page and whole reference chain contain no `<script>` and no testharness.js, its
   references, and the files they use (style sheets, images, fonts found in `href`, `src`, `url()` and `@import`,
@@ -75,6 +75,17 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `crashtests/` folders), and `idlharness.any.js` (listed in `needs-javascript.txt`); also the two `.svg` reftests,
   which the runner does not take. Filters that point at an SVG `<filter>` with `url()` are out of scope in the engine:
   those tests are here but expected to fail.
+- Multi-column layout (#1241), at the same commit: `css/css-multicol`, selected as `css/filter-effects` above (its
+  reftests, also those in `table/`, with their reference chains, its testharness.js tests in `parsing/`, `animation/` and
+  the top folder, all of `support/`, and the files they name in `href`, `src`, `url()` and `@import`, recursively). The
+  files they name outside it were here already (`css/reference/`, `css/support/*-testcommon.js`,
+  `/resources/check-layout-th.js`, `fonts/ahem.css`). Left out as above: tentative (with the tentative reference
+  `reference/subpixel-column-rule-width-ref.tentative.html`), `-crash` and `-print` tests with their references, the
+  `crashtests/` folder, the paged-media test `moz-multicol3-column-balancing-break-inside-avoid-1` (`flags: paged`,
+  `@page`), the unused `multicol-red.png`, `META.yml` and `WEB_FEATURES.yml`. The directory has no `.sub.`, `-manual`,
+  `.any.js` or `.window.js` tests. `invalid.jpg`, which `multicol-on-broken-image-alt-text.html` names, is missing on
+  purpose (a broken image). Its reftests run in every run, its testharness.js pages in the nightly run of every page
+  (`--wpt-testharness-all`).
 - Nesting and container queries (#1242), at the same commit: every file of `css/css-nesting/` and
   `css/css-conditional/container-queries/` (reftests, testharness.js pages, their references and support files), left out
   as above (tentative, `.sub.`, `-manual`, `-print`, `-crash` and the `crashtests/` folders), with the files they name

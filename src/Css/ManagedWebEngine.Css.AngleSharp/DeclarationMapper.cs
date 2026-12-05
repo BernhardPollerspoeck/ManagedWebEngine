@@ -175,6 +175,16 @@ internal static partial class DeclarationMapper
         ["fill-opacity"] = PropertyId.FillOpacity,
         ["stroke-opacity"] = PropertyId.StrokeOpacity,
         ["fill-rule"] = PropertyId.FillRule,
+        ["column-count"] = PropertyId.ColumnCount,
+        ["column-width"] = PropertyId.ColumnWidth,
+        ["column-fill"] = PropertyId.ColumnFill,
+        ["column-span"] = PropertyId.ColumnSpan,
+        ["column-rule-width"] = PropertyId.ColumnRuleWidth,
+        ["column-rule-style"] = PropertyId.ColumnRuleStyle,
+        ["column-rule-color"] = PropertyId.ColumnRuleColor,
+        ["break-before"] = PropertyId.BreakBefore,
+        ["break-after"] = PropertyId.BreakAfter,
+        ["break-inside"] = PropertyId.BreakInside,
     };
 
     private static readonly HashSet<PropertyId> GridTrackProperties =
@@ -217,7 +227,7 @@ internal static partial class DeclarationMapper
         PropertyId.BorderTopLeftRadius, PropertyId.BorderTopRightRadius, PropertyId.BorderBottomRightRadius,
         PropertyId.BorderBottomLeftRadius, PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
         PropertyId.BorderSpacing,
-        PropertyId.OutlineWidth, PropertyId.OutlineOffset,
+        PropertyId.OutlineWidth, PropertyId.OutlineOffset, PropertyId.ColumnWidth, PropertyId.ColumnRuleWidth,
     ];
 
     public static DeclarationBlock Map(ICssStyleDeclaration style, Url baseUrl)
@@ -427,7 +437,7 @@ internal static partial class DeclarationMapper
             case PropertyId.OutlineColor when text.Equals("invert", StringComparison.OrdinalIgnoreCase):
                 return new CssKeyword(Keyword.CurrentColor);
             case PropertyId.Color or PropertyId.BackgroundColor or PropertyId.TextDecorationColor or PropertyId.OutlineColor
-                or PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor:
+                or PropertyId.ColumnRuleColor or PropertyId.BorderTopColor or PropertyId.BorderRightColor or PropertyId.BorderBottomColor or PropertyId.BorderLeftColor:
                 return MapColor(text, raw);
             case PropertyId.PointerEvents:
                 // CSS UI 4 has auto and none; the SVG values (visiblePainted, fill, stroke, all, ...) are treated as auto.
@@ -496,6 +506,22 @@ internal static partial class DeclarationMapper
                 return MapKeyword(text) is { Value: Keyword.Visible or Keyword.Hidden } visibility ? visibility : null;
             case PropertyId.FontFeatureSettings:
                 return MapFeatureSettings(text);
+            case PropertyId.ColumnCount:
+                // A positive integer or auto (CSS Multicol 1, 3.2).
+                return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
+                    ? count > 0 ? new CssInteger(count) : null
+                    : MapKeyword(text) is { Value: Keyword.Auto } countAuto ? countAuto : null;
+            case PropertyId.ColumnWidth when MapKeyword(text) is { } columnWidthKeyword:
+                return columnWidthKeyword.Value == Keyword.Auto ? columnWidthKeyword : null;
+            case PropertyId.ColumnFill:
+                return MapKeyword(text) is { Value: Keyword.Auto or Keyword.Balance or Keyword.BalanceAll } fill ? fill : null;
+            case PropertyId.ColumnSpan:
+                return MapKeyword(text) is { Value: Keyword.None or Keyword.All } span ? span : null;
+            case PropertyId.BreakBefore or PropertyId.BreakAfter:
+                return MapKeyword(text) is { Value: Keyword.Auto or Keyword.Avoid or Keyword.AvoidPage or Keyword.Page or Keyword.Left
+                    or Keyword.Right or Keyword.Recto or Keyword.Verso or Keyword.AvoidColumn or Keyword.Column } breakBetween ? breakBetween : null;
+            case PropertyId.BreakInside:
+                return MapKeyword(text) is { Value: Keyword.Auto or Keyword.Avoid or Keyword.AvoidPage or Keyword.AvoidColumn } breakInside ? breakInside : null;
             case PropertyId.ZIndex or PropertyId.Order:
                 return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var integer)
                     ? new CssInteger(integer)
