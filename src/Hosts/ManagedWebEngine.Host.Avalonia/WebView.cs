@@ -104,7 +104,33 @@ public sealed class WebView : Control
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
         Core.EngineMessageReceived += (_, e) => EngineMessageReceived?.Invoke(this, e);
+        // Without a handler of the view's own the download is cancelled, as in the core.
+        Core.DownloadRequested += (_, e) =>
+        {
+            if (DownloadRequested is { } requested)
+            {
+                requested.Invoke(this, e);
+            }
+            else
+            {
+                e.Download.Cancel();
+            }
+        };
+        Core.DownloadProgressChanged += (_, e) => DownloadProgressChanged?.Invoke(this, e);
+        Core.DownloadCompleted += (_, e) => DownloadCompleted?.Invoke(this, e);
     }
+
+    /// <summary>
+    /// The page offers a file for download (#1272): accept it with a target stream or path (e.g. after a save dialog), or
+    /// cancel it; without a handler the view cancels it. The page stays on its document.
+    /// </summary>
+    public event EventHandler<WebViewDownloadRequestedEventArgs>? DownloadRequested;
+
+    /// <summary>Bytes of an accepted download were written.</summary>
+    public event EventHandler<WebViewDownloadEventArgs>? DownloadProgressChanged;
+
+    /// <summary>A download ended: completed, failed or cancelled.</summary>
+    public event EventHandler<WebViewDownloadEventArgs>? DownloadCompleted;
 
     /// <summary>A navigation of the view started.</summary>
     public event EventHandler<WebViewNavigationEventArgs>? NavigationStarted;

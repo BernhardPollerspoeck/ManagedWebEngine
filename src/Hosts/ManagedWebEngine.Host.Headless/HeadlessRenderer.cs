@@ -110,6 +110,12 @@ public static class HeadlessRenderer
                 case EngineFault fault:
                     return new HeadlessRenderResult($"Engine fault: {fault.Message}", PngWritten: false);
 
+                // A file to save, not a page (#1272): nothing to render; the download is not saved.
+                case DownloadStarted download:
+                    await connection.SendAsync(new CancelDownload(page, download.Download), cancellationToken);
+                    return new HeadlessRenderResult($"the URL is a download ({download.SuggestedFileName}, {download.MimeType}).",
+                        PngWritten: false);
+
                 case ConsoleMessage line:
                     console?.Invoke(line);
                     break;

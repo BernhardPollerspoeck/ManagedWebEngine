@@ -47,6 +47,22 @@ internal sealed class CdpBrowser : IAsyncDisposable
 
     public long NextId() => Interlocked.Increment(ref _nextId);
 
+    /// <summary>
+    /// Browser.setDownloadBehavior (#1272): "allow" saves a download under its suggested name, "allowAndName" under its guid
+    /// (as Playwright asks), both into the folder; anything else, and no call, refuses downloads. The client that set it gets
+    /// Browser.downloadWillBegin and Browser.downloadProgress.
+    /// </summary>
+    public (string Behavior, string? Path, CdpClient Client)? DownloadBehavior { get; set; }
+
+    /// <summary>Sends a Browser domain event of a download to the client that set the download behavior.</summary>
+    public void EmitDownloadEvent(string method, JsonObject parameters)
+    {
+        lock (Gate)
+        {
+            DownloadBehavior?.Client.SendEvent(method, parameters, sessionId: null);
+        }
+    }
+
     public void Start() => _pump = PumpAsync(_stopping.Token);
 
     public void Close() => _closed.TrySetResult();

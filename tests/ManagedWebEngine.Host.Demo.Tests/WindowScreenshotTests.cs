@@ -13,7 +13,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
 /// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
-/// the start page links (screenshots/demo/webgpu-sample.png).
+/// the start page links (screenshots/demo/webgpu-sample.png), and a finished download's line below the page
+/// (screenshots/demo/download.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -423,6 +424,44 @@ public sealed class WindowScreenshotTests
         Assert.True(new FileInfo(result.File).Length > 0);
         Assert.True(result.Lines.Contains("webgl2-sample: drawn") || result.Lines.Contains("webgl2-sample: not available"),
             string.Join("\n", result.Lines));
+    }
+
+    [Fact]
+    public async Task A_download_is_saved_where_the_person_chose_and_shows_its_line_below_the_page()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"mwe-demo-{Guid.NewGuid():N}.zip");
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            string? offered = null;
+            window.ChooseDownloadPath = download =>
+            {
+                offered = download.SuggestedFileName;
+                return Task.FromResult<string?>(path);
+            };
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+
+            // A data: URL of a type the engine does not show: a download, the start page stays.
+            view.Navigate("data:application/zip;base64," + Convert.ToBase64String(new byte[3000]));
+            RunUntil(window, () => window.DownloadLine.Contains("done", StringComparison.Ordinal) && !view.IsLoading);
+            Assert.Equal("download", offered);
+            Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
+            Assert.False(view.CanGoBack);
+
+            var file = Save(window, "download.png");
+            var line = window.DownloadLine;
+            window.Close();
+            return (File: file, Line: line, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.Equal($"{Path.GetFileName(path)} – done, 2.9 KB", result.Line);
+        Assert.Equal(3000, new FileInfo(path).Length);
+        File.Delete(path);
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)

@@ -59,4 +59,23 @@ public sealed class PlaywrightTests : IAsyncLifetime
         var png = PngReader.Read(screenshot);
         Assert.Equal((320, 240), (png.Width, png.Height));
     }
+
+    [Fact]
+    public async Task Playwright_waits_for_a_download_and_reads_the_saved_file()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_folder, "download.html"), """
+            <!DOCTYPE html><title>Downloads</title>
+            <a id="dl" download="hello.txt" href="data:text/plain,hello%20download" style="display:block;width:160px;height:40px">Save</a>
+            """, TestContext.Current.CancellationToken);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{_server.Port}");
+        var page = await Assert.Single(browser.Contexts).NewPageAsync();
+        await page.GotoAsync(new Uri(Path.Combine(_folder, "download.html")).AbsoluteUri);
+
+        var download = await page.RunAndWaitForDownloadAsync(() => page.ClickAsync("#dl"));
+
+        Assert.Equal("hello.txt", download.SuggestedFilename);
+        Assert.Equal("hello download", await File.ReadAllTextAsync(await download.PathAsync(), TestContext.Current.CancellationToken));
+        Assert.Equal("Downloads", await page.TitleAsync());
+    }
 }
