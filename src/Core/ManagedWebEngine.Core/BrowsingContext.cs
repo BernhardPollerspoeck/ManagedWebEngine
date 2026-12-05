@@ -1076,6 +1076,7 @@ internal sealed class BrowsingContext : IDisposable
 
         // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
         // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
+        document.ReadyState = DocumentReadyState.Loading;
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _scriptsReady = true;
@@ -1083,6 +1084,7 @@ internal sealed class BrowsingContext : IDisposable
         // The media elements of the parsed document start their resource selection, so the listeners its scripts added hear
         // every event; their loads do not delay the load event (#1202).
         _page.Media.Discover(this, document);
+        SetReadyState(document, DocumentReadyState.Interactive);
         FireLoadEvent(document, new Event("DOMContentLoaded") { Bubbles = true, IsTrusted = true });
         _page.RequestFrame();
 
@@ -1090,6 +1092,7 @@ internal sealed class BrowsingContext : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
 
         LoadsDone = true;
+        SetReadyState(document, DocumentReadyState.Complete);
         if (document.DefaultView is { } window)
         {
             FireLoadEvent(window, new Event("load") { IsTrusted = true });
@@ -1172,6 +1175,13 @@ internal sealed class BrowsingContext : IDisposable
     /// Fires DOMContentLoaded (at the document, after the deferred scripts) or load (at the window, after every load of the
     /// document), then runs the microtasks the listeners queued.
     /// </summary>
+    /// <summary>Updates the document's readiness and fires readystatechange at it (HTML "update the current document readiness").</summary>
+    private void SetReadyState(Document document, DocumentReadyState state)
+    {
+        document.ReadyState = state;
+        FireLoadEvent(document, new Event("readystatechange") { IsTrusted = true });
+    }
+
     private void FireLoadEvent(EventTarget target, Event @event)
     {
         target.DispatchEvent(@event);
@@ -1223,8 +1233,8 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         var importMap = _importMap;
-        var blocking = new List<Task<ScriptSource?>>();
-        var deferred = new List<(Task<ScriptSource?> Fetch, bool Module, bool Inline)>();
+        var blocking = new List<(Task<ScriptSource?> Fetch, Element Element)>();
+        var deferred = new List<(Task<ScriptSource?> Fetch, Element Element, bool Module, bool Inline)>();
         var asynchronous = new List<Task>();
         ScriptRunner Runner() => EnsureScripts()!;
 
@@ -1277,7 +1287,7 @@ internal sealed class BrowsingContext : IDisposable
                 fetch = Task.FromResult<ScriptSource?>(new ScriptSource(text, document.Url.Href));
                 if (!module)
                 {
-                    blocking.Add(fetch);
+                    blocking.Add((fetch, element));
                     continue;
                 }
             }
@@ -1301,25 +1311,25 @@ internal sealed class BrowsingContext : IDisposable
             // Module scripts are deferred unless async; for classic scripts, defer counts only with src.
             if (element.HasAttribute("async"))
             {
-                asynchronous.Add(RunWhenFetchedAsync(scripts, fetch, module, inline, document, cancellationToken));
+                asynchronous.Add(RunWhenFetchedAsync(scripts, fetch, element, module, inline, document, cancellationToken));
             }
             else if (module || element.HasAttribute("defer"))
             {
-                deferred.Add((fetch, module, inline));
+                deferred.Add((fetch, element, module, inline));
             }
             else
             {
-                blocking.Add(fetch);
+                blocking.Add((fetch, element));
             }
         }
 
-        foreach (var (fetch, module, inline) in blocking.Select(fetch => (fetch, false, false)).Concat(deferred))
+        foreach (var (fetch, element, module, inline) in blocking.Select(script => (script.Fetch, script.Element, false, false)).Concat(deferred))
         {
             var source = await fetch;
             cancellationToken.ThrowIfCancellationRequested();
             if (source is not null && Document == document)
             {
-                RunScript(_scripts, source, module, inline);
+                RunScript(_scripts, source, element, module, inline);
             }
         }
 
@@ -1339,27 +1349,47 @@ internal sealed class BrowsingContext : IDisposable
         return false;
     }
 
-    private static void RunScript(ScriptRunner? scripts, ScriptSource source, bool module, bool inline)
+    /// <summary>
+    /// Runs a script of the document; a classic script is the document's currentScript while it runs, a module script never
+    /// is (HTML "execute the script element").
+    /// </summary>
+    private static void RunScript(ScriptRunner? scripts, ScriptSource source, Element element, bool module, bool inline)
     {
         if (module)
         {
             scripts?.RunModule(source, inline);
+            return;
         }
-        else
+
+        var document = element.OwnerDocument;
+        var previous = document?.CurrentScript;
+        if (document is not null)
+        {
+            document.CurrentScript = element;
+        }
+
+        try
         {
             scripts?.Run(source);
         }
+        finally
+        {
+            if (document is not null)
+            {
+                document.CurrentScript = previous;
+            }
+        }
     }
 
-    private async Task RunWhenFetchedAsync(ScriptRunner scripts, Task<ScriptSource?> fetch, bool module, bool inline, Document document,
-        CancellationToken cancellationToken)
+    private async Task RunWhenFetchedAsync(ScriptRunner scripts, Task<ScriptSource?> fetch, Element element, bool module, bool inline,
+        Document document, CancellationToken cancellationToken)
     {
         // An inline async module script does not run during the collection: it runs as a task of its own, like a fetch that arrived.
         await Task.Yield();
         var source = await fetch;
         if (source is not null && !cancellationToken.IsCancellationRequested && Document == document)
         {
-            RunScript(scripts, source, module, inline);
+            RunScript(scripts, source, element, module, inline);
         }
     }
 

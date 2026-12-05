@@ -43,6 +43,29 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Classic_scripts_see_themselves_as_currentScript_and_the_ready_state_follows_the_phases()
+    {
+        // Blazor's blazor.webassembly.js starts only when document.currentScript is set (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script id="inline">console.log('inline ' + document.currentScript.id + ' ' + document.readyState)</script>
+                <script id="external" src="external.js"></script>
+                <script type="module">console.log('module ' + document.currentScript)</script>
+                <script>
+                document.addEventListener('readystatechange', () => console.log('state ' + document.readyState + ' ' + document.currentScript));
+                </script>
+                """),
+            ["external.js"] = Js("console.log('external ' + document.currentScript.getAttribute('src'))"),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "state complete null" });
+
+        Assert.Equal(["inline inline loading", "external external.js", "module null", "state interactive null", "state complete null"],
+            Texts(messages));
+    }
+
+    [Fact]
     public async Task Syntax_and_runtime_errors_are_console_errors_and_later_scripts_still_run()
     {
         var site = new Site

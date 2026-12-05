@@ -25,6 +25,13 @@ internal sealed partial class DomBindings
         Accessor(document, "inputEncoding", t => This<Document>(t).CharacterSet);
         Accessor(document, "contentType", t => This<Document>(t).ContentType);
         Accessor(document, "compatMode", t => This<Document>(t).Mode == DocumentMode.Quirks ? "BackCompat" : "CSS1Compat");
+        Accessor(document, "readyState", t => This<Document>(t).ReadyState switch
+        {
+            DocumentReadyState.Loading => "loading",
+            DocumentReadyState.Interactive => "interactive",
+            _ => "complete",
+        });
+        Accessor(document, "currentScript", t => Wrap(This<Document>(t).CurrentScript));
         Accessor(document, "defaultView", t => This<Document>(t) == Document ? Engine.Global : JsValue.Null);
 
         Method(document, "createElement", 1, (t, args) =>

@@ -1,0 +1,6 @@
+<Project>
+  <!-- The template's own package versions, not the repository's central ones (see Directory.Build.props). -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>
