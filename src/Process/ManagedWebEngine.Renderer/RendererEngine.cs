@@ -8,6 +8,7 @@ using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Images.Svg;
 using ManagedWebEngine.Ipc;
+using ManagedWebEngine.Wasm.Compiler;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Flex;
@@ -73,6 +74,8 @@ internal static class RendererEngine
             Compositor = new LayerCompositor(paint),
             Canvas = new SkiaCanvas2DBackend(),
             WebGl = gpu is not null ? gpu : WebGlBackend.TryCreate(),
+            // WebAssembly (#1253): compiled in the renderer's own process, as the scripts that use it run there.
+            Wasm = new WasmCompilerEngine(),
             // A sandboxed renderer keeps no driver of its own: without the GPU process it has no WebGPU.
             Gpu = gpu is not null ? gpu : filesThroughNetwork ? null : new WgpuGpu(),
             Images = new SkiaImageDecoder(),

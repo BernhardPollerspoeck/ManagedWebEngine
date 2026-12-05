@@ -128,6 +128,13 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   and in `eventsource/dedicated-worker/` the pages `eventsource-close`, `eventsource-close2`, `eventsource-onmessage`,
   `eventsource-onopen`, `eventsource-prototype` and `eventsource-url` with their scripts. Their pages run in the nightly
   run of every page (`--wpt-testharness-all`), not in the default one.
+- WebAssembly (#1253), at the same commit: all of `wasm/jsapi/` and `wasm/webapi/` (tests, their helper scripts such as
+  `wasm/jsapi/wasm-module-builder.js` and `assertions.js`, and the `.wasm` resources) except the WPT server's Python
+  handlers. Their `.any.js` tests with a window variant run through the generated wrapper pages of #1249 (below) in the
+  nightly run of every page; the static server serves `.wasm` as `application/wasm`. The tentative and `.sub.` ones
+  (JS Promise Integration, ESM integration, the type reflection and GC proposals, `origin.sub.any.js`) are left out as
+  above and listed in `needs-javascript.txt`. The `.headers` files that give some resources a wrong or no MIME type are
+  wptserve's, so those subtests fail here.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.

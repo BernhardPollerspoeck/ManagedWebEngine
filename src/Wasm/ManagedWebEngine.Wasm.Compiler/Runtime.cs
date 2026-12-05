@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -5,32 +6,37 @@ using System.Runtime.Intrinsics;
 namespace ManagedWebEngine.Wasm.Compiler;
 
 /// <summary>
-/// A linear memory in native memory (so it may grow beyond 2 GiB up to the 4 GiB of a 32-bit memory). Compiled code reads
-/// <see cref="Base"/> and <see cref="Length"/> on every access and checks the bounds before it touches a byte.
+/// A linear memory in a pinned managed array (#1253): the JS API's <c>Memory.buffer</c> is an ArrayBuffer over the same array,
+/// so a memory reaches at most <see cref="MaximumPages"/> pages (just under 2 GiB, the largest array .NET allows). Compiled code
+/// reads <see cref="Base"/> and <see cref="Length"/> on every access and checks the bounds before it touches a byte. Growing
+/// allocates a new array and copies; the old one stays as it was (a JS buffer on it is detached by the binding).
 /// </summary>
 internal sealed unsafe class Memory : IWasmMemory
 {
+    /// <summary>The most pages a memory can have here: whole pages that fit into the largest managed array.</summary>
+    internal static readonly uint MaximumPages = (uint)(System.Array.MaxLength / WasmMemoryType.PageSize);
+
     private readonly ulong _maximumPages;
 
     public Memory(WasmMemoryType type)
     {
         Type = type;
-        _maximumPages = Math.Min(type.Limits.Maximum ?? WasmMemoryType.MaximumPages, WasmMemoryType.MaximumPages);
-        var length = checked((long)type.Limits.Minimum * WasmMemoryType.PageSize);
-        Base = (byte*)NativeMemory.AllocZeroed((nuint)Math.Max(length, 1));
-        Length = length;
-        GC.AddMemoryPressure(Math.Max(length, 1));
-    }
+        _maximumPages = Math.Min(type.Limits.Maximum ?? WasmMemoryType.MaximumPages, MaximumPages);
+        if (type.Limits.Minimum > MaximumPages)
+        {
+            throw new OutOfMemoryException($"A memory of {type.Limits.Minimum} pages exceeds the {MaximumPages} pages this engine supports.");
+        }
 
-    ~Memory()
-    {
-        NativeMemory.Free(Base);
-        GC.RemoveMemoryPressure(Math.Max(Length, 1));
+        var length = checked((long)type.Limits.Minimum * WasmMemoryType.PageSize);
+        Attach(GC.AllocateArray<byte>((int)length, pinned: true));
     }
 
     internal byte* Base;
 
     internal long Length;
+
+    /// <summary>The memory's bytes; a pinned array on the pinned object heap, so <see cref="Base"/> never moves.</summary>
+    public byte[] Bytes { get; private set; } = [];
 
     public WasmMemoryType Type { get; }
 
@@ -57,17 +63,22 @@ internal sealed unsafe class Memory : IWasmMemory
         var length = (long)pages * WasmMemoryType.PageSize;
         try
         {
-            var grown = (byte*)NativeMemory.Realloc(Base, (nuint)length);
-            NativeMemory.Clear(grown + Length, (nuint)(length - Length));
-            GC.AddMemoryPressure(length - Math.Max(Length, 1));
-            Base = grown;
-            Length = length;
+            var grown = GC.AllocateArray<byte>((int)length, pinned: true);
+            Bytes.CopyTo(grown, 0);
+            Attach(grown);
             return (long)old;
         }
         catch (OutOfMemoryException)
         {
             return -1;
         }
+    }
+
+    private void Attach(byte[] bytes)
+    {
+        Bytes = bytes;
+        Base = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(bytes));
+        Length = bytes.LongLength;
     }
 
     public Span<byte> GetSpan(long offset, int length)

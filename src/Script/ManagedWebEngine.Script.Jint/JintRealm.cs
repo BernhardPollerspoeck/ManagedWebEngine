@@ -48,6 +48,11 @@ internal sealed partial class JintRealm : IScriptRealm
     private readonly MessagingBindings? _messaging;
     private readonly GpuBindings? _gpu;
     private readonly CryptoBindings? _crypto;
+    private readonly WasmBindings? _wasm;
+
+    // The realm's time limit and when the outermost running evaluation or callback started (for WebAssembly's interrupt).
+    private readonly TimeSpan? _timeout;
+    private long _callStarted;
     private readonly bool _isWorker;
 
     public JintRealm(ScriptRealmOptions options)
@@ -56,6 +61,7 @@ internal sealed partial class JintRealm : IScriptRealm
         _documentUrl = options.DocumentUrl;
         var limits = options.Limits;
         _isWorker = options.Worker is not null;
+        _timeout = limits.Timeout;
         _engine = new Engine(engineOptions =>
         {
             engineOptions.EnableModules(new HostModuleLoader(this));
@@ -120,6 +126,12 @@ internal sealed partial class JintRealm : IScriptRealm
             _crypto = new CryptoBindings(_engine, options.SecureContext);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, worker);
         }
+
+        // WebAssembly in window and worker realms (#1253); no WebAssembly global without the host's engine.
+        if (_bindings is not null && _host.Wasm is { } wasm)
+        {
+            _wasm = new WasmBindings(_engine, _host, wasm, TimeLeft);
+        }
     }
 
     public ScriptResult Evaluate(ScriptSource source)
@@ -128,6 +140,7 @@ internal sealed partial class JintRealm : IScriptRealm
         _bindings?.Entering(0);
         // Jint has no line offset option: leading line breaks move every reported position by the offset.
         var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
+        Started();
         _depth++;
         try
         {
@@ -164,6 +177,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _baseUrls[key] = baseUrl;
         }
 
+        Started();
         _depth++;
         try
         {
@@ -190,6 +204,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
 
         _bindings?.Entering(jint.Microtask);
+        Started();
         _depth++;
         try
         {
@@ -231,6 +246,7 @@ internal sealed partial class JintRealm : IScriptRealm
     private JsValue CallListener(JsValue function, JsValue thisValue, JsValue[] arguments)
     {
         var outermost = _depth == 0;
+        Started();
         _depth++;
         try
         {
@@ -273,6 +289,7 @@ internal sealed partial class JintRealm : IScriptRealm
     {
         // The page's WebGPU devices go with its realm (#1219).
         _gpu?.Dispose();
+        _wasm?.Dispose();
         FailPendingPromises();
         _handles.Clear();
         _engine.Dispose();
@@ -390,6 +407,20 @@ internal sealed partial class JintRealm : IScriptRealm
 
     private ClrFunction Function(string name, Func<JsValue, JsValue[], JsValue> body) => new(_engine, name, body);
 
+    /// <summary>Notes the start of an evaluation or callback the host started (not of one inside another).</summary>
+    private void Started()
+    {
+        if (_depth == 0)
+        {
+            _callStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+    }
+
+    /// <summary>The time left of the running evaluation's or callback's time limit; null without a time limit.</summary>
+    private TimeSpan? TimeLeft() => _timeout is { } timeout
+        ? TimeSpan.FromTicks(Math.Max(0, (timeout - System.Diagnostics.Stopwatch.GetElapsedTime(_callStarted)).Ticks))
+        : null;
+
     private PropertyDescriptor Method(string name, Func<JsValue, JsValue[], JsValue> body) =>
         new(new ClrFunction(_engine, name, body), writable: true, enumerable: true, configurable: true);
 
@@ -402,7 +433,7 @@ internal sealed partial class JintRealm : IScriptRealm
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
                 or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl
-                or MediaBindings.SourceUrl or CryptoBindings.SourceUrl))
+                or MediaBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }

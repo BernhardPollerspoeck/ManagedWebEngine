@@ -27,8 +27,8 @@ public interface IWasmFunction : IWasmExtern
 }
 
 /// <summary>
-/// A linear memory. Its bytes live outside the managed heap; every access by WebAssembly code is bounds-checked. A span
-/// handed out stays valid only until the memory grows.
+/// A linear memory. Its bytes live in a pinned managed array (<see cref="Bytes"/>, #1253), so a memory has at most just under
+/// 2 GiB; every access by WebAssembly code is bounds-checked. A span handed out stays valid only until the memory grows.
 /// </summary>
 public interface IWasmMemory : IWasmExtern
 {
@@ -45,6 +45,13 @@ public interface IWasmMemory : IWasmExtern
 
     /// <summary>The bytes from <paramref name="offset"/> on; throws <see cref="ArgumentOutOfRangeException"/> outside the memory.</summary>
     Span<byte> GetSpan(long offset, int length);
+
+    /// <summary>
+    /// The memory's bytes themselves, exactly <see cref="Length"/> long (the JS API's <c>Memory.buffer</c> is an ArrayBuffer over
+    /// this array, not a copy). Growing replaces the array with a new, longer one; the old one keeps its old contents and is
+    /// no longer the memory.
+    /// </summary>
+    byte[] Bytes => throw new NotSupportedException("This memory does not expose its bytes.");
 }
 
 /// <summary>A table of references.</summary>

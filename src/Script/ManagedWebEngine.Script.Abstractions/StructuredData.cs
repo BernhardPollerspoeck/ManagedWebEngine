@@ -108,6 +108,15 @@ public sealed class ClonedCryptoKey(string type, bool extractable, object? algor
 }
 
 /// <summary>
+/// A <c>WebAssembly.Module</c> (#1253): the compiled module itself, which is immutable and shared by the realms it is posted
+/// to (a worker instantiates the same module without compiling it again). It never leaves the process: storing it fails.
+/// </summary>
+public sealed class ClonedWasmModule(ManagedWebEngine.Wasm.IWasmModule module)
+{
+    public ManagedWebEngine.Wasm.IWasmModule Module { get; } = module;
+}
+
+/// <summary>
 /// One end of a message channel (a MessagePort, or the implicit port of a worker), kept by the host and opaque to the realm.
 /// Every member is thread-safe.
 /// </summary>
