@@ -152,6 +152,10 @@ internal sealed partial class DomBindings
     {
         // Own properties of the global object: Jint's global scope does not look through its prototype chain for bare names.
         var window = Engine.Global;
+        // The frame tree (#1287): the number of iframes (replaceable, as in browsers) and the embedding iframe element.
+        Accessor(window, "length", _ => Host.FrameCount, (_, value) =>
+            window.DefineOwnProperty("length", new PropertyDescriptor(value, writable: true, enumerable: true, configurable: true)));
+        Accessor(window, "frameElement", _ => Wrap(Host.FrameElement));
         Accessor(window, "innerWidth", _ => Host.GetViewport().InnerWidth);
         Accessor(window, "innerHeight", _ => Host.GetViewport().InnerHeight);
         Accessor(window, "outerWidth", _ => Host.GetViewport().InnerWidth);

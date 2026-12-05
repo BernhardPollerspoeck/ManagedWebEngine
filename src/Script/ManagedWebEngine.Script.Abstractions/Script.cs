@@ -788,6 +788,25 @@ public interface IScriptHost
     /// </summary>
     IScriptWindow? OwnWindow => null;
 
+    /// <summary>
+    /// <c>window.parent</c> (#1287): the window of the document that embeds this one. The realm's own window (<see cref="OwnWindow"/>)
+    /// for a top-level document, the realm itself where the host has no windows (null); in a frame a window the realm sees through
+    /// the restricted proxy of <see cref="IScriptWindow"/>: the documents of different frames live in realms of their own.
+    /// </summary>
+    IScriptWindow? ParentWindow => OwnWindow;
+
+    /// <summary><c>window.top</c> (#1287): the top-level window of the frame tree; as <see cref="ParentWindow"/>, the realm's own window for a top-level document.</summary>
+    IScriptWindow? TopWindow => OwnWindow;
+
+    /// <summary><c>window.length</c> and <c>frames.length</c> (#1287): the number of iframes of the document.</summary>
+    int FrameCount => 0;
+
+    /// <summary>
+    /// <c>window.frameElement</c> (#1287): the &lt;iframe&gt; element that embeds this document, when the document around it is
+    /// of the same origin; null for a top-level document, a cross-origin frame and a host without frames.
+    /// </summary>
+    Element? FrameElement => null;
+
     /// <summary><c>window.opener</c>: the window that opened this one; null for none, after noopener or after <see cref="DisownOpener"/>.</summary>
     IScriptWindow? Opener => null;
 
@@ -857,6 +876,15 @@ public interface IScriptWindow
 
     /// <summary>The window's own opener as this realm sees it; null for none.</summary>
     IScriptWindow? Opener { get; }
+
+    /// <summary>
+    /// <c>parent</c> of the window as this realm sees it (#1287): the window of the document around it, null for the window itself
+    /// (a top-level window, or one the host does not link to a frame tree).
+    /// </summary>
+    IScriptWindow? Parent => null;
+
+    /// <summary><c>top</c> of the window (#1287): the top-level window of its frame tree; null for the window itself.</summary>
+    IScriptWindow? Top => null;
 
     /// <summary><c>close()</c>: asks the host to close the window, if a script may close it (it was opened by a script).</summary>
     void Close();

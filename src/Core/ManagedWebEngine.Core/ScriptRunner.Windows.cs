@@ -1,3 +1,4 @@
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script;
@@ -14,6 +15,7 @@ internal sealed partial class ScriptRunner
     private readonly Dictionary<WindowHandle, ScriptWindow> _windows = [];
     private (ScriptCallback Callback, SynchronizationContext? Context)? _windowListener;
     private FrameWindow? _frameWindow;
+    private readonly Dictionary<BrowsingContext, ContextWindow> _contextWindows = [];
 
     /// <summary>The page's window, for a top-level document; null in a frame and in a worker.</summary>
     private WindowHandle? OwnHandle => _context is { IsTop: true } context ? context.Page.Window : null;
@@ -53,6 +55,27 @@ internal sealed partial class ScriptRunner
 
     // A frame's own window (the realm itself; frames have no WindowProxy of their parent, see contracts.md 9.79).
     IScriptWindow? IScriptHost.OwnWindow => OwnHandle is { } own ? Wrap(own) : _context is null ? null : _frameWindow ??= new FrameWindow(this);
+
+    // The frame tree (#1287): every document has a realm of its own, so a frame sees its parent and the top-level window only as
+    // restricted windows (name, closed, location, postMessage; no document), same-origin or not. A top-level document, and a frame
+    // whose parent lives in another renderer (site isolation: it is the top of its own page there), gets its own window.
+    IScriptWindow? IScriptHost.ParentWindow =>
+        _context is not { } context ? null
+        : context.Parent is not { } parent ? ((IScriptHost)this).OwnWindow
+        : parent.IsTop ? Wrap(context.Page.Window)
+        : ContextWindowOf(parent);
+
+    IScriptWindow? IScriptHost.TopWindow =>
+        _context is not { } context ? null
+        : context.IsTop ? ((IScriptHost)this).OwnWindow
+        : Wrap(context.Page.Window);
+
+    int IScriptHost.FrameCount => _context?.Children.Count ?? 0;
+
+    Element? IScriptHost.FrameElement =>
+        _context is { Parent.Document: { } parentDocument, Container: { } container } && parentDocument.Origin.IsSameOrigin(_document.Origin)
+            ? container
+            : null;
 
     IScriptWindow? IScriptHost.Opener => Wrap(OwnHandle?.Opener);
 
@@ -123,6 +146,16 @@ internal sealed partial class ScriptRunner
         return window;
     }
 
+    private IScriptWindow ContextWindowOf(BrowsingContext target)
+    {
+        if (!_contextWindows.TryGetValue(target, out var window))
+        {
+            _contextWindows[target] = window = new ContextWindow(this, target);
+        }
+
+        return window;
+    }
+
     /// <summary>A frame's own window: <c>window.open(url, '_self')</c> and <c>postMessage</c> to itself.</summary>
     private sealed class FrameWindow(ScriptRunner runner) : IScriptWindow
     {
@@ -145,6 +178,45 @@ internal sealed partial class ScriptRunner
             if (targetOrigin == "*" || targetOrigin == origin)
             {
                 runner.DeliverWindowMessage(data, origin, this);
+            }
+        }
+    }
+
+    /// <summary>An ancestor frame of this runner's frame, below the top-level window: <c>window.parent</c> of a frame two levels down.</summary>
+    private sealed class ContextWindow(ScriptRunner runner, BrowsingContext target) : IScriptWindow
+    {
+        public bool Closed => runner._disposed || target.Document is null;
+
+        public string Name => target.Name;
+
+        public IScriptWindow? Opener => null;
+
+        public IScriptWindow? Parent => target.Parent is not { } parent ? null : parent.IsTop ? runner.Wrap(target.Page.Window) : runner.ContextWindowOf(parent);
+
+        public IScriptWindow? Top => runner.Wrap(target.Page.Window);
+
+        public void Close()
+        {
+            // A frame is no window a script may close.
+        }
+
+        public void Navigate(string url) => _ = NavigateLaterAsync(url);
+
+        private async Task NavigateLaterAsync(string url)
+        {
+            await Task.Yield();
+            target.Navigate(default, url, revalidate: false);
+        }
+
+        public void PostMessage(StructuredData data, string targetOrigin)
+        {
+            if (target.Scripts is { } scripts && target.Document is { } document)
+            {
+                var origin = document.Origin.Serialize();
+                if (targetOrigin == "*" || targetOrigin == origin)
+                {
+                    scripts.DeliverWindowMessage(data, runner._document.Origin.Serialize(), null);
+                }
             }
         }
     }
