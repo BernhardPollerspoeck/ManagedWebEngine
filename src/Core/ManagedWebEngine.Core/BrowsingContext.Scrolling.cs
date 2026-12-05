@@ -42,7 +42,8 @@ internal sealed partial class BrowsingContext
     /// </summary>
     public bool UserScrollBy(ScrollContainer? container, Point delta)
     {
-        if (Document is null)
+        // Nothing to move this way (a vertical wheel over a carousel): the scroll chains on, the carousel does not snap.
+        if (Document is null || delta == default)
         {
             return false;
         }
