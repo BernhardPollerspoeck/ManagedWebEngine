@@ -79,6 +79,20 @@ public sealed record SetUserAgentMaskTest(PageId Page, bool Enabled) : HostMessa
 /// </summary>
 public sealed record ShowUserAgentMaskWarning(PageId Page) : HostMessage(Page);
 
+/// <summary>
+/// The host's answer to <see cref="JavaScriptDialogRequested"/> with the same RequestId (#1271): Accepted is OK (alert, confirm,
+/// prompt) or Leave (beforeunload), false is Cancel or Stay; Text is the text a prompt returns (null: the dialog's default text).
+/// Until it arrives the calling script and the page's other tasks wait. An unknown RequestId is ignored.
+/// </summary>
+public sealed record JavaScriptDialogClosed(PageId Page, long RequestId, bool Accepted, string? Text = null) : HostMessage(Page);
+
+/// <summary>
+/// The host wants to close the page (#1271): the engine fires <c>beforeunload</c> first and answers with
+/// <see cref="CloseAllowed"/>, after which the host sends <see cref="ClosePage"/>, or with <see cref="CloseCancelled"/> when the
+/// page asked to stay and the person chose Stay. <see cref="ClosePage"/> alone closes the page without asking.
+/// </summary>
+public sealed record RequestClose(PageId Page) : HostMessage(Page);
+
 /// <summary>Navigates to the current URL again; a document loaded by a POST is posted again with the same body.</summary>
 public sealed record Reload(PageId Page, NavigationId Navigation) : HostMessage(Page);
 
@@ -319,6 +333,25 @@ public sealed record UserAgentMaskActive(PageId Page, string Site, string MaskUs
 /// own identity. The shown document is not loaded again.
 /// </summary>
 public sealed record UserAgentMaskEnded(PageId Page, string Site) : EngineMessage(Page);
+
+/// <summary>
+/// A script of the page called <c>alert</c>, <c>confirm</c> or <c>prompt</c>, or the page asked to stay in its
+/// <c>beforeunload</c> (#1271). The script, and every other task of the page, waits until the host answers with
+/// <see cref="JavaScriptDialogClosed"/> and the same RequestId; the last frame stays. Message is the text to show (for
+/// BeforeUnload empty: browsers show their own text), DefaultText the prompt's default (null for the other kinds), Origin the
+/// serialized origin of the calling document (the dialog's title).
+/// </summary>
+public sealed record JavaScriptDialogRequested(PageId Page, long RequestId, JavaScriptDialogKind Kind, string Message,
+    string? DefaultText, string Origin) : EngineMessage(Page);
+
+/// <summary>The kind of a <see cref="JavaScriptDialogRequested"/>.</summary>
+public enum JavaScriptDialogKind : byte { Alert, Confirm, Prompt, BeforeUnload }
+
+/// <summary>The answer to <see cref="RequestClose"/>: the page may be closed; the host sends <see cref="ClosePage"/>.</summary>
+public sealed record CloseAllowed(PageId Page) : EngineMessage(Page);
+
+/// <summary>The answer to <see cref="RequestClose"/>: the page asked to stay and the person chose Stay; it stays open.</summary>
+public sealed record CloseCancelled(PageId Page) : EngineMessage(Page);
 
 /// <summary>What the host's URL check found at a URL the engine blocked.</summary>
 public enum UrlThreat : byte { Malware, Phishing, UnwantedSoftware }

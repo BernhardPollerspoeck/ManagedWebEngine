@@ -71,6 +71,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _id = id;
         ServiceWorkers = serviceWorkers;
         Debugging = new DebugHost(this);
+        ScriptDialogs = new ScriptDialogHost(this);
         Proxy = ToProxyRoute(proxy);
         Services = services;
         _connection = connection;
@@ -291,6 +292,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void Key(KeyInput key)
     {
+        if (key.Action == KeyAction.Down)
+        {
+            NoteUserActivation();
+        }
+
         if (ToFocusedRemoteFrame(key))
         {
             return;
@@ -493,6 +499,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void Pointer(PointerInput pointer)
     {
+        if (pointer.Action == PointerAction.Down)
+        {
+            NoteUserActivation();
+        }
+
         if (InspectPointer(pointer))
         {
             return;
@@ -878,17 +889,39 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         };
 
-    /// <summary>Starts a navigation; <paramref name="request"/> carries the method and body of a POST (null: GET).</summary>
-    public void Navigate(NavigationId navigation, string url, DocumentRequest? request = null) =>
-        Navigate(navigation, url, revalidate: false, request);
+    /// <summary>
+    /// Starts a navigation; <paramref name="request"/> carries the method and body of a POST (null: GET). The shown document's
+    /// <c>beforeunload</c> may keep it (<see cref="MayLeave"/>): the navigation then fails as cancelled before it started.
+    /// </summary>
+    public void Navigate(NavigationId navigation, string url, DocumentRequest? request = null)
+    {
+        if (!MayLeave())
+        {
+            Publish(new NavigationFailed(_id, navigation, url, NavigationError.Cancelled, StayMessage));
+            return;
+        }
 
-    /// <summary>Navigates to the current URL again; its loads revalidate what the HTTP cache holds, and a POST is sent again.</summary>
+        Navigate(navigation, url, revalidate: false, request);
+    }
+
+    /// <summary>
+    /// Navigates to the current URL again; its loads revalidate what the HTTP cache holds, and a POST is sent again. The shown
+    /// document's <c>beforeunload</c> may keep it, as for <see cref="Navigate(NavigationId, string, DocumentRequest?)"/>.
+    /// </summary>
     public void Reload(NavigationId navigation)
     {
-        if (_top.CurrentUrl is { } url)
+        if (_top.CurrentUrl is not { } url)
         {
-            Navigate(navigation, url, revalidate: true, _top.CurrentRequest);
+            return;
         }
+
+        if (!MayLeave())
+        {
+            Publish(new NavigationFailed(_id, navigation, url, NavigationError.Cancelled, StayMessage));
+            return;
+        }
+
+        Navigate(navigation, url, revalidate: true, _top.CurrentRequest);
     }
 
     private void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request)

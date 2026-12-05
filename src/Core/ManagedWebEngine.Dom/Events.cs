@@ -412,6 +412,15 @@ public class PopStateEvent(string type) : Event(type)
     public string? State { get; init; }
 }
 
+/// <summary>
+/// <c>beforeunload</c> (#1271), fired at the window before the document is left: a canceled event or a non-empty ReturnValue
+/// asks the person whether to leave.
+/// </summary>
+public class BeforeUnloadEvent(string type) : Event(type)
+{
+    public string ReturnValue { get; set; } = string.Empty;
+}
+
 /// <summary><c>hashchange</c>: the document's URL before and after a fragment navigation.</summary>
 public class HashChangeEvent(string type) : Event(type)
 {

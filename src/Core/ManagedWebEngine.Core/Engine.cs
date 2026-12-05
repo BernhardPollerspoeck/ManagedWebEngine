@@ -22,6 +22,9 @@ internal sealed class Engine : IAsyncDisposable
     // The debugger side of every page, reached from the host's thread while a page is paused (Page.Debugger.cs).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, Page.DebugHost> _debugHosts = [];
 
+    // The script dialogs of every page, answered from the host's thread while the engine thread waits (Page.Dialogs.cs).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, Page.ScriptDialogHost> _dialogHosts = [];
+
     public Engine(EngineServices services, InProcessConnection connection)
     {
         Services = services;
@@ -44,6 +47,11 @@ internal sealed class Engine : IAsyncDisposable
             return;
         }
 
+        if (_dialogHosts.TryGetValue(message.Page, out var dialogHost) && dialogHost.TryDeliver(message))
+        {
+            return;
+        }
+
         _thread.Post(() => Handle(message));
     }
 
@@ -52,6 +60,11 @@ internal sealed class Engine : IAsyncDisposable
         foreach (var debugHost in _debugHosts.Values)
         {
             debugHost.Abort();
+        }
+
+        foreach (var dialogHost in _dialogHosts.Values)
+        {
+            dialogHost.Abort();
         }
 
         _thread.Post(() =>
@@ -77,11 +90,13 @@ internal sealed class Engine : IAsyncDisposable
                 var created = _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy,
                     Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers);
                 _debugHosts[create.Page] = created.Debugging;
+                _dialogHosts[create.Page] = created.ScriptDialogs;
                 _connection.Publish(new PageCreated(create.Page));
                 break;
 
             case ClosePage close when _pages.Remove(close.Page, out var closed):
                 _debugHosts.TryRemove(close.Page, out _);
+                _dialogHosts.TryRemove(close.Page, out _);
                 closed.Dispose();
                 break;
 
@@ -102,6 +117,14 @@ internal sealed class Engine : IAsyncDisposable
 
             case Reload reload when _pages.TryGetValue(reload.Page, out var page):
                 page.Reload(reload.Navigation);
+                break;
+
+            case RequestClose request when _pages.TryGetValue(request.Page, out var page):
+                _connection.Publish(page.MayLeave() ? new CloseAllowed(request.Page) : new CloseCancelled(request.Page));
+                break;
+
+            case JavaScriptDialogClosed:
+                // An answer to a dialog that is no longer open.
                 break;
 
             case Stop stop when _pages.TryGetValue(stop.Page, out var page):

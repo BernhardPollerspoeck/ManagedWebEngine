@@ -24,7 +24,7 @@ public static class IpcSerializer
         typeof(ContinueToUnsafeUrl), typeof(SetUserAgentMasks), typeof(SetUserAgentMaskTest), typeof(ShowUserAgentMaskWarning),
         typeof(SetNetworkEnabled), typeof(GetResponseBody),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
-        typeof(ResumeScript), typeof(EvaluateOnCallFrame),
+        typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -40,7 +40,8 @@ public static class IpcSerializer
         typeof(UserAgentMaskRequested), typeof(UserAgentMaskActive), typeof(UserAgentMaskEnded),
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
         typeof(ResponseBody), typeof(MediaFullscreenRequested),
-        typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed),
+        typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
+        typeof(CloseAllowed), typeof(CloseCancelled),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -154,6 +155,11 @@ public static class IpcSerializer
 [JsonSerializable(typeof(UserAgentMaskEnded))]
 [JsonSerializable(typeof(UserAgentOptions))]
 [JsonSerializable(typeof(NavigationRequested))]
+[JsonSerializable(typeof(JavaScriptDialogRequested))]
+[JsonSerializable(typeof(JavaScriptDialogClosed))]
+[JsonSerializable(typeof(RequestClose))]
+[JsonSerializable(typeof(CloseAllowed))]
+[JsonSerializable(typeof(CloseCancelled))]
 [JsonSerializable(typeof(HistoryEntryChanged))]
 [JsonSerializable(typeof(HistoryTraversalRequested))]
 [JsonSerializable(typeof(PageText))]
