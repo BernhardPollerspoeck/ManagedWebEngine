@@ -153,9 +153,64 @@ public static class FormValidation
         return Descendants(label).FirstOrDefault(IsLabelable);
     }
 
-    /// <summary>The labels of a labelable element (HTML 4.10.4, labels): the label elements of its tree that label it, in tree order.</summary>
-    public static List<Element> Labels(Element control) =>
-        [.. Descendants(control.GetRootNode()).Where(e => e.IsHtml && e.LocalName == "label" && LabeledControl(e) == control)];
+    /// <summary>
+    /// The labels of a labelable element (HTML 4.10.4, labels): the label elements of its tree that label it, in tree order. One
+    /// walk over the tree: a label with a for attribute labels it when the for names its id and it is the first element with that
+    /// id; a label without one only when it is an ancestor whose first labelable descendant it is.
+    /// </summary>
+    public static List<Element> Labels(Element control)
+    {
+        var labels = new List<Element>();
+        if (!IsLabelable(control))
+        {
+            return labels;
+        }
+
+        var id = control.GetAttribute("id");
+        var firstWithId = false;
+        var seenId = false;
+        foreach (var element in Descendants(control.GetRootNode()))
+        {
+            if (!seenId && id is { Length: > 0 } && element.GetAttribute("id") == id)
+            {
+                seenId = true;
+                firstWithId = element == control;
+            }
+
+            if (!element.IsHtml || element.LocalName != "label")
+            {
+                continue;
+            }
+
+            if (element.GetAttribute("for") is { } target)
+            {
+                if (target.Length > 0 && target == id)
+                {
+                    labels.Add(element);
+                }
+            }
+            else if (IsAncestor(element, control) && Descendants(element).FirstOrDefault(IsLabelable) == control)
+            {
+                labels.Add(element);
+            }
+        }
+
+        // The for labels count only when the control is the first element with the id, which the walk knows only at its end.
+        return firstWithId ? labels : [.. labels.Where(label => label.GetAttribute("for") is null)];
+    }
+
+    private static bool IsAncestor(Element ancestor, Element node)
+    {
+        for (var parent = node.ParentElement; parent is not null; parent = parent.ParentElement)
+        {
+            if (parent == ancestor)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The radio button group (HTML 4.10.5.1.18): radio buttons with the same non-empty name and form owner.</summary>
     public static List<Element> RadioGroup(Element radio)
@@ -248,17 +303,19 @@ public static class FormValidation
     }
 
     /// <summary>
-    /// The validity states the control is in (HTML 4.10.20.3, ValidityState): every constraint it breaks, and
-    /// <see cref="ValidityFlags.CustomError"/> for a custom validity message; none when it is barred from validation.
+    /// The validity states the control is in (HTML 4.10.20.3, ValidityState): <see cref="ValidityFlags.CustomError"/> for a
+    /// custom validity message, whether or not the control is barred (as browsers report it), and every constraint it breaks
+    /// while it is a candidate for constraint validation. Whether it is invalid for checkValidity and submission also needs
+    /// <see cref="WillValidate"/>.
     /// </summary>
     public static ValidityFlags Validity(Element control)
     {
+        var flags = control.CustomValidityMessage.Length > 0 ? ValidityFlags.CustomError : ValidityFlags.None;
         if (!WillValidate(control))
         {
-            return ValidityFlags.None;
+            return flags;
         }
 
-        var flags = control.CustomValidityMessage.Length > 0 ? ValidityFlags.CustomError : ValidityFlags.None;
         foreach (var (flag, _) in Failures(control))
         {
             flags |= flag;

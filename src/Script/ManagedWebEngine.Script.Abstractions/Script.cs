@@ -106,13 +106,13 @@ public interface IScriptRealm : IDisposable
     IScriptDebugger? Debugger => null;
 }
 
+/// <summary>An entry of a form's entry list (HTML 4.10.21.4): its name and value, and for a file input the chosen file (an empty one when none is chosen).</summary>
+public sealed record ScriptFormEntry(string Name, string Value, SelectedFile? File);
+
 /// <summary>
 /// How a value comes back: by value as JSON, or as a handle in an object group (released together); with
 /// <see cref="AwaitPromise"/> a promise is awaited first.
 /// </summary>
-/// <summary>An entry of a form's entry list (HTML 4.10.21.4): its name and value, and for a file input the chosen file (an empty one when none is chosen).</summary>
-public sealed record ScriptFormEntry(string Name, string Value, SelectedFile? File);
-
 public sealed record ScriptValueOptions(bool ReturnByValue = false, bool AwaitPromise = false, string? ObjectGroup = null);
 
 /// <summary>

@@ -204,10 +204,23 @@ internal sealed partial class DomBindings
         });
         Method(form, "reset", 0, (t, _) =>
         {
+            // HTML 4.10.3: a form locked for reset (a reset() inside its own reset listener) does nothing.
             var element = This<Element>(t);
-            if (element.DispatchEvent(new Event("reset") { Bubbles = true, Cancelable = true, IsTrusted = true }))
+            if (!_lockedForReset.Add(element))
             {
-                Host.ResetForm(element);
+                return JsValue.Undefined;
+            }
+
+            try
+            {
+                if (element.DispatchEvent(new Event("reset") { Bubbles = true, Cancelable = true, IsTrusted = true }))
+                {
+                    Host.ResetForm(element);
+                }
+            }
+            finally
+            {
+                _lockedForReset.Remove(element);
             }
 
             return JsValue.Undefined;
@@ -274,13 +287,23 @@ internal sealed partial class DomBindings
             (t, value) => This<Element>(t).SetAttribute("for", TypeConverter.ToString(value)));
     }
 
+    // The forms whose reset() runs now (HTML: locked for reset).
+    private readonly HashSet<Element> _lockedForReset = [];
+
     private Element ThisValidity(JsValue thisObject) =>
         thisObject is ValidityStateWrapper wrapper && wrapper.Bindings == this ? wrapper.Control : throw TypeError("Illegal invocation");
 
-    // The listed elements of the form's tree whose form owner is the form, in tree order (image buttons included, unlike elements).
+    // The listed elements of the form's tree whose form owner is the form, in tree order, without image buttons (as form.elements).
     private static IEnumerable<Element> FormControls(Element form) =>
         FormValidation.Descendants(form.GetRootNode()).Where(e => FormValidation.IsListed(e) && FormValidation.FormOwner(e) == form
             && !(e.LocalName == "input" && FormValidation.InputType(e) == "image"));
+
+    // The submittable elements whose form owner is the form, image buttons included: the controls the submission validates.
+    private static IEnumerable<Element> SubmittableControls(Element form) =>
+        FormValidation.Descendants(form.GetRootNode()).Where(e => FormValidation.IsSubmittable(e) && FormValidation.FormOwner(e) == form);
+
+    // Invalid for checkValidity, reportValidity and submission: a candidate for constraint validation with a validity state.
+    private static bool IsInvalid(Element control) => FormValidation.WillValidate(control) && FormValidation.Validity(control) != ValidityFlags.None;
 
     /// <summary>
     /// namedItem of form.elements (HTML 2.7.2.2): null without a match, the element for one, else a live RadioNodeList of the
@@ -339,7 +362,7 @@ internal sealed partial class DomBindings
     // reportValidity() then shows the message bubble unless the event was canceled.
     private JsValue CheckValidity(Element control, bool report)
     {
-        if (FormValidation.Validity(control) == ValidityFlags.None)
+        if (!IsInvalid(control))
         {
             return true;
         }
@@ -357,7 +380,7 @@ internal sealed partial class DomBindings
     // invalid submittable element of the form; reportValidity() shows the message of the first one whose event was not canceled.
     private JsValue CheckFormValidity(Element form, bool report)
     {
-        var invalid = FormControls(form).Where(e => FormValidation.Validity(e) != ValidityFlags.None).ToList();
+        var invalid = SubmittableControls(form).Where(IsInvalid).ToList();
         var reported = false;
         foreach (var control in invalid)
         {
