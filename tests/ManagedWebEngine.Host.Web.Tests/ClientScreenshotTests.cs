@@ -20,6 +20,9 @@ public sealed class ClientScreenshotTests
         <script>document.getElementById('ua').textContent = navigator.userAgent;</script></body></html>
         """;
 
+    // True once the new tab's start page has committed: its address would otherwise overwrite an address typed before.
+    private const string StartPageCommitted = "() => document.getElementById('address').value.endsWith('StartPage.html')";
+
     // True once the canvas shows the blue link (away from its text) and has the size of its view (the frame after a resize).
     private const string ShowsUaPage = """
         id => {
@@ -58,6 +61,7 @@ public sealed class ClientScreenshotTests
             var errors = new List<string>();
             page.PageError += (_, error) => errors.Add(error);
             await page.GotoAsync(server.Url);
+            await page.WaitForFunctionAsync(StartPageCommitted);
             var url = http.Url("/ua.html");
             await page.FillAsync("#address", url);
             await page.PressAsync("#address", "Enter");
@@ -152,6 +156,7 @@ public sealed class ClientScreenshotTests
         {
             var page = await browser.NewPageAsync(new BrowserNewPageOptions { ViewportSize = new ViewportSize { Width = 1024, Height = 640 } });
             await page.GotoAsync($"http://127.0.0.1:{server.Port}/");
+            await page.WaitForFunctionAsync(StartPageCommitted);
             var opener = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "opener.html")).AbsoluteUri;
             await page.FillAsync("#address", opener);
             await page.PressAsync("#address", "Enter");
