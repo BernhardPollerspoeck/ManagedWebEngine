@@ -599,8 +599,6 @@ public sealed class WebViewCore
             return;
         }
 
-        _historyBefore = before;
-
         OnHistoryChanged();
         if (target.SameDocument && IsPageCreated && !IsCrashed)
         {
@@ -609,6 +607,7 @@ public sealed class WebViewCore
             return;
         }
 
+        _historyBefore = before;
         SendNavigate(target.Entry.Url);
     }
 
