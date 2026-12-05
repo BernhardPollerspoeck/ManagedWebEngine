@@ -652,6 +652,38 @@ internal static partial class StyleComputer
                 return Enum<UserSelect>(value) is { } userSelect ? s with { UserSelect = userSelect } : s;
             case PropertyId.PointerEvents:
                 return Enum<PointerEvents>(value) is { } pointerEvents ? s with { PointerEvents = pointerEvents } : s;
+            case PropertyId.ScrollBehavior:
+                return value is CssCustomIdent { Value: var behavior }
+                    ? s with { ScrollBehavior = behavior == "smooth" ? ScrollBehavior.Smooth : ScrollBehavior.Auto }
+                    : s;
+            case PropertyId.ScrollSnapStop:
+                return value is CssCustomIdent { Value: var stop }
+                    ? s with { ScrollSnapStop = stop == "always" ? ScrollSnapStop.Always : ScrollSnapStop.Normal }
+                    : s;
+            case PropertyId.ScrollSnapType:
+                return value is CssCustomIdent { Value: var snapType } ? SnapType(s, snapType) : s;
+            case PropertyId.ScrollSnapAlign:
+                return value is CssCustomIdent { Value: var align } && align.Split(' ') is [var block, var inline]
+                    && System.Enum.TryParse<ScrollSnapAlign>(block, ignoreCase: true, out var blockAlign)
+                    && System.Enum.TryParse<ScrollSnapAlign>(inline, ignoreCase: true, out var inlineAlign)
+                    ? s with { ScrollSnapAlignBlock = blockAlign, ScrollSnapAlignInline = inlineAlign }
+                    : s;
+            case PropertyId.ScrollPaddingTop:
+                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingTop ? s with { ScrollPaddingTop = scrollPaddingTop } : s;
+            case PropertyId.ScrollPaddingRight:
+                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingRight ? s with { ScrollPaddingRight = scrollPaddingRight } : s;
+            case PropertyId.ScrollPaddingBottom:
+                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingBottom ? s with { ScrollPaddingBottom = scrollPaddingBottom } : s;
+            case PropertyId.ScrollPaddingLeft:
+                return lengths.Lp(value, nonNegative: true) is { } scrollPaddingLeft ? s with { ScrollPaddingLeft = scrollPaddingLeft } : s;
+            case PropertyId.ScrollMarginTop:
+                return lengths.Px(value) is { } scrollMarginTop ? s with { ScrollMarginTop = scrollMarginTop } : s;
+            case PropertyId.ScrollMarginRight:
+                return lengths.Px(value) is { } scrollMarginRight ? s with { ScrollMarginRight = scrollMarginRight } : s;
+            case PropertyId.ScrollMarginBottom:
+                return lengths.Px(value) is { } scrollMarginBottom ? s with { ScrollMarginBottom = scrollMarginBottom } : s;
+            case PropertyId.ScrollMarginLeft:
+                return lengths.Px(value) is { } scrollMarginLeft ? s with { ScrollMarginLeft = scrollMarginLeft } : s;
             case PropertyId.MixBlendMode:
                 return Enum<BlendMode>(value) is { } blendMode ? s with { MixBlendMode = blendMode } : s;
             case PropertyId.Isolation:
@@ -949,6 +981,18 @@ internal static partial class StyleComputer
         PropertyId.Appearance => s with { Appearance = source.Appearance },
         PropertyId.UserSelect => s with { UserSelect = source.UserSelect },
         PropertyId.PointerEvents => s with { PointerEvents = source.PointerEvents },
+        PropertyId.ScrollBehavior => s with { ScrollBehavior = source.ScrollBehavior },
+        PropertyId.ScrollSnapType => s with { ScrollSnapAxis = source.ScrollSnapAxis, ScrollSnapStrictness = source.ScrollSnapStrictness },
+        PropertyId.ScrollSnapAlign => s with { ScrollSnapAlignBlock = source.ScrollSnapAlignBlock, ScrollSnapAlignInline = source.ScrollSnapAlignInline },
+        PropertyId.ScrollSnapStop => s with { ScrollSnapStop = source.ScrollSnapStop },
+        PropertyId.ScrollPaddingTop => s with { ScrollPaddingTop = source.ScrollPaddingTop },
+        PropertyId.ScrollPaddingRight => s with { ScrollPaddingRight = source.ScrollPaddingRight },
+        PropertyId.ScrollPaddingBottom => s with { ScrollPaddingBottom = source.ScrollPaddingBottom },
+        PropertyId.ScrollPaddingLeft => s with { ScrollPaddingLeft = source.ScrollPaddingLeft },
+        PropertyId.ScrollMarginTop => s with { ScrollMarginTop = source.ScrollMarginTop },
+        PropertyId.ScrollMarginRight => s with { ScrollMarginRight = source.ScrollMarginRight },
+        PropertyId.ScrollMarginBottom => s with { ScrollMarginBottom = source.ScrollMarginBottom },
+        PropertyId.ScrollMarginLeft => s with { ScrollMarginLeft = source.ScrollMarginLeft },
         PropertyId.Filter => s with { Filter = source.Filter },
         PropertyId.BackdropFilter => s with { BackdropFilter = source.BackdropFilter },
         PropertyId.MixBlendMode => s with { MixBlendMode = source.MixBlendMode },
@@ -1348,6 +1392,16 @@ internal static partial class StyleComputer
 
         return string.Join(' ', dashes);
     }
+
+    // scroll-snap-type's normalised text: "none", or the axis and the strictness.
+    private static ComputedStyle SnapType(ComputedStyle s, string text) =>
+        text.Split(' ') is [var axis, var strictness] && System.Enum.TryParse<ScrollSnapAxis>(axis, ignoreCase: true, out var snapAxis)
+            ? s with
+            {
+                ScrollSnapAxis = snapAxis,
+                ScrollSnapStrictness = strictness == "mandatory" ? ScrollSnapStrictness.Mandatory : ScrollSnapStrictness.Proximity,
+            }
+            : s with { ScrollSnapAxis = ScrollSnapAxis.None, ScrollSnapStrictness = ScrollSnapStrictness.Proximity };
 
     private static T? Enum<T>(CssValue value)
         where T : struct, System.Enum =>

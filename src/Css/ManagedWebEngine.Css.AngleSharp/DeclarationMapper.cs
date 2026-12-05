@@ -228,6 +228,8 @@ internal static partial class DeclarationMapper
         PropertyId.BorderBottomLeftRadius, PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
         PropertyId.BorderSpacing,
         PropertyId.OutlineWidth, PropertyId.OutlineOffset, PropertyId.ColumnWidth, PropertyId.ColumnRuleWidth,
+        PropertyId.ScrollPaddingTop, PropertyId.ScrollPaddingRight, PropertyId.ScrollPaddingBottom, PropertyId.ScrollPaddingLeft,
+        PropertyId.ScrollMarginTop, PropertyId.ScrollMarginRight, PropertyId.ScrollMarginBottom, PropertyId.ScrollMarginLeft,
     ];
 
     public static DeclarationBlock Map(ICssStyleDeclaration style, Url baseUrl)
@@ -304,7 +306,7 @@ internal static partial class DeclarationMapper
                     continue;
             }
 
-            if (AddMasking(result, name, text, property.IsImportant, baseUrl))
+            if (AddMasking(result, name, text, property.IsImportant, baseUrl) || AddScroll(result, name, text, property.IsImportant, baseUrl))
             {
                 continue;
             }
@@ -385,6 +387,21 @@ internal static partial class DeclarationMapper
             case "container":
                 result.Add(new Declaration(PropertyId.ContainerName, value, important));
                 result.Add(new Declaration(PropertyId.ContainerType, value, important));
+                break;
+            case "scroll-behavior":
+                result.Add(new Declaration(PropertyId.ScrollBehavior, value, important));
+                break;
+            case "scroll-snap-type":
+                result.Add(new Declaration(PropertyId.ScrollSnapType, value, important));
+                break;
+            case "scroll-snap-align":
+                result.Add(new Declaration(PropertyId.ScrollSnapAlign, value, important));
+                break;
+            case "scroll-snap-stop":
+                result.Add(new Declaration(PropertyId.ScrollSnapStop, value, important));
+                break;
+            case var scrollBox when ScrollBoxProperties.TryGetValue(scrollBox, out var sides):
+                result.AddRange(sides.Select(side => new Declaration(side, value, important)));
                 break;
             default:
                 if (Properties.TryGetValue(name, out var id) || AnimationProperties.TryGetValue(name, out id) || MaskProperties.TryGetValue(name, out id))
