@@ -540,9 +540,10 @@ public sealed class WebViewCore
                 UserAgentMaskRequested?.Invoke(this, maskArgs);
                 if (!maskArgs.Cancel)
                 {
-                    // The page shows the warning page for the site: with the site on the list it loads the URL masked.
+                    // The page shows the warning page for the site: with the site on the list it loads the URL masked. The
+                    // list goes to the page even when the site was on it already, or the warning page would stay.
                     _userAgentMasks.Add(requested.Site);
-                    SendUserAgentMasks();
+                    SendUserAgentMasks(always: true);
                 }
 
                 break;
@@ -825,8 +826,11 @@ public sealed class WebViewCore
             return Task.CompletedTask;
         });
 
-    /// <summary>Sends the complete mask list to the page once it exists, when it differs from the one sent last.</summary>
-    private void SendUserAgentMasks()
+    /// <summary>
+    /// Sends the complete mask list to the page once it exists: when it differs from the one sent last, or
+    /// <paramref name="always"/>.
+    /// </summary>
+    private void SendUserAgentMasks(bool always = false)
     {
         if (!IsPageCreated)
         {
@@ -834,7 +838,7 @@ public sealed class WebViewCore
         }
 
         var sites = _userAgentMasks.Sites.ToArray();
-        if (_sentUserAgentMasks is { } sent && sent.SequenceEqual(sites))
+        if (!always && _sentUserAgentMasks is { } sent && sent.SequenceEqual(sites))
         {
             return;
         }

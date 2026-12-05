@@ -63,7 +63,7 @@ internal sealed class MainWindow : Window
         _back.Click += (_, _) => _view.GoBack();
         _forward.Click += (_, _) => _view.GoForward();
         _reload.Click += (_, _) => _view.Reload();
-        ToolTip.SetTip(_notWorking, "Vergleicht die Seite mit einer Testladung als Firefox");
+        ToolTip.SetTip(_notWorking, "Vergleicht die Seite mit einer Testladung als Firefox (nur für Webadressen)");
         _notWorking.Click += (_, _) => OpenSplitView();
         var endMask = new MenuItem { Header = "Maskierung beenden" };
         endMask.Click += (_, _) =>
@@ -143,7 +143,7 @@ internal sealed class MainWindow : Window
             _view.Navigate(start);
         }
 
-        _notWorking.IsEnabled = _view.Source is not null;
+        _notWorking.IsEnabled = HasSite(_view.Source);
         UpdateButtons();
     }
 
@@ -154,10 +154,16 @@ internal sealed class MainWindow : Window
     /// <summary>The split view's test side (the page loaded as Firefox), while the split view is open.</summary>
     internal WebView? TestView => _testView;
 
+    /// <summary>"Maskiert als Firefox" next to the address bar, with its menu "Maskierung beenden".</summary>
+    internal Button MaskIndicator => _masked;
+
+    /// <summary>The hint below the toolbar (after "Geht beides nicht"), or null while it is hidden.</summary>
+    internal string? Notice => _noticeBar.IsVisible ? _notice.Text : null;
+
     /// <summary>"Seite funktioniert nicht?": the current page on the left, a test load of its URL as Firefox on the right.</summary>
     internal void OpenSplitView()
     {
-        if (_testView is not null || _view.Source is not { } url)
+        if (_testView is not null || _view.Source is not { } url || !HasSite(url))
         {
             return;
         }
@@ -170,6 +176,13 @@ internal sealed class MainWindow : Window
         _testHost.Child = _testView;
         SetSplitVisible(true);
     }
+
+    /// <summary>
+    /// Only a web address has a site the engine can mask (an http or https URL); a file or the start page has none, so the
+    /// button stays off there.
+    /// </summary>
+    internal static bool HasSite(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
 
     /// <summary>"Rechts funktioniert": closes the split view; the tab shows the engine's warning page for the site.</summary>
     internal void RightWorks()
@@ -207,7 +220,7 @@ internal sealed class MainWindow : Window
         _ownCaption.IsVisible = open;
         _testCaption.IsVisible = open;
         _splitBar.IsVisible = open;
-        _notWorking.IsEnabled = !open && _view.Source is not null;
+        _notWorking.IsEnabled = !open && HasSite(_view.Source);
     }
 
     private Border CreateSplitBar()
@@ -317,7 +330,7 @@ internal sealed class MainWindow : Window
             _address.Text = _view.Source;
             ShowError(null);
             ShowNotice(null);
-            _notWorking.IsEnabled = _testView is null && _view.Source is not null;
+            _notWorking.IsEnabled = _testView is null && HasSite(_view.Source);
         }
         else if (e.Property == WebView.IsUserAgentMaskedProperty || e.Property == WebView.MaskedSiteProperty)
         {

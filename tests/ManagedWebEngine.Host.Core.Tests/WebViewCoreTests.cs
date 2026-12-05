@@ -530,6 +530,12 @@ public sealed class WebViewCoreTests
         Assert.False(core.IsUserAgentMasked);
         Assert.Null(core.MaskedSite);
         Assert.Equal(["active example.com firefox", "ended example.com firefox"], events);
+
+        // Confirmed again for a site on the list already: the page still gets the list, which loads the warning page's URL.
+        var sent = harness.Engine.Sent.Count;
+        harness.Deliver(new UserAgentMaskRequested(Page, "example.com", "own", "firefox"));
+        Assert.Equal(sent + 1, harness.Engine.Sent.Count);
+        Assert.Equal(new SetUserAgentMasks(Page, [new UserAgentMaskSite("example.com")]), harness.Engine.Sent[^1]);
     }
 
     [Fact]

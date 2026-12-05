@@ -4,6 +4,7 @@ using Avalonia.Input.Platform;
 using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Host.Avalonia;
 
 namespace ManagedWebEngine.Host.Demo.Tests;
@@ -13,8 +14,9 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
 /// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
-/// the start page links (screenshots/demo/webgpu-sample.png), and the split view of "Seite funktioniert nicht?"
-/// (screenshots/demo/split-view.png).
+/// the start page links (screenshots/demo/webgpu-sample.png), and on a local web page the split view of "Seite funktioniert
+/// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
+/// indicator (masked.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -480,38 +482,105 @@ public sealed class WindowScreenshotTests
         Assert.True(new FileInfo(result.File).Length > 0);
     }
 
+    // A page that shows the identity it was sent, so each screenshot shows which side runs as what.
+    private const string IdentityPage = """
+        <!doctype html><html><head><meta charset="utf-8"><title>Probe</title></head>
+        <body style="font-family: sans-serif; margin: 24px">
+        <h1>Probe</h1><p>Diese Seite zeigt die Kennung, die der Browser sendet:</p>
+        <p id="ua" style="font-family: monospace; background: #f1f5f9; padding: 8px"></p>
+        <script>document.getElementById('ua').textContent = navigator.userAgent;</script>
+        </body></html>
+        """;
+
     [Fact]
-    public async Task The_page_does_not_work_button_opens_the_split_view_with_the_test_load_as_firefox_on_the_right()
+    public async Task A_page_that_does_not_work_is_tested_as_firefox_in_the_split_view_and_after_confirming_the_tab_is_masked()
     {
+        await using var server = LocalHttpServer.Respond(_ =>
+            LocalHttpServer.Response("HTTP/1.1 200 OK", IdentityPage, ("Content-Type", "text/html; charset=utf-8")));
+        bool Firefox(ReceivedRequest request) => request.Header("User-Agent")?.Contains("Firefox", StringComparison.Ordinal) == true;
+        int Requests()
+        {
+            lock (server.Received)
+            {
+                return server.Received.Count;
+            }
+        }
+
+        bool LastWasFirefox()
+        {
+            lock (server.Received)
+            {
+                return Firefox(server.Received[^1]);
+            }
+        }
+
         var result = await Session.Dispatch(() =>
         {
             var connection = DemoEngine.Start();
-            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var window = new MainWindow(connection, server.Url("/")) { Width = 1024, Height = 768 };
             var view = window.WebView;
+            // An own list, so the test leaves the process's list to the other tests.
+            view.UserAgentMasks = new UserAgentMaskList();
             window.Show();
             RunUntil(window, () => IsDone(view, 1));
-            Assert.False(view.IsUserAgentMasked);
+            Assert.Equal(1, Requests());
+            Assert.False(LastWasFirefox());
 
-            // Both pages run in the one engine; the right one is the test side.
+            // "Seite funktioniert nicht?": the test load is the first request as Firefox; both pages run in the one engine.
             window.OpenSplitView();
             var test = window.TestView;
             Assert.NotNull(test);
             Assert.True(test.UserAgentMaskTest);
-            Assert.Equal(Program.StartPageUrl, test.Source);
             RunUntil(window, () => IsDone(view, 1) && IsDone(test, 1));
-            Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
-            var file = Save(window, "split-view.png");
+            Assert.Equal(2, Requests());
+            Assert.True(LastWasFirefox());
+            var files = new List<string> { Save(window, "split-view.png") };
 
-            window.CloseSplitView();
+            // "Geht beides nicht": the split view closes and the hint says the cause is in the engine; no warning page.
+            window.NeitherWorks();
+            RunUntil(window, () => window.Notice is not null);
             Assert.Null(window.TestView);
             Assert.Null(test.Parent);
+            Assert.Equal("Probe - ManagedWebEngine Demo", window.Title);
+            files.Add(Save(window, "identity-hint.png"));
+
+            // "Rechts funktioniert": the engine's warning page in the tab, in place of the page.
+            window.OpenSplitView();
+            RunUntil(window, () => IsDone(window.TestView!, 1));
+            window.RightWorks();
+            RunUntil(window, () => view.Title != "Probe" && !view.IsLoading);
+            Assert.NotEqual("Probe", view.Title);
+            Assert.False(view.IsUserAgentMasked);
+
+            // "Als Firefox fortfahren" on the warning page: the view adds the site to the list, the page loads masked.
+            var requests = Requests();
+            _ = view.Core.HandleAsync(new UserAgentMaskRequested(view.Page, "127.0.0.1", "own", "firefox"));
+            RunUntil(window, () => view.IsUserAgentMasked && view.Title == "Probe" && IsDone(view, 1));
+            Assert.Equal("127.0.0.1", view.MaskedSite);
+            Assert.Equal(["127.0.0.1"], view.UserAgentMasks.Sites);
+            Assert.True(Requests() > requests);
+            Assert.True(LastWasFirefox());
+            Assert.True(window.MaskIndicator.IsVisible);
+            window.MaskIndicator.Flyout!.ShowAt(window.MaskIndicator);
+            RunUntil(window, () => window.MaskIndicator.Flyout.IsOpen);
+            files.Add(Save(window, "masked.png"));
+            window.MaskIndicator.Flyout.Hide();
+
+            // "Maskierung beenden": off the list, reloaded with the own identity.
+            requests = Requests();
+            view.EndUserAgentMask("127.0.0.1");
+            RunUntil(window, () => !view.IsUserAgentMasked && Requests() > requests && IsDone(view, 1));
+            Assert.False(view.IsUserAgentMasked);
+            Assert.False(window.MaskIndicator.IsVisible);
+            Assert.Empty(view.UserAgentMasks.Sites);
+            Assert.False(LastWasFirefox());
             window.Close();
-            return (File: file, Connection: connection);
+            return (Files: files, Connection: connection);
         }, TestContext.Current.CancellationToken);
 
         await result.Connection.DisposeAsync();
 
-        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
     }
 
     // Waits for the tree item, expands it and waits until its children (not the placeholder) are there.
