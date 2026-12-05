@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -28,6 +29,7 @@ internal sealed partial class DomBindings
         Accessor(node, "nodeName", t => This<Node>(t).NodeName);
         Accessor(node, "ownerDocument", t => Wrap(This<Node>(t).OwnerDocument));
         Accessor(node, "isConnected", t => This<Node>(t).IsConnected);
+        Accessor(node, "baseURI", t => DocumentBaseUrl(This<Node>(t).NodeDocument));
         Accessor(node, "parentNode", t => Wrap(This<Node>(t).ParentNode));
         Accessor(node, "parentElement", t => Wrap(This<Node>(t).ParentElement));
         Accessor(node, "firstChild", t => Wrap(This<Node>(t).FirstChild));
@@ -88,6 +90,36 @@ internal sealed partial class DomBindings
     }
 
     /// <summary>ParentNode (Document, DocumentFragment, Element): element children, append/prepend and the selector queries.</summary>
+    /// <summary>
+    /// The document base URL (HTML): the href of the first base element with one, in tree order, parsed against the
+    /// document's URL; otherwise the document's URL. Blazor reads it as document.baseURI for its navigation manager.
+    /// </summary>
+    private static string DocumentBaseUrl(Document document)
+    {
+        static Element? FirstBaseWithHref(Element element)
+        {
+            if (element.LocalName == HtmlNames.Base && element.IsHtml && element.HasAttribute("href"))
+            {
+                return element;
+            }
+
+            for (var child = element.FirstElementChild; child is not null; child = child.NextElementSibling)
+            {
+                if (FirstBaseWithHref(child) is { } found)
+                {
+                    return found;
+                }
+            }
+
+            return null;
+        }
+
+        return document.DocumentElement is { } root && FirstBaseWithHref(root) is { } baseElement
+            && Url.TryParse(baseElement.GetAttribute("href")!, document.Url, out var url) && url is not null
+            ? url.Href
+            : document.Url.Href;
+    }
+
     private void DefineParentNode(ObjectInstance prototype)
     {
         Accessor(prototype, "children", t =>
