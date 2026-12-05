@@ -33,6 +33,11 @@ internal static unsafe partial class Ops
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Trap(WasmTrapKind kind) => throw new WasmRuntimeError(kind);
 
+    // call_indirect outside its table: the kind of every table access out of bounds, in the spec tests' wording.
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void UndefinedElement() => throw new WasmRuntimeError(WasmTrapKind.TableOutOfBounds, "undefined element");
+
     /// <summary>throw: the payload arrives boxed (as a function's several results), in the order of the tag's parameters.</summary>
     [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -487,7 +492,7 @@ internal static unsafe partial class Ops
         var elements = t.Elements;
         if ((uint)index >= (uint)elements.Length)
         {
-            Trap(WasmTrapKind.TableOutOfBounds);
+            UndefinedElement();
         }
 
         var function = elements[index] as WasmFunction;
