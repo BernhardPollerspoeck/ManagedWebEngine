@@ -429,7 +429,9 @@ public sealed class WindowScreenshotTests
     [Fact]
     public async Task A_download_is_saved_where_the_person_chose_and_shows_its_line_below_the_page()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"mwe-demo-{Guid.NewGuid():N}.zip");
+        // A fixed name in a folder of its own: the screenshot's line stays the same from run to run.
+        var folder = Directory.CreateTempSubdirectory("mwe-demo-download-").FullName;
+        var path = Path.Combine(folder, "export.zip");
         var result = await Session.Dispatch(() =>
         {
             var connection = DemoEngine.Start();
@@ -459,9 +461,9 @@ public sealed class WindowScreenshotTests
 
         await result.Connection.DisposeAsync();
 
-        Assert.Equal($"{Path.GetFileName(path)} – done, 2.9 KB", result.Line);
+        Assert.Equal("export.zip – done, 2.9 KB", result.Line);
         Assert.Equal(3000, new FileInfo(path).Length);
-        File.Delete(path);
+        Directory.Delete(folder, recursive: true);
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)

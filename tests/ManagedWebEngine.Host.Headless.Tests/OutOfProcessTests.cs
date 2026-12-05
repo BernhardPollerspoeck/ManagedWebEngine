@@ -77,6 +77,66 @@ public sealed class OutOfProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task A_download_arrives_complete_through_the_process_boundary_and_render_reports_it()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        await using var connection = HeadlessEngine.StartOutOfProcess();
+        var page = new PageId(1);
+        var bytes = Enumerable.Range(0, 150_000).Select(i => (byte)(i * 3)).ToArray();
+        var url = "data:application/zip;base64," + Convert.ToBase64String(bytes);
+        await connection.SendAsync(new CreatePage(page, 320, 240, 1), timeout.Token);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), GreenPage()), timeout.Token);
+
+        var received = new MemoryStream();
+        DownloadFinished? finished = null;
+        var navigated = false;
+        await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+        {
+            switch (message)
+            {
+                case EngineFault fault:
+                    Assert.Fail(fault.Message);
+                    break;
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(page, frame.FrameId), timeout.Token);
+                    break;
+                case LoadStateChanged { State: LoadState.Complete } when !navigated:
+                    navigated = true;
+                    await connection.SendAsync(new Navigate(page, new NavigationId(2), url), timeout.Token);
+                    break;
+                case DownloadStarted started:
+                    Assert.Equal(("download", "application/zip", (long?)bytes.Length), (started.SuggestedFileName, started.MimeType, started.TotalBytes));
+                    await connection.SendAsync(new AcceptDownload(page, started.Download), timeout.Token);
+                    break;
+                case DownloadData data:
+                    Assert.InRange(data.Chunk.Length, 1, DownloadData.MaxChunk);
+                    received.Write(data.Chunk);
+                    break;
+                case DownloadFinished done:
+                    finished = done;
+                    break;
+                case NavigationCommitted committed:
+                    Assert.NotEqual(new NavigationId(2), committed.Navigation);
+                    break;
+            }
+
+            if (finished is not null)
+            {
+                break;
+            }
+        }
+
+        Assert.False(finished!.Failed, finished.Reason);
+        Assert.Equal(bytes, received.ToArray());
+
+        var result = await HeadlessRenderer.RenderToPngAsync(url, 320, 240, 1, fullPage: false, Path.Combine(_folder, "zip.png"),
+            timeout.Token, outOfProcess: true);
+        Assert.Equal("the URL is a download (download, application/zip).", result.Error);
+        Assert.False(result.PngWritten);
+    }
+
+    [Fact]
     public async Task Killing_the_renderer_gives_every_page_an_engine_fault_and_later_messages_one_too()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
