@@ -4,7 +4,10 @@
 <meta charset="utf-8">
 <title>Web fonts</title>
 <style>
-  /* Liberation Mono (SIL OFL 1.1, see LiberationMono-LICENSE.txt), as TrueType and as WOFF 1.0. */
+  /*
+    Liberation Mono (SIL OFL 1.1, see LiberationMono-LICENSE.txt), as TrueType, WOFF 1.0 and WOFF2, and its icon subset
+    LiberationMono-Icons.woff2: eight of its symbols mapped to U+E000-E007.
+  */
   @font-face {
     font-family: "Reference Mono";
     src: url(missing.woff2) format("woff2"), url(LiberationMono-Regular.ttf) format("truetype");
@@ -16,12 +19,24 @@
     unicode-range: U+0030-0039;
   }
   @font-face {
+    font-family: "Reference Woff2";
+    src: url(LiberationMono-Regular.woff2) format("woff2"), url(LiberationMono-Regular.woff) format("woff");
+  }
+  @font-face {
+    font-family: "Reference Icons";
+    src: url(LiberationMono-Icons.woff2) format("woff2");
+    unicode-range: U+E000-E0FF;
+  }
+  @font-face {
     font-family: "Broken Font";
     src: url(web-fonts.html) format("truetype");
   }
   body { font-family: sans-serif; font-size: 18px; margin: 24px; }
   .mono { font-family: "Reference Mono", sans-serif; }
   .digits { font-family: "Reference Digits", sans-serif; }
+  .woff2 { font-family: "Reference Woff2", sans-serif; }
+  .icons { font-family: "Reference Icons", sans-serif; }
+  .icons span { font-size: 28px; }
   .broken { font-family: "Broken Font", sans-serif; }
   p { margin: 0 0 16px; }
 </style>
@@ -31,6 +46,8 @@
 <p>This line uses the fallback font (Noto Sans): iiii WWWW 0123456789</p>
 <p class="mono">This line uses the web font from a TTF file: iiii WWWW 0123456789</p>
 <p class="digits">Only the digits use the WOFF web font (unicode-range): iiii WWWW 0123456789</p>
+<p class="woff2">This line uses the WOFF2 web font (listed before the WOFF): iiii WWWW 0123456789</p>
+<p class="icons">Icons from a WOFF2 icon font (private use code points): <span>&#xE000; &#xE001; &#xE002; &#xE003; &#xE004; &#xE005; &#xE006; &#xE007;</span></p>
 <p class="broken">A broken font file is ignored, the fallback stays: iiii WWWW 0123456789</p>
 </body>
 </html>

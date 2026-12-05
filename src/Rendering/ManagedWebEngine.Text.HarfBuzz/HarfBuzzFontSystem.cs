@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Text.HarfBuzz;
 /// Finds fonts by family list, weight and slant: fonts loaded through <see cref="Load"/> first, then the installed system
 /// fonts (found through Skia's font manager), then the embedded default fonts (Noto Sans regular and bold, Noto Sans Mono, Noto Sans
 /// Hebrew and Noto Sans Arabic for fallback).
-/// Font files are TrueType, OpenType or WOFF 1.0. The web fonts of a page live in <see cref="CreatePageFonts"/>.
+/// Font files are TrueType, OpenType, WOFF 1.0 or WOFF2. The web fonts of a page live in <see cref="CreatePageFonts"/>.
 /// The embedded fonts make text render where no font is installed. Thread-safe.
 /// </summary>
 public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
