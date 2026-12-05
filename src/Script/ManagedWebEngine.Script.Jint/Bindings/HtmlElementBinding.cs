@@ -123,7 +123,6 @@ internal sealed partial class DomBindings
         Reflected(HtmlInterface("HTMLOutputElement", "HTMLElement", "output"), ("name", Reflect.Text));
         Reflected(HtmlInterface("HTMLObjectElement", "HTMLElement", "object"), ("name", Reflect.Text));
         Reflected(HtmlInterface("HTMLLabelElement", "HTMLElement", "label"));
-        DefineForms();
         Reflected(HtmlInterface("HTMLScriptElement", "HTMLElement", "script"), ("src", Reflect.Url), ("type", Reflect.Text));
         Reflected(HtmlInterface("HTMLIFrameElement", "HTMLElement", "iframe"),
             ("src", Reflect.Url), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text));
@@ -148,6 +147,7 @@ internal sealed partial class DomBindings
     // fieldset.elements and type; form on the listed elements; labels on the labelable ones; label.control, form and htmlFor;
     // and the constraint validation API (willValidate, validity, validationMessage, setCustomValidity(), checkValidity(),
     // reportValidity()) on the listed elements.
+    // After DefineCollections: HTMLFormControlsCollection and RadioNodeList extend HTMLCollection and NodeList.
     private void DefineForms()
     {
         var controls = Interface("HTMLFormControlsCollection", "HTMLCollection");
