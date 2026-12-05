@@ -131,7 +131,9 @@ internal sealed class PageSurface : FrameworkElement
         if (DomKeyOf(KeyOf(e), Keyboard.Modifiers) is { } key)
         {
             _core.SendKey(new WebViewKeyInput(KeyAction.Down, key, key, ModifiersOf(Keyboard.Modifiers), e.IsRepeat, e.Timestamp));
-            e.Handled = true;
+            // Space stays unhandled: WPF translates only an unhandled key-down into a character (TranslateMessage, then
+            // TextInput), and a focused text field of the page takes the space as that text, as in the Avalonia control.
+            e.Handled = key != " ";
         }
     }
 

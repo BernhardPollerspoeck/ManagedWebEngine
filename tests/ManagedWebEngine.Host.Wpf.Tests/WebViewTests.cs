@@ -171,6 +171,31 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task Typed_text_with_spaces_and_backspace_reach_the_engine_through_the_surface() => Run((view, engine) =>
+    {
+        var surface = view.Surface;
+        var source = new TestPresentationSource();
+
+        // "a b", then Backspace, as WPF raises them: the keys first, the characters as text input after them.
+        Type(surface, "a");
+        var space = KeyDown(surface, source, Key.Space);
+        Type(surface, " ");
+        Type(surface, "b");
+        var backspace = KeyDown(surface, source, Key.Back);
+
+        // Space goes to the engine as a key but stays unhandled: only then does WPF translate the key-down into the space
+        // character, which the page's focused text field inserts. Backspace is the engine's alone.
+        Assert.False(space.Handled);
+        Assert.True(backspace.Handled);
+        Assert.Equal(
+            ["text a", "key  ", "text  ", "text b", "key Backspace"],
+            engine.Sent.Where(m => m is TextInput or KeyInput)
+                .Select(m => m is TextInput text ? $"text {text.Text}" : $"key {((KeyInput)m).Key}"));
+        Assert.All(engine.Sent.OfType<KeyInput>(), key => Assert.Equal(KeyAction.Down, key.Action));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public void Wpf_input_maps_onto_the_core_input_as_in_the_avalonia_control()
     {
         Assert.Equal("Tab", PageSurface.DomKeyOf(Key.Tab, ModifierKeys.None));
@@ -249,6 +274,29 @@ public sealed class WebViewTests
         Assert.Equal("Hello", children[0].GetName());
         Assert.Equal("Help", document.GetChildren()[5].GetName());
     });
+
+    private static KeyEventArgs KeyDown(UIElement target, PresentationSource source, Key key)
+    {
+        var args = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.KeyDownEvent };
+        target.RaiseEvent(args);
+        return args;
+    }
+
+    private static void Type(UIElement target, string text) =>
+        target.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, new TextComposition(InputManager.Current, target, text))
+        {
+            RoutedEvent = TextCompositionManager.TextInputEvent,
+        });
+
+    /// <summary>The presentation source a key event names; the surface is never in a window here.</summary>
+    private sealed class TestPresentationSource : PresentationSource
+    {
+        public override Visual? RootVisual { get; set; }
+
+        public override bool IsDisposed => false;
+
+        protected override CompositionTarget? GetCompositionTargetCore() => null;
+    }
 
     private static AccessibilityNode Node(int id, int parent, int index, string role, string name, AccessibilityStates states = default,
         int level = 0, string value = "") =>
