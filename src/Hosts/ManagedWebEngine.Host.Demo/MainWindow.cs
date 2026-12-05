@@ -11,6 +11,8 @@ namespace ManagedWebEngine.Host.Demo;
 /// <summary>
 /// One window: back, forward, reload, the address bar and a loading indicator above the web view (the page and its
 /// scrollbar). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page; F12 docks the inspector below the page and closes it again.
+/// "Seite funktioniert nicht?" next to the address bar opens the split view (#1275): the page as it is on the left, a test
+/// load with the Firefox identity on the right; "Maskiert als Firefox" shows while the page is masked and ends it.
 /// </summary>
 internal sealed class MainWindow : Window
 {
@@ -30,6 +32,18 @@ internal sealed class MainWindow : Window
     private readonly DevToolsView _devTools = new() { IsVisible = false };
     private readonly GridSplitter _devToolsSplitter = new() { ResizeDirection = GridResizeDirection.Rows, Height = 4, IsVisible = false };
     private readonly Grid _pageArea = new() { RowDefinitions = new RowDefinitions("*,Auto,0") };
+    private readonly PageConnections _pages;
+    private readonly Button _notWorking = new() { Content = "Seite funktioniert nicht?", Margin = new Thickness(4, 0, 0, 0) };
+    private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
+    private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0"), RowDefinitions = new RowDefinitions("Auto,*") };
+    private readonly TextBlock _ownCaption = new() { Text = "Eigene Kennung", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4), IsVisible = false };
+    private readonly TextBlock _testCaption = new() { Text = "Als Firefox (Test)", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4), IsVisible = false };
+    private readonly Border _testHost = new();
+    private readonly Border _splitBar;
+    private readonly TextBlock _notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
+    private readonly Border _noticeBar;
+    private WebView? _testView;
+    private int _nextTestPage = 2;
 
     public MainWindow(IEngineConnection connection, string? startUrl)
     {
@@ -49,6 +63,17 @@ internal sealed class MainWindow : Window
         _back.Click += (_, _) => _view.GoBack();
         _forward.Click += (_, _) => _view.GoForward();
         _reload.Click += (_, _) => _view.Reload();
+        ToolTip.SetTip(_notWorking, "Vergleicht die Seite mit einer Testladung als Firefox");
+        _notWorking.Click += (_, _) => OpenSplitView();
+        var endMask = new MenuItem { Header = "Maskierung beenden" };
+        endMask.Click += (_, _) =>
+        {
+            if (_view.MaskedSite is { } site)
+            {
+                _view.EndUserAgentMask(site);
+            }
+        };
+        _masked.Flyout = new MenuFlyout { Items = { endMask } };
         _address.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
@@ -66,22 +91,40 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(_back, Dock.Left);
         DockPanel.SetDock(_forward, Dock.Left);
         DockPanel.SetDock(_reload, Dock.Left);
-        toolbar.Children.AddRange([_back, _forward, _reload, _address]);
+        DockPanel.SetDock(_notWorking, Dock.Right);
+        DockPanel.SetDock(_masked, Dock.Right);
+        toolbar.Children.AddRange([_back, _forward, _reload, _notWorking, _masked, _address]);
 
         _errorBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xb9, 0x1c, 0x1c)), Child = _error, IsVisible = false };
+        _noticeBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xfe, 0xf3, 0xc7)), Child = _notice, IsVisible = false };
+        _splitBar = CreateSplitBar();
+
+        // The split view: the tab's page on the left, the test side on the right while it is open.
+        var separator = new Border { Background = Brushes.Gray };
+        Grid.SetRow(_view, 1);
+        Grid.SetColumn(separator, 1);
+        Grid.SetRowSpan(separator, 2);
+        Grid.SetColumn(_testCaption, 2);
+        Grid.SetColumn(_testHost, 2);
+        Grid.SetRow(_testHost, 1);
+        _split.Children.AddRange([_ownCaption, _view, separator, _testCaption, _testHost]);
 
         var content = new DockPanel();
         DockPanel.SetDock(toolbar, Dock.Top);
         DockPanel.SetDock(_loading, Dock.Top);
         DockPanel.SetDock(_errorBar, Dock.Top);
+        DockPanel.SetDock(_noticeBar, Dock.Top);
+        DockPanel.SetDock(_splitBar, Dock.Top);
         Grid.SetRow(_devToolsSplitter, 1);
         Grid.SetRow(_devTools, 2);
         _devToolsSplitter.Background = Brushes.Gray;
-        _pageArea.Children.AddRange([_view, _devToolsSplitter, _devTools]);
-        content.Children.AddRange([toolbar, _loading, _errorBar, _pageArea]);
+        _pageArea.Children.AddRange([_split, _devToolsSplitter, _devTools]);
+        content.Children.AddRange([toolbar, _loading, _errorBar, _noticeBar, _splitBar, _pageArea]);
         Content = content;
 
-        _view.Connection = connection;
+        // The tab and the split view's test side are pages of one engine, so they share its cookies.
+        _pages = new PageConnections(connection);
+        _view.Connection = _pages.ForPage(_view.Page);
         _devTools.Connection = connection;
         _devTools.Page = _view.Page;
         // The web view reads the connection; the inspector gets the page's messages from it.
@@ -100,12 +143,102 @@ internal sealed class MainWindow : Window
             _view.Navigate(start);
         }
 
+        _notWorking.IsEnabled = _view.Source is not null;
         UpdateButtons();
     }
 
     internal WebView WebView => _view;
 
     internal DevToolsView DevTools => _devTools;
+
+    /// <summary>The split view's test side (the page loaded as Firefox), while the split view is open.</summary>
+    internal WebView? TestView => _testView;
+
+    /// <summary>"Seite funktioniert nicht?": the current page on the left, a test load of its URL as Firefox on the right.</summary>
+    internal void OpenSplitView()
+    {
+        if (_testView is not null || _view.Source is not { } url)
+        {
+            return;
+        }
+
+        ShowNotice(null);
+        var page = new PageId(_nextTestPage++);
+        _testView = new WebView { Page = page, Connection = _pages.ForPage(page), UserAgentMaskTest = true };
+        _testView.Error += (_, e) => DemoLog.Error($"The test side: {e.Message}", e.Exception);
+        _testView.Navigate(url);
+        _testHost.Child = _testView;
+        SetSplitVisible(true);
+    }
+
+    /// <summary>"Rechts funktioniert": closes the split view; the tab shows the engine's warning page for the site.</summary>
+    internal void RightWorks()
+    {
+        CloseSplitView();
+        _view.ShowUserAgentMaskWarning();
+    }
+
+    /// <summary>"Geht beides nicht": the browser's identity is not the cause, so no warning page; a hint instead.</summary>
+    internal void NeitherWorks()
+    {
+        CloseSplitView();
+        ShowNotice("Geht auch als Firefox nicht: Die Ursache liegt nicht an der Browser-Kennung, sondern in der Engine. Eine Maskierung hilft hier nicht.");
+    }
+
+    /// <summary>Closes the split view and the test side's page.</summary>
+    internal void CloseSplitView()
+    {
+        if (_testView is not { } test)
+        {
+            return;
+        }
+
+        _testView = null;
+        _testHost.Child = null;
+        _ = _pages.Engine.SendAsync(new ClosePage(test.Page)).AsTask();
+        _pages.Release(test.Page);
+        SetSplitVisible(false);
+    }
+
+    private void SetSplitVisible(bool open)
+    {
+        _split.ColumnDefinitions[1].Width = new GridLength(open ? 4 : 0);
+        _split.ColumnDefinitions[2].Width = open ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        _ownCaption.IsVisible = open;
+        _testCaption.IsVisible = open;
+        _splitBar.IsVisible = open;
+        _notWorking.IsEnabled = !open && _view.Source is not null;
+    }
+
+    private Border CreateSplitBar()
+    {
+        var rightWorks = new Button { Content = "Rechts funktioniert", Margin = new Thickness(4, 0, 0, 0) };
+        var neither = new Button { Content = "Geht beides nicht", Margin = new Thickness(4, 0, 0, 0) };
+        var close = new Button { Content = "Schließen", Margin = new Thickness(4, 0, 0, 0) };
+        rightWorks.Click += (_, _) => RightWorks();
+        neither.Click += (_, _) => NeitherWorks();
+        close.Click += (_, _) => CloseSplitView();
+        var question = new TextBlock
+        {
+            Text = "Welche Seite funktioniert? Rechts lädt die Seite mit der Kennung von Firefox.",
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var bar = new DockPanel { Margin = new Thickness(8, 4) };
+        foreach (var button in new[] { close, neither, rightWorks })
+        {
+            DockPanel.SetDock(button, Dock.Right);
+        }
+
+        bar.Children.AddRange([close, neither, rightWorks, question]);
+        return new Border { Background = new SolidColorBrush(Color.FromRgb(0xe0, 0xf2, 0xfe)), Child = bar, IsVisible = false };
+    }
+
+    private void ShowNotice(string? message)
+    {
+        _notice.Text = message;
+        _noticeBar.IsVisible = message is not null;
+    }
 
     /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
     internal void ToggleDevTools()
@@ -183,6 +316,13 @@ internal sealed class MainWindow : Window
         {
             _address.Text = _view.Source;
             ShowError(null);
+            ShowNotice(null);
+            _notWorking.IsEnabled = _testView is null && _view.Source is not null;
+        }
+        else if (e.Property == WebView.IsUserAgentMaskedProperty || e.Property == WebView.MaskedSiteProperty)
+        {
+            _masked.IsVisible = _view.IsUserAgentMasked;
+            ToolTip.SetTip(_masked, _view.MaskedSite is { } site ? $"{site} erhält die Kennung von Firefox" : null);
         }
         else if (e.Property == WebView.TitleProperty)
         {

@@ -13,7 +13,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
 /// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
-/// the start page links (screenshots/demo/webgpu-sample.png).
+/// the start page links (screenshots/demo/webgpu-sample.png), and the split view of "Seite funktioniert nicht?"
+/// (screenshots/demo/split-view.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -470,6 +471,40 @@ public sealed class WindowScreenshotTests
             Assert.False(view.IsCrashed);
             Assert.NotEqual(renderer, connection.GetProcessId(view.Page));
             Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
+            window.Close();
+            return (File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    [Fact]
+    public async Task The_page_does_not_work_button_opens_the_split_view_with_the_test_load_as_firefox_on_the_right()
+    {
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+            Assert.False(view.IsUserAgentMasked);
+
+            // Both pages run in the one engine; the right one is the test side.
+            window.OpenSplitView();
+            var test = window.TestView;
+            Assert.NotNull(test);
+            Assert.True(test.UserAgentMaskTest);
+            Assert.Equal(Program.StartPageUrl, test.Source);
+            RunUntil(window, () => IsDone(view, 1) && IsDone(test, 1));
+            Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
+            var file = Save(window, "split-view.png");
+
+            window.CloseSplitView();
+            Assert.Null(window.TestView);
+            Assert.Null(test.Parent);
             window.Close();
             return (File: file, Connection: connection);
         }, TestContext.Current.CancellationToken);

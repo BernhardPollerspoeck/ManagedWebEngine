@@ -26,4 +26,32 @@ public sealed class MainWindowTests
     [InlineData(5, 4)]
     public void Ctrl_minus_goes_to_the_next_zoom_step_down_to_25_percent(double zoom, double expected) =>
         Assert.Equal(expected, MainWindow.ZoomOut(zoom));
+
+    [Fact]
+    public void The_mask_list_is_read_from_its_file_and_written_on_every_change_so_it_survives_a_restart()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "mwe-masks-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(folder, "UserAgentMasks.json");
+        try
+        {
+            var first = new UserAgentMaskList();
+            DemoEngine.KeepUserAgentMasks(first, file);
+            Assert.Empty(first.Sites);
+            first.Add("example.com");
+            first.Add("other.test");
+            first.Remove("other.test");
+
+            // The next start.
+            var restarted = new UserAgentMaskList();
+            DemoEngine.KeepUserAgentMasks(restarted, file);
+            Assert.Equal(["example.com"], restarted.Sites);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
 }
