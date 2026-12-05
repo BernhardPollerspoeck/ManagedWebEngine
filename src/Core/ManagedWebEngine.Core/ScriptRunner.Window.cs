@@ -444,6 +444,8 @@ internal sealed partial class ScriptRunner
                && _styleEngine.MatchesMedia(rule.Media, new StyleEnvironment(Viewport(), DevicePixelRatio));
     }
 
+    string IScriptHost.ImageCurrentSrc(Element img) => _context?.Page.Images.CurrentSource(img)?.Url.Href ?? string.Empty;
+
     string IScriptHost.DocumentUrl => _document.Url.Href;
 
     void IScriptHost.Reload()

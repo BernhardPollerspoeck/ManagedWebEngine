@@ -606,6 +606,12 @@ public interface IScriptHost
     bool MatchMedia(string query);
 
     /// <summary>
+    /// <c>img.currentSrc</c> (#1290): the absolute URL of the source the img shows, chosen from its src, srcset, sizes and
+    /// picture; the empty string before one was chosen.
+    /// </summary>
+    string ImageCurrentSrc(Element img) => string.Empty;
+
+    /// <summary>
     /// The URL of the document as script sees it in <c>location</c> and <c>document.URL</c>; it changes with
     /// <c>history.pushState</c> and fragment navigations.
     /// </summary>
