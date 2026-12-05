@@ -76,7 +76,6 @@ public sealed class LayoutDispatcher : ILayoutContext
         return space with { AvailableBlockSize = height, IsFixedBlockSize = true, IsContentBlockSize = false };
     }
 
-    /// <summary>The vertical scrollbar gutter of <paramref name="box"/> while the dispatcher lays it out (0 for none).</summary>
     // A vertical block container in a horizontal parent (CSS Writing Modes 4, §7.3): laid out in its logical coordinates,
     // then mapped onto the page. Its inline size (the height) is fit-content in the containing block's height where that is
     // definite, else in the viewport's; its block size (the width) follows its lines unless the parent fixes it.
@@ -110,6 +109,7 @@ public sealed class LayoutDispatcher : ILayoutContext
         return new LayoutResult(VerticalFlow.ToPhysical(result.Fragment, physical.WritingMode));
     }
 
+    /// <summary>The vertical scrollbar gutter of <paramref name="box"/> while the dispatcher lays it out (0 for none).</summary>
     internal float GutterOf(Box box) => _gutters.TryGetValue(box, out var gutter) ? gutter : 0;
 
     /// <summary>

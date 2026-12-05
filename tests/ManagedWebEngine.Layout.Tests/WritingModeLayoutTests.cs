@@ -113,15 +113,19 @@ public sealed class WritingModeLayoutTests
         var div = page.Add(page.Body, "div", VerticalRl with { Height = Px(200) });
         page.AddText(div, "ab日本");
 
-        var list = new PaintPhase().BuildDisplayList(page.Layout(), new Rect(0, 0, 800, 600));
+        var tree = page.Layout();
+        var list = new PaintPhase().BuildDisplayList(tree, new Rect(0, 0, 800, 600));
 
-        var turn = Assert.Single(list.Items.OfType<PushTransform>());
-        Assert.Equal(new Matrix2D(0, 1, -1, 0, 16, 0), turn.Matrix);
-        var runs = list.Items.OfType<DrawGlyphs>().ToList();
+        // The upright characters are shaped as a run of their own (with the font's vertical forms).
+        Assert.Equal(["ab", "日本"], tree.Texts().Select(FragmentQueries.TextOf));
+        var items = list.Items.ToList();
+        Assert.Equal(new Matrix2D(0, 1, -1, 0, 16, 0), items.OfType<PushTransform>().First().Matrix);
+        var runs = items.OfType<DrawGlyphs>().ToList();
         Assert.Equal(2, runs.Count);
         Assert.Equal("ab", new string(runs[0].GlyphIds.Select(g => (char)g).ToArray()));
+        Assert.True(items.IndexOf(runs[0]) < items.IndexOf(items.OfType<PopTransform>().First()));
         Assert.Equal("日本", new string(runs[1].GlyphIds.Select(g => (char)g).ToArray()));
-        Assert.True(list.Items.ToList().IndexOf(runs[1]) > list.Items.ToList().IndexOf(list.Items.OfType<PopTransform>().Single()));
+        Assert.True(items.IndexOf(runs[1]) > items.IndexOf(items.OfType<PopTransform>().Last()));
     }
 
     [Theory]
