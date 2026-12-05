@@ -780,6 +780,11 @@ public sealed record ComputedStyle
     public VerticalAlign VerticalAlign { get; init; }             // keyword or length/percentage; also used by table cells
     public Direction Direction { get; init; }                     // Ltr, Rtl (see Q16)
     public UnicodeBidi UnicodeBidi { get; init; }                 // not inherited; Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext (#1142)
+    public WritingMode WritingMode { get; init; }                 // inherited; HorizontalTb, VerticalRl, VerticalLr, SidewaysRl, SidewaysLr (#1294)
+    public TextOrientation TextOrientation { get; init; }         // inherited; Mixed, Upright, Sideways (#1294)
+    // The flow-relative longhands (margin-inline-start, padding-block-end, inset-inline-start, inline-size, max-block-size, ...)
+    // keep their own PropertyId through the cascade and set their physical property by the element's writing-mode and
+    // direction (WritingModes.Physical, CSS Logical Properties 1 §4); where both are declared, the flow-relative one wins (#1294).
 
     // Backgrounds (M1: one layer)
     public Color BackgroundColor { get; init; }
@@ -1037,7 +1042,8 @@ public abstract class Box
 {
     protected Box(Node? node, ComputedStyle style, BackgroundImage? background = null);
     public Node? Node { get; }                      // null for anonymous boxes
-    public ComputedStyle Style { get; }
+    public ComputedStyle Style { get; internal set; } // layout swaps in the flow-relative style of a vertical writing mode while it
+                                                    // lays the box out, and back afterwards (#1294)
     public BackgroundImage? Background { get; }     // Style.BackgroundImage resolved by the box tree builder through IImageLookup;
                                                     // null if none, loading or broken. Contexts copy it into the BoxFragment.
     public Box? Parent { get; }
@@ -1212,6 +1218,8 @@ public sealed class TextFragment : Fragment
     public ComputedStyle Style { get; }
     public GlyphRun Glyphs { get; }                  // already shaped; slice of the run for this line
     public float Baseline { get; }
+    public bool IsInVerticalLine { get; init; }      // a run of a vertical line (#1294): shaped and placed in the line's horizontal
+                                                     // coordinates, painted turned clockwise, upright characters standing in 1em cells
 }
 public sealed class ImageFragment : Fragment { public ComputedStyle Style { get; } public ImageId Image { get; } public Rect ContentRect { get; } }
 ```
