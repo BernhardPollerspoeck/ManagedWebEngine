@@ -36,6 +36,23 @@ public sealed class InlineSvgSerializerTests
     }
 
     [Fact]
+    public void The_outer_svg_leaves_its_opacity_to_the_box_and_inner_elements_keep_theirs()
+    {
+        var document = Styled("""
+            <style id="css">.icon { opacity: 0.5 } .icon rect { opacity: 0.25 }</style>
+            <svg id="s" class="icon" opacity="0.8"><rect width="1" height="1"/></svg>
+            """);
+
+        var markup = InlineSvgSerializer.Serialize(document.GetElementById("s")!, 10, 10);
+
+        var root = markup[..markup.IndexOf('>', StringComparison.Ordinal)];
+        Assert.Contains(" opacity=\"1\"", root);
+        Assert.DoesNotContain("0.5", root);
+        Assert.DoesNotContain("0.8", root);
+        Assert.Contains(" opacity=\"0.25\"", markup[markup.IndexOf("<rect", StringComparison.Ordinal)..]);
+    }
+
+    [Fact]
     public void Use_targets_outside_the_svg_are_copied_into_defs()
     {
         var document = Styled("""

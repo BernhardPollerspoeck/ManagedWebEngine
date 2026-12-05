@@ -195,7 +195,7 @@ public static class AccessibleNames
     // HTML-AAM, accessible name computations of the HTML elements.
     private static string? Native(Element element, Element root, bool recursion)
     {
-        if (AccessibleRoles.IsOuterSvg(element))
+        if (element.IsOuterSvg)
         {
             // SVG-AAM: an svg's name is its first <title> child's text (after aria-labelledby and aria-label).
             for (var child = element.FirstElementChild; child is not null; child = child.NextElementSibling)

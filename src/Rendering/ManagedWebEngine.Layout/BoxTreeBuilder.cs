@@ -101,10 +101,6 @@ public sealed partial class BoxTreeBuilder
         }
     }
 
-    /// <summary>An &lt;svg&gt; element whose parent is not an SVG element: the root of an SVG fragment in HTML.</summary>
-    public static bool IsOuterSvg(Element element) =>
-        element.NamespaceUri == Namespaces.Svg && element.LocalName == "svg" && element.ParentElement?.NamespaceUri != Namespaces.Svg;
-
     // The natural size of an outer <svg> (SVG 2 §8.2, CSS Images 3 §4.1): width and height attributes in absolute units (a
     // percentage gives none), the ratio from the viewBox. One missing dimension follows from the other and the ratio, else
     // it takes the default of 300×150; with only a ratio the size is left to layout, as for an image.
@@ -280,7 +276,7 @@ public sealed partial class BoxTreeBuilder
         }
 
         var background = ResolveBackground(style);
-        if (IsOuterSvg(element))
+        if (element.IsOuterSvg)
         {
             // Inline SVG (#1267): an outer <svg> is a replaced element, drawn as a whole from the image the image cache keeps
             // for it; its descendants generate no boxes.

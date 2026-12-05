@@ -54,8 +54,8 @@ public sealed class InlineSvgSizingTests
         var replaced = Assert.Single(Descendants(root).OfType<ReplacedBox>());
         Assert.Same(svg, replaced.Node);
         Assert.Empty(replaced.Children);
-        Assert.True(BoxTreeBuilder.IsOuterSvg(svg));
-        Assert.False(BoxTreeBuilder.IsOuterSvg(circle));
+        Assert.True(svg.IsOuterSvg);
+        Assert.False(circle.IsOuterSvg);
     }
 
     private static Element AddSvg(LayoutHarness page, Node parent, ComputedStyle style, params (string Name, string? Value)[] attributes)

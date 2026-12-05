@@ -167,7 +167,8 @@ internal static class InlineSvgSerializer
         Attribute(builder, "stroke-linecap", style.StrokeLinecap.ToString().ToLowerInvariant());
         Attribute(builder, "stroke-linejoin", style.StrokeLinejoin.ToString().ToLowerInvariant());
         Attribute(builder, "stroke-dasharray", style.StrokeDasharray ?? "none");
-        Attribute(builder, "opacity", Number(style.Opacity));
+        // The outer <svg>'s own opacity is the replaced box's, which paint applies around the whole image already.
+        Attribute(builder, "opacity", Number(ReferenceEquals(element, root) ? 1 : style.Opacity));
         Attribute(builder, "fill-rule", style.FillRule.ToString().ToLowerInvariant());
         Attribute(builder, "display", style.Display.Outside == DisplayOutside.None ? "none" : "inline");
         Attribute(builder, "visibility", style.Visibility.ToString().ToLowerInvariant());

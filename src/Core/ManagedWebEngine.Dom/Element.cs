@@ -41,6 +41,12 @@ public class Element : Node
     /// <summary>The qualified name, upper-cased for HTML elements in an HTML document.</summary>
     public string TagName => IsHtml && NodeDocument.IsHtmlDocument ? _upperQualifiedName : _qualifiedName;
 
+    /// <summary>
+    /// True for an &lt;svg&gt; whose parent is not an SVG element: the root of an SVG fragment in HTML (inline SVG, #1267), which
+    /// layout, the image cache and the accessibility tree treat as one image.
+    /// </summary>
+    public bool IsOuterSvg => NamespaceUri == Namespaces.Svg && LocalName == "svg" && ParentElement?.NamespaceUri != Namespaces.Svg;
+
     /// <summary>True if the element is in the HTML namespace (cached).</summary>
     public bool IsHtml { get; }
 

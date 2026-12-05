@@ -40,6 +40,10 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
     private readonly Dictionary<Element, ImageId> _svgElements = [];
     private readonly Dictionary<ImageId, InlineSvg> _inlineSvgs = [];
 
+    // The slots of inline SVG rasters and elements that were dropped, taken again before the list grows: a hover colour
+    // transition parses a new markup each frame, so its old rasters must not pile up.
+    private readonly Stack<ImageId> _freeInlineSvgSlots = [];
+
     // The base URLs of the documents of nested browsing contexts (iframes), which share the page's image cache.
     private readonly Dictionary<Document, Url> _documentBases = [];
 
@@ -113,6 +117,7 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         _rasters.Clear();
         _svgElements.Clear();
         _inlineSvgs.Clear();
+        _freeInlineSvgSlots.Clear();
         _documentBases.Clear();
     }
 
@@ -122,12 +127,11 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
     /// </summary>
     public bool TryGetImage(Element element, out Size naturalSize, out ImageId image)
     {
-        if (vectorDecoder is not null && IsOuterSvg(element))
+        if (vectorDecoder is not null && element.IsOuterSvg)
         {
             if (!_svgElements.TryGetValue(element, out image))
             {
-                image = new ImageId(_bitmaps.Count);
-                _bitmaps.Add(null);
+                image = InlineSvgSlot(null);
                 _svgElements[element] = image;
                 _inlineSvgs[image] = new InlineSvg(element);
             }
@@ -216,6 +220,8 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         {
             return list;
         }
+
+        ForgetRemovedInlineSvgs();
 
         return list with
         {
@@ -307,15 +313,7 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         var markup = InlineSvgSerializer.Serialize(svg.Element, cssRect.Width, cssRect.Height);
         if (markup != svg.Markup)
         {
-            foreach (var old in svg.Rasters.Values)
-            {
-                if (old is { } id)
-                {
-                    _bitmaps[id.Value] = null;
-                }
-            }
-
-            svg.Rasters.Clear();
+            FreeRasters(svg);
             svg.Markup = markup;
             svg.Image = vectorDecoder.Decode(System.Text.Encoding.UTF8.GetBytes(markup), "image/svg+xml");
         }
@@ -324,8 +322,7 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         {
             if (svg.Image?.Rasterize(width, height) is { } bitmap)
             {
-                raster = new ImageId(_bitmaps.Count);
-                _bitmaps.Add(bitmap);
+                raster = InlineSvgSlot(bitmap);
             }
 
             svg.Rasters[(width, height)] = raster;
@@ -334,8 +331,54 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         return raster;
     }
 
-    private static bool IsOuterSvg(Element element) =>
-        element.NamespaceUri == Namespaces.Svg && element.LocalName == "svg" && element.ParentElement?.NamespaceUri != Namespaces.Svg;
+    // An id for an inline SVG element or raster: a freed slot if there is one, else a new one.
+    private ImageId InlineSvgSlot(Bitmap? bitmap)
+    {
+        if (_freeInlineSvgSlots.TryPop(out var id))
+        {
+            _bitmaps[id.Value] = bitmap;
+            return id;
+        }
+
+        id = new ImageId(_bitmaps.Count);
+        _bitmaps.Add(bitmap);
+        return id;
+    }
+
+    private void FreeRasters(InlineSvg svg)
+    {
+        foreach (var raster in svg.Rasters.Values)
+        {
+            if (raster is { } id)
+            {
+                _bitmaps[id.Value] = null;
+                _freeInlineSvgSlots.Push(id);
+            }
+        }
+
+        svg.Rasters.Clear();
+    }
+
+    // An <svg> no longer in its document has no box any more: its id and rasters go back to the free slots.
+    private void ForgetRemovedInlineSvgs()
+    {
+        List<Element>? removed = null;
+        foreach (var element in _svgElements.Keys)
+        {
+            if (!element.IsConnected || !element.IsOuterSvg)
+            {
+                (removed ??= []).Add(element);
+            }
+        }
+
+        foreach (var element in removed ?? [])
+        {
+            _svgElements.Remove(element, out var id);
+            _inlineSvgs.Remove(id, out var svg);
+            FreeRasters(svg!);
+            _freeInlineSvgSlots.Push(id);
+        }
+    }
 
     private static int DevicePixels(float cssPx, float devicePixelRatio) =>
         (int)Math.Min(MaxRasterSide, Math.Ceiling(cssPx * devicePixelRatio - 0.01f));
