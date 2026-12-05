@@ -100,8 +100,46 @@ public sealed class SiteIsolationTests
             : Path.Combine(AppContext.BaseDirectory, "screenshots");
 
     /// <summary>One HTTP server on 127.0.0.1 and localhost: the page with an iframe of the site named in its query, and the frame.</summary>
+    [Fact]
+    public async Task A_masked_page_masks_its_cross_site_frame_in_the_other_process_and_an_unlisted_page_stays_own()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        var own = UserAgents.Own(new UserAgentOptions()).UserAgent;
+        var masked = UserAgents.Masked(new UserAgentOptions()).UserAgent;
+
+        // The site 127.0.0.1 is on the list: its page and the localhost iframe (a frame page of its own) are masked (#1274).
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new SetUserAgentMasks(CrossSite, [new("127.0.0.1")]), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/page.html?frame=localhost")), timeout.Token);
+        await reader.UntilAsync(_ => reader.Completed.Contains(CrossSite) && server.UserAgentsOf("localhost", "/frame.html").Count > 0);
+        Assert.Single(manager.GetFrameProcessIds(CrossSite));
+        Assert.Equal([masked], server.UserAgentsOf("127.0.0.1", "/page.html"));
+        Assert.Equal([masked], server.UserAgentsOf("localhost", "/frame.html"));
+        Assert.Contains(reader.Seen, m => m == new UserAgentMaskActive(CrossSite, "127.0.0.1", masked));
+
+        // Without the list: the page and its cross-site frame carry the own identity.
+        server.Clear();
+        await manager.SendAsync(new CreatePage(SameSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(SameSite, new NavigationId(1), server.Url("127.0.0.1", "/page.html?frame=localhost")), timeout.Token);
+        await reader.UntilAsync(_ => reader.Completed.Contains(SameSite) && server.UserAgentsOf("localhost", "/frame.html").Count > 0);
+        Assert.Equal([own], server.UserAgentsOf("127.0.0.1", "/page.html"));
+        Assert.Equal([own], server.UserAgentsOf("localhost", "/frame.html"));
+    }
+
     private sealed class TwoSiteServer : IAsyncDisposable
     {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(string Host, string Path, string UserAgent)> _requests = [];
+
+        /// <summary>The User-Agent headers of the requests for a path at a host, in order.</summary>
+        public List<string> UserAgentsOf(string host, string path) =>
+            [.. _requests.Where(r => r.Host == host && r.Path == path).Select(r => r.UserAgent)];
+
+        public void Clear() => _requests.Clear();
+
         private readonly HttpListener _listener = new();
         private readonly Task _loop;
         private readonly int _port;
@@ -141,6 +179,7 @@ public sealed class SiteIsolationTests
                     return;
                 }
 
+                _requests.Enqueue((context.Request.Url!.Host, context.Request.Url.AbsolutePath, context.Request.UserAgent ?? string.Empty));
                 var html = context.Request.Url!.AbsolutePath == "/page.html"
                     ? $"""
                       <!DOCTYPE html><html><body style="margin:0;background:#ffffff">

@@ -146,6 +146,10 @@ internal static partial class DeclarationMapper
         ["translate"] = PropertyId.Translate,
         ["rotate"] = PropertyId.Rotate,
         ["scale"] = PropertyId.Scale,
+        ["perspective"] = PropertyId.Perspective,
+        ["perspective-origin"] = PropertyId.PerspectiveOrigin,
+        ["transform-style"] = PropertyId.TransformStyle,
+        ["backface-visibility"] = PropertyId.BackfaceVisibility,
         ["outline-width"] = PropertyId.OutlineWidth,
         ["outline-style"] = PropertyId.OutlineStyle,
         ["outline-color"] = PropertyId.OutlineColor,
@@ -454,12 +458,27 @@ internal static partial class DeclarationMapper
             case PropertyId.Isolation:
                 return MapKeyword(text) is { Value: Keyword.Auto or Keyword.Isolate } isolation ? isolation : null;
             case PropertyId.Rotate:
-                // 2D only: an angle or none; the 3D forms with an axis drop the declaration.
-                return MapKeyword(text) is { Value: Keyword.None } none ? none
-                    : MapTransformArgument(text) is { } angle && IsAngle(angle) ? angle : null;
-            case PropertyId.Translate or PropertyId.Scale when text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 2:
-                // A third value is the z component (3D, out of scope).
+                return MapRotate(text);
+            case PropertyId.Translate when text.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var x, var y, var z]:
+                // The third value is the z component, a length (CSS Transforms 2, §4).
+                return MapTransformArgument(x) is { } tx && IsLengthPercentage(tx) && MapTransformArgument(y) is { } ty && IsLengthPercentage(ty)
+                    && MapTransformArgument(z) is { } tz && IsLength(tz)
+                    ? new CssList([tx, ty, tz], ListSeparator.Space)
+                    : null;
+            case PropertyId.Scale when text.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var x, var y, var z]:
+                return MapTransformArgument(x) is { } sx && IsScale(sx) && MapTransformArgument(y) is { } sy && IsScale(sy)
+                    && MapTransformArgument(z) is { } sz && IsScale(sz)
+                    ? new CssList([sx, sy, sz], ListSeparator.Space)
+                    : null;
+            case PropertyId.Translate or PropertyId.Scale when text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 3:
                 return null;
+            case PropertyId.Perspective:
+                return MapKeyword(text) is { Value: Keyword.None } noPerspective ? noPerspective
+                    : MapTransformArgument(text) is { } distance && IsLength(distance) && distance is not CssLength { Value: < 0 } ? distance : null;
+            case PropertyId.TransformStyle:
+                return MapKeyword(text) is { Value: Keyword.Flat or Keyword.Preserve3D } style ? style : null;
+            case PropertyId.BackfaceVisibility:
+                return MapKeyword(text) is { Value: Keyword.Visible or Keyword.Hidden } visibility ? visibility : null;
             case PropertyId.FontFeatureSettings:
                 return MapFeatureSettings(text);
             case PropertyId.ZIndex or PropertyId.Order:
@@ -927,9 +946,50 @@ internal static partial class DeclarationMapper
         float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number);
 
     /// <summary>
-    /// transform: none, or a list of the 2D transform functions (CSS Transforms 1, §12), each a <see cref="CssFunction"/> with
-    /// its arguments; one function stands alone, several form a space-separated <see cref="CssList"/>. Unknown functions
-    /// (the 3D ones) and wrong arguments drop the declaration.
+    /// rotate (CSS Transforms 2, §4): none, an angle, or an axis (x, y, z or three numbers) with an angle in either order. An
+    /// axis becomes a space-separated <see cref="CssList"/> of three numbers and the angle.
+    /// </summary>
+    private static CssValue? MapRotate(string text)
+    {
+        if (MapKeyword(text) is { Value: Keyword.None } none)
+        {
+            return none;
+        }
+
+        var tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (tokens is [var single])
+        {
+            return MapTransformArgument(single) is { } angle && IsAngle(angle) ? angle : null;
+        }
+
+        // The angle comes first or last; the rest is the axis.
+        var angleFirst = MapTransformArgument(tokens[0]) is CssAngle;
+        var angleToken = angleFirst ? tokens[0] : tokens[^1];
+        var axis = angleFirst ? tokens[1..] : tokens[..^1];
+        if (MapTransformArgument(angleToken) is not { } rotation || !IsAngle(rotation))
+        {
+            return null;
+        }
+
+        CssValue[]? numbers = axis switch
+        {
+            [var name] => name.ToLowerInvariant() switch
+            {
+                "x" => [new CssNumber(1), new CssNumber(0), new CssNumber(0)],
+                "y" => [new CssNumber(0), new CssNumber(1), new CssNumber(0)],
+                "z" => [new CssNumber(0), new CssNumber(0), new CssNumber(1)],
+                _ => null,
+            },
+            [_, _, _] when axis.Select(MapTransformArgument).OfType<CssNumber>().ToArray() is { Length: 3 } values => values,
+            _ => null,
+        };
+        return numbers is null ? null : new CssList([.. numbers, rotation], ListSeparator.Space);
+    }
+
+    /// <summary>
+    /// transform: none, or a list of the transform functions (CSS Transforms 1, §12 and 2, §12), each a
+    /// <see cref="CssFunction"/> with its arguments; one function stands alone, several form a space-separated
+    /// <see cref="CssList"/>. Unknown functions and wrong arguments drop the declaration.
     /// </summary>
     private static CssValue? MapTransform(string text)
     {
@@ -953,7 +1013,10 @@ internal static partial class DeclarationMapper
             var arguments = new List<CssValue>();
             foreach (var part in rest[(open + 1)..close].Split(',', StringSplitOptions.TrimEntries))
             {
-                if (MapTransformArgument(part) is not { } argument)
+                var argument = name == "perspective" && part.Equals("none", StringComparison.OrdinalIgnoreCase)
+                    ? new CssKeyword(Keyword.None)
+                    : MapTransformArgument(part);
+                if (argument is null)
                 {
                     return null;
                 }
@@ -1130,8 +1193,19 @@ internal static partial class DeclarationMapper
         "rotate" or "skewx" or "skewy" => arguments is [var angle] && IsAngle(angle),
         "skew" => arguments.Count is 1 or 2 && arguments.TrueForAll(IsAngle),
         "matrix" => arguments.Count == 6 && arguments.TrueForAll(a => a is CssNumber),
+        "translate3d" => arguments is [var x, var y, var z] && IsLengthPercentage(x) && IsLengthPercentage(y) && IsLength(z),
+        "translatez" => arguments is [var z] && IsLength(z),
+        "scale3d" => arguments.Count == 3 && arguments.TrueForAll(IsScale),
+        "scalez" => arguments is [var factor] && IsScale(factor),
+        "rotate3d" => arguments is [CssNumber, CssNumber, CssNumber, var angle] && IsAngle(angle),
+        "rotatex" or "rotatey" or "rotatez" => arguments is [var angle] && IsAngle(angle),
+        "perspective" => arguments is [var distance] && (distance is CssKeyword { Value: Keyword.None } || (IsLength(distance) && distance is not CssLength { Value: < 0 })),
+        "matrix3d" => arguments.Count == 16 && arguments.TrueForAll(a => a is CssNumber),
         _ => false,
     };
+
+    // A length (no percentage) for the z components and perspective; a unitless zero counts.
+    private static bool IsLength(CssValue value) => value is CssLength or CssNumber { Value: 0 };
 
     // A unitless zero is a valid length and a valid angle (CSS Values 4, §5.1.1 and §7.1).
     private static bool IsLengthPercentage(CssValue value) => value is CssLength or CssPercentage or CssNumber { Value: 0 };

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.DevTools.Core\ManagedWebEngine.Host.DevTools.Core.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+  </ItemGroup>
+</Project>

@@ -66,6 +66,7 @@ internal sealed class BrowserSession : IAsyncDisposable
     private bool _treeRead;
     private long _treeRequest;
     private AccessibilityTree? _treeAnswer;
+    private OptionsSelected? _selectAnswer;
 
     public BrowserSession(IEngineConnection connection, TimeSpan timeout)
     {
@@ -389,6 +390,71 @@ internal sealed class BrowserSession : IAsyncDisposable
                 ? $"Typed into {Describe(field)}; it is no longer on the page."
                 : $"Typed into {Describe(typed)}.";
         }, cancellationToken);
+
+    /// <summary>
+    /// Chooses options of the select <paramref name="nodeRef"/> of <see cref="ReadTreeAsync"/> as a user does: each of
+    /// <paramref name="values"/> is an option's value or else its label; a single select takes one, a multiple select exactly
+    /// the options given. The answer shows the select with its options and their new selection.
+    /// </summary>
+    public Task<string> SelectOptionAsync(int nodeRef, string[] values, CancellationToken cancellationToken) =>
+        Serialized(async () =>
+        {
+            RequirePage();
+            ArgumentNullException.ThrowIfNull(values);
+            var node = RequireNode(nodeRef);
+            if (node.Role is not ("combobox" or "listbox"))
+            {
+                throw new McpException($"{Describe(node)} is not a select.");
+            }
+
+            var request = Interlocked.Increment(ref _nextRequest);
+            await _connection.SendAsync(new SelectOptions(_page, request, nodeRef, [.. values.Select(v => new OptionChoice(v))]),
+                cancellationToken);
+            await WaitOrThrowAsync(() => _selectAnswer?.RequestId == request, "the selection", cancellationToken);
+            string? error;
+            lock (_lock)
+            {
+                error = _selectAnswer!.Error;
+            }
+
+            if (error is not null)
+            {
+                throw new McpException($"{Describe(node)}: {error}");
+            }
+
+            var nodes = await RequestTreeAsync(cancellationToken);
+            var select = nodes.FirstOrDefault(n => n.Id == nodeRef);
+            if (select.Id == 0)
+            {
+                return $"Selected in {Describe(node)}; it is no longer on the page.";
+            }
+
+            // The options are nodes below the select (also below an optgroup).
+            var parents = nodes.ToDictionary(n => n.Id, n => n.Parent);
+            var result = new StringBuilder();
+            result.Append("Selected in ").Append(Describe(select)).AppendLine(":");
+            foreach (var option in nodes.Where(n => n.Role == "option" && IsBelow(n.Parent, nodeRef, parents)))
+            {
+                result.Append("  ").AppendLine(Describe(option));
+            }
+
+            return result.ToString().TrimEnd();
+        }, cancellationToken);
+
+    private static bool IsBelow(int id, int ancestor, Dictionary<int, int> parents)
+    {
+        while (id != 0)
+        {
+            if (id == ancestor)
+            {
+                return true;
+            }
+
+            id = parents.GetValueOrDefault(id);
+        }
+
+        return false;
+    }
 
     /// <summary>Scrolls the viewport by <paramref name="dy"/> CSS px (positive is down), kept inside the document.</summary>
     public Task<string> ScrollAsync(float dy, CancellationToken cancellationToken) =>
@@ -891,6 +957,10 @@ internal sealed class BrowserSession : IAsyncDisposable
                 _treeAnswer = tree;
                 _tree = tree.Nodes.ToDictionary(node => node.Id);
                 _treeRead = true;
+                break;
+
+            case OptionsSelected selected:
+                _selectAnswer = selected;
                 break;
 
             case AccessibilityTreeChanged changed when _tree is not null:

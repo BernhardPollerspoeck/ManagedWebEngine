@@ -117,7 +117,7 @@ public sealed class IpcEngineConnection : IEngineConnection
         var processSandbox = options?.Sandbox;
         var ownedNetwork = network is null
             ? NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"), connectTimeout,
-                processSandbox?.ChannelIdentity)
+                processSandbox?.ChannelIdentity, options?.CookieFolder, options?.UserAgent)
             : null;
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);
@@ -176,6 +176,7 @@ public sealed class IpcEngineConnection : IEngineConnection
             .. brokerEndpoint is null ? [] : (string[])["--broker", brokerEndpoint, "--frames-socket", framesEndpoint!,
                 "--sandbox", sandbox == SandboxLevel.Full ? "full" : "filter"],
             .. gpuChannel,
+            "--user-agent", IpcSerializer.SerializeUserAgent(options?.UserAgent ?? new UserAgentOptions()),
             .. rendererArguments ?? []])
         {
             start.ArgumentList.Add(argument);

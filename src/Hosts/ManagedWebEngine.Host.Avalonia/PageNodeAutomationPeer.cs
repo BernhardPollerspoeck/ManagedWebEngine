@@ -201,9 +201,9 @@ internal sealed class PageNodeAutomationPeer : ControlAutomationPeer, IInvokePro
 
     protected override bool IsControlElementCore() => true;
 
-    protected override void SetFocusCore() => _view.Owner.PerformAccessibilityAction(Id, AccessibilityAction.Focus);
+    protected override void SetFocusCore() => _view.Owner.Core.PerformAccessibilityAction(Id, AccessibilityAction.Focus);
 
-    protected override void BringIntoViewCore() => _view.Owner.PerformAccessibilityAction(Id, AccessibilityAction.ScrollIntoView);
+    protected override void BringIntoViewCore() => _view.Owner.Core.PerformAccessibilityAction(Id, AccessibilityAction.ScrollIntoView);
 
     protected override bool ShowContextMenuCore() => false;
 
@@ -214,6 +214,6 @@ internal sealed class PageNodeAutomationPeer : ControlAutomationPeer, IInvokePro
             throw new ElementNotEnabledException();
         }
 
-        _view.Owner.PerformAccessibilityAction(Id, action);
+        _view.Owner.Core.PerformAccessibilityAction(Id, action);
     }
 }

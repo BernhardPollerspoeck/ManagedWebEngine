@@ -1,6 +1,6 @@
 # ManagedWebEngine.Host.Avalonia.DevTools
 
-The native F12 inspector of [ManagedWebEngine](https://github.com/BernhardPollerspoeck/ManagedWebEngine) as an Avalonia control: `DevToolsView`. It talks to the engine only through the host messages (`ManagedWebEngine.Host.Abstractions`), so it works across a process boundary later, and a host (Vandle) can show it as a tab like any other.
+The native F12 inspector of [ManagedWebEngine](https://github.com/BernhardPollerspoeck/ManagedWebEngine) as an Avalonia control: `DevToolsView`. It talks to the engine only through the host messages (`ManagedWebEngine.Host.Abstractions`), so it works across a process boundary later, and a host (Vandle) can show it as a tab like any other. Its logic lives in the framework-neutral `ManagedWebEngine.Host.DevTools.Core`, which the control is a view over.
 
 ```csharp
 var devTools = new DevToolsView { Connection = connection, Page = webView.Page };

@@ -247,9 +247,19 @@ public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
     /// document's or worker's URL (https, loopback, file). Only a secure context has <c>crypto.subtle</c>.
     /// </summary>
     public bool SecureContext { get; init; }
+
+    /// <summary>
+    /// Whether the realm is cross-origin isolated (<c>crossOriginIsolated</c>): the host decides it from the document's
+    /// COOP and COEP headers, a worker inherits its owner's. Only an isolated realm has <c>SharedArrayBuffer</c> on its
+    /// global object and may post one, as in Chrome.
+    /// </summary>
+    public bool CrossOriginIsolated { get; init; }
 }
 
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>
+/// <summary>The identity values of <c>navigator</c> (<see cref="IScriptHost.Navigator"/>).</summary>
+public sealed record ScriptNavigator(string UserAgent, string AppVersion, string Platform, string? Oscpu);
+
 public interface IScriptHost
 {
     /// <summary>A console call: the arguments formatted to one text, and the script position of the call (0 if unknown).</summary>
@@ -374,6 +384,29 @@ public interface IScriptHost
 
     /// <summary>navigator.gpu (#1219): the WebGPU backend; null where the host has none (requestAdapter() resolves to null).</summary>
     IGpu? Gpu => null;
+
+    /// <summary>
+    /// The <c>WebAssembly</c> global of window and worker realms (#1253): the engine that validates, compiles and instantiates
+    /// modules. Null where the host has none: the realm defines no <c>WebAssembly</c> global.
+    /// </summary>
+    ManagedWebEngine.Wasm.IWasmEngine? Wasm => null;
+
+    /// <summary>
+    /// <c>WebAssembly.compile</c>, <c>instantiate</c> and the streaming variants: compiles <paramref name="bytes"/> with
+    /// <see cref="Wasm"/> off the realm's thread and returns at once. The returned task holds the module, or faults with the
+    /// <see cref="ManagedWebEngine.Wasm.WasmCompileError"/>. Once it is complete, the host runs <paramref name="completion"/> as a
+    /// task of its own on the realm's thread (<see cref="IScriptRealm.Invoke"/>, then a microtask checkpoint), never inside the
+    /// call that started it; the completion reads the outcome from the task. Not run when the realm is gone.
+    /// </summary>
+    Task<ManagedWebEngine.Wasm.IWasmModule> CompileWasm(byte[] bytes, ScriptCallback completion) =>
+        throw new NotSupportedException("This host does not compile WebAssembly.");
+
+    /// <summary>
+    /// Every compilation of a WebAssembly module asks first (the document's Content Security Policy: 'wasm-unsafe-eval' or
+    /// 'unsafe-eval'): null allows it, else the message of the <c>CompileError</c> it fails with. The host reports the refusal
+    /// itself.
+    /// </summary>
+    string? CheckWasmCompilation() => null;
 
     /// <summary>
     /// <c>canvas.getContext('webgpu')</c>: the WebGPU context of a &lt;canvas&gt; element, created by the host at the canvas's
@@ -581,6 +614,12 @@ public interface IScriptHost
     string? HistoryState { get; }
 
     /// <summary>
+    /// The identity <c>navigator</c> shows (#1274): <c>userAgent</c> is exactly the User-Agent header of the document's
+    /// requests, with <c>appVersion</c>, <c>platform</c> and <c>oscpu</c> (null: no <c>navigator.oscpu</c>) of that identity.
+    /// </summary>
+    ScriptNavigator Navigator { get; }
+
+    /// <summary>
     /// <c>fetch</c> and <c>XMLHttpRequest</c>: sends <paramref name="request"/> through the page's resource loader (its
     /// cookies, cache and proxy apply; redirects are followed) and returns at once. The returned task holds the outcome: the
     /// <see cref="ScriptResponse"/> (any HTTP status), faulted for a network error, canceled after
@@ -635,6 +674,30 @@ public interface IScriptHost
     void CloseWorker()
     {
     }
+
+    /// <summary>
+    /// <c>new BroadcastChannel(name)</c> (#1247): joins the channel <paramref name="name"/> of the document's (or worker's)
+    /// origin. A message posted on the returned channel reaches every other open channel of the same name and origin in the
+    /// engine (other pages, frames and workers, not the sender itself), in the order of posting: the host invokes
+    /// <paramref name="onMessage"/> of each of them with the <see cref="StructuredData"/> as a task of its own on that realm's
+    /// thread, then a microtask checkpoint. Nothing reaches a closed channel or a realm that is gone. A document or worker
+    /// with an opaque origin reaches no other realm.
+    /// </summary>
+    IScriptBroadcastChannel OpenBroadcastChannel(string name, ScriptCallback onMessage) =>
+        throw new NotSupportedException("This host has no broadcast channels.");
+
+    /// <summary>
+    /// The request of an <c>EventSource</c> (#1247): sends <paramref name="request"/> through the page's resource loader like
+    /// <see cref="Fetch"/> (its cookies, proxy, CORS and redirects apply; never from the HTTP cache) and returns at once. The
+    /// response body is not collected: the host reports it while the response is open by invoking
+    /// <paramref name="onEvent"/>, each time as a task of its own on this realm's thread followed by a microtask checkpoint,
+    /// never inside the call that started the request, in this order: ("response", status, content type or null) once the
+    /// headers arrived, ("data", bytes as a binary string, one character per byte) for every chunk as it arrives, and at the
+    /// end ("end") when the server closed the body, or ("error", text) for a network error or a failed CORS check. Nothing
+    /// is invoked after <see cref="IScriptStream.Close"/> or when the realm is gone.
+    /// </summary>
+    IScriptStream FetchStream(ScriptRequest request, ScriptCallback onEvent) =>
+        throw new NotSupportedException("This host cannot stream responses.");
 
     /// <summary>
     /// <c>new WebSocket(url, protocols)</c>: opens a connection to <paramref name="url"/> (absolute ws: or wss:, checked by the
@@ -708,6 +771,23 @@ public interface IScriptStorage
     void RemoveItem(string key);
 
     void Clear();
+}
+
+/// <summary>A channel of <see cref="IScriptHost.OpenBroadcastChannel"/>, used on its realm's thread.</summary>
+public interface IScriptBroadcastChannel
+{
+    /// <summary>Sends <paramref name="data"/> to the other open channels of the same name and origin.</summary>
+    void PostMessage(StructuredData data);
+
+    /// <summary>Leaves the channel: nothing is delivered to it any more; posting does nothing.</summary>
+    void Close();
+}
+
+/// <summary>A streamed response of <see cref="IScriptHost.FetchStream"/>, used on its realm's thread.</summary>
+public interface IScriptStream
+{
+    /// <summary>Aborts the request; no further event is reported.</summary>
+    void Close();
 }
 
 /// <summary>A WebSocket connection of <see cref="IScriptHost.OpenWebSocket"/>, used on the engine thread.</summary>

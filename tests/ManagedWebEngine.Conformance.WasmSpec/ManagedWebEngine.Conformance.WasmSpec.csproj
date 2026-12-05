@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The WebAssembly spec test runner: a console program, not an xUnit project, so failing spec assertions never fail the
+    test run. tests/run-autotest.sh runs it in every run and puts the numbers into report.md. Its own logic is unit-tested
+    in tests/ManagedWebEngine.Conformance.WasmSpec.Tests.
+  -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Conformance.WasmSpec</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3.mtp-v2" />
+    <Using Remove="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Conformance.WasmSpec.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />
+    <!-- The engine under test: only Program.cs names it, the runner itself works on IWasmEngine. -->
+    <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
+    <!-- The WAST script reader and the WAT parser and encoder of the suite's modules. -->
+    <ProjectReference Include="..\ManagedWebEngine.Wasm.Text\ManagedWebEngine.Wasm.Text.csproj" />
+  </ItemGroup>
+</Project>

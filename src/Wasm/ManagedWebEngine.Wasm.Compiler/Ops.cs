@@ -33,6 +33,11 @@ internal static unsafe partial class Ops
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Trap(WasmTrapKind kind) => throw new WasmRuntimeError(kind);
 
+    // call_indirect outside its table: the kind of every table access out of bounds, in the spec tests' wording.
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void UndefinedElement() => throw new WasmRuntimeError(WasmTrapKind.TableOutOfBounds, "undefined element");
+
     /// <summary>throw: the payload arrives boxed (as a function's several results), in the order of the tag's parameters.</summary>
     [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -195,6 +200,201 @@ internal static unsafe partial class Ops
     public static void I64Store16(Memory m, int a, long v, long o) => Unsafe.WriteUnaligned(Address(m, a, o, 2), (short)v);
     public static void I64Store32(Memory m, int a, long v, long o) => Unsafe.WriteUnaligned(Address(m, a, o, 4), (int)v);
 
+    // Atomics (threads): sequentially consistent through Interlocked and Volatile on the native memory. Every atomic
+    // access traps when its effective address is outside the memory or not a multiple of its size. Sub-word and 64-bit
+    // read-modify-write operations are compare-exchange loops; results are the old value, zero-extended.
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static byte* AtomicAddress(Memory memory, int address, long offset, int size)
+    {
+        var pointer = Address(memory, address, offset, size);
+        if (((uint)address + (ulong)offset) % (uint)size != 0)
+        {
+            Trap(WasmTrapKind.UnalignedAtomic);
+        }
+
+        return pointer;
+    }
+
+    private static ulong AtomicRead(byte* p, int size) => size switch
+    {
+        1 => Volatile.Read(ref *p),
+        2 => Volatile.Read(ref *(ushort*)p),
+        4 => Volatile.Read(ref *(uint*)p),
+        _ => (ulong)Interlocked.Read(ref *(long*)p),
+    };
+
+    private static ulong AtomicCompareExchange(byte* p, int size, ulong expected, ulong replacement) => size switch
+    {
+        1 => Interlocked.CompareExchange(ref *p, (byte)replacement, (byte)expected),
+        2 => Interlocked.CompareExchange(ref *(ushort*)p, (ushort)replacement, (ushort)expected),
+        4 => Interlocked.CompareExchange(ref *(uint*)p, (uint)replacement, (uint)expected),
+        _ => Interlocked.CompareExchange(ref *(ulong*)p, replacement, expected),
+    };
+
+    private static ulong AtomicReadModifyWrite(byte* p, int size, ulong operand, int operation)
+    {
+        while (true)
+        {
+            var old = AtomicRead(p, size);
+            var value = operation switch
+            {
+                0 => old + operand,
+                1 => old - operand,
+                2 => old & operand,
+                3 => old | operand,
+                4 => old ^ operand,
+                _ => operand,
+            };
+            var mask = size == 8 ? ulong.MaxValue : (1UL << (size * 8)) - 1;
+            if (AtomicCompareExchange(p, size, old, value & mask) == old)
+            {
+                return old;
+            }
+        }
+    }
+
+    public static int I32AtomicLoad(Memory m, int a, long o, int size) => (int)AtomicRead(AtomicAddress(m, a, o, size), size);
+
+    public static long I64AtomicLoad(Memory m, int a, long o, int size) => (long)AtomicRead(AtomicAddress(m, a, o, size), size);
+
+    public static void I32AtomicStore(Memory m, int a, int v, long o, int size) =>
+        AtomicReadModifyWrite(AtomicAddress(m, a, o, size), size, (uint)v, 5);
+
+    public static void I64AtomicStore(Memory m, int a, long v, long o, int size) =>
+        AtomicReadModifyWrite(AtomicAddress(m, a, o, size), size, (ulong)v, 5);
+
+    public static int I32AtomicRmw(Memory m, int a, int v, long o, int size, int operation) =>
+        (int)AtomicReadModifyWrite(AtomicAddress(m, a, o, size), size, (uint)v, operation);
+
+    public static long I64AtomicRmw(Memory m, int a, long v, long o, int size, int operation) =>
+        (long)AtomicReadModifyWrite(AtomicAddress(m, a, o, size), size, (ulong)v, operation);
+
+    public static int I32AtomicCmpxchg(Memory m, int a, int expected, int replacement, long o, int size)
+    {
+        var mask = size == 4 ? uint.MaxValue : (1U << (size * 8)) - 1;
+        return (int)AtomicCompareExchange(AtomicAddress(m, a, o, size), size, (uint)expected & mask, (uint)replacement & mask);
+    }
+
+    public static long I64AtomicCmpxchg(Memory m, int a, long expected, long replacement, long o, int size)
+    {
+        var mask = size == 8 ? ulong.MaxValue : (1UL << (size * 8)) - 1;
+        return (long)AtomicCompareExchange(AtomicAddress(m, a, o, size), size, (ulong)expected & mask, (ulong)replacement & mask);
+    }
+
+    public static void AtomicFence() => Interlocked.MemoryBarrier();
+
+    /// <summary>memory.atomic.notify: wakes at most <paramref name="count"/> waiters of the address, oldest first; returns how many woke.</summary>
+    public static int AtomicNotify(Memory m, int a, int count, long o)
+    {
+        AtomicAddress(m, a, o, 4);
+        if (!m.Type.Shared)
+        {
+            return 0;
+        }
+
+        var effective = (uint)a + (ulong)o;
+        lock (m.WaitLock)
+        {
+            if (!m.Waiters.TryGetValue(effective, out var waiters))
+            {
+                return 0;
+            }
+
+            var woken = (int)Math.Min((uint)count, (uint)waiters.Count);
+            for (var i = 0; i < woken; i++)
+            {
+                waiters[i].Notified = true;
+            }
+
+            waiters.RemoveRange(0, woken);
+            if (waiters.Count == 0)
+            {
+                m.Waiters.Remove(effective);
+            }
+
+            Monitor.PulseAll(m.WaitLock);
+            return woken;
+        }
+    }
+
+    public static int AtomicWait32(Instance instance, int a, int expected, long timeout, long o) =>
+        AtomicWait(instance, a, (uint)expected, timeout, o, 4);
+
+    public static int AtomicWait64(Instance instance, int a, long expected, long timeout, long o) =>
+        AtomicWait(instance, a, (ulong)expected, timeout, o, 8);
+
+    /// <summary>
+    /// memory.atomic.wait32/wait64: 0 when notified, 1 when the value differs from <paramref name="expected"/>, 2 on timeout
+    /// (in nanoseconds; negative waits forever). Traps on an unshared memory and on a thread that may not block. The wait
+    /// checks the instance's interrupt every 50 ms, so a script timeout or a terminated worker ends it.
+    /// </summary>
+    private static int AtomicWait(Instance instance, int a, ulong expected, long timeout, long o, int size)
+    {
+        var m = instance.Memory0!;
+        var pointer = AtomicAddress(m, a, o, size);
+        if (!m.Type.Shared)
+        {
+            Trap(WasmTrapKind.ExpectedSharedMemory);
+        }
+
+        if (!WasmThread.MayBlock)
+        {
+            Trap(WasmTrapKind.WaitNotAllowed);
+        }
+
+        var effective = (uint)a + (ulong)o;
+        var deadline = timeout < 0 ? long.MaxValue : System.Diagnostics.Stopwatch.GetTimestamp()
+            + (long)Math.Min(timeout / 1e9 * System.Diagnostics.Stopwatch.Frequency, long.MaxValue / 2);
+        lock (m.WaitLock)
+        {
+            if (AtomicRead(pointer, size) != expected)
+            {
+                return 1;
+            }
+
+            var waiter = new Memory.Waiter();
+            if (!m.Waiters.TryGetValue(effective, out var waiters))
+            {
+                m.Waiters[effective] = waiters = [];
+            }
+
+            waiters.Add(waiter);
+            try
+            {
+                while (!waiter.Notified)
+                {
+                    var left = deadline - System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (left <= 0)
+                    {
+                        return 2;
+                    }
+
+                    if (instance.Interrupt.IsRequested)
+                    {
+                        throw new WasmInterruptedError();
+                    }
+
+                    var milliseconds = (int)Math.Clamp(left * 1000 / System.Diagnostics.Stopwatch.Frequency, 1, 50);
+                    Monitor.Wait(m.WaitLock, milliseconds);
+                }
+
+                return 0;
+            }
+            finally
+            {
+                if (!waiter.Notified)
+                {
+                    waiters.Remove(waiter);
+                    if (waiters.Count == 0)
+                    {
+                        m.Waiters.Remove(effective);
+                    }
+                }
+            }
+        }
+    }
+
     public static int MemorySize(Memory m) => (int)m.Pages;
 
     public static int MemoryGrow(Memory m, int delta) => (int)m.Grow((uint)delta);
@@ -287,12 +487,12 @@ internal static unsafe partial class Ops
     public static void ElemDrop(Instance instance, int segment) => instance.Elements[segment] = [];
 
     /// <summary>call_indirect: the element must be in the table, not null, and of the expected (canonical) type.</summary>
-    public static Delegate ResolveIndirect(Table t, int index, WasmFunctionType expected)
+    public static Delegate ResolveIndirect(Table t, int index, Rtt expected)
     {
         var elements = t.Elements;
         if ((uint)index >= (uint)elements.Length)
         {
-            Trap(WasmTrapKind.TableOutOfBounds);
+            UndefinedElement();
         }
 
         var function = elements[index] as WasmFunction;
@@ -301,14 +501,33 @@ internal static unsafe partial class Ops
             Trap(WasmTrapKind.NullReference);
         }
 
-        // Types of one module are the same object; a function of another module or the host is compared structurally.
-        if (!ReferenceEquals(function.Type, expected) && !function.Type.Equals(expected))
+        // The function's type must be a subtype of the expected one: equivalent types share their key (within a module one
+        // string, across modules and with the host equal strings), declared subtypes are found along the supertypes.
+        if (!ReferenceEquals(function.Rtt, expected) && !function.Rtt.IsSubtypeOf(expected))
         {
             Trap(WasmTrapKind.IndirectCallTypeMismatch);
         }
 
         return function.Typed;
     }
+
+    /// <summary>call_ref's target: the function's typed delegate; a null reference traps.</summary>
+    public static Delegate FunctionTarget(object? function)
+    {
+        if (function is null)
+        {
+            throw new WasmRuntimeError(WasmTrapKind.NullReference, "null function reference");
+        }
+
+        return ((WasmFunction)function).Typed;
+    }
+
+    /// <summary>ref.as_non_null: the reference itself; a null reference traps.</summary>
+    public static object NonNull(object? reference) => reference ?? NullReference();
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static object NullReference() => throw new WasmRuntimeError(WasmTrapKind.NullReference, "null reference");
 
     // Globals.
 

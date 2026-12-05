@@ -17,6 +17,7 @@ using ManagedWebEngine.Media.GStreamer;
 using ManagedWebEngine.Media.MediaFoundation;
 using ManagedWebEngine.Sandbox.Windows;
 using ManagedWebEngine.Layout.Table;
+using ManagedWebEngine.Net;
 using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
@@ -25,6 +26,7 @@ using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
 using ManagedWebEngine.UrlCheck;
+using ManagedWebEngine.Wasm.Compiler;
 using ManagedWebEngine.WebApi.Storage;
 
 namespace ManagedWebEngine.Host.Demo;
@@ -34,6 +36,9 @@ namespace ManagedWebEngine.Host.Demo;
 /// </summary>
 internal static class DemoEngine
 {
+    /// <summary>How the demo's engines name themselves (#1274): the engine's own identity, in process and out of process.</summary>
+    public static UserAgentOptions UserAgent { get; } = new();
+
     /// <summary>
     /// Starts an in-process engine with the first implementations of every contract and the system fonts. <paramref name="urlCheck"/>
     /// is the host's URL check (a web view's <c>UrlCheck</c>); the repository has none, so the demo starts without one.
@@ -44,9 +49,10 @@ internal static class DemoEngine
         var paint = new SkiaPaintBackend();
         return InProcessEngine.Start(new EngineServices
         {
-            Http = new HttpClientTransport(),
-            WebSockets = new ClientWebSocketTransport(),
-            Cookies = new InMemoryCookieStore(),
+            Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
+            WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
+            UserAgent = UserAgent,
+            Cookies = SharedCookies.Value,
             Storage = new FileStorageBackend(StorageFolder),
             IndexedDb = new FileIndexedDbBackend(IndexedDbFolder),
             HttpCache = new MemoryHttpCache(),
@@ -69,6 +75,8 @@ internal static class DemoEngine
             // driver requestAdapter() resolves to null.
             Gpu = new WgpuGpu(),
             WebGl = WebGlBackend.TryCreate(),
+            // WebAssembly (#1253): the own compiler to IL.
+            Wasm = new WasmCompilerEngine(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
@@ -79,6 +87,30 @@ internal static class DemoEngine
             UrlCheck = urlCheck,
         });
     }
+
+    /// <summary>
+    /// The folder of the demo's cookies: the persistent ones in one file under its app-data folder (in process here, in the
+    /// network process with <see cref="StartOutOfProcess"/>).
+    /// </summary>
+    public static string CookieFolder { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "Cookies");
+
+    // One cookie store per folder, so every in-process engine of this process shares it; written once more when the process
+    // ends. When another demo (or its network process) has the folder open, this one's cookies stay in memory.
+    private static readonly Lazy<ICookieStore> SharedCookies = new(() =>
+    {
+        try
+        {
+            var store = new FileCookieStore(CookieFolder);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => store.Dispose();
+            return store;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            DemoLog.Error("The cookies are kept in memory only.", exception);
+            return new InMemoryCookieStore();
+        }
+    });
 
     /// <summary>The folder of the demo's localStorage: one JSON file per origin under its app-data folder.</summary>
     public static string StorageFolder { get; } =
@@ -98,6 +130,8 @@ internal static class DemoEngine
         new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"], new RendererProcessOptions
         {
             HeartbeatInterval = TimeSpan.FromSeconds(1),
+            UserAgent = UserAgent,
             Sandbox = sandbox && OperatingSystem.IsWindowsVersionAtLeast(10) ? new AppContainerSandbox() : null,
+            CookieFolder = CookieFolder,
         });
 }

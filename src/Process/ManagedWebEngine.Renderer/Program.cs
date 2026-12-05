@@ -5,6 +5,7 @@ using ManagedWebEngine.Renderer;
 // ManagedWebEngine.Renderer (--endpoint <pipe-name-or-socket-path> | --endpoint-handle <handle>) --frames <directory>
 //   --network <pipe-name-or-socket-path> [--broker <socket-path> --frames-socket <socket-path> --sandbox full|filter]
 //   [--gpu-broker <socket-path-or-pipe-name> | --gpu-broker-handle <handle>] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--test-hooks]
+//   [--user-agent <json>]
 // Started by the host (IpcEngineConnection.Start), not by people: connects to the host's endpoint, serves one connection
 // and ends when the host closes it. It has no network of its own: requests, cookies and cache go to the engine's network
 // process at --network. In the Windows sandbox it may not open the host's pipe by name: it inherits the connected pipe and
@@ -27,6 +28,7 @@ var caretBlinks = true;
 TimeSpan? animationTime = null;
 var siteIsolation = false;
 var testHooks = false;
+ManagedWebEngine.Host.UserAgentOptions? userAgent = null;
 for (var i = 0; i < args.Length; i++)
 {
     var hasValue = i + 1 < args.Length;
@@ -75,6 +77,10 @@ for (var i = 0; i < args.Length; i++)
         case "--site-isolation":
             // The process manager's renderers: cross-site iframes become remote frames in renderers of their own (#1218).
             siteIsolation = true;
+            break;
+        case "--user-agent" when hasValue:
+            // The host's identity options (#1274, RendererProcessOptions.UserAgent).
+            userAgent = IpcSerializer.DeserializeUserAgent(args[++i]);
             break;
         case "--test-hooks":
             // Tests only: the host may make this renderer hang (IpcEngineServer).
@@ -135,7 +141,7 @@ await using (gpuStream)
         ? new NetworkClient(cancellationToken => NetworkBroker.ConnectAsync(brokerStream, cancellationToken))
         : new NetworkClient(network);
     await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime, filesThroughNetwork: sandbox is not null,
-        siteIsolation: siteIsolation, gpu: gpuClient);
+        siteIsolation: siteIsolation, gpu: gpuClient, userAgent: userAgent);
     if (sandbox is not null)
     {
         // From here on: no new socket, no program, no ptrace, no mount (and in the full sandbox no network, no other files).

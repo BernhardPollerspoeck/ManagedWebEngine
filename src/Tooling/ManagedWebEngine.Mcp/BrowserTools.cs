@@ -22,7 +22,7 @@ internal sealed class BrowserTools(BrowserSession session)
     [McpServerTool(Name = "read_page"), Description("The page as text in reading order: title, URL, scroll position, headings marked with #, every link marked [n] before its text, and the list of links with their targets.")]
     public Task<string> ReadPage(CancellationToken cancellationToken) => session.ReadPageAsync(cancellationToken);
 
-    [McpServerTool(Name = "read_tree"), Description("The page's accessibility tree as text, one node per line, indented by depth: [ref] role \"name\", then level, value, description and states (focusable, focused, checked, selected, expanded, collapsed, disabled, required, invalid). The refs work with click, focus and type until the next navigation.")]
+    [McpServerTool(Name = "read_tree"), Description("The page's accessibility tree as text, one node per line, indented by depth: [ref] role \"name\", then level, value, description and states (focusable, focused, checked, selected, expanded, collapsed, disabled, required, invalid). The refs work with click, focus, type and select_option until the next navigation.")]
     public Task<string> ReadTree(
         // The name follows the tool's documented parameter name.
         [Description("Leave out nodes deeper than this; the document is depth 0. Without it the whole tree.")] int? max_depth = null,
@@ -48,6 +48,13 @@ internal sealed class BrowserTools(BrowserSession session)
         [Description("The ref of a text field from read_tree; without it the focused field.")] int? @ref = null,
         CancellationToken cancellationToken = default) =>
         session.TypeAsync(@ref, text, cancellationToken);
+
+    [McpServerTool(Name = "select_option"), Description("Chooses options in the select ref from read_tree, as a user would: each of values is an option's value or, if no option has that value, its label. A single select takes exactly one value, a multiple select exactly the options given (none clears it). The page's input and change handlers run; the answer shows the options with their new selection. A disabled select or option, an unknown value or a ref that is no select is an error.")]
+    public Task<string> SelectOption(
+        [Description("The ref of a select (combobox or listbox) from read_tree.")] int @ref,
+        [Description("The values or labels of the options to choose.")] string[] values,
+        CancellationToken cancellationToken) =>
+        session.SelectOptionAsync(@ref, values, cancellationToken);
 
     [McpServerTool(Name = "scroll"), Description("Scrolls the page vertically by dy CSS px (positive scrolls down), kept inside the document.")]
     public Task<string> Scroll([Description("The distance in CSS px; positive scrolls down.")] float dy, CancellationToken cancellationToken) =>

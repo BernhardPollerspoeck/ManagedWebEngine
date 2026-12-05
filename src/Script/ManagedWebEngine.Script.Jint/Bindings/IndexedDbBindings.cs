@@ -141,7 +141,9 @@ internal sealed class IndexedDbBindings
         })));
         native.Set("key", Function("key", (_, a) => ToKey(a.Length > 0 ? a[0] : JsValue.Undefined, []) is { } key ? FromKey(key) : JsValue.Undefined));
         native.Set("cmp", Function("cmp", (_, a) => IndexedDbKey.Compare(Key(a[0]), Key(a[1]))));
-        native.Set("clone", Function("clone", (_, a) => _realm.DeserializeValue(_realm.SerializeValue(a[0], []), out JsValue[] _)));
+        // StructuredSerializeForStorage: through the stored form, so what cannot be stored (a SharedArrayBuffer) throws here.
+        native.Set("clone", Function("clone", (_, a) =>
+            _realm.DeserializeValue(StructuredDataCodec.Decode(StructuredDataCodec.Encode(_realm.SerializeValue(a[0], []))), out JsValue[] _)));
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
     }

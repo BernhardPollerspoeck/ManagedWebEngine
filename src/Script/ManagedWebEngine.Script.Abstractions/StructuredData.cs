@@ -68,10 +68,16 @@ public sealed class ClonedSet
     public List<object?> Values { get; } = [];
 }
 
-/// <summary>An ArrayBuffer: a copy of its bytes (or, transferred, the bytes it held before it was detached).</summary>
-public sealed class ClonedArrayBuffer(byte[] data)
+/// <summary>
+/// An ArrayBuffer: a copy of its bytes (or, transferred, the bytes it held before it was detached). A SharedArrayBuffer
+/// (<see cref="Shared"/>, only from and into cross-origin isolated realms): <see cref="Data"/> is its memory itself, not a
+/// copy, so the realm that deserializes it works on the same bytes, also on another thread.
+/// </summary>
+public sealed class ClonedArrayBuffer(byte[] data, bool shared = false)
 {
     public byte[] Data { get; } = data;
+
+    public bool Shared { get; } = shared;
 }
 
 /// <summary>
@@ -105,6 +111,15 @@ public sealed class ClonedCryptoKey(string type, bool extractable, object? algor
     public IReadOnlyList<string> Usages { get; } = usages;
 
     public byte[] Data { get; } = data;
+}
+
+/// <summary>
+/// A <c>WebAssembly.Module</c> (#1253): the compiled module itself, which is immutable and shared by the realms it is posted
+/// to (a worker instantiates the same module without compiling it again). It never leaves the process: storing it fails.
+/// </summary>
+public sealed class ClonedWasmModule(ManagedWebEngine.Wasm.IWasmModule module)
+{
+    public ManagedWebEngine.Wasm.IWasmModule Module { get; } = module;
 }
 
 /// <summary>

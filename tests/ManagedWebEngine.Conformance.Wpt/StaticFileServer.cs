@@ -128,6 +128,8 @@ internal sealed class StaticFileServer : IDisposable
         ".woff2" => "font/woff2",
         ".js" or ".mjs" => "text/javascript",
         ".json" => "application/json",
+        // The WebAssembly tests (#1253): compileStreaming and instantiateStreaming need the MIME type.
+        ".wasm" => "application/wasm",
         ".txt" => "text/plain",
         _ => "application/octet-stream",
     };

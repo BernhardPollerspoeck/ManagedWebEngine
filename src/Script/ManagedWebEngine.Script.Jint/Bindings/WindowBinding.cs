@@ -20,13 +20,6 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// </summary>
 internal sealed partial class DomBindings
 {
-    /// <summary>
-    /// <c>navigator.userAgent</c>: the same text the HTTP transport sends (<c>HttpClientTransport.UserAgent</c>; a copy, as
-    /// Script.Jint references no Net implementation).
-    /// </summary>
-    public const string UserAgent =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 ManagedWebEngine/0.1";
-
     private JsValue _rectFactory = JsValue.Undefined;
     private JsValue _rectListFactory = JsValue.Undefined;
     private string? _stateText;
@@ -83,9 +76,12 @@ internal sealed partial class DomBindings
         NativeFunction(native, "historyState", _ => ParseState(Host.HistoryState));
         NativeFunction(native, "serialize", args => SerializeState(args[0]) is { } text ? text : JsValue.Null);
         NativeFunction(native, "matches", args => Host.MatchMedia(TypeConverter.ToString(args[0])));
-        NativeFunction(native, "userAgent", _ => UserAgent);
+        // The document's identity comes from Core (#1274): the User-Agent header of the document's requests and its values.
+        NativeFunction(native, "userAgent", _ => Host.Navigator.UserAgent);
+        NativeFunction(native, "appVersion", _ => Host.Navigator.AppVersion);
+        NativeFunction(native, "oscpu", _ => Host.Navigator.Oscpu is { } oscpu ? oscpu : JsValue.Undefined);
         NativeFunction(native, "language", _ => CultureInfo.CurrentUICulture.Name is { Length: > 0 } name ? name : "en-US");
-        NativeFunction(native, "platform", _ => OperatingSystem.IsWindows() ? "Win32" : "Linux x86_64");
+        NativeFunction(native, "platform", _ => Host.Navigator.Platform);
         NativeFunction(native, "domError", args => DomError(TypeConverter.ToString(args[0]), TypeConverter.ToString(args[1])).Error);
 
         var factories = (ObjectInstance)Engine.Call(Engine.Evaluate(Engine.PrepareScript(WindowSource, SourceUrl)), JsValue.Undefined,
@@ -459,8 +455,9 @@ internal sealed partial class DomBindings
             get userAgent() { return native.userAgent(); }
             get appName() { return 'Netscape'; }
             get appCodeName() { return 'Mozilla'; }
-            get appVersion() { return native.userAgent().slice('Mozilla/'.length); }
+            get appVersion() { return native.appVersion(); }
             get product() { return 'Gecko'; }
+            get productSub() { return '20100101'; }
             get vendor() { return ''; }
             get language() { return native.language(); }
             get languages() { return Object.freeze([native.language()]); }
@@ -470,6 +467,10 @@ internal sealed partial class DomBindings
             get hardwareConcurrency() { return 1; }
             get maxTouchPoints() { return 0; }
             get webdriver() { return false; }
+          }
+          // navigator.oscpu exists only in the masked (Firefox) identity; navigator.userAgentData never (#1274).
+          if (native.oscpu() !== undefined) {
+            Object.defineProperty(Navigator.prototype, 'oscpu', { get() { return native.oscpu(); }, configurable: true, enumerable: true });
           }
           define('Navigator', Navigator);
           const navigator = new Navigator();

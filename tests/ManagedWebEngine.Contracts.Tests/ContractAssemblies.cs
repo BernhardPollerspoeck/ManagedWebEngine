@@ -40,6 +40,9 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.WebApi.Storage.MemoryStorageBackend).Assembly,
         typeof(ManagedWebEngine.Wasm.Compiler.WasmCompilerEngine).Assembly,
         typeof(ManagedWebEngine.Drm.ClearKey.ClearKeySystem).Assembly,
+        typeof(ManagedWebEngine.Host.WebViewCore).Assembly,
+        typeof(ManagedWebEngine.Host.Skia.WebViewSkiaPainter).Assembly,
+        typeof(ManagedWebEngine.Host.DevTools.DevToolsInspector).Assembly,
     ];
 
     public static string RepositoryRoot()

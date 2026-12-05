@@ -181,7 +181,11 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
         }
     }
 
-    /// <summary>A value type; the types of the later features (SIMD, GC) are decoded and rejected as unsupported.</summary>
+    /// <summary>
+    /// A value type: numbers, v128, the reference type shorthands (funcref, externref, exnref and those of GC: anyref,
+    /// eqref, i31ref, structref, arrayref, nullref, nullfuncref, nullexternref) and (ref ht)/(ref null ht). A type index
+    /// is checked against the module by the validator.
+    /// </summary>
     public WasmValueType ValueType()
     {
         var offset = Position;
@@ -196,15 +200,14 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
             0x70 => WasmValueType.FuncRef,
             0x6F => WasmValueType.ExternRef,
             0x69 => WasmValueType.ExnRef,
-            // (ref null ht) and (ref ht): only the exception heap type; the others belong to function references and GC.
-            0x63 or 0x64 when Position < End && Bytes[Position] == 0x69 && Byte() == 0x69 =>
-                WasmValueType.Ref(new WasmHeapType(WasmHeapKind.Exn), b == 0x63),
-            0x63 or 0x64 or 0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 => throw Unsupported("GC", offset),
+            0x63 => WasmValueType.Ref(Heap(), true),
+            0x64 => WasmValueType.Ref(Heap(), false),
+            0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 => WasmValueType.Ref(new WasmHeapType(AbstractHeap(b)), true),
             _ => throw Malformed("malformed value type", offset),
         };
     }
 
-    /// <summary>A reference type (tables, ref.null's heap type, element segments).</summary>
+    /// <summary>A reference type (tables, element segments).</summary>
     public WasmValueType ReferenceType()
     {
         var offset = Position;
@@ -212,19 +215,49 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
         return type.IsReference ? type : throw Malformed("malformed reference type", offset);
     }
 
-    /// <summary>The heap type of ref.null.</summary>
-    public WasmValueType HeapType()
+    /// <summary>The heap type of ref.null, as the nullable reference type over it.</summary>
+    public WasmValueType HeapType() => WasmValueType.Ref(Heap(), true);
+
+    /// <summary>The abstract heap type of its byte (0x6A to 0x73).</summary>
+    private static WasmHeapKind AbstractHeap(byte b) => b switch
+    {
+        0x6E => WasmHeapKind.Any,
+        0x6D => WasmHeapKind.Eq,
+        0x6C => WasmHeapKind.I31,
+        0x6B => WasmHeapKind.Struct,
+        0x6A => WasmHeapKind.Array,
+        0x71 => WasmHeapKind.None,
+        0x72 => WasmHeapKind.NoExtern,
+        _ => WasmHeapKind.NoFunc,
+    };
+
+    /// <summary>A heap type: an abstract one or a type index (s33).</summary>
+    public WasmHeapType Heap()
     {
         var offset = Position;
-        var b = Byte();
-        return b switch
+        var b = Peek();
+        switch (b)
         {
-            0x70 => WasmValueType.FuncRef,
-            0x6F => WasmValueType.ExternRef,
-            0x69 => WasmValueType.ExnRef,
-            0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 or 0x74 => throw Unsupported("GC", offset),
-            _ when b < 0x40 || b >= 0x80 => throw Unsupported("GC", offset),
-            _ => throw Malformed("malformed reference type", offset),
-        };
+            case 0x70:
+                Byte();
+                return WasmHeapType.Func;
+            case 0x6F:
+                Byte();
+                return WasmHeapType.Extern;
+            case 0x69:
+                Byte();
+                return new WasmHeapType(WasmHeapKind.Exn);
+            case 0x74:
+                // noexn, the bottom of the exception hierarchy, has no heap kind in the contract yet.
+                throw Unsupported("exception handling (noexn)", offset);
+            case 0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73:
+                Byte();
+                return new WasmHeapType(AbstractHeap(b));
+        }
+
+        var index = S33();
+        return index >= 0 && index <= uint.MaxValue
+            ? new WasmHeapType(WasmHeapKind.Concrete, (uint)index)
+            : throw Malformed("malformed reference type", offset);
     }
 }

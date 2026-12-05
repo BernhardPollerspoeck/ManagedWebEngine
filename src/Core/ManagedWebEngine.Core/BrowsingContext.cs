@@ -52,6 +52,10 @@ internal sealed class BrowsingContext : IDisposable
     private ReferrerPolicy _referrerPolicy;
     private ReferrerPolicy? _responseReferrerPolicy;
 
+    // The Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy of the response being shown next (#1256).
+    private CrossOriginOpenerPolicy _responseOpenerPolicy;
+    private CrossOriginEmbedderPolicy _responseEmbedderPolicy;
+
     // The Content-Security-Policy(-Report-Only) header policies of the response being shown next.
     private IReadOnlyList<CspPolicy> _responseCsp = [];
 
@@ -68,6 +72,10 @@ internal sealed class BrowsingContext : IDisposable
         var services = page.Services;
         _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp, page.Network,
             page.Hsts, (level, text, url) => page.Publish(new ConsoleMessage(page.Id, level, text, url, 0)));
+        // The identity of every request (#1274): a top-level document request by its target's site, all else by the page's mode.
+        _loader.UserAgent = (url, destination) => parent is null && destination == RequestDestination.Document
+            ? page.IdentityForNavigation(url).UserAgent
+            : page.Identity.UserAgent;
         if (parent is null && page.ServiceWorkers is not null)
         {
             _loader.Intercept = InterceptAsync;
@@ -221,6 +229,37 @@ internal sealed class BrowsingContext : IDisposable
 
     public bool IsTop => Parent is null;
 
+    /// <summary>The Cross-Origin-Embedder-Policy of the shown document (its response's header, an about:srcdoc its parent's).</summary>
+    internal CrossOriginEmbedderPolicy EmbedderPolicy => _responseEmbedderPolicy;
+
+    /// <summary>
+    /// Whether <paramref name="document"/> is cross-origin isolated, before the secure-context condition its script runner
+    /// adds: a top-level document with COOP same-origin and a COEP; a frame of an isolated document with a COEP of its own
+    /// (the whole frame tree is one agent cluster), and, as in Chrome, where the frame is of another origin than its
+    /// parent, only with the "cross-origin-isolated" permissions policy, whose default allowlist is 'self': the iframe's
+    /// allow attribute must name it. Not here: remote frames (site isolation), whose document loads in another renderer.
+    /// </summary>
+    private bool CrossOriginIsolatedByHeaders(Document document)
+    {
+        if (IsTop)
+        {
+            return CrossOriginIsolation.IsIsolated(true, _responseOpenerPolicy, _responseEmbedderPolicy);
+        }
+
+        if (Parent!.Document is not { } parentDocument || !Parent.CrossOriginIsolatedByHeaders(parentDocument)
+            || !ScriptRunner.SecureContextOf(parentDocument.Url, Parent, true) || _responseEmbedderPolicy == CrossOriginEmbedderPolicy.UnsafeNone)
+        {
+            return false;
+        }
+
+        return parentDocument.Origin.IsSameOrigin(document.Origin) || AllowsCrossOriginIsolated(Container);
+    }
+
+    /// <summary>Whether an iframe's allow attribute enables "cross-origin-isolated" (a directive without the allowlist 'none').</summary>
+    private static bool AllowsCrossOriginIsolated(Element? iframe) =>
+        (iframe?.GetAttribute("allow") ?? string.Empty).Split(';').Select(d => d.Split((char[])[' ', '\t', '\n', '\r', '\f'],
+            StringSplitOptions.RemoveEmptyEntries)).Any(tokens => tokens is ["cross-origin-isolated", ..] && !tokens.Contains("'none'"));
+
     /// <summary>The nested contexts of the iframes of the current document, in tree order.</summary>
     public IReadOnlyList<BrowsingContext> Children => _children;
 
@@ -307,9 +346,11 @@ internal sealed class BrowsingContext : IDisposable
             (request, abort) => FetchForScriptAsync(request, document, abort, cancellationToken),
             href => LoadWorkerScriptAsync(created!, href, document, cancellationToken), this,
             connectWebSocket: (url, protocols, abort) => ConnectWebSocketForScriptAsync(url, protocols, document, abort, cancellationToken),
+            fetchStream: (request, stream, abort) => FetchForScriptAsync(request, document, abort, cancellationToken, stream),
             // Only a document created while the page's debugger is on gets a debuggable realm: Jint's debug mode makes scripts
             // slower and allocate more per call (a page can run into the memory limit), so it stays off otherwise.
-            debugger: IsTop && _page.Debugging.Enabled ? _page.Debugging : null);
+            debugger: IsTop && _page.Debugging.Enabled ? _page.Debugging : null, wasm: _page.Services.Wasm,
+            crossOriginIsolated: CrossOriginIsolatedByHeaders(document));
         if (_page.ServiceWorkers is { } serviceWorkers && _serviceWorkerClient is { } client && client.Url.Equals(document.Url))
         {
             created.InstallServiceWorkerContainer(serviceWorkers, client);
@@ -389,6 +430,63 @@ internal sealed class BrowsingContext : IDisposable
         {
             // A flagged redirect target is loaded with GET; the method and body belong to the navigation's first URL.
             Navigate(_navigation, warning.Url, revalidate: false, warning.Url == _currentUrl ? CurrentRequest : null, skipUrlCheck: true);
+        }
+    }
+
+    private (string Url, string Site, Document Document)? _maskWarning;
+
+    /// <summary>The URL and site of the mask warning page (#1274) while the context shows it; null otherwise.</summary>
+    public (string Url, string Site)? UserAgentMaskWarning =>
+        _maskWarning is { } warning && Document == warning.Document ? (warning.Url, warning.Site) : null;
+
+    /// <summary>
+    /// Commits the mask warning page for the shown document's URL and site in place (#1274): no navigation, so the host's
+    /// history entry stays. Only the top-level frame, and only for an http or https document.
+    /// </summary>
+    public void ShowUserAgentMaskWarning()
+    {
+        if (!IsTop || Document is not { } document || Sites.SiteOf(document.Url) is not { } site)
+        {
+            return;
+        }
+
+        Stop();
+        var loading = new CancellationTokenSource();
+        _loading = loading;
+        _ = ShowUserAgentMaskWarningAsync(document.Url, site, loading.Token);
+    }
+
+    /// <summary>Loads the URL of the shown mask warning page again (in place, under the same navigation), with the page's identity of now.</summary>
+    public void LoadUserAgentMaskWarningUrl()
+    {
+        if (UserAgentMaskWarning is { } warning)
+        {
+            Navigate(_navigation, warning.Url, revalidate: false, warning.Url == _currentUrl ? CurrentRequest : null);
+        }
+    }
+
+    private async Task ShowUserAgentMaskWarningAsync(Url url, string site, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // An engine page replaces the document: it is no service worker client (#1199).
+            DropServiceWorkerClient();
+            var options = _page.Services.UserAgent;
+            var ownName = string.IsNullOrWhiteSpace(options.HostProduct) ? "ManagedWebEngine" : options.HostProduct.Trim();
+            var bytes = UserAgentMaskWarningPage.Build(System.Globalization.CultureInfo.CurrentUICulture, site, ownName,
+                _page.OwnIdentity.UserAgent, _page.MaskedIdentity.UserAgent);
+            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            _page.AddParseTime(parseTime);
+            _maskWarning = (url.Href, site, parsed.Document);
+            await ShowDocumentAsync(parsed.Document, null, cancellationToken, enginePage: true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            _page.Publish(new EngineFault(_page.Id, $"The mask warning page for {url.Href} failed: {exception.Message}"));
         }
     }
 
@@ -647,6 +745,9 @@ internal sealed class BrowsingContext : IDisposable
                 _page.AddParseTime(inlineTime);
                 _responseReferrerPolicy = null;
                 _responseCsp = [];
+                // An about:srcdoc document has the embedder policy of the document around it.
+                _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
+                _responseEmbedderPolicy = Parent?.EmbedderPolicy ?? CrossOriginEmbedderPolicy.UnsafeNone;
                 await ShowDocumentAsync(inlineParsed.Document, inline.Base, cancellationToken);
                 return;
             }
@@ -716,13 +817,35 @@ internal sealed class BrowsingContext : IDisposable
                 return;
             }
 
+            // HTML, "check a navigation response's adherence to its embedder policy" (as Chrome): under a parent with a COEP
+            // the frame's document needs a COEP of its own, and from another origin a CORP that lets the parent embed it.
+            if (!IsTop && Parent!.EmbedderPolicy != CrossOriginEmbedderPolicy.UnsafeNone && Parent.Document is { } embedder
+                && (CrossOriginIsolation.ParseEmbedderPolicy(resource.Headers.Get("Cross-Origin-Embedder-Policy")) == CrossOriginEmbedderPolicy.UnsafeNone
+                    || !CrossOriginIsolation.AllowsResponse(embedder.Origin, resource.Url, resource.Headers.Get("Cross-Origin-Resource-Policy"),
+                        Parent.EmbedderPolicy, credentialsIncluded: true)))
+            {
+                // A frame's failed navigation is not the host's business (Publish); the console says it, as in Chrome.
+                var blocked = $"{resource.Url.Href} was blocked in a frame: the page's Cross-Origin-Embedder-Policy needs the frame "
+                    + "to send a Cross-Origin-Embedder-Policy, and from another origin a Cross-Origin-Resource-Policy.";
+                _page.Publish(new ConsoleMessage(_page.Id, ConsoleLevel.Error, blocked, embedder.Url.Href, 0));
+                await ShowErrorAsync(navigation, urlText, resource.Url, NavigationError.Other, blocked, cancellationToken);
+                return;
+            }
+
             Publish(new NavigationCommitted(_page.Id, navigation, resource.Url.Href, resource.Status));
+            if (IsTop)
+            {
+                _page.TopDocumentCommitted(resource.Url);
+            }
+
             // The navigation may have been redirected (or answered with a response of another URL): the document keeps the
             // worker only if its own URL is still in that worker's registration; else it has no controller.
             AddServiceWorkerClient(resource.Url,
                 controller is not null && _page.ServiceWorkers!.Match(resource.Url) == controller.Registration ? controller : null);
             _responseReferrerPolicy = Referrers.ParseHeader(resource.Headers.Get("Referrer-Policy"));
             _responseCsp = responseCsp;
+            _responseOpenerPolicy = CrossOriginIsolation.ParseOpenerPolicy(resource.Headers.Get("Cross-Origin-Opener-Policy"));
+            _responseEmbedderPolicy = CrossOriginIsolation.ParseEmbedderPolicy(resource.Headers.Get("Cross-Origin-Embedder-Policy"));
             // :lang() falls back to the Content-Language header when it names exactly one language (#1234).
             parsed.Document.ContentLanguage = resource.Headers.Get("Content-Language")?.Split(',') is [var language]
                 && language.Trim().Length > 0 ? language.Trim() : null;
@@ -851,6 +974,8 @@ internal sealed class BrowsingContext : IDisposable
         {
             document.Origin = Origin.CreateOpaque();
             _responseReferrerPolicy = null;
+            _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
+            _responseEmbedderPolicy = CrossOriginEmbedderPolicy.UnsafeNone;
         }
         else if (parentDocument is not null)
         {
@@ -1388,8 +1513,13 @@ internal sealed class BrowsingContext : IDisposable
     /// the server does not allow is a network error, and of an allowed one the script sees only the exposed headers. The
     /// load of the document does not wait for it.
     /// </summary>
+    /// <remarks>
+    /// With <paramref name="stream"/> (an EventSource, #1247) the body is not collected: <paramref name="stream"/> gets the
+    /// final response's status, Content-Type and open body while the server sends it (after redirects, the CORS check and the
+    /// CSP check of the final URL), and the returned response has an empty body.
+    /// </remarks>
     private async Task<ScriptResponse> FetchForScriptAsync(ScriptRequest request, Document document, CancellationToken abort,
-        CancellationToken pageCancellation)
+        CancellationToken pageCancellation, Func<int, string?, Stream, CancellationToken, Task>? stream = null)
     {
         if (!Url.TryParse(request.Url, document.Url, out var url))
         {
@@ -1420,12 +1550,33 @@ internal sealed class BrowsingContext : IDisposable
             Referrer = document.Url, ReferrerPolicy = _referrerPolicy,
         };
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
+        var streamed = false;
         var resource = await _loader.LoadAsync(url, RequestDestination.Other, SubresourceCookies(document), linked.Token,
-            new DocumentRequest(request.Method, request.Body, null) { Headers = request.Headers }, policy,
+            new DocumentRequest(request.Method, request.Body, null)
+            {
+                Headers = request.Headers,
+                Streamed = stream is null ? null : async (final, status, responseHeaders, body, cancellation) =>
+                {
+                    if (!final.Equals(url) && Refused(csp.CheckFetch(CspFetch.Connect, final, document.Origin), document))
+                    {
+                        throw new NetException(NetErrorKind.Other, "Failed to fetch: refused by the Content Security Policy.");
+                    }
+
+                    streamed = true;
+                    await stream(status, responseHeaders.Get("Content-Type"), body, cancellation);
+                },
+            }, policy,
             initiator: document.Url.Href);
         if (RefusedAfterRedirect(CspFetch.Connect, url, resource, document))
         {
             throw new NetException(NetErrorKind.Other, "Failed to fetch: refused by the Content Security Policy.");
+        }
+
+        if (stream is not null && !streamed)
+        {
+            // Not from the network (data:, file:, a service worker's response): the whole body as one stream.
+            var type = resource.Headers.Get("Content-Type") ?? resource.MimeType;
+            await stream(resource.Status, type, new MemoryStream(resource.Body), linked.Token);
         }
 
         var headers = resource.Tainting == ResponseTainting.Cors
@@ -1453,8 +1604,15 @@ internal sealed class BrowsingContext : IDisposable
             : crossOrigin.Trim().Equals("use-credentials", StringComparison.OrdinalIgnoreCase)
                 ? (RequestMode.Cors, RequestCredentials.Include)
                 : (RequestMode.Cors, RequestCredentials.SameOrigin);
+        // COEP credentialless (as Chrome): cross-origin no-cors requests go without credentials.
+        if (mode == RequestMode.NoCors && _responseEmbedderPolicy == CrossOriginEmbedderPolicy.Credentialless)
+        {
+            credentials = RequestCredentials.SameOrigin;
+        }
+
         return new RequestPolicy(document.Origin, mode, credentials)
         {
+            EmbedderPolicy = _responseEmbedderPolicy,
             Referrer = document.Url,
             ReferrerPolicy = Referrers.ParseToken(element?.GetAttribute("referrerpolicy")) ?? _referrerPolicy,
         };
@@ -1513,6 +1671,7 @@ internal sealed class BrowsingContext : IDisposable
             headers.Add("Cookie", string.Join("; ", cookies.Select(c => c.Name.Length == 0 ? c.Value : c.Name + "=" + c.Value)));
         }
 
+        headers.Add("User-Agent", _page.Identity.UserAgent);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
         var connection = await transport.ConnectAsync(
             new WebSocketRequest(url) { Subprotocols = protocols, Headers = headers, Proxy = _loader.Proxy }, linked.Token);

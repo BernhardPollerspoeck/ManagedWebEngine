@@ -1,3 +1,4 @@
+using ManagedWebEngine.Host;
 using ManagedWebEngine.Sandbox;
 
 namespace ManagedWebEngine.Ipc;
@@ -36,8 +37,21 @@ public sealed record RendererProcessOptions
     public SandboxOptions LinuxSandbox { get; init; } = new();
 
     /// <summary>
+    /// The folder the engine's network process keeps the persistent cookies in (its <c>--cookies</c>, see
+    /// <see cref="NetworkProcess.Start"/>), or null for a cookie jar in memory. Used where the network process is started for
+    /// the renderers (<see cref="RendererProcessManager"/>, or <see cref="IpcEngineConnection.Start"/> without a network process).
+    /// </summary>
+    public string? CookieFolder { get; init; }
+
+    /// <summary>
     /// Keeps WebGPU and WebGL in each renderer's own process instead of the engine's GPU process (#1222): for debugging, and
     /// where a GPU process is not wanted. Off by default: the renderers reach the GPU only through the GPU process.
     /// </summary>
     public bool GpuInProcess { get; init; }
+
+    /// <summary>
+    /// How the engine names itself (#1274): the renderer gets it as its engine's identity (<c>--user-agent</c>), and the network
+    /// process the connection starts as its transports' fallback.
+    /// </summary>
+    public UserAgentOptions UserAgent { get; init; } = new();
 }

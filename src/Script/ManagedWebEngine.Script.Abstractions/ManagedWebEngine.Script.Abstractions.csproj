@@ -11,5 +11,7 @@
     <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
     <!-- The GPU contracts: navigator.gpu and getContext('webgpu') pass through to the WebGPU backend the host keeps (#1219); the WebGL bindings call the context the host keeps per canvas element (#1220). -->
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
+    <!-- The WebAssembly contract (#1253): the WebAssembly global compiles and instantiates through the engine the host keeps. -->
+    <ProjectReference Include="..\..\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />
   </ItemGroup>
 </Project>
