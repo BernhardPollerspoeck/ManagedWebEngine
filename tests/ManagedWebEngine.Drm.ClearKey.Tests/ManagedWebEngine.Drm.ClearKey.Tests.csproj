@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Media\ManagedWebEngine.Drm.ClearKey\ManagedWebEngine.Drm.ClearKey.csproj" />
+  </ItemGroup>
+</Project>

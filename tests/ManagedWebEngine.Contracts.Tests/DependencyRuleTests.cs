@@ -34,6 +34,8 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.UrlCheck.Abstractions"] = [],
         ["ManagedWebEngine.WebApi.Abstractions"] = [],
         ["ManagedWebEngine.Media.Abstractions"] = [],
+        // #1206: the key system contract of Encrypted Media Extensions, own types only.
+        ["ManagedWebEngine.Drm.Abstractions"] = [],
         // #1250: the WebAssembly contract, own types only.
         ["ManagedWebEngine.Wasm.Abstractions"] = [],
     };
@@ -207,6 +209,15 @@ public sealed class DependencyRuleTests
 
         Assert.Equal(["ManagedWebEngine.WebApi.Abstractions"], storage.ProjectReferences);
         Assert.Empty(storage.PackageReferences);
+    }
+
+    [Fact]
+    public void Clear_key_references_only_the_key_system_contract_and_no_package()
+    {
+        var clearKey = Projects["ManagedWebEngine.Drm.ClearKey"];
+
+        Assert.Equal(["ManagedWebEngine.Drm.Abstractions"], clearKey.ProjectReferences);
+        Assert.Empty(clearKey.PackageReferences);
     }
 
     [Fact]

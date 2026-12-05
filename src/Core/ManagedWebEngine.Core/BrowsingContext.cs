@@ -1168,6 +1168,18 @@ internal sealed class BrowsingContext : IDisposable
         _scripts?.RunMicrotasks();
     }
 
+    /// <summary>A media element task (EME, #1206): fires "encrypted" with "cenc" initialization data at the element.</summary>
+    internal void FireEncryptedEvent(Element element, byte[] initData)
+    {
+        if (element.OwnerDocument != Document)
+        {
+            return;
+        }
+
+        element.DispatchEvent(new MediaEncryptedEvent("encrypted") { IsTrusted = true, InitDataType = "cenc", InitData = initData });
+        _scripts?.RunMicrotasks();
+    }
+
     /// <summary>
     /// Fires DOMContentLoaded (at the document, after the deferred scripts) or load (at the window, after every load of the
     /// document), then runs the microtasks the listeners queued.

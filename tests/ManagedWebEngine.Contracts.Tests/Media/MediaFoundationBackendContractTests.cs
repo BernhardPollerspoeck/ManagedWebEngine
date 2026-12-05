@@ -24,6 +24,10 @@ public sealed class MediaFoundationBackendContractTests : MediaBackendContract
     // and two media segments (the first and the second half of its fragments).
     private static readonly Lazy<(byte[] Init, byte[] First, byte[] Second)> Fragmented = new(() => FragmentedMp4.Split(TestVideo.FragmentedBytes));
 
+    // EME (#1206): the fragmented clip, encrypted at test time with own code, decrypted with Clear Key, plays through MSE.
+    [Fact]
+    public Task Encrypted_segments_play_after_clear_key_decryption() => EncryptedSegmentsPlayAfterClearKeyDecryptionAsync();
+
     protected override (string MimeType, byte[] Init, byte[] First, byte[] Second, MediaSize Size, double Duration) Segments() =>
         ("video/mp4; codecs=\"avc1.42E01E\"", Fragmented.Value.Init, Fragmented.Value.First, Fragmented.Value.Second,
             new MediaSize(TestVideo.Width, TestVideo.Height), TestVideo.Seconds);

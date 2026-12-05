@@ -25,6 +25,10 @@
     <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\WebApi\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />
+    <!-- EME (#1206): the key system contract and Clear Key; the encrypted segments are decrypted with Core's own CENC parsing, shared as source. -->
+    <ProjectReference Include="..\..\src\Media\ManagedWebEngine.Drm.Abstractions\ManagedWebEngine.Drm.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Media\ManagedWebEngine.Drm.ClearKey\ManagedWebEngine.Drm.ClearKey.csproj" />
+    <Compile Include="..\..\src\Core\ManagedWebEngine.Core\Mp4Decryption.cs" Link="Media\Mp4Decryption.cs" />
     <!-- The wire format of the process boundary, for the message round trips. -->
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
     <ProjectReference Include="..\..\src\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />

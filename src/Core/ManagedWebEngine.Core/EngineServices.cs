@@ -96,6 +96,12 @@ public sealed record EngineServices
     /// </summary>
     public ManagedWebEngine.Media.IMediaBackend? Media { get; init; }
 
+    /// <summary>
+    /// The key systems of Encrypted Media Extensions (#1206, e.g. Clear Key): <c>requestMediaKeySystemAccess</c> finds
+    /// them by name, and the SourceBuffers of a media element with MediaKeys decrypt with their sessions. Empty: no EME.
+    /// </summary>
+    public IReadOnlyList<ManagedWebEngine.Drm.IKeySystem> KeySystems { get; init; } = [];
+
     /// <summary>SVG images; without it, an SVG image stays broken.</summary>
     public IVectorImageDecoder? VectorImages { get; init; }
 

@@ -42,6 +42,13 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `mediasource-multiple-attach.html`, `mediasource-sourcebuffer-mode.html`, `mediasource-attach-stops-delaying-load-event.html`,
   `SourceBuffer-abort*.html`), with `mediasource-util.js` and the two media files it names (`mp4/test.mp4`,
   `webm/test.webm`). Their 18 pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- Encrypted Media Extensions (#1206), at the same commit: the Clear Key pages of `encrypted-media/` that play no encrypted
+  media file (the `clearkey-*.https.html` pages without `playback` in the name, except `clearkey-mp4-reset-src-after-setmediakeys`,
+  `-setmediakeys-again-after-playback`, `-setmediakeys-again-after-resetting-src`, `-waiting-for-a-key` and `-unique-origin`),
+  the scripts of `encrypted-media/scripts/` they load, all of `encrypted-media/util/` and `encrypted-media/content/content-metadata.js`.
+  Left out: the playback pages and the media files of `encrypted-media/content/`, the persistent-license `resources/` pages
+  (persistent sessions are out of scope) and `clearkey-sharedarraybuffer.https.window.js`. Their pages run in the nightly
+  run of every page (`--wpt-testharness-all`), not in the default one.
 - Selectors (#1234), at the same commit: all of `css/selectors/` (its reftests, testharness.js tests and support files),
   with the files they name outside it (`/common/media.js`, `/css/reference/pass_if_pass_below.html`,
   `/css/support/query-testcommon.js`, `/resources/accesskey.js`, and the helper scripts

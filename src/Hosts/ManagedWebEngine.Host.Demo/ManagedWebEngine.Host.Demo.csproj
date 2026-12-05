@@ -48,6 +48,8 @@
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.GStreamer\ManagedWebEngine.Media.GStreamer.csproj" />
     <!-- The media backend on Windows (#1204). -->
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.MediaFoundation\ManagedWebEngine.Media.MediaFoundation.csproj" />
+    <!-- Clear Key, the key system of Encrypted Media Extensions (#1206). -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Drm.ClearKey\ManagedWebEngine.Drm.ClearKey.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" />
@@ -60,6 +62,8 @@
     <None Include="WebGpuSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Media Source Extensions sample (#1205), linked from the start page. -->
     <None Include="MediaSourceSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Encrypted Media Extensions sample (#1206), linked from the start page. -->
+    <None Include="EncryptedMediaSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The WebGL 2 sample (#1221), linked from the start page. -->
     <None Include="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

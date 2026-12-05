@@ -437,6 +437,17 @@ public class CustomEvent(string type) : Event(type)
     public object? Detail { get; init; }
 }
 
+/// <summary>
+/// The encrypted event of a media element (EME, #1206): the initialization data type ("cenc") and the initialization data,
+/// the bytes the engine found (pssh boxes) or the script value a page passed to the constructor, opaque to the DOM.
+/// </summary>
+public class MediaEncryptedEvent(string type) : Event(type)
+{
+    public string InitDataType { get; init; } = string.Empty;
+
+    public object? InitData { get; set; }
+}
+
 /// <summary>A user interface event: its window and detail (the click count for clicks).</summary>
 public class UIEvent(string type) : Event(type)
 {

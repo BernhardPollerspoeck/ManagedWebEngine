@@ -55,7 +55,7 @@ tests/update-readme-images.sh
 - **Interaction:** `pointer-events: none` lets clicks, hover, the cursor and `elementFromPoint` go through to what is below; `<details>`/`<summary>` open and close by click, Enter and Space, with the `open` attribute, the `toggle` event, the disclosure triangle and exclusive accordions by `name`.
 - **Dialogs and popovers:** `<dialog>` with `show()`, `showModal()`, `close()`, `requestClose()`, `returnValue` and the `cancel` and `close` events; `form method=dialog`; the popover API (`popover=auto` and `manual`, `showPopover()`, `hidePopover()`, `togglePopover()`, `beforetoggle` and `toggle`, `popovertarget` buttons, light dismiss and Esc); a top layer painted above everything with `::backdrop`; the `inert` attribute and the inert page behind a modal dialog (no clicks, no focus, no selection, not in the accessibility tree); `:modal` and `:popover-open`.
 - **Graphics:** the 2D canvas (paths, `Path2D`, gradients, patterns, shadows, composite operations, text, `ImageData`, `ImageBitmap`, `toDataURL`/`toBlob`); WebGL 1 on OpenGL ES through EGL (Mesa on Linux, ANGLE on Windows) with WebGL's own validation layer in front of the driver; WebGPU on wgpu-native (Vulkan, or GL as fallback) with render and compute pipelines. Without a driver WebGL and WebGPU are off and everything else works.
-- **Media:** `<video>` and `<audio>` with their JavaScript API and the engine's own controls, played by the operating system's player: GStreamer on Linux, Media Foundation on Windows (hardware decoding, A/V sync). A missing GStreamer codec plugin shows a hint with the installation page of the distribution.
+- **Media:** `<video>` and `<audio>` with their JavaScript API and the engine's own controls, played by the operating system's player: GStreamer on Linux, Media Foundation on Windows (hardware decoding, A/V sync). A missing GStreamer codec plugin shows a hint with the installation page of the distribution. Media Source Extensions (`MediaSource`, `SourceBuffer`) feed fragmented MP4 segment by segment, as adaptive players (hls.js, dash.js, Shaka) do, and Encrypted Media Extensions with the engine's own Clear Key (`org.w3.clearkey`: `requestMediaKeySystemAccess`, `MediaKeys`, `MediaKeySession`, the `encrypted` event) decrypt CENC (`cenc` and `cbcs`) segments before they reach the player.
 - **Scripting and DOM bindings:** Jint runs classic scripts (inline, external, `defer`, `async`) and ES modules (`import`, dynamic `import()`, inline import maps) with time, statement, memory and recursion limits; `console`, timers, `queueMicrotask`; the DOM bindings for `document`, nodes, elements, text, selector queries, `innerHTML`/`outerHTML`, `insertAdjacentHTML`, `element.style`, `dataset`, `MutationObserver` and `DOMException`.
 - **Custom elements:** `customElements` (`define`, `get`, `getName`, `whenDefined`, `upgrade`), autonomous custom elements (`class extends HTMLElement`) and customized built-in elements (`extends: 'button'`, `is`, `document.createElement(name, {is})`), upgrades in document order, `connectedCallback`, `disconnectedCallback`, `adoptedCallback` and `attributeChangedCallback` with `observedAttributes`, and the `:defined` pseudo-class. A throwing constructor is reported to the console and leaves the element failed. Not yet: form-associated custom elements (`ElementInternals`) and scoped registries.
 - **Events:** `EventTarget`, the event interfaces and `on*` handlers and attributes; mouse, keyboard, focus, input and loading events (`DOMContentLoaded`, `load`) fired from the host's input and the page's load.
@@ -146,14 +146,14 @@ The full design, the contracts and the dependency graph are in [docs/architectur
 
 ## Conformance
 
-Snapshot of the committed baselines as of 2026-12-04:
+Snapshot of the committed baselines as of 2026-12-05:
 
 | Suite | Passed | Runs in |
 |---|---|---|
 | [html5lib tree construction](tests/data/html5lib-tests) | **1704 of 1784** (95.5 %) | every run |
 | [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, transforms, values, nesting, container queries, masking; the reftests of `dom/` and `html/dom`, scripts included) | **4518 of 10702** (42.2 %) | every run |
 | [WPT testharness.js](tests/data/wpt), `dom/events` (its `.any.js` and `.window.js` tests included) | **0 of 176** subtests (0.0 %) | every run |
-| [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone, BroadcastChannel, EventSource and WebAssembly (`wasm/jsapi`, `wasm/webapi`) | **0 of 5434** subtests (0.0 %) | nightly only |
+| [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone, BroadcastChannel, EventSource, WebAssembly (`wasm/jsapi`, `wasm/webapi`) and the Clear Key pages of `encrypted-media` | **0 of 5455** subtests (0.0 %) | nightly only |
 | [test262](tests/data/test262) (`language` and `built-ins`) | **44859 of 46373** (96.7 %) | nightly only |
 | [WebAssembly spec tests](tests/data/wasm-spec) (core 3.0 with SIMD, exceptions, GC and tail calls; threads) | **48074 of 49731** assertions (96.7 %) | every run |
 | [Acid2](tests/data/acid/acid2) | **not passed** (288047 of 480000 pixels differ, autotest run of 2026-12-04) | every run |
@@ -169,7 +169,7 @@ Speedometer 3.1 ([tests/data/speedometer](tests/data/speedometer), 2026-12-04, a
 Not done yet, from [browser-engine-plan.md](browser-engine-plan.md) and the open epics:
 
 - **Graphics:** WebGL 2.
-- **Media and DRM:** Media Source Extensions (MSE); Encrypted Media Extensions with Clear Key, then PlayReady through Media Foundation on Windows; Widevine later, if Google agrees.
+- **Media and DRM:** PlayReady through Media Foundation on Windows as the next key system of Encrypted Media Extensions; Widevine later, if Google agrees.
 - **Process model:** a GPU process, next to the renderer and network processes.
 - **Own building blocks:** a JavaScript engine of our own that compiles to IL, our own HTTP/1.1, HTTP/2 and TLS, our own HTML and CSS parsers, each behind the existing contracts.
 - **WebAssembly:** a shared `Memory`'s buffer in JavaScript; a Blazor app as the milestone.
