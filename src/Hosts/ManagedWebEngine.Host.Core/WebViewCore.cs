@@ -571,6 +571,8 @@ public sealed class WebViewCore
                 break;
 
             case PageCrashed crashed:
+                // A crashed page asks nothing any more: a waiting close may go on.
+                CompleteCloseRequest();
                 IsLoading = false;
                 IsCrashed = true;
                 CrashReason = crashed.Reason;
@@ -661,6 +663,13 @@ public sealed class WebViewCore
                     }
                 });
             }
+
+            // The connection ended: no answer to a waiting close can come any more.
+            await OnContextAsync(() =>
+            {
+                CompleteCloseRequest();
+                return Task.CompletedTask;
+            });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -669,6 +678,7 @@ public sealed class WebViewCore
         {
             await OnContextAsync(() =>
             {
+                CompleteCloseRequest();
                 RaiseError($"Reading the engine's messages failed: {exception.Message}", exception);
                 return Task.CompletedTask;
             });
@@ -759,6 +769,14 @@ public sealed class WebViewCore
             // The navigation starts a new renderer whose page knows no history yet.
             SendHistoryLength();
         }
+    }
+
+    /// <summary>Ends a waiting <see cref="RequestCloseAsync"/> with "close it": no answer of the page can come any more.</summary>
+    private void CompleteCloseRequest()
+    {
+        var close = _closeRequest;
+        _closeRequest = null;
+        close?.TrySetResult(true);
     }
 
     /// <summary>Notes the history before a navigation changes it.</summary>

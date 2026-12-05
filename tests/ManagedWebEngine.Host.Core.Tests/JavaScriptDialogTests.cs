@@ -78,6 +78,17 @@ public sealed class JavaScriptDialogTests
         harness.Deliver(new CloseAllowed(Page));
         Assert.True(await leave);
 
+        // A page that crashes, or a connection that ends, while the close waits lets the close go on.
+        var crashing = harness.Core.RequestCloseAsync();
+        harness.Deliver(new PageCrashed(Page, PageCrashReason.Exited, "The renderer exited."));
+        Assert.True(await crashing);
+
+        harness.Core.Reload();
+        var ending = harness.Core.RequestCloseAsync();
+        harness.Engine.Complete();
+        harness.Pump(() => ending.IsCompleted);
+        Assert.True(await ending);
+
         // Before the page exists there is nothing to ask.
         var unborn = new WebViewCore();
         Assert.True(await unborn.RequestCloseAsync());

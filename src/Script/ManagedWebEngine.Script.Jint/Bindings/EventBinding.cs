@@ -210,10 +210,13 @@ internal sealed partial class DomBindings
         Accessor(hashChange, "oldURL", t => ThisEvent<HashChangeEvent>(t).OldUrl);
         Accessor(hashChange, "newURL", t => ThisEvent<HashChangeEvent>(t).NewUrl);
 
-        // beforeunload (#1271): fired by the engine only; a non-empty returnValue asks the person whether to leave.
-        var beforeUnload = Interface("BeforeUnloadEvent", "Event");
-        Accessor(beforeUnload, "returnValue", t => ThisEvent<BeforeUnloadEvent>(t).ReturnValue,
-            (t, value) => ThisEvent<BeforeUnloadEvent>(t).ReturnValue = TypeConverter.ToString(value));
+        // beforeunload (#1271), windows only: fired by the engine; a non-empty returnValue asks the person whether to leave.
+        if (globalInterface == "Window")
+        {
+            var beforeUnload = Interface("BeforeUnloadEvent", "Event");
+            Accessor(beforeUnload, "returnValue", t => ThisEvent<BeforeUnloadEvent>(t).ReturnValue,
+                (t, value) => ThisEvent<BeforeUnloadEvent>(t).ReturnValue = TypeConverter.ToString(value));
+        }
 
         // toggle of details elements (#1235), beforetoggle and toggle of popovers (#1236).
         var toggle = Interface("ToggleEvent", "Event", (prototype, args) => NewEvent(prototype, new ToggleEvent(Text(args, 0, "ToggleEvent"))

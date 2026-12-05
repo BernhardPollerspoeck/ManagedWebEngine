@@ -135,7 +135,6 @@ internal sealed class CdpBrowser : IAsyncDisposable
         }
     }
 
-    /// <summary>Sends a Page domain event to every session attached to the target that enabled the Page domain.</summary>
     /// <summary>True when a client listens to the Page domain of <paramref name="target"/> (and so can answer its dialogs).</summary>
     public bool HasPageListener(CdpTarget target)
     {
@@ -145,6 +144,7 @@ internal sealed class CdpBrowser : IAsyncDisposable
         }
     }
 
+    /// <summary>Sends a Page domain event to every session attached to the target that enabled the Page domain.</summary>
     public void EmitPageEvent(CdpTarget target, string method, JsonObject parameters)
     {
         lock (Gate)

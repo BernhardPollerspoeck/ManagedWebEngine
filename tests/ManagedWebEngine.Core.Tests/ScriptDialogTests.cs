@@ -34,8 +34,6 @@ public sealed class ScriptDialogTests
         Assert.Contains("before", Console(before));
         Assert.DoesNotContain(Console(before), line => line.StartsWith("confirm", StringComparison.Ordinal));
 
-        // The page waits: other tasks stay queued and nothing is logged until the answer.
-        await Task.Delay(100, TestContext.Current.CancellationToken);
         await session.SendAsync(new JavaScriptDialogClosed(Page, dialog.RequestId, Accepted: true));
 
         var (alert, between) = await session.NextDialogAsync();

@@ -99,10 +99,10 @@ internal sealed class CdpClient
         _outgoing.Writer.TryWrite(message.ToJsonString());
     }
 
-    /// <summary>Called under the browser's lock.</summary>
-    /// <summary>True when a session of this client has the Page domain of <paramref name="target"/> enabled.</summary>
+    /// <summary>True when a session of this client has the Page domain of <paramref name="target"/> enabled; called under the browser's lock.</summary>
     public bool ListensToPage(CdpTarget target) => Sessions().Any(s => s.Target == target && s.PageEnabled);
 
+    /// <summary>Called under the browser's lock.</summary>
     public void EmitPageEvent(CdpTarget target, string method, JsonObject parameters)
     {
         var runtime = method.StartsWith("Runtime.", StringComparison.Ordinal);
