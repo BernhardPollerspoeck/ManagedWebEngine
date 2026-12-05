@@ -20,6 +20,9 @@ internal sealed class Engine : IAsyncDisposable
     // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
     private readonly HstsStore _hsts = new();
 
+    // The known HTTP credentials per origin and realm, shared by every page of the engine, in memory only (#1299).
+    private readonly HttpAuthStore _httpAuth = new();
+
     // The debugger side of every page, reached from the host's thread while a page is paused (Page.Debugger.cs).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, Page.DebugHost> _debugHosts = [];
 
@@ -90,7 +93,7 @@ internal sealed class Engine : IAsyncDisposable
         {
             case CreatePage create:
                 var created = _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy,
-                    Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers);
+                    Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers, _httpAuth);
                 _debugHosts[create.Page] = created.Debugging;
                 created.Windows = _windows;
                 created.Window = _windows.Attach(created, create.Opener, create.OpenerRequest);
@@ -130,6 +133,10 @@ internal sealed class Engine : IAsyncDisposable
 
             case RequestClose request when _pages.TryGetValue(request.Page, out var page):
                 _connection.Publish(page.MayLeave() ? new CloseAllowed(request.Page) : new CloseCancelled(request.Page));
+                break;
+
+            case AuthenticationAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerAuthentication(answer);
                 break;
 
             case JavaScriptDialogClosed:

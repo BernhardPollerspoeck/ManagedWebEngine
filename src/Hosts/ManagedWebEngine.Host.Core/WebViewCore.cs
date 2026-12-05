@@ -111,6 +111,14 @@ public sealed class WebViewCore
     /// </summary>
     public event EventHandler<WebViewJavaScriptDialogEventArgs>? JavaScriptDialogRequested;
 
+    /// <summary>
+    /// A navigation needs an HTTP login (#1299, Basic or Digest): the handler sets
+    /// <see cref="WebViewAuthenticationEventArgs.UserName"/> and <see cref="WebViewAuthenticationEventArgs.Password"/> or
+    /// <see cref="WebViewAuthenticationEventArgs.Cancel"/>, at once or later through a deferral; without a handler the request
+    /// is cancelled and the server's 401 page is shown.
+    /// </summary>
+    public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
+
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
 
@@ -865,6 +873,15 @@ public sealed class WebViewCore
                     dialogArgs.AnswerDefault();
                 }
 
+                break;
+
+            case Host.AuthenticationRequested authentication:
+                var authenticationRequest = authentication.RequestId;
+                var authenticationArgs = new WebViewAuthenticationEventArgs(authentication.Url, authentication.Origin, authentication.Realm,
+                    authentication.Scheme, authentication.IsSecure,
+                    (cancelled, user, password) => Send(new AuthenticationAnswered(_page, authenticationRequest, cancelled, user, password)));
+                AuthenticationRequested?.Invoke(this, authenticationArgs);
+                authenticationArgs.CompleteUnlessDeferred();
                 break;
 
             case CloseAllowed or CloseCancelled:

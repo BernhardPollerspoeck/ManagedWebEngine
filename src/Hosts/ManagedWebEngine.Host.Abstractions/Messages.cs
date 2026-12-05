@@ -101,6 +101,13 @@ public sealed record ShowUserAgentMaskWarning(PageId Page) : HostMessage(Page);
 public sealed record JavaScriptDialogClosed(PageId Page, long RequestId, bool Accepted, string? Text = null) : HostMessage(Page);
 
 /// <summary>
+/// The host's answer to <see cref="AuthenticationRequested"/> with the same RequestId (#1299): the user name and password to
+/// retry with, or Cancelled (the 401 page of the server is shown). An unknown RequestId is ignored.
+/// </summary>
+public sealed record AuthenticationAnswered(PageId Page, long RequestId, bool Cancelled, string UserName = "", string Password = "")
+    : HostMessage(Page);
+
+/// <summary>
 /// The host wants to close the page (#1271): the engine fires <c>beforeunload</c> first and answers with
 /// <see cref="CloseAllowed"/>, after which the host sends <see cref="ClosePage"/>, or with <see cref="CloseCancelled"/> when the
 /// page asked to stay and the person chose Stay. <see cref="ClosePage"/> alone closes the page without asking.
@@ -450,6 +457,17 @@ public sealed record UserAgentMaskEnded(PageId Page, string Site) : EngineMessag
 /// </summary>
 public sealed record JavaScriptDialogRequested(PageId Page, long RequestId, JavaScriptDialogKind Kind, string Message,
     string? DefaultText, string Origin) : EngineMessage(Page);
+
+/// <summary>
+/// A top-level or frame navigation got a 401 with a Basic or Digest challenge (#1299) and the engine knows no working
+/// credentials for it: the host asks the person for a user name and password and answers with
+/// <see cref="AuthenticationAnswered"/> and the same RequestId; the navigation waits. Url is the requested URL, Origin its
+/// serialized origin, Realm the server's realm (may be empty), Scheme "Basic" or "Digest", IsSecure true for https and
+/// loopback (otherwise the password would cross the network readable for Basic). Wrong credentials ask again, at most three
+/// times per navigation. Subresources, fetch and XMLHttpRequest never ask.
+/// </summary>
+public sealed record AuthenticationRequested(PageId Page, long RequestId, string Url, string Origin, string Realm, string Scheme,
+    bool IsSecure) : EngineMessage(Page);
 
 /// <summary>The kind of a <see cref="JavaScriptDialogRequested"/>.</summary>
 public enum JavaScriptDialogKind : byte { Alert, Confirm, Prompt, BeforeUnload }

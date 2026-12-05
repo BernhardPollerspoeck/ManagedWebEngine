@@ -25,7 +25,7 @@ public static class IpcSerializer
         typeof(SetNetworkEnabled), typeof(GetResponseBody),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
-        typeof(AcceptDownload), typeof(CancelDownload),
+        typeof(AcceptDownload), typeof(CancelDownload), typeof(AuthenticationAnswered),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -43,7 +43,7 @@ public static class IpcSerializer
         typeof(ResponseBody), typeof(MediaFullscreenRequested),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled),
-        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished),
+        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(AuthenticationRequested),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -168,6 +168,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NavigationRequested))]
 [JsonSerializable(typeof(JavaScriptDialogRequested))]
 [JsonSerializable(typeof(JavaScriptDialogClosed))]
+[JsonSerializable(typeof(AuthenticationRequested))]
+[JsonSerializable(typeof(AuthenticationAnswered))]
 [JsonSerializable(typeof(RequestClose))]
 [JsonSerializable(typeof(CloseAllowed))]
 [JsonSerializable(typeof(CloseCancelled))]

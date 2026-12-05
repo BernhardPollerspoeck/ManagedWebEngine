@@ -132,6 +132,11 @@ public static class HeadlessRenderer
                         request.Kind is JavaScriptDialogKind.Alert or JavaScriptDialogKind.BeforeUnload), cancellationToken);
                     break;
 
+                case AuthenticationRequested login:
+                    // A render has no person to log in (#1299): cancelled, the server's 401 page is rendered.
+                    await connection.SendAsync(new AuthenticationAnswered(page, login.RequestId, Cancelled: true), cancellationToken);
+                    break;
+
                 case DocumentSizeChanged size:
                     documentHeight = size.Height;
                     break;

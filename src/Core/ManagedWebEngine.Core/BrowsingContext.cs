@@ -80,6 +80,7 @@ internal sealed class BrowsingContext : IDisposable
             ? page.IdentityForNavigation(url).UserAgent
             : page.Identity.UserAgent;
         _loader.Blobs = page.BlobUrls;
+        _loader.Auth = page.HttpAuth;
         if (parent is null && page.ServiceWorkers is not null)
         {
             _loader.Intercept = InterceptAsync;
@@ -815,7 +816,8 @@ internal sealed class BrowsingContext : IDisposable
                                : await controller.FetchAsync(url!, "GET", [], "navigate", "document", null, "include", cancellationToken,
                                    _page.Services.UrlCheck is null ? null : CheckRedirectAsync))
                            ?? await _loader.LoadAsync(url!, RequestDestination.Document, DocumentCookies, cancellationToken, request,
-                               beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync, client: Parent?.Document?.Origin);
+                               beforeRedirect: _page.Services.UrlCheck is null ? null : CheckRedirectAsync, client: Parent?.Document?.Origin,
+                               authenticate: _page.AskCredentialsAsync);
             }
             catch (UnsafeRedirectException blocked)
             {

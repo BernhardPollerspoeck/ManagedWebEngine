@@ -1258,6 +1258,11 @@ internal sealed class BrowserSession : IAsyncDisposable
             case JavaScriptDialogRequested dialog:
                 _dialog = dialog;
                 break;
+
+            case AuthenticationRequested login:
+                // The agent has no login tool (#1299): cancelled, the server's 401 page is shown, so no navigation hangs.
+                _ = _connection.SendAsync(new AuthenticationAnswered(_page, login.RequestId, Cancelled: true)).AsTask();
+                break;
         }
     }
 
