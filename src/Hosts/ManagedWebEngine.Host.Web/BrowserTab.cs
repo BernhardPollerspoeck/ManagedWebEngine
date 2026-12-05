@@ -44,6 +44,10 @@ internal sealed class BrowserTab
     private float _scale;
     private long _nextRequest;
 
+    // The page's open request for files (#1273): its id and the secret of its upload URL; the uploads of the tab's choices.
+    private (long Request, string Token)? _filePicker;
+    private string? _uploadFolder;
+
     public BrowserTab(IEngineConnection engine, PageId page, WebSocket socket, string startPage)
     {
         _engine = engine;
@@ -90,6 +94,24 @@ internal sealed class BrowserTab
     public async Task CloseAsync()
     {
         _inbox.Writer.TryComplete();
+        string? uploads;
+        lock (_lock)
+        {
+            uploads = _uploadFolder;
+        }
+
+        if (uploads is not null)
+        {
+            try
+            {
+                Directory.Delete(uploads, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A file still open: the system's temporary folder cleans it up later.
+            }
+        }
+
         while (_inbox.Reader.TryRead(out var message))
         {
             if (message is FrameReady frame)
@@ -150,11 +172,70 @@ internal sealed class BrowserTab
         }
     }
 
+    /// <summary>
+    /// The files the client uploaded for the open request with <paramref name="token"/> (#1273): written to a temporary folder
+    /// of the tab (deleted with it) and passed to the engine as their paths. False when no request has that token.
+    /// </summary>
+    public async Task<bool> UploadAsync(string token, Microsoft.AspNetCore.Http.IFormFileCollection files, CancellationToken cancellationToken)
+    {
+        long request;
+        string folder;
+        lock (_lock)
+        {
+            if (_filePicker is not { } open || open.Token != token)
+            {
+                return false;
+            }
+
+            request = open.Request;
+            _filePicker = null;
+            _uploadFolder ??= Directory.CreateTempSubdirectory("mwe-testbrowser-uploads-").FullName;
+            folder = Path.Combine(_uploadFolder, token);
+        }
+
+        var chosen = new List<ChosenFile>();
+        for (var index = 0; index < files.Count; index++)
+        {
+            // Each file in a folder of its own, so two files of the same name keep their names.
+            var name = Path.GetFileName(files[index].FileName);
+            var target = Path.Combine(folder, index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                name.Length > 0 ? name : "file");
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await using (var stream = File.Create(target))
+            {
+                await files[index].CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
+            }
+
+            chosen.Add(new ChosenFile(target, files[index].FileName.Contains('/') ? files[index].FileName : string.Empty));
+        }
+
+        await _engine.SendAsync(new FilesChosen(_page, request, [.. chosen]), cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
     private async Task HandleCommandAsync(JsonObject command, CancellationToken cancellationToken)
     {
         var time = Environment.TickCount64;
         switch (Text(command, "type"))
         {
+            case "files-cancel" when IsCreated():
+                long? cancelled = null;
+                lock (_lock)
+                {
+                    if (_filePicker is { } open)
+                    {
+                        cancelled = open.Request;
+                        _filePicker = null;
+                    }
+                }
+
+                if (cancelled is { } cancelRequest)
+                {
+                    await _engine.SendAsync(new FilesChosen(_page, cancelRequest, []), cancellationToken).ConfigureAwait(false);
+                }
+
+                break;
+
             case "viewport":
                 await SetViewportAsync(Number(command, "width"), Number(command, "height"), Number(command, "dpr", 1),
                     Number(command, "zoom", 1), cancellationToken).ConfigureAwait(false);
@@ -589,6 +670,24 @@ internal sealed class BrowserTab
 
                 case HistoryTraversalRequested traversal:
                     await GoAsync(traversal.Delta, cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case FilePickerRequested picker:
+                    // The client shows a file field; its choice is uploaded to /upload/<token> (or cancelled over the socket).
+                    var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+                    lock (_lock)
+                    {
+                        _filePicker = (picker.RequestId, token);
+                    }
+
+                    await SendAsync(new JsonObject
+                    {
+                        ["type"] = "filepicker",
+                        ["upload"] = "/upload/" + token,
+                        ["accept"] = string.Join(',', picker.Accept.Select(a => a.Value)),
+                        ["multiple"] = picker.Multiple,
+                        ["directory"] = picker.Directory,
+                    }, cancellationToken).ConfigureAwait(false);
                     break;
 
                 case CopyToClipboard copy:
