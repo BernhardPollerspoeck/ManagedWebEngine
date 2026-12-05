@@ -67,9 +67,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
         InProcessConnection connection, HstsStore hsts, WebStorage storage, BroadcastChannels broadcasts,
-        ServiceWorkers? serviceWorkers = null)
+        ServiceWorkers? serviceWorkers = null, IHttpCredentialStore? httpAuth = null)
     {
         Broadcasts = broadcasts;
+        HttpAuth = httpAuth ?? new MemoryHttpCredentialStore();
         Hsts = hsts;
         Storage = storage;
         storage.Add(this);
@@ -114,6 +115,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     /// <summary>The network events of the page's requests (<see cref="SetNetworkEnabled"/>), shared by all its browsing contexts.</summary>
     internal NetworkLog Network { get; }
+
+    /// <summary>The engine's known HTTP credentials, shared by its pages, in memory only (#1299).</summary>
+    internal IHttpCredentialStore HttpAuth { get; }
 
     /// <summary>The engine's known HSTS hosts, shared by its pages (#1193).</summary>
     internal HstsStore Hsts { get; }
@@ -1392,6 +1396,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     {
         Storage.Remove(this);
         Downloads.CancelAll();
+        CancelAuthentications();
         _top.Dispose();
         Canvases.Dispose();
         Media.Clear();

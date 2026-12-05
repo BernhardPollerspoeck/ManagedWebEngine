@@ -65,7 +65,9 @@ var serve = NetworkServer.ServeAsync(http, (ICookieStore?)fileCookies ?? new InM
 {
     Console.Out.WriteLine("listening");
     Console.Out.Flush();
-}, stop.Token, allowed, controlSecret is { Length: > 0 } ? controlSecret : null, new ClientWebSocketTransport { UserAgent = ownUserAgent, AcceptLanguage = acceptLanguage });
+}, stop.Token, allowed, controlSecret is { Length: > 0 } ? controlSecret : null, new ClientWebSocketTransport { UserAgent = ownUserAgent, AcceptLanguage = acceptLanguage },
+    // The known HTTP credentials of every renderer (#1299): in memory for the network process's lifetime, never on disk.
+    new MemoryHttpCredentialStore());
 
 // The host's end of standard input closes when it disposes the network process or ends in any way.
 var hostGone = Task.Run(async () =>

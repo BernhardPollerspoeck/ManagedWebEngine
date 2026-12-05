@@ -120,6 +120,7 @@ public sealed class WebView : Control
         Core.NewWindowRequested += (_, e) => NewWindowRequested?.Invoke(this, e);
         Core.WindowCloseRequested += (_, e) => WindowCloseRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
         Core.UserAgentMaskRequested += (_, e) => UserAgentMaskRequested?.Invoke(this, e);
         Core.UserAgentMaskActive += (_, e) => UserAgentMaskActive?.Invoke(this, e);
         Core.UserAgentMaskEnded += (_, e) => UserAgentMaskEnded?.Invoke(this, e);
@@ -215,6 +216,12 @@ public sealed class WebView : Control
     /// Handled, the view lets the person go on to it.
     /// </summary>
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
+
+    /// <summary>
+    /// A navigation needs an HTTP login (#1299, Basic or Digest): set UserName and Password or Cancel, at once or later
+    /// through a deferral; without a handler the server's 401 page is shown.
+    /// </summary>
+    public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
 
     /// <summary>
     /// "Continue as Firefox" was clicked on the engine's mask warning page; unless a handler sets Cancel, the view adds the

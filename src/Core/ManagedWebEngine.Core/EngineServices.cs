@@ -43,6 +43,12 @@ public sealed record EngineServices
     public IHttpCache? HttpCache { get; init; }
 
     /// <summary>
+    /// The known HTTP credentials (#1299), per origin and realm, shared by the engine's pages; a renderer gets the network
+    /// process's, so all renderers of an engine share them. Null: the engine keeps its own in memory.
+    /// </summary>
+    public IHttpCredentialStore? HttpCredentials { get; init; }
+
+    /// <summary>
     /// The storage of the Cache API (<c>caches</c>, #1199), shared by the engine's pages and service workers; without one the
     /// <c>caches</c> global is missing.
     /// </summary>

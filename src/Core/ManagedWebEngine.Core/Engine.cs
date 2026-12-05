@@ -1,4 +1,5 @@
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Net;
 using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
@@ -20,6 +21,10 @@ internal sealed class Engine : IAsyncDisposable
     // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
     private readonly HstsStore _hsts = new();
 
+    // The known HTTP credentials per origin and realm, shared by every page of the engine, in memory only (#1299): the host's
+    // store (out of process the network process's, shared by all renderers), or the engine's own.
+    private readonly IHttpCredentialStore _httpAuth;
+
     // The debugger side of every page, reached from the host's thread while a page is paused (Page.Debugger.cs).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, Page.DebugHost> _debugHosts = [];
 
@@ -31,6 +36,7 @@ internal sealed class Engine : IAsyncDisposable
         Services = services;
         _connection = connection;
         _storage = new WebStorage(services.Storage);
+        _httpAuth = services.HttpCredentials ?? new MemoryHttpCredentialStore();
         _windows = new Windows(!services.PopupsWithoutOpener);
         _serviceWorkers = services.Script is null ? null : new ServiceWorkers(services);
         _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: RenderPages, onError: ReportFault);
@@ -90,7 +96,7 @@ internal sealed class Engine : IAsyncDisposable
         {
             case CreatePage create:
                 var created = _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy,
-                    Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers);
+                    Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers, _httpAuth);
                 _debugHosts[create.Page] = created.Debugging;
                 created.Windows = _windows;
                 created.Window = _windows.Attach(created, create.Opener, create.OpenerRequest);
@@ -130,6 +136,10 @@ internal sealed class Engine : IAsyncDisposable
 
             case RequestClose request when _pages.TryGetValue(request.Page, out var page):
                 _connection.Publish(page.MayLeave() ? new CloseAllowed(request.Page) : new CloseCancelled(request.Page));
+                break;
+
+            case AuthenticationAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerAuthentication(answer);
                 break;
 
             case JavaScriptDialogClosed:

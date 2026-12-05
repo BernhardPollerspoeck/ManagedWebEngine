@@ -130,6 +130,7 @@ public sealed class WebView : FrameworkElement
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
@@ -168,6 +169,12 @@ public sealed class WebView : FrameworkElement
     /// Handled, the view lets the person go on to it.
     /// </summary>
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
+
+    /// <summary>
+    /// A navigation needs an HTTP login (#1299, Basic or Digest): set UserName and Password or Cancel, at once or later
+    /// through a deferral; without a handler the server's 401 page is shown.
+    /// </summary>
+    public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;

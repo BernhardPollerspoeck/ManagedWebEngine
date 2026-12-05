@@ -37,6 +37,8 @@ Every member must be used on the UI thread; the control reads the connection's m
 - Copies to and pastes from the Windows clipboard (Ctrl+C, Ctrl+V in the page).
 - Forwards the page's icon (#1298): `Favicon` (PNG bytes, at most 64 px, and the icon's URL; null while the page has none,
   reset by a committed navigation) and `FaviconChanged`; `Image.FromStream(new MemoryStream(view.Favicon.Png))` makes an image.
+- Raises `AuthenticationRequested` when a navigation needs an HTTP login (Basic or Digest): set `UserName` and `Password`
+  or `Cancel`, also later after `GetDeferral()` with `Complete()`; without a handler the server's 401 page is shown.
 - Exposes the page's accessibility tree to screen readers as accessible objects (MSAA, and UI Automation through
   WinForms' providers): roles, names, descriptions, values, states, bounds, the focused node and the default actions.
   The page's focus and change events name the node itself (its id as an application-defined object id, which the control

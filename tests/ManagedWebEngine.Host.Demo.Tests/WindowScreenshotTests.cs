@@ -19,8 +19,10 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
 /// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
 /// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), a finished download's line below the page
-/// (screenshots/demo/download.png), the context menu of a right click on a link (screenshots/demo/context-menu.png, #1296), and the find bar
-/// with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297).
+/// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), a finished download's line below the page
+/// (screenshots/demo/download.png), the context menu of a right click on a link (screenshots/demo/context-menu.png, #1296), the find bar
+/// with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297), and the login dialog of a page behind HTTP authentication
+/// (screenshots/demo/http-auth.png, #1299).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -639,6 +641,48 @@ public sealed class WindowScreenshotTests
         {
             File.Delete(page);
         }
+    }
+
+    [Fact]
+    public async Task A_page_behind_http_authentication_shows_the_login_dialog_and_loads_with_its_credentials()
+    {
+        // #1299: a local page that asks for Basic credentials of the realm "Router-Verwaltung".
+        await using var server = LocalHttpServer.Respond(request =>
+            request.Header("Authorization") == "Basic " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("admin:geheim"))
+                ? LocalHttpServer.Response("HTTP/1.1 200 OK", "<!DOCTYPE html><title>Router</title><h1>Willkommen</h1>",
+                    ("Content-Type", "text/html; charset=utf-8"))
+                : LocalHttpServer.Response("HTTP/1.1 401 Unauthorized", "<!DOCTYPE html><title>401</title><h1>401 Unauthorized</h1>",
+                    ("Content-Type", "text/html; charset=utf-8"), ("WWW-Authenticate", "Basic realm=\"Router-Verwaltung\"")));
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, server.Url("/")) { Width = 900, Height = 600 };
+            var view = window.WebView;
+            window.Show();
+
+            // The navigation waits for the answer, so no document has committed yet: only the dialog is waited for.
+            RunUntil(window, () => window.AuthDialog.Open is not null);
+            var request = window.AuthDialog.Open;
+            Assert.NotNull(request);
+            Assert.Equal("Router-Verwaltung", request.Realm);
+            Assert.Equal("Basic", request.Scheme);
+            Assert.True(request.IsSecure);
+            var file = Save(window, "http-auth.png");
+
+            window.AuthDialog.Fill("admin", "geheim");
+            window.AuthDialog.Close(login: true);
+            RunUntil(window, () => view.Title == "Router" && !view.IsLoading);
+            var title = view.Title;
+            window.Close();
+            return (File: file, Title: title, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        // The credentials of the dialog loaded the page behind the login.
+        Assert.Equal("Router", result.Title);
     }
 
     [Fact]

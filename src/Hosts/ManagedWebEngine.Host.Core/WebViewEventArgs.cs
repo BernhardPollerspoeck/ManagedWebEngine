@@ -101,6 +101,69 @@ public sealed class WebViewJavaScriptDialogEventArgs(JavaScriptDialogKind kind, 
     }
 }
 
+/// <summary>
+/// A navigation of the page (top-level or a frame) needs an HTTP login (#1299): the server answered 401 with a Basic or Digest
+/// challenge. Set <see cref="UserName"/> and <see cref="Password"/> (the engine retries with them) or <see cref="Cancel"/> (the
+/// server's 401 page is shown), in the handler or later through <see cref="GetDeferral"/> and <see cref="Complete"/>. Without
+/// a handler, or when the handler set neither, the request is cancelled. Wrong credentials raise the event again, at most three
+/// times per navigation. Only the first answer counts.
+/// </summary>
+public sealed class WebViewAuthenticationEventArgs(string url, string origin, string realm, string scheme, bool isSecure,
+    Action<bool, string, string> answer) : EventArgs
+{
+    private int _answered;
+    private bool _deferred;
+
+    /// <summary>The requested URL.</summary>
+    public string Url { get; } = url;
+
+    /// <summary>The serialized origin of the site that asks (e.g. https://router.local), to name it in the dialog.</summary>
+    public string Origin { get; } = origin;
+
+    /// <summary>The server's realm (its own name for the protected area); may be empty.</summary>
+    public string Realm { get; } = realm;
+
+    /// <summary>"Basic" or "Digest".</summary>
+    public string Scheme { get; } = scheme;
+
+    /// <summary>True for https and loopback; false: the connection is not secure, so warn before the person types a password.</summary>
+    public bool IsSecure { get; } = isSecure;
+
+    /// <summary>The user name to log in with; null leaves the request cancelled unless set before <see cref="Complete"/>.</summary>
+    public string? UserName { get; set; }
+
+    /// <summary>The password to log in with.</summary>
+    public string? Password { get; set; }
+
+    /// <summary>True: the person cancelled, the server's 401 page is shown.</summary>
+    public bool Cancel { get; set; }
+
+    /// <summary>True once the request was answered.</summary>
+    public bool IsAnswered => _answered != 0;
+
+    /// <summary>The handler answers later (e.g. when the person closed the host's dialog) by calling <see cref="Complete"/>.</summary>
+    public void GetDeferral() => _deferred = true;
+
+    /// <summary>Answers with <see cref="UserName"/> and <see cref="Password"/>, or cancels when <see cref="Cancel"/> is set or no user name was given.</summary>
+    public void Complete()
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            var cancelled = Cancel || UserName is null;
+            answer(cancelled, cancelled ? string.Empty : UserName!, cancelled ? string.Empty : Password ?? string.Empty);
+        }
+    }
+
+    /// <summary>After the event: answers at once unless the handler deferred.</summary>
+    internal void CompleteUnlessDeferred()
+    {
+        if (!_deferred)
+        {
+            Complete();
+        }
+    }
+}
+
 /// <summary>The engine reported a fault, or talking to the engine failed unexpectedly.</summary>
 public sealed class WebViewErrorEventArgs(string message, Exception? exception) : EventArgs
 {
