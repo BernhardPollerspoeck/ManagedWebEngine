@@ -67,17 +67,23 @@ internal sealed class CdpBrowser : IAsyncDisposable
         }
     }
 
-    public async Task<CdpTarget> CreateTargetAsync(string url, int? width, int? height)
+    /// <param name="opener">A popup (#1270): the target whose page asked for it with <paramref name="request"/>.</param>
+    public async Task<CdpTarget> CreateTargetAsync(string url, int? width, int? height, CdpTarget? opener = null,
+        NewWindowRequested? request = null)
     {
         CdpTarget target;
         lock (Gate)
         {
-            target = new CdpTarget(this, new PageId(++_nextPage), width is > 0 ? width.Value : _width, height is > 0 ? height.Value : _height);
+            target = new CdpTarget(this, new PageId(++_nextPage), width is > 0 ? width.Value : _width, height is > 0 ? height.Value : _height)
+            {
+                OpenerId = opener?.Id,
+            };
             _targets[target.Id] = target;
             _pages[target.Page] = target;
         }
 
-        await Engine.SendAsync(new CreatePage(target.Page, target.DeviceWidth, target.DeviceHeight, 1)).ConfigureAwait(false);
+        await Engine.SendAsync(new CreatePage(target.Page, target.DeviceWidth, target.DeviceHeight, 1, null, opener?.Page, request?.RequestId))
+            .ConfigureAwait(false);
         BroadcastToDiscovering("Target.targetCreated", new JsonObject { ["targetInfo"] = target.InfoJson() });
         List<CdpClient> attaching;
         lock (Gate)
@@ -86,7 +92,9 @@ internal sealed class CdpBrowser : IAsyncDisposable
         }
 
         attaching.ForEach(client => client.AttachSession(target));
-        await target.StartNavigationAsync(url).ConfigureAwait(false);
+        await target.StartNavigationAsync(url, request?.Method is { } method
+            ? new FormSubmitted(target.Page, url, method, request.Body, request.ContentType)
+            : null).ConfigureAwait(false);
         return target;
     }
 

@@ -56,6 +56,7 @@ internal sealed class BrowserSession : IAsyncDisposable
     private string? _clickedLink;
     private FormSubmitted? _submittedForm;
     private NavigationRequested? _requestedNavigation;
+    private NewWindowRequested? _newWindow;
     private int? _requestedTraversal;
     private bool _historyLengthChanged;
     private PageText? _pageText;
@@ -247,6 +248,7 @@ internal sealed class BrowserSession : IAsyncDisposable
                 lock (_lock)
                 {
                     _clickedLink = null;
+                    _newWindow = null;
                 }
 
                 await _connection.SendAsync(new PerformAccessibilityAction(_page, id, AccessibilityAction.Click), cancellationToken);
@@ -256,6 +258,11 @@ internal sealed class BrowserSession : IAsyncDisposable
                 lock (_lock)
                 {
                     target = _clickedLink;
+                }
+
+                if (await FollowNewWindowAsync(cancellationToken) is { } opened)
+                {
+                    return $"Clicked {Describe(node)}. {opened}";
                 }
 
                 return target is null
@@ -312,6 +319,11 @@ internal sealed class BrowserSession : IAsyncDisposable
             lock (_lock)
             {
                 form = _submittedForm;
+            }
+
+            if (clicked is null && await FollowNewWindowAsync(cancellationToken) is { } opened)
+            {
+                return $"Clicked at {where}. {opened}";
             }
 
             if (clicked is null && form is not null)
@@ -743,11 +755,37 @@ internal sealed class BrowserSession : IAsyncDisposable
 
     private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
+    /// <summary>
+    /// A click that opened a new window (#1270, a target=_blank link, window.open): the session has one page, so the window is
+    /// declined in the engine (the opener sees it closed) and the page itself goes to the window's URL as a new history entry.
+    /// Null when the click opened none.
+    /// </summary>
+    private async Task<string?> FollowNewWindowAsync(CancellationToken cancellationToken)
+    {
+        NewWindowRequested? request;
+        lock (_lock)
+        {
+            request = _newWindow;
+            _newWindow = null;
+        }
+
+        if (request is null)
+        {
+            return null;
+        }
+
+        await _connection.SendAsync(new DeclineNewWindow(_page, request.RequestId), cancellationToken);
+        var form = request.Method is { } method ? new FormSubmitted(_page, request.Url, method, request.Body, request.ContentType) : null;
+        return "It opens a new window; this browser has one page, so the page went to the new window's address instead. "
+            + await NavigateCoreAsync(request.Url, addToHistory: true, cancellationToken, form);
+    }
+
     /// <summary>Move, press and release the left button; returns the link the engine reported, if any.</summary>
     private async Task<string?> ClickPointAsync(float x, float y, CancellationToken cancellationToken)
     {
         lock (_lock)
         {
+            _newWindow = null;
             _clickedLink = null;
             _submittedForm = null;
             _requestedNavigation = null;
@@ -921,6 +959,10 @@ internal sealed class BrowserSession : IAsyncDisposable
 
             case FormSubmitted form:
                 _submittedForm = form;
+                break;
+
+            case NewWindowRequested request:
+                _newWindow = request;
                 break;
 
             case NavigationRequested requested:
