@@ -476,6 +476,69 @@ public sealed class WindowApiTests
         Assert.DoesNotContain("cancelled ran", console);
     }
 
+    [Fact]
+    public async Task Parent_top_and_frames_are_the_window_itself_on_a_top_level_page()
+    {
+        await using var session = await Session.OpenAsync("""
+            <script>
+              console.log('top-level', parent === window, top === window, frames === window, self.parent === self, length, frameElement);
+              parent = 5;
+              console.log('replaced', parent);
+              top = 6;
+              console.log('top fixed', top === window);
+            </script>
+            """);
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("top-level true true true true 0 null", console);
+        Assert.Contains("replaced 5", console);
+        Assert.Contains("top fixed true", console);
+    }
+
+    [Fact]
+    public async Task In_frames_parent_is_the_embedding_window_and_top_the_top_level_one()
+    {
+        await using var session = await Session.OpenAsync("""
+            <script>console.log('page', length);</script>
+            <iframe id="outer" srcdoc="<script>
+              console.log('outer', parent !== window, top !== window, parent === top, typeof parent.postMessage, frameElement.id, parent.parent === parent, top.top === top, frames === window, length);
+            </script>
+            <iframe srcdoc='&lt;script&gt;
+              console.log(`inner ${parent !== top} ${parent.parent === top} ${top.top === top} ${parent.parent === parent.top} ${frameElement.localName} ${length}`);
+            &lt;/script&gt;'></iframe>"></iframe>
+            """);
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("page 1", console);
+        Assert.Contains("outer true true true function outer true true true 1", console);
+        Assert.Contains("inner true true true true iframe 0", console);
+    }
+
+    [Fact]
+    public async Task A_frame_message_to_its_parent_names_the_frame_as_source_and_the_reply_comes_from_the_parent()
+    {
+        await using var session = await Session.OpenAsync("""
+            <script>
+              onmessage = (e) => {
+                console.log('top got', e.data, e.source !== window, e.source.parent === window, e.source.top === window);
+                e.source.postMessage('back', '*');
+              };
+            </script>
+            <iframe srcdoc="<script>
+              onmessage = (e) => console.log('frame got', e.data, e.source === parent);
+              parent.postMessage('hi', '*');
+            </script>"></iframe>
+            """);
+        await session.FramePixelsAsync();
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("top got hi true true true", console);
+        Assert.Contains("frame got back true", console);
+    }
+
     private sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
