@@ -1484,6 +1484,8 @@ public abstract class ScriptEngineContract
 
         public int HistoryLength => 3;
 
+        public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null);
+
         public string? HistoryState { get; private set; }
 
         /// <summary>The requests the realm sent: each with its outcome, which the test sets before it runs the completion.</summary>

@@ -141,4 +141,11 @@ public sealed record EngineServices
     /// renderer program behind the process manager turns it on; off, every iframe stays in the process.
     /// </summary>
     public bool SiteIsolation { get; init; }
+
+    /// <summary>
+    /// How the engine names itself (#1274): the own identity on every request and in <c>navigator</c>, the masked (Firefox)
+    /// identity only for the sites of a page's mask list (<see cref="SetUserAgentMasks"/>) and on the mask test page
+    /// (<see cref="SetUserAgentMaskTest"/>). Default: the engine's token alone and the current Firefox release.
+    /// </summary>
+    public UserAgentOptions UserAgent { get; init; } = new();
 }

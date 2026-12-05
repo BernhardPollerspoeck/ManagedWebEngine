@@ -14,11 +14,10 @@ namespace ManagedWebEngine.Net.HttpClient;
 public sealed class HttpClientTransport : IHttpTransport, IDisposable
 {
     /// <summary>
-    /// The User-Agent sent when a request names none: the "Chrome/…" and "Safari/…" compatibility tokens every browser
-    /// carries, plus the engine's own token (plan, "Networking").
+    /// The User-Agent sent when a request names none: the composition root passes the engine's own identity (#1274; Core sets
+    /// one on every request itself, so this is only a fallback). Null sends none.
     /// </summary>
-    public const string UserAgent =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 ManagedWebEngine/0.1";
+    public string? UserAgent { get; init; }
 
     /// <summary>The time a request may take until its response headers arrive when it sets no <see cref="HttpRequest.Timeout"/>.</summary>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(100);
@@ -155,7 +154,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
         }
     }
 
-    private static HttpRequestMessage CreateMessage(HttpRequest request)
+    private HttpRequestMessage CreateMessage(HttpRequest request)
     {
         var message = new HttpRequestMessage(new HttpMethod(request.Method), request.Url.Href);
         if (!request.Body.IsEmpty)
@@ -186,9 +185,9 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
             message.Headers.TryAddWithoutValidation("Referer", referrer);
         }
 
-        if (request.Headers.Get("User-Agent") is null)
+        if (request.Headers.Get("User-Agent") is null && UserAgent is { } userAgent)
         {
-            message.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            message.Headers.TryAddWithoutValidation("User-Agent", userAgent);
         }
 
         if (request.Headers.Get("Accept") is null)

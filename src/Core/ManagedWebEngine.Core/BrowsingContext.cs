@@ -68,6 +68,10 @@ internal sealed class BrowsingContext : IDisposable
         var services = page.Services;
         _loader = new ResourceLoader(services.Http, services.Cookies, services.HttpCache, services.LoadFilesThroughHttp, page.Network,
             page.Hsts, (level, text, url) => page.Publish(new ConsoleMessage(page.Id, level, text, url, 0)));
+        // The identity of every request (#1274): a top-level document request by its target's site, all else by the page's mode.
+        _loader.UserAgent = (url, destination) => parent is null && destination == RequestDestination.Document
+            ? page.IdentityForNavigation(url).UserAgent
+            : page.Identity.UserAgent;
         if (parent is null && page.ServiceWorkers is not null)
         {
             _loader.Intercept = InterceptAsync;
@@ -390,6 +394,63 @@ internal sealed class BrowsingContext : IDisposable
         {
             // A flagged redirect target is loaded with GET; the method and body belong to the navigation's first URL.
             Navigate(_navigation, warning.Url, revalidate: false, warning.Url == _currentUrl ? CurrentRequest : null, skipUrlCheck: true);
+        }
+    }
+
+    private (string Url, string Site, Document Document)? _maskWarning;
+
+    /// <summary>The URL and site of the mask warning page (#1274) while the context shows it; null otherwise.</summary>
+    public (string Url, string Site)? UserAgentMaskWarning =>
+        _maskWarning is { } warning && Document == warning.Document ? (warning.Url, warning.Site) : null;
+
+    /// <summary>
+    /// Commits the mask warning page for the shown document's URL and site in place (#1274): no navigation, so the host's
+    /// history entry stays. Only the top-level frame, and only for an http or https document.
+    /// </summary>
+    public void ShowUserAgentMaskWarning()
+    {
+        if (!IsTop || Document is not { } document || Sites.SiteOf(document.Url) is not { } site)
+        {
+            return;
+        }
+
+        Stop();
+        var loading = new CancellationTokenSource();
+        _loading = loading;
+        _ = ShowUserAgentMaskWarningAsync(document.Url, site, loading.Token);
+    }
+
+    /// <summary>Loads the URL of the shown mask warning page again (in place, under the same navigation), with the page's identity of now.</summary>
+    public void LoadUserAgentMaskWarningUrl()
+    {
+        if (UserAgentMaskWarning is { } warning)
+        {
+            Navigate(_navigation, warning.Url, revalidate: false, warning.Url == _currentUrl ? CurrentRequest : null);
+        }
+    }
+
+    private async Task ShowUserAgentMaskWarningAsync(Url url, string site, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // An engine page replaces the document: it is no service worker client (#1199).
+            DropServiceWorkerClient();
+            var options = _page.Services.UserAgent;
+            var ownName = string.IsNullOrWhiteSpace(options.HostProduct) ? "ManagedWebEngine" : options.HostProduct.Trim();
+            var bytes = UserAgentMaskWarningPage.Build(System.Globalization.CultureInfo.CurrentUICulture, site, ownName,
+                _page.OwnIdentity.UserAgent, _page.MaskedIdentity.UserAgent);
+            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            _page.AddParseTime(parseTime);
+            _maskWarning = (url.Href, site, parsed.Document);
+            await ShowDocumentAsync(parsed.Document, null, cancellationToken, enginePage: true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            _page.Publish(new EngineFault(_page.Id, $"The mask warning page for {url.Href} failed: {exception.Message}"));
         }
     }
 
@@ -718,6 +779,11 @@ internal sealed class BrowsingContext : IDisposable
             }
 
             Publish(new NavigationCommitted(_page.Id, navigation, resource.Url.Href, resource.Status));
+            if (IsTop)
+            {
+                _page.TopDocumentCommitted(resource.Url);
+            }
+
             // The navigation may have been redirected (or answered with a response of another URL): the document keeps the
             // worker only if its own URL is still in that worker's registration; else it has no controller.
             AddServiceWorkerClient(resource.Url,
@@ -1528,6 +1594,7 @@ internal sealed class BrowsingContext : IDisposable
             headers.Add("Cookie", string.Join("; ", cookies.Select(c => c.Name.Length == 0 ? c.Value : c.Name + "=" + c.Value)));
         }
 
+        headers.Add("User-Agent", _page.Identity.UserAgent);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
         var connection = await transport.ConnectAsync(
             new WebSocketRequest(url) { Subprotocols = protocols, Headers = headers, Proxy = _loader.Proxy }, linked.Token);

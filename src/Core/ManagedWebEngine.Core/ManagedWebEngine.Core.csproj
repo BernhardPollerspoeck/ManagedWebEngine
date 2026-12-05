@@ -7,6 +7,10 @@
     <InternalsVisibleTo Include="ManagedWebEngine.Core.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The mask warning page of #1274, German and English, chosen by the UI culture (UserAgentMaskWarningPage). -->
+    <EmbeddedResource Include="Pages\ua-mask-warning.*.html" WithCulture="false" LogicalName="ManagedWebEngine.Core.Pages.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
     <ProjectReference Include="..\..\Html\ManagedWebEngine.Html.Abstractions\ManagedWebEngine.Html.Abstractions.csproj" />

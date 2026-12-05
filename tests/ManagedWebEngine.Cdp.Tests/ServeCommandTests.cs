@@ -61,7 +61,9 @@ public sealed class ServeCommandTests
             context.Response.Close();
 
             Assert.Equal(userAgent, version["userAgent"]!.GetValue<string>());
-            Assert.Contains("Chrome/", userAgent, StringComparison.Ordinal);
+            // The engine's own identity (#1274), not a Chrome name.
+            Assert.Equal(ManagedWebEngine.Host.UserAgents.Own(new ManagedWebEngine.Host.UserAgentOptions()).UserAgent, userAgent);
+            Assert.DoesNotContain("Chrome/", userAgent, StringComparison.Ordinal);
             await client.SendAsync("Browser.close");
         }
 

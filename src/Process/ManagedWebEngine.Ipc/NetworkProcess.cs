@@ -1,3 +1,4 @@
+using ManagedWebEngine.Host;
 using System.Diagnostics;
 
 namespace ManagedWebEngine.Ipc;
@@ -15,6 +16,7 @@ public sealed class NetworkProcess : IAsyncDisposable
     private readonly TimeSpan _startTimeout;
     private readonly string? _allowedIdentity;
     private readonly string? _cookieFolder;
+    private readonly UserAgentOptions _userAgent;
     private readonly Lock _lock = new();
     private readonly CancellationTokenSource _stop = new();
     private Process _process;
@@ -28,10 +30,11 @@ public sealed class NetworkProcess : IAsyncDisposable
     private bool _disposed;
 
     private NetworkProcess(string programPath, string sessionDirectory, string endpoint, TimeSpan startTimeout, string? allowedIdentity,
-        string? cookieFolder, Process process, string secret)
+        string? cookieFolder, UserAgentOptions userAgent, Process process, string secret)
     {
         _allowedIdentity = allowedIdentity;
         _cookieFolder = cookieFolder;
+        _userAgent = userAgent;
         _secret = secret;
         _programPath = programPath;
         _sessionDirectory = sessionDirectory;
@@ -69,11 +72,13 @@ public sealed class NetworkProcess : IAsyncDisposable
     /// <paramref name="allowedIdentity"/> is the sandboxed renderers' identity (<c>IProcessSandbox.ChannelIdentity</c>), which
     /// may connect to the network process's pipe too. With <paramref name="cookieFolder"/> the network process keeps the
     /// persistent cookies in that folder (one engine per folder; a restarted network process reads them back), without it its
-    /// cookie jar is in memory.
+    /// cookie jar is in memory. <paramref name="userAgent"/> names the identity its transports send when a request names none
+    /// (#1274; Core names one on every request); null takes the default options.
     /// </summary>
     public static NetworkProcess Start(string programPath, TimeSpan? startTimeout = null, string? allowedIdentity = null,
-        string? cookieFolder = null)
+        string? cookieFolder = null, UserAgentOptions? userAgent = null)
     {
+        userAgent ??= new UserAgentOptions();
         ArgumentException.ThrowIfNullOrEmpty(programPath);
         // Fails early for a missing program.
         IpcEngineConnection.RendererStartInfo(programPath);
@@ -83,8 +88,8 @@ public sealed class NetworkProcess : IAsyncDisposable
         try
         {
             var secret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-            var process = StartProgram(programPath, endpoint, timeout, allowedIdentity, cookieFolder, secret);
-            return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, allowedIdentity, cookieFolder, process, secret);
+            var process = StartProgram(programPath, endpoint, timeout, allowedIdentity, cookieFolder, userAgent, secret);
+            return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, allowedIdentity, cookieFolder, userAgent, process, secret);
         }
         catch
         {
@@ -144,7 +149,7 @@ public sealed class NetworkProcess : IAsyncDisposable
         {
             try
             {
-                var next = StartProgram(_programPath, Endpoint, _startTimeout, _allowedIdentity, _cookieFolder, _secret);
+                var next = StartProgram(_programPath, Endpoint, _startTimeout, _allowedIdentity, _cookieFolder, _userAgent, _secret);
                 lock (_lock)
                 {
                     if (_disposed)
@@ -272,11 +277,13 @@ public sealed class NetworkProcess : IAsyncDisposable
     }
 
     private static Process StartProgram(string programPath, string endpoint, TimeSpan timeout, string? allowedIdentity, string? cookieFolder,
-        string secret)
+        UserAgentOptions userAgent, string secret)
     {
         var start = IpcEngineConnection.RendererStartInfo(programPath);
         start.ArgumentList.Add("--endpoint");
         start.ArgumentList.Add(endpoint);
+        start.ArgumentList.Add("--user-agent");
+        start.ArgumentList.Add(IpcSerializer.SerializeUserAgent(userAgent));
         if (allowedIdentity is not null)
         {
             start.ArgumentList.Add("--allow");

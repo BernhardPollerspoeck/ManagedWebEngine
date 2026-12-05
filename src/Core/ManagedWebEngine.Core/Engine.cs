@@ -116,6 +116,24 @@ internal sealed class Engine : IAsyncDisposable
                 page.ContinueToUnsafeUrl(proceed.Url);
                 break;
 
+            case SetUserAgentMasks masks:
+                // The list is engine-wide (the host keeps it): service workers follow it by the site of their scope.
+                _serviceWorkers?.SetUserAgentMasks(masks.Sites.Select(site => site.Site));
+                if (_pages.TryGetValue(masks.Page, out var masked))
+                {
+                    masked.SetUserAgentMasks(masks.Sites.Select(site => site.Site));
+                }
+
+                break;
+
+            case SetUserAgentMaskTest test when _pages.TryGetValue(test.Page, out var page):
+                page.SetUserAgentMaskTest(test.Enabled);
+                break;
+
+            case ShowUserAgentMaskWarning warning when _pages.TryGetValue(warning.Page, out var page):
+                page.ShowUserAgentMaskWarning();
+                break;
+
             case SetHistoryLength history when _pages.TryGetValue(history.Page, out var page):
                 page.SetHistoryLength(history.Length);
                 break;

@@ -12,21 +12,24 @@ public sealed class HttpClientTransportTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
-    public void User_agent_carries_chrome_and_safari_tokens_and_the_own_token()
+    public async Task Fallback_user_agent_of_the_composition_root_is_sent_when_the_request_names_none()
     {
-        Assert.Contains(" Chrome/", HttpClientTransport.UserAgent, StringComparison.Ordinal);
-        Assert.Contains(" Safari/", HttpClientTransport.UserAgent, StringComparison.Ordinal);
-        Assert.EndsWith(" ManagedWebEngine/0.1", HttpClientTransport.UserAgent, StringComparison.Ordinal);
+        var handler = new TestHandler();
+
+        await Send(handler, new HeaderList(), userAgent: "ManagedWebEngine/0.1 (Linux; x86_64)");
+
+        Assert.Equal("ManagedWebEngine/0.1 (Linux; x86_64)", string.Join(" ", handler.Request!.Headers.GetValues("User-Agent")));
     }
 
     [Fact]
-    public async Task Default_user_agent_is_sent_when_the_request_names_none()
+    public async Task Without_a_fallback_and_without_a_request_user_agent_none_is_sent()
     {
         var handler = new TestHandler();
 
         await Send(handler, new HeaderList());
 
-        Assert.Equal(HttpClientTransport.UserAgent, string.Join(" ", handler.Request!.Headers.GetValues("User-Agent")));
+        Assert.False(handler.Request!.Headers.Contains("User-Agent"));
+        Assert.DoesNotContain(handler.Request.Headers, header => header.Key.StartsWith("Sec-CH-UA", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -146,10 +149,11 @@ public sealed class HttpClientTransportTests
         Assert.DoesNotContain(types, type => type.Namespace?.StartsWith("System.Net", StringComparison.Ordinal) == true);
     }
 
-    private static async Task<HttpResponse> Send(TestHandler handler, HeaderList headers, RequestDestination destination = RequestDestination.Other)
+    private static async Task<HttpResponse> Send(TestHandler handler, HeaderList headers, RequestDestination destination = RequestDestination.Other,
+        string? userAgent = null)
     {
         Assert.True(Url.TryParse("https://example.test/", null, out var url));
-        var transport = new HttpClientTransport(handler);
+        var transport = new HttpClientTransport(handler) { UserAgent = userAgent };
         return await transport.SendAsync(new HttpRequest(url!, "GET", headers) { Destination = destination }, Token);
     }
 

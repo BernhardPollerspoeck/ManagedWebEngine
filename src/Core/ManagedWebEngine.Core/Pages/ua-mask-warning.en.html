@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>This site sorts by name</title>
+<style>
+  body {
+    margin: 0;
+    padding: 48px 24px;
+    background: #f4f2ee;
+    color: #1c1b19;
+    font-family: system-ui, "Segoe UI", "Noto Sans", sans-serif;
+    font-size: 17px;
+    line-height: 1.55;
+  }
+  .page {
+    max-width: 680px;
+    margin: 0 auto;
+  }
+  .label {
+    margin: 0 0 12px 0;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: #a3320b;
+  }
+  h1 {
+    margin: 0 0 24px 0;
+    font-size: 34px;
+    line-height: 1.2;
+    font-weight: 800;
+  }
+  p {
+    margin: 0 0 16px 0;
+  }
+  .name {
+    font-family: ui-monospace, "DejaVu Sans Mono", Consolas, monospace;
+    font-size: 15px;
+    padding: 1px 6px;
+    background: #e6e2da;
+    border-radius: 4px;
+  }
+  .strings {
+    margin: 24px 0;
+  }
+  .strings .caption {
+    margin: 0 0 4px 0;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: #55514a;
+  }
+  .ua {
+    margin: 0 0 16px 0;
+    padding: 10px 12px;
+    background: #e6e2da;
+    border-radius: 4px;
+    font-family: ui-monospace, "DejaVu Sans Mono", Consolas, monospace;
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .consequence {
+    margin: 24px 0;
+    padding: 16px 20px;
+    background: #ffffff;
+    border-left: 4px solid #a3320b;
+  }
+  .consequence p {
+    margin: 0;
+    font-weight: 600;
+  }
+  .actions {
+    margin: 0 0 48px 0;
+  }
+  button {
+    margin: 0 12px 12px 0;
+    padding: 12px 22px;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 600;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .primary {
+    background: #a3320b;
+    color: #ffffff;
+    border: 2px solid #a3320b;
+  }
+  .secondary {
+    background: transparent;
+    color: #1c1b19;
+    border: 2px solid #1c1b19;
+  }
+  .why {
+    padding-top: 32px;
+    border-top: 1px solid #cfc9bd;
+  }
+  h2 {
+    margin: 0 0 16px 0;
+    font-size: 22px;
+    font-weight: 800;
+  }
+  .view {
+    margin: 24px 0;
+    padding: 16px 20px;
+    background: #e6e2da;
+  }
+  .view p {
+    margin: 0;
+  }
+  .footer {
+    margin-top: 24px;
+    font-size: 15px;
+    color: #55514a;
+  }
+  @media (prefers-color-scheme: dark) {
+    body { background: #181715; color: #ece9e2; }
+    .label { color: #ff8a5c; }
+    .name { background: #2e2c28; }
+    .ua { background: #2e2c28; }
+    .strings .caption { color: #a8a39a; }
+    .consequence { background: #23211e; border-left-color: #ff8a5c; }
+    .primary { background: #ff8a5c; border-color: #ff8a5c; color: #181715; }
+    .secondary { color: #ece9e2; border-color: #ece9e2; }
+    .why { border-top-color: #3a3732; }
+    .view { background: #2e2c28; }
+    .footer { color: #a8a39a; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <p class="label">Browser identity</p>
+  <h1>This site sorts by name, not by ability.</h1>
+
+  <p>
+    <span class="name" data-slot="site">example.com</span> turned this browser away under its
+    real name (<span class="name" data-slot="own-name">ManagedWebEngine</span>).
+    Under the name <span class="name" data-slot="mask-name">Firefox</span> the same
+    site serves the same browser.
+  </p>
+
+  <div class="strings">
+    <p class="caption">Our real identity (turned away)</p>
+    <p class="ua" data-slot="own-ua">ManagedWebEngine/0.1 (Linux; x86_64)</p>
+    <p class="caption">Identity this site accepts</p>
+    <p class="ua" data-slot="mask-ua">Mozilla/5.0 (X11; Linux x86_64; rv:152.0) Gecko/20100101 Firefox/152.0</p>
+  </div>
+
+  <div class="consequence">
+    <p>
+      If you continue, this tab presents itself to
+      <span data-slot="site">example.com</span> as
+      <span data-slot="mask-name">Firefox</span>.
+    </p>
+  </div>
+
+  <div class="actions">
+    <button class="primary" id="ua-mask-accept" type="button">Continue as <span data-slot="mask-name">Firefox</span></button>
+    <button class="secondary" id="ua-mask-cancel" type="button">Cancel</button>
+  </div>
+
+  <div class="why">
+    <h2>Why is that?</h2>
+
+    <p>
+      In the 1990s websites began to recognise browsers by their name instead of by their
+      abilities. Whoever was new got the worse page or none at all.
+    </p>
+
+    <p>
+      New browsers helped themselves by simply sending the names of the established ones along.
+      Internet Explorer called itself "Mozilla". To this day Chrome carries "Mozilla",
+      "AppleWebKit", "KHTML", "Gecko" and "Safari" in its identity. No major browser
+      introduces itself under its own name alone any more.
+    </p>
+
+    <p>
+      So the identity this site relies on has been a collection of foreign names for about
+      30 years. Sites that still sort by it usually do so for one of three reasons: they
+      test with only a few browsers and lock all others out wholesale. They take everything
+      unknown for an automated program. Or the code is old and nobody has touched it since.
+    </p>
+
+    <div class="view">
+      <p>
+        <strong>Our view:</strong> The clean solution has been known for many years.
+        A site checks what a browser can do, not what it is called. That costs the
+        operator work. The name check only costs you.
+      </p>
+    </div>
+
+    <p class="footer">
+      <span data-slot="own-name">ManagedWebEngine</span> always introduces itself under its
+      own name. We send a foreign identity only when you explicitly allow it for a site.
+    </p>
+  </div>
+
+</div>
+</body>
+</html>
