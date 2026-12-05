@@ -90,6 +90,14 @@ public sealed class WebViewCore
     /// <summary>The page asks for another cursor (<see cref="Cursor"/>).</summary>
     public event EventHandler? CursorChanged;
 
+    /// <summary>
+    /// The page asks for files (a file input was activated, #1273): a handler shows its file dialog and answers with
+    /// <see cref="WebViewFilePickerRequestedEventArgs.Choose"/>, <see cref="WebViewFilePickerRequestedEventArgs.ChooseFolder"/>
+    /// or <see cref="WebViewFilePickerRequestedEventArgs.Cancel"/>, also later. Without a handler the choice is cancelled; the
+    /// core has no dialog of its own.
+    /// </summary>
+    public event EventHandler<WebViewFilePickerRequestedEventArgs>? FilePickerRequested;
+
     /// <summary>A copy in the page: the wrapper puts the text on its window's clipboard (the engine owns no clipboard).</summary>
     public event EventHandler<WebViewClipboardEventArgs>? CopyRequested;
 
@@ -425,6 +433,21 @@ public sealed class WebViewCore
                 {
                     // Already an absolute URL (resolved by the engine).
                     Navigate(link.Url);
+                }
+
+                break;
+
+            case Host.FilePickerRequested picker:
+                var page = _page;
+                var pickerArgs = new WebViewFilePickerRequestedEventArgs([.. picker.Accept.Select(a => a.Value)], picker.Multiple,
+                    picker.Directory, files => Send(new FilesChosen(page, picker.RequestId, files)));
+                if (FilePickerRequested is { } pickerHandler)
+                {
+                    pickerHandler(this, pickerArgs);
+                }
+                else
+                {
+                    pickerArgs.Cancel();
                 }
 
                 break;

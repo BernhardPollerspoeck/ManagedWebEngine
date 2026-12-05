@@ -82,3 +82,58 @@ public sealed class WebViewClipboardEventArgs(string text) : EventArgs
 {
     public string Text { get; } = text;
 }
+
+/// <summary>
+/// The page asks for files (#1273): <see cref="Accept"/> holds the tokens of the input's accept attribute in lower case (MIME
+/// types such as "image/*", extensions such as ".png"; empty: any file), <see cref="Multiple"/> allows several files,
+/// <see cref="Directory"/> asks for a folder. Answer exactly once, now or later, on any thread: <see cref="Choose"/> with
+/// the local paths, <see cref="ChooseFolder"/> with a folder (its files are passed), or <see cref="Cancel"/>; further
+/// answers are ignored. The engine reads only the files passed here.
+/// </summary>
+public sealed class WebViewFilePickerRequestedEventArgs : EventArgs
+{
+    private readonly Action<ChosenFile[]> _answer;
+    private int _answered;
+
+    internal WebViewFilePickerRequestedEventArgs(IReadOnlyList<string> accept, bool multiple, bool directory, Action<ChosenFile[]> answer)
+    {
+        Accept = accept;
+        Multiple = multiple;
+        Directory = directory;
+        _answer = answer;
+    }
+
+    public IReadOnlyList<string> Accept { get; }
+
+    public bool Multiple { get; }
+
+    public bool Directory { get; }
+
+    /// <summary>The chosen files by their full local paths; an empty list cancels.</summary>
+    public void Choose(IEnumerable<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        Answer([.. paths.Select(path => new ChosenFile(Path.GetFullPath(path)))]);
+    }
+
+    /// <summary>The chosen folder: every file below it, with its path relative to the folder's parent (webkitRelativePath).</summary>
+    public void ChooseFolder(string folder)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        var full = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var parent = Path.GetDirectoryName(full) ?? full;
+        Answer([.. System.IO.Directory.EnumerateFiles(full, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+            .Select(path => new ChosenFile(path, Path.GetRelativePath(parent, path).Replace(Path.DirectorySeparatorChar, '/')))]);
+    }
+
+    /// <summary>No file: the input keeps what it had, the page gets a cancel event.</summary>
+    public void Cancel() => Answer([]);
+
+    private void Answer(ChosenFile[] files)
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            _answer(files);
+        }
+    }
+}

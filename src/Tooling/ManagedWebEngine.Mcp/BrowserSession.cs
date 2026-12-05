@@ -67,6 +67,7 @@ internal sealed class BrowserSession : IAsyncDisposable
     private long _treeRequest;
     private AccessibilityTree? _treeAnswer;
     private OptionsSelected? _selectAnswer;
+    private FilePickerRequested? _filePicker;
 
     public BrowserSession(IEngineConnection connection, TimeSpan timeout)
     {
@@ -396,6 +397,61 @@ internal sealed class BrowserSession : IAsyncDisposable
     /// <paramref name="values"/> is an option's value or else its label; a single select takes one, a multiple select exactly
     /// the options given. The answer shows the select with its options and their new selection.
     /// </summary>
+    /// <summary>
+    /// Chooses files for the file input <paramref name="nodeRef"/> (#1273): its default action asks for files, the session
+    /// answers the engine's <see cref="FilePickerRequested"/> with <paramref name="paths"/> and waits for the frame that shows them.
+    /// </summary>
+    public Task<string> UploadAsync(int nodeRef, string[] paths, CancellationToken cancellationToken) =>
+        Serialized(async () =>
+        {
+            RequirePage();
+            ArgumentNullException.ThrowIfNull(paths);
+            var node = RequireNode(nodeRef);
+            var files = paths.Select(Path.GetFullPath).ToArray();
+            if (files.FirstOrDefault(file => !File.Exists(file)) is { } missing)
+            {
+                throw new McpException($"The file \"{missing}\" does not exist.");
+            }
+
+            long frame;
+            lock (_lock)
+            {
+                _filePicker = null;
+            }
+
+            await _connection.SendAsync(new PerformAccessibilityAction(_page, nodeRef, AccessibilityAction.Click), cancellationToken);
+            // The engine handles messages in order: a file input has asked for files before it answers this request.
+            await RequestPageTextAsync(cancellationToken);
+            FilePickerRequested? picker;
+            lock (_lock)
+            {
+                picker = _filePicker;
+                frame = _frameId;
+            }
+
+            if (picker is null)
+            {
+                throw new McpException($"{Describe(node)} is not an enabled file input.");
+            }
+
+            if (files.Length > 1 && !picker.Multiple)
+            {
+                await _connection.SendAsync(new FilesChosen(_page, picker.RequestId, []), cancellationToken);
+                throw new McpException($"{Describe(node)} takes only one file.");
+            }
+
+            await _connection.SendAsync(new FilesChosen(_page, picker.RequestId, [.. files.Select(file => new ChosenFile(file))]),
+                cancellationToken);
+            if (files.Length == 0)
+            {
+                return $"Cancelled the file choice of {Describe(node)}.";
+            }
+
+            // The engine reads the files and shows their names: the next frame has them.
+            await WaitOrThrowAsync(() => _frameId > frame, "the chosen files", cancellationToken);
+            return $"Chose {string.Join(", ", files.Select(Path.GetFileName))} for {Describe(node)}.";
+        }, cancellationToken);
+
     public Task<string> SelectOptionAsync(int nodeRef, string[] values, CancellationToken cancellationToken) =>
         Serialized(async () =>
         {
@@ -961,6 +1017,10 @@ internal sealed class BrowserSession : IAsyncDisposable
 
             case OptionsSelected selected:
                 _selectAnswer = selected;
+                break;
+
+            case FilePickerRequested picker:
+                _filePicker = picker;
                 break;
 
             case AccessibilityTreeChanged changed when _tree is not null:

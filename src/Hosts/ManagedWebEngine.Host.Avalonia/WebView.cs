@@ -100,11 +100,29 @@ public sealed class WebView : Control
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.FilePickerRequested += (_, e) =>
+        {
+            // Without a handler of the view the choice is cancelled, as on the core: the view has no dialog of its own.
+            if (FilePickerRequested is { } handler)
+            {
+                handler(this, e);
+            }
+            else
+            {
+                e.Cancel();
+            }
+        };
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
         Core.EngineMessageReceived += (_, e) => EngineMessageReceived?.Invoke(this, e);
     }
+
+    /// <summary>
+    /// The page asks for files (a file input was activated, #1273): answer with Choose, ChooseFolder or Cancel (e.g. after the
+    /// window's StorageProvider dialog). Without a handler the choice is cancelled.
+    /// </summary>
+    public event EventHandler<WebViewFilePickerRequestedEventArgs>? FilePickerRequested;
 
     /// <summary>A navigation of the view started.</summary>
     public event EventHandler<WebViewNavigationEventArgs>? NavigationStarted;

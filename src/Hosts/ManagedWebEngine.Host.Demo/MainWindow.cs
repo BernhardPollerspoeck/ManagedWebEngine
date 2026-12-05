@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using ManagedWebEngine.Host.Avalonia;
 using ManagedWebEngine.Host.Avalonia.DevTools;
 
@@ -93,6 +94,7 @@ internal sealed class MainWindow : Window
             ShowError(e.Exception is null ? e.Message : $"Unexpected error: {e.Exception.Message} (details in {DemoLog.FilePath})");
         };
         // The web view shows the crash page with Reload; the log keeps why.
+        _view.FilePickerRequested += (_, e) => _ = PickFilesAsync(e);
         _view.Crashed += (_, e) => DemoLog.Error($"The page's renderer is gone ({e.Reason}): {e.Message}");
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
@@ -200,6 +202,52 @@ internal sealed class MainWindow : Window
 
     /// <summary>Shows an error from the start (the renderer did not start) until the next navigation.</summary>
     internal void ShowStartError(string message) => ShowError(message);
+
+    // The page asks for files (#1273): the system's file or folder dialog of the window's StorageProvider; the accept tokens
+    // of the input become one filter (extensions as patterns, MIME types as MIME types), with "All files" next to it.
+    private async Task PickFilesAsync(WebViewFilePickerRequestedEventArgs request)
+    {
+        try
+        {
+            if (request.Directory)
+            {
+                var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { AllowMultiple = false });
+                if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } folder)
+                {
+                    request.ChooseFolder(folder);
+                }
+                else
+                {
+                    request.Cancel();
+                }
+
+                return;
+            }
+
+            var options = new FilePickerOpenOptions { AllowMultiple = request.Multiple };
+            if (request.Accept.Count > 0)
+            {
+                options.FileTypeFilter =
+                [
+                    new FilePickerFileType(string.Join(", ", request.Accept))
+                    {
+                        Patterns = [.. request.Accept.Where(a => a.StartsWith('.')).Select(a => "*" + a)],
+                        MimeTypes = [.. request.Accept.Where(a => a.Contains('/'))],
+                    },
+                    FilePickerFileTypes.All,
+                ];
+            }
+
+            var files = await StorageProvider.OpenFilePickerAsync(options);
+            request.Choose([.. files.Select(f => f.TryGetLocalPath()).OfType<string>()]);
+        }
+        catch (Exception exception)
+        {
+            request.Cancel();
+            DemoLog.Error("The file dialog failed.", exception);
+            ShowError($"The file dialog failed: {exception.Message}");
+        }
+    }
 
     private void ShowError(string? message)
     {

@@ -28,7 +28,7 @@ internal sealed partial class Page
 
     /// <summary>
     /// Performs an action on a node of the last published tree: Focus moves the focus to it (if focusable), Click is its
-    /// default action (the focus for a focusable node, <see cref="LinkClicked"/> for a link), ScrollIntoView scrolls the
+    /// default action (the focus for a focusable node, <see cref="LinkClicked"/> for a link, the file picker for a file input), ScrollIntoView scrolls the
     /// viewport so its bounds are visible. Unknown ids and nodes no longer in the document are ignored.
     /// </summary>
     public void PerformAccessibilityAction(int nodeId, AccessibilityAction action)
@@ -50,6 +50,11 @@ internal sealed partial class Page
                 if (_top.BaseUrl is { } baseUrl && ResolveLink(element, baseUrl) is { } link)
                 {
                     FollowLink(_top, element, link);
+                }
+                else if (element.LocalName == "input" && Forms.InputType(element) == "file" && !Forms.IsDisabled(element))
+                {
+                    // The default action of a file input is its picker (#1273), so a screen reader or an agent can choose files.
+                    RequestFiles(_top, element);
                 }
 
                 break;

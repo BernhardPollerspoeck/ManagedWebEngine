@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Upload page</title>
+<style>
+  html { background: #ffffff; }
+  body { margin: 0; font-family: sans-serif; font-size: 16px; }
+</style>
+</head>
+<body>
+<h1>Upload</h1>
+<p><label for="doc">Document</label> <input type="file" id="doc"></p>
+<script>
+  const input = document.getElementById('doc');
+  input.addEventListener('change', async () => {
+    document.title = `change ${input.files[0].name} ${await input.files[0].text()}`;
+  });
+</script>
+</body>
+</html>

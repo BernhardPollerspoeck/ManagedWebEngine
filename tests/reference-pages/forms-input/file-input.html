@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forms: file inputs</title>
+<style>
+  /* Fixed positions: FileInputScreenshotTests clicks the first input and chooses an image, which the page previews. */
+  body { margin: 0; font: 14px sans-serif; background: #f4f4f8; }
+  form { position: absolute; left: 20px; top: 20px; width: 420px; height: 260px; padding: 16px; background: #fff; border: 1px solid #ccd; }
+  form > * { position: absolute; margin: 0; }
+  .label { left: 16px; width: 120px; }
+  .input { left: 140px; }
+  #preview { left: 140px; top: 140px; width: 80px; height: 80px; border: 1px dashed #99a; object-fit: fill; }
+</style>
+</head>
+<body>
+<!-- Testers: choose an image in the first field; the preview below shows it (FileReader.readAsDataURL). The form posts as multipart to httpbin.org, which echoes the files. -->
+<form action="https://httpbin.org/post" method="post" enctype="multipart/form-data">
+  <label for="photo" class="label" style="top:16px">Photo</label>
+  <input type="file" id="photo" name="photo" accept="image/*" class="input" style="top:16px">
+  <label for="docs" class="label" style="top:48px">Documents</label>
+  <input type="file" id="docs" name="docs" multiple class="input" style="top:48px">
+  <label for="off" class="label" style="top:80px">Disabled</label>
+  <input type="file" id="off" name="off" disabled class="input" style="top:80px">
+  <span class="label" style="top:140px">Preview</span>
+  <img id="preview" alt="">
+  <button style="left:16px;top:236px">Send (POST)</button>
+</form>
+<script>
+  const photo = document.getElementById('photo');
+  photo.addEventListener('change', () => {
+    const reader = new FileReader();
+    reader.onload = () => { document.getElementById('preview').src = reader.result; };
+    reader.readAsDataURL(photo.files[0]);
+  });
+</script>
+</body>
+</html>

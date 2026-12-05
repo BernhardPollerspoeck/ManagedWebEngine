@@ -110,6 +110,11 @@ public static class HeadlessRenderer
                 case EngineFault fault:
                     return new HeadlessRenderResult($"Engine fault: {fault.Message}", PngWritten: false);
 
+                case FilePickerRequested picker:
+                    // A render has no person to choose files: the choice is cancelled (#1273).
+                    await connection.SendAsync(new FilesChosen(page, picker.RequestId, []), cancellationToken);
+                    break;
+
                 case ConsoleMessage line:
                     console?.Invoke(line);
                     break;

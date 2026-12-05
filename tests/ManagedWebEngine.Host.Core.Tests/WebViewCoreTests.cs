@@ -141,6 +141,31 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task A_file_picker_request_is_cancelled_without_a_handler_and_answered_once_by_one()
+    {
+        await using var harness = CoreHarness.Start();
+        harness.Deliver(new FilePickerRequested(Page, 3, [new FileAcceptToken(".txt")], Multiple: false, Directory: false));
+        Assert.Equal(new FilesChosen(Page, 3, []), Assert.Single(harness.Engine.Sent.OfType<FilesChosen>()));
+
+        WebViewFilePickerRequestedEventArgs? request = null;
+        harness.Core.FilePickerRequested += (_, e) => request = e;
+        harness.Deliver(new FilePickerRequested(Page, 4, [new FileAcceptToken("image/*"), new FileAcceptToken(".png")], true, false));
+        Assert.NotNull(request);
+        Assert.Equal(["image/*", ".png"], request.Accept);
+        Assert.True(request.Multiple);
+        Assert.False(request.Directory);
+        Assert.Single(harness.Engine.Sent.OfType<FilesChosen>());
+
+        // The handler answers later (after its dialog); a second answer is ignored.
+        var path = Path.GetFullPath("photo.png");
+        request.Choose([path]);
+        request.Cancel();
+        harness.Pump(() => harness.Engine.Sent.OfType<FilesChosen>().Count() == 2);
+        Assert.Equal(new FilesChosen(Page, 4, [new ChosenFile(path)]), harness.Engine.Sent.OfType<FilesChosen>().Last());
+        Assert.Equal(2, harness.Engine.Sent.OfType<FilesChosen>().Count());
+    }
+
+    [Fact]
     public async Task Continue_anyway_on_the_warning_page_goes_on_unless_a_handler_takes_it()
     {
         await using var harness = CoreHarness.Start();
