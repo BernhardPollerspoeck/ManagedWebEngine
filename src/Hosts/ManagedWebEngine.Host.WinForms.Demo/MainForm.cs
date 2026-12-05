@@ -33,7 +33,7 @@ internal sealed class MainForm : Form
     private readonly DevToolsView _devTools = new() { Dock = DockStyle.Fill };
     private readonly SplitContainer _pageArea = new()
     {
-        Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 4, Panel2Collapsed = true, Panel2MinSize = 120,
+        Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 4, Panel2Collapsed = true,
     };
 
     public MainForm(IEngineConnection connection, string? startUrl)
@@ -122,7 +122,10 @@ internal sealed class MainForm : Form
         _pageArea.Panel2Collapsed = !open;
         if (open)
         {
-            _pageArea.SplitterDistance = Math.Max(_pageArea.Panel1MinSize, _pageArea.Height - Math.Max(200, _pageArea.Height / 3));
+            // The inspector takes a third of the area, at least 200 px where the window has room for it.
+            var page = _pageArea.Height - _pageArea.SplitterWidth - Math.Max(200, _pageArea.Height / 3);
+            _pageArea.SplitterDistance = Math.Clamp(page, _pageArea.Panel1MinSize,
+                Math.Max(_pageArea.Panel1MinSize, _pageArea.Height - _pageArea.Panel2MinSize - _pageArea.SplitterWidth));
         }
 
         _devTools.IsInspectorOpen = open;

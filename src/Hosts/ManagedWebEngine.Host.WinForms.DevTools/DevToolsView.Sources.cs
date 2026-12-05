@@ -165,12 +165,12 @@ public sealed partial class DevToolsView
         var right = new SplitContainer { Dock = DockStyle.Fill, SplitterWidth = 4 };
         right.Panel1.Controls.Add(center);
         right.Panel2.Controls.Add(side);
-        right.HandleCreated += (_, _) => right.SplitterDistance = right.Width * 3 / 5;
+        SplitAt(right, width => width * 3 / 5);
 
         var outer = new SplitContainer { SplitterWidth = 4, FixedPanel = FixedPanel.Panel1 };
         outer.Panel1.Controls.AddRange([_scriptList, SectionHeader("Scripts")]);
         outer.Panel2.Controls.Add(right);
-        outer.HandleCreated += (_, _) => outer.SplitterDistance = Math.Min(160, outer.Width / 3);
+        SplitAt(outer, width => Math.Min(160, width / 3));
         return outer;
     }
 

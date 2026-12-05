@@ -97,7 +97,7 @@ public sealed partial class DevToolsView : UserControl
         split.Panel2.Controls.Add(_styles);
         var elementsPage = new TabPage("Elements");
         elementsPage.Controls.AddRange([split, toolbar]);
-        split.HandleCreated += (_, _) => split.SplitterDistance = split.Width * 3 / 5;
+        SplitAt(split, width => width * 3 / 5);
         _tabs.TabPages.AddRange([elementsPage, TabPage("Console", CreateConsole()), TabPage("Network", CreateNetwork()), TabPage("Sources", CreateSources())]);
         Controls.Add(_tabs);
         ShowStyles();
@@ -443,6 +443,19 @@ public sealed partial class DevToolsView : UserControl
 
     private static Label SectionHeader(string text) =>
         new() { Text = text, Dock = DockStyle.Top, Height = 22, ForeColor = MutedColor, Font = BoldFont, Padding = new Padding(4, 4, 0, 0) };
+
+    /// <summary>Puts a splitter where <paramref name="distance"/> says for the width it has when it appears, if that fits.</summary>
+    private static void SplitAt(SplitContainer split, Func<int, int> distance)
+    {
+        split.HandleCreated += (_, _) =>
+        {
+            var at = distance(split.Width);
+            if (at >= split.Panel1MinSize && at <= split.Width - split.Panel2MinSize - split.SplitterWidth)
+            {
+                split.SplitterDistance = at;
+            }
+        };
+    }
 
     private static FlowLayoutPanel Toolbar(params Control[] controls)
     {

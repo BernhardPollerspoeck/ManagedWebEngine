@@ -100,7 +100,7 @@ public sealed partial class DevToolsView
         var split = new SplitContainer { SplitterWidth = 4 };
         split.Panel1.Controls.Add(_requests);
         split.Panel2.Controls.Add(_requestDetail);
-        split.HandleCreated += (_, _) => split.SplitterDistance = split.Width * 3 / 5;
+        SplitAt(split, width => width * 3 / 5);
         split.Dock = DockStyle.Fill;
         var panel = new Panel();
         panel.Controls.AddRange([split, Toolbar(clear, _preserveLog, _typeFilter)]);
