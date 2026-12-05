@@ -143,25 +143,7 @@ internal sealed class TextSelection
             }
         }
 
-        // A bidi line holds its text fragments in visual order: put every run of fragments of one line into logical order.
-        for (var i = 0; i < selected.Count;)
-        {
-            var j = i + 1;
-            while (j < selected.Count && selected[j].Line is not null && selected[j].Line == selected[i].Line)
-            {
-                j++;
-            }
-
-            if (j - i > 1)
-            {
-                var ordered = selected.GetRange(i, j - i).OrderBy(piece => piece.Start, Comparer<TextPosition>.Create(TextRange.Compare)).ToList();
-                selected.RemoveRange(i, j - i);
-                selected.InsertRange(i, ordered);
-            }
-
-            i = j;
-        }
-
+        InLogicalOrder(selected);
         var text = new StringBuilder();
         Piece? previous = null;
         foreach (var piece in selected)
@@ -198,6 +180,33 @@ internal sealed class TextSelection
         Collect(fragments.Root, fragments.Root, null, pieces);
         return pieces;
     }
+
+    /// <summary>
+    /// Puts the pieces of every line into logical order: a bidi line holds its text fragments in visual order.
+    /// </summary>
+    internal static void InLogicalOrder(List<Piece> pieces)
+    {
+        for (var i = 0; i < pieces.Count;)
+        {
+            var j = i + 1;
+            while (j < pieces.Count && pieces[j].Line is not null && pieces[j].Line == pieces[i].Line)
+            {
+                j++;
+            }
+
+            if (j - i > 1)
+            {
+                var ordered = pieces.GetRange(i, j - i).OrderBy(piece => piece.Start, Comparer<TextPosition>.Create(TextRange.Compare)).ToList();
+                pieces.RemoveRange(i, j - i);
+                pieces.InsertRange(i, ordered);
+            }
+
+            i = j;
+        }
+    }
+
+    // A soft wrap at a space: the space hangs at the end of the line (not in the fragment) or was removed at the start of the next.
+    internal static bool WrappedAtSpace(Piece previous, Piece next) => WrappedAtSpace(previous.Text, next.Text, next.From);
 
     internal enum CharKind : byte { Word, Space, Other }
 

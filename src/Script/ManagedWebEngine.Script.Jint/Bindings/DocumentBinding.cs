@@ -56,6 +56,9 @@ internal sealed partial class DomBindings
         });
         Accessor(document, "currentScript", t => Wrap(This<Document>(t).CurrentScript));
         Accessor(document, "activeElement", t => Wrap(ActiveElement(This<Document>(t))));
+        // document.hasFocus() (HTML 6.6.4): the engine has no window that loses the system focus, so the document of a browsing
+        // context (this realm's) has it; a document without one (createHTMLDocument, DOMParser) does not. Playwright's press needs it.
+        Method(document, "hasFocus", 0, (t, _) => This<Document>(t) == Document ? JsBoolean.True : JsBoolean.False);
         Accessor(document, "defaultView", t => This<Document>(t) == Document ? Engine.Global : JsValue.Null);
 
         Method(document, "createElement", 1, (t, args) =>

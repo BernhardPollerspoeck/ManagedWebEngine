@@ -1,0 +1,133 @@
+using System.Globalization;
+using System.Text;
+
+namespace ManagedWebEngine.RealSites;
+
+/// <summary>
+/// The Markdown summary of a run (the section "Real sites"): a table of every site in both browsers, then per site both first
+/// screens side by side, links to the full pages and the first errors and failed requests.
+/// </summary>
+internal static class Summary
+{
+    /// <summary>How many errors, failed requests and fonts each site's section lists per browser.</summary>
+    public const int FirstFew = 3;
+
+    /// <summary>
+    /// The summary. <paramref name="imagePrefix"/> goes before every link to a screenshot: empty for the summary next to the
+    /// screenshots, the results folder's name for a report one folder up.
+    /// </summary>
+    public static string Build(IReadOnlyList<SiteResult> results, string? chromiumVersion, string? chromiumError, RunOptions options,
+        string date, TimeSpan duration, string imagePrefix = "")
+    {
+        var text = new StringBuilder("## Real sites\n\n");
+        var engineLoaded = results.Count(r => r.Engine.Status == PageStatus.Loaded);
+        var chromiumLoaded = results.Count(r => r.Chromium.Status == PageStatus.Loaded);
+        var unreachable = results.Count(NotReachable);
+        text.Append(CultureInfo.InvariantCulture, $"{results.Count} sites. ManagedWebEngine loaded **{engineLoaded}**. ")
+            .Append(chromiumError is null
+                ? $"Chromium {chromiumVersion} loaded **{chromiumLoaded}**. "
+                : $"Chromium: not run ({chromiumError}). ")
+            .Append(unreachable > 0 ? $"Not reachable from either browser: {unreachable}." : "")
+            .Append("\n\n")
+            .Append("| Site | ManagedWebEngine | s | Errors | Failed requests | Chromium | s | Errors | Failed requests | Similarity |\n")
+            .Append("|---|---|---:|---:|---:|---|---:|---:|---:|---:|\n");
+        foreach (var result in results)
+        {
+            text.Append(CultureInfo.InvariantCulture,
+                $"| [{result.Site.Name}]({result.Site.Url}) | {Row(result.Engine)} | {Row(result.Chromium)} | {Percent(result.Similarity)} |\n");
+        }
+
+        text.Append('\n')
+            .Append(CultureInfo.InvariantCulture, $"Each site in a fresh headless ManagedWebEngine (its own identity, no mask) and a fresh Chromium page at {RunOptions.Width}×{RunOptions.Height}, scale 1, no cookies kept between sites, no cookie banner clicked. ")
+            .Append(CultureInfo.InvariantCulture, $"s: seconds to the load event (timeout {options.SiteTimeout.TotalSeconds:0} s), then {options.Settle.TotalSeconds:0.#} s to settle before the screenshots. ")
+            .Append("Errors: console messages at error level and uncaught script errors. Failed requests: failed, blocked or cancelled requests and HTTP status 400 and up. ")
+            .Append(CultureInfo.InvariantCulture, $"Similarity: a rough indicator, not a pass or fail: the share of {Similarity.BlockSize}×{Similarity.BlockSize} px blocks of both first screens whose mean colours differ by at most {Similarity.Tolerance} of 255. ")
+            .Append(CultureInfo.InvariantCulture, $"Took {duration.TotalMinutes:0.0} min ({date}). It never changes the exit code. All numbers: `results.json`.\n");
+
+        foreach (var result in results)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"\n### {result.Site.Name}\n\n{result.Site.Url}\n\n");
+            if (NotReachable(result))
+            {
+                text.Append("Not reachable: ").Append(Cell(result.Engine.Reason ?? "")).Append('\n');
+                continue;
+            }
+
+            text.Append("| ManagedWebEngine | Chromium |\n|---|---|\n")
+                .Append(CultureInfo.InvariantCulture, $"| {Image(result.Site, "ManagedWebEngine", result.Engine.Screenshot, imagePrefix)} | {Image(result.Site, "Chromium", result.Chromium.Screenshot, imagePrefix)} |\n")
+                .Append(CultureInfo.InvariantCulture, $"| {FullPage(result.Engine.FullPageScreenshot, imagePrefix)} | {FullPage(result.Chromium.FullPageScreenshot, imagePrefix)} |\n\n");
+            Findings(text, "ManagedWebEngine", result.Engine);
+            Findings(text, "Chromium", result.Chromium);
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>A site neither browser could reach (Chromium not reachable or not run).</summary>
+    public static bool NotReachable(SiteResult result) =>
+        result.Engine.Status == PageStatus.NotReachable && result.Chromium.Status is PageStatus.NotReachable or PageStatus.NotRun;
+
+    public static string Status(BrowserResult result) => result.Status switch
+    {
+        PageStatus.Loaded => result.HttpStatus is >= 400 and var code ? $"loaded (HTTP {code})" : "loaded",
+        PageStatus.TimedOut => "timed out",
+        PageStatus.NotReachable => "not reachable",
+        PageStatus.Failed => "failed",
+        _ => "not run",
+    };
+
+    public static string Percent(double? similarity) =>
+        similarity is { } value ? "~" + (value * 100).ToString("0", CultureInfo.InvariantCulture) + " %" : "-";
+
+    /// <summary>A table cell's text: one line, pipes escaped, at most 200 characters.</summary>
+    public static string Cell(string text)
+    {
+        var cell = text.ReplaceLineEndings(" ").Replace("|", "\\|", StringComparison.Ordinal);
+        return cell.Length > 200 ? cell[..200] + "…" : cell;
+    }
+
+    private static string Row(BrowserResult result) => result.Status is PageStatus.NotRun or PageStatus.NotReachable
+        ? $"{Status(result)} | | |"
+        : string.Create(CultureInfo.InvariantCulture,
+            $"{Status(result)} | {(result.LoadSeconds is { } seconds ? seconds.ToString("0.0", CultureInfo.InvariantCulture) : "-")} | {result.ErrorCount} | {result.FailedRequests.Count}");
+
+    private static string Image(Site site, string browser, string? path, string prefix) =>
+        path is null ? "no screenshot" : $"![{site.Name} in {browser}]({Link(prefix, path)})";
+
+    private static string FullPage(string? path, string prefix) => path is null ? "" : $"[full page]({Link(prefix, path)})";
+
+    private static string Link(string prefix, string path)
+    {
+        var relative = path.Replace('\\', '/');
+        return prefix.Length == 0 ? relative : prefix.TrimEnd('/') + "/" + relative;
+    }
+
+    private static void Findings(StringBuilder text, string browser, BrowserResult result)
+    {
+        text.Append(CultureInfo.InvariantCulture,
+            $"**{browser}**: {Status(result)}{(result.Reason is null ? "" : " (" + Cell(result.Reason) + ")")}, {result.ConsoleErrors.Count} console errors, {result.ScriptErrors.Count} uncaught script errors, {result.FailedRequests.Count} failed requests, {result.FailedFonts.Count} web fonts failed.\n");
+        foreach (var error in result.ScriptErrors.Take(FirstFew))
+        {
+            text.Append("- script: `").Append(Code(error)).Append("`\n");
+        }
+
+        foreach (var error in result.ConsoleErrors.Take(FirstFew))
+        {
+            text.Append("- console: `").Append(Code(error)).Append("`\n");
+        }
+
+        foreach (var request in result.FailedRequests.Take(FirstFew))
+        {
+            text.Append("- request: ").Append(Cell(request.Reason)).Append(" `").Append(Code(request.Url)).Append("`\n");
+        }
+
+        foreach (var font in result.FailedFonts.Take(FirstFew))
+        {
+            text.Append("- font: ").Append(Cell(font.Reason)).Append(" `").Append(Code(font.Url)).Append("`\n");
+        }
+
+        text.Append('\n');
+    }
+
+    private static string Code(string text) => Cell(text).Replace('`', '\'');
+}

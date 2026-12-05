@@ -76,13 +76,13 @@ internal sealed class RunnerHost : IScriptHost
 
     public ElementLayout? GetElementLayout(Element element) => throw new NotSupportedException("No DOM in test262 realms.");
 
-    public void ScrollElement(Element element, double left, double top) => throw new NotSupportedException("No DOM in test262 realms.");
+    public void ScrollElement(Element element, double left, double top, ScriptScrollBehavior behavior, bool relative) => throw new NotSupportedException("No DOM in test262 realms.");
 
-    public void ScrollIntoView(Element element, bool alignToTop) => throw new NotSupportedException("No DOM in test262 realms.");
+    public void ScrollIntoView(Element element, bool alignToTop, ScriptScrollBehavior behavior) => throw new NotSupportedException("No DOM in test262 realms.");
 
     public ScriptViewport GetViewport() => throw new NotSupportedException("No window in test262 realms.");
 
-    public void ScrollViewport(double x, double y) => throw new NotSupportedException("No window in test262 realms.");
+    public void ScrollViewport(double x, double y, ScriptScrollBehavior behavior, bool relative) => throw new NotSupportedException("No window in test262 realms.");
 
     public int RequestAnimationFrame(ScriptCallback callback) => throw new NotSupportedException("No window in test262 realms.");
 
@@ -102,7 +102,7 @@ internal sealed class RunnerHost : IScriptHost
 
     public int HistoryLength => 1;
 
-    public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null);
+    public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null, ["en-US", "en"]);
 
     public string? HistoryState => null;
 

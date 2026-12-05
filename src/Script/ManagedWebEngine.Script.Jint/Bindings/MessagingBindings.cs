@@ -190,6 +190,8 @@ internal sealed class MessagingBindings
             return WindowHandle(_host.OpenWindow(url, TypeConverter.ToString(args[1]), TypeConverter.ToString(args[2])));
         }));
         native.Set("opener", Function("opener", (_, _) => WindowHandle(_host.Opener)));
+        native.Set("parentWindow", Function("parentWindow", (_, _) => WindowHandle(_host.ParentWindow)));
+        native.Set("topWindow", Function("topWindow", (_, _) => WindowHandle(_host.TopWindow)));
         native.Set("disown", Function("disown", (_, _) =>
         {
             _host.DisownOpener();
@@ -240,6 +242,8 @@ internal sealed class MessagingBindings
         }));
         native.Set("wName", Function("wName", (_, args) => WindowAt(args)?.Name ?? string.Empty));
         native.Set("wOpener", Function("wOpener", (_, args) => WindowHandle(WindowAt(args)?.Opener)));
+        native.Set("wParent", Function("wParent", (_, args) => WindowHandle(WindowAt(args)?.Parent)));
+        native.Set("wTop", Function("wTop", (_, args) => WindowHandle(WindowAt(args)?.Top)));
         native.Set("wNavigate", Function("wNavigate", (_, args) =>
         {
             if (Url.TryParse(TypeConverter.ToString(args[1]), Url.TryParse(_host.DocumentUrl, null, out var b) ? b : null, out var url))
@@ -661,6 +665,9 @@ internal sealed class MessagingBindings
               get opener() { return windowOf(native.wOpener(handle)); },
               get window() { return proxy; },
               get self() { return proxy; },
+              get frames() { return proxy; },
+              get parent() { return windowOf(native.wParent(handle)) ?? proxy; },
+              get top() { return windowOf(native.wTop(handle)) ?? proxy; },
             };
             Object.freeze(proxy);
             proxies.set(handle, proxy);
@@ -688,6 +695,19 @@ internal sealed class MessagingBindings
                 if (value === null) { native.disown(); return; }
                 Object.defineProperty(globalThis, 'opener', { value, writable: true, enumerable: true, configurable: true });
               },
+            });
+            // The frame tree (#1287): parent and top are the window itself in a top-level document, the restricted proxy of the
+            // embedding or top-level window in a frame; frames is the window. parent and frames are replaceable, top is not.
+            const replaceable = (name, get) => Object.defineProperty(globalThis, name, {
+              configurable: true, enumerable: true,
+              get,
+              set(value) { Object.defineProperty(globalThis, name, { value, writable: true, enumerable: true, configurable: true }); },
+            });
+            replaceable('parent', () => windowOf(native.parentWindow()) ?? globalThis);
+            replaceable('frames', () => globalThis);
+            Object.defineProperty(globalThis, 'top', {
+              configurable: false, enumerable: true,
+              get() { return windowOf(native.topWindow()) ?? globalThis; },
             });
             Object.defineProperty(globalThis, 'name', {
               configurable: true, enumerable: true,

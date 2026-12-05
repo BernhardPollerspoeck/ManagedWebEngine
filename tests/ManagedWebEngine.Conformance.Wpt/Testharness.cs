@@ -72,7 +72,7 @@ internal static class Testharness
             var note = result.Message ?? string.Join("; ", result.Subtests
                 .Where(subtest => subtest.Status != SubtestStatus.Pass)
                 .Take(3)
-                .Select(subtest => $"{subtest.Name}: {subtest.Status}"));
+                .Select(subtest => $"{subtest.Name}: {subtest.Status} {subtest.Message}"));
             results.Append(test).Append('\t').Append(result.Status.ToString().ToUpperInvariant()).Append('\t')
                 .Append(result.Passed).Append('\t').Append(result.Total).Append('\t')
                 .Append(note.ReplaceLineEndings(" ").Replace('\t', ' ')).Append('\n');

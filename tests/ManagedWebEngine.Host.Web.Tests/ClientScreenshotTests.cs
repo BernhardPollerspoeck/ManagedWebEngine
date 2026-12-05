@@ -20,6 +20,9 @@ public sealed class ClientScreenshotTests
         <script>document.getElementById('ua').textContent = navigator.userAgent;</script></body></html>
         """;
 
+    // True once the new tab's start page has committed: its address would otherwise overwrite an address typed before.
+    private const string StartPageCommitted = "() => document.getElementById('address').value.endsWith('StartPage.html')";
+
     // True once the canvas shows the blue link (away from its text) and has the size of its view (the frame after a resize).
     private const string ShowsUaPage = """
         id => {
@@ -58,6 +61,7 @@ public sealed class ClientScreenshotTests
             var errors = new List<string>();
             page.PageError += (_, error) => errors.Add(error);
             await page.GotoAsync(server.Url);
+            await page.WaitForFunctionAsync(StartPageCommitted);
             var url = http.Url("/ua.html");
             await page.FillAsync("#address", url);
             await page.PressAsync("#address", "Enter");
@@ -151,28 +155,122 @@ public sealed class ClientScreenshotTests
         await using (browser)
         {
             var page = await browser.NewPageAsync(new BrowserNewPageOptions { ViewportSize = new ViewportSize { Width = 1024, Height = 640 } });
-            await page.GotoAsync($"http://127.0.0.1:{server.Port}/");
-            var opener = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "opener.html")).AbsoluteUri;
-            await page.FillAsync("#address", opener);
-            await page.PressAsync("#address", "Enter");
-            await page.WaitForFunctionAsync("() => document.getElementById('title').textContent === 'Opener'");
-            await page.WaitForFunctionAsync(PixelIs(255, 0, 0));
+            var log = new ClientLog(page);
+            try
+            {
+                await page.GotoAsync($"http://127.0.0.1:{server.Port}/");
+                await page.WaitForFunctionAsync(StartPageCommitted);
+                var opener = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "opener.html")).AbsoluteUri;
+                await page.FillAsync("#address", opener);
+                await page.PressAsync("#address", "Enter");
+                await page.WaitForFunctionAsync("() => document.getElementById('title').textContent === 'Opener'");
+                await page.WaitForFunctionAsync(PixelIs(255, 0, 0));
 
-            // A click on the page's target=_blank link: the popup is shown at once, with the switcher of both pages.
-            await page.ClickAsync("#page", new PageClickOptions { Position = new Position { X = 100, Y = 100 } });
-            await page.WaitForFunctionAsync("() => document.querySelectorAll('#pages button').length === 2 && !document.getElementById('pages').hidden");
-            await page.WaitForFunctionAsync("() => document.querySelector('#pages button.active').textContent === 'Popup'");
-            await page.WaitForFunctionAsync(PixelIs(0, 0, 255));
+                // A click on the page's target=_blank link: the popup is shown at once, with the switcher of both pages.
+                await page.ClickAsync("#page", new PageClickOptions { Position = new Position { X = 100, Y = 100 } });
+                await page.WaitForFunctionAsync("() => document.querySelectorAll('#pages button').length === 2 && !document.getElementById('pages').hidden");
+                await page.WaitForFunctionAsync("() => document.querySelector('#pages button.active').textContent === 'Popup'");
+                await page.WaitForFunctionAsync(PixelIs(0, 0, 255));
 
-            var folder = Path.Combine(Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } root
-                ? root
-                : Path.Combine(AppContext.BaseDirectory, "screenshots"), "web-host");
-            Directory.CreateDirectory(folder);
-            var file = Path.Combine(folder, "page-switcher.png");
-            await page.ScreenshotAsync(new PageScreenshotOptions { Path = file });
+                var folder = Path.Combine(Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } root
+                    ? root
+                    : Path.Combine(AppContext.BaseDirectory, "screenshots"), "web-host");
+                Directory.CreateDirectory(folder);
+                var file = Path.Combine(folder, "page-switcher.png");
+                await page.ScreenshotAsync(new PageScreenshotOptions { Path = file });
 
-            Assert.Equal(["Opener", "Popup"], await page.EvalOnSelectorAllAsync<string[]>("#pages button", "buttons => buttons.map(b => b.textContent)"));
-            Assert.True(new FileInfo(file).Length > 0);
+                Assert.Equal(["Opener", "Popup"], await page.EvalOnSelectorAllAsync<string[]>("#pages button", "buttons => buttons.map(b => b.textContent)"));
+                Assert.True(new FileInfo(file).Length > 0);
+            }
+            catch
+            {
+                // #1286: this test once waited 30 s in a full run and never failed again; on a failure its output says how
+                // far it came, and the client's state is saved as page-switcher-failed.png.
+                TestContext.Current.TestOutputHelper?.WriteLine(await log.DescribeAsync());
+                try
+                {
+                    Save("page-switcher-failed.png", await page.ScreenshotAsync(new PageScreenshotOptions { Timeout = 5000 }));
+                }
+                catch (PlaywrightException exception)
+                {
+                    TestContext.Current.TestOutputHelper?.WriteLine("No screenshot of the failure: " + exception.Message.Split('\n')[0]);
+                }
+
+                throw;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The client page's console, its errors and its WebSocket messages to and from the web host, with their time, for the
+    /// output of a failed test (#1286). The frames (PNG messages) are only counted.
+    /// </summary>
+    private sealed class ClientLog
+    {
+        private const int Kept = 100;
+        private const int MaxLength = 300;
+        private readonly IPage _page;
+        private readonly Queue<string> _lines = new();
+        private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+        private int _binary;
+
+        public ClientLog(IPage page)
+        {
+            _page = page;
+            page.Console += (_, message) => Note($"console {message.Type}: {message.Text}");
+            page.PageError += (_, error) => Note("page error: " + error);
+            page.WebSocket += (_, socket) =>
+            {
+                Note("socket opened: " + socket.Url);
+                socket.FrameSent += (_, frame) => Frame("client -> host", frame);
+                socket.FrameReceived += (_, frame) => Frame("host -> client", frame);
+                socket.Close += (_, _) => Note("socket closed");
+            };
+        }
+
+        public async Task<string> DescribeAsync()
+        {
+            string state;
+            try
+            {
+                state = await _page.EvaluateAsync<string>(
+                    "() => `title: ${document.getElementById('title').textContent}; pages: ${document.getElementById('pages').outerHTML}`");
+            }
+            catch (PlaywrightException exception)
+            {
+                state = "unknown: " + exception.Message.Split('\n')[0];
+            }
+
+            lock (_lines)
+            {
+                return $"Client state: {state}\nThe client's last {_lines.Count} messages ({_binary} frames left out):\n"
+                    + string.Join('\n', _lines);
+            }
+        }
+
+        private void Frame(string direction, IWebSocketFrame frame)
+        {
+            // A frame's PNG (Playwright fills Text and Binary for every message): only counted.
+            if (frame.Binary is [0x89, 0x50, 0x4E, 0x47, ..])
+            {
+                Interlocked.Increment(ref _binary);
+                return;
+            }
+
+            Note($"{direction} {frame.Text}");
+        }
+
+        private void Note(string line)
+        {
+            var text = line.ReplaceLineEndings(" ");
+            lock (_lines)
+            {
+                _lines.Enqueue($"{_clock.Elapsed.TotalSeconds,8:F3} s {(text.Length > MaxLength ? text[..MaxLength] + "…" : text)}");
+                while (_lines.Count > Kept)
+                {
+                    _lines.Dequeue();
+                }
+            }
         }
     }
 
