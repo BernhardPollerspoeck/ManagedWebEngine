@@ -40,6 +40,9 @@ internal sealed class BrowsingContext : IDisposable
     private CancellationTokenSource? _loading;
     private NavigationId _navigation;
     private string? _currentUrl;
+
+    // The URL and request of the shown document while a navigation runs: a download keeps them (#1272), so a reload reloads it.
+    private (string? Url, DocumentRequest? Request) _shown;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
     private readonly Dictionary<Element, string> _pendingToggles = [];
@@ -494,6 +497,7 @@ internal sealed class BrowsingContext : IDisposable
     public void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request = null, bool skipUrlCheck = false)
     {
         Stop();
+        _shown = (_currentUrl, CurrentRequest);
         CurrentRequest = request;
         _loader.Revalidate = revalidate;
         // Every request of this navigation (document, style sheets, images) goes through the page's proxy of now.
@@ -796,6 +800,7 @@ internal sealed class BrowsingContext : IDisposable
             if (DownloadFileName.IsAttachment(resource.Headers.Get("Content-Disposition")) || IsDownloadType(resource.MimeType))
             {
                 StartDownload(resource, null);
+                (_currentUrl, CurrentRequest) = _shown;
                 LoadsDone |= !IsTop;
                 Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.Download, "The URL is a download."));
                 Publish(new LoadStateChanged(_page.Id, navigation, LoadState.Complete));

@@ -70,6 +70,8 @@ public sealed class PlaywrightTests : IAsyncLifetime
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{_server.Port}");
         var page = await Assert.Single(browser.Contexts).NewPageAsync();
+        // The new page's about:blank loads first, so the navigation below does not race it.
+        await page.WaitForLoadStateAsync(LoadState.Load);
         await page.GotoAsync(new Uri(Path.Combine(_folder, "download.html")).AbsoluteUri);
 
         var download = await page.RunAndWaitForDownloadAsync(() => page.ClickAsync("#dl"));
