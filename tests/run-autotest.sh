@@ -38,7 +38,11 @@ source tests/test-scope.sh
 # The projects to build and test: the whole solution in a full run; on a ticket branch a solution of its own with the
 # selected test projects, the headless host and the runners of the steps that run.
 if [ "$scope_mode" = "full" ]; then
-  solution=ManagedWebEngine.slnx
+  # The whole solution without the Windows-only test projects (tests/test-scope.sh: built on their own below, run in the
+  # Windows CI job).
+  solution="$results/full.slnx"
+  to_root=$(realpath --relative-to="$results" .)
+  grep -v -F -f <(printf '%s\n' "${windows_only_tests[@]}") ManagedWebEngine.slnx | sed "s#Path=\"#Path=\"$to_root/#" > "$solution"
 else
   solution="$results/selected.slnx"
   to_root=$(realpath --relative-to="$results" .)
@@ -69,6 +73,11 @@ fi
 phase_begin "Build (Release)"
 dotnet build "$solution" -c Release -v quiet 2>&1 | tee "$results/build.log"
 build_status=${PIPESTATUS[0]}
+# The Windows-only test projects (the WinForms web view, #1264) build here too; their tests run in the Windows CI job.
+for project in "${windows_tests_built[@]}"; do
+  dotnet build "$project" -c Release -v quiet 2>&1 | tee -a "$results/build.log"
+  if [ "${PIPESTATUS[0]}" -ne 0 ] && [ "$build_status" -eq 0 ]; then build_status=1; fi
+done
 phase_end
 # Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
@@ -523,6 +532,9 @@ report="$results/report.md"
   fi
   if [ -n "$gstreamer_missing" ]; then
     echo "Left out by name: \`GStreamerMediaBackendContractTests\` (the media backend contract against the GStreamer backend: a clip generated with \`videotestsrc\` opens, plays, seeks and ends with red frames probed, and a clip whose codec no plugin decodes reports the missing plugin with its installation page): $gstreamer_missing. The unit tests of the bus message mapping and the installation pages run, the contract runs against the test backend, and the missing-plugin hint is shown from a simulated error (\`screenshots/media/missing-plugin.png\`)."
+  fi
+  if [ ${#windows_tests_built[@]} -gt 0 ]; then
+    echo "Left out by name: \`ManagedWebEngine.Host.WinForms.Tests\` (the WinForms web view and its sample window, #1264: input and IME mapping, the crash page, the accessible objects, the screenshot \`screenshots/winforms/start-page.png\`): WinForms needs the Windows desktop runtime. The control, the sample and the tests are built here (\`EnableWindowsTargeting\`); the tests run in the Windows job of \`ci/github-actions/ci.yml\`."
   fi
   echo "Left out by name: \`MediaFoundationBackendContractTests\` (Contracts.Tests): the Media Foundation media backend needs Windows (Media Foundation, Direct3D 11, the H.264 sink writer of its test video); it runs in the Windows job of \`ci/github-actions/ci.yml\`."
   if [ -n "$webgpu_adapter" ]; then

@@ -173,6 +173,18 @@ public sealed class DependencyRuleTests
         Assert.Equal(["Avalonia"], project.PackageReferences);
     }
 
+    // #1264: the WinForms control carries no engine either: the host core it wraps, Host.Abstractions and the URL check
+    // contract (its UrlCheck property, as the Avalonia web view); WinForms is part of the Windows desktop framework, no package.
+    [Fact]
+    public void The_winforms_control_references_only_the_host_core_and_contracts_and_no_package()
+    {
+        var project = Projects["ManagedWebEngine.Host.WinForms"];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core", "ManagedWebEngine.UrlCheck.Abstractions"],
+            project.ProjectReferences.Order());
+        Assert.Empty(project.PackageReferences);
+    }
+
     // #1261: the host core is framework-neutral (Host.Abstractions only, no package); the raw Skia host adds only SkiaSharp.
     [Fact]
     public void The_host_core_references_only_host_abstractions_and_the_skia_host_only_the_core_and_skiasharp()
