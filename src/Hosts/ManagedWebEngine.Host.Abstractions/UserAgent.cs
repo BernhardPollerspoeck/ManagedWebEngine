@@ -107,16 +107,16 @@ public static class UserAgents
     }
 
     /// <summary>The languages of <paramref name="options"/>, or the default of the current UI culture.</summary>
-    public static IReadOnlyList<string> Languages(UserAgentOptions options) => Languages(options, System.Globalization.CultureInfo.CurrentUICulture);
+    public static IReadOnlyList<string> Languages(UserAgentOptions options) => Languages(options, System.Globalization.CultureInfo.CurrentUICulture.Name);
 
     /// <summary>
-    /// The host's list (trimmed, empty entries dropped), or, if it has none, the UI culture (e.g. <c>de-AT</c>), its neutral
+    /// The host's list (trimmed, empty entries dropped), or, if it has none, the UI culture's name (e.g. <c>de-AT</c>), its neutral
     /// language (<c>de</c>) and <c>en</c>, each once; the invariant culture gives just <c>en</c>.
     /// </summary>
-    public static IReadOnlyList<string> Languages(UserAgentOptions options, System.Globalization.CultureInfo culture)
+    public static IReadOnlyList<string> Languages(UserAgentOptions options, string cultureName)
     {
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(culture);
+        ArgumentNullException.ThrowIfNull(cultureName);
         if (options.Languages is { } host)
         {
             var listed = host.Select(language => language?.Trim() ?? string.Empty).Where(language => language.Length > 0).ToArray();
@@ -127,9 +127,10 @@ public static class UserAgents
         }
 
         var languages = new List<string>();
-        foreach (var language in new[] { culture.Name, culture.TwoLetterISOLanguageName, "en" })
+        var neutral = cultureName.Split('-', '_')[0];
+        foreach (var language in new[] { cultureName, neutral, "en" })
         {
-            if (language.Length > 0 && !languages.Contains(language, StringComparer.OrdinalIgnoreCase) && !string.Equals(language, "iv", StringComparison.Ordinal))
+            if (language.Length > 0 && !languages.Contains(language, StringComparer.OrdinalIgnoreCase))
             {
                 languages.Add(language);
             }

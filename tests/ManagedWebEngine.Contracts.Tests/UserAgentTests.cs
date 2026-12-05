@@ -134,18 +134,18 @@ public sealed class UserAgentTests
     [InlineData("fr", new[] { "fr", "en" })]
     [InlineData("", new[] { "en" })]
     public void Default_languages_are_the_ui_culture_its_neutral_language_and_english(string culture, string[] expected) =>
-        Assert.Equal(expected, UserAgents.Languages(new UserAgentOptions(), new System.Globalization.CultureInfo(culture)));
+        Assert.Equal(expected, UserAgents.Languages(new UserAgentOptions(), culture));
 
     [Fact]
     public void The_hosts_own_list_replaces_the_default_and_is_kept_in_order()
     {
         var options = new UserAgentOptions { Languages = [" fr-CH ", "", "fr", "de"] };
 
-        Assert.Equal(["fr-CH", "fr", "de"], UserAgents.Languages(options, new System.Globalization.CultureInfo("de-AT")));
+        Assert.Equal(["fr-CH", "fr", "de"], UserAgents.Languages(options, "de-AT"));
         Assert.Equal("fr-CH,fr;q=0.9,de;q=0.8", UserAgents.AcceptLanguage(UserAgents.Languages(options), masked: false));
         // An empty list is no list: the default stands.
         Assert.Equal(["de-AT", "de", "en"],
-            UserAgents.Languages(new UserAgentOptions { Languages = [] }, new System.Globalization.CultureInfo("de-AT")));
+            UserAgents.Languages(new UserAgentOptions { Languages = [] }, "de-AT"));
     }
 
     [Fact]
