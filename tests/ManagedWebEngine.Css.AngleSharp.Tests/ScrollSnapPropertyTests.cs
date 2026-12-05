@@ -74,6 +74,18 @@ public sealed class ScrollSnapPropertyTests
     }
 
     [Fact]
+    public void Scroll_padding_keeps_a_calc_with_spaces_whole()
+    {
+        var style = StyledDocument.Declarations("font-size: 10px; scroll-padding-top: calc(4em + 10px); scroll-padding: 0 calc(10% - 2px) 0 0");
+
+        Assert.Equal(0, style.ScrollPaddingTop.Resolve(100));
+        Assert.Equal(8, style.ScrollPaddingRight.Resolve(100));
+
+        var longhand = StyledDocument.Declarations("font-size: 10px; scroll-padding-top: calc(4em + 10px)");
+        Assert.Equal(50, longhand.ScrollPaddingTop.Resolve(100));
+    }
+
+    [Fact]
     public void Scroll_margin_expands_and_resolves_lengths()
     {
         var style = StyledDocument.Declarations("font-size: 10px; scroll-margin: 1px 2em 3px; scroll-margin-inline-end: 4px");

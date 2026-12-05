@@ -100,14 +100,14 @@ internal static partial class DeclarationMapper
             return;
         }
 
-        var parts = text.Split((char[])[' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0 || parts.Length > sides.Length || (sides.Length == 2 && parts.Length > 2))
+        var parts = TopLevelParts(text);
+        if (parts.Count == 0 || parts.Count > sides.Length)
         {
             return;
         }
 
-        var values = new CssValue[parts.Length];
-        for (var i = 0; i < parts.Length; i++)
+        var values = new CssValue[parts.Count];
+        for (var i = 0; i < parts.Count; i++)
         {
             if (MapValue(sides[0], parts[i], null, baseUrl) is not { } value)
             {
@@ -129,5 +129,29 @@ internal static partial class DeclarationMapper
         {
             result.Add(new Declaration(sides[i], values[pick[i]], important));
         }
+    }
+
+    // The space-separated parts of a value, not split inside parentheses, so calc(4rem + 10px) stays one part.
+    private static List<string> TopLevelParts(string text)
+    {
+        var parts = new List<string>();
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i <= text.Length; i++)
+        {
+            var c = i < text.Length ? text[i] : ' ';
+            depth += c == '(' ? 1 : c == ')' && depth > 0 ? -1 : 0;
+            if (depth == 0 && char.IsWhiteSpace(c))
+            {
+                if (i > start)
+                {
+                    parts.Add(text[start..i]);
+                }
+
+                start = i + 1;
+            }
+        }
+
+        return parts;
     }
 }

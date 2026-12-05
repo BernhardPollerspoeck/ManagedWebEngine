@@ -11,15 +11,28 @@ namespace ManagedWebEngine.Core;
 /// root element's) and the scroll containers. User scrolls (wheel, keys, scrollbar paging) of a snap container animate to
 /// the snap position in their direction; the end of a scrollbar drag snaps to the nearest one. Script scrolls snap too and
 /// animate when asked to (behavior: 'smooth', or 'auto' on a scroller with scroll-behavior: smooth). The snap areas chosen
-/// last are kept per scroller, so a new layout (a resize) re-snaps to them.
+/// last are kept per scroller with the offset they were snapped at, so a layout that moves them (a resize) re-snaps to
+/// them; a scroll outside these paths (a thumb drag, the host's scrollbar) forgets them (<see cref="ForgetSnap"/>).
 /// </summary>
 internal sealed partial class BrowsingContext
 {
     /// <summary>The smooth scrolls of the context's scrollers, on the page's clock.</summary>
     public ScrollAnimations ScrollAnimations { get; } = new(() => Stopwatch.GetElapsedTime(0).TotalMilliseconds);
 
-    /// <summary>The snap areas each scroller snapped to last, per axis (null where it did not snap).</summary>
-    public Dictionary<Node, (Element? X, Element? Y)> SnapTargets { get; } = [];
+    /// <summary>The snap areas each scroller snapped to last, per axis (null where it did not snap), and the offset it snapped to.</summary>
+    public Dictionary<Node, (Element? X, Element? Y, Point At)> SnapTargets { get; } = [];
+
+    /// <summary>
+    /// A scroll that does not snap moved <paramref name="scroller"/> (the document for the viewport): it rests where it was
+    /// put and no layout re-snaps it to the areas of an earlier snap.
+    /// </summary>
+    public void ForgetSnap(Node? scroller)
+    {
+        if (scroller is not null)
+        {
+            SnapTargets.Remove(scroller);
+        }
+    }
 
     /// <summary>The scroll container of the last layout for <paramref name="element"/>; null if it is none.</summary>
     public ScrollContainer? ScrollContainerOf(Node element)
@@ -59,13 +72,14 @@ internal sealed partial class BrowsingContext
                 return false;
             }
 
-            SnapTargets[key] = (areaX, areaY);
+            SnapTargets[key] = (areaX, areaY, target);
             ScrollAnimations.Start(key, current, target);
             _page.RequestFrame();
             return true;
         }
 
         ScrollAnimations.Cancel(key);
+        SnapTargets.Remove(key);
         return SetOffset(container, new Point(current.X + delta.X, current.Y + delta.Y));
     }
 
@@ -80,7 +94,7 @@ internal sealed partial class BrowsingContext
         var key = ScrollerKey(container);
         var current = OffsetOf(container);
         var (target, areaX, areaY) = ScrollSnap.Snap(snap, current, current, default);
-        SnapTargets[key] = (areaX, areaY);
+        SnapTargets[key] = (areaX, areaY, target);
         ScrollAnimations.Start(key, current, target);
         _page.RequestFrame();
     }
@@ -102,7 +116,11 @@ internal sealed partial class BrowsingContext
         if (SnapContainerOf(container) is { } snap)
         {
             (target, var areaX, var areaY) = ScrollSnap.Snap(snap, current, target, direction);
-            SnapTargets[key] = (areaX, areaY);
+            SnapTargets[key] = (areaX, areaY, target);
+        }
+        else
+        {
+            SnapTargets.Remove(key);
         }
 
         var smooth = behavior == ScriptScrollBehavior.Smooth
@@ -139,12 +157,13 @@ internal sealed partial class BrowsingContext
     }
 
     /// <summary>
-    /// After a layout: each scroller that snapped and does not animate moves to where its snap areas are now (a resize, a
-    /// layout change). Scrollers that are gone, or no longer snap, are forgotten.
+    /// After a layout: each scroller that snapped and does not animate follows its snap areas when the layout moved their
+    /// snap positions (a resize, a layout change); a layout that leaves them where they were changes nothing, so the
+    /// scroller keeps any offset it was given since. Scrollers that are gone, or no longer snap, are forgotten.
     /// </summary>
     public void Resnap()
     {
-        foreach (var (key, (areaX, areaY)) in SnapTargets.ToList())
+        foreach (var (key, (areaX, areaY, at)) in SnapTargets.ToList())
         {
             var container = key == Document ? null : ScrollContainerOf(key);
             if ((key != Document && container is null) || SnapContainerOf(container) is not { } snap)
@@ -153,27 +172,13 @@ internal sealed partial class BrowsingContext
                 continue;
             }
 
-            if (ScrollAnimations.IsAnimating(key))
+            if (ScrollAnimations.IsAnimating(key) || ScrollSnap.Resnap(snap, areaX, areaY, at) is not { } position)
             {
                 continue;
             }
 
-            var current = OffsetOf(container);
-            var position = current;
-            if (areaX is not null && snap.Areas.FirstOrDefault(area => area.Element == areaX) is { } x)
-            {
-                position = position with { X = ScrollSnap.PositionOf(snap, x, current).X };
-            }
-
-            if (areaY is not null && snap.Areas.FirstOrDefault(area => area.Element == areaY) is { } y)
-            {
-                position = position with { Y = ScrollSnap.PositionOf(snap, y, current).Y };
-            }
-
-            if (!Near(position, current))
-            {
-                SetOffset(container, position);
-            }
+            SnapTargets[key] = (areaX, areaY, position);
+            SetOffset(container, position);
         }
     }
 

@@ -73,6 +73,27 @@ internal static class ScrollSnap
         return new Point(x, y);
     }
 
+    /// <summary>
+    /// Where a scroller that snapped to <paramref name="areaX"/> and <paramref name="areaY"/> at <paramref name="snappedAt"/>
+    /// goes after a layout: their snap positions now (an axis whose area is gone keeps its offset), or null when they did
+    /// not move, so the layout leaves the scroller where it is.
+    /// </summary>
+    public static Point? Resnap(SnapContainer container, Element? areaX, Element? areaY, Point snappedAt)
+    {
+        var target = snappedAt;
+        if (areaX is not null && container.Areas.FirstOrDefault(area => area.Element == areaX) is { } x)
+        {
+            target = target with { X = PositionOf(container, x, snappedAt).X };
+        }
+
+        if (areaY is not null && container.Areas.FirstOrDefault(area => area.Element == areaY) is { } y)
+        {
+            target = target with { Y = PositionOf(container, y, snappedAt).Y };
+        }
+
+        return Math.Abs(target.X - snappedAt.X) < 0.5f && Math.Abs(target.Y - snappedAt.Y) < 0.5f ? null : target;
+    }
+
     private static (float Offset, Element? Area) Axis(SnapContainer container, bool horizontal, float start, float end, int direction)
     {
         var max = horizontal ? container.MaxOffset.X : container.MaxOffset.Y;

@@ -165,6 +165,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         if (_top.Document is { } document)
         {
             _top.ScrollAnimations.Cancel(document);
+            _top.ForgetSnap(document);
         }
 
         _top.ScrollTo(position);
@@ -260,6 +261,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var current = ElementScrollOffset(context, container.Element);
         var clamped = container.Clamp(offset);
         context.ScrollAnimations.Cancel(container.Element);
+        context.ForgetSnap(container.Element);
         if (clamped == current)
         {
             return false;

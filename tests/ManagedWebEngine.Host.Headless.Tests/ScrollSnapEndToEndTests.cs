@@ -28,11 +28,40 @@ public sealed class ScrollSnapEndToEndTests
     public async Task Shift_wheel_over_a_mandatory_carousel_animates_to_the_next_item()
     {
         // One line (40 px) to the right: not half an item, still the carousel moves on to the second one at 300.
-        var title = await RunAsync(Carousel, page => new WheelInput(page, 100, 50, 0, 1, WheelDeltaMode.Line, Modifiers.Shift, 0));
+        var title = await RunAsync(Carousel, page => [new WheelInput(page, 100, 50, 0, 1, WheelDeltaMode.Line, Modifiers.Shift, 0)]);
 
         var parts = title.Split(':');
         Assert.Equal("300", parts[2]);
         Assert.True(int.Parse(parts[1]) > 1, $"Only {parts[1]} scroll event(s): the scroll did not animate.");
+    }
+
+    [Fact]
+    public async Task Thumb_drag_on_a_snapped_carousel_moves_it_and_its_end_snaps_to_the_nearest_item()
+    {
+        // The script snaps the carousel (to item 1 at 0) first. Its 400 px track holds a thumb of 400 × 400 / 900 px that
+        // scrolls 2.25 px per px: 100 px of drag move it to 225 (the first scrollend), and the release, after a frame, snaps it
+        // to item 2 at 300 (the second).
+        var html = Carousel.Replace("var c = document.getElementById('c'), scrolls = 0;",
+                "var c = document.getElementById('c'), scrolls = 0, ends = 0, positions = []; c.scrollTo({ left: 0 });",
+                StringComparison.Ordinal)
+            .Replace("scrolls++", "{ scrolls++; positions.push(Math.round(c.scrollLeft)); }", StringComparison.Ordinal)
+            .Replace("() => console.log('done:' + scrolls + ':' + c.scrollLeft)",
+                "() => ++ends == 2 && console.log('done:' + positions.join(',') + ':' + c.scrollLeft)", StringComparison.Ordinal);
+
+        // Press and drag in one frame, release only after the next one (whose layout must keep the dragged offset).
+        var title = await RunAsync(html,
+            page => [Pointer(page, PointerAction.Down, 50, 115), Pointer(page, PointerAction.Move, 150, 115)],
+            page => [Pointer(page, PointerAction.Up, 150, 115)]);
+
+        var parts = title.Split(':');
+        Assert.Equal("300", parts[2]);
+        var positions = parts[1].Split(',').Select(int.Parse).ToList();
+        Assert.Equal(225, positions[0]);
+        // The drag was kept between frames: the carousel never went back to the item it had snapped to.
+        Assert.Equal(positions.Order(), positions);
+
+        static PointerInput Pointer(PageId page, PointerAction action, float x, float y) =>
+            new(page, action, x, y, MouseButton.Left, action == PointerAction.Up ? 0 : MouseButtons.Left, Modifiers.None, 0);
     }
 
     [Fact]
@@ -52,7 +81,7 @@ public sealed class ScrollSnapEndToEndTests
             </script></body>
             """;
 
-        var title = await RunAsync(html, page => new Resize(page, 800, Height, 1));
+        var title = await RunAsync(html, page => [new Resize(page, 800, Height, 1)]);
 
         Assert.Equal("done:400", title);
     }
@@ -71,16 +100,16 @@ public sealed class ScrollSnapEndToEndTests
             </script></body></html>
             """;
 
-        var title = await RunAsync(html, null);
+        var title = await RunAsync(html);
 
         var parts = title.Split(':');
         Assert.Equal("2000", parts[2]);
         Assert.True(int.Parse(parts[1]) > 1, $"Only {parts[1]} scroll event(s): the jump did not animate.");
     }
 
-    // Loads the page, sends the input once it is complete and its first frame is there, and returns the first console message
-    // that starts with "done:".
-    private static async Task<string> RunAsync(string html, Func<PageId, HostMessage>? input)
+    // Loads the page, sends the steps' inputs once it is complete, one step per frame, and returns the first console message that starts
+    // with "done:".
+    private static async Task<string> RunAsync(string html, params Func<PageId, HostMessage[]>[] steps)
     {
         var cancellation = TestContext.Current.CancellationToken;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -91,7 +120,7 @@ public sealed class ScrollSnapEndToEndTests
         await connection.SendAsync(new CreatePage(page, Width, Height, 1), cancellation);
         await connection.SendAsync(new Navigate(page, navigation, "data:text/html," + Uri.EscapeDataString(html)), cancellation);
         var complete = false;
-        var sent = false;
+        var sent = 0;
         await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
         {
             switch (message)
@@ -106,10 +135,12 @@ public sealed class ScrollSnapEndToEndTests
                     return text;
                 case FrameReady frame:
                     await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellation);
-                    if (complete && !sent && input is not null)
+                    if (complete && sent < steps.Length)
                     {
-                        sent = true;
-                        await connection.SendAsync(input(page), cancellation);
+                        foreach (var input in steps[sent++](page))
+                        {
+                            await connection.SendAsync(input, cancellation);
+                        }
                     }
 
                     break;

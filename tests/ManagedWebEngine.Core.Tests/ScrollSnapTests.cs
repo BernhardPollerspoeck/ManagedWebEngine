@@ -136,6 +136,32 @@ public sealed class ScrollSnapTests
         Assert.Equal(430, ScrollSnap.PositionOf(container with { Areas = [center] }, center, default).Y);
     }
 
+    [Fact]
+    public void Resnap_follows_the_snapped_area_when_a_layout_moves_it()
+    {
+        var (container, items) = Carousel(mandatory: true);
+
+        // Snapped to item 2 at 200; a resize makes the items 150 wide: item 2 now starts at 300.
+        var wider = container with
+        {
+            Areas = items.Select((item, i) => new SnapArea(item, new Rect(i * 150, 0, 150, 100), ScrollSnapAlign.Start,
+                ScrollSnapAlign.None, false)).ToList(),
+            MaxOffset = new Point(500, 0),
+        };
+        Assert.Equal(new Point(300, 0), ScrollSnap.Resnap(wider, items[2], null, new Point(200, 0)));
+    }
+
+    [Fact]
+    public void Resnap_leaves_a_scroller_alone_when_the_layout_did_not_move_its_area()
+    {
+        var (container, items) = Carousel(mandatory: true);
+
+        // The same layout (every frame lays out): nothing to do, so an offset given since (a thumb drag) is kept.
+        Assert.Null(ScrollSnap.Resnap(container, items[2], null, new Point(200, 0)));
+        // An area that is gone keeps its axis.
+        Assert.Null(ScrollSnap.Resnap(container with { Areas = [] }, items[2], null, new Point(200, 0)));
+    }
+
     // Four 100 px items side by side in a 100 px wide carousel (scroll range 0..300), snapped at their start.
     private static (SnapContainer Container, Element[] Items) Carousel(bool mandatory, int alwaysStopAt = -1)
     {
