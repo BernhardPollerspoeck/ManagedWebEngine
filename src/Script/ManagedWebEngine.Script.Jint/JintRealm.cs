@@ -456,7 +456,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
 
         // A string handler is evaluated as code when the timer fires (legacy form); extra arguments go to a function.
-        var callback = handler is global::Jint.Native.Function.Function
+        var callback = handler is global::Jint.Native.Function.Function or global::Jint.Native.Function.BindFunction
             ? new JintCallback(handler, args.Length > 2 ? args[2..] : [], null)
             : new JintCallback(JsValue.Undefined, [], TypeConverter.ToString(handler));
         return _host.SetTimer(callback, delay, repeat);

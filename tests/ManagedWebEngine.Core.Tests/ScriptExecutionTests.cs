@@ -182,6 +182,28 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Bound_functions_are_event_listeners_and_timer_handlers()
+    {
+        // Blazor's event delegator listens with a bound function (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                const owner = { name: 'owner', on(e) { console.log('listener ' + this.name + ' ' + e.type); },
+                                tick(x) { console.log('timer ' + this.name + ' ' + x); console.log('done'); } };
+                document.addEventListener('ping', owner.on.bind(owner));
+                document.dispatchEvent(new Event('ping'));
+                setTimeout(owner.tick.bind(owner), 0, 7);
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["listener owner ping", "timer owner 7", "done"], Texts(messages));
+    }
+
+    [Fact]
     public async Task TextEncoder_encodeInto_writes_the_whole_code_points_that_fit()
     {
         // The .NET WebAssembly runtime's jiterpreter writes its names with encodeInto (#1258).
