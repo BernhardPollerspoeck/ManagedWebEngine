@@ -251,7 +251,7 @@ if [ ${#wpt_prefixes[@]} -gt 0 ]; then run_wpt=1; else run_wpt=0; fi
 
 # Test projects that need Windows (the WinForms web view and its sample window, #1264): they build here (with
 # EnableWindowsTargeting), but their tests need the Windows desktop runtime. tests/run-autotest.sh builds the ones the
-# changed paths reach (all of them in a full run) and leaves them out of the test run by name; the Windows job of
+# changed paths reach (all of them in a full run) in its one solution build and leaves them out of the test run by name; the Windows job of
 # ci/github-actions/ci.yml runs them. Sets windows_tests_built and takes them out of selected_tests and all_test_projects.
 windows_only_tests=(tests/ManagedWebEngine.Host.WinForms.Tests/ManagedWebEngine.Host.WinForms.Tests.csproj)
 windows_tests_built=()
