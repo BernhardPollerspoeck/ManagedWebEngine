@@ -416,7 +416,7 @@ internal sealed partial class Page
             {
                 case "option" or "button" or "select" or "label":
                     return element;
-                case "input" when Forms.InputType(element) is "checkbox" or "radio" or "submit" or "reset" or "button":
+                case "input" when Forms.InputType(element) is "checkbox" or "radio" or "submit" or "reset" or "button" or "file":
                     return element;
                 case "summary" when Details.IsSummary(element):
                     return inLink ? null : element;
@@ -546,6 +546,10 @@ internal sealed partial class Page
         {
             Forms.Activate(control);
             UserChanged(control);
+        }
+        else if (control.LocalName == "input" && Forms.InputType(control) == "file")
+        {
+            RequestFiles(context, control);
         }
         else if (Forms.IsSubmitButton(control) && Forms.FormOwner(control) is { } form)
         {

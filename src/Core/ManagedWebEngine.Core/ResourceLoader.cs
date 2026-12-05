@@ -518,7 +518,13 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             throw new NetException(NetErrorKind.Other, $"The file \"{new Uri(url.Href).LocalPath}\" cannot be read: {response.StatusText}");
         }
 
-        return new LoadedResource(url, 200, MimeTypeOfFile(new Uri(url.Href).LocalPath), null, body.ToArray());
+        var fileHeaders = new HeaderList();
+        if (response.Headers.Get("Last-Modified") is { } modified)
+        {
+            fileHeaders.Add("Last-Modified", modified);
+        }
+
+        return new LoadedResource(url, 200, MimeTypeOfFile(new Uri(url.Href).LocalPath), null, body.ToArray()) { Headers = fileHeaders };
     }
 
     private static async Task<LoadedResource> LoadFileAsync(Url url, CancellationToken cancellationToken)
@@ -534,7 +540,10 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             throw new NetException(NetErrorKind.Other, $"The file \"{path}\" cannot be read: {exception.Message}", exception);
         }
 
-        return new LoadedResource(url, 200, MimeTypeOfFile(path), null, bytes);
+        // The file's time as Last-Modified, as the network process sends it, so a chosen file's lastModified is known (#1273).
+        var headers = new HeaderList();
+        headers.Add("Last-Modified", File.GetLastWriteTimeUtc(path).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        return new LoadedResource(url, 200, MimeTypeOfFile(path), null, bytes) { Headers = headers };
     }
 
     private static LoadedResource LoadData(Url url)

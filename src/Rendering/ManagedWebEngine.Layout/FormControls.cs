@@ -4,7 +4,7 @@ using ManagedWebEngine.Dom;
 namespace ManagedWebEngine.Layout;
 
 /// <summary>The kinds of form control widgets and the attributes layout and paint read from them.</summary>
-internal enum FormControlKind : byte { None, TextField, Checkbox, Radio, Button, Hidden, DropDown, ListBox, TextArea }
+internal enum FormControlKind : byte { None, TextField, Checkbox, Radio, Button, Hidden, DropDown, ListBox, TextArea, File }
 
 internal static class FormControls
 {
@@ -25,6 +25,7 @@ internal static class FormControls
                     "checkbox" => FormControlKind.Checkbox,
                     "radio" => FormControlKind.Radio,
                     "submit" or "reset" or "button" => FormControlKind.Button,
+                    "file" => FormControlKind.File,
                     // text, password, email, url, search, tel, number, the pickers and unknown types are text-like.
                     _ => FormControlKind.TextField,
                 };

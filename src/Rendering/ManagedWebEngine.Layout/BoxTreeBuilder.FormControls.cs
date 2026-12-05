@@ -55,6 +55,10 @@ public sealed partial class BoxTreeBuilder
             case FormControlKind.Button:
                 children.Add(SingleLine(control, ButtonLabel(element), null));
                 break;
+            case FormControlKind.File:
+                children.Add(FileButton(control, element.HasAttribute(AttributeNames.Multiple) ? "Choose files" : "Choose file"));
+                children.Add(SingleLine(control, " " + FileLabel(element), null));
+                break;
             case FormControlKind.DropDown:
                 control = BuildDropDown(element, control, children);
                 break;
@@ -347,6 +351,36 @@ public sealed partial class BoxTreeBuilder
         row.AppendChild(SingleLine(style, text, null));
         return row;
     }
+
+    private static readonly Color FileButtonBackground = new(239, 239, 239, 255);
+
+    // The button of a file input (#1273), drawn like a button of the user agent style sheet; the input's own box has no
+    // border and no background, as in Chrome.
+    private static BlockContainerBox FileButton(ComputedStyle control, string text)
+    {
+        var style = ComputedStyle.CreateAnonymous(control, new Display(DisplayOutside.Inline, DisplayInside.FlowRoot, false)) with
+        {
+            BackgroundColor = FileButtonBackground,
+            PaddingTop = new LengthPercentage(1, false), PaddingBottom = new LengthPercentage(1, false),
+            PaddingLeft = new LengthPercentage(6, false), PaddingRight = new LengthPercentage(6, false),
+            BorderTopWidth = 1, BorderRightWidth = 1, BorderBottomWidth = 1, BorderLeftWidth = 1,
+            BorderTopStyle = BorderStyle.Solid, BorderRightStyle = BorderStyle.Solid, BorderBottomStyle = BorderStyle.Solid,
+            BorderLeftStyle = BorderStyle.Solid, BorderTopColor = DropDownBorderColor, BorderRightColor = DropDownBorderColor,
+            BorderBottomColor = DropDownBorderColor, BorderLeftColor = DropDownBorderColor,
+        };
+        var button = new BlockContainerBox(null, style, childrenAreInline: true, establishesBfc: true);
+        button.AppendChild(SingleLine(style, text, null));
+        return button;
+    }
+
+    // What a file input shows next to its button, as Chrome: "No file chosen" ("No files chosen" for multiple), the chosen
+    // file's name, or "N files".
+    private static string FileLabel(Element element) => element.FormState?.Files switch
+    {
+        null or { Count: 0 } => element.HasAttribute(AttributeNames.Multiple) ? "No files chosen" : "No file chosen",
+        { Count: 1 } files => files[0].Name,
+        var files => files.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " files",
+    };
 
     private static string ButtonLabel(Element element) =>
         element.GetAttribute(AttributeNames.Value) ?? FormControls.InputType(element) switch

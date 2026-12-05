@@ -226,6 +226,11 @@ public static class FormValidation
             return selected.Count == 0 || selected.All(o => o == placeholder) ? "Please select an item in the list." : null;
         }
 
+        if (control.LocalName == "input" && InputType(control) == "file")
+        {
+            return required && (control.FormState?.Files.Count ?? 0) == 0 ? "Please select a file." : null;
+        }
+
         if (!IsTextControl(control))
         {
             return null;
