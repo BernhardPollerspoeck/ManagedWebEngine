@@ -16,9 +16,20 @@ public abstract record EngineMessage(PageId Page);
 
 // Host to engine
 
-/// <summary>New page with a viewport in device pixels; every request of the page goes through Proxy, or directly when null.</summary>
-public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale, ProxySettings? Proxy = null)
-    : HostMessage(Page);
+/// <summary>
+/// New page with a viewport in device pixels; every request of the page goes through Proxy, or directly when null. A popup the
+/// host accepted (#1270) names the page that asked for it (<paramref name="Opener"/>) and the request
+/// (<see cref="NewWindowRequested.RequestId"/>): in the same engine the new page becomes the window that <c>window.open</c>
+/// returned, with its name and <c>window.opener</c>. An unknown opener or request makes a page without opener (as with noopener).
+/// </summary>
+public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale, ProxySettings? Proxy = null,
+    PageId? Opener = null, long? OpenerRequest = null) : HostMessage(Page);
+
+/// <summary>
+/// The host's answer to <see cref="NewWindowRequested"/> when it opens no window (no handler, or the handler declined): the
+/// window <c>window.open</c> returned reports <c>closed</c> from now on.
+/// </summary>
+public sealed record DeclineNewWindow(PageId Page, long RequestId) : HostMessage(Page);
 
 /// <summary>The page's proxy from its next navigation (or reload) on; null connects directly. A running navigation keeps its proxy.</summary>
 public sealed record SetProxy(PageId Page, ProxySettings? Proxy) : HostMessage(Page);
@@ -273,9 +284,44 @@ public sealed record MediaFullscreenRequested(PageId Page, bool Fullscreen) : En
 
 /// <summary>
 /// A link was clicked; Url is the link's href resolved against the document's base URL. The engine does not navigate:
-/// the host decides (its history and address bar) and sends Navigate.
+/// the host decides (its history and address bar) and sends Navigate. Only links into the page itself: a link (and a form) whose
+/// target is another window becomes <see cref="NewWindowRequested"/>, or <see cref="NavigationRequested"/> of the named window's
+/// page when the engine has one (#1270).
 /// </summary>
 public sealed record LinkClicked(PageId Page, string Url) : EngineMessage(Page);
+
+/// <summary>
+/// The page asks for a new window (#1270): <c>window.open</c>, or a link or form whose target is <c>_blank</c> or a name no
+/// window of the engine has. The engine already resolved the target and checked the popup blocker (a script without transient
+/// user activation gets no window and no message). Url is absolute ("about:blank" for none); a submitted form carries its
+/// Method, Body and ContentType as <see cref="FormSubmitted"/> does (Method null: GET). Name is the new window's name
+/// ("" for <c>_blank</c>), Features the size and position <c>window.open</c> asked for, NoOpener: the new window gets no
+/// <c>window.opener</c> (noopener, noreferrer, a <c>target=_blank</c> link without <c>rel=opener</c>). The host answers with
+/// <see cref="CreatePage"/> carrying this page and RequestId as opener and then navigates the new page to Url, or with
+/// <see cref="DeclineNewWindow"/>.
+/// </summary>
+public sealed record NewWindowRequested(PageId Page, long RequestId, string Url, string Name, WindowFeatures Features, bool NoOpener,
+    bool UserGesture, string? Method = null, byte[]? Body = null, string? ContentType = null) : EngineMessage(Page)
+{
+    public bool Equals(NewWindowRequested? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Url == other.Url && Name == other.Name
+        && Features == other.Features && NoOpener == other.NoOpener && UserGesture == other.UserGesture && Method == other.Method
+        && Body.AsSpan().SequenceEqual(other.Body) && ContentType == other.ContentType;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Url, Name, Features, NoOpener, Body?.Length);
+}
+
+/// <summary>
+/// The size and position <c>window.open</c>'s features asked for, in CSS px of the screen (null: not given). Popup: the
+/// features asked for a popup window (any of them given, or <c>popup</c>) rather than a tab.
+/// </summary>
+public readonly record struct WindowFeatures(int? Left, int? Top, int? Width, int? Height, bool Popup);
+
+/// <summary>
+/// A script closed its window (<c>window.close()</c>, #1270) and may do so: the page was opened by a script or has one history
+/// entry. The host closes the window and the page (<see cref="ClosePage"/>); the opener's handle reports <c>closed</c>.
+/// </summary>
+public sealed record WindowCloseRequested(PageId Page) : EngineMessage(Page);
 
 /// <summary>
 /// A form was submitted (HTML, form submission): the engine asks the host to navigate to Url with Method ("GET" or "POST"),
