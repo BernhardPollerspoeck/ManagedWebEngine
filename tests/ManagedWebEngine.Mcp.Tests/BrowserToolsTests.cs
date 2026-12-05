@@ -19,6 +19,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     private static readonly string SecondPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "second.html")).AbsoluteUri;
     private static readonly string HistoryPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "history.html")).AbsoluteUri;
     private static readonly string SelectPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "select.html")).AbsoluteUri;
+    private static readonly string DialogPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "dialog.html")).AbsoluteUri;
     private static readonly string FormPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "form.html")).AbsoluteUri;
 
     private readonly CancellationTokenSource _stop = new();
@@ -65,7 +66,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     {
         var tools = await _client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal(["back", "click", "focus", "forward", "navigate", "read_page", "read_tree", "reload", "screenshot", "scroll", "select_option", "type"],
+        Assert.Equal(["back", "click", "focus", "forward", "handle_dialog", "navigate", "read_page", "read_tree", "reload", "screenshot", "scroll", "select_option", "type"],
             tools.Select(t => t.Name).Order());
     }
 
@@ -361,6 +362,43 @@ public sealed class BrowserToolsTests : IAsyncLifetime
 
     private async Task<CallToolResult> CallAsync(string tool, Dictionary<string, object?>? arguments = null) =>
         await _client.CallToolAsync(tool, arguments, cancellationToken: TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task A_prompt_is_reported_blocks_other_tools_and_handle_dialog_answers_it()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = DialogPage });
+
+        var clicked = await CallTextAsync("click", new() { ["x"] = 100f, ["y"] = 30f });
+        Assert.Contains("opened a prompt \"Your name?\" (default \"Ann\")", clicked);
+
+        var blocked = await CallAsync("read_page");
+        Assert.True(blocked.IsError);
+        Assert.Contains("waits for an answer to its prompt \"Your name?\"", TextOf(blocked));
+
+        Assert.Contains("Accepted the prompt", await CallTextAsync("handle_dialog", new() { ["accept"] = true, ["text"] = "Bob" }));
+        Assert.Contains("Hello Bob", await CallTextAsync("read_page"));
+
+        var none = await CallAsync("handle_dialog", new() { ["accept"] = true });
+        Assert.True(none.IsError);
+        Assert.Contains("No dialog is open.", TextOf(none));
+    }
+
+    [Fact]
+    public async Task Beforeunload_asks_through_handle_dialog_and_stay_keeps_the_page()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = DialogPage });
+        await CallTextAsync("click", new() { ["x"] = 100f, ["y"] = 30f });
+        await CallTextAsync("handle_dialog", new() { ["accept"] = false });
+
+        Assert.Contains("beforeunload question", await CallTextAsync("navigate", new() { ["url"] = FirstPage }));
+        Assert.Contains("The page stayed", await CallTextAsync("handle_dialog", new() { ["accept"] = false }));
+        Assert.Contains("Title: Dialog page", await CallTextAsync("read_page"));
+        var back = await CallAsync("back");
+        Assert.True(back.IsError, "The page that stayed leaves no history entry behind.");
+
+        Assert.Contains("beforeunload question", await CallTextAsync("navigate", new() { ["url"] = FirstPage }));
+        Assert.Contains("title \"First page\"", await CallTextAsync("handle_dialog", new() { ["accept"] = true }));
+    }
 
     private async Task<string> CallTextAsync(string tool, Dictionary<string, object?>? arguments = null)
     {

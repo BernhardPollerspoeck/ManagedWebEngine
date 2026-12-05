@@ -36,6 +36,9 @@ internal sealed class CdpTarget
     private readonly List<(Func<CdpFrame, bool> Match, TaskCompletionSource<CdpFrame> Waiter)> _frameWaiters = [];
     private long _currentNavigation;
     private string _url = "about:blank";
+
+    // The script dialog the page waits on (#1271), answered by Page.handleJavaScriptDialog.
+    private JavaScriptDialogRequested? _dialog;
     private string _title = string.Empty;
     private string _loaderId = CdpBrowser.NewId();
     private float _scrollX;
@@ -306,6 +309,26 @@ internal sealed class CdpTarget
         return (loaderId, committed.Task);
     }
 
+    /// <summary>Page.handleJavaScriptDialog: answers the open dialog (#1271); an error when none is open.</summary>
+    public async Task HandleDialogAsync(bool accept, string? promptText)
+    {
+        JavaScriptDialogRequested dialog;
+        lock (_browser.Gate)
+        {
+            dialog = _dialog ?? throw new CdpException(-32000, "No dialog is showing");
+            _dialog = null;
+        }
+
+        await _browser.Engine.SendAsync(new JavaScriptDialogClosed(Page, dialog.RequestId, accept, accept ? promptText : null))
+            .ConfigureAwait(false);
+        _browser.EmitPageEvent(this, "Page.javascriptDialogClosed", new JsonObject
+        {
+            ["frameId"] = Id,
+            ["result"] = accept,
+            ["userInput"] = accept ? promptText ?? dialog.DefaultText ?? string.Empty : string.Empty,
+        });
+    }
+
     public async Task ReloadAsync()
     {
         var navigation = _browser.NextId();
@@ -479,6 +502,36 @@ internal sealed class CdpTarget
 
             case RemoteProperties properties:
                 Resolve(_properties, properties.RequestId, properties);
+                break;
+
+            case JavaScriptDialogRequested dialog:
+                if (!_browser.HasPageListener(this))
+                {
+                    // Nobody can answer it: the defaults (alert OK, confirm false, prompt null, beforeunload leave), so no tool hangs.
+                    await _browser.Engine.SendAsync(new JavaScriptDialogClosed(Page, dialog.RequestId,
+                        dialog.Kind is JavaScriptDialogKind.Alert or JavaScriptDialogKind.BeforeUnload)).ConfigureAwait(false);
+                    break;
+                }
+
+                lock (_browser.Gate)
+                {
+                    _dialog = dialog;
+                }
+
+                var opening = new JsonObject
+                {
+                    ["url"] = _url,
+                    ["frameId"] = Id,
+                    ["message"] = dialog.Message,
+                    ["type"] = dialog.Kind.ToString().ToLowerInvariant(),
+                    ["hasBrowserHandler"] = false,
+                };
+                if (dialog.DefaultText is { } defaultPrompt)
+                {
+                    opening["defaultPrompt"] = defaultPrompt;
+                }
+
+                _browser.EmitPageEvent(this, "Page.javascriptDialogOpening", opening);
                 break;
 
             case ConsoleMessage console:
