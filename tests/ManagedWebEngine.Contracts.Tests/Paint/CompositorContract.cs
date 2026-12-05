@@ -89,6 +89,29 @@ public abstract class CompositorContract
     }
 
     [Fact]
+    public void A_layer_with_a_3D_transform_draws_the_same_pixels_as_its_items_inline()
+    {
+        var matrix = Matrix3D.Then(TiltedY(40), Matrix3D.Translation(20, 20, 0));
+        DisplayItem[] content = [new FillRect(new Rect(-15, -10, 30, 20), Red)];
+        DisplayItem[] inline = [new PushTransform3D(matrix), .. content, new PopTransform()];
+        var layered = new DisplayList([new DrawLayer(new LayerId(1))], new Size(40, 40))
+        {
+            Layers = [new CompositorLayer(new LayerId(1), content) { Transform3D = matrix }],
+        };
+
+        var (composited, _) = Composite(new PixelSize(40, 40), 1, layered);
+
+        Assert.Equal(RenderDirectly(new PixelSize(40, 40), inline), composited);
+    }
+
+    // rotateY by the angle in perspective(100px).
+    private static Matrix3D TiltedY(float degrees)
+    {
+        var (sin, cos) = MathF.SinCos(degrees * MathF.PI / 180);
+        return Matrix3D.Then(new Matrix3D(cos, 0, -sin, 0, 0, 1, 0, 0, sin, 0, cos, 0, 0, 0, 0, 1), Matrix3D.Perspective(100));
+    }
+
+    [Fact]
     public void Layer_properties_place_the_same_items_without_a_new_paint()
     {
         var layer = new CompositorLayer(new LayerId(7), [new FillRect(new Rect(0, 0, 10, 10), Red)]);

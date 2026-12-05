@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>3D transforms: flip card, perspective row, tilted hero</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; background: #f4f4f8; }
+  h2 { font-size: 18px; margin: 24px 0 12px; }
+  .cards { display: flex; gap: 40px; }
+  .scene { width: 200px; height: 130px; perspective: 600px; }
+  .card { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
+  .card.flipped { transform: rotateY(180deg); }
+  .face { position: absolute; inset: 0; box-sizing: border-box; padding: 16px; border-radius: 8px; backface-visibility: hidden;
+    font-weight: bold; }
+  .front { background: #36c; color: #fff; }
+  .back { background: #fc3; color: #333; transform: rotateY(180deg); }
+  .row { display: flex; gap: 16px; perspective: 500px; perspective-origin: 50% 50%; padding: 10px 0; }
+  .tile { width: 110px; height: 80px; background: #396; color: #fff; display: flex; align-items: center; justify-content: center;
+    font-weight: bold; }
+  .t1 { transform: rotateY(45deg); }
+  .t2 { transform: rotateY(20deg); }
+  .t3 { transform: translateZ(0); background: #c63; }
+  .t4 { transform: rotateY(-20deg); }
+  .t5 { transform: rotateY(-45deg); }
+  .hero { width: 420px; height: 110px; margin-left: 40px; background: linear-gradient(90deg, #556, #99c); color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: bold;
+    transform: perspective(700px) rotateX(25deg) rotate3d(0, 1, 0, -12deg); }
+  .hint { width: 300px; padding: 10px; background: #fff; border: 1px solid #99a; transform: translate3d(20px, 0, 0); }
+</style>
+</head>
+<body>
+<h2>Flip card: front, and flipped to its back</h2>
+<div class="cards">
+  <div class="scene"><div class="card"><div class="face front">Front: plan Basic</div><div class="face back">Back: 9 € a month</div></div></div>
+  <div class="scene"><div class="card flipped"><div class="face front">Front: plan Basic</div><div class="face back">Back: 9 € a month</div></div></div>
+</div>
+
+<h2>Perspective row (rotateY, translateZ(0) in the middle)</h2>
+<div class="row">
+  <div class="tile t1">45°</div><div class="tile t2">20°</div><div class="tile t3">0</div><div class="tile t4">-20°</div><div class="tile t5">-45°</div>
+</div>
+
+<h2>Tilted hero image</h2>
+<div class="hero">Tilted hero</div>
+
+<h2>translate3d() as a performance hint</h2>
+<div class="hint">Drawn exactly like translate(20px, 0).</div>
+</body>
+</html>

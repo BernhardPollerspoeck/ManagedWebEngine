@@ -41,7 +41,7 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
         private readonly HashSet<LayerId> _drawing = [];
 
         // The transforms and clips in effect, for the holes' places in viewport space.
-        private readonly Stack<Matrix2D> _transforms = new([Matrix2D.Identity]);
+        private readonly Stack<Matrix3D> _transforms = new([Matrix3D.Identity]);
         private readonly Stack<Rect> _clips = new([new Rect(0, 0, viewport.Width, viewport.Height)]);
 
         public List<DisplayItem> Items { get; } = [];
@@ -97,7 +97,11 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
                 Push(new PushClip(layer.Clip!.Value, default));
             }
 
-            if (layer.Transform is { } matrix)
+            if (layer.Transform3D is { } matrix3D)
+            {
+                Push(new PushTransform3D(matrix3D));
+            }
+            else if (layer.Transform is { } matrix)
             {
                 Push(new PushTransform(matrix));
             }
@@ -143,7 +147,7 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
                 Push(new PopBlend());
             }
 
-            if (layer.Transform is not null)
+            if (layer.Transform3D is not null || layer.Transform is not null)
             {
                 Push(new PopTransform());
             }
@@ -186,7 +190,11 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
             switch (item)
             {
                 case PushTransform push:
-                    _transforms.Push(Matrix2D.Then(push.Matrix, _transforms.Peek()));
+                    _transforms.Push(Matrix3D.Then(Matrix3D.From(push.Matrix), _transforms.Peek()));
+                    break;
+                case PushTransform3D push:
+                    // Flattened as the paint backend draws it.
+                    _transforms.Push(Matrix3D.Then(push.Matrix.Flatten(), _transforms.Peek()));
                     break;
                 case PopTransform when _transforms.Count > 1:
                     _transforms.Pop();
@@ -203,7 +211,7 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
             }
         }
 
-        private static Rect Bounds(Matrix2D matrix, Rect rect)
+        private static Rect Bounds(Matrix3D matrix, Rect rect)
         {
             if (matrix.IsIdentity)
             {

@@ -8,9 +8,9 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
 - Directories: `css/CSS2/` (normal-flow, margin-padding-clear, box-display, floats, floats-clear, positioning, zindex,
   borders, backgrounds, colors, fonts, text, linebox, tables, visuren, visudet), `css/css-flexbox`, `css/css-grid`,
   `css/css-backgrounds`, `css/css-values`, `css/css-text-decor`, `css/css-nesting`, `css/css-conditional/container-queries`,
-  (#1237, same commit) `css/css-lists`, `css/css-content`, and
+  (#1237, same commit) `css/css-lists`, `css/css-content`,
   `css/css-masking` (#1239, with its SVG reftests and testharness.js pages; the runner takes only `.html`, `.htm`, `.xht`
-  and `.xhtml` pages).
+  and `.xhtml` pages), and `css/css-transforms` (#1240).
 - Copied, unchanged and at their upstream paths: every reftest of these directories (a page with `<link rel=match>` or
   `<link rel=mismatch>`) whose page and whole reference chain contain no `<script>` and no testharness.js, its
   references, and the files they use (style sheets, images, fonts found in `href`, `src`, `url()` and `@import`,
@@ -28,6 +28,10 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   scope), with `html/canvas/resources/` and the files they name, recursively (images in `/images/`, fonts in `/fonts/`).
   Left out as above: tentative, `.sub.`, `-manual` and the `.worker.js` tests. Their testharness.js pages run in the
   nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- 3D transforms (#1240), at the same commit: `css/css-transforms` (recursively), selected as the first rule above (its
+  reftests without scripts, their references and the files they use; the files they use outside the directory were
+  vendored already). Left out as above, and `css-transform-inherit-rotate.html`, whose only match link sits in a comment
+  and names a reference that does not exist upstream.
 - IndexedDB (#1196), at the same commit: the testharness.js pages of `IndexedDB/` (`.html` and `.htm`) and all of
   `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages. Its `.any.js` and `.window.js` tests came with
   #1249 (below). Their pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.

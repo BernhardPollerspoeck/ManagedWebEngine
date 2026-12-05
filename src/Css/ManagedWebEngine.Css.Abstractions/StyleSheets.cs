@@ -203,6 +203,9 @@ public enum PropertyId : ushort
     // Transforms
     Transform, TransformOrigin, Translate, Rotate, Scale,
 
+    // 3D transforms (#1240)
+    Perspective, PerspectiveOrigin, TransformStyle, BackfaceVisibility,
+
     // Outline
     OutlineWidth, OutlineStyle, OutlineColor, OutlineOffset,
 
