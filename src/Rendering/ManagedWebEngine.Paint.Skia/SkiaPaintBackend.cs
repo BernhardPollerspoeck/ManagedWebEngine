@@ -117,6 +117,14 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
                         canvas.Concat(in matrix);
                         open.Push(null);
                         break;
+                    case PushTransform3D transform3D:
+                        // Flattened to the projective 3x3 matrix: the z row and column dropped (x, y and w stay).
+                        canvas.Save();
+                        var p = transform3D.Matrix;
+                        var projective = new SKMatrix(p.M11, p.M21, p.M41, p.M12, p.M22, p.M42, p.M14, p.M24, p.M44);
+                        canvas.Concat(in projective);
+                        open.Push(null);
+                        break;
                     case PopClip or PopOpacity or PopTransform or PopFilter or PopBlend or PopMask:
                         // A display list is always renderable: a pop without a push is ignored.
                         if (open.TryPop(out var popped))

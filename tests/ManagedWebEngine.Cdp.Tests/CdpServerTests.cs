@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json.Nodes;
+using ManagedWebEngine.Host;
 using ManagedWebEngine.Host.Headless;
 using ManagedWebEngine.Host.Headless.Tests;
 
@@ -62,6 +63,8 @@ public sealed class CdpServerTests : IAsyncLifetime
         var version = await http.GetFromJsonAsync<JsonObject>($"http://127.0.0.1:{_server.Port}/json/version", ct);
         Assert.Equal(_server.BrowserWebSocketUrl, version!["webSocketDebuggerUrl"]!.GetValue<string>());
         Assert.StartsWith($"ws://127.0.0.1:{_server.Port}/devtools/browser/", _server.BrowserWebSocketUrl, StringComparison.Ordinal);
+        // The engine's own identity by default (#1274).
+        Assert.Equal(UserAgents.Own(new UserAgentOptions()).UserAgent, version["User-Agent"]!.GetValue<string>());
 
         await using var client = await CdpTestClient.ConnectAsync(_server.BrowserWebSocketUrl, ct);
         var browserVersion = await client.SendAsync("Browser.getVersion");

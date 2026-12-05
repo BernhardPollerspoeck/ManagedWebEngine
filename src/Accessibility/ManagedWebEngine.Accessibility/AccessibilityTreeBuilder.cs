@@ -146,7 +146,7 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
         }
 
         if (Attribute(element, "aria-selected") == "true" || (role == "option" && isHtml && element.LocalName == "option"
-            && element.HasAttribute("selected")))
+            && IsSelectedOption(element)))
         {
             states |= AccessibilityStates.Selected;
         }
@@ -182,6 +182,16 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
         }
 
         return states;
+    }
+
+    // The selectedness of an option of a select (also the implicit one of a drop-down's first option); any other option
+    // is selected by its attribute.
+    private static bool IsSelectedOption(Element option)
+    {
+        var parent = option.ParentElement is { IsHtml: true, LocalName: "optgroup" } group ? group.ParentElement : option.ParentElement;
+        return parent is { IsHtml: true, LocalName: "select" } select
+            ? AccessibleNames.SelectedOptions(select).Contains(option)
+            : FormControlState.IsSelected(option);
     }
 
     // HTML 4.10.18.2: a form control with disabled, or inside a disabled fieldset (not inside its first legend).

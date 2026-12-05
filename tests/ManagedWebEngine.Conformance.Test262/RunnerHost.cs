@@ -102,6 +102,8 @@ internal sealed class RunnerHost : IScriptHost
 
     public int HistoryLength => 1;
 
+    public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null);
+
     public string? HistoryState => null;
 
     /// <summary>The next callback to run: a microtask first, else the timer with the smallest delay; null when both are empty.</summary>

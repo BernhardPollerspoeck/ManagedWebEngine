@@ -609,7 +609,7 @@ public sealed record ComputedStyle
         public override int GetHashCode() => Items.Count == 0 ? 0 : HashCode.Combine(Items.Count, Items[0]);
     }
 
-    // Transforms (2D)
+    // Transforms (2D and 3D, #1240)
 
     /// <summary>transform: the functions in the order written; empty = none. Applied after translate, rotate and scale.</summary>
     public IReadOnlyList<TransformFunction> Transform
@@ -622,14 +622,30 @@ public sealed record ComputedStyle
     public LengthPercentage TransformOriginX { get; init; } = new(50, true);
     public LengthPercentage TransformOriginY { get; init; } = new(50, true);
 
+    /// <summary>The z offset of transform-origin in CSS px (its third value); initial 0.</summary>
+    public float TransformOriginZ { get; init; }
+
     /// <summary>The individual property translate; null = none.</summary>
     public TranslateTransform? Translate { get; init; }
 
-    /// <summary>The individual property rotate (2D only); null = none.</summary>
+    /// <summary>The individual property rotate, with its axis; null = none.</summary>
     public RotateTransform? Rotate { get; init; }
 
-    /// <summary>The individual property scale (2D only); null = none.</summary>
+    /// <summary>The individual property scale, with its z factor; null = none.</summary>
     public ScaleTransform? Scale { get; init; }
+
+    /// <summary>perspective: the distance in CSS px from the z = 0 plane to the viewer of the children; null = none.</summary>
+    public float? Perspective { get; init; }
+
+    /// <summary>perspective-origin, relative to the border box; initial 50% 50%.</summary>
+    public LengthPercentage PerspectiveOriginX { get; init; } = new(50, true);
+    public LengthPercentage PerspectiveOriginY { get; init; } = new(50, true);
+
+    /// <summary>transform-style: preserve-3d keeps the children in the box's 3D space.</summary>
+    public TransformStyle TransformStyle { get; init; }
+
+    /// <summary>backface-visibility: hidden hides the box where its back faces the viewer.</summary>
+    public BackfaceVisibility BackfaceVisibility { get; init; }
 
     /// <summary>True if any of transform, translate, rotate or scale is set.</summary>
     public bool HasTransform => _transform.Items.Count > 0 || Translate is not null || Rotate is not null || Scale is not null;
@@ -813,16 +829,35 @@ public readonly record struct LengthPercentage(float Value, bool IsPercentage)
     public float Resolve(float basis) => Calc?.Resolve(basis) ?? (IsPercentage ? Value / 100f * basis : Value);
 }
 
-/// <summary>One computed 2D transform function; lengths in CSS px, angles in degrees.</summary>
+/// <summary>One computed transform function; lengths in CSS px, angles in degrees.</summary>
 public abstract record TransformFunction;
 
-/// <summary>translate(): percentages of the border box width (X) and height (Y).</summary>
-public sealed record TranslateTransform(LengthPercentage X, LengthPercentage Y) : TransformFunction;
+/// <summary>translate() and translate3d(): percentages of the border box width (X) and height (Y); Z in CSS px.</summary>
+public sealed record TranslateTransform(LengthPercentage X, LengthPercentage Y, float Z = 0) : TransformFunction;
 
-public sealed record ScaleTransform(float X, float Y) : TransformFunction;
+/// <summary>scale() and scale3d().</summary>
+public sealed record ScaleTransform(float X, float Y, float Z = 1) : TransformFunction;
 
-/// <summary>Clockwise on screen for positive angles.</summary>
-public sealed record RotateTransform(float Degrees) : TransformFunction;
+/// <summary>
+/// rotate() and rotate3d(): around the axis (<paramref name="AxisX"/>, <paramref name="AxisY"/>, <paramref name="AxisZ"/>),
+/// the z axis for 2D; clockwise on screen for positive angles around z.
+/// </summary>
+public sealed record RotateTransform(float Degrees, float AxisX = 0, float AxisY = 0, float AxisZ = 1) : TransformFunction
+{
+    /// <summary>True for a rotation around the z axis (a 2D rotation).</summary>
+    public bool Is2D => AxisX == 0 && AxisY == 0 && AxisZ > 0;
+}
+
+/// <summary>perspective(): the distance in CSS px; null = none (no perspective).</summary>
+public sealed record PerspectiveTransform(float? Distance) : TransformFunction;
+
+/// <summary>matrix3d(): the 16 values in the order written (column by column); lengths in CSS px.</summary>
+public sealed record Matrix3DTransform(IReadOnlyList<float> Values) : TransformFunction
+{
+    public bool Equals(Matrix3DTransform? other) => other is not null && Values.SequenceEqual(other.Values);
+
+    public override int GetHashCode() => Values.Count == 0 ? 0 : HashCode.Combine(Values.Count, Values[0], Values[^1]);
+}
 
 public sealed record SkewTransform(float XDegrees, float YDegrees) : TransformFunction;
 
@@ -928,6 +963,10 @@ public enum Clear : byte { None, Left, Right, Both }
 public enum Visibility : byte { Visible, Hidden, Collapse }
 
 public enum Overflow : byte { Visible, Hidden, Clip, Scroll, Auto }
+
+public enum TransformStyle : byte { Flat, Preserve3D }
+
+public enum BackfaceVisibility : byte { Visible, Hidden }
 
 public enum BoxSizing : byte { ContentBox, BorderBox }
 

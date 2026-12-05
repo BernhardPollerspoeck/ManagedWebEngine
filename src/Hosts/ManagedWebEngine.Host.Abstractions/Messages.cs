@@ -48,6 +48,37 @@ public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, 
 /// </summary>
 public sealed record ContinueToUnsafeUrl(PageId Page, string Url) : HostMessage(Page);
 
+/// <summary>
+/// The engine-wide mask list the host keeps (#1274): the sites (scheme-less registrable domains, e.g. "example.com") whose
+/// pages are sent the masked (Firefox) identity. The complete list, sent to each page at creation and on every change. A page
+/// whose top-level document belongs to a listed site sends the masked User-Agent with every request (subresources, iframes and
+/// third-party hosts too) and reports <see cref="UserAgentMaskActive"/>; a site that leaves the list ends it
+/// (<see cref="UserAgentMaskEnded"/>). A page that shows the mask warning page for a site that enters the list loads the warning
+/// page's URL masked.
+/// </summary>
+public sealed record SetUserAgentMasks(PageId Page, UserAgentMaskSite[] Sites) : HostMessage(Page)
+{
+    public bool Equals(SetUserAgentMasks? other) => other is not null && base.Equals(other) && Sites.AsSpan().SequenceEqual(other.Sites);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Sites.Length);
+}
+
+/// <summary>A site of <see cref="SetUserAgentMasks"/>: a scheme-less registrable domain, e.g. "example.com".</summary>
+public readonly record struct UserAgentMaskSite(string Site);
+
+/// <summary>
+/// Marks the page as the split view's mask test page (#1274): while Enabled, every request of the page carries the masked
+/// identity, whatever its site, and the page sends none of the mask events. Set before its first navigation.
+/// </summary>
+public sealed record SetUserAgentMaskTest(PageId Page, bool Enabled) : HostMessage(Page);
+
+/// <summary>
+/// Shows the engine's mask warning page (#1274) in the top-level frame for the current document's URL and site, in place:
+/// no navigation, the host's history entry stays. Its buttons send <see cref="UserAgentMaskRequested"/> ("Continue as
+/// Firefox") or load the URL again with the own identity ("Cancel").
+/// </summary>
+public sealed record ShowUserAgentMaskWarning(PageId Page) : HostMessage(Page);
+
 /// <summary>Navigates to the current URL again; a document loaded by a POST is posted again with the same body.</summary>
 public sealed record Reload(PageId Page, NavigationId Navigation) : HostMessage(Page);
 
@@ -101,6 +132,24 @@ public sealed record GetAccessibilityTree(PageId Page, long RequestId) : HostMes
 /// Its effects arrive as the usual messages (<see cref="LinkClicked"/>, <see cref="AccessibilityTreeChanged"/>, frames).
 /// </summary>
 public sealed record PerformAccessibilityAction(PageId Page, int Node, AccessibilityAction Action) : HostMessage(Page);
+
+/// <summary>
+/// Chooses options of the select node <paramref name="Node"/> (an <see cref="AccessibilityNode.Id"/>) as a user does: every
+/// choice names an option by its value or, when no option has that value, by its label (its text); a single select takes the
+/// one choice, a multiple select exactly the options chosen. The engine fires <c>input</c> and <c>change</c> at the select
+/// when its selection changed and answers with <see cref="OptionsSelected"/> and the same RequestId.
+/// </summary>
+public sealed record SelectOptions(PageId Page, long RequestId, int Node, OptionChoice[] Choices) : HostMessage(Page)
+{
+    public bool Equals(SelectOptions? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Node == other.Node
+        && Choices.AsSpan().SequenceEqual(other.Choices);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Node, Choices.Length);
+}
+
+/// <summary>An option of a select, named by <paramref name="Text"/>: its value, or else its label.</summary>
+public readonly record struct OptionChoice(string Text);
 
 /// <summary>
 /// Evaluates an expression in the page's script realm for a tool (CDP Runtime.evaluate); answered by
@@ -256,6 +305,21 @@ public sealed record UnsafeUrlContinueRequested(PageId Page, string Url, UrlThre
 /// </summary>
 public sealed record UnsafeUrlBackRequested(PageId Page, string Url) : EngineMessage(Page);
 
+/// <summary>
+/// "Continue as Firefox" was clicked on the mask warning page for Site (#1274), with both identities the page showed. The
+/// engine does not mask on its own: the host decides and answers by adding Site to the mask list (<see cref="SetUserAgentMasks"/>).
+/// </summary>
+public sealed record UserAgentMaskRequested(PageId Page, string Site, string OwnUserAgent, string MaskUserAgent) : EngineMessage(Page);
+
+/// <summary>A top-level document of the listed Site committed in the page: its requests carry MaskUserAgent from now on (#1274).</summary>
+public sealed record UserAgentMaskActive(PageId Page, string Site, string MaskUserAgent) : EngineMessage(Page);
+
+/// <summary>
+/// The masked page committed a document of another site, or Site left the mask list (#1274): requests from now on carry the
+/// own identity. The shown document is not loaded again.
+/// </summary>
+public sealed record UserAgentMaskEnded(PageId Page, string Site) : EngineMessage(Page);
+
 /// <summary>What the host's URL check found at a URL the engine blocked.</summary>
 public enum UrlThreat : byte { Malware, Phishing, UnwantedSoftware }
 
@@ -357,6 +421,13 @@ public sealed record AccessibilityTree(PageId Page, long RequestId, Accessibilit
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Nodes.Length);
 }
+
+/// <summary>
+/// The answer to <see cref="SelectOptions"/>: <paramref name="Error"/> is null when the options were chosen; otherwise the
+/// reason nothing changed (the node is no select, the select or an option is disabled, a choice matches no option or more
+/// than one for a single select).
+/// </summary>
+public sealed record OptionsSelected(PageId Page, long RequestId, string? Error) : EngineMessage(Page);
 
 /// <summary>
 /// The accessibility tree changed since the last <see cref="AccessibilityTree"/> or <see cref="AccessibilityTreeChanged"/>:

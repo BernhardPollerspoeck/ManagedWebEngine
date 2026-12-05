@@ -66,7 +66,7 @@ internal sealed partial class ScriptRunner
     private ScriptRunner CreateWorkerRunner(DedicatedWorker worker, string url, SynchronizationContext page)
     {
         var document = new Document(Url.TryParse(url, null, out var parsed) ? parsed! : _document.Url);
-        return new ScriptRunner(_engine, document, _htmlParser, _cssParser, _styleEngine, _limits,
+        var runner = new ScriptRunner(_engine, document, _htmlParser, _cssParser, _styleEngine, _limits,
             (level, text, source, line) => page.Post(_ =>
             {
                 if (!_disposed && !worker.Ended)
@@ -78,7 +78,14 @@ internal sealed partial class ScriptRunner
             (href, timeLeft) => WaitForScript(OnPageThread(page, () => _loadScript(href)), timeLeft, worker.Cancellation),
             (request, abort) => OnPageThread(page, () => _fetch(request, abort)),
             href => OnPageThread(page, () => _loadScript(href)),
-            worker: worker, ownerIsSecure: IsSecureContext);
+            worker: worker, ownerIsSecure: IsSecureContext,
+            fetchStream: (request, stream, abort) => OnPageThread(page, async () =>
+            {
+                await (_fetchStream ?? throw new NotSupportedException("This page cannot stream responses."))(request, stream, abort);
+                return true;
+            }), wasm: _wasm, crossOriginIsolated: IsCrossOriginIsolated);
+        runner._workerBroadcasts = Broadcasts;
+        return runner;
     }
 
     /// <summary>A module specifier in a worker: a URL, or a path relative to the referrer; a bare specifier names nothing.</summary>

@@ -80,7 +80,11 @@ public sealed class PaintPhase : IPaintPhase
                 continue;
             }
 
-            if (layer.Transform is { } matrix)
+            if (layer.Transform3D is { } matrix3D)
+            {
+                result.Add(new PushTransform3D(matrix3D));
+            }
+            else if (layer.Transform is { } matrix)
             {
                 result.Add(new PushTransform(matrix));
             }
@@ -94,7 +98,7 @@ public sealed class PaintPhase : IPaintPhase
             result.AddRange(groups);
             result.AddRange(Inline(layer.Items, layers));
             result.AddRange(Pops(groups));
-            if (layer.Transform is not null)
+            if (layer.Transform3D is not null || layer.Transform is not null)
             {
                 result.Add(new PopTransform());
             }
@@ -167,18 +171,28 @@ public sealed class PaintPhase : IPaintPhase
             var transform = Transforms.Of(style, layer.Bounds);
             var opacity = Math.Clamp(style.Opacity, 0, 1);
             var filter = Effects.Filters(style.Filter);
-            if (transform.HasValue != layer.Transform.HasValue || opacity < 1 != layer.Opacity < 1
-                || filter.Count > 0 != layer.Filter.Count > 0)
+            if (transform.HasValue != (layer.Transform.HasValue || layer.Transform3D.HasValue) || opacity < 1 != layer.Opacity < 1
+                || filter.Count > 0 != layer.Filter.Count > 0
+                || style.TransformStyle == TransformStyle.Preserve3D || style.BackfaceVisibility == BackfaceVisibility.Hidden)
             {
                 return null;
             }
 
-            layers[i] = layer with { Transform = transform, Opacity = opacity, Filter = filter };
+            layers[i] = layer with
+            {
+                Transform = transform is { Is2D: true } flat ? flat.ToMatrix2D() : null,
+                Transform3D = transform is { Is2D: false } deep ? deep : null,
+                Opacity = opacity,
+                Filter = filter,
+            };
             updated++;
         }
 
         return updated == styles.Count ? previous with { Layers = layers } : null;
     }
+
+    /// <summary>How a stacking context paints in a 3D rendering context: not as a plane, as its own plane, as an entry's plane.</summary>
+    private enum Plane { None, Own, Entry }
 
     /// <summary>A text decoration propagated from a decorating box to the text inside it.</summary>
     internal readonly record struct Decoration(TextDecorationLine Line, Color Color, LineStyle Style);
@@ -209,6 +223,9 @@ public sealed class PaintPhase : IPaintPhase
     {
         private List<PushClip> _clips = [];
 
+        // The stacking context being painted with its perspective, which its child boxes take into their transforms.
+        private (BoxFragment Box, Matrix3D Matrix)? _perspective;
+
         // The outlines of the stacking context being painted; null until the root stacking context starts.
         private List<Outline>? _outlines;
 
@@ -233,10 +250,11 @@ public sealed class PaintPhase : IPaintPhase
         /// <paramref name="scroll"/> the scroll position that moves the fixed boxes inside it, <paramref name="view"/> the
         /// scrollport its sticky boxes stick to (viewport space).
         /// </summary>
-        public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations, Point? scroll, Rect view)
+        public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations, Point? scroll, Rect view,
+            Plane plane = Plane.None)
         {
             var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
-            var transform = Transforms.Of(box, borderBox);
+            var transform = plane == Plane.None ? Transforms.Of(box, borderBox) : null;
             var opacity = Math.Clamp(box.Style.Opacity, 0, 1);
             var filter = Effects.Filters(box.Style.Filter);
             var blend = Effects.Blend(box.Style.MixBlendMode);
@@ -244,7 +262,11 @@ public sealed class PaintPhase : IPaintPhase
                 ? new DrawBackdrop(borderBox, Radii(box.Style, box.Size), Effects.Filters(box.Style.BackdropFilter))
                 : null;
             var inner = WithOwnDecoration(decorations, box.Style);
-            var layers = StackingContexts.Collect(box, position, inner, scroll, offsets, view);
+
+            // The own plane of a preserve-3d box in its 3D rendering context: its stacking entries are planes of their own.
+            var layers = plane == Plane.Own
+                ? new StackingLayers([], [], [])
+                : StackingContexts.Collect(box, position, inner, scroll, offsets, view);
 
             // An isolated group (Compositing and Blending 1, §3.2): every stacking context with a blended child, and isolation:
             // isolate. The root stacking context (painted before any outline list exists) is the root group already.
@@ -253,9 +275,34 @@ public sealed class PaintPhase : IPaintPhase
                     || ((IEnumerable<StackingEntry>)[.. layers.Negative, .. layers.Zero, .. layers.Positive])
                         .Any(entry => entry.IsStackingContext && entry.Box.Style.MixBlendMode != BlendMode.Normal));
 
+            // The perspective of the parent box is part of a child's transform (CSS Transforms 2, §6).
+            var inPerspective = false;
+            if (plane == Plane.None && _perspective is { } parent && Transforms.IsChild(parent.Box, box))
+            {
+                transform = Matrix3D.Then(transform ?? Matrix3D.Identity, parent.Matrix);
+                inPerspective = true;
+            }
+
+            // backface-visibility: hidden leaves out a box whose back faces the viewer, also outside a 3D rendering context
+            // (its own transform and its parent's perspective).
+            if (plane == Plane.None && Transforms.HidesBackFace(box, transform))
+            {
+                return;
+            }
+
+            // A 3D rendering context: its planes are drawn back to front, each through its accumulated matrix.
+            if (plane == Plane.None && Transforms.Preserves3D(box))
+            {
+                Paint3DContext(box, position, decorations, scroll, view, transform ?? Matrix3D.Identity);
+                return;
+            }
+
             // A layer of its own: its items go into the layer, its transform and opacity become the layer's properties, and
-            // the compositor draws them around its items in the place of the DrawLayer.
-            var layer = layerIds is not null && box.Box is not InlineBox && box.Node is { } node && layerIds.TryGetValue(node, out var id)
+            // the compositor draws them around its items in the place of the DrawLayer. A box in its parent's perspective or
+            // in a 3D rendering context paints inline: its matrix depends on more than its own style. So does a box with a hidden
+            // back face, which a new transform can hide or show.
+            var layer = plane == Plane.None && !inPerspective && box.Style.BackfaceVisibility != BackfaceVisibility.Hidden && layerIds is not null && box.Box is not InlineBox && box.Node is { } node
+                && layerIds.TryGetValue(node, out var id)
                 ? id
                 : (LayerId?)null;
             if (layer is { } taken && !_usedLayers.Add(taken))
@@ -275,7 +322,7 @@ public sealed class PaintPhase : IPaintPhase
             {
                 if (transform is { } matrix)
                 {
-                    Items.Add(new PushTransform(matrix));
+                    PushMatrix(matrix);
                 }
 
                 if (backdrop is not null)
@@ -313,9 +360,11 @@ public sealed class PaintPhase : IPaintPhase
             var savedClips = _clips;
             var savedOutlines = _outlines;
             var savedOuterClips = _outerClips;
+            var savedPerspective = _perspective;
             _clips = [];
             _outlines = [];
             _outerClips = [];
+            _perspective = TransformMatrices.PerspectiveOf(box.Style, borderBox) is { } perspective ? (box, perspective) : null;
 
             PaintBoxDecorations(box, position);
             PaintScrollbars(box, position);
@@ -348,12 +397,14 @@ public sealed class PaintPhase : IPaintPhase
                 Items.Add(new PopClip());
             }
 
+            _perspective = savedPerspective;
             if (layer is { } layerId)
             {
                 Layers.Add(new CompositorLayer(layerId, Items)
                 {
                     Bounds = borderBox,
-                    Transform = transform,
+                    Transform = transform is { Is2D: true } flat ? flat.ToMatrix2D() : null,
+                    Transform3D = transform is { Is2D: false } deep ? deep : null,
                     Opacity = opacity,
                     Filter = filter,
                     BlendMode = blend,
@@ -370,6 +421,49 @@ public sealed class PaintPhase : IPaintPhase
             {
                 Items.Add(new PopTransform());
             }
+        }
+
+        /// <summary>A transform: the 2D item where the matrix is affine, the 3D one otherwise.</summary>
+        private void PushMatrix(Matrix3D matrix) =>
+            Items.Add(matrix.Is2D ? new PushTransform(matrix.ToMatrix2D()) : new PushTransform3D(matrix));
+
+        /// <summary>
+        /// Paints the 3D rendering context of the preserve-3d box <paramref name="box"/> whose accumulated matrix is
+        /// <paramref name="matrix"/>: its planes back to front by the depth of their centres (no plane splitting), each through
+        /// its own accumulated matrix; a plane with backface-visibility: hidden is left out where its back faces the viewer.
+        /// </summary>
+        private void Paint3DContext(BoxFragment box, Point position, Decoration[] decorations, Point? scroll, Rect view, Matrix3D matrix)
+        {
+            var planes = new List<Plane3D>();
+            StackingContexts.CollectPlanes(box, position, decorations, null, scroll, offsets, view, matrix, planes);
+            var savedPerspective = _perspective;
+            _perspective = null;
+            foreach (var plane in StackingContexts.BackToFront(planes))
+            {
+                if (Transforms.HidesBackFace(plane.Box, plane.Matrix))
+                {
+                    continue;
+                }
+
+                PushMatrix(plane.Matrix);
+                if (plane.Own)
+                {
+                    PaintStackingContext(plane.Box, plane.Position, plane.Decorations, plane.Entry?.Scroll ?? scroll, plane.Entry?.View ?? view,
+                        Plane.Own);
+                }
+                else if (plane.Entry!.IsStackingContext)
+                {
+                    PaintStackingContext(plane.Box, plane.Position, plane.Decorations, plane.Entry.Scroll, plane.Entry.View, Plane.Entry);
+                }
+                else
+                {
+                    PaintPseudoStackingContext(plane.Box, plane.Position, plane.Decorations, []);
+                }
+
+                Items.Add(new PopTransform());
+            }
+
+            _perspective = savedPerspective;
         }
 
         /// <summary>

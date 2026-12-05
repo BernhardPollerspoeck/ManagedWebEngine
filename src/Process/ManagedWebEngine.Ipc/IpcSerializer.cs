@@ -17,11 +17,11 @@ public static class IpcSerializer
         typeof(CreatePage), typeof(SetProxy), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
         typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
-        typeof(PerformAccessibilityAction), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
+        typeof(PerformAccessibilityAction), typeof(SelectOptions), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
         typeof(EvaluateScript), typeof(CallScriptFunction), typeof(GetRemoteProperties), typeof(ReleaseRemoteObjects), typeof(SetInitScripts),
-        typeof(ContinueToUnsafeUrl),
+        typeof(ContinueToUnsafeUrl), typeof(SetUserAgentMasks), typeof(SetUserAgentMaskTest), typeof(ShowUserAgentMaskWarning),
         typeof(SetNetworkEnabled), typeof(GetResponseBody),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame),
@@ -32,11 +32,12 @@ public static class IpcSerializer
         typeof(PageCreated), typeof(NavigationStarted), typeof(NavigationCommitted), typeof(NavigationFailed), typeof(LoadStateChanged),
         typeof(TitleChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
         typeof(LinkClicked), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
-        typeof(AccessibilityTreeChanged), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
+        typeof(AccessibilityTreeChanged), typeof(OptionsSelected), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
         typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
         typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
         typeof(ScriptEvaluated), typeof(RemoteProperties), typeof(UnsafeUrlContinueRequested), typeof(UnsafeUrlBackRequested),
+        typeof(UserAgentMaskRequested), typeof(UserAgentMaskActive), typeof(UserAgentMaskEnded),
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
         typeof(ResponseBody), typeof(MediaFullscreenRequested),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed),
@@ -62,6 +63,16 @@ public static class IpcSerializer
     /// <summary>Reads an engine message; throws <see cref="JsonException"/> for anything that is not one.</summary>
     public static EngineMessage DeserializeEngineMessage(ReadOnlySpan<byte> json) =>
         JsonSerializer.Deserialize(json, EngineInfo) ?? throw new JsonException("An engine message cannot be null.");
+
+    /// <summary>
+    /// The identity options as one command line argument (<c>--user-agent &lt;json&gt;</c>) of the renderer and network
+    /// programs (#1274).
+    /// </summary>
+    public static string SerializeUserAgent(UserAgentOptions options) => JsonSerializer.Serialize(options, IpcJsonContext.Default.UserAgentOptions);
+
+    /// <summary>Reads <see cref="SerializeUserAgent"/>'s argument; throws <see cref="JsonException"/> for anything else.</summary>
+    public static UserAgentOptions DeserializeUserAgent(string json) =>
+        JsonSerializer.Deserialize(json, IpcJsonContext.Default.UserAgentOptions) ?? throw new JsonException("The user agent options cannot be null.");
 
     private static void AddMessageTypes(JsonTypeInfo info)
     {
@@ -107,6 +118,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(SetInitScripts))]
 [JsonSerializable(typeof(GetAccessibilityTree))]
 [JsonSerializable(typeof(PerformAccessibilityAction))]
+[JsonSerializable(typeof(SelectOptions))]
 [JsonSerializable(typeof(SetInspectorEnabled))]
 [JsonSerializable(typeof(GetDomChildren))]
 [JsonSerializable(typeof(GetNodeStyles))]
@@ -134,6 +146,13 @@ public static class IpcSerializer
 [JsonSerializable(typeof(UnsafeUrlContinueRequested))]
 [JsonSerializable(typeof(UnsafeUrlBackRequested))]
 [JsonSerializable(typeof(ContinueToUnsafeUrl))]
+[JsonSerializable(typeof(SetUserAgentMasks))]
+[JsonSerializable(typeof(SetUserAgentMaskTest))]
+[JsonSerializable(typeof(ShowUserAgentMaskWarning))]
+[JsonSerializable(typeof(UserAgentMaskRequested))]
+[JsonSerializable(typeof(UserAgentMaskActive))]
+[JsonSerializable(typeof(UserAgentMaskEnded))]
+[JsonSerializable(typeof(UserAgentOptions))]
 [JsonSerializable(typeof(NavigationRequested))]
 [JsonSerializable(typeof(HistoryEntryChanged))]
 [JsonSerializable(typeof(HistoryTraversalRequested))]
@@ -161,6 +180,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(CopyToClipboard))]
 [JsonSerializable(typeof(AccessibilityTree))]
 [JsonSerializable(typeof(AccessibilityTreeChanged))]
+[JsonSerializable(typeof(OptionsSelected))]
 [JsonSerializable(typeof(EngineFault))]
 [JsonSerializable(typeof(ConsoleMessage))]
 [JsonSerializable(typeof(DomChildren))]

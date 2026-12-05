@@ -257,7 +257,7 @@ A written rejection from Google would be the basis for a complaint to the EU Com
 There is no registry and no application. Trust only comes through adoption, until then there will be a captcha more often.
 
 - **Be correct and consistent.** The checks by Cloudflare and others are JS tasks. The real lever is conformance.
-- **User agent:** like every browser, carry "Chrome/…" and "Safari/…" for compatibility, plus our own token. Do not pose entirely as Chrome.
+- **User agent:** the engine names itself under its own name (`ManagedWebEngine/0.1 (Linux; x86_64)`, with the host's product in front), with no "Mozilla", "Chrome" or "Safari" tokens. Only for a site the person explicitly allowed after comparing both versions does a tab send Firefox's identity (no Client Hints expected from Firefox); the host keeps that list (#1274, the owner's decision, which replaces "carry Chrome/… and Safari/… for compatibility").
 - **TLS fingerprint:** the system TLS looks like a program, not like a browser. Accept for now, solvable later through our own TLS implementation.
 - **Per-site exception list:** as data, not as code. Only comes into being once users report specific sites.
 - **Google login:** unpredictable. Whether Google lets a new engine through only shows by trying.

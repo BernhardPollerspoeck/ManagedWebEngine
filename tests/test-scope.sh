@@ -5,25 +5,31 @@
 #   project it references (directly or through other projects) or is a file it links in from elsewhere
 #   (<Compile Include="..\...">), or is a file its tests read at run time (scope_data_rules below: the reference
 #   pages, the WebAssembly spec suite, the test262 harness, THIRD-PARTY-NOTICES.md, the src project files). The html5lib suite runs when its runner's projects or its data change, the WPT runs
-#   (reftests, testharness.js pages, Acid2) only when the WPT runner's own folder or the WPT or Acid data change (they
-#   never fail the run, take most of a full run and would otherwise run for almost every change), and the render
+#   (reftests, testharness.js pages) only for the WPT directories that hold a changed path, and for the default subset
+#   dom/events/ when the WPT runner's code or the shared WPT folders change; Acid2 only when the WPT runner's code or
+#   the Acid data change (they never fail the run, and all WPT reftests alone take longer than a ticket run may; a
+#   changed baseline file runs nothing), and the render
 #   step with its comparison when the headless host's projects change (every reference page) or only reference pages
 #   change (the pages of the changed feature folders). A change to a build-wide file (Directory.Build.props,
-#   Directory.Packages.props, global.json, the solution) runs everything. Documentation, CI files and the test scripts
-#   map to no test project.
+#   Directory.Packages.props, global.json, tests/Directory.Build.props) runs everything; the solution file only lists
+#   the projects, whose own folders select them. Documentation, CI files and the test scripts map to no test project.
 # - With HUAIBRIDGE_TEST_NARROW=1 as well (the rerun after a ticket run timed out) only what the changed paths reach
 #   directly runs: the test projects whose own folder holds a changed path or that reference a changed project
 #   themselves, the render step only for changed reference pages, the conformance suites only when their own runner or
-#   data change; build-wide files map to nothing.
+#   data change (the WPT runs for the changed directories, as above); build-wide files map to nothing.
 # Sets: scope_mode (full, ticket or narrow), scope_reason, selected_tests (the test projects' .csproj paths),
-# run_html5lib, run_wpt, run_render (0 or 1) and render_features (empty: every feature folder).
+# run_html5lib, run_wpt (WPT reftests and testharness.js pages), run_acid2, run_render (0 or 1), wpt_prefixes (the WPT
+# directories the WPT runs take, e.g. css/css-masking/; empty: every reftest and the default testharness pages) and
+# render_features (empty: every feature folder).
 
 scope_mode=full
 scope_reason="full run"
 selected_tests=()
 run_html5lib=1
 run_wpt=1
+run_acid2=1
 run_render=1
+wpt_prefixes=()
 render_features=()
 
 all_test_projects=()
@@ -136,7 +142,7 @@ scope_reaches() {
 if [ "$scope_mode" = "full" ]; then
   selected_tests=("${all_test_projects[@]}")
 else
-  build_wide=(Directory.Build.props Directory.Packages.props global.json ManagedWebEngine.slnx tests/Directory.Build.props
+  build_wide=(Directory.Build.props Directory.Packages.props global.json tests/Directory.Build.props
     .editorconfig NuGet.config nuget.config)
   if [ "$scope_mode" = "ticket" ] && scope_touches "${build_wide[@]}"; then
     scope_mode=full
@@ -160,18 +166,50 @@ else
     compare_project=tests/ManagedWebEngine.RenderCompare/ManagedWebEngine.RenderCompare.csproj
     if [ "$scope_mode" = "narrow" ]; then
       scope_touches "$(dirname "$html5lib_project")" tests/data/html5lib-tests && run_html5lib=1 || run_html5lib=0
-      scope_touches "$(dirname "$wpt_project")" tests/data/wpt tests/data/acid && run_wpt=1 || run_wpt=0
       render_all=0
       scope_touches "$(dirname "$compare_project")" && render_all=1
     else
       { scope_reaches "$html5lib_project" || scope_touches tests/data/html5lib-tests; } && run_html5lib=1 || run_html5lib=0
-      # The WPT runs are numbers that never fail the run and take most of a full run, and the WPT runner reaches almost
-      # all of src: on a ticket branch they run only when the runner's own code or the WPT or Acid data change. The
-      # review package's full run reports them for every change.
-      scope_touches "$(dirname "$wpt_project")" tests/data/wpt tests/data/acid && run_wpt=1 || run_wpt=0
       render_all=0
       { scope_reaches "$headless_project" || scope_reaches "$compare_project"; } && render_all=1
     fi
+    # The WPT runs are numbers that never fail the run, all WPT reftests alone take longer than a ticket run may, and the
+    # WPT runner reaches almost all of src: on a ticket branch (ticket and narrow alike) they run only for the WPT
+    # directories that hold a changed path (cut before a support, reference or resources folder, as the runner never
+    # runs those), and for the default subset dom/events/ when the runner's code or a shared WPT folder (resources,
+    # common, fonts, images, media) changes. A changed baseline file or a file directly in tests/data/wpt (README,
+    # needs-javascript.txt) runs nothing. Acid2 runs when the runner's code or the Acid data change. The review
+    # package's full run reports every WPT test for every change.
+    run_acid2=0
+    for path in "${changed_files[@]}"; do
+      prefix=""
+      case "$path" in
+        "$(dirname "$wpt_project")"/baseline*.txt) ;;
+        "$(dirname "$wpt_project")"/*) prefix=dom/events/; run_acid2=1 ;;
+        tests/data/acid/*) run_acid2=1 ;;
+        tests/data/wpt/resources/* | tests/data/wpt/common/* | tests/data/wpt/fonts/* | tests/data/wpt/images/* | \
+          tests/data/wpt/media/*) prefix=dom/events/ ;;
+        tests/data/wpt/*/*)
+          IFS=/ read -ra parts <<< "${path#tests/data/wpt/}"
+          for part in "${parts[@]:0:${#parts[@]}-1}"; do
+            case "$part" in support | reference | references | resources) break ;; esac
+            prefix+="$part/"
+          done
+          ;;
+      esac
+      if [ -n "$prefix" ] && [[ " ${wpt_prefixes[*]} " != *" $prefix "* ]]; then wpt_prefixes+=("$prefix"); fi
+    done
+    # A prefix below another one adds nothing (encrypted-media/util/ below encrypted-media/).
+    kept=()
+    for prefix in "${wpt_prefixes[@]}"; do
+      covered=0
+      for other in "${wpt_prefixes[@]}"; do
+        if [ "$other" != "$prefix" ] && [[ "$prefix" == "$other"* ]]; then covered=1; fi
+      done
+      if [ "$covered" -eq 0 ]; then kept+=("$prefix"); fi
+    done
+    wpt_prefixes=("${kept[@]}")
+    if [ ${#wpt_prefixes[@]} -gt 0 ]; then run_wpt=1; else run_wpt=0; fi
     if [ "$render_all" -eq 1 ]; then
       run_render=1
     else

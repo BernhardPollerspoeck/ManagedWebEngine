@@ -199,7 +199,7 @@ static async Task<int> ServeAsync(string[] args)
         {
             Port = port.Value, Width = width, Height = height,
             // One user agent: Browser.getVersion reports the one the HTTP transport sends.
-            UserAgent = HttpClientTransport.UserAgent,
+            UserAgent = UserAgents.Own(HeadlessEngine.UserAgent).UserAgent,
         }, stop.Token);
     }
     catch (IOException exception)

@@ -138,4 +138,83 @@ public sealed class InterpolationTests
         Assert.Same(inset, Interpolation.ClipPaths(small, inset, 0.6));
         Assert.Null(Interpolation.ClipPaths(null, inset, 0.2));
     }
+
+    [Fact]
+    public void Transforms_3D_interpolate_through_decomposed_matrices()
+    {
+        // rotateY(0) to rotateY(90deg) through a list of other kinds: the quaternion halfway is a 45 degree turn about y.
+        var a = ComputedStyle.Initial with { Transform = [new TranslateTransform(default, default, 10)] };
+        var b = ComputedStyle.Initial with { Transform = [new RotateTransform(90, 0, 1, 0)] };
+
+        var half = Assert.IsType<Matrix3DTransform>(Assert.Single(Interpolation.Blend(PropertyId.Transform, a, b, 0.5, a).Transform));
+
+        var (sin, cos) = MathF.SinCos(MathF.PI / 4);
+        Assert.Equal(cos, half.Values[0], 4);
+        Assert.Equal(-sin, half.Values[2], 4);
+        Assert.Equal(sin, half.Values[8], 4);
+        Assert.Equal(5, half.Values[14], 4);
+    }
+
+    [Fact]
+    public void Perspective_perspective_origin_and_the_z_of_transform_origin_interpolate()
+    {
+        var a = ComputedStyle.Initial with { Perspective = 1000, PerspectiveOriginX = new LengthPercentage(0, true), TransformOriginZ = 0 };
+        var b = ComputedStyle.Initial with { Perspective = 200, PerspectiveOriginX = new LengthPercentage(100, true), TransformOriginZ = 40 };
+
+        Assert.Equal(600, Interpolation.Blend(PropertyId.Perspective, a, b, 0.5, a).Perspective);
+        Assert.Equal(new LengthPercentage(50, true), Interpolation.Blend(PropertyId.PerspectiveOrigin, a, b, 0.5, a).PerspectiveOriginX);
+        Assert.Equal(10, Interpolation.Blend(PropertyId.TransformOrigin, a, b, 0.25, a).TransformOriginZ);
+
+        // none against a length steps at the middle.
+        var none = ComputedStyle.Initial with { Perspective = null };
+        Assert.Null(Interpolation.Blend(PropertyId.Perspective, none, b, 0.4, none).Perspective);
+        Assert.Equal(200, Interpolation.Blend(PropertyId.Perspective, none, b, 0.6, none).Perspective);
+    }
+
+    [Fact]
+    public void Matrix_with_a_w_scale_decomposes_after_normalising()
+    {
+        // matrix3d with M44 = 2 is translate3d(5px, 0, 0) with a perspective of 100px, all halved: interpolating it with
+        // itself gives the same projection.
+        float[] values = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.02f, 10, 0, 0, 2];
+        var matrix = ManagedWebEngine.Paint.Matrix3D.FromSpan(values);
+
+        var blended = Interpolation.Interpolate3D(matrix, matrix, 0.5);
+
+        Assert.NotNull(blended);
+        var expected = matrix.Map(new Point(10, 10));
+        var actual = blended!.Value.Map(new Point(10, 10));
+        Assert.Equal(expected.X, actual.X, 3);
+        Assert.Equal(expected.Y, actual.Y, 3);
+        var (_, _, _, w) = blended.Value.Map4(new Point(0, 0));
+        Assert.Equal(1, w, 4);
+        Assert.Equal(Map3(matrix, 1, 1, 10), Map3(blended.Value, 1, 1, 10));
+    }
+
+    // A point with z through the matrix, divided by w, rounded to 1/1000.
+    private static (double X, double Y) Map3(ManagedWebEngine.Paint.Matrix3D m, float x, float y, float z)
+    {
+        var w = m.M14 * x + m.M24 * y + m.M34 * z + m.M44;
+        return (Math.Round((m.M11 * x + m.M21 * y + m.M31 * z + m.M41) / w, 3), Math.Round((m.M12 * x + m.M22 * y + m.M32 * z + m.M42) / w, 3));
+    }
+
+    [Fact]
+    public void Rotations_about_one_axis_interpolate_the_angle_and_others_the_quaternion()
+    {
+        var a = ComputedStyle.Initial with { Rotate = new RotateTransform(0, 1, 0, 0) };
+        var b = ComputedStyle.Initial with { Rotate = new RotateTransform(180, 1, 0, 0) };
+        Assert.Equal(new RotateTransform(90, 1, 0, 0), Interpolation.Blend(PropertyId.Rotate, a, b, 0.5, a).Rotate);
+
+        var x = ComputedStyle.Initial with { Rotate = new RotateTransform(90, 1, 0, 0) };
+        var y = ComputedStyle.Initial with { Rotate = new RotateTransform(90, 0, 1, 0) };
+        var mid = Interpolation.Blend(PropertyId.Rotate, x, y, 0.5, x).Rotate!;
+        Assert.Equal(mid.AxisX, mid.AxisY, 4);
+        Assert.Equal(0, mid.AxisZ, 4);
+        // Halfway between the quaternions of the two quarter turns: 2·acos(cos 45° / cos 30°).
+        Assert.Equal(70.53f, mid.Degrees, 1);
+
+        var z = ComputedStyle.Initial with { Transform = [new TranslateTransform(default, default, 0)] };
+        var far = ComputedStyle.Initial with { Transform = [new TranslateTransform(default, default, 100)] };
+        Assert.Equal([new TranslateTransform(default, default, 25)], Interpolation.Blend(PropertyId.Transform, z, far, 0.25, z).Transform);
+    }
 }

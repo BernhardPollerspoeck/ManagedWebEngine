@@ -66,6 +66,35 @@ public sealed class WindowApiTests
     }
 
     [Fact]
+    public async Task Bounding_rect_follows_the_projected_3D_transforms_with_depth_inside_preserve_3d()
+    {
+        // A carousel: the ring keeps its children in 3D, a child moved 100px towards the viewer of a 200px perspective is
+        // drawn twice its size around the perspective origin (the centre of the 100x100 scene at 50, 50). Without
+        // preserve-3d the ring flattens and the child's depth is lost.
+        await using var session = await Session.OpenAsync("""
+            <style>body{margin:0}.scene{width:100px;height:100px;perspective:200px}.ring{width:100px;height:100px}
+            .item{width:50px;height:50px;margin-left:25px;transform:translateZ(100px)}.deep{transform-style:preserve-3d}
+            #flip{width:40px;height:20px;transform:rotateY(180deg)}</style>
+            <div class="scene"><div class="ring deep"><div class="item" id="kept"></div></div></div>
+            <div class="scene"><div class="ring"><div class="item" id="flat"></div></div></div>
+            <div id="flip"></div>
+            <script>
+              const r = id => { const b = document.getElementById(id).getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round).join(' '); };
+              console.log('kept', r('kept'));
+              console.log('flat', r('flat'));
+              console.log('flip', r('flip'));
+            </script>
+            """);
+
+        var console = session.Console();
+
+        // Laid out at 25..75 by 0..50: around (50, 50) doubled to 0..100 by -50..50.
+        Assert.Contains("kept 0 -50 100 100", console);
+        Assert.Contains("flat 25 100 50 50", console);
+        Assert.Contains("flip 0 200 40 20", console);
+    }
+
+    [Fact]
     public async Task Hit_testing_visibility_performance_now_and_promise_jobs_after_a_timer()
     {
         await using var session = await Session.OpenAsync("""
