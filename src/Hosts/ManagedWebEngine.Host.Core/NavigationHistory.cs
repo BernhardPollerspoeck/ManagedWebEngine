@@ -76,6 +76,16 @@ internal sealed class NavigationHistory
         }
     }
 
+    /// <summary>The entries and the position, to go back to with <see cref="Restore"/> (a page that kept its document, #1271).</summary>
+    public (HistoryEntry[] Entries, int Index) Save() => ([.. _entries], _index);
+
+    public void Restore((HistoryEntry[] Entries, int Index) saved)
+    {
+        _entries.Clear();
+        _entries.AddRange(saved.Entries);
+        _index = saved.Index;
+    }
+
     public string? GoBack() => Go(-1)?.Entry.Url;
 
     public string? GoForward() => Go(1)?.Entry.Url;
