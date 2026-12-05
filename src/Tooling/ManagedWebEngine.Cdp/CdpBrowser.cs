@@ -68,8 +68,9 @@ internal sealed class CdpBrowser : IAsyncDisposable
     }
 
     /// <param name="opener">A popup (#1270): the target whose page asked for it with <paramref name="request"/>.</param>
-    public async Task<CdpTarget> CreateTargetAsync(string url, int? width, int? height, CdpTarget? opener = null,
-        NewWindowRequested? request = null)
+    /// <returns>The target and its first navigation's commit (the error text, or null when it committed).</returns>
+    public async Task<(CdpTarget Target, Task<string?> Committed)> CreateTargetAsync(string url, int? width, int? height,
+        CdpTarget? opener = null, NewWindowRequested? request = null)
     {
         CdpTarget target;
         lock (Gate)
@@ -92,10 +93,10 @@ internal sealed class CdpBrowser : IAsyncDisposable
         }
 
         attaching.ForEach(client => client.AttachSession(target));
-        await target.StartNavigationAsync(url, request?.Method is { } method
+        var (_, committed) = await target.StartNavigationAsync(url, request?.Method is { } method
             ? new FormSubmitted(target.Page, url, method, request.Body, request.ContentType)
             : null).ConfigureAwait(false);
-        return target;
+        return (target, committed);
     }
 
     public async Task<bool> CloseTargetAsync(string id)

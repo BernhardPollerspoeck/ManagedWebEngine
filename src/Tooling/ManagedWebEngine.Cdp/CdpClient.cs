@@ -249,8 +249,15 @@ internal sealed class CdpClient
                 return new JsonObject { ["targetInfos"] = new JsonArray([.. _browser.Targets().Select(t => t.InfoJson())]) };
 
             case "Target.createTarget":
-                var created = await _browser.CreateTargetAsync(String(parameters, "url") ?? "about:blank",
-                    (int?)Number(parameters, "width"), (int?)Number(parameters, "height")).ConfigureAwait(false);
+                var createUrl = String(parameters, "url") ?? "about:blank";
+                var (created, committed) = await _browser.CreateTargetAsync(createUrl, (int?)Number(parameters, "width"),
+                    (int?)Number(parameters, "height")).ConfigureAwait(false);
+                if (createUrl == "about:blank")
+                {
+                    // Chrome's new page has its initial about:blank at once: a client's first Page.navigate must not race with it.
+                    await committed.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                }
+
                 return new JsonObject { ["targetId"] = created.Id };
 
             case "Target.closeTarget":
