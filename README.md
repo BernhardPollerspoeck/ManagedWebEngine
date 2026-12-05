@@ -176,7 +176,7 @@ Snapshot of the committed baselines as of 2026-12-05:
 
 ## Performance
 
-Speedometer 3.1 ([tests/data/speedometer](tests/data/speedometer), 2026-12-04, agent container): ManagedWebEngine **no score yet** (0 of 20 workloads finish: the benchmark runner stops at `performance.mark`), Playwright's Chromium **4.15** in the same run (each workload in a fresh page, one iteration). The nightly workflow measures both with `tests/run-autotest.sh --speedometer`.
+Speedometer 3.1 ([tests/data/speedometer](tests/data/speedometer), 2026-12-05, agent container, the default limits of 120 s per workload and 45 minutes): ManagedWebEngine **no score yet** (0 of 20 workloads finish). Since User Timing (#1288) the runner gets past `performance.mark`; in each of the 20 workloads it then waits in the suite's prepare step for the test frame it inserts by script, and that frame never loads (its `contentDocument` stays null, checked for every workload), so no workload's own code runs in the benchmark yet. Playwright's Chromium **3.55** in the same run (each workload in a fresh page, one iteration). The nightly workflow measures both with `tests/run-autotest.sh --speedometer`.
 
 ## Roadmap
 
