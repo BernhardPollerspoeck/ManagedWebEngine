@@ -17,7 +17,8 @@
 #   comparison runner changes; the review package's full run renders every page). A change to a build-wide file
 #   (Directory.Build.props, Directory.Packages.props, global.json, tests/Directory.Build.props) runs everything but the
 #   WPT runs, which stay by directory; the solution file only lists the projects, whose own folders select them.
-#   Documentation, CI files and the test scripts map to no test project.
+#   Documentation, CI files and the test scripts map to no test project. The Windows-only WPF and WinForms test
+#   projects (built here, run in the Windows CI job) build only when their own folders change (#1282, also narrow).
 # - With HUAIBRIDGE_TEST_NARROW=1 as well (the rerun after a ticket run timed out) only what the changed paths reach
 #   directly runs: the test projects whose own folder holds a changed path or that reference a changed project
 #   themselves, the render step only for changed reference pages, the conformance suites only when their own runner or
@@ -248,6 +249,29 @@ for prefix in "${wpt_prefixes[@]}"; do
 done
 wpt_prefixes=("${kept[@]}")
 if [ ${#wpt_prefixes[@]} -gt 0 ]; then run_wpt=1; else run_wpt=0; fi
+
+# The Windows-only test projects (the WPF and WinForms web views and their sample windows) only build on Linux, their
+# tests run in the Windows CI job. On a ticket branch (ticket and narrow alike, #1282) they build only when a changed
+# path lies in their own folders (the control, its sample and its tests); a shared change that breaks only them (for
+# example the demo engine file the samples link in) shows up in the review package's full run, which builds them all.
+# Sets windows_builds_left_out to the ones a ticket run leaves out.
+windows_builds_left_out=()
+if [ "$scope_mode" != "full" ]; then
+  windows_own_folders=(
+    "tests/ManagedWebEngine.Host.Wpf.Tests/ManagedWebEngine.Host.Wpf.Tests.csproj|src/Hosts/ManagedWebEngine.Host.Wpf src/Hosts/ManagedWebEngine.Host.Wpf.Demo tests/ManagedWebEngine.Host.Wpf.Tests"
+    "tests/ManagedWebEngine.Host.WinForms.Tests/ManagedWebEngine.Host.WinForms.Tests.csproj|src/Hosts/ManagedWebEngine.Host.WinForms src/Hosts/ManagedWebEngine.Host.WinForms.Demo tests/ManagedWebEngine.Host.WinForms.Tests"
+  )
+  for rule in "${windows_own_folders[@]}"; do
+    csproj=${rule%%|*}
+    read -ra folders <<< "${rule#*|}"
+    if [[ " ${selected_tests[*]} " == *" $csproj "* ]] && ! scope_touches "${folders[@]}"; then
+      windows_builds_left_out+=("$csproj")
+      kept=()
+      for project in "${selected_tests[@]}"; do [ "$project" = "$csproj" ] || kept+=("$project"); done
+      selected_tests=("${kept[@]}")
+    fi
+  done
+fi
 
 # Test projects that need Windows (the WinForms web view and its sample window, #1264): they build here (with
 # EnableWindowsTargeting), but their tests need the Windows desktop runtime. tests/run-autotest.sh builds the ones the

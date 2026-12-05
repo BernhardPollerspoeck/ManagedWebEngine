@@ -438,6 +438,9 @@ report="$results/report.md"
     echo
     echo "Test projects: ${#selected_tests[@]} of ${#all_test_projects[@]}$(for project in "${selected_tests[@]}"; do printf ', `%s`' "$(basename "$project" .csproj)"; done)."
     echo "html5lib: $([ "$run_html5lib" -eq 1 ] && echo ran || echo left out); WPT reftests and testharness.js pages: $(if [ "$run_wpt" -eq 0 ]; then echo left out; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo ran; fi); Acid2: $([ "$run_acid2" -eq 1 ] && echo ran || echo left out); render step and comparison: $(if [ "$run_render" -eq 0 ]; then echo left out; elif [ ${#render_features[@]} -gt 0 ]; then echo "only \`${render_features[*]}\`"; else echo "every reference page"; fi)."
+    if [ ${#windows_builds_left_out[@]} -gt 0 ]; then
+      echo "Not built in this run (#1282): $(for project in "${windows_builds_left_out[@]}"; do printf '\`%s\` ' "$(basename "$project" .csproj)"; done | sed 's/ $//; s/ /, /g'), the Windows-only WPF and WinForms projects, because no changed path lies in their own folders; the review package's full run builds them and the Windows CI job runs their tests."
+    fi
   fi
   echo
   echo "## Times"
