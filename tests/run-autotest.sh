@@ -4,7 +4,8 @@
 # On a ticket branch (HUAIBRIDGE_TEST_SCOPE=ticket with HUAIBRIDGE_CHANGED_FILES, optionally HUAIBRIDGE_TEST_NARROW=1) it
 # runs only the part of the suite the changed paths reach (tests/test-scope.sh) and names the test classes that ran in
 # <results>/partial-run.txt.
-# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [results-folder]   (default: artifacts/autotest)
+# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [results-folder]
+#        (default results folder: artifacts/autotest)
 #   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it).
 #   --wpt-all              runs every WPT reftest, the dom/events testharness.js pages (both against their baselines) and
 #                          Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
@@ -13,6 +14,8 @@
 #   --wpt-testharness-all  runs every vendored WPT testharness.js page instead of the dom/events subset (long; nightly);
 #                          implies --wpt-all.
 #   --speedometer          also runs Speedometer 3 in the engine and in Playwright's Chromium (long; nightly).
+#   --real-sites           also renders the sites of tests/real-sites.txt in the engine and in Playwright's Chromium, side
+#                          by side (needs network; nightly).
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
 set -uo pipefail
@@ -22,12 +25,14 @@ run_test262=0
 wpt_all=0
 testharness_all=0
 run_speedometer=0
+run_real_sites=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --test262) run_test262=1; shift ;;
     --wpt-all) wpt_all=1; shift ;;
     --wpt-testharness-all) testharness_all=1; wpt_all=1; shift ;;
     --speedometer) run_speedometer=1; shift ;;
+    --real-sites) run_real_sites=1; shift ;;
     *) break ;;
   esac
 done
@@ -261,6 +266,19 @@ if [ "$run_speedometer" -eq 1 ]; then
   phase_end
 fi
 
+# The real-site check (tests/real-sites.txt), only with --real-sites: each site in a fresh engine and a fresh page of
+# Playwright's Chromium (when installed), over the network; the summary with both screenshots side by side into report.md,
+# never the exit code.
+real_sites_status=0
+if [ "$run_real_sites" -eq 1 ]; then
+  phase_begin "Real sites"
+  dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- \
+    tests/real-sites.txt "$results/real-sites" \
+    2>&1 | tee "$results/real-sites.log"
+  real_sites_status=${PIPESTATUS[0]}
+  phase_end
+fi
+
 # Acid2: test.html#top and reference.html of tests/data/acid/acid2 from the WPT runner's local server, compared pixel by
 # pixel; both PNGs go to <results>/screenshots/acid/, the line "Acid2: passed" or "failed (N differing pixels)" into
 # report.md, never the exit code.
@@ -420,6 +438,35 @@ report="$results/report.md"
     echo
     echo "$failed_names" | sed 's/&quot;/"/g; s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g'
     echo
+    # #1286: the error, the start of the stack trace and the output of each failed test, so the report alone says where
+    # it failed (a test that waits in vain writes what it saw into its output).
+    echo "### Errors and output of the failed tests"
+    echo
+    for trx in "${trx_files[@]}"; do
+      awk -v RS='<' '
+        function text() { return substr($0, index($0, ">") + 1) }
+        function cap(value, lines, parts, n, i, out) {
+          n = split(value, parts, "\n"); out = ""
+          for (i = 1; i <= n && i <= lines; i++) out = out parts[i] "\n"
+          if (n > lines) out = out "(" n - lines " more lines in dotnet-test.log)\n"
+          return out
+        }
+        /^UnitTestResult / && / outcome="Failed"/ {
+          failed = 1; output = ""; error = ""; stack = ""
+          match($0, / testName="[^"]*"/); name = substr($0, RSTART + 11, RLENGTH - 12)
+        }
+        failed && /^TextMessages>/ { part = "output" }
+        failed && /^ErrorInfo>/ { part = "error" }
+        failed && /^Message>/ { if (part == "output") output = output text() "\n"; else if (part == "error") error = error text() "\n" }
+        failed && /^StackTrace>/ { stack = text() "\n" }
+        failed && /^\/UnitTestResult>/ {
+          printf "`%s`:\n\n```text\n%s%s", name, cap(error, 30), cap(stack, 15)
+          if (output != "") printf "Output:\n%s", cap(output, 120)
+          printf "```\n\n"
+          failed = 0; part = ""
+        }
+      ' "$trx"
+    done | sed 's/&quot;/"/g; s/&apos;/'"'"'/g; s/&lt;/</g; s/&gt;/>/g; s/&#xD;//g; s/&#xA;/\n/g; s/&amp;/\&/g'
   fi
   if [ "$build_status" -eq 0 ] && [ ${#selected_tests[@]} -eq 0 ]; then
     echo "No test project ran: the changed paths of this partial run reach none (see \"Scope\")."
@@ -549,6 +596,16 @@ report="$results/report.md"
       echo "## Speedometer 3"
       echo
       echo "Speedometer did not run (exit code $speedometer_status). See \`speedometer.log\`."
+    fi
+    echo
+  fi
+  if [ "$run_real_sites" -eq 1 ]; then
+    if [ "$real_sites_status" -eq 0 ] && [ -f "$results/real-sites/report-section.md" ]; then
+      cat "$results/real-sites/report-section.md"
+    else
+      echo "## Real sites"
+      echo
+      echo "The real-site check did not run (exit code $real_sites_status). See \`real-sites.log\`."
     fi
     echo
   fi

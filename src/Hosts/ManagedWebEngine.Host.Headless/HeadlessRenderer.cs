@@ -34,6 +34,12 @@ public static class HeadlessRenderer
     private const int FullPageSettleLimitMilliseconds = 3000;
 
     /// <summary>
+    /// How many navigations the page itself may start (meta refresh, the Refresh header, location.replace; #1293) before the render
+    /// takes the page it has: a page that refreshes to itself forever must not keep the render from ending.
+    /// </summary>
+    private const int MaxFollowedNavigations = 5;
+
+    /// <summary>
     /// Renders <paramref name="url"/> at a viewport of <paramref name="width"/> × <paramref name="height"/> CSS px and
     /// <paramref name="scale"/> device pixels per CSS px. With <paramref name="fullPage"/> the viewport grows to the
     /// document's height first. When the document cannot be loaded, the engine's error page is written and the result
@@ -72,6 +78,7 @@ public static class HeadlessRenderer
         await using var ownedConnection = connection;
         var page = new PageId(1);
         var navigation = new NavigationId(1);
+        var followed = 0;
         var deviceWidth = (int)MathF.Ceiling(width * scale);
         var deviceHeight = (int)MathF.Ceiling(height * scale);
         await connection.SendAsync(new CreatePage(page, deviceWidth, deviceHeight, scale), cancellationToken);
@@ -118,6 +125,19 @@ public static class HeadlessRenderer
                 case EngineFault fault:
                     return new HeadlessRenderResult($"Engine fault: {fault.Message}", PngWritten: false);
 
+                // The page navigates itself (a refresh, location.replace; #1293): the render ends on the page it arrives at.
+                case NavigationRequested requested when followed < MaxFollowedNavigations:
+                    followed++;
+                    navigation = new NavigationId(navigation.Value + 1);
+                    error = null;
+                    complete = false;
+                    documentHeight = 0f;
+                    resizedTo = null;
+                    settled = null;
+                    settleUntil = DateTime.MaxValue;
+                    await connection.SendAsync(new Navigate(page, navigation, requested.Url), cancellationToken);
+                    break;
+
                 // A file to save, not a page (#1272): nothing to render; the download is not saved.
                 case DownloadStarted download:
                     await connection.SendAsync(new CancelDownload(page, download.Download), cancellationToken);
@@ -136,6 +156,11 @@ public static class HeadlessRenderer
                     dialog?.Invoke(request);
                     await connection.SendAsync(new JavaScriptDialogClosed(page, request.RequestId,
                         request.Kind is JavaScriptDialogKind.Alert or JavaScriptDialogKind.BeforeUnload), cancellationToken);
+                    break;
+
+                case AuthenticationRequested login:
+                    // A render has no person to log in (#1299): cancelled, the server's 401 page is rendered.
+                    await connection.SendAsync(new AuthenticationAnswered(page, login.RequestId, Cancelled: true), cancellationToken);
                     break;
 
                 case DocumentSizeChanged size:

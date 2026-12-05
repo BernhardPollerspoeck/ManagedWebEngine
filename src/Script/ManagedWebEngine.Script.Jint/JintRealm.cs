@@ -131,6 +131,10 @@ internal sealed partial class JintRealm : IScriptRealm
             DefineCrossOriginIsolation(options.CrossOriginIsolated, window: false);
         }
 
+        // performance (#1288): High Resolution Time, the Performance Timeline and User Timing, in every realm with its own time
+        // origin; after the DOM and messaging bindings, whose DOMException, EventTarget and structured clone it uses.
+        _ = new PerformanceBindings(_engine, _host, this, ReportUncaught, window: options.Document is not null);
+
         // WebAssembly in window and worker realms (#1253); no WebAssembly global without the host's engine.
         if (_bindings is not null && _host.Wasm is { } wasm)
         {
@@ -341,16 +345,6 @@ internal sealed partial class JintRealm : IScriptRealm
 
         _engine.SetValue("console", console);
 
-        // performance.now() (High Resolution Time): milliseconds since the realm was created, its time origin. Playwright's
-        // stable check measures animation frames with it.
-        var origin = System.Diagnostics.Stopwatch.GetTimestamp();
-        var performance = new JsObject(_engine);
-        performance.FastSetProperty("now", Method("now", (_, _) =>
-            System.Diagnostics.Stopwatch.GetElapsedTime(origin).TotalMilliseconds));
-        performance.DefineOwnProperty("timeOrigin", new PropertyDescriptor(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), writable: false,
-            enumerable: true, configurable: false));
-        _engine.SetValue("performance", performance);
-
         _engine.SetValue("setTimeout", Function("setTimeout", (_, args) => SetTimer(args, repeat: false)));
         _engine.SetValue("setInterval", Function("setInterval", (_, args) => SetTimer(args, repeat: true)));
         _engine.SetValue("clearTimeout", Function("clearTimeout", (_, args) => ClearTimer(args)));
@@ -521,7 +515,7 @@ internal sealed partial class JintRealm : IScriptRealm
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
                 or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl
-                or MediaBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl))
+                or MediaBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }

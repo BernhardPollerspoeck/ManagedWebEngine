@@ -1,8 +1,12 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using ManagedWebEngine.Host.Avalonia;
 using ManagedWebEngine.Host.Avalonia.DevTools;
@@ -17,6 +21,8 @@ namespace ManagedWebEngine.Host.Demo;
 /// A popup of the page (<c>window.open</c>, a <c>target=_blank</c> link, #1270) opens in a new window of its own, sized by the
 /// popup's features, and a script's <c>window.close()</c> closes the window.
 /// A download asks where to save it (the Downloads folder first) and shows a line with its progress and Cancel below the page.
+/// Ctrl+F opens the find bar below the address bar (#1297): the count of the matches ("3 von 12"), up and down (or Enter and
+/// Shift+Enter) move between them, Esc closes the bar and the highlights.
 /// </summary>
 internal sealed class MainWindow : Window
 {
@@ -29,6 +35,7 @@ internal sealed class MainWindow : Window
     private readonly Button _forward = new() { Content = "→", Width = 36 };
     private readonly Button _reload = new() { Content = "⟳", Width = 36 };
     private readonly TextBox _address = new() { VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly Image _favicon = new() { Width = 16, Height = 16, Margin = new Thickness(8, 0, 6, 0), IsVisible = false };
     private readonly ProgressBar _loading = new() { IsIndeterminate = true, Height = 3, MinHeight = 3, IsVisible = false };
     private readonly TextBlock _error = new() { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
     private readonly Border _errorBar;
@@ -49,6 +56,7 @@ internal sealed class MainWindow : Window
     private readonly Border _noticeBar;
     private WebView? _testView;
     private readonly ScriptDialog _scriptDialog = new();
+    private readonly AuthDialog _authDialog = new();
 
     /// <summary>The toolbar's height above the page, added to a popup's requested height.</summary>
     private const double ToolbarHeight = 48;
@@ -57,6 +65,12 @@ internal sealed class MainWindow : Window
     private readonly Button _downloadCancel = new() { Content = "Cancel", Margin = new Thickness(4, 0) };
     private readonly Button _downloadClose = new() { Content = "✕", Margin = new Thickness(4, 0) };
     private readonly DockPanel _downloadBar = new() { IsVisible = false, Margin = new Thickness(4) };
+    private readonly TextBox _findText = new() { Width = 260, PlaceholderText = "Auf der Seite suchen", VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _findCount = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0), MinWidth = 70 };
+    private readonly Button _findPrevious = new() { Content = "▲", Width = 36 };
+    private readonly Button _findNext = new() { Content = "▼", Width = 36 };
+    private readonly Button _findClose = new() { Content = "✕", Width = 36, Margin = new Thickness(4, 0, 0, 0) };
+    private readonly DockPanel _findBar = new() { IsVisible = false, Margin = new Thickness(6, 0, 6, 6), LastChildFill = false };
     private WebViewDownload? _download;
 
     public MainWindow(IEngineConnection connection, string? startUrl)
@@ -65,7 +79,9 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>A window on the pages of an engine; a popup's window shares its opener's (#1270).</summary>
-    private MainWindow(PageConnections pages, string? startUrl)
+    /// <param name="page">The page of the window's web view: a page of its own for a window of "Link in neuem Fenster öffnen";
+    /// null for the first window (and a popup, whose page the opener's core assigns).</param>
+    private MainWindow(PageConnections pages, string? startUrl, PageId? page = null)
     {
         Title = WindowTitleFor(string.Empty);
         ChooseDownloadPath = AskForDownloadPathAsync;
@@ -119,10 +135,11 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(_back, Dock.Left);
         DockPanel.SetDock(_forward, Dock.Left);
         DockPanel.SetDock(_reload, Dock.Left);
+        DockPanel.SetDock(_favicon, Dock.Left);
         DockPanel.SetDock(_menu, Dock.Right);
         DockPanel.SetDock(_notWorking, Dock.Right);
         DockPanel.SetDock(_masked, Dock.Right);
-        toolbar.Children.AddRange([_back, _forward, _reload, _menu, _notWorking, _masked, _address]);
+        toolbar.Children.AddRange([_back, _forward, _reload, _favicon, _menu, _notWorking, _masked, _address]);
 
         _errorBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xb9, 0x1c, 0x1c)), Child = _error, IsVisible = false };
         _noticeBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xfe, 0xf3, 0xc7)), Child = _notice, IsVisible = false };
@@ -155,14 +172,55 @@ internal sealed class MainWindow : Window
         _downloadCancel.Click += (_, _) => _download?.Cancel();
         _downloadClose.Click += (_, _) => _downloadBar.IsVisible = _download?.State is WebViewDownloadState.InProgress;
         DockPanel.SetDock(_downloadBar, Dock.Bottom);
-        content.Children.AddRange([toolbar, _loading, _errorBar, _noticeBar, _splitBar, _downloadBar, _pageArea]);
+        // The find bar below the address bar (#1297): Ctrl+F opens it, Enter and Shift+Enter move between the matches, Esc closes it.
+        foreach (var part in new Control[] { _findText, _findCount, _findPrevious, _findNext, _findClose })
+        {
+            DockPanel.SetDock(part, Dock.Left);
+        }
+
+        _findBar.Children.AddRange([_findText, _findCount, _findPrevious, _findNext, _findClose]);
+        _findText.TextChanged += (_, _) => _view.Find(_findText.Text ?? string.Empty);
+        _findText.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                _view.FindNext(forward: !e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            }
+            else if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CloseFindBar();
+            }
+        };
+        _findPrevious.Click += (_, _) => _view.FindNext(forward: false);
+        _findNext.Click += (_, _) => _view.FindNext(forward: true);
+        _findClose.Click += (_, _) => CloseFindBar();
+        _view.FindResultChanged += (_, e) => _findCount.Text = string.IsNullOrEmpty(_findText.Text) ? string.Empty
+            : $"{e.ActiveMatchOrdinal} von {e.Matches}";
+        // Ctrl+F before the page takes the key: the page surface passes every key to the page.
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control)
+            {
+                e.Handled = true;
+                OpenFindBar();
+            }
+        }, RoutingStrategies.Tunnel);
+        DockPanel.SetDock(_findBar, Dock.Top);
+        content.Children.AddRange([toolbar, _findBar, _loading, _errorBar, _noticeBar, _splitBar, _downloadBar, _pageArea]);
         // The script dialogs (#1271) lie over the whole window, so nothing else can be used while the page waits.
         var layers = new Grid();
-        layers.Children.AddRange([content, _scriptDialog]);
+        layers.Children.AddRange([content, _scriptDialog, _authDialog]);
         Content = layers;
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
         _pages = pages;
+        if (page is { } own)
+        {
+            _view.Page = own;
+        }
+
         _view.Connection = _pages.ForPage(_view.Page);
         _devTools.Connection = connection;
         _devTools.Page = _view.Page;
@@ -180,9 +238,11 @@ internal sealed class MainWindow : Window
         _view.NewWindowRequested += (_, e) => e.NewWindow = OpenPopup(e.Features).WebView.Core;
         _view.WindowCloseRequested += (_, _) => Close();
         _view.JavaScriptDialogRequested += (_, e) => _scriptDialog.Show(e);
+        _view.AuthenticationRequested += (_, e) => _authDialog.Show(e);
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         _view.DownloadRequested += (_, e) => _ = SaveDownloadAsync(e.Download);
         _view.PrintRequested += (_, _) => _ = PrintToPdfAsync();
+        _view.ContextMenuRequested += (_, e) => ShowPageMenu(e);
         _view.DownloadProgressChanged += (_, e) => ShowDownload(e.Download);
         _view.DownloadCompleted += (_, e) => ShowDownload(e.Download);
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
@@ -480,7 +540,36 @@ internal sealed class MainWindow : Window
 
     internal ScriptDialog ScriptDialog => _scriptDialog;
 
+    internal AuthDialog AuthDialog => _authDialog;
+
     /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
+    /// <summary>The find bar (#1297) is open.</summary>
+    internal bool FindBarOpen => _findBar.IsVisible;
+
+    /// <summary>The count of the find bar, for example "3 von 12"; empty without a search text.</summary>
+    internal string FindCount => _findCount.Text ?? string.Empty;
+
+    /// <summary>Opens the find bar (Ctrl+F) with its text selected, so typing starts a new search.</summary>
+    internal void OpenFindBar()
+    {
+        _findBar.IsVisible = true;
+        _findText.Focus();
+        _findText.SelectAll();
+        if (!string.IsNullOrEmpty(_findText.Text))
+        {
+            _view.Find(_findText.Text);
+        }
+    }
+
+    /// <summary>Closes the find bar (Esc) and ends the search with its highlights; the page gets the focus back.</summary>
+    internal void CloseFindBar()
+    {
+        _findBar.IsVisible = false;
+        _findCount.Text = string.Empty;
+        _view.StopFind();
+        _view.Focus();
+    }
+
     internal void ToggleDevTools()
     {
         var open = !_devTools.IsInspectorOpen;
@@ -490,7 +579,131 @@ internal sealed class MainWindow : Window
         _devTools.IsInspectorOpen = open;
     }
 
+    /// <summary>The page's context menu last opened (#1296); null before the first.</summary>
+    internal ContextMenu? PageMenu { get; private set; }
+
+    /// <summary>
+    /// The page's context menu (#1296) at the point the page reported: link, image, selection and text field entries for what
+    /// is under it, else back, forward and reload; "Untersuchen" always, which opens the inspector with the node selected.
+    /// </summary>
+    internal void ShowPageMenu(WebViewContextMenuRequestedEventArgs request)
+    {
+        request.Handled = true;
+        var items = new List<Control>();
+        void Group(params (string Header, Action Action, bool Enabled)[] entries)
+        {
+            if (items.Count > 0)
+            {
+                items.Add(new Separator());
+            }
+
+            foreach (var (header, action, enabled) in entries)
+            {
+                var item = new MenuItem { Header = header, IsEnabled = enabled };
+                item.Click += (_, _) => action();
+                items.Add(item);
+            }
+        }
+
+        if (request.LinkUrl is { } link)
+        {
+            Group(("Link in neuem Fenster öffnen", () => OpenLinkWindow(link), true),
+                ("Link-Adresse kopieren", () => _ = CopyTextAsync(link), true));
+        }
+
+        if (request is { MediaKind: ContextMenuMediaKind.Image, MediaUrl: { } image })
+        {
+            Group(("Bild speichern unter…", () => _view.Core.DownloadUrl(image), true),
+                ("Bildadresse kopieren", () => _ = CopyTextAsync(image), true));
+        }
+
+        // Copy, cut, paste and select all act on the page's focus and selection, as their keys do.
+        if (request.IsEditable)
+        {
+            Group(("Ausschneiden", () => PageShortcut("x"), true), ("Kopieren", () => PageShortcut("c"), true),
+                ("Einfügen", () => PageShortcut("v"), true), ("Alles auswählen", () => PageShortcut("a"), true));
+        }
+        else if (request.SelectionText is not null)
+        {
+            Group(("Kopieren", () => _ = CopyTextAsync(request.SelectionText), true));
+        }
+
+        if (items.Count == 0)
+        {
+            Group(("Zurück", _view.GoBack, _view.CanGoBack), ("Vor", _view.GoForward, _view.CanGoForward), ("Neu laden", _view.Reload, true));
+        }
+
+        Group(("Untersuchen", () =>
+        {
+            if (!_devTools.IsInspectorOpen)
+            {
+                ToggleDevTools();
+            }
+
+            _devTools.Inspect(request.SelectedNodeId!.Value);
+        }, request.SelectedNodeId is not null));
+
+        PageMenu?.Close();
+        PageMenu = new ContextMenu
+        {
+            ItemsSource = items,
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            PlacementRect = new Rect(request.X, request.Y, 1, 1),
+        };
+        PageMenu.Open(_view);
+    }
+
+    /// <summary>The window "Link in neuem Fenster öffnen" opened last (#1296); null before the first.</summary>
+    internal MainWindow? LastLinkWindow { get; private set; }
+
+    /// <summary>"Link in neuem Fenster öffnen": a demo window with a page of its own on the same engine, closed with its window.</summary>
+    internal MainWindow OpenLinkWindow(string url)
+    {
+        var window = new MainWindow(_pages, url, _pages.NewPage());
+        window.Closed += (_, _) => window._view.Core.ClosePage();
+        LastLinkWindow = window;
+        window.Show();
+        return window;
+    }
+
+    private void PageShortcut(string key)
+    {
+        _view.Core.SendKey(new WebViewKeyInput(KeyAction.Down, key, key, Modifiers.Control));
+        _view.Core.SendKey(new WebViewKeyInput(KeyAction.Up, key, key, Modifiers.Control));
+    }
+
+    private async Task CopyTextAsync(string text)
+    {
+        try
+        {
+            if (Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(text);
+            }
+        }
+        catch (Exception exception)
+        {
+            DemoLog.Error($"Writing the clipboard failed: {exception.Message}", exception);
+        }
+    }
+
     /// <summary>The window title for a page title.</summary>
+    /// <summary>The page's icon next to the address bar and as the window's icon; the window's own icon when it has none (#1298).</summary>
+    private void ShowFavicon(WebViewFavicon? favicon)
+    {
+        Bitmap? bitmap = null;
+        if (favicon is not null)
+        {
+            using var png = new MemoryStream(favicon.Png);
+            bitmap = new Bitmap(png);
+        }
+
+        (_favicon.Source as IDisposable)?.Dispose();
+        _favicon.Source = bitmap;
+        _favicon.IsVisible = bitmap is not null;
+        Icon = bitmap is null ? null : new WindowIcon(bitmap);
+    }
+
     internal static string WindowTitleFor(string pageTitle) =>
         string.IsNullOrWhiteSpace(pageTitle) ? ProductName : $"{pageTitle.Trim()} - {ProductName}";
 
@@ -571,6 +784,10 @@ internal sealed class MainWindow : Window
         else if (e.Property == WebView.TitleProperty)
         {
             Title = WindowTitleFor(_view.Title);
+        }
+        else if (e.Property == WebView.FaviconProperty)
+        {
+            ShowFavicon(_view.Favicon);
         }
         else if (e.Property == WebView.IsLoadingProperty)
         {

@@ -27,6 +27,9 @@ public sealed class WebView : Control
     public static readonly DirectProperty<WebView, string> TitleProperty =
         AvaloniaProperty.RegisterDirect<WebView, string>(nameof(Title), o => o.Title);
 
+    public static readonly DirectProperty<WebView, WebViewFavicon?> FaviconProperty =
+        AvaloniaProperty.RegisterDirect<WebView, WebViewFavicon?>(nameof(Favicon), o => o.Favicon);
+
     public static readonly DirectProperty<WebView, bool> IsLoadingProperty =
         AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(IsLoading), o => o.IsLoading);
 
@@ -56,6 +59,7 @@ public sealed class WebView : Control
     private TopLevel? _topLevel;
     private string? _source;
     private string _title = string.Empty;
+    private WebViewFavicon? _favicon;
     private bool _isLoading;
     private bool _canGoBack;
     private bool _canGoForward;
@@ -106,13 +110,21 @@ public sealed class WebView : Control
         Core.NavigationCommitted += (_, e) => NavigationCommitted?.Invoke(this, e);
         Core.NavigationFailed += (_, e) => NavigationFailed?.Invoke(this, e);
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
+        Core.FaviconChanged += (_, e) =>
+        {
+            SetAndRaise(FaviconProperty, ref _favicon, e.Favicon);
+            FaviconChanged?.Invoke(this, e);
+        };
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
+        Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
         Core.NewWindowRequested += (_, e) => NewWindowRequested?.Invoke(this, e);
         Core.WindowCloseRequested += (_, e) => WindowCloseRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
         Core.UserAgentMaskRequested += (_, e) => UserAgentMaskRequested?.Invoke(this, e);
         Core.UserAgentMaskActive += (_, e) => UserAgentMaskActive?.Invoke(this, e);
         Core.UserAgentMaskEnded += (_, e) => UserAgentMaskEnded?.Invoke(this, e);
+        Core.FindResultChanged += (_, e) => FindResultChanged?.Invoke(this, e);
         Core.FilePickerRequested += (_, e) =>
         {
             // Without a handler of the view the choice is cancelled, as on the core: the view has no dialog of its own.
@@ -176,8 +188,20 @@ public sealed class WebView : Control
 
     public event EventHandler<WebViewTitleChangedEventArgs>? TitleChanged;
 
+    /// <summary>
+    /// <see cref="Favicon"/> changed (#1298): the page's icon arrived or changed, or a navigation committed and dropped it.
+    /// </summary>
+    public event EventHandler<WebViewFaviconChangedEventArgs>? FaviconChanged;
+
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
+
+    /// <summary>
+    /// The person asked for a context menu on the page (#1296: a right click, Shift+F10 or the context menu key) and the page
+    /// did not cancel it: show your own menu at the event's position with what is under it (link, media, selection, editable
+    /// field). "Save image as" goes through <see cref="WebViewCore.DownloadUrl"/> of <see cref="Core"/>.
+    /// </summary>
+    public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
 
     /// <summary>
     /// The page asks for a new window (#1270), see <see cref="WebViewCore.NewWindowRequested"/>: set
@@ -195,6 +219,12 @@ public sealed class WebView : Control
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
 
     /// <summary>
+    /// A navigation needs an HTTP login (#1299, Basic or Digest): set UserName and Password or Cancel, at once or later
+    /// through a deferral; without a handler the server's 401 page is shown.
+    /// </summary>
+    public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
+
+    /// <summary>
     /// "Continue as Firefox" was clicked on the engine's mask warning page; unless a handler sets Cancel, the view adds the
     /// site to <see cref="UserAgentMasks"/> and the page loads masked.
     /// </summary>
@@ -205,6 +235,9 @@ public sealed class WebView : Control
 
     /// <summary>The page left the masked site, or the site left the mask list: it sends the own identity again.</summary>
     public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskEnded;
+
+    /// <summary>The number of matches of find in page or the active one changed (#1297).</summary>
+    public event EventHandler<WebViewFindResultEventArgs>? FindResultChanged;
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
@@ -290,6 +323,9 @@ public sealed class WebView : Control
         get => _title;
         private set => SetAndRaise(TitleProperty, ref _title, value);
     }
+
+    /// <summary>The page's icon as PNG bytes (at most 64 px) and its URL; null while the page has none (#1298).</summary>
+    public WebViewFavicon? Favicon => _favicon;
 
     public bool IsLoading
     {
@@ -383,6 +419,15 @@ public sealed class WebView : Control
 
     /// <summary>Cancels the running navigation and outstanding loads.</summary>
     public void Stop() => Core.Stop();
+
+    /// <summary>Searches the page's visible text; see <see cref="WebViewCore.Find"/> (#1297).</summary>
+    public void Find(string text, FindOptions? options = null) => Core.Find(text, options);
+
+    /// <summary>Moves to the next (or previous) match of the last <see cref="Find"/>, wrapping around.</summary>
+    public void FindNext(bool forward = true) => Core.FindNext(forward);
+
+    /// <summary>Ends the search and its highlights; with <paramref name="keepSelection"/> the active match becomes the selection.</summary>
+    public void StopFind(bool keepSelection = false) => Core.StopFind(keepSelection);
 
     /// <summary>Shows the engine's mask warning page for the current document, in place.</summary>
     public void ShowUserAgentMaskWarning() => Core.ShowUserAgentMaskWarning();

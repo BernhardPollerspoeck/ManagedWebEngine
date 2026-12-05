@@ -33,6 +33,12 @@ public sealed class PaintPhase : IPaintPhase
     /// <summary>The CSS system colour Highlight (the selection background), as on Windows.</summary>
     public static readonly Color Highlight = new(0x00, 0x78, 0xD7, 0xFF);
 
+    /// <summary>The background of a find in page match (#1297), Chrome's yellow.</summary>
+    public static readonly Color FindHighlight = new(0xFF, 0xFF, 0x00, 0xFF);
+
+    /// <summary>The background of the active find in page match (#1297), Chrome's orange.</summary>
+    public static readonly Color ActiveFindHighlight = new(0xFF, 0x96, 0x32, 0xFF);
+
     /// <summary>The CSS system colour HighlightText (selected text).</summary>
     public static readonly Color HighlightText = new(0xFF, 0xFF, 0xFF, 0xFF);
 
@@ -44,17 +50,23 @@ public sealed class PaintPhase : IPaintPhase
 
     public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
         IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers) =>
-        Build(fragments, viewportCssPx, selection, scrollOffsets, layers, backgrounds: true);
+        BuildDisplayList(fragments, viewportCssPx, selection, scrollOffsets, layers, null);
+
+    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
+        IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers,
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights) =>
+        Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
 
     public DisplayList BuildPrintDisplayList(FragmentTree fragments, in Rect viewportCssPx, bool backgrounds) =>
-        Build(fragments, viewportCssPx, null, null, null, backgrounds);
+        Build(fragments, viewportCssPx, null, null, null, null, backgrounds);
 
     private static DisplayList Build(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
-        IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers, bool backgrounds)
+        IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers,
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights, bool backgrounds)
     {
         ArgumentNullException.ThrowIfNull(fragments);
         var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null,
-            scrollOffsets, layers is { Count: > 0 } ? layers : null) { PaintBackgrounds = backgrounds };
+            scrollOffsets, layers is { Count: > 0 } ? layers : null, highlights is { Count: > 0 } ? highlights : null) { PaintBackgrounds = backgrounds };
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y),
@@ -226,7 +238,7 @@ public sealed class PaintPhase : IPaintPhase
     internal static readonly Color FocusRingColor = new(0, 95, 204, 255);
 
     private sealed class Builder(Rect viewport, TextRange? selection, IReadOnlyDictionary<Node, Point>? offsets,
-        IReadOnlyDictionary<Node, LayerId>? layerIds = null)
+        IReadOnlyDictionary<Node, LayerId>? layerIds = null, IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights = null)
     {
         /// <summary>False for a printed page without background graphics (#1301): no background colours and images.</summary>
         public bool PaintBackgrounds { get; init; } = true;
@@ -1012,6 +1024,20 @@ public sealed class PaintPhase : IPaintPhase
             var overlineY = position.Y + thickness / 2;
             var lineThroughY = baseline.Y - run.SizePx * 0.3f;
 
+            // The find in page highlights (#1297) go under the selection, the shadows, the decorations and the glyphs.
+            if (highlights is not null && text.Node is { } textNode && highlights.TryGetValue(textNode, out var found))
+            {
+                foreach (var highlight in found)
+                {
+                    if (text.TryGetSelectedCharacters(highlight.Range, out var matchFrom, out var matchTo))
+                    {
+                        var (left, right) = SelectionGeometry.SpanX(text, matchFrom, matchTo);
+                        Items.Add(new FillRect(new Rect(position.X + left, position.Y, right - left, text.Size.Height),
+                            highlight.Active ? ActiveFindHighlight : FindHighlight));
+                    }
+                }
+            }
+
             // The selection background goes under the shadows, the decorations and the glyphs.
             var selectedColor = HighlightText;
             var field = _field is { } focused && focused.Texts.Contains(text) ? focused : null;
@@ -1232,7 +1258,8 @@ public sealed class PaintPhase : IPaintPhase
 
             var scroll = frame.Content.Scroll;
             var nested = new PaintPhase().BuildDisplayList(frame.Content.Fragments,
-                new Rect(scroll.X, scroll.Y, frame.Size.Width, frame.Size.Height), frame.Content.Selection, frame.Content.ScrollOffsets);
+                new Rect(scroll.X, scroll.Y, frame.Size.Width, frame.Size.Height), frame.Content.Selection, frame.Content.ScrollOffsets, null,
+                frame.Content.Highlights);
             Items.Add(new PushClip(new Rect(position.X, position.Y, frame.Size.Width, frame.Size.Height), default));
             Items.Add(new PushTransform(new Matrix2D(1, 0, 0, 1, position.X, position.Y)));
             Items.AddRange(nested.Items);

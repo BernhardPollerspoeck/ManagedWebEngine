@@ -216,6 +216,9 @@ public enum PropertyId : ushort
     // Sizing, replaced elements and text overflow (ticket #1143)
     AspectRatio, ObjectPosition, TextOverflow,
 
+    // Line clamping (ticket #1291)
+    LineClamp, WebkitLineClamp, WebkitBoxOrient,
+
     // Transforms
     Transform, TransformOrigin, Translate, Rotate, Scale,
 
@@ -254,6 +257,12 @@ public enum PropertyId : ushort
 
     // Filter effects and compositing (ticket #1238)
     Filter, BackdropFilter, MixBlendMode, Isolation,
+
+    // Smooth scrolling and scroll snap (ticket #1292): scroll-behavior, scroll-snap-type and scroll-snap-align are custom
+    // idents of their normalised keywords ("x mandatory", "start center"); scroll-padding and scroll-margin by side.
+    ScrollBehavior, ScrollSnapType, ScrollSnapAlign, ScrollSnapStop,
+    ScrollPaddingTop, ScrollPaddingRight, ScrollPaddingBottom, ScrollPaddingLeft,
+    ScrollMarginTop, ScrollMarginRight, ScrollMarginBottom, ScrollMarginLeft,
 
     // Counters, list-style-image and quotes (ticket #1237)
     CounterReset, CounterIncrement, CounterSet, ListStyleImage, Quotes,

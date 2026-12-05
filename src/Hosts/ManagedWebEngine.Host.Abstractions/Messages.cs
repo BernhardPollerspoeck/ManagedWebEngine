@@ -101,6 +101,13 @@ public sealed record ShowUserAgentMaskWarning(PageId Page) : HostMessage(Page);
 public sealed record JavaScriptDialogClosed(PageId Page, long RequestId, bool Accepted, string? Text = null) : HostMessage(Page);
 
 /// <summary>
+/// The host's answer to <see cref="AuthenticationRequested"/> with the same RequestId (#1299): the user name and password to
+/// retry with, or Cancelled (the 401 page of the server is shown). An unknown RequestId is ignored.
+/// </summary>
+public sealed record AuthenticationAnswered(PageId Page, long RequestId, bool Cancelled, string UserName = "", string Password = "")
+    : HostMessage(Page);
+
+/// <summary>
 /// The host wants to close the page (#1271): the engine fires <c>beforeunload</c> first and answers with
 /// <see cref="CloseAllowed"/>, after which the host sends <see cref="ClosePage"/>, or with <see cref="CloseCancelled"/> when the
 /// page asked to stay and the person chose Stay. <see cref="ClosePage"/> alone closes the page without asking.
@@ -142,6 +149,19 @@ public sealed record ScrollTo(PageId Page, float X, float Y) : HostMessage(Page)
 
 /// <summary>Asks for the page as text; the engine answers with <see cref="PageText"/> carrying the same RequestId.</summary>
 public sealed record GetPageText(PageId Page, long RequestId) : HostMessage(Page);
+
+/// <summary>
+/// Find in page (#1297): searches the rendered text of the page and its same-process iframes, in document order, for Text
+/// (white space collapsed as rendered; case-insensitive unless MatchCase). All matches are highlighted and the active one
+/// is scrolled into view. FindNext false starts a search (the same text as the last search keeps its active match), true
+/// moves the active match by one in the direction of Forward, wrapping around at the ends. The engine answers with
+/// <see cref="FindResult"/>, and again whenever the count changes while the search is on (the page's text changed). An empty
+/// Text ends the search like <see cref="StopFind"/> without a selection.
+/// </summary>
+public sealed record Find(PageId Page, string Text, bool Forward, bool MatchCase, bool FindNext) : HostMessage(Page);
+
+/// <summary>Ends find in page: the highlights go away; with KeepSelection the active match becomes the page's text selection.</summary>
+public sealed record StopFind(PageId Page, bool KeepSelection) : HostMessage(Page);
 
 /// <summary>The host is done with the frame's buffer; the engine may reuse it and may send the next frame.</summary>
 public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
@@ -266,6 +286,12 @@ public sealed record AcceptDownload(PageId Page, DownloadId Download) : HostMess
 /// </summary>
 public sealed record CancelDownload(PageId Page, DownloadId Download) : HostMessage(Page);
 
+/// <summary>
+/// The host asks for <paramref name="Url"/> as a download (#1296, "Save image as"): the engine fetches it for the page's
+/// document and reports it as <see cref="DownloadStarted"/>, as an <c>&lt;a download&gt;</c>; a failed fetch goes to the console.
+/// </summary>
+public sealed record DownloadUrl(PageId Page, string Url) : HostMessage(Page);
+
 // Engine to host
 
 /// <summary>
@@ -342,6 +368,19 @@ public sealed record NavigationFailed(PageId Page, NavigationId Navigation, stri
 public sealed record LoadStateChanged(PageId Page, NavigationId Navigation, LoadState State) : EngineMessage(Page);
 
 public sealed record TitleChanged(PageId Page, string Title) : EngineMessage(Page);
+
+/// <summary>
+/// The page's icon (#1298): the chosen icon of its link elements (rel contains icon) or /favicon.ico, decoded and scaled to at
+/// most 64 px, as PNG bytes; <paramref name="Url"/> is the icon's URL. Sent again when a script changes the icon links. A page
+/// without an icon sends none; the host drops the icon when a navigation commits.
+/// </summary>
+public sealed record FaviconChanged(PageId Page, string Url, byte[] Png) : EngineMessage(Page)
+{
+    public bool Equals(FaviconChanged? other) =>
+        other is not null && base.Equals(other) && Url == other.Url && Png.AsSpan().SequenceEqual(other.Png);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Url, Png.Length);
+}
 
 /// <summary>A new frame; pixels via <see cref="IFrameBuffers.GetPixels"/>.</summary>
 public sealed record FrameReady(PageId Page, long FrameId, int Width, int Height, float DeviceScale, FrameBufferHandle Buffer)
@@ -482,6 +521,17 @@ public sealed record UserAgentMaskEnded(PageId Page, string Site) : EngineMessag
 public sealed record JavaScriptDialogRequested(PageId Page, long RequestId, JavaScriptDialogKind Kind, string Message,
     string? DefaultText, string Origin) : EngineMessage(Page);
 
+/// <summary>
+/// A top-level or frame navigation got a 401 with a Basic or Digest challenge (#1299) and the engine knows no working
+/// credentials for it: the host asks the person for a user name and password and answers with
+/// <see cref="AuthenticationAnswered"/> and the same RequestId; the navigation waits. Url is the requested URL, Origin its
+/// serialized origin, Realm the server's realm (may be empty), Scheme "Basic" or "Digest", IsSecure true for https and
+/// loopback (otherwise the password would cross the network readable for Basic). Wrong credentials ask again, at most three
+/// times per navigation. Subresources, fetch and XMLHttpRequest never ask.
+/// </summary>
+public sealed record AuthenticationRequested(PageId Page, long RequestId, string Url, string Origin, string Realm, string Scheme,
+    bool IsSecure) : EngineMessage(Page);
+
 /// <summary>The kind of a <see cref="JavaScriptDialogRequested"/>.</summary>
 public enum JavaScriptDialogKind : byte { Alert, Confirm, Prompt, BeforeUnload }
 
@@ -533,6 +583,12 @@ public sealed record PageText(PageId Page, long RequestId, string Title, string 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Title, Url, Text, Links.Length);
 }
 
+/// <summary>
+/// The state of find in page (<see cref="Find"/>): the number of matches and the 1-based ordinal of the active one (0 without
+/// matches). Final is true when the count is complete (the engine searches at once, so always today).
+/// </summary>
+public sealed record FindResult(PageId Page, int Matches, int ActiveMatchOrdinal, bool Final) : EngineMessage(Page);
+
 /// <summary>A link of <see cref="PageText"/>: Index from 1 in reading order, Href resolved, bounds in document CSS px.</summary>
 public readonly record struct PageTextLink(int Index, string Text, string Href, float X, float Y, float Width, float Height);
 
@@ -580,6 +636,20 @@ public readonly record struct RemoteException(string Text, string Url, int Line,
 /// the selected text as rendered: white space collapsed, block boundaries and forced line breaks as line feeds.
 /// </summary>
 public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
+
+/// <summary>
+/// A right click (or Shift+F10, or the context menu key) whose <c>contextmenu</c> event the page did not cancel (#1296): the
+/// host shows its own context menu. X and Y are the point in the page's viewport in device px (as <see cref="PointerInput"/>;
+/// for the keyboard the focused element's top-left corner). LinkUrl and LinkText are the nearest <c>&lt;a href&gt;</c> or
+/// <c>&lt;area href&gt;</c> around the node, MediaUrl the image, video or audio under it (its current source); null without.
+/// SelectionText is the selected text (in a focused text field its selection), null without. IsEditable: the node is a text
+/// field (input or textarea) that can be changed. PageUrl is the top-level document's URL, FrameUrl the URL of the document
+/// the node is in. NodeId is the node of the top-level document for <see cref="InspectNode"/> (over an iframe the iframe
+/// element), null if there is none (a cross-site frame in its own renderer).
+/// </summary>
+public sealed record ContextMenuRequested(PageId Page, float X, float Y, string? LinkUrl, string? LinkText, string? MediaUrl,
+    ContextMenuMediaKind MediaKind, string? SelectionText, bool IsEditable, string PageUrl, string FrameUrl, long? NodeId)
+    : EngineMessage(Page);
 
 /// <summary>
 /// The answer to <see cref="GetAccessibilityTree"/>: every node of the tree in tree order (a parent before its children,
@@ -776,3 +846,9 @@ public enum CursorKind : byte
 }
 
 public enum ConsoleLevel : byte { Log, Info, Warn, Error, Debug }
+
+/// <summary>The kind of media under a context menu (<see cref="ContextMenuRequested"/>, #1296).</summary>
+public enum ContextMenuMediaKind
+{
+    None, Image, Video, Audio,
+}

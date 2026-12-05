@@ -582,6 +582,23 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             case FormSubmitted form:
                 Send(framePage, new Navigate(framePage.Create.Page, default, form.Url, form.Method, form.Body, form.ContentType));
                 break;
+            case ContextMenuRequested menu:
+                // The host's context menu (#1296) at the point in the top-level page: moved by each iframe's place on the way
+                // out; the top-level page's URL, and no node, since the inspector shows the top-level renderer's document.
+                var (x, y) = (menu.X, menu.Y);
+                var outer = framePage;
+                while (outer.Owner is { } around && around.Frames.TryGetValue(outer.OwnerFrame, out var place))
+                {
+                    x += place.Place.X * around.Create.DeviceScale;
+                    y += place.Place.Y * around.Create.DeviceScale;
+                    outer = around;
+                }
+
+                _toHost.Writer.TryWrite(menu with
+                {
+                    Page = outer.Create.Page, X = x, Y = y, PageUrl = outer.Url ?? menu.PageUrl, NodeId = null,
+                });
+                break;
             case ConsoleMessage or CursorChanged or MediaFullscreenRequested:
                 var top = framePage;
                 while (top.Owner is { } around)

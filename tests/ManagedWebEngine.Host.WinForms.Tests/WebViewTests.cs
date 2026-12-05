@@ -38,6 +38,20 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public void The_context_menu_request_is_forwarded_with_the_view_as_sender() => Run((view, engine) =>
+    {
+        WebViewContextMenuRequestedEventArgs? requested = null;
+        object? sender = null;
+        view.ContextMenuRequested += (s, e) => (sender, requested) = (s, e);
+
+        Deliver(view, engine, new ContextMenuRequested(Page, 30, 40, null, null, null, ContextMenuMediaKind.None, "words", true,
+            "https://start.test/", "https://start.test/", 7));
+
+        Assert.Same(view, sender);
+        Assert.Equal(("words", true, 7L), (requested!.SelectionText, requested.IsEditable, requested.SelectedNodeId));
+    });
+
+    [Fact]
     public void Back_forward_and_the_events_follow_the_core() => Run((view, engine) =>
     {
         var events = new List<string>();

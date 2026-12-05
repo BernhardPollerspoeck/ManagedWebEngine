@@ -8,7 +8,7 @@ webView.EngineMessageReceived += (_, message) => inspector.HandleMessage(message
 inspector.IsOpen = true;                                                             // when the inspector is shown
 ```
 
-- `Elements`: the DOM tree (`Roots`, `DomTreeNode.Children`; setting `IsExpanded` loads a node's children), `Select`, `Hover`/`EndHover` (the highlight in the page), `Styles` and `BoxModel` of the selected node, `InspectMode` ("Select element") and `Revealed` when the picked element is found.
+- `Elements`: the DOM tree (`Roots`, `DomTreeNode.Children`; setting `IsExpanded` loads a node's children), `Select`, `Hover`/`EndHover` (the highlight in the page), `Styles` and `BoxModel` of the selected node, `InspectMode` ("Select element"), `Inspect(nodeId)` ("Inspect" of a context menu with its `SelectedNodeId`, #1296) and `Revealed` when the picked or inspected element is found.
 - `Console`: `Entries` (page lines with level and source, echoed inputs, results as `RemoteObjectNode`, which loads an object's own properties when expanded, and exceptions), `LevelFilter`, `Input` with `Submit` and `StepHistory`, `Clear`.
 - `Network`: `Rows` in start order with their texts and `Details()`, `TypeFilter`, `PreserveLog`, `SelectedRow` (fetches the response body); the engine sends network events only after `SetNetworkEnabled`, which opening sends.
 - `Sources`: `Scripts`, `ShownScript`, `Breakpoints` and `ToggleBreakpoint`, `PauseOnExceptions`, `Paused` with `SelectedFrame`, `SelectFrame` and `Scopes`, `ResumeOrPause` and `Step`.

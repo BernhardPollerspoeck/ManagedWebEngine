@@ -295,6 +295,39 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Img_current_src_comes_from_the_host_and_srcset_sizes_and_the_source_attributes_reflect()
+    {
+        // #1290: the host chooses the source; the bindings only reflect the attributes and ask for currentSrc.
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const picture = document.createElement('picture');
+            const source = document.createElement('source');
+            const img = document.createElement('img');
+            img.setAttribute('id', 'hero');
+            picture.appendChild(source);
+            picture.appendChild(img);
+            document.body.appendChild(picture);
+            img.srcset = 'a.png 1x, b.png 2x';
+            img.sizes = '50vw';
+            source.srcset = 'c.webp';
+            source.sizes = '100vw';
+            source.media = '(min-width: 600px)';
+            source.type = 'image/webp';
+            source.src = 'd.png';
+            console.log(img.currentSrc, img.getAttribute('srcset'), img.getAttribute('sizes'), img.srcset, img.sizes);
+            console.log(picture instanceof HTMLPictureElement, source instanceof HTMLSourceElement, source.getAttribute('srcset'),
+              source.getAttribute('sizes'), source.getAttribute('media'), source.getAttribute('type'), source.src);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.StartsWith("Log https://example.test/chosen/hero.png a.png 1x, b.png 2x 50vw a.png 1x, b.png 2x 50vw @", host.Console[0],
+            StringComparison.Ordinal);
+        Assert.StartsWith("Log true true c.webp 100vw (min-width: 600px) image/webp https://example.test/d.png @", host.Console[1],
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Window_layout_location_and_history_go_through_the_host()
     {
         var (realm, host) = CreateRealm(document: DocumentWithBody());
@@ -326,6 +359,28 @@ public abstract class ScriptEngineContract
         var frame = Assert.Single(host.AnimationFrames);
         Assert.True(realm.Invoke(frame, [16.5]).Succeeded);
         Assert.StartsWith("Log frame 16.5", host.Console[4], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Scroll_calls_pass_their_behavior_option_on()
+    {
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            scrollTo({ top: 50, behavior: 'smooth' });
+            scrollBy({ top: 10, behavior: 'instant' });
+            scroll({ left: 5 });
+            document.body.scrollTo({ top: 7, behavior: 'smooth' });
+            document.body.scrollIntoView({ behavior: 'smooth' });
+            document.body.scrollIntoView(true);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(
+        [
+            "scrollViewport 0 50 smooth", "scrollViewport 0 40 instant", "scrollViewport 5 30", "scrollElement 0 7 smooth",
+            "scrollIntoView True smooth", "scrollIntoView True",
+        ], host.Window);
     }
 
     [Fact]
@@ -871,6 +926,23 @@ public abstract class ScriptEngineContract
         Assert.Equal((canceled, returnValue), (@event.DefaultPrevented, @event.ReturnValue));
         Assert.Equal(["true true string"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
         Assert.Empty(host.Dialogs);
+    }
+
+    // navigator.language and navigator.languages (#1295): the host's languages, in windows and in workers.
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Navigator_languages_are_the_hosts_list_and_language_is_its_first_entry(bool window)
+    {
+        using var realm = IsolationRealm(false, window, out var host);
+        host.Navigator = host.Navigator with { Languages = ["de-AT", "de", "en"] };
+
+        var result = realm.Evaluate(new ScriptSource(
+            "console.log(navigator.language, navigator.languages.join(), Object.isFrozen(navigator.languages), navigator.languages === navigator.languages);", Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["de-AT de-AT,de,en true true"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
     // Cross-origin isolation (#1256): ScriptRealmOptions.CrossOriginIsolated and ClonedArrayBuffer.Shared.
@@ -1686,13 +1758,19 @@ public abstract class ScriptEngineContract
         public ElementLayout? GetElementLayout(Element element) => element.HasAttribute("data-nobox") ? null :
             new([new Primitives.Rect(10, 20, 100, 50)], null, new Primitives.Rect(10, 20, 100, 50), new Primitives.Rect(1, 1, 98, 48), 0, 0, 98, 48);
 
-        public void ScrollElement(Element element, double left, double top) => Window.Add($"scrollElement {left} {top}");
+        public void ScrollElement(Element element, double left, double top, ScriptScrollBehavior behavior, bool relative) =>
+            Window.Add($"scrollElement {left} {top}" + Behavior(behavior));
 
-        public void ScrollIntoView(Element element, bool alignToTop) => Window.Add($"scrollIntoView {alignToTop}");
+        public void ScrollIntoView(Element element, bool alignToTop, ScriptScrollBehavior behavior) =>
+            Window.Add($"scrollIntoView {alignToTop}" + Behavior(behavior));
 
         public ScriptViewport GetViewport() => new(800, 600, 2, 0, 30);
 
-        public void ScrollViewport(double x, double y) => Window.Add($"scrollViewport {x} {y}");
+        public void ScrollViewport(double x, double y, ScriptScrollBehavior behavior, bool relative) =>
+            Window.Add($"scrollViewport {x} {y}" + Behavior(behavior));
+
+        // The call's behavior when it is not auto (#1292), so the older expectations keep their text.
+        private static string Behavior(ScriptScrollBehavior behavior) => behavior == ScriptScrollBehavior.Auto ? "" : " " + behavior.ToString().ToLowerInvariant();
 
         public int RequestAnimationFrame(ScriptCallback callback)
         {
@@ -1733,6 +1811,8 @@ public abstract class ScriptEngineContract
 
         public bool MatchMedia(string query) => query == "(min-width: 600px)";
 
+        public string ImageCurrentSrc(Element img) => "https://example.test/chosen/" + img.GetAttribute("id") + ".png";
+
         public string DocumentUrl { get; set; } = "https://example.test/dir/page.html?q=1#top";
 
         public void Navigate(string url, bool replace) => Window.Add($"navigate {url} {replace}");
@@ -1750,7 +1830,7 @@ public abstract class ScriptEngineContract
 
         public int HistoryLength => 3;
 
-        public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null);
+        public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null, ["en-US", "en"]);
 
         public string? HistoryState { get; private set; }
 
