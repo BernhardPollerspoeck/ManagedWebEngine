@@ -22,13 +22,15 @@ public sealed class ShadowRoot : DocumentFragment
 {
     private IReadOnlyList<ConstructedStyleSheet> _adoptedStyleSheets = [];
 
-    internal ShadowRoot(Element host, ShadowRootMode mode, bool delegatesFocus, SlotAssignmentMode slotAssignment)
+    internal ShadowRoot(Element host, ShadowRootMode mode, bool delegatesFocus, SlotAssignmentMode slotAssignment, bool clonable, bool serializable)
         : base(host.NodeDocument)
     {
         Host = host;
         Mode = mode;
         DelegatesFocus = delegatesFocus;
         SlotAssignment = slotAssignment;
+        Clonable = clonable;
+        Serializable = serializable;
     }
 
     public Element Host { get; }
@@ -38,6 +40,18 @@ public sealed class ShadowRoot : DocumentFragment
     public bool DelegatesFocus { get; }
 
     public SlotAssignmentMode SlotAssignment { get; }
+
+    /// <summary>The clonable flag: <c>cloneNode</c> on the host clones this shadow root with its children.</summary>
+    public bool Clonable { get; }
+
+    /// <summary>The serializable flag: <c>getHTML({serializableShadowRoots: true})</c> serializes this shadow root.</summary>
+    public bool Serializable { get; }
+
+    /// <summary>
+    /// The declarative flag: the parser attached this root for a <c>&lt;template shadowrootmode&gt;</c>. A later
+    /// <c>attachShadow</c> of the same mode empties it, clears the flag and returns it.
+    /// </summary>
+    public bool IsDeclarative { get; internal set; }
 
     /// <summary>
     /// The constructed style sheets adopted by this shadow root (CSSOM <c>adoptedStyleSheets</c>), after its own

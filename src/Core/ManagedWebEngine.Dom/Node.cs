@@ -301,6 +301,17 @@ public abstract partial class Node : EventTarget
                     clone.AppendAttribute(attribute);
                 }
 
+                // A clonable shadow root is cloned with the host, its children always (DOM standard "clone a node").
+                if (element.ShadowRoot is { Clonable: true } shadow)
+                {
+                    var shadowClone = clone.AttachShadow(shadow.Mode, shadow.DelegatesFocus, shadow.SlotAssignment, clonable: true, shadow.Serializable);
+                    shadowClone.IsDeclarative = shadow.IsDeclarative;
+                    for (var child = shadow.FirstChild; child is not null; child = child._nextSibling)
+                    {
+                        shadowClone.InsertCore(child.CloneCore(document, deep: true), null);
+                    }
+                }
+
                 if (deep && element is TemplateElement template && clone is TemplateElement templateClone)
                 {
                     for (var child = template.Content.FirstChild; child is not null; child = child._nextSibling)
