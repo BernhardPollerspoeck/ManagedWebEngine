@@ -123,6 +123,42 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Async_functions_resume_in_the_branch_they_took_when_the_test_changed_before_the_await()
+    {
+        // Jint 4.6.2 evaluates these tests again when it resumes after an await (#1258); the realm rewrites async functions.
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                const g = {};
+                async function ifElse() { if (g.a) console.log('if WRONG'); else { g.a = true; await null; console.log('if ok'); } }
+                async function elseIf() { if (g.b === 1) console.log('else-if WRONG'); else if ((g.b = 1) /* ) */) { await null; console.log('else-if ok'); } }
+                async function loop() { let n = 0; while (!g.c) { n++; g.c = true; await null; } console.log('while ' + n); }
+                async function choose() { g.d = 1; switch (g.d) { case 1: g.d = 2; await null; console.log('switch ok'); break; case 2: console.log('switch WRONG'); } }
+                async function conditional() { g.e = false; const v = g.e ? 'WRONG' : (g.e = true, await null, 'ok'); console.log('conditional ' + v); }
+                async function logical() { g.f = 0; const v = (g.f++, g.f === 1) && await 'ok'; console.log('logical ' + v + ' ' + g.f); }
+                const arrow = async () => (g.h ? 'WRONG' : (g.h = true, await null, 'ok'));
+                (async () => {
+                  await ifElse(); await elseIf(); await loop(); await choose(); await conditional(); await logical();
+                  console.log('arrow ' + await arrow());
+                })();
+                </script>
+                <script type="module">
+                let flag = false;
+                async function inModule() { if (flag) console.log('module WRONG'); else { flag = true; await null; console.log('module ok'); } }
+                await inModule();
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["if ok", "else-if ok", "while 1", "switch ok", "conditional ok", "logical ok 1", "arrow ok", "module ok", "done"],
+            Texts(messages));
+    }
+
+    [Fact]
     public async Task Atob_and_btoa_convert_latin1_strings_with_forgiving_base64()
     {
         var site = new Site
