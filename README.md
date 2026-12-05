@@ -65,12 +65,13 @@ tests/update-readme-images.sh
 - **Networking and security:** HTTP and HTTPS on the runtime's `HttpClient`, a cookie jar (RFC 6265bis) that keeps persistent cookies across restarts in the demo window (session cookies end with the engine), an in-memory HTTP cache (RFC 9111 subset), a proxy per page; the same-origin policy, referrer policies, CORS (preflights and their cache, credentials, exposed headers), Content Security Policy (CSP Level 3), mixed content blocking and upgrading, HSTS, cross-origin isolation (`Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` with `require-corp` and `credentialless`, the CORP check of subresources, `crossOriginIsolated` in windows and workers, `SharedArrayBuffer` only in isolated pages and posted to their workers as the same memory, `Atomics.wait` refused on the window's thread), and a URL check the host plugs in (for example Safe Browsing) with a warning page.
 - **Browser identity:** the engine names itself under its own name on every request and in `navigator.userAgent`, e.g. `ManagedWebEngine/0.1 (Linux; x86_64)` or, with the host's product (`EngineServices.UserAgent`, `UserAgentOptions`), `Vandle/2 ManagedWebEngine/0.1 (Windows; x86_64)`: no Mozilla, Chrome or Safari tokens and no Client Hints. Only for sites the host puts on a page's mask list (`SetUserAgentMasks`, kept by the host after the person allowed it on the engine's warning page, `ShowUserAgentMaskWarning`) does the tab send Firefox's identity, for all its requests while it shows that site; the engine reports `UserAgentMaskRequested`, `UserAgentMaskActive` and `UserAgentMaskEnded` and draws no other UI.
 - **Storage:** `localStorage` and `sessionStorage` with storage events, `document.cookie`, IndexedDB and the Cache API; in memory, or in files per origin (the demo keeps them in its app-data folder).
-- **Accessibility:** an accessibility tree with roles (HTML-AAM, ARIA), accessible names (accname 1.2), states and bounds; the Avalonia `WebView` exposes it to screen readers.
+- **Accessibility:** an accessibility tree with roles (HTML-AAM, ARIA), accessible names (accname 1.2), states and bounds; the Avalonia and WPF `WebView`s expose it to screen readers (UI Automation, AT-SPI).
 - **Process model and sandbox:** the engine can run out of process: one renderer process per page (named pipe or Unix domain socket, frames in shared memory) and one shared network process; a crashed or hung renderer shows a crash page with Reload. Renderers are sandboxed: on Windows in an AppContainer and a job object, on Linux in their own namespaces with a seccomp-bpf filter. Site isolation puts cross-site iframes into renderer processes of their own.
 - **Tooling:** a headless host that renders pages to PNG, a Chrome DevTools Protocol (CDP) server that Playwright attaches to (`connectOverCDP`), an MCP server so AI agents can use the engine as their browser (tools: `navigate`, `screenshot`, `read_page`, `read_tree`, `click`, `focus`, `type`, `select_option`, `scroll`, `back`, `forward`, `reload`), a test browser as a web host, and the native F12 inspector with the Elements, Console, Network and Sources (JavaScript debugger with breakpoints and steps) tabs.
 - **Host core:** `WebViewCore` (`ManagedWebEngine.Host.Core`, NuGet), the framework-neutral logic of a web view (connection, frames, navigation and history, zoom, scrolling, input, crash page state, accessibility mirror), so any UI framework embeds the engine with a thin wrapper; new web view features land there.
 - **Skia host:** `ManagedWebEngine.Host.Skia` (NuGet) draws a `WebViewCore`'s frame, scrollbar and crash page into an `SKCanvas`, for custom integrations.
 - **Avalonia controls:** `WebView` (navigation, history, events, zoom, screen readers, crash page; a wrapper of `WebViewCore`, reachable as `Core`) and `DevToolsView` (the F12 inspector), both as NuGet packages, plus a demo desktop app.
+- **WPF control:** `WebView` for WPF (`ManagedWebEngine.Host.Wpf`, NuGet, Windows): the same scope as the Avalonia control (page, input with IME, scrolling, zoom, history, events, crash page, screen readers through UI Automation peers), a thin wrapper of `WebViewCore`, plus a WPF sample window. The WPF inspector comes in its own ticket.
 - **DevTools core:** the F12 inspector's logic without a UI framework (`ManagedWebEngine.Host.DevTools.Core`, NuGet): observable models and commands of the Elements, Console, Network and Sources tabs over the host messages; `DevToolsView` is a view over it, and WPF and WinForms inspectors can build on it.
 
 ## Quick start
@@ -115,6 +116,8 @@ view.ZoomFactor = 1.5;                                // 0.25 to 5
 
 More in the package README: [src/Hosts/ManagedWebEngine.Host.Avalonia/README.md](src/Hosts/ManagedWebEngine.Host.Avalonia/README.md).
 
+The WPF `WebView` (`ManagedWebEngine.Host.Wpf`, Windows) is used the same way; see [src/Hosts/ManagedWebEngine.Host.Wpf/README.md](src/Hosts/ManagedWebEngine.Host.Wpf/README.md) and the WPF sample window (`src/Hosts/ManagedWebEngine.Host.Wpf.Demo`, built for Windows as in [CLAUDE.md](CLAUDE.md#wpf-sample-window-desktop-app)).
+
 ## Architecture in a nutshell
 
 The engine's own DOM (`ManagedWebEngine.Dom`) is the core. Every other module docks onto it through a contract project (`*.Abstractions`) and has one or more implementations. `ManagedWebEngine.Core` runs the pipeline (parse, style, layout, paint) and references only the contracts; which implementation is used is decided by the host in a small composition root. Hosts talk to the engine only through asynchronous, serializable host messages, in process or across the process boundary.
@@ -131,7 +134,7 @@ flowchart LR
     Core[Core: pipeline and event loop]
     Impl["Implementations: HttpClient, Cookies, Cache, AngleSharp, Jint, HarfBuzz, Unicode, Skia, Svg, Layout, Compositor, WebGPU (wgpu), WebGL (EGL), Storage, GStreamer, Media Foundation, Security, Accessibility, Ipc, Sandbox (Windows, Linux)"]
     HostMsg[[Host messages]]
-    Hosts["Hosts: Headless and CDP, Avalonia WebView and DevTools, Demo, Web host, MCP"]
+    Hosts["Hosts: Headless and CDP, Avalonia WebView and DevTools, WPF WebView, Demos, Web host, MCP"]
 
     Contracts --> Dom
     Core --> Contracts
