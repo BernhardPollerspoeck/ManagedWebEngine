@@ -7,28 +7,42 @@ namespace ManagedWebEngine.Html.AngleSharp;
 /// <summary>One depth-first walk over an AngleSharp tree, creating our nodes through the public DOM API.</summary>
 internal static class DomConverter
 {
-    public static void CopyChildren(AsDom.INode source, Node target)
+    public static void CopyChildren(AsDom.INode source, Node target, DeclarativeShadowRoots? shadowRoots = null)
     {
         var document = target as Document ?? target.NodeDocument;
         foreach (var child in source.ChildNodes)
         {
-            CopyNode(child, target, document);
+            CopyNode(child, target, document, shadowRoots);
         }
     }
 
-    public static void CopyNode(AsDom.INode source, Node parent, Document document)
+    public static void CopyNode(AsDom.INode source, Node parent, Document document, DeclarativeShadowRoots? shadowRoots = null)
     {
         switch (source)
         {
             case AsDom.IElement element:
+                if (shadowRoots is { FromTemplates: true } && element is IHtmlTemplateElement declarative && parent is Element host
+                    && AttachDeclarative(host, element) is { } attached)
+                {
+                    // The fragment parser's declarative shadow root: the template's content becomes the root's children, the
+                    // template itself is not inserted (HTML 13.2.6.4.4, "in head", a template start tag).
+                    CopyChildren(declarative.Content, attached, shadowRoots);
+                    break;
+                }
+
                 var copy = CreateElement(element, document);
                 parent.AppendChild(copy);
                 if (element is IHtmlTemplateElement template && copy is TemplateElement templateCopy)
                 {
-                    CopyChildren(template.Content, templateCopy.Content);
+                    CopyChildren(template.Content, templateCopy.Content, shadowRoots);
                 }
 
-                CopyChildren(element, copy);
+                if (element.ShadowRoot is { } shadow)
+                {
+                    CopyShadowRoot(element, shadow, copy, document, shadowRoots);
+                }
+
+                CopyChildren(element, copy, shadowRoots);
                 break;
             case AsDom.IText text:
                 parent.AppendChild(document.CreateTextNode(text.Data));
@@ -40,6 +54,45 @@ internal static class DomConverter
                 parent.AppendChild(document.CreateDocumentType(
                     doctype.Name ?? string.Empty, doctype.PublicIdentifier ?? string.Empty, doctype.SystemIdentifier ?? string.Empty));
                 break;
+        }
+    }
+
+    /// <summary>The shadow root mode of a <c>shadowrootmode</c> value (ASCII case-insensitive), null for any other value.</summary>
+    internal static ShadowRootMode? ParseMode(string? value) =>
+        string.Equals(value, "open", StringComparison.OrdinalIgnoreCase) ? ShadowRootMode.Open
+        : string.Equals(value, "closed", StringComparison.OrdinalIgnoreCase) ? ShadowRootMode.Closed
+        : null;
+
+    private static ShadowRoot? AttachDeclarative(Element host, AsDom.IElement template) =>
+        ParseMode(template.GetAttribute("shadowrootmode")) is { } mode
+            ? host.AttachDeclarativeShadow(mode, template.HasAttribute("shadowrootdelegatesfocus"),
+                template.HasAttribute("shadowrootclonable"), template.HasAttribute("shadowrootserializable"))
+            : null;
+
+    // AngleSharp's document parse attaches declarative shadow roots itself and drops the template; its flags come from the
+    // template the parse recorded for the host. Where our DOM cannot host the root, it stays an ordinary template.
+    private static void CopyShadowRoot(AsDom.IElement element, AsDom.IShadowRoot shadow, Element copy, Document document, DeclarativeShadowRoots? shadowRoots)
+    {
+        var template = shadowRoots?.TemplateOf(element);
+        var root = template is not null
+            ? AttachDeclarative(copy, template)
+            : copy.AttachDeclarativeShadow(shadow.Mode == AsDom.ShadowRootMode.Closed ? ShadowRootMode.Closed : ShadowRootMode.Open, false, false, false);
+        if (root is not null)
+        {
+            CopyChildren(shadow, root, shadowRoots);
+            return;
+        }
+
+        var fallback = template is not null ? CreateElement(template, document) : document.CreateElement("template");
+        if (template is null)
+        {
+            fallback.SetAttribute("shadowrootmode", shadow.Mode == AsDom.ShadowRootMode.Closed ? "closed" : "open");
+        }
+
+        copy.AppendChild(fallback);
+        if (fallback is TemplateElement fallbackTemplate)
+        {
+            CopyChildren(shadow, fallbackTemplate.Content, shadowRoots);
         }
     }
 
