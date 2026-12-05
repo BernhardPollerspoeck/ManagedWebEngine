@@ -86,7 +86,21 @@ internal sealed class CdpBrowser : IAsyncDisposable
         }
 
         attaching.ForEach(client => client.AttachSession(target));
-        await target.StartNavigationAsync(url).ConfigureAwait(false);
+        var (_, committed) = await target.StartNavigationAsync(url).ConfigureAwait(false);
+        if (url == "about:blank")
+        {
+            // As in Chrome, a new target answers with its empty document in place, so a navigation the client starts right
+            // after it is not interrupted by the late commit of about:blank.
+            try
+            {
+                await committed.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // An engine that does not answer: the target is there all the same.
+            }
+        }
+
         return target;
     }
 
