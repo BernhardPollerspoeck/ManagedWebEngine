@@ -805,6 +805,73 @@ public abstract class ScriptEngineContract
         Assert.Equal([expected, "4 36"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
+    // Script dialogs (#1271): IScriptHost.ShowDialog, ScriptDialogKind, ScriptDialogAnswer and beforeunload.
+
+    [Fact]
+    public void Alert_confirm_and_prompt_ask_the_host_and_return_its_answer()
+    {
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+        var answers = new Queue<ScriptDialogAnswer>([new(true, null), new(true, null), new(false, null), new(true, "Bob"), new(false, "ignored"),
+            new(true, null)]);
+        host.AnswerDialog = (_, _, _) => answers.Dequeue();
+
+        var result = realm.Evaluate(new ScriptSource("""
+            console.log(String(alert('Hi')));
+            console.log(confirm('Sure?'), confirm('Really?'));
+            console.log(prompt('Name?', 'Ann'), prompt('Again?'), JSON.stringify(prompt()));
+            console.log(String(print()), typeof print);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([
+            (ScriptDialogKind.Alert, "Hi", (string?)null), (ScriptDialogKind.Confirm, "Sure?", null), (ScriptDialogKind.Confirm, "Really?", null),
+            (ScriptDialogKind.Prompt, "Name?", "Ann"), (ScriptDialogKind.Prompt, "Again?", ""), (ScriptDialogKind.Prompt, "", ""),
+        ], host.Dialogs);
+        // An accepted prompt without text returns an empty string; print shows no dialog.
+        Assert.Equal(["undefined", "true false", "Bob null \"\"", "undefined function"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void A_worker_has_no_dialogs_and_no_beforeunload()
+    {
+        using var realm = IsolationRealm(isolated: false, window: false, out var host);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            console.log(typeof alert, typeof confirm, typeof prompt, typeof print, typeof BeforeUnloadEvent, 'onbeforeunload' in self);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["undefined undefined undefined undefined undefined false"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+        Assert.Empty(host.Dialogs);
+    }
+
+    [Theory]
+    [InlineData("onbeforeunload = () => 'Unsaved changes';", true, "Unsaved changes")]
+    [InlineData("onbeforeunload = () => undefined;", false, "")]
+    [InlineData("onbeforeunload = () => null;", false, "")]
+    [InlineData("addEventListener('beforeunload', e => { e.returnValue = 'kept'; });", false, "kept")]
+    [InlineData("addEventListener('beforeunload', e => e.preventDefault());", true, "")]
+    [InlineData("document.body.setAttribute('onbeforeunload', 'return 1');", true, "1")]
+    public void Beforeunload_handlers_cancel_the_event_and_set_its_return_value(string script, bool canceled, string returnValue)
+    {
+        var document = DocumentWithBody();
+        var (realm, host) = CreateRealm(document: document);
+        var result = realm.Evaluate(new ScriptSource(script + """
+
+            addEventListener('beforeunload', e => console.log(e instanceof BeforeUnloadEvent, e.cancelable, typeof e.returnValue));
+            """, PageUrl));
+        Assert.True(result.Succeeded, result.Error?.Message);
+
+        var @event = new BeforeUnloadEvent("beforeunload") { Cancelable = true, IsTrusted = true };
+        document.DefaultView!.DispatchEvent(@event);
+
+        Assert.Equal((canceled, returnValue), (@event.DefaultPrevented, @event.ReturnValue));
+        Assert.Equal(["true true string"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+        Assert.Empty(host.Dialogs);
+    }
+
     // Cross-origin isolation (#1256): ScriptRealmOptions.CrossOriginIsolated and ClonedArrayBuffer.Shared.
 
     /// <summary>A window realm (with a document) or a worker realm, isolated or not.</summary>
@@ -879,6 +946,25 @@ public abstract class ScriptEngineContract
         document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
         host = new RecordingHost { Document = document };
         return CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host) { Document = document });
+    }
+
+    [Fact]
+    public void Create_object_url_hands_a_blobs_bytes_and_type_to_the_host_and_revoke_passes_the_url_on()
+    {
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const url = URL.createObjectURL(new Blob(['h', new Uint8Array([0xE9, 0])], { type: 'Text/CSV' }));
+            URL.revokeObjectURL(url);
+            let refused = '';
+            try { URL.createObjectURL('text'); } catch (e) { refused = e.name; }
+            console.log(url, refused);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.StartsWith("Log blob:test/1 TypeError @", Assert.Single(host.Console));
+        Assert.Equal([(byte)'h', 0xE9, 0], host.Blobs[0].Bytes);
+        Assert.Equal("text/csv", host.Blobs[0].Type);
+        Assert.Equal(["blob:test/1"], host.Revoked);
     }
 
     [Fact]
@@ -1368,6 +1454,17 @@ public abstract class ScriptEngineContract
     {
         public List<string> Console { get; } = [];
 
+        /// <summary>The dialogs scripts asked for (#1271), answered by <see cref="AnswerDialog"/> (else the defaults).</summary>
+        public List<(ScriptDialogKind Kind, string Message, string? DefaultText)> Dialogs { get; } = [];
+
+        public Func<ScriptDialogKind, string, string?, ScriptDialogAnswer>? AnswerDialog { get; set; }
+
+        public ScriptDialogAnswer ShowDialog(ScriptDialogKind kind, string message, string? defaultText)
+        {
+            Dialogs.Add((kind, message, defaultText));
+            return AnswerDialog?.Invoke(kind, message, defaultText) ?? new ScriptDialogAnswer(kind == ScriptDialogKind.Alert, null);
+        }
+
         /// <summary>Set: the realm must refuse to compile strings with this message (CheckStringCompilation).</summary>
         public string? CompilationRefusal { get; set; }
 
@@ -1435,6 +1532,18 @@ public abstract class ScriptEngineContract
         public ScriptSource? ImportScript(string url) => Imports.TryGetValue(url, out var text) ? new ScriptSource(text, url) : null;
 
         public bool WorkerClosed { get; private set; }
+
+        public List<(byte[] Bytes, string Type)> Blobs { get; } = [];
+
+        public List<string> Revoked { get; } = [];
+
+        public string CreateBlobUrl(byte[] bytes, string type)
+        {
+            Blobs.Add((bytes, type));
+            return $"blob:test/{Blobs.Count}";
+        }
+
+        public void RevokeObjectUrl(string url) => Revoked.Add(url);
 
         public void CloseWorker() => WorkerClosed = true;
 

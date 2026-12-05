@@ -48,6 +48,7 @@ public class EndToEndTests : IDisposable
         ["/red-40x30.png"] = ("image/png", SolidPng(40, 30, r: 255, g: 0, b: 0)),
         ["/green-10x10.png"] = ("image/png", SolidPng(10, 10, r: 0, g: 160, b: 0)),
         ["/document.pdf"] = ("application/pdf", Encoding.ASCII.GetBytes("%PDF-1.4")),
+        ["/data.json"] = ("application/json", Encoding.UTF8.GetBytes("{\"a\":1}")),
         ["/tall.html"] = ("text/html", Encoding.UTF8.GetBytes(
             "<html><body style=\"margin:0\"><div style=\"height:2000px;background-color:#00ff00\"></div></body></html>")),
     };
@@ -325,6 +326,26 @@ public class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task Script_dialogs_get_the_defaults_and_are_printed_with_the_console()
+    {
+        var page = Path.Combine(_folder, "dialogs.html");
+        await File.WriteAllTextAsync(page, """
+            <p>text</p><script>alert('Hi'); console.log('confirm ' + confirm('Sure?') + ' prompt ' + prompt('Name?', 'Ann'));</script>
+            """, TestContext.Current.CancellationToken);
+        var output = Path.Combine(_folder, "out", "dialogs.png");
+        var lines = new List<string>();
+
+        var result = await HeadlessRenderer.RenderToPngAsync(new Uri(page).AbsoluteUri, 160, 120, 1, false, output,
+            TestContext.Current.CancellationToken, message => lines.Add(ConsoleLine.Format(message)), outOfProcess: OutOfProcess,
+            dialog: request => lines.Add(ConsoleLine.Format(request)));
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal(["[dialog.alert] Hi (null) -> ok", "[dialog.confirm] Sure? (null) -> false", "[dialog.prompt] Name? (null) -> null"],
+            lines.Take(3));
+        Assert.StartsWith("[console.log] confirm false prompt null", lines[3], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Module_scripts_run_from_a_local_http_server_without_the_old_module_warning()
     {
         var js = "text/javascript";
@@ -379,17 +400,32 @@ public class EndToEndTests : IDisposable
         await using var server = LocalServer.Start(Files());
         var output = Path.Combine(_folder, "error.png");
 
-        var result = await Render(server.Url("/document.pdf"), 800, 400, 1, fullPage: false, output,
+        // JSON is shown by browsers, not downloaded (#1272), but the engine cannot show it yet: its error page.
+        var result = await Render(server.Url("/data.json"), 800, 400, 1, fullPage: false, output,
             TestContext.Current.CancellationToken);
 
         Assert.False(result.Succeeded);
-        Assert.Contains("application/pdf", result.Error);
+        Assert.Contains("application/json", result.Error);
         Assert.True(result.PngWritten);
         // The error page: a white box 640 px wide, centred 64 px below the top, with a red top border on a grey page.
         var png = PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken));
         png.AssertColor(400, 66, 0xB9, 0x1C, 0x1C);   // red top border of the box
         png.AssertColor(40, 100, 0xF4, 0xF4, 0xF5);   // grey page beside the box
         png.AssertColor(700, 200, 0xFF, 0xFF, 0xFF);  // inside the white box, right of the text
+    }
+
+    [Fact]
+    public async Task A_pdf_is_a_download_that_render_reports_without_writing_a_png()
+    {
+        await using var server = LocalServer.Start(Files());
+        var output = Path.Combine(_folder, "download.png");
+
+        var result = await Render(server.Url("/document.pdf"), 800, 400, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal("the URL is a download (document.pdf, application/pdf).", result.Error);
+        Assert.False(result.PngWritten);
+        Assert.False(File.Exists(output));
     }
 
     [Fact]

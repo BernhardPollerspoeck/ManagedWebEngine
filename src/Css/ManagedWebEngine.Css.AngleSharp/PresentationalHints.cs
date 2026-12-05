@@ -14,15 +14,35 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// </summary>
 internal static class PresentationalHints
 {
+    // The presentation attributes of SVG elements that inline SVG's serialisation writes back (SVG 2 §6.6, ticket #1267).
+    private static readonly string[] SvgPresentationAttributes =
+    [
+        "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "opacity", "fill-opacity",
+        "stroke-opacity", "fill-rule", "display", "visibility", "color",
+    ];
+
     public static DeclarationBlock? Of(Element element, ICssParser parser, StyleEnvironment environment)
     {
-        if (!element.IsHtml)
+        var css = new StringBuilder();
+        if (element.NamespaceUri == Namespaces.Svg)
+        {
+            // Presentation attributes are author-level declarations below every author rule (SVG 2 §6.6); a value that
+            // could end the declaration is ignored.
+            foreach (var name in SvgPresentationAttributes)
+            {
+                if (element.GetAttribute(name) is { Length: > 0 } value && value.AsSpan().IndexOfAny(";{}!") < 0)
+                {
+                    css.Append(name).Append(':').Append(value).Append(';');
+                }
+            }
+        }
+
+        if (!element.IsHtml && css.Length == 0)
         {
             return null;
         }
 
-        var css = new StringBuilder();
-        switch (element.LocalName)
+        switch (element.IsHtml ? element.LocalName : null)
         {
             case "body":
                 Color(css, "background-color", element.GetAttribute("bgcolor"), parser);

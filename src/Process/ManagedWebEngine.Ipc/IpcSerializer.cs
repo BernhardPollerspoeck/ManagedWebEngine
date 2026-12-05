@@ -14,25 +14,26 @@ public static class IpcSerializer
 {
     private static readonly Type[] HostMessageTypes =
     [
-        typeof(CreatePage), typeof(SetProxy), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
+        typeof(CreatePage), typeof(DeclineNewWindow), typeof(SetProxy), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
         typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
-        typeof(PerformAccessibilityAction), typeof(SelectOptions), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
+        typeof(PerformAccessibilityAction), typeof(SelectOptions), typeof(FilesChosen), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
         typeof(EvaluateScript), typeof(CallScriptFunction), typeof(GetRemoteProperties), typeof(ReleaseRemoteObjects), typeof(SetInitScripts),
         typeof(ContinueToUnsafeUrl), typeof(SetUserAgentMasks), typeof(SetUserAgentMaskTest), typeof(ShowUserAgentMaskWarning),
         typeof(SetNetworkEnabled), typeof(GetResponseBody),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
-        typeof(ResumeScript), typeof(EvaluateOnCallFrame),
+        typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
+        typeof(AcceptDownload), typeof(CancelDownload),
     ];
 
     private static readonly Type[] EngineMessageTypes =
     [
         typeof(PageCreated), typeof(NavigationStarted), typeof(NavigationCommitted), typeof(NavigationFailed), typeof(LoadStateChanged),
         typeof(TitleChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
-        typeof(LinkClicked), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
-        typeof(AccessibilityTreeChanged), typeof(OptionsSelected), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
+        typeof(LinkClicked), typeof(NewWindowRequested), typeof(WindowCloseRequested), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
+        typeof(AccessibilityTreeChanged), typeof(OptionsSelected), typeof(FilePickerRequested), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
         typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
         typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
@@ -40,7 +41,9 @@ public static class IpcSerializer
         typeof(UserAgentMaskRequested), typeof(UserAgentMaskActive), typeof(UserAgentMaskEnded),
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
         typeof(ResponseBody), typeof(MediaFullscreenRequested),
-        typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed),
+        typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
+        typeof(CloseAllowed), typeof(CloseCancelled),
+        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -93,6 +96,9 @@ public static class IpcSerializer
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(HostMessage))]
 [JsonSerializable(typeof(CreatePage))]
+[JsonSerializable(typeof(DeclineNewWindow))]
+[JsonSerializable(typeof(NewWindowRequested))]
+[JsonSerializable(typeof(WindowCloseRequested))]
 [JsonSerializable(typeof(SetProxy))]
 [JsonSerializable(typeof(ClosePage))]
 [JsonSerializable(typeof(Navigate))]
@@ -119,6 +125,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(GetAccessibilityTree))]
 [JsonSerializable(typeof(PerformAccessibilityAction))]
 [JsonSerializable(typeof(SelectOptions))]
+[JsonSerializable(typeof(FilesChosen))]
 [JsonSerializable(typeof(SetInspectorEnabled))]
 [JsonSerializable(typeof(GetDomChildren))]
 [JsonSerializable(typeof(GetNodeStyles))]
@@ -130,7 +137,12 @@ public static class IpcSerializer
 [JsonSerializable(typeof(HangForTest))]
 [JsonSerializable(typeof(ProbeSandboxForTest))]
 [JsonSerializable(typeof(SandboxProbeForTest))]
+[JsonSerializable(typeof(AcceptDownload))]
+[JsonSerializable(typeof(CancelDownload))]
 [JsonSerializable(typeof(EngineMessage))]
+[JsonSerializable(typeof(DownloadStarted))]
+[JsonSerializable(typeof(DownloadData))]
+[JsonSerializable(typeof(DownloadFinished))]
 [JsonSerializable(typeof(PageCreated))]
 [JsonSerializable(typeof(NavigationStarted))]
 [JsonSerializable(typeof(NavigationCommitted))]
@@ -154,6 +166,11 @@ public static class IpcSerializer
 [JsonSerializable(typeof(UserAgentMaskEnded))]
 [JsonSerializable(typeof(UserAgentOptions))]
 [JsonSerializable(typeof(NavigationRequested))]
+[JsonSerializable(typeof(JavaScriptDialogRequested))]
+[JsonSerializable(typeof(JavaScriptDialogClosed))]
+[JsonSerializable(typeof(RequestClose))]
+[JsonSerializable(typeof(CloseAllowed))]
+[JsonSerializable(typeof(CloseCancelled))]
 [JsonSerializable(typeof(HistoryEntryChanged))]
 [JsonSerializable(typeof(HistoryTraversalRequested))]
 [JsonSerializable(typeof(PageText))]
@@ -181,6 +198,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(AccessibilityTree))]
 [JsonSerializable(typeof(AccessibilityTreeChanged))]
 [JsonSerializable(typeof(OptionsSelected))]
+[JsonSerializable(typeof(FilePickerRequested))]
 [JsonSerializable(typeof(EngineFault))]
 [JsonSerializable(typeof(ConsoleMessage))]
 [JsonSerializable(typeof(DomChildren))]

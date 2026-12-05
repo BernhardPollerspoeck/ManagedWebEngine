@@ -3,7 +3,13 @@
     <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Web\ManagedWebEngine.Host.Web.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Playwright for .NET (Apache-2.0), as in the Cdp tests: the client page in the Chromium Playwright installed, if any (ClientScreenshotTests). -->
+    <PackageReference Include="Microsoft.Playwright" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="..\ManagedWebEngine.Host.Headless.Tests\PngReader.cs" Link="PngReader.cs" />
+    <!-- The local HTTP server of the mask tests (UserAgentMaskTests.cs): the mask list is by site, so the pages come over http. -->
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
     <None Include="Pages\*" CopyToOutputDirectory="PreserveNewest" LinkBase="Pages" />
   </ItemGroup>
 </Project>

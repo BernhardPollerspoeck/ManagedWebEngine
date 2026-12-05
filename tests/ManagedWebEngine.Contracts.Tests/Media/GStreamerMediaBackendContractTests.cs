@@ -31,6 +31,10 @@ public sealed class GStreamerMediaBackendContractTests : MediaBackendContract
         "videotestsrc num-buffers=20 pattern=red ! video/x-raw,width=64,height=48,framerate=10/1 ! jpegenc ! qtmux fragment-duration=1000",
         "mov")));
 
+    // EME (#1206): the fragmented clip, encrypted at test time with own code, decrypted with Clear Key, plays through MSE.
+    [Fact]
+    public Task Encrypted_segments_play_after_clear_key_decryption() => EncryptedSegmentsPlayAfterClearKeyDecryptionAsync();
+
     protected override (string MimeType, byte[] Init, byte[] First, byte[] Second, MediaSize Size, double Duration) Segments() =>
         ("video/mp4", Fragmented.Value.Init, Fragmented.Value.First, Fragmented.Value.Second, new MediaSize(64, 48), 2);
 

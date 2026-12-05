@@ -71,6 +71,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _id = id;
         ServiceWorkers = serviceWorkers;
         Debugging = new DebugHost(this);
+        ScriptDialogs = new ScriptDialogHost(this);
         Proxy = ToProxyRoute(proxy);
         Services = services;
         _connection = connection;
@@ -79,16 +80,23 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         DeviceScale = deviceScale;
         _fonts = services.Fonts.CreatePageFonts();
         _shaper = services.Shaper(_fonts);
-        Images = new ImageCache(_fonts);
+        Images = new ImageCache(_fonts, services.VectorImages);
         Canvases = new CanvasElements(Images, services.Canvas, services.WebGl, _fonts, _shaper, services.Gpu);
         Media = new MediaElements(this, services.Media);
         LayoutEngine = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, Images,
             services.FormattingContexts) { BidiResolver = services.BidiResolver, Frames = this, Media = Media });
         Network = new NetworkLog(id, connection.Publish);
+        Downloads = new PageDownloads(id, connection.Publish);
         _top = new BrowsingContext(this, null, null) { Viewport = Viewport };
     }
 
     public PageId Id => _id;
+
+    /// <summary>The page's downloads (#1272): reported to the host, sent once it accepts.</summary>
+    internal PageDownloads Downloads { get; }
+
+    /// <summary>The blob URLs of the page's documents and workers (#1272, <c>URL.createObjectURL</c>).</summary>
+    internal BlobUrls BlobUrls { get; } = new();
 
     /// <summary>The engine's web storage: its localStorage areas and the pages that get storage events (#1195).</summary>
     internal WebStorage Storage { get; }
@@ -291,12 +299,22 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void Key(KeyInput key)
     {
+        if (key.Action == KeyAction.Down)
+        {
+            NoteUserActivation();
+        }
+
         if (ToFocusedRemoteFrame(key))
         {
             return;
         }
 
         var context = _focusedContext ?? _top;
+        if (key.Action == KeyAction.Down && key.Key is not ("Escape" or "Shift" or "Control" or "Alt" or "Meta"))
+        {
+            Activate();
+        }
+
         if (!FireKey(context, key) || EscapeKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
         {
             return;
@@ -493,6 +511,11 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void Pointer(PointerInput pointer)
     {
+        if (pointer.Action == PointerAction.Down)
+        {
+            NoteUserActivation();
+        }
+
         if (InspectPointer(pointer))
         {
             return;
@@ -525,6 +548,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         var (context, target) = path.Count > 0 ? (path[^1].Context, path[^1].Node) : (_top, null);
+        if (pointer.Action == PointerAction.Down)
+        {
+            // A press is an activation-triggering input event (HTML, user activation): window.open may open a popup now.
+            Activate();
+        }
+
         if (pointer.Action == PointerAction.Down && pointer.Button == MouseButton.Left && ScrollbarPress(context, target, pointer.X, pointer.Y))
         {
             return;
@@ -709,10 +738,30 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
-        var target = LinkElement(node)?.GetAttribute("target")?.Trim().ToLowerInvariant();
+        var link = LinkElement(node);
+        // <a download[=name]> (#1272): same-origin, data: and blob: URLs are saved, not shown; cross-origin ones navigate.
+        if (link is { } anchor && anchor.HasAttribute("download") && context.Document is { } document
+            && Url.TryParse(url, null, out var downloadUrl) && BrowsingContext.DownloadsInPlace(document, downloadUrl!))
+        {
+            _ = context.DownloadLinkAsync(downloadUrl!, anchor.GetAttribute("download"));
+            return;
+        }
+
+        var name = (link?.GetAttribute("target") ?? BaseTarget(context))?.Trim() ?? string.Empty;
+        var target = name.ToLowerInvariant();
+        if (target is not ("" or "_self" or "_parent" or "_top"))
+        {
+            // Another window (#1270): a target=_blank link opens without opener unless rel=opener (HTML, "follow the hyperlink").
+            var rel = (link?.GetAttribute("rel") ?? string.Empty).ToLowerInvariant().Split([' ', '\t', '\n', '\f', '\r'],
+                StringSplitOptions.RemoveEmptyEntries);
+            var noOpener = rel.Contains("noopener") || rel.Contains("noreferrer") || (target == "_blank" && !rel.Contains("opener"));
+            OpenWindow(url, name, noOpener, default, context.Document?.Url.Href ?? string.Empty);
+            return;
+        }
+
         var destination = context.IsTop ? null : target switch
         {
-            null or "" or "_self" => context,
+            "" or "_self" => context,
             "_parent" => context.Parent!.IsTop ? null : context.Parent,
             _ => null,
         };
@@ -724,6 +773,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
         destination.Navigate(default, url, revalidate: false);
     }
+
+    /// <summary>The target of the document's first <c>&lt;base target&gt;</c> (the default target of its links and forms); null for none.</summary>
+    internal static string? BaseTarget(BrowsingContext context) =>
+        context.Document is { } document
+            ? FormValidation.Descendants(document)
+                .FirstOrDefault(element => element is { IsHtml: true, LocalName: HtmlNames.Base } && element.HasAttribute("target"))
+                ?.GetAttribute("target")
+            : null;
 
     /// <summary>
     /// The URL of the link that contains <paramref name="node"/>: the href of its nearest <c>&lt;a href&gt;</c> (or
@@ -878,17 +935,39 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         };
 
-    /// <summary>Starts a navigation; <paramref name="request"/> carries the method and body of a POST (null: GET).</summary>
-    public void Navigate(NavigationId navigation, string url, DocumentRequest? request = null) =>
-        Navigate(navigation, url, revalidate: false, request);
+    /// <summary>
+    /// Starts a navigation; <paramref name="request"/> carries the method and body of a POST (null: GET). The shown document's
+    /// <c>beforeunload</c> may keep it (<see cref="MayLeave"/>): the navigation then fails as cancelled before it started.
+    /// </summary>
+    public void Navigate(NavigationId navigation, string url, DocumentRequest? request = null)
+    {
+        if (!MayLeave())
+        {
+            Publish(new NavigationFailed(_id, navigation, url, NavigationError.Cancelled, StayMessage));
+            return;
+        }
 
-    /// <summary>Navigates to the current URL again; its loads revalidate what the HTTP cache holds, and a POST is sent again.</summary>
+        Navigate(navigation, url, revalidate: false, request);
+    }
+
+    /// <summary>
+    /// Navigates to the current URL again; its loads revalidate what the HTTP cache holds, and a POST is sent again. The shown
+    /// document's <c>beforeunload</c> may keep it, as for <see cref="Navigate(NavigationId, string, DocumentRequest?)"/>.
+    /// </summary>
     public void Reload(NavigationId navigation)
     {
-        if (_top.CurrentUrl is { } url)
+        if (_top.CurrentUrl is not { } url)
         {
-            Navigate(navigation, url, revalidate: true, _top.CurrentRequest);
+            return;
         }
+
+        if (!MayLeave())
+        {
+            Publish(new NavigationFailed(_id, navigation, url, NavigationError.Cancelled, StayMessage));
+            return;
+        }
+
+        Navigate(navigation, url, revalidate: true, _top.CurrentRequest);
     }
 
     private void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request)
@@ -1259,6 +1338,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     public void Dispose()
     {
         Storage.Remove(this);
+        Downloads.CancelAll();
         _top.Dispose();
         Canvases.Dispose();
         Media.Clear();

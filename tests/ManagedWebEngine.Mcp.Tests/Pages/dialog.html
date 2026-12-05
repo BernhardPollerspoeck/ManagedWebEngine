@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Dialog page</title>
+<style>
+  body { margin: 0; font-family: sans-serif; font-size: 16px; }
+  button { position: absolute; left: 0; top: 0; width: 200px; height: 60px; }
+  p { margin-top: 80px; }
+</style>
+</head>
+<body>
+<button id="ask">Ask</button>
+<p id="out">Nobody yet</p>
+<script>
+  let edited = false;
+  document.getElementById('ask').addEventListener('click', () => {
+    edited = true;
+    document.getElementById('out').textContent = 'Hello ' + prompt('Your name?', 'Ann');
+  });
+  addEventListener('beforeunload', e => { if (edited) e.preventDefault(); });
+</script>
+</body>
+</html>

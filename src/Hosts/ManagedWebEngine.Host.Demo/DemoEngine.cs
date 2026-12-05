@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ManagedWebEngine.Compositor;
 using ManagedWebEngine.Core;
 using ManagedWebEngine.Css.AngleSharp;
@@ -36,18 +37,69 @@ namespace ManagedWebEngine.Host.Demo;
 /// </summary>
 internal static class DemoEngine
 {
-    /// <summary>How the demo's engines name themselves (#1274): the engine's own identity, in process and out of process.</summary>
+    /// <summary>
+    /// How the demo's engines name themselves (#1274): the engine's own identity, in process and out of process. No host
+    /// product: the demo's name ("ManagedWebEngine Demo") is no product token, and the engine token names the engine already.
+    /// </summary>
     public static UserAgentOptions UserAgent { get; } = new();
+
+    /// <summary>The demo's mask list (#1275): the sites the person confirmed to get the Firefox identity, as a JSON array.</summary>
+    public static string UserAgentMasksFile { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "UserAgentMasks.json");
+
+    private static readonly Lock UserAgentMasksFileLock = new();
+
+    /// <summary>
+    /// Fills <paramref name="masks"/> from <paramref name="file"/> (if there is one) and writes the file on every change of the
+    /// list, so a confirmed site stays masked after a restart. A file that cannot be read or written is logged; the list then
+    /// stays in memory.
+    /// </summary>
+    public static void KeepUserAgentMasks(UserAgentMaskList masks, string file)
+    {
+        try
+        {
+            if (File.Exists(file) && JsonSerializer.Deserialize<string[]>(File.ReadAllText(file)) is { } sites)
+            {
+                foreach (var site in sites)
+                {
+                    masks.Add(site);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            DemoLog.Error($"The mask list {file} could not be read.", exception);
+        }
+
+        masks.Changed += (_, _) =>
+        {
+            try
+            {
+                lock (UserAgentMasksFileLock)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                    File.WriteAllText(file, JsonSerializer.Serialize(masks.Sites));
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                DemoLog.Error($"The mask list {file} could not be written.", exception);
+            }
+        };
+    }
 
     /// <summary>
     /// Starts an in-process engine with the first implementations of every contract and the system fonts. <paramref name="urlCheck"/>
     /// is the host's URL check (a web view's <c>UrlCheck</c>); the repository has none, so the demo starts without one.
     /// </summary>
-    public static IEngineConnection Start(IUrlCheck? urlCheck = null)
+    public static IEngineConnection Start(IUrlCheck? urlCheck = null) => InProcessEngine.Start(Services(urlCheck));
+
+    /// <summary>The services of <see cref="Start"/>; the screenshot tests swap single ones (e.g. the media backend).</summary>
+    internal static EngineServices Services(IUrlCheck? urlCheck = null)
     {
         var fonts = new HarfBuzzFontSystem();
         var paint = new SkiaPaintBackend();
-        return InProcessEngine.Start(new EngineServices
+        return new EngineServices
         {
             Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
             WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
@@ -82,9 +134,10 @@ internal static class DemoEngine
             // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
             // it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
+            KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             Script = new JintScriptEngine(),
             UrlCheck = urlCheck,
-        });
+        };
     }
 
     /// <summary>

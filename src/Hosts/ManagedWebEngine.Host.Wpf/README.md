@@ -1,0 +1,32 @@
+# ManagedWebEngine.Host.Wpf
+
+A WPF control that shows a web page rendered by [ManagedWebEngine](https://github.com/BernhardPollerspoeck/ManagedWebEngine), an embeddable browser engine in managed .NET. Windows only (`net11.0-windows`).
+
+`WebView` is the WPF wrapper of the framework-neutral core `WebViewCore` (`ManagedWebEngine.Host.Core`): the core holds the logic (connection, navigation and history, zoom, scrolling, crash state, accessibility mirror), the control maps WPF's input onto it, draws its frames, scrollbar and crash page and maps its accessibility mirror onto UI Automation peers. The control's properties, methods and events forward to the core; `Core` gives the core itself, where new features (popups, dialogs, downloads, file upload, ...) appear first and only.
+
+`WebView` contains no engine: the host creates one and passes its `IEngineConnection` (from `ManagedWebEngine.Host.Abstractions`).
+
+```csharp
+var view = new WebView { Connection = connection };   // set before the view is loaded
+view.Navigate("https://example.com/");
+view.LinkClicked += (_, e) => { /* e.Handled = true to open e.Url elsewhere */ };
+view.ZoomFactor = 1.5;                                // 0.25 to 5
+view.Core.CursorChanged += (_, _) => { };              // the core: every feature, also those the view does not forward
+```
+
+- Properties (dependency properties, bindable): `Source` (the current URL; setting it navigates), `ZoomFactor`, and read-only `Title`, `IsLoading`, `CanGoBack`, `CanGoForward`, `IsCrashed`.
+- Methods: `Navigate(url)`, `GoBack()`, `GoForward()`, `Reload()`, `Stop()`. URLs are sent as they are: the host normalises typed addresses.
+- Events: `NavigationStarted`, `NavigationCommitted`, `NavigationFailed`, `TitleChanged`, `LinkClicked` (set `Handled` and the view does not navigate), `UnsafeUrlContinueRequested`, `Error`, `Crashed`, `ConsoleMessageReceived`, `EngineMessageReceived` (every engine message of the view's page, for other parts on the same page such as an inspector).
+- Frames: copied into a `WriteableBitmap` (BGRA, premultiplied) at the window's device scale; per-monitor DPI changes (`OnDpiChanged`) resize the page in device pixels. Zoom scales the device scale the view sends to the engine; the scroll position is kept proportionally.
+- Input: mouse buttons, moves and leave, the wheel (120 per notch, one line), the keys the engine handles (arrows, Page Up/Down, Home, End, Space, Tab, Enter, Backspace, Delete, Ctrl+A/C/V/X), and text input. Space goes to the engine as a key but stays unhandled in WPF, so WPF still turns it into text input and a focused text field of the page gets the space. The IME is enabled on the page surface: WPF's text composition shows the composition in the input method's window and the committed text goes to the page's focused field (`TextInput`). On Ctrl+V the control reads the clipboard and sends the text as `PasteText`; the engine's copies go to the clipboard.
+- Cursor: the page's CSS cursor as the nearest WPF standard cursor. The vertical scrollbar is a WPF `ScrollBar` fed from the core's scrollbar geometry.
+- With a renderer process per page (`RendererProcessManager` of `ManagedWebEngine.Ipc`), a crashed or hung page shows a crash page over the view with a Reload button.
+- The view reads the connection's messages while it is loaded (`Loaded` to `Unloaded`), on the UI thread; one view per connection.
+
+## Screen readers
+
+`WebView` exposes the page to Narrator and NVDA through UI Automation peers. When an automation client first reaches the view, the core asks the engine for the page's accessibility tree and from then on applies every change; without a screen reader nothing is requested.
+
+- Each node of the page's tree is a peer with its ARIA role as the control type (links are hyperlinks, headings text with their heading level, text fields edits, ...), its accessible name, description, states (focusable, focused, disabled, required) and bounds on screen (scrolled and zoomed).
+- Patterns as in the Avalonia control: links, buttons, menu items and tabs offer Invoke, check boxes, switches and radio buttons Toggle, text fields and range controls Value (read only: the user types into the page), and nodes that expand or collapse ExpandCollapse; they send the node's Click action. SetFocus sends Focus.
+- Changes of names, descriptions, values, toggle and expand states raise their property events, changed children reset the children cache, and a new focused node raises the focus event while the view has the keyboard focus.

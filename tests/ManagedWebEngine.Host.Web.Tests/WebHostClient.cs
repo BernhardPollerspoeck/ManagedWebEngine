@@ -4,7 +4,10 @@ using System.Text.Json.Nodes;
 
 namespace ManagedWebEngine.Host.Web.Tests;
 
-/// <summary>A message of the server: the JSON, and for "frame" and "fullshot" the PNG binary message that followed it.</summary>
+/// <summary>
+/// A message of the server: the JSON, and for "frame" and "fullshot" the PNG binary message that followed it (for "download"
+/// the file's bytes).
+/// </summary>
 internal sealed record Received(int Index, JsonObject Message, byte[]? Png)
 {
     public string Type => Message["type"]!.GetValue<string>();
@@ -155,7 +158,7 @@ internal sealed class WebHostClient : IAsyncDisposable
             if (result.MessageType == WebSocketMessageType.Text)
             {
                 var json = (JsonObject)JsonNode.Parse(bytes)!;
-                if (json["type"]?.GetValue<string>() is "frame" or "fullshot")
+                if (json["type"]?.GetValue<string>() is "frame" or "fullshot" or "download")
                 {
                     header = json;
                     continue;

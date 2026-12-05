@@ -412,6 +412,15 @@ public class PopStateEvent(string type) : Event(type)
     public string? State { get; init; }
 }
 
+/// <summary>
+/// <c>beforeunload</c> (#1271), fired at the window before the document is left: a canceled event or a non-empty ReturnValue
+/// asks the person whether to leave.
+/// </summary>
+public class BeforeUnloadEvent(string type) : Event(type)
+{
+    public string ReturnValue { get; set; } = string.Empty;
+}
+
 /// <summary><c>hashchange</c>: the document's URL before and after a fragment navigation.</summary>
 public class HashChangeEvent(string type) : Event(type)
 {
@@ -435,6 +444,17 @@ public class ToggleEvent(string type) : Event(type)
 public class CustomEvent(string type) : Event(type)
 {
     public object? Detail { get; init; }
+}
+
+/// <summary>
+/// The encrypted event of a media element (EME, #1206): the initialization data type ("cenc") and the initialization data,
+/// the bytes the engine found (pssh boxes) or the script value a page passed to the constructor, opaque to the DOM.
+/// </summary>
+public class MediaEncryptedEvent(string type) : Event(type)
+{
+    public string InitDataType { get; init; } = string.Empty;
+
+    public object? InitData { get; set; }
 }
 
 /// <summary>A user interface event: its window and detail (the click count for clicks).</summary>

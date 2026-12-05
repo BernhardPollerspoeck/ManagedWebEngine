@@ -105,6 +105,9 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// </summary>
     public Func<Url, RequestDestination, DocumentRequest?, RequestPolicy?, CancellationToken, Task<LoadedResource?>>? Intercept { get; set; }
 
+    /// <summary>The page's blob URL store (#1272): blob: URLs load from it; a revoked or unknown one fails.</summary>
+    public BlobUrls? Blobs { get; set; }
+
     /// <summary>True during a reload: requests carry <c>Cache-Control: max-age=0</c>, so cached responses are revalidated.</summary>
     public bool Revalidate { get; set; }
 
@@ -195,6 +198,8 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 return LoadData(url);
             case "about" when url.Path == "blank":
                 return new LoadedResource(url, 200, "text/html", "utf-8", []);
+            case "blob":
+                return LoadBlob(url);
             default:
                 throw new NetException(NetErrorKind.UnsupportedScheme, $"The scheme \"{url.Scheme}\" is not supported.");
         }
@@ -518,7 +523,13 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             throw new NetException(NetErrorKind.Other, $"The file \"{new Uri(url.Href).LocalPath}\" cannot be read: {response.StatusText}");
         }
 
-        return new LoadedResource(url, 200, MimeTypeOfFile(new Uri(url.Href).LocalPath), null, body.ToArray());
+        var fileHeaders = new HeaderList();
+        if (response.Headers.Get("Last-Modified") is { } modified)
+        {
+            fileHeaders.Add("Last-Modified", modified);
+        }
+
+        return new LoadedResource(url, 200, MimeTypeOfFile(new Uri(url.Href).LocalPath), null, body.ToArray()) { Headers = fileHeaders };
     }
 
     private static async Task<LoadedResource> LoadFileAsync(Url url, CancellationToken cancellationToken)
@@ -534,7 +545,24 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             throw new NetException(NetErrorKind.Other, $"The file \"{path}\" cannot be read: {exception.Message}", exception);
         }
 
-        return new LoadedResource(url, 200, MimeTypeOfFile(path), null, bytes);
+        // The file's time as Last-Modified, as the network process sends it, so a chosen file's lastModified is known (#1273).
+        var headers = new HeaderList();
+        headers.Add("Last-Modified", File.GetLastWriteTimeUtc(path).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        return new LoadedResource(url, 200, MimeTypeOfFile(path), null, bytes) { Headers = headers };
+    }
+
+    private LoadedResource LoadBlob(Url url)
+    {
+        if (Blobs?.Find(url.Href) is not { } blob)
+        {
+            throw new NetException(NetErrorKind.Other, $"The blob URL {url.Href} is unknown or was revoked.");
+        }
+
+        var (mimeType, charset) = ParseContentType(blob.Type.Length == 0 ? null : blob.Type);
+        var headers = new HeaderList();
+        headers.Add("Content-Type", blob.Type);
+        headers.Add("Content-Length", blob.Bytes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return new LoadedResource(url, 200, mimeType, charset, blob.Bytes) { Headers = headers };
     }
 
     private static LoadedResource LoadData(Url url)
@@ -605,6 +633,9 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         ".ico" => "image/x-icon",
         ".svg" => "image/svg+xml",
         ".txt" => "text/plain",
+        // Downloads by their type (#1272).
+        ".zip" => "application/zip",
+        ".pdf" => "application/pdf",
         _ => null,
     };
 }

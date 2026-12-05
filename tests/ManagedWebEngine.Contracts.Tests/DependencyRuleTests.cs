@@ -34,6 +34,8 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.UrlCheck.Abstractions"] = [],
         ["ManagedWebEngine.WebApi.Abstractions"] = [],
         ["ManagedWebEngine.Media.Abstractions"] = [],
+        // #1206: the key system contract of Encrypted Media Extensions, own types only.
+        ["ManagedWebEngine.Drm.Abstractions"] = [],
         // #1250: the WebAssembly contract, own types only.
         ["ManagedWebEngine.Wasm.Abstractions"] = [],
     };
@@ -173,6 +175,18 @@ public sealed class DependencyRuleTests
         Assert.Equal(["Avalonia"], project.PackageReferences);
     }
 
+    // #1264: the WinForms control carries no engine either: the host core it wraps, Host.Abstractions and the URL check
+    // contract (its UrlCheck property, as the Avalonia web view); WinForms is part of the Windows desktop framework, no package.
+    [Fact]
+    public void The_winforms_control_references_only_the_host_core_and_contracts_and_no_package()
+    {
+        var project = Projects["ManagedWebEngine.Host.WinForms"];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core", "ManagedWebEngine.UrlCheck.Abstractions"],
+            project.ProjectReferences.Order());
+        Assert.Empty(project.PackageReferences);
+    }
+
     // #1261: the host core is framework-neutral (Host.Abstractions only, no package); the raw Skia host adds only SkiaSharp.
     [Fact]
     public void The_host_core_references_only_host_abstractions_and_the_skia_host_only_the_core_and_skiasharp()
@@ -184,6 +198,17 @@ public sealed class DependencyRuleTests
         Assert.Empty(core.PackageReferences);
         Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core"], skia.ProjectReferences.Order());
         Assert.All(skia.PackageReferences, name => Assert.StartsWith("SkiaSharp", name, StringComparison.Ordinal));
+    }
+
+    // #1263: the WPF web view is a thin wrapper of the host core: Host.Abstractions and Host.Core only, no package (WPF is part
+    // of the Windows desktop framework, not a package).
+    [Fact]
+    public void The_wpf_control_references_only_host_abstractions_and_the_host_core_and_no_package()
+    {
+        var wpf = Projects["ManagedWebEngine.Host.Wpf"];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core"], wpf.ProjectReferences.Order());
+        Assert.Empty(wpf.PackageReferences);
     }
 
     // #1262: the inspector's logic is framework-neutral, so Avalonia, WPF and WinForms views share it: Host.Abstractions only.
@@ -207,6 +232,15 @@ public sealed class DependencyRuleTests
 
         Assert.Equal(["ManagedWebEngine.WebApi.Abstractions"], storage.ProjectReferences);
         Assert.Empty(storage.PackageReferences);
+    }
+
+    [Fact]
+    public void Clear_key_references_only_the_key_system_contract_and_no_package()
+    {
+        var clearKey = Projects["ManagedWebEngine.Drm.ClearKey"];
+
+        Assert.Equal(["ManagedWebEngine.Drm.Abstractions"], clearKey.ProjectReferences);
+        Assert.Empty(clearKey.PackageReferences);
     }
 
     [Fact]

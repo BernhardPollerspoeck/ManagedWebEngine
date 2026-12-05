@@ -1,0 +1,183 @@
+using ManagedWebEngine.Contracts.Tests.Net;
+using Microsoft.Playwright;
+
+namespace ManagedWebEngine.Host.Web.Tests;
+
+/// <summary>
+/// The test browser's client page itself in Playwright's Chromium (headless) against the web host in process, when it is
+/// installed: a page opens a popup (#1270), the client shows the popup and its page switcher above the page
+/// (screenshots/web-host/page-switcher.png); the split view and the mask indicator of #1276, run through the real buttons,
+/// saved as screenshots (<c>screenshots/web-host/</c>). Without an installed Chromium the tests are skipped.
+/// </summary>
+public sealed class ClientScreenshotTests
+{
+    // A blue link over the top 100 px, below it the page's navigator.userAgent.
+    private const string UaPage = """
+        <!DOCTYPE html>
+        <html><head><meta charset="utf-8"><title>UA</title>
+        <style>body { margin: 0; background: #fff; font: 16px sans-serif; } #link { display: block; height: 100px; background: #00f; color: #fff; }</style>
+        </head><body><a id="link" href="/ua.html">This page</a><p id="ua"></p>
+        <script>document.getElementById('ua').textContent = navigator.userAgent;</script></body></html>
+        """;
+
+    // True once the canvas shows the blue link (away from its text) and has the size of its view (the frame after a resize).
+    private const string ShowsUaPage = """
+        id => {
+          const canvas = document.getElementById(id);
+          if (!canvas.style.width || Math.abs(canvas.width - canvas.parentElement.clientWidth) > 1) return false;
+          const [r, g, b] = canvas.getContext('2d').getImageData(200, 80, 1, 1).data;
+          return r === 0 && g === 0 && b === 255;
+        }
+        """;
+
+    [Fact]
+    public async Task The_split_view_and_the_mask_indicator_run_through_the_client()
+    {
+        await using var server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
+        await using var http = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", UaPage,
+            ("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store")));
+        using var playwright = await Playwright.CreateAsync();
+        IBrowser browser;
+        try
+        {
+            browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        }
+        catch (PlaywrightException exception)
+        {
+            Assert.Skip("Playwright's Chromium is not installed: " + exception.Message.Split('\n')[0].Trim());
+            return;
+        }
+
+        await using (browser)
+        {
+            var page = await browser.NewPageAsync(new BrowserNewPageOptions
+            {
+                ViewportSize = new ViewportSize { Width = 1280, Height = 800 },
+                DeviceScaleFactor = 1,
+            });
+            var errors = new List<string>();
+            page.PageError += (_, error) => errors.Add(error);
+            await page.GotoAsync(server.Url);
+            var url = http.Url("/ua.html");
+            await page.FillAsync("#address", url);
+            await page.PressAsync("#address", "Enter");
+            await page.WaitForFunctionAsync(ShowsUaPage, "page");
+
+            // "Seite funktioniert nicht?": left the page as it is, right the test load with the Firefox identity.
+            await page.ClickAsync("#split-open");
+            await page.WaitForFunctionAsync(ShowsUaPage, "test-page");
+            await page.WaitForFunctionAsync(ShowsUaPage, "page");
+            Assert.True(await page.IsVisibleAsync("text=Eigene Kennung"));
+            Assert.True(await page.IsVisibleAsync("text=Als Firefox (Test)"));
+            Save("client-split-view.png", await page.ScreenshotAsync());
+
+            // "Rechts funktioniert": the engine's warning page in the tab; "Continue as Firefox" by keyboard (Tab, Enter).
+            await page.ClickAsync("#split-right");
+            Assert.True(await page.IsHiddenAsync("#test-pane"));
+            await page.WaitForFunctionAsync("() => document.title !== 'Testbrowser' && !document.title.startsWith('UA')");
+            await page.Locator("#page").ClickAsync(new LocatorClickOptions { Position = new Position { X = 5, Y = 5 } });
+            await page.Keyboard.PressAsync("Tab");
+            await page.Keyboard.PressAsync("Enter");
+            await page.WaitForSelectorAsync("#mask", new PageWaitForSelectorOptions { State = WaitForSelectorState.Visible });
+            await page.WaitForFunctionAsync(ShowsUaPage, "page");
+            Assert.Equal([new UserAgentMaskSite("127.0.0.1")], server.MaskSites);
+
+            // Still broken while masked: "Geht beides nicht" closes the split view with the hint.
+            await page.ClickAsync("#split-open");
+            await page.WaitForFunctionAsync(ShowsUaPage, "test-page");
+            await page.ClickAsync("#split-neither");
+            await page.WaitForSelectorAsync("#notice", new PageWaitForSelectorOptions { State = WaitForSelectorState.Visible });
+            await page.WaitForFunctionAsync(ShowsUaPage, "page");
+            Assert.Contains("Engine", await page.TextContentAsync("#notice-text"), StringComparison.Ordinal);
+            Save("client-masked.png", await page.ScreenshotAsync());
+
+            // "Maskierung beenden": the indicator goes and the page loads again with the own identity.
+            var before = Count(http);
+            await page.ClickAsync("#mask-end");
+            await page.WaitForSelectorAsync("#mask", new PageWaitForSelectorOptions { State = WaitForSelectorState.Hidden });
+            Assert.Empty(server.MaskSites);
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (!ReloadedUnmasked(http, before))
+            {
+                Assert.True(DateTime.UtcNow < deadline, "No reload with the own identity within 30 s.");
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+            }
+
+            Assert.Empty(errors);
+        }
+    }
+
+    private static bool ReloadedUnmasked(LocalHttpServer http, int from)
+    {
+        lock (http.Received)
+        {
+            return http.Received.Skip(from).Any(r => r.Header("User-Agent")?.Contains("Firefox", StringComparison.Ordinal) == false);
+        }
+    }
+
+    private static int Count(LocalHttpServer http)
+    {
+        lock (http.Received)
+        {
+            return http.Received.Count;
+        }
+    }
+
+    private static void Save(string name, byte[] png)
+    {
+        var folder = Path.Combine(Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } root
+            ? root
+            : Path.Combine(AppContext.BaseDirectory, "screenshots"), "web-host");
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, name), png);
+    }
+
+    [Fact]
+    public async Task A_popup_shows_the_page_switcher_above_the_page()
+    {
+        await using var server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
+        using var playwright = await Playwright.CreateAsync();
+        IBrowser browser;
+        try
+        {
+            browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        }
+        catch (PlaywrightException exception)
+        {
+            Assert.Skip("Playwright's Chromium is not installed: " + exception.Message.Split('\n')[0]);
+            return;
+        }
+
+        await using (browser)
+        {
+            var page = await browser.NewPageAsync(new BrowserNewPageOptions { ViewportSize = new ViewportSize { Width = 1024, Height = 640 } });
+            await page.GotoAsync($"http://127.0.0.1:{server.Port}/");
+            var opener = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "opener.html")).AbsoluteUri;
+            await page.FillAsync("#address", opener);
+            await page.PressAsync("#address", "Enter");
+            await page.WaitForFunctionAsync("() => document.getElementById('title').textContent === 'Opener'");
+            await page.WaitForFunctionAsync(PixelIs(255, 0, 0));
+
+            // A click on the page's target=_blank link: the popup is shown at once, with the switcher of both pages.
+            await page.ClickAsync("#page", new PageClickOptions { Position = new Position { X = 100, Y = 100 } });
+            await page.WaitForFunctionAsync("() => document.querySelectorAll('#pages button').length === 2 && !document.getElementById('pages').hidden");
+            await page.WaitForFunctionAsync("() => document.querySelector('#pages button.active').textContent === 'Popup'");
+            await page.WaitForFunctionAsync(PixelIs(0, 0, 255));
+
+            var folder = Path.Combine(Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } root
+                ? root
+                : Path.Combine(AppContext.BaseDirectory, "screenshots"), "web-host");
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, "page-switcher.png");
+            await page.ScreenshotAsync(new PageScreenshotOptions { Path = file });
+
+            Assert.Equal(["Opener", "Popup"], await page.EvalOnSelectorAllAsync<string[]>("#pages button", "buttons => buttons.map(b => b.textContent)"));
+            Assert.True(new FileInfo(file).Length > 0);
+        }
+    }
+
+    // The client's canvas shows a frame whose pixel (50, 50) has this colour.
+    private static string PixelIs(int r, int g, int b) =>
+        $"() => {{ const d = document.getElementById('page').getContext('2d').getImageData(50, 50, 1, 1).data; "
+        + $"return Math.abs(d[0] - {r}) < 8 && Math.abs(d[1] - {g}) < 8 && Math.abs(d[2] - {b}) < 8; }}";
+}

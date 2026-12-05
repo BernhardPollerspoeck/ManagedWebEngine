@@ -203,6 +203,23 @@ public sealed class MessageSerializabilityTests
         Assert.Equal(ok, IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(ok)));
     }
 
+    [Fact]
+    public void File_picker_messages_compare_their_lists_by_content_and_travel_over_the_wire()
+    {
+        var request = new FilePickerRequested(new PageId(2), 7, [new FileAcceptToken("image/*"), new FileAcceptToken(".pdf")], true, false);
+        Assert.Equal(request, new FilePickerRequested(new PageId(2), 7, [new FileAcceptToken("image/*"), new FileAcceptToken(".pdf")], true, false));
+        Assert.NotEqual(request, request with { Accept = [new FileAcceptToken("image/*")] });
+        var json = IpcSerializer.Serialize(request);
+        Assert.Contains("\"$type\":\"FilePickerRequested\"", System.Text.Encoding.UTF8.GetString(json), StringComparison.Ordinal);
+        Assert.Equal(request, IpcSerializer.DeserializeEngineMessage(json));
+
+        var chosen = new FilesChosen(new PageId(2), 7, [new ChosenFile("/tmp/a b.txt"), new ChosenFile("/tmp/d/c.txt", "d/c.txt")]);
+        Assert.NotEqual(chosen, chosen with { Paths = [] });
+        Assert.Equal(chosen, IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(chosen)));
+        var cancel = new FilesChosen(new PageId(2), 7, []);
+        Assert.Equal(cancel, IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(cancel)));
+    }
+
     private static Type FindType(string name) => HostAssembly.GetExportedTypes().Single(t => t.Name == name);
 
     // int, long, float, bool, string, enums of Host.Abstractions, byte[], int[] (ids), other plain records of Host.Abstractions and

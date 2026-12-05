@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Multicol: site footer with link columns and a masonry-like gallery</title>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #fff; color: #222; }
+  main { padding: 20px 24px; }
+  h1 { margin: 0 0 12px; font-size: 22px; }
+  .gallery { column-width: 180px; column-gap: 12px; }
+  .tile { break-inside: avoid; margin: 0 0 12px; border-radius: 6px; color: #fff; padding: 10px; font-size: 14px; }
+  .a { height: 80px; background: #3f6e8c; }
+  .b { height: 140px; background: #8c5a3f; }
+  .c { height: 100px; background: #4f8c3f; }
+  .d { height: 60px; background: #7a3f8c; }
+  .e { height: 120px; background: #8c3f55; }
+  .f { height: 90px; background: #3f8c86; }
+  footer { margin-top: 12px; padding: 20px 24px; background: #23272e; color: #cfd3da; }
+  footer ul {
+    column-count: 4;
+    column-gap: 32px;
+    column-rule: 2px dotted #5a616d;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  footer li { margin: 0 0 6px; }
+  footer li.head { break-before: column; margin-top: 0; font-weight: bold; color: #fff; }
+  footer li.head:first-child { break-before: auto; }
+  footer a { color: #9ec3ff; text-decoration: none; }
+  .legal { margin-top: 14px; font-size: 12px; color: #8b919b; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Gallery</h1>
+  <div class="gallery">
+    <div class="tile a">Harbour</div>
+    <div class="tile b">Old town</div>
+    <div class="tile c">Market</div>
+    <div class="tile d">Bridge</div>
+    <div class="tile e">Cathedral</div>
+    <div class="tile f">Park</div>
+    <div class="tile c">River</div>
+    <div class="tile a">Station</div>
+    <div class="tile b">Museum</div>
+  </div>
+</main>
+<footer>
+  <ul>
+    <li class="head">Products</li>
+    <li><a href="#">Engine</a></li>
+    <li><a href="#">Hosts</a></li>
+    <li><a href="#">DevTools</a></li>
+    <li class="head">Resources</li>
+    <li><a href="#">Documentation</a></li>
+    <li><a href="#">Samples</a></li>
+    <li><a href="#">Conformance</a></li>
+    <li><a href="#">Benchmarks</a></li>
+    <li class="head">Company</li>
+    <li><a href="#">About</a></li>
+    <li><a href="#">Careers</a></li>
+    <li class="head">Contact</li>
+    <li><a href="#">Support</a></li>
+    <li><a href="#">Press</a></li>
+    <li><a href="#">Imprint</a></li>
+  </ul>
+  <div class="legal">© 2026 Example Ltd. All rights reserved.</div>
+</footer>
+</body>
+</html>

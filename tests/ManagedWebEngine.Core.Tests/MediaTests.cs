@@ -184,6 +184,66 @@ public sealed partial class MediaTests
     }
 
     [Fact]
+    public async Task Clear_key_answers_the_encrypted_event_with_a_license_request_and_takes_the_license()
+    {
+        var (init, _) = Mp4DecryptionTests.Clear();
+        var (encryptedInit, _) = Contracts.Tests.Media.CencEncryptor.Encrypt(init, [], Convert.FromHexString("2f05477fc24bb4faefd86517156daffc"), new byte[16]);
+        var license = System.Text.Encoding.UTF8.GetString(Mp4DecryptionTests.License());
+        await using var session = await Session.OpenAsync($$"""
+            <video id="v"></video>
+            <script>
+              window.eme = [];
+              const v = document.getElementById('v');
+              const text = (buffer) => String.fromCharCode(...new Uint8Array(buffer));
+              navigator.requestMediaKeySystemAccess('com.example.none', [{ videoCapabilities: [{ contentType: 'video/x-mwe-test' }] }])
+                .catch((e) => eme.push('none:' + e.name));
+              navigator.requestMediaKeySystemAccess('org.w3.clearkey', [
+                { initDataTypes: ['cenc'], videoCapabilities: [{ contentType: 'video/x-mwe-test' }], persistentState: 'required' },
+                { label: 'ok', initDataTypes: ['webm', 'cenc', 'nope'], videoCapabilities: [{ contentType: 'video/x-mwe-test' }, { contentType: 'video/x-unknown' }] },
+              ]).then(async (access) => {
+                const configuration = access.getConfiguration();
+                eme.push(access.keySystem, configuration.label, configuration.initDataTypes.join('+'), configuration.videoCapabilities.length,
+                  configuration.sessionTypes.join('+'), configuration.persistentState);
+                const keys = await access.createMediaKeys();
+                await v.setMediaKeys(keys);
+                eme.push('mediaKeys:' + (v.mediaKeys === keys));
+                try { keys.createSession('persistent-license'); } catch (e) { eme.push('persistent:' + e.name); }
+                v.onencrypted = async (e) => {
+                  eme.push('encrypted:' + e.initDataType + ':' + (e instanceof MediaEncryptedEvent) + ':' + e.initData.byteLength);
+                  const s = keys.createSession();
+                  s.onmessage = async (m) => {
+                    eme.push('message:' + m.messageType + ':' + (m instanceof MediaKeyMessageEvent) + ':' + text(m.message).replaceAll('"', "'"));
+                    try { await s.update(new TextEncoder().encode('{}')); } catch (err) { eme.push('bad:' + err.name); }
+                    await s.update(new TextEncoder().encode('{{license}}'));
+                  };
+                  s.onkeystatuseschange = () => {
+                    const statuses = [];
+                    s.keyStatuses.forEach((status, id) => statuses.push(new Uint8Array(id)[0].toString(16) + '=' + status));
+                    eme.push('statuses:' + s.keyStatuses.size + ':' + statuses.join());
+                  };
+                  await s.generateRequest(e.initDataType, e.initData);
+                  eme.push('session:' + (s.sessionId !== ''));
+                  try { await s.generateRequest(e.initDataType, e.initData); } catch (err) { eme.push('again:' + err.name); }
+                };
+                const ms = new MediaSource();
+                ms.onsourceopen = () => {
+                  const sb = ms.addSourceBuffer('video/x-mwe-test');
+                  sb.appendBuffer(new Uint8Array([{{string.Join(",", encryptedInit)}}]));
+                };
+                v.src = URL.createObjectURL(ms);
+              });
+            </script>
+            """);
+
+        Assert.Equal(
+            "none:NotSupportedError,org.w3.clearkey,ok,webm+cenc,1,temporary,not-allowed,mediaKeys:true,persistent:NotSupportedError,"
+                + "encrypted:cenc:true:52,session:true,again:InvalidStateError,"
+                + "message:license-request:true:{'kids':['LwVHf8JLtPrv2GUXFW2v_A'],'type':'temporary'},bad:TypeError,"
+                + "statuses:1:2f=usable",
+            await session.WaitForAsync("eme.join()", "statuses:", contains: true));
+    }
+
+    [Fact]
     public async Task A_MediaSource_feeds_the_video_through_its_SourceBuffer_and_plays_across_both_segments_with_a_seek()
     {
         await using var session = await Session.OpenAsync("""
@@ -451,6 +511,7 @@ public sealed partial class MediaTests
             Compositor = new LayerCompositor(paint),
             Script = new JintScriptEngine(),
             Media = backend,
+            KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
         };
     }
 }

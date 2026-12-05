@@ -7,6 +7,9 @@ public readonly record struct PageId(int Value);
 
 public readonly record struct NavigationId(long Value);
 
+/// <summary>A download of a page (#1272), numbered by the engine.</summary>
+public readonly record struct DownloadId(long Value);
+
 /// <summary>Pixel format is always BGRA8 premultiplied.</summary>
 public readonly record struct FrameBufferHandle(int BufferIndex, int Stride, long ByteLength);
 
@@ -16,9 +19,20 @@ public abstract record EngineMessage(PageId Page);
 
 // Host to engine
 
-/// <summary>New page with a viewport in device pixels; every request of the page goes through Proxy, or directly when null.</summary>
-public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale, ProxySettings? Proxy = null)
-    : HostMessage(Page);
+/// <summary>
+/// New page with a viewport in device pixels; every request of the page goes through Proxy, or directly when null. A popup the
+/// host accepted (#1270) names the page that asked for it (<paramref name="Opener"/>) and the request
+/// (<see cref="NewWindowRequested.RequestId"/>): in the same engine the new page becomes the window that <c>window.open</c>
+/// returned, with its name and <c>window.opener</c>. An unknown opener or request makes a page without opener (as with noopener).
+/// </summary>
+public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale, ProxySettings? Proxy = null,
+    PageId? Opener = null, long? OpenerRequest = null) : HostMessage(Page);
+
+/// <summary>
+/// The host's answer to <see cref="NewWindowRequested"/> when it opens no window (no handler, or the handler declined): the
+/// window <c>window.open</c> returned reports <c>closed</c> from now on.
+/// </summary>
+public sealed record DeclineNewWindow(PageId Page, long RequestId) : HostMessage(Page);
 
 /// <summary>The page's proxy from its next navigation (or reload) on; null connects directly. A running navigation keeps its proxy.</summary>
 public sealed record SetProxy(PageId Page, ProxySettings? Proxy) : HostMessage(Page);
@@ -78,6 +92,20 @@ public sealed record SetUserAgentMaskTest(PageId Page, bool Enabled) : HostMessa
 /// Firefox") or load the URL again with the own identity ("Cancel").
 /// </summary>
 public sealed record ShowUserAgentMaskWarning(PageId Page) : HostMessage(Page);
+
+/// <summary>
+/// The host's answer to <see cref="JavaScriptDialogRequested"/> with the same RequestId (#1271): Accepted is OK (alert, confirm,
+/// prompt) or Leave (beforeunload), false is Cancel or Stay; Text is the text a prompt returns (null: the dialog's default text).
+/// Until it arrives the calling script and the page's other tasks wait. An unknown RequestId is ignored.
+/// </summary>
+public sealed record JavaScriptDialogClosed(PageId Page, long RequestId, bool Accepted, string? Text = null) : HostMessage(Page);
+
+/// <summary>
+/// The host wants to close the page (#1271): the engine fires <c>beforeunload</c> first and answers with
+/// <see cref="CloseAllowed"/>, after which the host sends <see cref="ClosePage"/>, or with <see cref="CloseCancelled"/> when the
+/// page asked to stay and the person chose Stay. <see cref="ClosePage"/> alone closes the page without asking.
+/// </summary>
+public sealed record RequestClose(PageId Page) : HostMessage(Page);
 
 /// <summary>Navigates to the current URL again; a document loaded by a POST is posted again with the same body.</summary>
 public sealed record Reload(PageId Page, NavigationId Navigation) : HostMessage(Page);
@@ -152,6 +180,25 @@ public sealed record SelectOptions(PageId Page, long RequestId, int Node, Option
 public readonly record struct OptionChoice(string Text);
 
 /// <summary>
+/// The answer to <see cref="FilePickerRequested"/> with the same RequestId (#1273): the local paths of the files the user chose,
+/// in order; empty when the choice was cancelled (also the answer of a host without a picker). For a folder choice every file
+/// below the chosen folder. The engine reads the files through its file access (a sandboxed renderer through the network
+/// process, which the host grants exactly these files), fills the input and fires <c>input</c> and <c>change</c>; on cancel
+/// it fires <c>cancel</c> and the input keeps its files.
+/// </summary>
+public sealed record FilesChosen(PageId Page, long RequestId, ChosenFile[] Paths) : HostMessage(Page)
+{
+    public bool Equals(FilesChosen? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Paths.AsSpan().SequenceEqual(other.Paths);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Paths.Length);
+}
+
+/// <summary>A chosen file of <see cref="FilesChosen"/> by its local path; for a folder choice also its path relative to the
+/// chosen folder's parent with '/' separators (<c>webkitRelativePath</c>), else empty.</summary>
+public readonly record struct ChosenFile(string Path, string RelativePath = "");
+
+/// <summary>
 /// Evaluates an expression in the page's script realm for a tool (CDP Runtime.evaluate); answered by
 /// <see cref="ScriptEvaluated"/> with the same request id. <paramref name="AwaitPromise"/> waits for a returned promise.
 /// </summary>
@@ -207,7 +254,46 @@ public sealed record PopState(PageId Page, string Url, string? State) : HostMess
 /// </summary>
 public sealed record SetHistoryLength(PageId Page, int Length) : HostMessage(Page);
 
+/// <summary>
+/// The host takes the download of <see cref="DownloadStarted"/> (#1272): the engine sends its bytes as <see cref="DownloadData"/>
+/// chunks, then <see cref="DownloadFinished"/>.
+/// </summary>
+public sealed record AcceptDownload(PageId Page, DownloadId Download) : HostMessage(Page);
+
+/// <summary>
+/// The host refuses the download of <see cref="DownloadStarted"/>, or stops it while it runs (#1272): the engine sends no more
+/// data and ends it with <see cref="DownloadFinished"/> (Failed, "Cancelled."). The page keeps its document.
+/// </summary>
+public sealed record CancelDownload(PageId Page, DownloadId Download) : HostMessage(Page);
+
 // Engine to host
+
+/// <summary>
+/// The page offers a file for download (#1272): a navigation response with <c>Content-Disposition: attachment</c> or of a content
+/// type the engine neither renders nor shows, or an <c>&lt;a download&gt;</c>. SuggestedFileName is sanitised (from
+/// Content-Disposition, else from the URL); TotalBytes is null when unknown. The engine waits for <see cref="AcceptDownload"/>
+/// or <see cref="CancelDownload"/>; the page stays on its document.
+/// </summary>
+public sealed record DownloadStarted(PageId Page, DownloadId Download, string Url, string SuggestedFileName, string MimeType,
+    long? TotalBytes) : EngineMessage(Page);
+
+/// <summary>A chunk of an accepted download's bytes (#1272), at most <see cref="MaxChunk"/> bytes, in order.</summary>
+public sealed record DownloadData(PageId Page, DownloadId Download, byte[] Chunk) : EngineMessage(Page)
+{
+    /// <summary>The largest chunk: 64 KiB.</summary>
+    public const int MaxChunk = 64 * 1024;
+
+    public bool Equals(DownloadData? other) =>
+        other is not null && base.Equals(other) && Download == other.Download && Chunk.AsSpan().SequenceEqual(other.Chunk);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Download, Chunk.Length);
+}
+
+/// <summary>
+/// The download ended (#1272): all data sent (Failed false), or it failed or was cancelled (Failed true, Reason says why).
+/// Always the last message of a download, also after <see cref="CancelDownload"/>.
+/// </summary>
+public sealed record DownloadFinished(PageId Page, DownloadId Download, bool Failed, string Reason) : EngineMessage(Page);
 
 /// <summary>The page exists and accepts messages.</summary>
 public sealed record PageCreated(PageId Page) : EngineMessage(Page);
@@ -273,9 +359,44 @@ public sealed record MediaFullscreenRequested(PageId Page, bool Fullscreen) : En
 
 /// <summary>
 /// A link was clicked; Url is the link's href resolved against the document's base URL. The engine does not navigate:
-/// the host decides (its history and address bar) and sends Navigate.
+/// the host decides (its history and address bar) and sends Navigate. Only links into the page itself: a link (and a form) whose
+/// target is another window becomes <see cref="NewWindowRequested"/>, or <see cref="NavigationRequested"/> of the named window's
+/// page when the engine has one (#1270).
 /// </summary>
 public sealed record LinkClicked(PageId Page, string Url) : EngineMessage(Page);
+
+/// <summary>
+/// The page asks for a new window (#1270): <c>window.open</c>, or a link or form whose target is <c>_blank</c> or a name no
+/// window of the engine has. The engine already resolved the target and checked the popup blocker (a script without transient
+/// user activation gets no window and no message). Url is absolute ("about:blank" for none); a submitted form carries its
+/// Method, Body and ContentType as <see cref="FormSubmitted"/> does (Method null: GET). Name is the new window's name
+/// ("" for <c>_blank</c>), Features the size and position <c>window.open</c> asked for, NoOpener: the new window gets no
+/// <c>window.opener</c> (noopener, noreferrer, a <c>target=_blank</c> link without <c>rel=opener</c>). The host answers with
+/// <see cref="CreatePage"/> carrying this page and RequestId as opener and then navigates the new page to Url, or with
+/// <see cref="DeclineNewWindow"/>.
+/// </summary>
+public sealed record NewWindowRequested(PageId Page, long RequestId, string Url, string Name, WindowFeatures Features, bool NoOpener,
+    bool UserGesture, string? Method = null, byte[]? Body = null, string? ContentType = null) : EngineMessage(Page)
+{
+    public bool Equals(NewWindowRequested? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Url == other.Url && Name == other.Name
+        && Features == other.Features && NoOpener == other.NoOpener && UserGesture == other.UserGesture && Method == other.Method
+        && Body.AsSpan().SequenceEqual(other.Body) && ContentType == other.ContentType;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Url, Name, Features, NoOpener, Body?.Length);
+}
+
+/// <summary>
+/// The size and position <c>window.open</c>'s features asked for, in CSS px of the screen (null: not given). Popup: the
+/// features asked for a popup window (any of them given, or <c>popup</c>) rather than a tab.
+/// </summary>
+public readonly record struct WindowFeatures(int? Left, int? Top, int? Width, int? Height, bool Popup);
+
+/// <summary>
+/// A script closed its window (<c>window.close()</c>, #1270) and may do so: the page was opened by a script or has one history
+/// entry. The host closes the window and the page (<see cref="ClosePage"/>); the opener's handle reports <c>closed</c>.
+/// </summary>
+public sealed record WindowCloseRequested(PageId Page) : EngineMessage(Page);
 
 /// <summary>
 /// A form was submitted (HTML, form submission): the engine asks the host to navigate to Url with Method ("GET" or "POST"),
@@ -319,6 +440,25 @@ public sealed record UserAgentMaskActive(PageId Page, string Site, string MaskUs
 /// own identity. The shown document is not loaded again.
 /// </summary>
 public sealed record UserAgentMaskEnded(PageId Page, string Site) : EngineMessage(Page);
+
+/// <summary>
+/// A script of the page called <c>alert</c>, <c>confirm</c> or <c>prompt</c>, or the page asked to stay in its
+/// <c>beforeunload</c> (#1271). The script, and every other task of the page, waits until the host answers with
+/// <see cref="JavaScriptDialogClosed"/> and the same RequestId; the last frame stays. Message is the text to show (for
+/// BeforeUnload empty: browsers show their own text), DefaultText the prompt's default (null for the other kinds), Origin the
+/// serialized origin of the calling document (the dialog's title).
+/// </summary>
+public sealed record JavaScriptDialogRequested(PageId Page, long RequestId, JavaScriptDialogKind Kind, string Message,
+    string? DefaultText, string Origin) : EngineMessage(Page);
+
+/// <summary>The kind of a <see cref="JavaScriptDialogRequested"/>.</summary>
+public enum JavaScriptDialogKind : byte { Alert, Confirm, Prompt, BeforeUnload }
+
+/// <summary>The answer to <see cref="RequestClose"/>: the page may be closed; the host sends <see cref="ClosePage"/>.</summary>
+public sealed record CloseAllowed(PageId Page) : EngineMessage(Page);
+
+/// <summary>The answer to <see cref="RequestClose"/>: the page asked to stay and the person chose Stay; it stays open.</summary>
+public sealed record CloseCancelled(PageId Page) : EngineMessage(Page);
 
 /// <summary>What the host's URL check found at a URL the engine blocked.</summary>
 public enum UrlThreat : byte { Malware, Phishing, UnwantedSoftware }
@@ -421,6 +561,25 @@ public sealed record AccessibilityTree(PageId Page, long RequestId, Accessibilit
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Nodes.Length);
 }
+
+/// <summary>
+/// The user activated an input of type file (#1273: a click, Enter or Space, or a click on its label): the host shows its file
+/// dialog and answers with <see cref="FilesChosen"/> and the same RequestId (an empty list cancels). Accept holds the tokens of
+/// the input's accept attribute (lower case: MIME types such as "image/*" or "text/plain", extensions such as ".png"); Multiple
+/// allows more than one file; Directory (webkitdirectory) asks for a folder. A new request of the page replaces an unanswered one.
+/// </summary>
+public sealed record FilePickerRequested(PageId Page, long RequestId, FileAcceptToken[] Accept, bool Multiple, bool Directory)
+    : EngineMessage(Page)
+{
+    public bool Equals(FilePickerRequested? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Accept.AsSpan().SequenceEqual(other.Accept)
+        && Multiple == other.Multiple && Directory == other.Directory;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Accept.Length, Multiple, Directory);
+}
+
+/// <summary>A token of an input's accept attribute: a MIME type ("image/png"), a type with a wildcard ("image/*") or an extension (".png").</summary>
+public readonly record struct FileAcceptToken(string Value);
 
 /// <summary>
 /// The answer to <see cref="SelectOptions"/>: <paramref name="Error"/> is null when the options were chosen; otherwise the
@@ -571,8 +730,9 @@ public enum KeyAction : byte { Down, Up }
 /// <summary>
 /// Why a navigation failed. UnsafeUrl: the host's URL check flagged the URL; the engine shows its warning page instead of the
 /// document (see <see cref="UnsafeUrlContinueRequested"/>).
+/// Download: the response is a file to save (#1272, <see cref="DownloadStarted"/>); the page keeps its document and its history.
 /// </summary>
-public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other, UnsafeUrl }
+public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other, UnsafeUrl, Download }
 
 public enum LoadState : byte { Loading, Interactive, Complete }
 

@@ -96,6 +96,12 @@ public sealed record EngineServices
     /// </summary>
     public ManagedWebEngine.Media.IMediaBackend? Media { get; init; }
 
+    /// <summary>
+    /// The key systems of Encrypted Media Extensions (#1206, e.g. Clear Key): <c>requestMediaKeySystemAccess</c> finds
+    /// them by name, and the SourceBuffers of a media element with MediaKeys decrypt with their sessions. Empty: no EME.
+    /// </summary>
+    public IReadOnlyList<ManagedWebEngine.Drm.IKeySystem> KeySystems { get; init; } = [];
+
     /// <summary>SVG images; without it, an SVG image stays broken.</summary>
     public IVectorImageDecoder? VectorImages { get; init; }
 
@@ -141,6 +147,14 @@ public sealed record EngineServices
     /// renderer program behind the process manager turns it on; off, every iframe stays in the process.
     /// </summary>
     public bool SiteIsolation { get; init; }
+
+    /// <summary>
+    /// Popups without opener (#1270): every new window a page asks for opens as with <c>noopener</c> (<c>window.open</c> returns
+    /// null, the new page has no <c>window.opener</c>). The renderer program turns it on: it holds one page, so a popup lives in
+    /// another process and cannot reach its opener (a relay through the host is not built). Off, the pages of the engine reach
+    /// each other.
+    /// </summary>
+    public bool PopupsWithoutOpener { get; init; }
 
     /// <summary>
     /// How the engine names itself (#1274): the own identity on every request and in <c>navigator</c>, the masked (Firefox)

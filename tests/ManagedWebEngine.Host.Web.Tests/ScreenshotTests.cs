@@ -4,7 +4,7 @@ namespace ManagedWebEngine.Host.Web.Tests;
 
 /// <summary>
 /// The frames the web host sends for a reference page, normal and with the phone preset, saved as screenshots
-/// (<c>screenshots/web-host/</c>). The client page itself is not screenshot-tested: the agent container has no browser.
+/// (<c>screenshots/web-host/</c>). The client page itself is in <see cref="ClientScreenshotTests"/>.
 /// </summary>
 public sealed class ScreenshotTests
 {

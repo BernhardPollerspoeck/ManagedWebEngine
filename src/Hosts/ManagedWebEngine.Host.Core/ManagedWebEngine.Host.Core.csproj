@@ -9,6 +9,10 @@
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia.Tests" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Demo.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Wpf" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Wpf.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.WinForms" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.WinForms.Tests" />
   </ItemGroup>
   <ItemGroup>
     <!-- The package's own README instead of the repository's. -->

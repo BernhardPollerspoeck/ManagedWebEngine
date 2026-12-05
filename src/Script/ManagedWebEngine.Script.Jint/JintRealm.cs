@@ -118,6 +118,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
             DefineCrossOriginIsolation(options.CrossOriginIsolated, window: true);
+            DefineDialogs();
         }
         else if (options.Worker is { } worker)
         {
@@ -473,6 +474,36 @@ internal sealed partial class JintRealm : IScriptRealm
 
     private ClrFunction Function(string name, Func<JsValue, JsValue[], JsValue> body) => new(_engine, name, body);
 
+    /// <summary>
+    /// <c>alert</c>, <c>confirm</c>, <c>prompt</c> and <c>print</c> of a window (#1271; not in workers). The host blocks until the
+    /// person answered; the time the dialog was open does not count against the script's time limit.
+    /// </summary>
+    private void DefineDialogs()
+    {
+        JsValue Show(ScriptDialogKind kind, JsValue[] args)
+        {
+            // alert() without an argument shows an empty message; prompt's default is "" unless given.
+            var message = args.Length > 0 && !args[0].IsUndefined() ? TypeConverter.ToString(args[0]) : string.Empty;
+            var defaultText = kind == ScriptDialogKind.Prompt
+                ? args.Length > 1 && !args[1].IsUndefined() ? TypeConverter.ToString(args[1]) : string.Empty
+                : null;
+            var answer = _host.ShowDialog(kind, message, defaultText);
+            // The script's time limit (ScriptTimeLimit) starts again after the dialog.
+            _engine.Constraints.Reset();
+            return kind switch
+            {
+                ScriptDialogKind.Alert => JsValue.Undefined,
+                ScriptDialogKind.Confirm => answer.Accepted,
+                _ => answer.Accepted ? answer.Text ?? string.Empty : JsValue.Null,
+            };
+        }
+
+        _engine.SetValue("alert", Function("alert", (_, args) => Show(ScriptDialogKind.Alert, args)));
+        _engine.SetValue("confirm", Function("confirm", (_, args) => Show(ScriptDialogKind.Confirm, args)));
+        _engine.SetValue("prompt", Function("prompt", (_, args) => Show(ScriptDialogKind.Prompt, args)));
+        // Printing is out of scope: print() exists so pages that call it go on.
+        _engine.SetValue("print", Function("print", (_, _) => JsValue.Undefined));
+    }
 
     private PropertyDescriptor Method(string name, Func<JsValue, JsValue[], JsValue> body) =>
         new(new ClrFunction(_engine, name, body), writable: true, enumerable: true, configurable: true);

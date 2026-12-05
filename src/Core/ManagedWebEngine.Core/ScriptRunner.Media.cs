@@ -77,7 +77,29 @@ internal sealed partial class ScriptRunner
         return url;
     }
 
-    void IScriptHost.RevokeObjectUrl(string url) => _context?.Page.Media.ObjectUrls.Remove(url);
+    void IScriptHost.RevokeObjectUrl(string url)
+    {
+        _context?.Page.Media.ObjectUrls.Remove(url);
+        _blobUrls?.Revoke(url);
+    }
+
+    /// <summary>
+    /// The blob URL store of the runner's page (#1272). A dedicated worker has its own entries there, owned by its runner and
+    /// gone when it ends; a service worker has none.
+    /// </summary>
+    private BlobUrls? _blobUrls => _context?.Page.BlobUrls ?? _workerBlobUrls;
+
+    private BlobUrls? _workerBlobUrls;
+
+    string IScriptHost.CreateBlobUrl(byte[] bytes, string type)
+    {
+        if (_blobUrls is not { } store)
+        {
+            throw new NotSupportedException("Object URLs are not available.");
+        }
+
+        return store.Add(_document.Url.Origin, bytes, type, this);
+    }
 
     private MediaElement? Media(Element element) =>
         _context is { } context && element.IsHtml && element.LocalName is HtmlNames.Video or HtmlNames.Audio
@@ -218,6 +240,8 @@ internal sealed partial class ScriptRunner
     /// <summary>A SourceBuffer (#1205): appends and removes run on its track one after another, each ending with its events.</summary>
     internal sealed class ScriptSourceBuffer(ScriptMediaSource source, IMediaTrackBuffer track, ScriptCallback onEvent) : IScriptSourceBuffer
     {
+        // EME (#1206): appends go through the CENC decryption of fragmented MP4 before they reach the track; other bytes pass.
+        private readonly Mp4Decryption _decryption = new();
         private CancellationTokenSource? _running;
         private bool _detached;
 
@@ -236,8 +260,46 @@ internal sealed partial class ScriptRunner
         public void AppendBuffer(byte[] data)
         {
             source.Reopen();
-            Run(token => track.AppendAsync(data, token));
+            Run(token => AppendDecryptedAsync(_decryption, data, token));
         }
+
+        /// <summary>
+        /// Decrypts the appended bytes with the element's MediaKeys and appends the clear ones; an initialization segment with
+        /// pssh boxes fires "encrypted". A fragment whose key is missing fires "waitingforkey", and the append waits for the key.
+        /// </summary>
+        private async Task AppendDecryptedAsync(Mp4Decryption decryption, byte[] data, CancellationToken token)
+        {
+            var step = Decrypt(decryption, data);
+            while (true)
+            {
+                if (step.InitData is { } initData)
+                {
+                    source.Element?.FireEncrypted(initData);
+                }
+
+                if (step.Output.Length > 0)
+                {
+                    await track.AppendAsync(step.Output, token);
+                }
+
+                if (!step.WaitingForKey)
+                {
+                    return;
+                }
+
+                if (source.Element is not { } element)
+                {
+                    throw new OperationCanceledException(token);
+                }
+
+                element.FireWaitingForKey();
+                await element.WaitForKeysAsync(token);
+                step = Decrypt(decryption, []);
+            }
+        }
+
+        private Mp4Decryption.Step Decrypt(Mp4Decryption decryption, byte[] data) =>
+            decryption.Process(data, (sample, bytes) => source.Element?.MediaKeys?.TryDecrypt(sample, bytes) ?? false);
 
         public void Remove(double start, double end)
         {
@@ -250,6 +312,7 @@ internal sealed partial class ScriptRunner
         {
             _running?.Cancel();
             _running = null;
+            _decryption.Reset();
             if (!_detached)
             {
                 track.ResetParser();

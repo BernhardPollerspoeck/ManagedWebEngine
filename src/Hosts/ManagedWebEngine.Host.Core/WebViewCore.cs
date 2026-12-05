@@ -14,21 +14,42 @@ public sealed class WebViewCore
 
     public const double MaxZoomFactor = 5;
 
+    // The page ids of popups (#1270): unique in the process, far above the ids hosts pick for their own pages.
+    private static int s_lastPopupPage = 1 << 30;
+
     private readonly NavigationHistory _history = new();
+    private readonly Dictionary<DownloadId, WebViewDownload> _downloads = [];
+    private (NavigationId Navigation, NavigationHistory.Snapshot History, string? Source)? _beforeNavigation;
     private SynchronizationContext? _context;
     private IEngineConnection? _connection;
     private PageId _page = new(1);
     private long _nextNavigation;
     private NavigationId _currentNavigation;
-    private string? _pendingUrl;
+    private (string Url, string? Method, byte[]? Body, string? ContentType)? _pendingNavigation;
+    private readonly List<WebViewCore> _popups = [];
+    private WebViewCore? _openerCore;
+    private (PageId Page, long Request)? _opener;
+    private bool _pageClosed;
     private (int Width, int Height, float Scale) _reportedViewport;
     private (double Width, double Height, double Scale) _view = (0, 0, 1);
     private float _documentHeight;
     private double? _pendingScrollRatio;
-    private CancellationTokenSource? _reading;
+    private Reader? _reading;
+    private bool _followingUserAgentMasks;
     private double _zoomFactor = 1;
     private bool _accessibilityEnabled;
     private long _nextAccessibilityRequest;
+    private UserAgentMaskList _userAgentMasks = UserAgentMaskList.Default;
+    private bool _userAgentMaskTest;
+    private string[]? _sentUserAgentMasks;
+    private string _maskUserAgent = string.Empty;
+
+    // The history before the navigation that is running, restored when the page keeps its document (beforeunload, #1271).
+    private NavigationHistory.Snapshot? _historyBefore;
+    private NavigationHistory.Snapshot? _historyOfNavigation;
+    private string? _sourceOfNavigation;
+    private bool _navigationStarted;
+    private TaskCompletionSource<bool>? _closeRequest;
 
     /// <param name="context">
     /// The context the core raises its events on (the wrapper's UI thread); null takes the current one when reading starts.
@@ -59,6 +80,37 @@ public sealed class WebViewCore
     /// </summary>
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
 
+    /// <summary>
+    /// "Continue as Firefox" was clicked on the engine's mask warning page (#1275); unless a handler sets Cancel, the view
+    /// adds the site to <see cref="UserAgentMasks"/> and the page loads masked.
+    /// </summary>
+    public event EventHandler<WebViewUserAgentMaskRequestedEventArgs>? UserAgentMaskRequested;
+
+    /// <summary>A document of a site on the mask list committed: the page sends the masked identity from now on (#1275).</summary>
+    public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskActive;
+
+    /// <summary>The page left the masked site, or the site left the mask list: it sends the own identity again (#1275).</summary>
+    public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskEnded;
+
+    /// <summary>
+    /// The page asks for a new window (#1270). A handler sets <see cref="WebViewNewWindowRequestedEventArgs.NewWindow"/> to the
+    /// core of a new view to open it; without one the request is declined (as blocked).
+    /// </summary>
+    public event EventHandler<WebViewNewWindowRequestedEventArgs>? NewWindowRequested;
+
+    /// <summary>
+    /// A script of the page closed its window (<c>window.close()</c>, #1270): the host closes the window that shows the view and
+    /// calls <see cref="ClosePage"/>.
+    /// </summary>
+    public event EventHandler? WindowCloseRequested;
+
+    /// <summary>
+    /// A script called alert, confirm or prompt, or the page asks whether to leave it (beforeunload): the page waits for the
+    /// answer (<see cref="WebViewJavaScriptDialogEventArgs.Accept"/> or <see cref="WebViewJavaScriptDialogEventArgs.Dismiss"/>);
+    /// without a handler the defaults apply (alert OK, confirm false, prompt null, beforeunload leave).
+    /// </summary>
+    public event EventHandler<WebViewJavaScriptDialogEventArgs>? JavaScriptDialogRequested;
+
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
 
@@ -76,7 +128,8 @@ public sealed class WebViewCore
 
     /// <summary>
     /// A state property changed (<see cref="Source"/>, <see cref="Title"/>, <see cref="IsLoading"/>, <see cref="CanGoBack"/>,
-    /// <see cref="CanGoForward"/>, <see cref="IsCrashed"/>, <see cref="ZoomFactor"/>, the scrollbar's range): the wrapper
+    /// <see cref="CanGoForward"/>, <see cref="IsCrashed"/>, <see cref="ZoomFactor"/>, <see cref="IsUserAgentMasked"/>,
+    /// <see cref="MaskedSite"/>, the scrollbar's range): the wrapper
     /// updates its own properties and controls.
     /// </summary>
     public event EventHandler? StateChanged;
@@ -90,11 +143,31 @@ public sealed class WebViewCore
     /// <summary>The page asks for another cursor (<see cref="Cursor"/>).</summary>
     public event EventHandler? CursorChanged;
 
+    /// <summary>
+    /// The page asks for files (a file input was activated, #1273): a handler shows its file dialog and answers with
+    /// <see cref="WebViewFilePickerRequestedEventArgs.Choose"/>, <see cref="WebViewFilePickerRequestedEventArgs.ChooseFolder"/>
+    /// or <see cref="WebViewFilePickerRequestedEventArgs.Cancel"/>, also later. Without a handler the choice is cancelled; the
+    /// core has no dialog of its own.
+    /// </summary>
+    public event EventHandler<WebViewFilePickerRequestedEventArgs>? FilePickerRequested;
+
     /// <summary>A copy in the page: the wrapper puts the text on its window's clipboard (the engine owns no clipboard).</summary>
     public event EventHandler<WebViewClipboardEventArgs>? CopyRequested;
 
     /// <summary>Ctrl+V on the page: the wrapper reads its window's clipboard and passes the text to <see cref="Paste"/>.</summary>
     public event EventHandler? PasteRequested;
+
+    /// <summary>
+    /// The page offers a file for download (#1272): accept it with a target stream or path, or cancel it; without a handler
+    /// the core cancels it. The page stays on its document and the history as it was.
+    /// </summary>
+    public event EventHandler<WebViewDownloadRequestedEventArgs>? DownloadRequested;
+
+    /// <summary>Bytes of an accepted download were written.</summary>
+    public event EventHandler<WebViewDownloadEventArgs>? DownloadProgressChanged;
+
+    /// <summary>A download ended: completed, failed or cancelled (<see cref="WebViewDownload.State"/>).</summary>
+    public event EventHandler<WebViewDownloadEventArgs>? DownloadCompleted;
 
     /// <summary>The engine's end of the channel; set it before reading starts. The host owns and disposes it.</summary>
     public IEngineConnection? Connection
@@ -197,27 +270,146 @@ public sealed class WebViewCore
     /// <summary>The page exists in the engine (the core reported its first viewport).</summary>
     public bool IsPageCreated { get; private set; }
 
+    /// <summary>
+    /// The mask list the view sends to its page (#1275): at creation and on every change. Default is
+    /// <see cref="UserAgentMaskList.Default"/>, the one list of the process, so the list is engine-wide without host code.
+    /// </summary>
+    public UserAgentMaskList UserAgentMasks
+    {
+        get => _userAgentMasks;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (value == _userAgentMasks)
+            {
+                return;
+            }
+
+            if (_followingUserAgentMasks)
+            {
+                _userAgentMasks.Changed -= OnUserAgentMasksChanged;
+                value.Changed += OnUserAgentMasksChanged;
+            }
+
+            _userAgentMasks = value;
+            SendUserAgentMasks();
+        }
+    }
+
+    /// <summary>
+    /// Makes the view the split view's test side (#1275): every request of its page carries the masked (Firefox) identity,
+    /// whatever the site, and the page raises none of the mask events. Set it before navigating.
+    /// </summary>
+    public bool UserAgentMaskTest
+    {
+        get => _userAgentMaskTest;
+        set
+        {
+            if (value == _userAgentMaskTest)
+            {
+                return;
+            }
+
+            _userAgentMaskTest = value;
+            if (IsPageCreated)
+            {
+                Send(new SetUserAgentMaskTest(_page, value));
+            }
+        }
+    }
+
+    /// <summary>The page sends the masked (Firefox) identity for <see cref="MaskedSite"/> (#1275).</summary>
+    public bool IsUserAgentMasked { get; private set; }
+
+    /// <summary>The site the page is masked for, while <see cref="IsUserAgentMasked"/>.</summary>
+    public string? MaskedSite { get; private set; }
+
     internal NavigationHistory History => _history;
 
     /// <summary>The last frame message shown.</summary>
     internal FrameReady? LastFrame { get; private set; }
 
-    /// <summary>Starts reading the connection's messages (the wrapper calls it when the view is shown).</summary>
+    /// <summary>
+    /// Starts reading the connection's messages (the wrapper calls it when the view is shown). A popup's core does not read:
+    /// the core that opened it passes it its page's messages.
+    /// </summary>
     public void StartReading()
     {
         _context ??= SynchronizationContext.Current;
-        if (_reading is null && _connection is { } connection)
+        // A shown view follows the mask list (#1275), also a popup's (#1270), which reads nothing itself.
+        if (!_followingUserAgentMasks && !_pageClosed && _connection is not null)
         {
-            _reading = new CancellationTokenSource();
-            _ = ReadAsync(connection, _reading.Token);
+            _followingUserAgentMasks = true;
+            _userAgentMasks.Changed += OnUserAgentMasksChanged;
+            // The list may have changed while the view did not follow it.
+            SendUserAgentMasks();
+        }
+
+        if (_reading is null && _openerCore is null && !_pageClosed && _connection is { } connection)
+        {
+            _reading = new Reader(new CancellationTokenSource(), this);
+            _ = ReadAsync(connection, _reading);
         }
     }
 
-    /// <summary>Stops reading the connection's messages (the wrapper calls it when the view is hidden or closed).</summary>
+    /// <summary>
+    /// Stops reading the connection's messages (the wrapper calls it when the view is hidden or closed). While popups of the
+    /// view are open the reading goes on (#1270): the first popup takes it over and passes the messages on to the others, and
+    /// to this view as long as its page is open.
+    /// </summary>
     public void StopReading()
     {
-        _reading?.Cancel();
+        if (_followingUserAgentMasks)
+        {
+            _followingUserAgentMasks = false;
+            _userAgentMasks.Changed -= OnUserAgentMasksChanged;
+        }
+
+        if (_reading is not { } reader)
+        {
+            return;
+        }
         _reading = null;
+        if (_popups.Count == 0)
+        {
+            reader.Stop.Cancel();
+            return;
+        }
+
+        var heir = _popups[0];
+        _popups.RemoveAt(0);
+        heir._openerCore = null;
+        foreach (var popup in _popups)
+        {
+            popup._openerCore = heir;
+            heir._popups.Add(popup);
+        }
+
+        _popups.Clear();
+        if (!_pageClosed)
+        {
+            _openerCore = heir;
+            heir._popups.Add(this);
+        }
+
+        reader.Root = heir;
+        heir._reading = reader;
+    }
+
+    /// <summary>
+    /// Shows the engine's mask warning page for the current document, in place (#1275): the person confirms there that the
+    /// site gets the Firefox identity ("Continue as Firefox" raises <see cref="UserAgentMaskRequested"/>) or cancels.
+    /// </summary>
+    public void ShowUserAgentMaskWarning() => Send(new Host.ShowUserAgentMaskWarning(_page));
+
+    /// <summary>Removes the site from <see cref="UserAgentMasks"/> and reloads the page with the own identity (#1275).</summary>
+    public void EndUserAgentMask(string site)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(site);
+        _userAgentMasks.Remove(site);
+        // The page gets the list before the reload, whatever thread the list's change notification reached the view on.
+        SendUserAgentMasks();
+        Reload();
     }
 
     /// <summary>
@@ -236,9 +428,11 @@ public sealed class WebViewCore
     public void Navigate(string url)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        RememberHistory();
+        var before = _history.Save();
         _history.Push(url);
         OnHistoryChanged();
-        SendNavigate(url);
+        SendNavigate(url, before: before);
     }
 
     public void GoBack() => Go(-1);
@@ -256,6 +450,8 @@ public sealed class WebViewCore
         var crashed = IsCrashed;
         HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
+        _navigationStarted = false;
+        _historyOfNavigation = null;
         // A crashed page that never navigated comes back empty: no navigation follows, so it does not load.
         SetLoading(_history.Current is not null);
         Send(new Reload(_page, _currentNavigation));
@@ -276,6 +472,28 @@ public sealed class WebViewCore
 
         Send(new Stop(_page));
         SetLoading(false);
+    }
+
+    /// <summary>
+    /// Asks the page whether it may be closed (#1271): its beforeunload may ask the person (<see cref="JavaScriptDialogRequested"/>).
+    /// True: close it (the wrapper disposes the view or the connection); false: the person chose to stay. A page that does
+    /// not exist yet, or crashed, may always be closed.
+    /// </summary>
+    public Task<bool> RequestCloseAsync()
+    {
+        if (!IsPageCreated || IsCrashed || _connection is null)
+        {
+            return Task.FromResult(true);
+        }
+
+        if (_closeRequest is { } running)
+        {
+            return running.Task;
+        }
+
+        var request = _closeRequest = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Send(new RequestClose(_page));
+        return request.Task;
     }
 
     /// <summary>Scrolls the page to a vertical offset in CSS px (the person moved the scrollbar).</summary>
@@ -347,11 +565,47 @@ public sealed class WebViewCore
             Math.Max(0, node.Height * zoom));
     }
 
+    /// <summary>
+    /// Closes the view's page in the engine (<see cref="ClosePage"/>; a popup's opener sees it closed). The host calls it when
+    /// it closes the window of a popup, for example after <see cref="WindowCloseRequested"/>.
+    /// </summary>
+    public void ClosePage()
+    {
+        if (IsPageCreated && !_pageClosed)
+        {
+            Send(new Host.ClosePage(_page));
+        }
+
+        // The view stays without a page: no new page, no reading. Its own popups stay reachable: the reading goes to the first
+        // of them (StopReading), or their messages come through this view's opener from now on.
+        _pageClosed = true;
+        StopReading();
+        if (_openerCore is { } opener)
+        {
+            opener._popups.Remove(this);
+            foreach (var popup in _popups)
+            {
+                popup._openerCore = opener;
+                opener._popups.Add(popup);
+            }
+
+            _popups.Clear();
+        }
+
+        _openerCore = null;
+    }
+
     /// <summary>Handles one message of the engine (the read loop calls it on the core's synchronisation context).</summary>
     internal async Task HandleAsync(EngineMessage message)
     {
         if (message.Page != _page)
         {
+            // A popup's page (#1270): its core reads nothing itself.
+            foreach (var popup in _popups.ToArray())
+            {
+                await popup.HandleAsync(message);
+            }
+
             return;
         }
 
@@ -359,6 +613,7 @@ public sealed class WebViewCore
         switch (message)
         {
             case Host.NavigationStarted started when started.Navigation == _currentNavigation:
+                _navigationStarted = true;
                 SetLoading(true);
                 NavigationStarted?.Invoke(this, new WebViewNavigationEventArgs(started.Url));
                 break;
@@ -369,11 +624,47 @@ public sealed class WebViewCore
                 NavigationCommitted?.Invoke(this, new WebViewNavigationEventArgs(committed.Url));
                 break;
 
+            case Host.NavigationFailed { Error: NavigationError.Download } download when download.Navigation == _currentNavigation:
+                // The URL was a file (#1272): the page keeps its document, the history and the address go back to it.
+                if (_beforeNavigation is { } before && before.Navigation == download.Navigation)
+                {
+                    _history.Restore(before.History);
+                    OnHistoryChanged();
+                    if (before.Source is { } previous)
+                    {
+                        SetSource(previous);
+                    }
+                }
+
+                _beforeNavigation = null;
+                SetLoading(false);
+                break;
+
+            case DownloadStarted started:
+                OnDownloadStarted(started);
+                break;
+
+            case DownloadData data when _downloads.TryGetValue(data.Download, out var receiving):
+                await receiving.WriteAsync(data.Chunk);
+                DownloadProgressChanged?.Invoke(this, new WebViewDownloadEventArgs(receiving));
+                break;
+
+            case DownloadFinished finished when _downloads.Remove(finished.Download, out var ended):
+                ended.End(finished.Failed ? WebViewDownloadState.Failed : WebViewDownloadState.Completed, finished.Reason);
+                DownloadCompleted?.Invoke(this, new WebViewDownloadEventArgs(ended));
+                break;
+
             case Host.NavigationFailed failed when failed.Navigation == _currentNavigation:
                 // The engine shows its error page; Complete for it ends the loading state.
                 if (failed.Error == NavigationError.Cancelled)
                 {
                     SetLoading(false);
+                    if (!_navigationStarted)
+                    {
+                        // Cancelled before it started: the page kept its document (beforeunload), so the history and the
+                        // address go back to it.
+                        KeepDocument();
+                    }
                 }
 
                 NavigationFailed?.Invoke(this, new WebViewNavigationFailedEventArgs(failed.Url, failed.Error, failed.Message));
@@ -429,6 +720,21 @@ public sealed class WebViewCore
 
                 break;
 
+            case Host.FilePickerRequested picker:
+                var page = _page;
+                var pickerArgs = new WebViewFilePickerRequestedEventArgs([.. picker.Accept.Select(a => a.Value)], picker.Multiple,
+                    picker.Directory, files => Send(new FilesChosen(page, picker.RequestId, files)));
+                if (FilePickerRequested is { } pickerHandler)
+                {
+                    pickerHandler(this, pickerArgs);
+                }
+                else
+                {
+                    pickerArgs.Cancel();
+                }
+
+                break;
+
             case Host.UnsafeUrlContinueRequested proceed:
                 var proceedArgs = new WebViewUnsafeUrlContinueRequestedEventArgs(proceed.Url, proceed.Threat);
                 UnsafeUrlContinueRequested?.Invoke(this, proceedArgs);
@@ -438,6 +744,34 @@ public sealed class WebViewCore
                     Send(new ContinueToUnsafeUrl(_page, proceed.Url));
                 }
 
+                break;
+
+            case Host.UserAgentMaskRequested requested:
+                var maskArgs = new WebViewUserAgentMaskRequestedEventArgs(requested.Site, requested.OwnUserAgent, requested.MaskUserAgent);
+                UserAgentMaskRequested?.Invoke(this, maskArgs);
+                if (!maskArgs.Cancel)
+                {
+                    // The page shows the warning page for the site: with the site on the list it loads the URL masked. The
+                    // list goes to the page even when the site was on it already, or the warning page would stay.
+                    _userAgentMasks.Add(requested.Site);
+                    SendUserAgentMasks(always: true);
+                }
+
+                break;
+
+            case Host.UserAgentMaskActive active:
+                _maskUserAgent = active.MaskUserAgent;
+                SetMasked(active.Site);
+                UserAgentMaskActive?.Invoke(this, new WebViewUserAgentMaskEventArgs(active.Site, active.MaskUserAgent));
+                break;
+
+            case Host.UserAgentMaskEnded ended:
+                if (MaskedSite == ended.Site)
+                {
+                    SetMasked(null);
+                }
+
+                UserAgentMaskEnded?.Invoke(this, new WebViewUserAgentMaskEventArgs(ended.Site, _maskUserAgent));
                 break;
 
             case UnsafeUrlBackRequested:
@@ -456,7 +790,9 @@ public sealed class WebViewCore
                 break;
 
             case NavigationRequested requested:
+                RememberHistory();
                 // A script set location: a new entry, or with Replace the current one replaced (location.replace, reload).
+                var beforeRequested = _history.Save();
                 if (requested.Replace)
                 {
                     _history.Replace(requested.Url);
@@ -467,7 +803,7 @@ public sealed class WebViewCore
                 }
 
                 OnHistoryChanged();
-                SendNavigate(requested.Url);
+                SendNavigate(requested.Url, before: beforeRequested);
                 break;
 
             case HistoryEntryChanged entry:
@@ -485,11 +821,30 @@ public sealed class WebViewCore
                 Go(traversal.Delta);
                 break;
 
+            case Host.NewWindowRequested request:
+                var windowArgs = new WebViewNewWindowRequestedEventArgs(request.Url, request.Name, request.Features, request.NoOpener,
+                    request.UserGesture);
+                NewWindowRequested?.Invoke(this, windowArgs);
+                if (windowArgs.NewWindow is not { } popup || popup == this || _connection is null)
+                {
+                    Send(new DeclineNewWindow(_page, request.RequestId));
+                    break;
+                }
+
+                popup.OpenAsPopup(this, request);
+                break;
+
+            case Host.WindowCloseRequested:
+                WindowCloseRequested?.Invoke(this, EventArgs.Empty);
+                break;
+
             case FormSubmitted form:
+                RememberHistory();
                 // A submitted form: a new history entry, loaded with the form's method and body (the engine resends a POST on reload).
+                var beforeForm = _history.Save();
                 _history.Push(form.Url);
                 OnHistoryChanged();
-                SendNavigate(form.Url, form.Method, form.Body, form.ContentType);
+                SendNavigate(form.Url, form.Method, form.Body, form.ContentType, beforeForm);
                 break;
 
             case AccessibilityTree tree when _accessibilityEnabled && tree.RequestId == _nextAccessibilityRequest:
@@ -500,11 +855,31 @@ public sealed class WebViewCore
                 Accessibility.Apply(changed.Changed, changed.Removed, replace: false);
                 break;
 
+            case Host.JavaScriptDialogRequested dialog:
+                var dialogRequest = dialog.RequestId;
+                var dialogArgs = new WebViewJavaScriptDialogEventArgs(dialog.Kind, dialog.Message, dialog.DefaultText, dialog.Origin,
+                    (accepted, text) => Send(new JavaScriptDialogClosed(_page, dialogRequest, accepted, text)));
+                JavaScriptDialogRequested?.Invoke(this, dialogArgs);
+                if (!dialogArgs.Handled)
+                {
+                    dialogArgs.AnswerDefault();
+                }
+
+                break;
+
+            case CloseAllowed or CloseCancelled:
+                var close = _closeRequest;
+                _closeRequest = null;
+                close?.TrySetResult(message is CloseAllowed);
+                break;
+
             case ConsoleMessage line:
                 ConsoleMessageReceived?.Invoke(this, new WebViewConsoleMessageEventArgs(line.Level, line.Text, line.Source, line.Line));
                 break;
 
             case PageCrashed crashed:
+                // A crashed page asks nothing any more: a waiting close may go on.
+                CompleteCloseRequest();
                 IsLoading = false;
                 IsCrashed = true;
                 CrashReason = crashed.Reason;
@@ -522,11 +897,29 @@ public sealed class WebViewCore
     }
 
     /// <summary>
+    /// This core becomes the popup <paramref name="opener"/> asked for: a page of its own on the opener's connection, created
+    /// with the opener and request id, navigated to the request's URL (with a form's method and body) as a new history entry.
+    /// </summary>
+    private void OpenAsPopup(WebViewCore opener, Host.NewWindowRequested request)
+    {
+        _connection = opener._connection;
+        _page = new PageId(Interlocked.Increment(ref s_lastPopupPage));
+        _openerCore = opener;
+        _opener = (opener._page, request.RequestId);
+        _context ??= opener._context;
+        opener._popups.Add(this);
+        _history.Push(request.Url);
+        OnHistoryChanged();
+        SendNavigate(request.Url, request.Method, request.Body, request.ContentType);
+    }
+
+    /// <summary>
     /// Moves through the history: to an entry of the shown document with <see cref="PopState"/> (no load), to any other with a
     /// navigation. Nothing happens beyond the ends of the history.
     /// </summary>
     private void Go(int delta)
     {
+        var before = _history.Save();
         if (_history.Go(delta) is not { } target)
         {
             return;
@@ -540,6 +933,7 @@ public sealed class WebViewCore
             return;
         }
 
+        _historyBefore = before;
         SendNavigate(target.Entry.Url);
     }
 
@@ -575,33 +969,53 @@ public sealed class WebViewCore
         }
     }
 
-    private async Task ReadAsync(IEngineConnection connection, CancellationToken cancellationToken)
+    /// <summary>The read loop of a connection and the core it hands every message to (it moves to a popup, see <see cref="StopReading"/>).</summary>
+    private sealed class Reader(CancellationTokenSource stop, WebViewCore root)
     {
+        public CancellationTokenSource Stop { get; } = stop;
+
+        public WebViewCore Root { get; set; } = root;
+    }
+
+    private static async Task ReadAsync(IEngineConnection connection, Reader reader)
+    {
+        var cancellationToken = reader.Stop.Token;
         try
         {
             await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
             {
-                await OnContextAsync(async () =>
+                var root = reader.Root;
+                await root.OnContextAsync(async () =>
                 {
                     try
                     {
-                        await HandleAsync(message);
+                        await root.HandleAsync(message);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
-                        RaiseError($"Handling {message.GetType().Name} failed: {exception.Message}", exception);
+                        root.RaiseError($"Handling {message.GetType().Name} failed: {exception.Message}", exception);
                     }
                 });
             }
+
+            // The connection ended: no answer to a waiting close can come any more.
+            var ended = reader.Root;
+            await ended.OnContextAsync(() =>
+            {
+                ended.CompleteCloseRequest();
+                return Task.CompletedTask;
+            });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (Exception exception)
         {
-            await OnContextAsync(() =>
+            var root = reader.Root;
+            await root.OnContextAsync(() =>
             {
-                RaiseError($"Reading the engine's messages failed: {exception.Message}", exception);
+                root.CompleteCloseRequest();
+                root.RaiseError($"Reading the engine's messages failed: {exception.Message}", exception);
                 return Task.CompletedTask;
             });
         }
@@ -641,7 +1055,7 @@ public sealed class WebViewCore
         var width = (int)Math.Ceiling(_view.Width * scale);
         var height = (int)Math.Ceiling(_view.Height * scale);
         var viewport = (width, height, (float)(scale * _zoomFactor));
-        if (_connection is null || width <= 0 || height <= 0 || viewport == _reportedViewport)
+        if (_connection is null || _pageClosed || width <= 0 || height <= 0 || viewport == _reportedViewport)
         {
             return;
         }
@@ -654,32 +1068,45 @@ public sealed class WebViewCore
         }
 
         IsPageCreated = true;
-        Send(new CreatePage(_page, width, height, viewport.Item3));
+        Send(new CreatePage(_page, width, height, viewport.Item3, null, _opener?.Page, _opener?.Request));
         SendHistoryLength();
+        SendUserAgentMasks();
+        if (_userAgentMaskTest)
+        {
+            Send(new SetUserAgentMaskTest(_page, true));
+        }
+
         if (_accessibilityEnabled)
         {
             RequestAccessibilityTree();
         }
 
-        if (_pendingUrl is { } pending)
+        if (_pendingNavigation is { } pending)
         {
-            _pendingUrl = null;
-            SendNavigate(pending);
+            _pendingNavigation = null;
+            SendNavigate(pending.Url, pending.Method, pending.Body, pending.ContentType);
         }
     }
 
-    private void SendNavigate(string url, string? method = null, byte[]? body = null, string? contentType = null)
+    private void SendNavigate(string url, string? method = null, byte[]? body = null, string? contentType = null,
+        NavigationHistory.Snapshot? before = null)
     {
+        var source = Source;
         SetSource(url);
         if (!IsPageCreated)
         {
-            _pendingUrl = url;
+            _pendingNavigation = (url, method, body, contentType);
             return;
         }
 
         var crashed = IsCrashed;
         HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
+        _navigationStarted = false;
+        _historyOfNavigation = _historyBefore;
+        _sourceOfNavigation = _historyBefore is { } saved && saved.Index >= 0 ? saved.Entries[saved.Index].Url : null;
+        _historyBefore = null;
+        _beforeNavigation = before is { } snapshot ? (_currentNavigation, snapshot, source) : null;
         SetLoading(true);
         Send(new Navigate(_page, _currentNavigation, url, method, body, contentType));
         if (crashed)
@@ -687,6 +1114,96 @@ public sealed class WebViewCore
             // The navigation starts a new renderer whose page knows no history yet.
             SendHistoryLength();
         }
+    }
+
+    /// <summary>The list changed (on any thread): the page gets the complete list on the view's context.</summary>
+    private void OnUserAgentMasksChanged(object? sender, EventArgs e) =>
+        _ = OnContextAsync(() =>
+        {
+            SendUserAgentMasks();
+            return Task.CompletedTask;
+        });
+
+    /// <summary>
+    /// Sends the complete mask list to the page once it exists: when it differs from the one sent last, or
+    /// <paramref name="always"/>.
+    /// </summary>
+    private void SendUserAgentMasks(bool always = false)
+    {
+        if (!IsPageCreated)
+        {
+            return;
+        }
+
+        var sites = _userAgentMasks.Sites.ToArray();
+        if (!always && _sentUserAgentMasks is { } sent && sent.SequenceEqual(sites))
+        {
+            return;
+        }
+
+        _sentUserAgentMasks = sites;
+        Send(new SetUserAgentMasks(_page, [.. sites.Select(site => new UserAgentMaskSite(site))]));
+    }
+
+    private void SetMasked(string? site)
+    {
+        if (MaskedSite != site)
+        {
+            MaskedSite = site;
+            IsUserAgentMasked = site is not null;
+            OnStateChanged();
+        }
+    }
+
+    /// <summary>Ends a waiting <see cref="RequestCloseAsync"/> with "close it": no answer of the page can come any more.</summary>
+    private void CompleteCloseRequest()
+    {
+        var close = _closeRequest;
+        _closeRequest = null;
+        close?.TrySetResult(true);
+    }
+
+    /// <summary>Notes the history before a navigation changes it.</summary>
+    private void RememberHistory() => _historyBefore = _history.Save();
+
+    /// <summary>The page kept its document: the history and the address of before the navigation come back.</summary>
+    private void KeepDocument()
+    {
+        if (_historyOfNavigation is not { } saved)
+        {
+            return;
+        }
+
+        _historyOfNavigation = null;
+        _history.Restore(saved);
+        OnHistoryChanged();
+        if (_sourceOfNavigation is { } source)
+        {
+            SetSource(source);
+        }
+    }
+
+    private void OnDownloadStarted(DownloadStarted started)
+    {
+        var download = new WebViewDownload(started.Download, started.Url, started.SuggestedFileName, started.MimeType, started.TotalBytes,
+            accepted => Send(new AcceptDownload(_page, accepted.Id)),
+            cancelled =>
+            {
+                Send(new CancelDownload(_page, cancelled.Id));
+                if (_downloads.Remove(cancelled.Id))
+                {
+                    // The engine's DownloadFinished for it no longer finds it: the event goes out here, once the state is set.
+                    _context?.Post(_ => DownloadCompleted?.Invoke(this, new WebViewDownloadEventArgs(cancelled)), null);
+                }
+            });
+        _downloads[started.Download] = download;
+        if (DownloadRequested is null)
+        {
+            download.Cancel();
+            return;
+        }
+
+        DownloadRequested.Invoke(this, new WebViewDownloadRequestedEventArgs(download));
     }
 
     private void RequestAccessibilityTree() => Send(new GetAccessibilityTree(_page, ++_nextAccessibilityRequest));

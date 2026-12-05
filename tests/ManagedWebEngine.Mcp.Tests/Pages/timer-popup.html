@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Timer popup</title>
+<style>body { margin: 0; } button { display: block; width: 300px; height: 100px; }</style>
+</head>
+<body>
+<button id="open">Open a window a moment later</button>
+<script>
+  // window.open from a timer shortly after the click: still within the click's activation, but after the click's answer.
+  document.getElementById('open').onclick = () => setTimeout(() => {
+    const popup = window.open('second.html');
+    const check = setInterval(() => {
+      if (popup.closed) { clearInterval(check); document.title = 'Declined'; }
+    }, 20);
+  }, 300);
+</script>
+</body>
+</html>

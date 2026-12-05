@@ -40,6 +40,9 @@ internal sealed class BrowsingContext : IDisposable
     private CancellationTokenSource? _loading;
     private NavigationId _navigation;
     private string? _currentUrl;
+
+    // The URL and request of the shown document while a navigation runs: a download keeps them (#1272), so a reload reloads it.
+    private (string? Url, DocumentRequest? Request) _shown;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
     private readonly Dictionary<Element, string> _pendingToggles = [];
@@ -76,6 +79,7 @@ internal sealed class BrowsingContext : IDisposable
         _loader.UserAgent = (url, destination) => parent is null && destination == RequestDestination.Document
             ? page.IdentityForNavigation(url).UserAgent
             : page.Identity.UserAgent;
+        _loader.Blobs = page.BlobUrls;
         if (parent is null && page.ServiceWorkers is not null)
         {
             _loader.Intercept = InterceptAsync;
@@ -315,6 +319,9 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>The scripts of the current document; null while it has no realm (no scripts and no event handler attributes).</summary>
     internal ScriptRunner? Scripts => _scripts;
 
+    /// <summary>A frame's <c>window.name</c> (#1270); the top-level context's name lives in the page's window.</summary>
+    internal string Name { get; set; } = string.Empty;
+
     /// <summary>
     /// The scripts of the current document, created now if it has no realm yet (a tool evaluates in a page without
     /// scripts, or the page has init scripts); null without a document, without a script engine or with scripts off.
@@ -493,6 +500,7 @@ internal sealed class BrowsingContext : IDisposable
     public void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request = null, bool skipUrlCheck = false)
     {
         Stop();
+        _shown = (_currentUrl, CurrentRequest);
         CurrentRequest = request;
         _loader.Revalidate = revalidate;
         // Every request of this navigation (document, style sheets, images) goes through the page's proxy of now.
@@ -663,6 +671,35 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>The cookie context of <c>document.cookie</c> in <paramref name="document"/> (#1195).</summary>
     internal CookieContext ScriptCookies(Document document) => CookieContext.Script(IsTop ? document.Url : TopDocumentUrl ?? document.Url);
 
+    /// <summary>
+    /// Reads a file the user chose for a file input (#1273) through the engine's file access (in a sandboxed renderer the
+    /// network process, which the host granted the file): its bytes and last modification in ms since the Unix epoch (now
+    /// when unknown); null when it cannot be read. The whole file is read into memory.
+    /// </summary>
+    internal async Task<(byte[] Body, long LastModified)?> ReadChosenFileAsync(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || Document is not { } document || !Url.TryParse(new Uri(path).AbsoluteUri, null, out var url))
+        {
+            return null;
+        }
+
+        try
+        {
+            var resource = await _loader.LoadAsync(url!, RequestDestination.Other,
+                SubresourceCookies(document), CancellationToken.None, type: NetworkResourceType.Other);
+            var modified = resource.Headers.Get("Last-Modified") is { } text
+                && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal, out var time)
+                ? time.ToUnixTimeMilliseconds()
+                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            return (resource.Body, modified);
+        }
+        catch (NetException)
+        {
+            return null;
+        }
+    }
+
     private CookieContext SubresourceCookies(Document document) => CookieContext.Subresource(IsTop ? document.Url : TopDocumentUrl ?? document.Url);
 
     /// <summary>Cancels the running navigation and its outstanding loads, also those of the nested contexts.</summary>
@@ -788,6 +825,17 @@ internal sealed class BrowsingContext : IDisposable
             catch (NetException exception)
             {
                 await ShowErrorAsync(navigation, urlText, url, ErrorOf(exception.Kind), exception.Message, cancellationToken);
+                return;
+            }
+
+            // A file to save, not a document (#1272): the context keeps its document, the host's history stays as it was.
+            if (DownloadFileName.IsAttachment(resource.Headers.Get("Content-Disposition")) || IsDownloadType(resource.MimeType))
+            {
+                StartDownload(resource, null);
+                (_currentUrl, CurrentRequest) = _shown;
+                LoadsDone |= !IsTop;
+                Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.Download, "The URL is a download."));
+                Publish(new LoadStateChanged(_page.Id, navigation, LoadState.Complete));
                 return;
             }
 
@@ -1168,6 +1216,18 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         element.DispatchEvent(new Event(type) { IsTrusted = true });
+        _scripts?.RunMicrotasks();
+    }
+
+    /// <summary>A media element task (EME, #1206): fires "encrypted" with "cenc" initialization data at the element.</summary>
+    internal void FireEncryptedEvent(Element element, byte[] initData)
+    {
+        if (element.OwnerDocument != Document)
+        {
+            return;
+        }
+
+        element.DispatchEvent(new MediaEncryptedEvent("encrypted") { IsTrusted = true, InitDataType = "cenc", InitData = initData });
         _scripts?.RunMicrotasks();
     }
 
@@ -2278,6 +2338,53 @@ internal sealed class BrowsingContext : IDisposable
         element.GetAttribute("media") is { } media && media.Trim().Equals("print", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsHtml(string? mimeType) => mimeType is null or "text/html" or "application/xhtml+xml";
+
+    /// <summary>
+    /// A content type a browser neither renders nor shows inline (#1272): not HTML, text, CSS, script, JSON, XML, an image, audio
+    /// or video. A navigation to it is a download; the other types the engine cannot show yet keep their error page.
+    /// </summary>
+    internal static bool IsDownloadType(string? mimeType) =>
+        mimeType is not null && !IsHtml(mimeType)
+        && mimeType is not ("text/plain" or "text/css" or "text/javascript" or "application/javascript" or "application/json"
+            or "text/xml" or "application/xml")
+        && !mimeType.StartsWith("image/", StringComparison.Ordinal) && !mimeType.StartsWith("audio/", StringComparison.Ordinal)
+        && !mimeType.StartsWith("video/", StringComparison.Ordinal) && !mimeType.EndsWith("+xml", StringComparison.Ordinal)
+        && !mimeType.EndsWith("+json", StringComparison.Ordinal);
+
+    /// <summary>Reports a loaded resource as a download of the page (#1272), named by its headers, <paramref name="requested"/> or its URL.</summary>
+    private void StartDownload(LoadedResource resource, string? requested)
+    {
+        var name = DownloadFileName.Choose(resource.Headers.Get("Content-Disposition"), requested, resource.Url);
+        _page.Downloads.Start(resource.Url.Href, name, resource.MimeType ?? "application/octet-stream", resource.Body);
+    }
+
+    /// <summary>
+    /// <c>&lt;a download[=name]&gt;</c> (#1272): the link's URL is fetched and saved, not shown; the document stays. Only
+    /// same-origin, data: and blob: URLs; the caller navigates to a cross-origin one instead (as Chrome).
+    /// </summary>
+    internal static bool DownloadsInPlace(Document document, Url url) =>
+        url.Scheme is "data" or "blob" || (!document.Origin.IsOpaque && url.Origin.IsSameOrigin(document.Origin));
+
+    /// <summary>Fetches <paramref name="url"/> for <c>&lt;a download&gt;</c> and reports it as a download; failures go to the console.</summary>
+    internal async Task DownloadLinkAsync(Url url, string? requested)
+    {
+        if (Document is not { } document)
+        {
+            return;
+        }
+
+        try
+        {
+            var resource = await _loader.LoadAsync(url, RequestDestination.Document, SubresourceCookies(document), CancellationToken.None,
+                client: document.Origin);
+            StartDownload(resource, requested);
+        }
+        catch (NetException exception)
+        {
+            _page.Publish(new ConsoleMessage(_page.Id, ConsoleLevel.Error, $"The download of {url.Href} failed: {exception.Message}",
+                document.Url.Href, 0));
+        }
+    }
 
     private static string DecodeText(byte[] bytes, string? charset)
     {

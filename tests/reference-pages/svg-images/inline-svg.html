@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Inline SVG</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; color: #1f2937; }
+  h2 { font-size: 18px; margin: 20px 0 8px; }
+  nav a { display: inline-block; margin-right: 16px; text-decoration: none; font-size: 20px; }
+  .home { color: #2563eb; }
+  .mail { color: #16a34a; }
+  .star { color: #d97706; }
+  .icon { width: 1em; height: 1em; vertical-align: -0.125em; }
+  .icon path, .icon circle { fill: currentColor; }
+  .social a { color: #6b7280; margin-right: 12px; }
+  .social a:hover { color: #db2777; }
+  .social svg { width: 32px; height: 32px; fill: currentColor; }
+  .logo { display: block; width: 240px; border: 1px solid #d1d5db; }
+  .logo-small { height: 30px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<!-- The sprite sheet: hidden, its symbols drawn through <use>. -->
+<svg style="display: none">
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21 3.5 12.5A5 5 0 0 1 12 6a5 5 0 0 1 8.5 6.5Z"/></symbol>
+  <symbol id="i-square" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/></symbol>
+  <symbol id="i-ring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="3"/></symbol>
+</svg>
+
+<h2>Icons with fill: currentColor in coloured links (1em)</h2>
+<nav>
+  <a class="home" href="#home"><svg class="icon" viewBox="0 0 16 16" aria-label="Home"><path d="M8 1 1 7h2v8h4v-5h2v5h4V7h2Z"/></svg> Home</a>
+  <a class="mail" href="#mail"><svg class="icon" viewBox="0 0 16 16"><title>Mail</title><path d="M1 3h14v10H1Zm1 1 6 5 6-5Z" fill-rule="evenodd"/></svg> Mail</a>
+  <a class="star" href="#star"><svg class="icon" viewBox="0 0 16 16"><path d="M8 0l2.4 5.2 5.6.6-4.2 3.8 1.2 5.6L8 12.4 3 15.2l1.2-5.6L0 5.8l5.6-.6Z"/></svg> Star</a>
+</nav>
+
+<h2>Sprite sheet through &lt;use&gt;</h2>
+<p class="social">
+  <a id="heart" href="#heart"><svg><use href="#i-heart"/></svg></a>
+  <a href="#square"><svg><use xlink:href="#i-square"/></svg></a>
+  <a href="#ring"><svg><use href="#i-ring"/></svg></a>
+</p>
+
+<h2>Logo with a viewBox, scaled by CSS</h2>
+<svg class="logo" viewBox="0 0 160 48" role="img" aria-label="Logo">
+  <style>.word { fill: #ffffff; }</style>
+  <rect width="160" height="48" rx="8" fill="#1e3a8a"/>
+  <circle cx="24" cy="24" r="14" fill="#f59e0b"/>
+  <rect class="word" x="48" y="14" width="96" height="8" rx="4"/>
+  <rect x="48" y="28" width="64" height="6" rx="3" fill="#93c5fd" stroke="#ffffff" stroke-width="1" stroke-dasharray="4 2"/>
+</svg>
+<p>The same logo at 30px high: <svg class="logo-small" viewBox="0 0 160 48"><rect width="160" height="48" rx="8" fill="#1e3a8a"/><circle cx="24" cy="24" r="14" fill="#f59e0b"/></svg></p>
+
+<h2>Default size and attribute size</h2>
+<p><svg style="border: 1px solid #d1d5db"><circle cx="150" cy="75" r="60" fill="#10b981" opacity="0.5" stroke="#065f46" stroke-width="4"/></svg>
+<svg width="60" height="40"><rect width="60" height="40" fill="#ef4444"/></svg></p>
+</body>
+</html>

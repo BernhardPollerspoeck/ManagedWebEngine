@@ -515,6 +515,21 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     /// <summary><c>endOfStream('network' | 'decode')</c> of the attached MediaSource (#1205): the element fails with that error.</summary>
     public void FailMediaSource(int code, string message) => Fail(code, message);
 
+    /// <summary>The MediaKeys the element's SourceBuffers decrypt with (EME, #1206).</summary>
+    public ScriptRunner.ScriptMediaKeys? MediaKeys { get; set; }
+
+    private TaskCompletionSource _keys = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>New MediaKeys or new keys: the appends that wait for a key try again.</summary>
+    public void SignalKeys() => Interlocked.Exchange(ref _keys, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+
+    public Task WaitForKeysAsync(CancellationToken token) => _keys.Task.WaitAsync(token);
+
+    /// <summary>Fires "encrypted" with the pssh boxes of an initialization segment as "cenc" initialization data.</summary>
+    public void FireEncrypted(byte[] initData) => Post(() => _context.FireEncryptedEvent(_element, initData));
+
+    public void FireWaitingForKey() => Fire("waitingforkey");
+
     private void DetachMediaSource()
     {
         _mediaSource?.Detach();

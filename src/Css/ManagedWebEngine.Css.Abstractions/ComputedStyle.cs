@@ -103,6 +103,15 @@ public sealed record ComputedStyle
             Cursor = parent.Cursor,
             UserSelect = parent.UserSelect,
             PointerEvents = parent.PointerEvents,
+            Fill = parent.Fill,
+            Stroke = parent.Stroke,
+            StrokeWidth = parent.StrokeWidth,
+            StrokeLinecap = parent.StrokeLinecap,
+            StrokeLinejoin = parent.StrokeLinejoin,
+            StrokeDasharray = parent.StrokeDasharray,
+            FillOpacity = parent.FillOpacity,
+            StrokeOpacity = parent.StrokeOpacity,
+            FillRule = parent.FillRule,
         };
     }
 
@@ -119,7 +128,10 @@ public sealed record ComputedStyle
             or PropertyId.TextShadow or PropertyId.Cursor
             or PropertyId.FontStretch or PropertyId.FontVariantCaps or PropertyId.FontVariantNumeric
             or PropertyId.FontVariantLigatures or PropertyId.FontFeatureSettings or PropertyId.FontKerning
-            or PropertyId.UserSelect or PropertyId.PointerEvents => true,
+            or PropertyId.UserSelect or PropertyId.PointerEvents
+            or PropertyId.Fill or PropertyId.Stroke or PropertyId.StrokeWidth or PropertyId.StrokeLinecap
+            or PropertyId.StrokeLinejoin or PropertyId.StrokeDasharray or PropertyId.FillOpacity or PropertyId.StrokeOpacity
+            or PropertyId.FillRule => true,
         _ => false,
     };
 
@@ -334,6 +346,9 @@ public sealed record ComputedStyle
     public int Order { get; init; }
     public LengthPercentage RowGap { get; init; }
     public LengthPercentage ColumnGap { get; init; }
+
+    /// <summary>True if column-gap is normal: 0 in flex and grid, 1em in a multi-column container (CSS Box Alignment 3, 8.1).</summary>
+    public bool ColumnGapIsNormal { get; init; } = true;
 
     // Grid (CSS Grid Layout 1); RowGap and ColumnGap above are the grid's gutters too
     public GridTrackList GridTemplateColumns { get; init; } = GridTrackList.None;
@@ -570,6 +585,31 @@ public sealed record ComputedStyle
 
     public Isolation Isolation { get; init; }
 
+    // Multi-column layout (CSS Multicol 1, ticket #1241)
+
+    /// <summary>column-count: null = auto.</summary>
+    public int? ColumnCount { get; init; }
+
+    /// <summary>column-width in px: null = auto.</summary>
+    public float? ColumnWidth { get; init; }
+
+    public ColumnFill ColumnFill { get; init; }
+
+    /// <summary>column-span: all. (The table cell's colspan is <see cref="ColumnSpan"/>.)</summary>
+    public bool ColumnSpanAll { get; init; }
+
+    /// <summary>0 if the column rule style is none or hidden.</summary>
+    public float ColumnRuleWidth { get; init; }
+    public BorderStyle ColumnRuleStyle { get; init; }
+    public Color ColumnRuleColor { get; init; } = Black;
+
+    /// <summary>The element is a multi-column container: column-count or column-width is not auto.</summary>
+    public bool IsMulticolContainer => ColumnCount is not null || ColumnWidth is not null;
+
+    public BreakBetween BreakBefore { get; init; }
+    public BreakBetween BreakAfter { get; init; }
+    public BreakInside BreakInside { get; init; }
+
     private readonly struct FilterList(IReadOnlyList<FilterFunction> items) : IEquatable<FilterList>
     {
         public IReadOnlyList<FilterFunction> Items { get; } = items;
@@ -703,6 +743,30 @@ public sealed record ComputedStyle
         public static ContainerData? Of(ContainerType type, IReadOnlyList<string> names) =>
             type == ContainerType.Normal && names.Count == 0 ? null : new(type, new ValueList<string>(names));
     }
+
+    // SVG presentation properties (SVG 2 §13, ticket #1267): all inherited. Only inline SVG uses them; its serialisation
+    // writes them back as attributes.
+
+    /// <summary>Black by default; currentcolor stays a keyword, so it inherits as such and resolves to each element's color.</summary>
+    public SvgPaint Fill { get; init; } = SvgPaint.Black;
+
+    public SvgPaint Stroke { get; init; } = SvgPaint.None;
+
+    /// <summary>In px (a number is user units, the same in the outer coordinate system).</summary>
+    public float StrokeWidth { get; init; } = 1;
+
+    public StrokeLinecap StrokeLinecap { get; init; }
+
+    public StrokeLinejoin StrokeLinejoin { get; init; }
+
+    /// <summary>The dash lengths in px, separated by spaces; null = none.</summary>
+    public string? StrokeDasharray { get; init; }
+
+    public float FillOpacity { get; init; } = 1;
+
+    public float StrokeOpacity { get; init; } = 1;
+
+    public FillRule FillRule { get; init; }
 
     private readonly struct FamilyList(IReadOnlyList<string> items) : IEquatable<FamilyList>
     {
@@ -1067,6 +1131,15 @@ public enum BlendMode : byte
 
 public enum Isolation : byte { Auto, Isolate }
 
+/// <summary>column-fill; balance-all balances like balance (there are no pages).</summary>
+public enum ColumnFill : byte { Balance, Auto, BalanceAll }
+
+/// <summary>break-before and break-after (CSS Fragmentation 3, 3.1).</summary>
+public enum BreakBetween : byte { Auto, Avoid, AvoidPage, Page, Left, Right, Recto, Verso, AvoidColumn, Column }
+
+/// <summary>break-inside (CSS Fragmentation 3, 3.2).</summary>
+public enum BreakInside : byte { Auto, Avoid, AvoidPage, AvoidColumn }
+
 /// <summary>A filter function of filter and backdrop-filter (Filter Effects 1, §13).</summary>
 public enum FilterKind : byte { Blur, Brightness, Contrast, Grayscale, HueRotate, Invert, Opacity, Saturate, Sepia, DropShadow }
 
@@ -1082,3 +1155,22 @@ public sealed record FilterFunction(FilterKind Kind, float Amount)
 
 /// <summary>container-type (CSS Conditional 5).</summary>
 public enum ContainerType : byte { Normal, Size, InlineSize }
+
+public enum StrokeLinecap : byte { Butt, Round, Square }
+
+public enum StrokeLinejoin : byte { Miter, Round, Bevel }
+
+public enum FillRule : byte { Nonzero, Evenodd }
+
+public enum SvgPaintKind : byte { None, Color, CurrentColor, Reference }
+
+/// <summary>
+/// The value of fill or stroke (SVG 2 §13.2): none, a color, currentcolor, or a paint server (url(#id), its fragment in
+/// <see cref="Reference"/>, the fallback dropped).
+/// </summary>
+public readonly record struct SvgPaint(SvgPaintKind Kind, Color Color, string? Reference = null)
+{
+    public static SvgPaint None { get; } = new(SvgPaintKind.None, default);
+
+    public static SvgPaint Black { get; } = new(SvgPaintKind.Color, new Color(0, 0, 0, 255));
+}

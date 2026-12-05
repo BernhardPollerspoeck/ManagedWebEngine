@@ -76,6 +76,19 @@ internal sealed class NavigationHistory
         }
     }
 
+    /// <summary>The list as it is, to go back to when a navigation turns out to be a download (#1272), or when the page kept its document (#1271).</summary>
+    public Snapshot Save() => new([.. _entries], _index, _lastDocument);
+
+    public void Restore(Snapshot snapshot)
+    {
+        _entries.Clear();
+        _entries.AddRange(snapshot.Entries);
+        _index = snapshot.Index;
+        _lastDocument = snapshot.LastDocument;
+    }
+
+    internal sealed record Snapshot(HistoryEntry[] Entries, int Index, int LastDocument);
+
     public string? GoBack() => Go(-1)?.Entry.Url;
 
     public string? GoForward() => Go(1)?.Entry.Url;

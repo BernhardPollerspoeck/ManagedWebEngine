@@ -35,6 +35,7 @@ public sealed class WebViewTests
         Assert.Collection(engine.Sent,
             m => Assert.Equal(new CreatePage(Page, (int)Math.Ceiling(surface.Width), (int)Math.Ceiling(surface.Height), 1), m),
             m => Assert.Equal(new SetHistoryLength(Page, 1), m),
+            m => Assert.IsType<SetUserAgentMasks>(m),
             m => Assert.Equal("https://start.test/", Assert.IsType<Navigate>(m).Url));
         Assert.True(surface.Width > 0);
         Assert.Equal("https://start.test/", view.Source);
@@ -92,6 +93,33 @@ public sealed class WebViewTests
             "refused"));
         Pump(() => events.Count == 4);
         Assert.Equal("failed https://down.test/ ConnectionFailed refused", events[^1]);
+    });
+
+    [Fact]
+    public Task The_mask_events_and_state_of_the_core_reach_the_view() => Run((view, engine) =>
+    {
+        var masks = new UserAgentMaskList();
+        view.UserAgentMasks = masks;
+        var events = new List<string>();
+        view.UserAgentMaskRequested += (_, e) => events.Add($"requested {e.Site}");
+        view.UserAgentMaskActive += (_, e) => events.Add($"active {e.Site} {e.MaskUserAgent}");
+        view.UserAgentMaskEnded += (_, e) => events.Add($"ended {e.Site}");
+
+        view.ShowUserAgentMaskWarning();
+        Assert.Equal(new ShowUserAgentMaskWarning(Page), engine.Sent[^1]);
+        engine.Deliver(new UserAgentMaskRequested(Page, "start.test", "own", "firefox"));
+        engine.Deliver(new UserAgentMaskActive(Page, "start.test", "firefox"));
+        Pump(() => view.IsUserAgentMasked);
+        Assert.Equal("start.test", view.MaskedSite);
+        Assert.Equal(["start.test"], masks.Sites);
+
+        view.EndUserAgentMask("start.test");
+        Assert.IsType<Reload>(engine.Sent[^1]);
+        Assert.Empty(masks.Sites);
+        engine.Deliver(new UserAgentMaskEnded(Page, "start.test"));
+        Pump(() => !view.IsUserAgentMasked);
+        Assert.Null(view.MaskedSite);
+        Assert.Equal(["requested start.test", "active start.test firefox", "ended start.test"], events);
     });
 
     [Fact]

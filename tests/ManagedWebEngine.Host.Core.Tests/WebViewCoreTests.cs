@@ -14,6 +14,7 @@ public sealed class WebViewCoreTests
         Assert.Collection(harness.Engine.Sent,
             m => Assert.Equal(new CreatePage(Page, 800, 600, 2), m),
             m => Assert.Equal(new SetHistoryLength(Page, 1), m),
+            m => Assert.Equal(new SetUserAgentMasks(Page, []), m),
             m => Assert.Equal("https://start.test/", Assert.IsType<Navigate>(m).Url));
         Assert.True(core.IsPageCreated);
         Assert.True(core.IsLoading);
@@ -138,6 +139,126 @@ public sealed class WebViewCoreTests
         Assert.Equal("https://start.test/next.html", core.Source);
         Assert.Equal(2, core.History.Entries.Count);
         Assert.Equal(["https://start.test/next.html", "mailto:someone@a.test"], clicked);
+    }
+
+    [Fact]
+    public async Task A_new_window_without_a_handler_is_declined()
+    {
+        await using var harness = CoreHarness.Start();
+
+        harness.Deliver(new NewWindowRequested(Page, 7, "https://start.test/popup", "", default, false, true));
+
+        Assert.Equal(new DeclineNewWindow(Page, 7), harness.Engine.Sent.OfType<DeclineNewWindow>().Single());
+        Assert.Equal(["https://start.test/"], harness.Core.History.Entries);
+    }
+
+    [Fact]
+    public async Task A_new_window_from_a_handler_gets_its_own_page_with_the_opener_and_its_messages()
+    {
+        await using var harness = CoreHarness.Start();
+        var popup = new WebViewCore(harness.Context);
+        WebViewNewWindowRequestedEventArgs? asked = null;
+        harness.Core.NewWindowRequested += (_, e) =>
+        {
+            asked = e;
+            e.NewWindow = popup;
+        };
+        var closeRequested = 0;
+        popup.WindowCloseRequested += (_, _) => closeRequested++;
+
+        harness.Deliver(new NewWindowRequested(Page, 3, "https://start.test/login", "auth", new WindowFeatures(null, null, 480, 600, true),
+            false, true, "POST", [1, 2], "text/plain"));
+        popup.StartReading();
+        popup.SetViewport(480, 600, 1);
+        harness.Pump(() => harness.Engine.Sent.OfType<Navigate>().Any(n => n.Page == popup.Page));
+
+        Assert.Equal("auth", asked!.Name);
+        Assert.Equal(480, asked.Features.Width);
+        Assert.NotEqual(Page, popup.Page);
+        var create = harness.Engine.Sent.OfType<CreatePage>().Single(c => c.Page == popup.Page);
+        Assert.Equal((Page, 3L), (create.Opener, create.OpenerRequest));
+        var navigate = harness.Engine.Sent.OfType<Navigate>().Single(n => n.Page == popup.Page);
+        Assert.Equal(("https://start.test/login", "POST"), (navigate.Url, navigate.Method));
+        Assert.Empty(harness.Engine.Sent.OfType<DeclineNewWindow>());
+
+        // The opener's core reads the connection and passes the popup's messages on.
+        harness.Engine.Deliver(new TitleChanged(popup.Page, "Sign in"));
+        harness.Engine.Deliver(new WindowCloseRequested(popup.Page));
+        harness.Pump(() => closeRequested == 1);
+        Assert.Equal("Sign in", popup.Title);
+        Assert.Equal(string.Empty, harness.Core.Title);
+        Assert.Equal(1, closeRequested);
+
+        popup.ClosePage();
+        harness.Pump(() => harness.Engine.Sent.OfType<ClosePage>().Any(c => c.Page == popup.Page));
+    }
+
+    [Fact]
+    public async Task Popups_keep_getting_their_messages_when_the_opener_stops_reading_or_a_popup_in_between_closes()
+    {
+        await using var harness = CoreHarness.Start();
+        var popups = new List<WebViewCore>();
+        void Open(WebViewCore opener, long request)
+        {
+            var popup = new WebViewCore(harness.Context);
+            opener.NewWindowRequested += (_, e) => e.NewWindow ??= popup;
+            harness.Engine.Deliver(new NewWindowRequested(opener.Page, request, "https://start.test/popup" + request, "", default, false, true));
+            harness.Pump(() => popup.Page != Page && popup.Source is not null);
+            popup.StartReading();
+            popup.SetViewport(200, 100, 1);
+            popups.Add(popup);
+        }
+
+        // The opener opens a popup, which opens one of its own.
+        Open(harness.Core, 1);
+        Open(popups[0], 2);
+        var (first, second) = (popups[0], popups[1]);
+
+        // The opener's window closes: the first popup reads now, and still passes the opener's own messages on.
+        harness.Core.StopReading();
+        harness.Engine.Deliver(new TitleChanged(first.Page, "First"));
+        harness.Engine.Deliver(new TitleChanged(second.Page, "Second"));
+        harness.Engine.Deliver(new TitleChanged(Page, "Opener"));
+        harness.Pump(() => first.Title == "First" && second.Title == "Second" && harness.Core.Title == "Opener");
+
+        // The first popup closes (it was reading): the second keeps its messages, and the opener's view too.
+        first.ClosePage();
+        var closeRequested = 0;
+        second.WindowCloseRequested += (_, _) => closeRequested++;
+        harness.Engine.Deliver(new WindowCloseRequested(second.Page));
+        harness.Engine.Deliver(new TitleChanged(Page, "Opener again"));
+        harness.Pump(() => closeRequested == 1 && harness.Core.Title == "Opener again");
+
+        // The opener's page closes as well: the second popup reads alone.
+        harness.Core.ClosePage();
+        harness.Engine.Deliver(new TitleChanged(second.Page, "Alone"));
+        harness.Pump(() => second.Title == "Alone");
+        second.StopReading();
+    }
+
+    [Fact]
+    public async Task A_file_picker_request_is_cancelled_without_a_handler_and_answered_once_by_one()
+    {
+        await using var harness = CoreHarness.Start();
+        harness.Deliver(new FilePickerRequested(Page, 3, [new FileAcceptToken(".txt")], Multiple: false, Directory: false));
+        Assert.Equal(new FilesChosen(Page, 3, []), Assert.Single(harness.Engine.Sent.OfType<FilesChosen>()));
+
+        WebViewFilePickerRequestedEventArgs? request = null;
+        harness.Core.FilePickerRequested += (_, e) => request = e;
+        harness.Deliver(new FilePickerRequested(Page, 4, [new FileAcceptToken("image/*"), new FileAcceptToken(".png")], true, false));
+        Assert.NotNull(request);
+        Assert.Equal(["image/*", ".png"], request.Accept);
+        Assert.True(request.Multiple);
+        Assert.False(request.Directory);
+        Assert.Single(harness.Engine.Sent.OfType<FilesChosen>());
+
+        // The handler answers later (after its dialog); a second answer is ignored.
+        var path = Path.GetFullPath("photo.png");
+        request.Choose([path]);
+        request.Cancel();
+        harness.Pump(() => harness.Engine.Sent.OfType<FilesChosen>().Count() == 2);
+        Assert.Equal(new FilesChosen(Page, 4, [new ChosenFile(path)]), harness.Engine.Sent.OfType<FilesChosen>().Last());
+        Assert.Equal(2, harness.Engine.Sent.OfType<FilesChosen>().Count());
     }
 
     [Fact]
@@ -499,4 +620,120 @@ public sealed class WebViewCoreTests
     private static AccessibilityNode Node(int id, int parent, int index, string role, string name, AccessibilityStates states = default,
         float y = 0) =>
         new(id, parent, index, role, name, string.Empty, string.Empty, states, 0, 10, y, 80, 20);
+
+    [Fact]
+    public async Task Continue_as_firefox_adds_the_site_to_the_list_by_default_and_the_mask_events_follow()
+    {
+        var masks = new UserAgentMaskList();
+        await using var harness = CoreHarness.Start(startUrl: null);
+        var core = harness.Core;
+        core.UserAgentMasks = masks;
+        core.Navigate("https://www.example.com/");
+        var events = new List<string>();
+        core.UserAgentMaskActive += (_, e) => events.Add($"active {e.Site} {e.MaskUserAgent}");
+        core.UserAgentMaskEnded += (_, e) => events.Add($"ended {e.Site} {e.MaskUserAgent}");
+
+        core.ShowUserAgentMaskWarning();
+        Assert.Equal(new ShowUserAgentMaskWarning(Page), harness.Engine.Sent[^1]);
+
+        harness.Deliver(new UserAgentMaskRequested(Page, "example.com", "own", "firefox"));
+        Assert.Equal(["example.com"], masks.Sites);
+        Assert.Equal(new SetUserAgentMasks(Page, [new UserAgentMaskSite("example.com")]), harness.Engine.Sent[^1]);
+        Assert.False(core.IsUserAgentMasked);
+
+        harness.Deliver(new UserAgentMaskActive(Page, "example.com", "firefox"));
+        Assert.True(core.IsUserAgentMasked);
+        Assert.Equal("example.com", core.MaskedSite);
+
+        // Another site: the engine ends the mask.
+        harness.Deliver(new UserAgentMaskEnded(Page, "example.com"));
+        Assert.False(core.IsUserAgentMasked);
+        Assert.Null(core.MaskedSite);
+        Assert.Equal(["active example.com firefox", "ended example.com firefox"], events);
+
+        // Confirmed again for a site on the list already: the page still gets the list, which loads the warning page's URL.
+        var sent = harness.Engine.Sent.Count;
+        harness.Deliver(new UserAgentMaskRequested(Page, "example.com", "own", "firefox"));
+        Assert.Equal(sent + 1, harness.Engine.Sent.Count);
+        Assert.Equal(new SetUserAgentMasks(Page, [new UserAgentMaskSite("example.com")]), harness.Engine.Sent[^1]);
+    }
+
+    [Fact]
+    public async Task A_handler_that_cancels_keeps_the_site_off_the_list()
+    {
+        var masks = new UserAgentMaskList();
+        await using var harness = CoreHarness.Start();
+        harness.Core.UserAgentMasks = masks;
+        WebViewUserAgentMaskRequestedEventArgs? asked = null;
+        harness.Core.UserAgentMaskRequested += (_, e) =>
+        {
+            asked = e;
+            e.Cancel = true;
+        };
+        var sent = harness.Engine.Sent.Count;
+
+        harness.Deliver(new UserAgentMaskRequested(Page, "example.com", "own", "firefox"));
+
+        Assert.Equal(("example.com", "own", "firefox"), (asked!.Site, asked.OwnUserAgent, asked.MaskUserAgent));
+        Assert.Empty(masks.Sites);
+        Assert.Equal(sent, harness.Engine.Sent.Count);
+    }
+
+    [Fact]
+    public async Task Two_cores_share_a_list_and_each_sends_every_change_to_its_page_and_ending_a_mask_reloads()
+    {
+        Assert.Same(UserAgentMaskList.Default, new WebViewCore().UserAgentMasks);
+        var masks = new UserAgentMaskList();
+        masks.Add("kept.test");
+        await using var first = CoreHarness.Start(startUrl: null);
+        await using var second = CoreHarness.Start(startUrl: null);
+        first.Core.UserAgentMasks = masks;
+        second.Core.UserAgentMasks = masks;
+        Assert.Equal(new SetUserAgentMasks(Page, [new UserAgentMaskSite("kept.test")]), first.Engine.Sent[^1]);
+        Assert.Equal(new SetUserAgentMasks(Page, [new UserAgentMaskSite("kept.test")]), second.Engine.Sent[^1]);
+
+        first.Core.Navigate("https://www.example.com/");
+        first.Deliver(new UserAgentMaskRequested(Page, "Example.com", "own", "firefox"));
+        var both = new SetUserAgentMasks(Page, [new UserAgentMaskSite("example.com"), new UserAgentMaskSite("kept.test")]);
+        Assert.Equal(both, first.Engine.Sent[^1]);
+        second.Pump(() => second.Engine.Sent[^1].Equals(both));
+
+        // Ending the mask: the list without the site goes to the page before the reload.
+        first.Core.EndUserAgentMask("example.com");
+        var kept = new SetUserAgentMasks(Page, [new UserAgentMaskSite("kept.test")]);
+        Assert.Equal(kept, first.Engine.Sent[^2]);
+        Assert.IsType<Reload>(first.Engine.Sent[^1]);
+        second.Pump(() => second.Engine.Sent[^1].Equals(kept));
+        Assert.Equal(["kept.test"], masks.Sites);
+
+        // A stopped core no longer follows the list.
+        second.Core.StopReading();
+        var sent = second.Engine.Sent.Count;
+        masks.Add("other.test");
+        second.Context.RunPending();
+        Assert.Equal(sent, second.Engine.Sent.Count);
+    }
+
+    [Fact]
+    public async Task The_test_mode_is_sent_with_the_page_before_its_first_navigation()
+    {
+        var context = new QueueContext();
+        var engine = new TestDoubles.ScriptedEngineConnection();
+        var core = new WebViewCore(context) { Connection = engine, UserAgentMasks = new UserAgentMaskList(), UserAgentMaskTest = true };
+        core.Navigate("https://www.example.com/");
+        core.StartReading();
+        core.SetViewport(400, 300, 1);
+
+        Assert.Collection(engine.Sent,
+            m => Assert.IsType<CreatePage>(m),
+            m => Assert.IsType<SetHistoryLength>(m),
+            m => Assert.Equal(new SetUserAgentMasks(Page, []), m),
+            m => Assert.Equal(new SetUserAgentMaskTest(Page, true), m),
+            m => Assert.Equal("https://www.example.com/", Assert.IsType<Navigate>(m).Url));
+
+        core.UserAgentMaskTest = false;
+        Assert.Equal(new SetUserAgentMaskTest(Page, false), engine.Sent[^1]);
+        core.StopReading();
+        await engine.DisposeAsync();
+    }
 }
