@@ -347,11 +347,15 @@ internal sealed class MediaBindings
           handlers(SourceBuffer, ['updatestart', 'update', 'updateend', 'error', 'abort']);
           define('SourceBuffer', SourceBuffer);
 
-          // URL.createObjectURL(mediaSource) and URL.revokeObjectURL(url).
+          // URL.createObjectURL(mediaSource) and URL.revokeObjectURL(url); a Blob goes on to the network bindings' (#1272).
           if (typeof g.URL === 'function') {
+            const blobUrl = g.URL.createObjectURL;
             Object.defineProperty(g.URL, 'createObjectURL', {
               value: function createObjectURL(obj) {
-                if (!(obj instanceof MediaSource)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+                if (!(obj instanceof MediaSource)) {
+                  if (typeof blobUrl === 'function') return blobUrl.apply(this, arguments);
+                  throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+                }
                 const url = native.createObjectURL(M(obj).h);
                 if (url === null) throw new DOMException("Failed to execute 'createObjectURL' on 'URL': Object URLs are not available.", 'NotSupportedError');
                 return url;

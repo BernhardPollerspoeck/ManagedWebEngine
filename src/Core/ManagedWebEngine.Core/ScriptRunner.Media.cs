@@ -77,7 +77,29 @@ internal sealed partial class ScriptRunner
         return url;
     }
 
-    void IScriptHost.RevokeObjectUrl(string url) => _context?.Page.Media.ObjectUrls.Remove(url);
+    void IScriptHost.RevokeObjectUrl(string url)
+    {
+        _context?.Page.Media.ObjectUrls.Remove(url);
+        _blobUrls?.Revoke(url);
+    }
+
+    /// <summary>
+    /// The blob URL store of the runner's page (#1272). A dedicated worker has its own entries there, owned by its runner and
+    /// gone when it ends; a service worker has none.
+    /// </summary>
+    private BlobUrls? _blobUrls => _context?.Page.BlobUrls ?? _workerBlobUrls;
+
+    private BlobUrls? _workerBlobUrls;
+
+    string IScriptHost.CreateBlobUrl(byte[] bytes, string type)
+    {
+        if (_blobUrls is not { } store)
+        {
+            throw new NotSupportedException("Object URLs are not available.");
+        }
+
+        return store.Add(_document.Url.Origin, bytes, type, this);
+    }
 
     private MediaElement? Media(Element element) =>
         _context is { } context && element.IsHtml && element.LocalName is HtmlNames.Video or HtmlNames.Audio

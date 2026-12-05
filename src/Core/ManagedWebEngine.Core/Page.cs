@@ -85,10 +85,17 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         LayoutEngine = services.Layout(new LayoutServices(_fonts, _shaper, services.LineBreaker, Images,
             services.FormattingContexts) { BidiResolver = services.BidiResolver, Frames = this, Media = Media });
         Network = new NetworkLog(id, connection.Publish);
+        Downloads = new PageDownloads(id, connection.Publish);
         _top = new BrowsingContext(this, null, null) { Viewport = Viewport };
     }
 
     public PageId Id => _id;
+
+    /// <summary>The page's downloads (#1272): reported to the host, sent once it accepts.</summary>
+    internal PageDownloads Downloads { get; }
+
+    /// <summary>The blob URLs of the page's documents and workers (#1272, <c>URL.createObjectURL</c>).</summary>
+    internal BlobUrls BlobUrls { get; } = new();
 
     /// <summary>The engine's web storage: its localStorage areas and the pages that get storage events (#1195).</summary>
     internal WebStorage Storage { get; }
@@ -709,6 +716,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        // <a download[=name]> (#1272): same-origin, data: and blob: URLs are saved, not shown; cross-origin ones navigate.
+        if (LinkElement(node) is { } anchor && anchor.HasAttribute("download") && context.Document is { } document
+            && Url.TryParse(url, null, out var downloadUrl) && BrowsingContext.DownloadsInPlace(document, downloadUrl!))
+        {
+            _ = context.DownloadLinkAsync(downloadUrl!, anchor.GetAttribute("download"));
+            return;
+        }
+
         var target = LinkElement(node)?.GetAttribute("target")?.Trim().ToLowerInvariant();
         var destination = context.IsTop ? null : target switch
         {
@@ -1259,6 +1274,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     public void Dispose()
     {
         Storage.Remove(this);
+        Downloads.CancelAll();
         _top.Dispose();
         Canvases.Dispose();
         Media.Clear();

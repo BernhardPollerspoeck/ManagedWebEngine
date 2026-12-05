@@ -76,6 +76,7 @@ internal sealed class BrowsingContext : IDisposable
         _loader.UserAgent = (url, destination) => parent is null && destination == RequestDestination.Document
             ? page.IdentityForNavigation(url).UserAgent
             : page.Identity.UserAgent;
+        _loader.Blobs = page.BlobUrls;
         if (parent is null && page.ServiceWorkers is not null)
         {
             _loader.Intercept = InterceptAsync;
@@ -788,6 +789,16 @@ internal sealed class BrowsingContext : IDisposable
             catch (NetException exception)
             {
                 await ShowErrorAsync(navigation, urlText, url, ErrorOf(exception.Kind), exception.Message, cancellationToken);
+                return;
+            }
+
+            // A file to save, not a document (#1272): the context keeps its document, the host's history stays as it was.
+            if (DownloadFileName.IsAttachment(resource.Headers.Get("Content-Disposition")) || IsDownloadType(resource.MimeType))
+            {
+                StartDownload(resource, null);
+                LoadsDone |= !IsTop;
+                Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.Download, "The URL is a download."));
+                Publish(new LoadStateChanged(_page.Id, navigation, LoadState.Complete));
                 return;
             }
 
@@ -2248,6 +2259,53 @@ internal sealed class BrowsingContext : IDisposable
         element.GetAttribute("media") is { } media && media.Trim().Equals("print", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsHtml(string? mimeType) => mimeType is null or "text/html" or "application/xhtml+xml";
+
+    /// <summary>
+    /// A content type a browser neither renders nor shows inline (#1272): not HTML, text, CSS, script, JSON, XML, an image, audio
+    /// or video. A navigation to it is a download; the other types the engine cannot show yet keep their error page.
+    /// </summary>
+    internal static bool IsDownloadType(string? mimeType) =>
+        mimeType is not null && !IsHtml(mimeType)
+        && mimeType is not ("text/plain" or "text/css" or "text/javascript" or "application/javascript" or "application/json"
+            or "text/xml" or "application/xml")
+        && !mimeType.StartsWith("image/", StringComparison.Ordinal) && !mimeType.StartsWith("audio/", StringComparison.Ordinal)
+        && !mimeType.StartsWith("video/", StringComparison.Ordinal) && !mimeType.EndsWith("+xml", StringComparison.Ordinal)
+        && !mimeType.EndsWith("+json", StringComparison.Ordinal);
+
+    /// <summary>Reports a loaded resource as a download of the page (#1272), named by its headers, <paramref name="requested"/> or its URL.</summary>
+    private void StartDownload(LoadedResource resource, string? requested)
+    {
+        var name = DownloadFileName.Choose(resource.Headers.Get("Content-Disposition"), requested, resource.Url);
+        _page.Downloads.Start(resource.Url.Href, name, resource.MimeType ?? "application/octet-stream", resource.Body);
+    }
+
+    /// <summary>
+    /// <c>&lt;a download[=name]&gt;</c> (#1272): the link's URL is fetched and saved, not shown; the document stays. Only
+    /// same-origin, data: and blob: URLs; the caller navigates to a cross-origin one instead (as Chrome).
+    /// </summary>
+    internal static bool DownloadsInPlace(Document document, Url url) =>
+        url.Scheme is "data" or "blob" || (!document.Origin.IsOpaque && url.Origin.IsSameOrigin(document.Origin));
+
+    /// <summary>Fetches <paramref name="url"/> for <c>&lt;a download&gt;</c> and reports it as a download; failures go to the console.</summary>
+    internal async Task DownloadLinkAsync(Url url, string? requested)
+    {
+        if (Document is not { } document)
+        {
+            return;
+        }
+
+        try
+        {
+            var resource = await _loader.LoadAsync(url, RequestDestination.Document, SubresourceCookies(document), CancellationToken.None,
+                client: document.Origin);
+            StartDownload(resource, requested);
+        }
+        catch (NetException exception)
+        {
+            _page.Publish(new ConsoleMessage(_page.Id, ConsoleLevel.Error, $"The download of {url.Href} failed: {exception.Message}",
+                document.Url.Href, 0));
+        }
+    }
 
     private static string DecodeText(byte[] bytes, string? charset)
     {
