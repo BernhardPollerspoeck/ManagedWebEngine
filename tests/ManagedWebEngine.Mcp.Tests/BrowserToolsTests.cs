@@ -20,6 +20,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     private static readonly string HistoryPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "history.html")).AbsoluteUri;
     private static readonly string SelectPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "select.html")).AbsoluteUri;
     private static readonly string PopupPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "popup.html")).AbsoluteUri;
+    private static readonly string TimerPopupPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "timer-popup.html")).AbsoluteUri;
     private static readonly string FormPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "form.html")).AbsoluteUri;
 
     private readonly CancellationTokenSource _stop = new();
@@ -137,6 +138,23 @@ public sealed class BrowserToolsTests : IAsyncLifetime
         Assert.Contains("opens a new window", clicked);
         Assert.Contains("title \"Second page\"", clicked);
         Assert.Contains("title \"Popup opener\"", await CallTextAsync("back"));
+    }
+
+    [Fact]
+    public async Task A_new_window_a_timer_asks_for_after_the_click_is_declined()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = TimerPopupPage });
+        await CallTextAsync("click", new() { ["x"] = 50, ["y"] = 50 });
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        string page;
+        while (!(page = await CallTextAsync("read_page")).Contains("Title: Declined") && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Contains("Title: Declined", page);
+        Assert.Contains("URL: " + TimerPopupPage, page);
     }
 
     [Fact]

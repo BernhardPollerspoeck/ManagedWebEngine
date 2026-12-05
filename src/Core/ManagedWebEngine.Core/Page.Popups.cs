@@ -44,13 +44,7 @@ internal sealed partial class Page
         var blank = target.Equals("_blank", StringComparison.OrdinalIgnoreCase);
         if (!blank && Windows.Find(target) is { } named)
         {
-            if (named.Page is { } page)
-            {
-                page.Publish(method is null || method.Equals("GET", StringComparison.OrdinalIgnoreCase)
-                    ? new NavigationRequested(page.Id, url, false)
-                    : new FormSubmitted(page.Id, url, method, body, contentType));
-            }
-
+            named.Navigate(url, method, body, contentType);
             return named;
         }
 

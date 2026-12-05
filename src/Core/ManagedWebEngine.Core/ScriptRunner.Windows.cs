@@ -13,6 +13,7 @@ internal sealed partial class ScriptRunner
 {
     private readonly Dictionary<WindowHandle, ScriptWindow> _windows = [];
     private (ScriptCallback Callback, SynchronizationContext? Context)? _windowListener;
+    private FrameWindow? _frameWindow;
 
     /// <summary>The page's window, for a top-level document; null in a frame and in a worker.</summary>
     private WindowHandle? OwnHandle => _context is { IsTop: true } context ? context.Page.Window : null;
@@ -31,7 +32,7 @@ internal sealed partial class ScriptRunner
             case "_top" when context.IsTop:
             case "_parent" when context.IsTop:
                 ((IScriptHost)this).Navigate(url, false);
-                return noOpener ? null : Wrap(OwnHandle);
+                return noOpener ? null : ((IScriptHost)this).OwnWindow;
             case "_top":
                 context.Page.Publish(new NavigationRequested(context.Page.Id, url, false));
                 return noOpener ? null : Wrap(context.Page.Window);
@@ -50,7 +51,8 @@ internal sealed partial class ScriptRunner
         return Wrap(context.Page.OpenWindow(url, target.Trim(), noOpener, parsed, _document.Url.Href));
     }
 
-    IScriptWindow? IScriptHost.OwnWindow => Wrap(OwnHandle);
+    // A frame's own window (the realm itself; frames have no WindowProxy of their parent, see contracts.md 9.79).
+    IScriptWindow? IScriptHost.OwnWindow => OwnHandle is { } own ? Wrap(own) : _context is null ? null : _frameWindow ??= new FrameWindow(this);
 
     IScriptWindow? IScriptHost.Opener => Wrap(OwnHandle?.Opener);
 
@@ -81,7 +83,7 @@ internal sealed partial class ScriptRunner
     void IScriptHost.ListenWindowMessages(ScriptCallback onMessage) => _windowListener = (onMessage, SynchronizationContext.Current);
 
     /// <summary>A message posted to this document's window: a task of its own on this runner's thread.</summary>
-    internal void DeliverWindowMessage(StructuredData data, string sourceOrigin, WindowHandle? source)
+    internal void DeliverWindowMessage(StructuredData data, string sourceOrigin, IScriptWindow? source)
     {
         if (_windowListener is not { } listener)
         {
@@ -92,7 +94,7 @@ internal sealed partial class ScriptRunner
         {
             if (!_disposed)
             {
-                Deliver(listener.Callback, [data, sourceOrigin, Wrap(source)]);
+                Deliver(listener.Callback, [data, sourceOrigin, source]);
             }
         }
 
@@ -106,7 +108,7 @@ internal sealed partial class ScriptRunner
         }
     }
 
-    private ScriptWindow? Wrap(WindowHandle? handle)
+    internal IScriptWindow? Wrap(WindowHandle? handle)
     {
         if (handle is null)
         {
@@ -119,6 +121,32 @@ internal sealed partial class ScriptRunner
         }
 
         return window;
+    }
+
+    /// <summary>A frame's own window: <c>window.open(url, '_self')</c> and <c>postMessage</c> to itself.</summary>
+    private sealed class FrameWindow(ScriptRunner runner) : IScriptWindow
+    {
+        public bool Closed => runner._disposed;
+
+        public string Name => runner._context?.Name ?? string.Empty;
+
+        public IScriptWindow? Opener => null;
+
+        public void Close()
+        {
+            // A frame is no window a script may close.
+        }
+
+        public void Navigate(string url) => ((IScriptHost)runner).Navigate(url, false);
+
+        public void PostMessage(StructuredData data, string targetOrigin)
+        {
+            var origin = runner._document.Origin.Serialize();
+            if (targetOrigin == "*" || targetOrigin == origin)
+            {
+                runner.DeliverWindowMessage(data, origin, this);
+            }
+        }
     }
 
     /// <summary>Another window as this runner's realm sees it.</summary>

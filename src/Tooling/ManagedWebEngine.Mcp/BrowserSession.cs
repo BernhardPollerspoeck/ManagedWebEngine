@@ -57,6 +57,10 @@ internal sealed class BrowserSession : IAsyncDisposable
     private FormSubmitted? _submittedForm;
     private NavigationRequested? _requestedNavigation;
     private NewWindowRequested? _newWindow;
+
+    // A click is waiting for the engine's answer: a new window it asks for is followed (FollowNewWindowAsync); any other
+    // (a timer's window.open, a late one) is declined at once, so the page's window does not wait forever (#1270).
+    private bool _inClick;
     private int? _requestedTraversal;
     private bool _historyLengthChanged;
     private PageText? _pageText;
@@ -249,12 +253,24 @@ internal sealed class BrowserSession : IAsyncDisposable
                 {
                     _clickedLink = null;
                     _newWindow = null;
+                    _inClick = true;
                 }
 
-                await _connection.SendAsync(new PerformAccessibilityAction(_page, id, AccessibilityAction.Click), cancellationToken);
-                // The engine handles messages in order, so LinkClicked, if any, comes before this answer.
-                await RequestPageTextAsync(cancellationToken);
                 string? target;
+                try
+                {
+                    await _connection.SendAsync(new PerformAccessibilityAction(_page, id, AccessibilityAction.Click), cancellationToken);
+                    // The engine handles messages in order, so LinkClicked, if any, comes before this answer.
+                    await RequestPageTextAsync(cancellationToken);
+                }
+                finally
+                {
+                    lock (_lock)
+                    {
+                        _inClick = false;
+                    }
+                }
+
                 lock (_lock)
                 {
                     target = _clickedLink;
@@ -790,7 +806,24 @@ internal sealed class BrowserSession : IAsyncDisposable
             _submittedForm = null;
             _requestedNavigation = null;
             _requestedTraversal = null;
+            _inClick = true;
         }
+
+        try
+        {
+            return await PressAsync(x, y, cancellationToken);
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                _inClick = false;
+            }
+        }
+    }
+
+    private async Task<string?> PressAsync(float x, float y, CancellationToken cancellationToken)
+    {
 
         var time = Environment.TickCount64;
         await _connection.SendAsync(new PointerInput(_page, PointerAction.Move, x, y, MouseButton.None, MouseButtons.None,
@@ -894,12 +927,21 @@ internal sealed class BrowserSession : IAsyncDisposable
     {
         await foreach (var message in _connection.ReadMessagesAsync(_stop.Token))
         {
+            bool decline;
             lock (_lock)
             {
                 Apply(message);
+                decline = message is NewWindowRequested request && _newWindow != request;
                 var changed = _changed;
                 _changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 changed.TrySetResult();
+            }
+
+            if (decline)
+            {
+                // A new window outside a click: this browser has one page and nobody follows it.
+                var request = (NewWindowRequested)message;
+                await _connection.SendAsync(new DeclineNewWindow(request.Page, request.RequestId), _stop.Token);
             }
 
             if (message is FrameReady frame)
@@ -961,7 +1003,7 @@ internal sealed class BrowserSession : IAsyncDisposable
                 _submittedForm = form;
                 break;
 
-            case NewWindowRequested request:
+            case NewWindowRequested request when _inClick && _newWindow is null:
                 _newWindow = request;
                 break;
 

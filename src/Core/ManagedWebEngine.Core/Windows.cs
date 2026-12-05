@@ -26,6 +26,13 @@ internal sealed class Windows(bool openers)
         var handle = opener is { } from && request is { } id && _waiting.Remove((from, id), out var waiting) ? waiting : new WindowHandle();
         handle.Page = page;
         _open.Add(handle);
+        if (handle.PendingNavigation is { } pending)
+        {
+            // A link, form or script targeted the window by name while it waited for its page: the host loads that next.
+            handle.PendingNavigation = null;
+            handle.Navigate(pending.Url, pending.Method, pending.Body, pending.ContentType);
+        }
+
         return handle;
     }
 
@@ -76,6 +83,9 @@ internal sealed class WindowHandle
 
     public bool OpenedByScript { get; init; }
 
+    /// <summary>The last navigation asked for while the window waited for its page; the host gets it once the page exists.</summary>
+    public (string Url, string? Method, byte[]? Body, string? ContentType)? PendingNavigation { get; set; }
+
     /// <summary>Closed, declined by the host, or a close was requested.</summary>
     public bool Closed { get; set; }
 
@@ -97,13 +107,26 @@ internal sealed class WindowHandle
         page.Publish(new WindowCloseRequested(page.Id));
     }
 
-    /// <summary>Loads <paramref name="url"/> in the window: the host navigates its page (a new history entry).</summary>
-    public void Navigate(string url)
+    /// <summary>
+    /// Loads <paramref name="url"/> in the window (a submitted form with its method and body): the host navigates its page (a
+    /// new history entry). While the window waits for its page, the navigation waits with it.
+    /// </summary>
+    public void Navigate(string url, string? method = null, byte[]? body = null, string? contentType = null)
     {
-        if (!Closed && Page is { } page)
+        if (Closed)
         {
-            page.Publish(new NavigationRequested(page.Id, url, false));
+            return;
         }
+
+        if (Page is not { } page)
+        {
+            PendingNavigation = (url, method, body, contentType);
+            return;
+        }
+
+        page.Publish(method is null || method.Equals("GET", StringComparison.OrdinalIgnoreCase)
+            ? new NavigationRequested(page.Id, url, false)
+            : new FormSubmitted(page.Id, url, method, body, contentType));
     }
 
     /// <summary>Delivers a message from <paramref name="source"/> (with its origin) when <paramref name="targetOrigin"/> matches.</summary>
@@ -114,6 +137,6 @@ internal sealed class WindowHandle
             return;
         }
 
-        runner.DeliverWindowMessage(data, sourceOrigin, source);
+        runner.DeliverWindowMessage(data, sourceOrigin, runner.Wrap(source));
     }
 }

@@ -92,5 +92,13 @@ public sealed class PlaywrightTests : IAsyncLifetime
         Assert.Equal("Popup", await popup.TitleAsync());
         Assert.Equal("opener", await popup.EvaluateAsync<string>("() => document.getElementById('from').textContent"));
         Assert.EndsWith("popup.html", popup.Url, StringComparison.Ordinal);
+
+        // The popup's window.close() closes its target: Playwright reports the popup closed, the opener stays.
+        var closed = popup.WaitForCloseAsync();
+        await popup.EvaluateAsync("() => { setTimeout(() => window.close(), 0); }");
+        await closed;
+        Assert.True(popup.IsClosed);
+        Assert.False(page.IsClosed);
+        Assert.Equal("Opener", await page.TitleAsync());
     }
 }
