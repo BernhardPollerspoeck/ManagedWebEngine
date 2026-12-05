@@ -53,10 +53,18 @@ internal static partial class StyleComputer
         var columnRuleWidth = MediumBorder;
         var columnRuleCurrentColor = true;
 
+        List<(PropertyId Property, CssValue Value)>? logicalValues = null;
         foreach (var (property, value) in values)
         {
             if (property == PropertyId.FontSize)
             {
+                continue;
+            }
+
+            // The flow-relative longhands wait for the element's own writing-mode and direction (below).
+            if (WritingModes.IsLogical(property))
+            {
+                (logicalValues ??= []).Add((property, value));
                 continue;
             }
 
@@ -209,6 +217,16 @@ internal static partial class StyleComputer
                     style = Apply(style, property, value, parentStyle, lengths, isPseudo);
                     break;
             }
+        }
+
+        // The flow-relative longhands set their physical property by this element's writing-mode and direction (CSS Logical
+        // Properties 1, §4); where both are declared, the flow-relative one wins.
+        foreach (var (property, value) in logicalValues ?? [])
+        {
+            var physical = WritingModes.Physical(property, style.WritingMode, style.Direction);
+            style = value is CssWideKeyword wide
+                ? Copy(style, wide.Value == WideKeyword.Inherit ? parentStyle : ComputedStyle.Initial, physical)
+                : Apply(style, physical, value, parentStyle, lengths, isPseudo);
         }
 
         // Shadows last: currentcolor in a shadow is the element's computed color.
@@ -471,6 +489,10 @@ internal static partial class StyleComputer
                 return Enum<Direction>(value) is { } direction ? s with { Direction = direction } : s;
             case PropertyId.UnicodeBidi:
                 return Enum<UnicodeBidi>(value) is { } unicodeBidi ? s with { UnicodeBidi = unicodeBidi } : s;
+            case PropertyId.WritingMode:
+                return Enum<WritingMode>(value) is { } writingMode ? s with { WritingMode = writingMode } : s;
+            case PropertyId.TextOrientation:
+                return Enum<TextOrientation>(value) is { } textOrientation ? s with { TextOrientation = textOrientation } : s;
             case PropertyId.BackgroundColor:
                 return value switch
                 {
@@ -879,6 +901,8 @@ internal static partial class StyleComputer
         PropertyId.VerticalAlign => s with { VerticalAlign = source.VerticalAlign },
         PropertyId.Direction => s with { Direction = source.Direction },
         PropertyId.UnicodeBidi => s with { UnicodeBidi = source.UnicodeBidi },
+        PropertyId.WritingMode => s with { WritingMode = source.WritingMode },
+        PropertyId.TextOrientation => s with { TextOrientation = source.TextOrientation },
         PropertyId.BackgroundColor => s with { BackgroundColor = source.BackgroundColor },
         PropertyId.ListStyleType => s with { ListStyleType = source.ListStyleType },
         PropertyId.ListStylePosition => s with { ListStylePosition = source.ListStylePosition },

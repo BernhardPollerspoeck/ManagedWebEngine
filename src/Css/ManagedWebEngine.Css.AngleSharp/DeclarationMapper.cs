@@ -185,6 +185,37 @@ internal static partial class DeclarationMapper
         ["break-before"] = PropertyId.BreakBefore,
         ["break-after"] = PropertyId.BreakAfter,
         ["break-inside"] = PropertyId.BreakInside,
+        ["writing-mode"] = PropertyId.WritingMode,
+        ["text-orientation"] = PropertyId.TextOrientation,
+        ["margin-block-start"] = PropertyId.MarginBlockStart,
+        ["margin-block-end"] = PropertyId.MarginBlockEnd,
+        ["margin-inline-start"] = PropertyId.MarginInlineStart,
+        ["margin-inline-end"] = PropertyId.MarginInlineEnd,
+        ["padding-block-start"] = PropertyId.PaddingBlockStart,
+        ["padding-block-end"] = PropertyId.PaddingBlockEnd,
+        ["padding-inline-start"] = PropertyId.PaddingInlineStart,
+        ["padding-inline-end"] = PropertyId.PaddingInlineEnd,
+        ["inset-block-start"] = PropertyId.InsetBlockStart,
+        ["inset-block-end"] = PropertyId.InsetBlockEnd,
+        ["inset-inline-start"] = PropertyId.InsetInlineStart,
+        ["inset-inline-end"] = PropertyId.InsetInlineEnd,
+        ["inline-size"] = PropertyId.InlineSize,
+        ["block-size"] = PropertyId.BlockSize,
+        ["min-inline-size"] = PropertyId.MinInlineSize,
+        ["min-block-size"] = PropertyId.MinBlockSize,
+        ["max-inline-size"] = PropertyId.MaxInlineSize,
+        ["max-block-size"] = PropertyId.MaxBlockSize,
+    };
+
+    // The flow-relative shorthands (CSS Logical Properties 1, §4): one value sets both longhands, two set start and end.
+    private static readonly Dictionary<string, (PropertyId Start, PropertyId End)> LogicalShorthands = new(StringComparer.Ordinal)
+    {
+        ["margin-block"] = (PropertyId.MarginBlockStart, PropertyId.MarginBlockEnd),
+        ["margin-inline"] = (PropertyId.MarginInlineStart, PropertyId.MarginInlineEnd),
+        ["padding-block"] = (PropertyId.PaddingBlockStart, PropertyId.PaddingBlockEnd),
+        ["padding-inline"] = (PropertyId.PaddingInlineStart, PropertyId.PaddingInlineEnd),
+        ["inset-block"] = (PropertyId.InsetBlockStart, PropertyId.InsetBlockEnd),
+        ["inset-inline"] = (PropertyId.InsetInlineStart, PropertyId.InsetInlineEnd),
     };
 
     private static readonly HashSet<PropertyId> GridTrackProperties =
@@ -228,6 +259,11 @@ internal static partial class DeclarationMapper
         PropertyId.BorderBottomLeftRadius, PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
         PropertyId.BorderSpacing,
         PropertyId.OutlineWidth, PropertyId.OutlineOffset, PropertyId.ColumnWidth, PropertyId.ColumnRuleWidth,
+        PropertyId.MarginBlockStart, PropertyId.MarginBlockEnd, PropertyId.MarginInlineStart, PropertyId.MarginInlineEnd,
+        PropertyId.PaddingBlockStart, PropertyId.PaddingBlockEnd, PropertyId.PaddingInlineStart, PropertyId.PaddingInlineEnd,
+        PropertyId.InsetBlockStart, PropertyId.InsetBlockEnd, PropertyId.InsetInlineStart, PropertyId.InsetInlineEnd,
+        PropertyId.InlineSize, PropertyId.BlockSize, PropertyId.MinInlineSize, PropertyId.MinBlockSize,
+        PropertyId.MaxInlineSize, PropertyId.MaxBlockSize,
     ];
 
     public static DeclarationBlock Map(ICssStyleDeclaration style, Url baseUrl)
@@ -301,6 +337,9 @@ internal static partial class DeclarationMapper
                     continue;
                 case "animation":
                     AddAnimation(result, text, property.IsImportant);
+                    continue;
+                case var shorthand when LogicalShorthands.TryGetValue(shorthand, out var longhands):
+                    AddLogicalPair(result, longhands.Start, longhands.End, text, property.IsImportant, baseUrl);
                     continue;
             }
 
@@ -1541,6 +1580,22 @@ internal static partial class DeclarationMapper
         "unset" => new CssWideKeyword(Css.WideKeyword.Unset),
         _ => null,
     };
+
+    // margin-inline, padding-block, inset-inline, ...: "a" sets start and end to a, "a b" start to a and end to b.
+    private static void AddLogicalPair(List<Declaration> result, PropertyId start, PropertyId end, string text, bool important, Url baseUrl)
+    {
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length is < 1 or > 2 || (parts.Length == 2 && WideKeyword(text) is not null))
+        {
+            return;
+        }
+
+        if (MapValue(start, parts[0], null, baseUrl) is { } first && MapValue(end, parts[^1], null, baseUrl) is { } second)
+        {
+            result.Add(new Declaration(start, first, important));
+            result.Add(new Declaration(end, second, important));
+        }
+    }
 
     private static CssKeyword? MapKeyword(string token)
     {

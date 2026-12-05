@@ -213,4 +213,7 @@ public enum Keyword : ushort
     // multi-column layout: column-fill, break-before, break-after, break-inside (ticket #1241; auto, all, column, left
     // and right above)
     Balance, BalanceAll, Avoid, AvoidPage, AvoidColumn, Page, Recto, Verso,
+
+    // writing-mode and text-orientation (ticket #1294)
+    HorizontalTb, VerticalRl, VerticalLr, SidewaysRl, SidewaysLr, Mixed, Upright, Sideways,
 }
