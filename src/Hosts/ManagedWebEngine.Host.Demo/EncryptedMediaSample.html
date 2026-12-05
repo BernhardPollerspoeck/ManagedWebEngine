@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Encrypted Media Extensions sample</title>
+<style>
+html { background-color: #f4f4f5; }
+body { margin: 0; color: #27272a; font-family: sans-serif; }
+main { margin: 32px auto; max-width: 720px; padding: 24px 32px; background-color: #ffffff; border-top: 4px solid #16a34a; }
+h1 { margin: 0 0 8px 0; font-size: 24px; }
+p { margin: 8px 0; line-height: 1.5; }
+label { display: block; margin: 8px 0 4px 0; font-size: 14px; }
+input { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 13px; padding: 4px; overflow: hidden; }
+button { margin: 12px 8px 12px 0; padding: 6px 12px; }
+video { display: block; width: 512px; height: 288px; background-color: #111111; }
+#status { font-family: monospace; font-size: 13px; white-space: pre-wrap; color: #3f3f46; }
+</style>
+</head>
+<body>
+<main>
+<h1>Encrypted Media Extensions with Clear Key</h1>
+<p>On opening, the page asks for the Clear Key key system (<code>org.w3.clearkey</code>), gives the video its MediaKeys and
+runs a license exchange: the session's license request (a "message" event) is answered with the key below, and the key's
+status turns "usable". "Load" then fetches the encrypted test video of the web-platform-tests (H.264, CENC, 512×288) and
+appends it segment by segment through Media Source Extensions; the engine decrypts the samples before the player gets them.
+Playing needs GStreamer (Linux) or Media Foundation (Windows), and the network.</p>
+<label for="url">Encrypted fragmented MP4</label>
+<input id="url" value="https://raw.githubusercontent.com/web-platform-tests/wpt/b6236071138fb49388597e12e1cbe5352bcd3e0e/encrypted-media/content/video_512x288_h264-360k_enc_dashinit.mp4">
+<label for="type">Type</label>
+<input id="type" value='video/mp4; codecs="avc1.4d401e"'>
+<label for="kid">Key id (hex)</label>
+<input id="kid" value="ad13f9ea2be698b875f504a8e3ccea64">
+<label for="key">Key (hex)</label>
+<input id="key" value="be7df8a3667a6a8fd564d0ed81339a95">
+<button id="start">Load</button>
+<video id="video" controls></video>
+<div id="status"></div>
+</main>
+<script>
+(function () {
+  'use strict';
+  const video = document.getElementById('video');
+  const status = document.getElementById('status');
+  const field = (id) => document.getElementById(id).value.trim();
+  const log = (text) => { status.textContent += text + '\n'; };
+  const fromHex = (text) => Uint8Array.from(text.match(/../g) || [], (pair) => parseInt(pair, 16));
+  const toHex = (buffer) => Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, '0')).join('');
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  // base64url without padding, as the Clear Key license (a JSON Web Key set) carries key ids and keys.
+  const base64url = (bytes) => {
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 3) {
+      const n = (bytes[i] << 16) | ((bytes[i + 1] || 0) << 8) | (bytes[i + 2] || 0);
+      const chars = [18, 12, 6, 0].map((shift) => alphabet[(n >> shift) & 63]);
+      text += chars.slice(0, Math.min(4, bytes.length - i + 1)).join('');
+    }
+    return text;
+  };
+
+  // The license exchange: access, MediaKeys on the video, a session, its request and the license with the key of the form.
+  async function setUpKeys() {
+    const type = field('type');
+    const access = await navigator.requestMediaKeySystemAccess('org.w3.clearkey',
+      [{ initDataTypes: ['cenc', 'keyids'], videoCapabilities: [{ contentType: type }] }]);
+    log('requestMediaKeySystemAccess: ' + access.keySystem + ' for ' + type);
+    const keys = await access.createMediaKeys();
+    await video.setMediaKeys(keys);
+    log('setMediaKeys: the video decrypts with these MediaKeys');
+    const session = keys.createSession('temporary');
+    session.addEventListener('message', (event) => {
+      const request = JSON.parse(new TextDecoder().decode(event.message));
+      log('message (' + event.messageType + '): ' + JSON.stringify(request));
+      const license = { keys: request.kids.map((kid) => ({ kty: 'oct', kid, k: base64url(fromHex(field('key'))) })), type: 'temporary' };
+      session.update(new TextEncoder().encode(JSON.stringify(license)))
+        .then(() => log('update: the license with ' + license.keys.length + ' key(s)'))
+        .catch((error) => finish('update failed: ' + error.name + ': ' + error.message));
+    });
+    session.addEventListener('keystatuseschange', () => {
+      const statuses = [];
+      session.keyStatuses.forEach((state, kid) => statuses.push(toHex(kid) + ' ' + state));
+      finish('keystatuseschange: ' + statuses.join(', '));
+    });
+    await session.generateRequest('keyids', new TextEncoder().encode(JSON.stringify({ kids: [base64url(fromHex(field('kid')))] })));
+    log('generateRequest (keyids): session ' + session.sessionId);
+  }
+
+  let finished = false;
+  function finish(text) {
+    log(text);
+    if (!finished) {
+      finished = true;
+      console.log('encrypted-media-sample: ' + text);
+    }
+  }
+
+  // The top-level boxes: everything before the first moof is the initialization segment, every moof with the boxes up to
+  // the next moof (its mdat) is a media segment.
+  function split(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const boxes = [];
+    for (let offset = 0; offset + 8 <= bytes.length;) {
+      const size = view.getUint32(offset);
+      if (size < 8) throw new Error('Not an MP4 box at ' + offset);
+      boxes.push({ type: String.fromCharCode(...bytes.subarray(offset + 4, offset + 8)), start: offset, end: offset + size });
+      offset += size;
+    }
+    const moofs = boxes.filter((box) => box.type === 'moof');
+    if (moofs.length === 0) throw new Error('No moof box: the file is not fragmented.');
+    const segments = moofs.map((moof, i) => bytes.subarray(moof.start, i + 1 < moofs.length ? moofs[i + 1].start : bytes.length));
+    return { init: bytes.subarray(0, moofs[0].start), segments };
+  }
+
+  async function load() {
+    const type = field('type');
+    const response = await fetch(field('url'));
+    const { init, segments } = split(new Uint8Array(await response.arrayBuffer()));
+    log('Fetched: an initialization segment of ' + init.length + ' bytes and ' + segments.length + ' media segments.');
+    const source = new MediaSource();
+    source.addEventListener('sourceopen', () => {
+      const buffer = source.addSourceBuffer(type);
+      const queue = [init, ...segments];
+      buffer.addEventListener('updateend', () => {
+        if (queue.length > 0) buffer.appendBuffer(queue.shift());
+        else if (source.readyState === 'open') source.endOfStream();
+      });
+      buffer.addEventListener('error', () => log('append error'));
+      buffer.appendBuffer(queue.shift());
+    }, { once: true });
+    source.addEventListener('sourceended', () => log('sourceended, duration ' + source.duration.toFixed(2) + ' s'));
+    video.src = URL.createObjectURL(source);
+  }
+
+  video.addEventListener('encrypted', (event) => log('encrypted: ' + event.initDataType + ', ' + event.initData.byteLength + ' bytes of initialization data'));
+  for (const type of ['waitingforkey', 'loadedmetadata', 'canplay', 'playing', 'ended', 'error']) {
+    video.addEventListener(type, () => log('video: ' + type + (type === 'error' && video.error ? ' ' + video.error.code + ' ' + video.error.message : '')));
+  }
+  document.getElementById('start').addEventListener('click', () => load().catch((error) => log('Failed: ' + error.message)));
+  setUpKeys().catch((error) => finish('Clear Key not available: ' + error.name + ': ' + error.message
+    + (error.name === 'NotSupportedError' ? ' (no media backend plays this type here)' : '')));
+})();
+</script>
+</body>
+</html>

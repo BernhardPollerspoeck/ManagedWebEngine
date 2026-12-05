@@ -354,6 +354,38 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_encrypted_media_sample_runs_the_clear_key_license_exchange_until_the_key_is_usable()
+    {
+        // The start page links the sample (#1206). On opening it runs the Clear Key license exchange, which needs no network:
+        // requestMediaKeySystemAccess, setMediaKeys, the session's license request and the license with the form's key, until
+        // the key is "usable". The capability check needs a media backend that takes MP4 segments: the test backend stands in
+        // for GStreamer, which the test machine may lack. Playing the encrypted video is covered by the Core and contract tests.
+        Assert.Contains("href=\"EncryptedMediaSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "EncryptedMediaSample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = ManagedWebEngine.Core.InProcessEngine.Start(DemoEngine.Services() with { Media = new TestDoubles.TestMediaBackend() });
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 1000 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1) && lines.Exists(line => line.StartsWith("encrypted-media-sample: ", StringComparison.Ordinal)));
+            var file = Save(window, "encrypted-media-sample.png");
+            var title = window.Title;
+            window.Close();
+            return (File: file, Lines: lines, Title: title, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.Contains("encrypted-media-sample: keystatuseschange: ad13f9ea2be698b875f504a8e3ccea64 usable", result.Lines);
+        Assert.Equal("Encrypted Media Extensions sample - ManagedWebEngine Demo", result.Title);
+    }
+
+    [Fact]
     public async Task The_webgpu_sample_of_the_start_page_draws_its_cube_and_shows_the_compute_result()
     {
         // The start page links the sample, which the demo's build puts next to it (#1219).

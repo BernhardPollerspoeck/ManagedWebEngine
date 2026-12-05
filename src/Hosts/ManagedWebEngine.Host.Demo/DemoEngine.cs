@@ -43,11 +43,14 @@ internal static class DemoEngine
     /// Starts an in-process engine with the first implementations of every contract and the system fonts. <paramref name="urlCheck"/>
     /// is the host's URL check (a web view's <c>UrlCheck</c>); the repository has none, so the demo starts without one.
     /// </summary>
-    public static IEngineConnection Start(IUrlCheck? urlCheck = null)
+    public static IEngineConnection Start(IUrlCheck? urlCheck = null) => InProcessEngine.Start(Services(urlCheck));
+
+    /// <summary>The services of <see cref="Start"/>; the screenshot tests swap single ones (e.g. the media backend).</summary>
+    internal static EngineServices Services(IUrlCheck? urlCheck = null)
     {
         var fonts = new HarfBuzzFontSystem();
         var paint = new SkiaPaintBackend();
-        return InProcessEngine.Start(new EngineServices
+        return new EngineServices
         {
             Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
             WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
@@ -85,7 +88,7 @@ internal static class DemoEngine
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             Script = new JintScriptEngine(),
             UrlCheck = urlCheck,
-        });
+        };
     }
 
     /// <summary>
