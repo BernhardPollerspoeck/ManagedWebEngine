@@ -107,6 +107,7 @@ public sealed class WebView : Control
         Core.NavigationFailed += (_, e) => NavigationFailed?.Invoke(this, e);
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
+        Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
         Core.NewWindowRequested += (_, e) => NewWindowRequested?.Invoke(this, e);
         Core.WindowCloseRequested += (_, e) => WindowCloseRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
@@ -177,6 +178,13 @@ public sealed class WebView : Control
 
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
+
+    /// <summary>
+    /// The person asked for a context menu on the page (#1296: a right click, Shift+F10 or the context menu key) and the page
+    /// did not cancel it: show your own menu at the event's position with what is under it (link, media, selection, editable
+    /// field). "Save image as" goes through <see cref="WebViewCore.DownloadUrl"/> of <see cref="Core"/>.
+    /// </summary>
+    public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
 
     /// <summary>
     /// The page asks for a new window (#1270), see <see cref="WebViewCore.NewWindowRequested"/>: set

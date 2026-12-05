@@ -266,6 +266,12 @@ public sealed record AcceptDownload(PageId Page, DownloadId Download) : HostMess
 /// </summary>
 public sealed record CancelDownload(PageId Page, DownloadId Download) : HostMessage(Page);
 
+/// <summary>
+/// The host asks for <paramref name="Url"/> as a download (#1296, "Save image as"): the engine fetches it for the page's
+/// document and reports it as <see cref="DownloadStarted"/>, as an <c>&lt;a download&gt;</c>; a failed fetch goes to the console.
+/// </summary>
+public sealed record DownloadUrl(PageId Page, string Url) : HostMessage(Page);
+
 // Engine to host
 
 /// <summary>
@@ -551,6 +557,20 @@ public readonly record struct RemoteException(string Text, string Url, int Line,
 public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
 
 /// <summary>
+/// A right click (or Shift+F10, or the context menu key) whose <c>contextmenu</c> event the page did not cancel (#1296): the
+/// host shows its own context menu. X and Y are the point in the page's viewport in device px (as <see cref="PointerInput"/>;
+/// for the keyboard the focused element's top-left corner). LinkUrl and LinkText are the nearest <c>&lt;a href&gt;</c> or
+/// <c>&lt;area href&gt;</c> around the node, MediaUrl the image, video or audio under it (its current source); null without.
+/// SelectionText is the selected text (in a focused text field its selection), null without. IsEditable: the node is a text
+/// field (input or textarea) that can be changed. PageUrl is the top-level document's URL, FrameUrl the URL of the document
+/// the node is in. NodeId is the node of the top-level document for <see cref="InspectNode"/> (over an iframe the iframe
+/// element), null if there is none (a cross-site frame in its own renderer).
+/// </summary>
+public sealed record ContextMenuRequested(PageId Page, float X, float Y, string? LinkUrl, string? LinkText, string? MediaUrl,
+    ContextMenuMediaKind MediaKind, string? SelectionText, bool IsEditable, string PageUrl, string FrameUrl, long? NodeId)
+    : EngineMessage(Page);
+
+/// <summary>
 /// The answer to <see cref="GetAccessibilityTree"/>: every node of the tree in tree order (a parent before its children,
 /// siblings in order), the document node first. Empty while the page has no document.
 /// </summary>
@@ -745,3 +765,9 @@ public enum CursorKind : byte
 }
 
 public enum ConsoleLevel : byte { Log, Info, Warn, Error, Debug }
+
+/// <summary>The kind of media under a context menu (<see cref="ContextMenuRequested"/>, #1296).</summary>
+public enum ContextMenuMediaKind
+{
+    None, Image, Video, Audio,
+}
