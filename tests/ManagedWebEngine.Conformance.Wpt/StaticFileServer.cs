@@ -63,6 +63,12 @@ internal sealed class StaticFileServer : IDisposable
         {
             var urlPath = Uri.UnescapeDataString(context.Request.Url!.AbsolutePath);
             var path = Path.GetFullPath(Path.Combine(_root, urlPath.TrimStart('/')));
+            // A folder URL serves its index.html (Speedometer's Perf-Dashboard workload loads "public/v3/").
+            if (Directory.Exists(path))
+            {
+                path = Path.Combine(path, "index.html");
+            }
+
             var script = ScriptTest.ScriptOf(path);
             if (!path.StartsWith(_root, StringComparison.Ordinal))
             {
@@ -120,7 +126,8 @@ internal sealed class StaticFileServer : IDisposable
         ".otf" => "font/otf",
         ".woff" => "font/woff",
         ".woff2" => "font/woff2",
-        ".js" => "text/javascript",
+        ".js" or ".mjs" => "text/javascript",
+        ".json" => "application/json",
         ".txt" => "text/plain",
         _ => "application/octet-stream",
     };

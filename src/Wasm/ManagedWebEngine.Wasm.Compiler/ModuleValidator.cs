@@ -126,6 +126,7 @@ internal static class ModuleValidator
                 WasmExternKind.Function => (module.Functions.Count, "function"),
                 WasmExternKind.Table => (module.Tables.Count, "table"),
                 WasmExternKind.Memory => (module.Memories.Count, "memory"),
+                WasmExternKind.Tag => (module.Tags.Count, "tag"),
                 _ => (module.GlobalTypes.Count, "global"),
             };
             if (export.Index >= count)

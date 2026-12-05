@@ -36,6 +36,13 @@ public sealed partial class AngleSharpCssParser : ICssParser
             factory.Unregister(name);
         }
 
+        // Generated content, counters, quotes and the list-style properties are parsed by DeclarationMapper (#1237): AngleSharp
+        // knows neither counter-set, reversed() nor gradients in list-style-image.
+        foreach (var name in (string[])["content", "counter-reset", "counter-increment", "quotes", "list-style", "list-style-image"])
+        {
+            factory.Unregister(name);
+        }
+
         // AngleSharp reads "container: a b" as a name and a type; DeclarationMapper expands the shorthand itself (#1242).
         factory.Unregister("container");
 
@@ -44,6 +51,13 @@ public sealed partial class AngleSharpCssParser : ICssParser
         {
             factory.Unregister(name);
         }
+
+        // clip-path and the mask properties are parsed by DeclarationMapper (#1239).
+        foreach (var name in DeclarationMapper.MaskingPropertyNames)
+        {
+            factory.Unregister(name);
+        }
+
         return factory;
     }
 

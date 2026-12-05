@@ -56,7 +56,8 @@ internal static class StackingContexts
     /// <summary>
     /// The triggers of a stacking context below the root (the root always is one): a positioned box, a flex item or a grid
     /// item with a z-index other than auto, an opacity below 1, a transform (not on a non-atomic inline box), a filter, a
-    /// backdrop-filter, a mix-blend-mode other than normal and isolation: isolate.
+    /// backdrop-filter, a mix-blend-mode other than normal, isolation: isolate, a clip-path and a mask image (CSS Masking 1,
+    /// §5.1 and §7.1).
     /// </summary>
     public static bool CreatesStackingContext(BoxFragment box, BoxFragment? parent) =>
         IsTopLayer(box, parent)
@@ -65,6 +66,8 @@ internal static class StackingContexts
         || box.Style.BackdropFilter.Count > 0
         || box.Style.MixBlendMode != BlendMode.Normal
         || box.Style.Isolation == Isolation.Isolate
+        || box.Style.ClipPath is not null
+        || box.Style.HasMask
         || (box.Style.HasTransform && box.Box is not InlineBox)
         || (box.Style.ZIndex is not null
             && (box.Style.Position != Position.Static || parent?.Box is FlexContainerBox or GridContainerBox));
@@ -247,6 +250,12 @@ internal static class StackingContexts
             }
 
             point = inverse.Map(point);
+        }
+
+        // clip-path clips hit testing too: outside its outline nothing of the box or its descendants is hit (CSS Masking 1, §5.1).
+        if (ClipPaths.Of(box, new Rect(position.X, position.Y, box.Size.Width, box.Size.Height)) is { } clip && !ClipPaths.Contains(clip, point))
+        {
+            return null;
         }
 
         var layers = Collect(box, position, [], scroll, offsets, view);

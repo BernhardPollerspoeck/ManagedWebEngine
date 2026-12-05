@@ -64,7 +64,8 @@ public enum WasmTrapKind
     /// <summary>A trapping float-to-int conversion of NaN.</summary>
     InvalidConversionToInteger,
     IndirectCallTypeMismatch,
-    /// <summary>A null reference where a function is needed (an uninitialized table element in call_indirect).</summary>
+    /// <summary>A null reference where a function or an exception is needed (an uninitialized table element in
+    /// call_indirect, a null exnref in throw_ref).</summary>
     NullReference,
     /// <summary>The call stack is exhausted (see <see cref="WasmExhaustionError"/>).</summary>
     CallStackExhausted,
@@ -74,6 +75,45 @@ public enum WasmTrapKind
     ExpectedSharedMemory,
     /// <summary>memory.atomic.wait32/wait64 on a thread that may not block (see <see cref="WasmThread.MayBlock"/>), such as a window's thread.</summary>
     WaitNotAllowed,
+}
+
+/// <summary>
+/// A WebAssembly exception (WebAssembly.Exception in JS): thrown by throw or throw_ref, or by the host (for example from a
+/// host function), and caught by a try_table's catch clause whose tag is the same object as <see cref="Tag"/>, or by
+/// catch_all. The exception object itself is the exnref value of catch_ref and catch_all_ref. Traps
+/// (<see cref="WasmRuntimeError"/>) and every other exception are never caught by WebAssembly code.
+/// </summary>
+public sealed class WasmTagException : WasmException
+{
+    private readonly WasmValue[] _payload;
+
+    /// <summary>Throws <see cref="ArgumentException"/> when the payload does not match the parameters of the tag's type.</summary>
+    public WasmTagException(IWasmTag tag, params ReadOnlySpan<WasmValue> payload) : base("uncaught WebAssembly exception")
+    {
+        ArgumentNullException.ThrowIfNull(tag);
+        var parameters = tag.Type.Type.Parameters;
+        if (payload.Length != parameters.Count)
+        {
+            throw new ArgumentException($"The tag takes {parameters.Count} values, not {payload.Length}.", nameof(payload));
+        }
+
+        for (var i = 0; i < payload.Length; i++)
+        {
+            if (payload[i].Type != parameters[i])
+            {
+                throw new ArgumentException($"Value {i} is {payload[i].Type}, not {parameters[i]}.", nameof(payload));
+            }
+        }
+
+        Tag = tag;
+        _payload = payload.ToArray();
+    }
+
+    /// <summary>The tag the exception was thrown with; its identity decides which catch clause matches.</summary>
+    public IWasmTag Tag { get; }
+
+    /// <summary>The values thrown with the tag, one per parameter of its type.</summary>
+    public IReadOnlyList<WasmValue> Payload => _payload;
 }
 
 /// <summary>A trap (RuntimeError in JS).</summary>

@@ -97,6 +97,64 @@ public sealed record PushGlyphClip(IReadOnlyList<DrawGlyphs> Runs) : DisplayItem
 
 public sealed record PopClip : DisplayItem;
 
+/// <summary>clip-path: clips to the path (anti-aliased) until the matching <see cref="PopClip"/>.</summary>
+public sealed record PushPathClip(PaintPath Path) : DisplayItem;
+
+/// <summary>
+/// A closed outline for clipping and hit testing, in the coordinates of the items around it. Each
+/// <see cref="PathMoveTo"/> starts a subpath; every subpath is closed for filling.
+/// </summary>
+public sealed record PaintPath(IReadOnlyList<PaintPathCommand> Commands, PaintFillRule FillRule)
+{
+    public bool Equals(PaintPath? other) => other is not null && FillRule == other.FillRule && Commands.SequenceEqual(other.Commands);
+
+    public override int GetHashCode() => HashCode.Combine(FillRule, Commands.Count);
+}
+
+public abstract record PaintPathCommand;
+
+public sealed record PathMoveTo(Point To) : PaintPathCommand;
+
+public sealed record PathLineTo(Point To) : PaintPathCommand;
+
+public sealed record PathQuadTo(Point Control, Point To) : PaintPathCommand;
+
+public sealed record PathCubicTo(Point Control1, Point Control2, Point To) : PaintPathCommand;
+
+/// <summary>An elliptical arc as in SVG path data (A): radii, x-axis rotation in degrees, the large-arc and sweep flags, the end point.</summary>
+public sealed record PathArcTo(Size Radii, float Rotation, bool LargeArc, bool Sweep, Point To) : PaintPathCommand;
+
+public sealed record PathClose : PaintPathCommand;
+
+public enum PaintFillRule : byte { NonZero, EvenOdd }
+
+/// <summary>
+/// mask-image (CSS Masking 1, §7): the items up to the matching <see cref="PopMask"/> are drawn into a group, which is then
+/// multiplied by the mask: the layers drawn from the last (bottom) to the first (top), each combined with the layers below
+/// by its <see cref="MaskLayerPaint.Composite"/>.
+/// </summary>
+public sealed record PushMask(IReadOnlyList<MaskLayerPaint> Layers) : DisplayItem
+{
+    public bool Equals(PushMask? other) => other is not null && Layers.SequenceEqual(other.Layers);
+
+    public override int GetHashCode() => Layers.Count;
+}
+
+public sealed record PopMask : DisplayItem;
+
+/// <summary>
+/// One mask layer: <paramref name="Image"/> is a <see cref="DrawImageTiled"/> or a <see cref="DrawGradient"/> already
+/// sized, positioned and clipped to the layer's painting area; null is a transparent black layer (none, or an image
+/// still loading). With <see cref="MaskLayerMode.Luminance"/> the luminance of the colours times their alpha is the mask
+/// value, with <see cref="MaskLayerMode.Alpha"/> the alpha alone.
+/// </summary>
+public sealed record MaskLayerPaint(DisplayItem? Image, MaskLayerMode Mode, MaskCompositeMode Composite);
+
+public enum MaskLayerMode : byte { Alpha, Luminance }
+
+/// <summary>mask-composite: add is source-over, subtract source-out, intersect source-in, exclude xor.</summary>
+public enum MaskCompositeMode : byte { Add, Subtract, Intersect, Exclude }
+
 public sealed record PushOpacity(float Opacity) : DisplayItem;
 
 public sealed record PopOpacity : DisplayItem;

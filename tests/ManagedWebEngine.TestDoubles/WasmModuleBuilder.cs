@@ -17,6 +17,7 @@ public sealed class WasmModuleBuilder
     private readonly List<byte[]> _tables = [];
     private readonly List<byte[]> _memories = [];
     private readonly List<byte[]> _globals = [];
+    private readonly List<byte[]> _tags = [];
     private readonly List<byte[]> _exports = [];
     private readonly List<byte[]> _elements = [];
     private readonly List<byte[]> _data = [];
@@ -25,6 +26,7 @@ public sealed class WasmModuleBuilder
     private int _importedTables;
     private int _importedMemories;
     private int _importedGlobals;
+    private int _importedTags;
     private int? _start;
 
     /// <summary>Writes the data count section (needed by memory.init and data.drop); on by default when there are data segments.</summary>
@@ -64,6 +66,19 @@ public sealed class WasmModuleBuilder
     {
         _imports.Add([.. Name(module), .. Name(name), 3, ValueType(type.ValueType), (byte)(type.Mutable ? 1 : 0)]);
         return _importedGlobals++;
+    }
+
+    public int ImportTag(string module, string name, WasmFunctionType type)
+    {
+        _imports.Add([.. Name(module), .. Name(name), 4, 0, .. U32((uint)AddType(type))]);
+        return _importedTags++;
+    }
+
+    /// <summary>Adds an exception tag whose payload is the type's parameters.</summary>
+    public int AddTag(WasmFunctionType type)
+    {
+        _tags.Add([0, .. U32((uint)AddType(type))]);
+        return _importedTags + _tags.Count - 1;
     }
 
     public int AddFunction(WasmFunctionType type, WasmCode body, params WasmValueType[] locals)
@@ -166,6 +181,7 @@ public sealed class WasmModuleBuilder
 
         Optional(module, 4, _tables);
         Optional(module, 5, _memories);
+        Optional(module, 13, _tags);
         Optional(module, 6, _globals);
         Optional(module, 7, _exports);
         if (_start is { } start)
@@ -197,6 +213,7 @@ public sealed class WasmModuleBuilder
         WasmValueKind.V128 => 0x7B,
         _ when type == WasmValueType.FuncRef => 0x70,
         _ when type == WasmValueType.ExternRef => 0x6F,
+        _ when type == WasmValueType.ExnRef => 0x69,
         _ => throw new NotSupportedException($"The builder writes no {type}."),
     };
 
@@ -327,6 +344,30 @@ public sealed class WasmCode
     public WasmCode BrIf(uint depth) => Op(0x0D).U32(depth);
 
     public WasmCode Return() => Op(0x0F);
+
+    public WasmCode Throw(int tag) => Op(0x08).U32((uint)tag);
+
+    public WasmCode ThrowRef() => Op(0x0A);
+
+    /// <summary>try_table with a block type and its catch clauses (<see cref="Catch"/>, <see cref="CatchAll"/>, ...).</summary>
+    public WasmCode TryTable(byte blockType, params byte[][] clauses)
+    {
+        Op(0x1F, blockType).U32((uint)clauses.Length);
+        foreach (var clause in clauses)
+        {
+            Op(clause);
+        }
+
+        return this;
+    }
+
+    public static byte[] Catch(int tag, uint label) => [0x00, .. WasmModuleBuilder.U32((uint)tag), .. WasmModuleBuilder.U32(label)];
+
+    public static byte[] CatchRef(int tag, uint label) => [0x01, .. WasmModuleBuilder.U32((uint)tag), .. WasmModuleBuilder.U32(label)];
+
+    public static byte[] CatchAll(uint label) => [0x02, .. WasmModuleBuilder.U32(label)];
+
+    public static byte[] CatchAllRef(uint label) => [0x03, .. WasmModuleBuilder.U32(label)];
 
     /// <summary>A load or store opcode with its alignment exponent and offset.</summary>
     public WasmCode Memory(byte opcode, uint align = 0, uint offset = 0) => Op(opcode).U32(align).U32(offset);

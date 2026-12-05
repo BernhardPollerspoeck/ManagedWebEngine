@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lists: counters, list-style-image and quotes</title>
+<style>
+  body { margin: 16px; font-size: 15px; }
+  .doc { counter-reset: chapter; }
+  .doc h2 { counter-increment: chapter; counter-reset: section; font-size: 18px; margin: 8px 0 4px; }
+  .doc h2::before { content: counter(chapter) ". "; color: #1a5fb4; }
+  .doc h3 { counter-increment: section; font-size: 15px; margin: 4px 0 4px 16px; }
+  .doc h3::before { content: counter(chapter) "." counter(section, lower-alpha) " "; color: #1a5fb4; }
+  ol.toc { counter-reset: item; list-style: none; padding-left: 0; margin: 8px 0; }
+  ol.toc ol { counter-reset: item; list-style: none; padding-left: 24px; }
+  ol.toc li::before { counter-increment: item; content: counters(item, ".") " "; font-weight: bold; }
+  .columns { display: flex; gap: 24px; }
+  .columns > * { margin: 4px 0; }
+  ol.roman { list-style-type: upper-roman; }
+  li.custom::marker { content: "→ " counter(list-item) ") "; color: #c01c28; }
+  ul.dots { list-style-image: url(dot-16x16.png); }
+  ul.gradient { list-style-image: linear-gradient(to right, #26a269, #1a5fb4); }
+  ul.broken { list-style: square url(missing.png); }
+  q { quotes: "\201C" "\201D" "\2018" "\2019"; }
+  .de q { quotes: auto; }
+  p { margin: 6px 0; }
+</style>
+</head>
+<body>
+<div class="doc">
+  <h2>Introduction</h2>
+  <h3>Scope</h3>
+  <h3>Terms</h3>
+  <h2>Counters</h2>
+  <h3>Nested scopes</h3>
+</div>
+<ol class="toc">
+  <li>Start<ol><li>Install</li><li>Configure<ol><li>Fonts</li></ol></li></ol></li>
+  <li>Use</li>
+</ol>
+<div class="columns">
+  <ol start="4"><li>Four</li><li value="10">Ten</li><li>Eleven</li></ol>
+  <ol reversed><li>Three</li><li>Two</li><li>One</li></ol>
+  <ol class="roman"><li>One</li><li>Two</li><li>Three</li><li>Four</li></ol>
+  <ol><li class="custom">Marker</li><li class="custom">Content</li></ol>
+</div>
+<div class="columns">
+  <ul class="dots"><li>Image bullet</li><li>Another</li></ul>
+  <ul class="gradient"><li>Gradient bullet</li><li>Another</li></ul>
+  <ul class="broken"><li>Falls back to square</li></ul>
+</div>
+<p>She said <q>he wrote <q>counters</q> and left</q>.</p>
+<p class="de" lang="de">Er sagte <q>das ist <q>gut</q></q>.</p>
+</body>
+</html>
