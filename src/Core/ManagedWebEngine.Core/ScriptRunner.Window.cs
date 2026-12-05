@@ -584,12 +584,12 @@ internal sealed partial class ScriptRunner
 
     string? IScriptHost.HistoryState => _historyState;
 
-    // The document's identity of now (#1274); a document always shows the identity its requests carry. Workers have no
-    // navigator (no context).
+    // The document's identity of now (#1274); a document always shows the identity its requests carry, and the page's languages
+    // (#1295). A worker has the values its creator had when it started (it has no context of its own).
     ScriptNavigator IScriptHost.Navigator =>
-        _context?.Page.Identity is { } identity
-            ? new ScriptNavigator(identity.UserAgent, identity.AppVersion, identity.Platform, identity.Oscpu)
-            : new ScriptNavigator(string.Empty, string.Empty, string.Empty, null);
+        _context?.Page is { } page
+            ? new ScriptNavigator(page.Identity.UserAgent, page.Identity.AppVersion, page.Identity.Platform, page.Identity.Oscpu, page.Languages)
+            : _workerNavigator ?? new ScriptNavigator(string.Empty, string.Empty, string.Empty, null, []);
 
     private static string WithoutFragment(string href) => href.IndexOf('#') is var hash and >= 0 ? href[..hash] : href;
 }

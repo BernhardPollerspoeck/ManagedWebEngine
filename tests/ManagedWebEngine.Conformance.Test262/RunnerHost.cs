@@ -102,7 +102,7 @@ internal sealed class RunnerHost : IScriptHost
 
     public int HistoryLength => 1;
 
-    public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null);
+    public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null, ["en-US", "en"]);
 
     public string? HistoryState => null;
 

@@ -872,6 +872,23 @@ public abstract class ScriptEngineContract
         Assert.Empty(host.Dialogs);
     }
 
+    // navigator.language and navigator.languages (#1295): the host's languages, in windows and in workers.
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Navigator_languages_are_the_hosts_list_and_language_is_its_first_entry(bool window)
+    {
+        using var realm = IsolationRealm(false, window, out var host);
+        host.Navigator = host.Navigator with { Languages = ["de-AT", "de", "en"] };
+
+        var result = realm.Evaluate(new ScriptSource(
+            "console.log(navigator.language, navigator.languages.join(), Object.isFrozen(navigator.languages), navigator.languages === navigator.languages);", Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["de-AT de-AT,de,en true true"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
     // Cross-origin isolation (#1256): ScriptRealmOptions.CrossOriginIsolated and ClonedArrayBuffer.Shared.
 
     /// <summary>A window realm (with a document) or a worker realm, isolated or not.</summary>
@@ -1744,7 +1761,7 @@ public abstract class ScriptEngineContract
 
         public int HistoryLength => 3;
 
-        public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null);
+        public ScriptNavigator Navigator { get; set; } = new("ManagedWebEngine/0.1 (Linux; x86_64)", "5.0 (Linux)", "Linux x86_64", null, ["en-US", "en"]);
 
         public string? HistoryState { get; private set; }
 

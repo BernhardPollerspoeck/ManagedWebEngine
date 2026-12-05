@@ -80,7 +80,9 @@ internal sealed partial class DomBindings
         NativeFunction(native, "userAgent", _ => Host.Navigator.UserAgent);
         NativeFunction(native, "appVersion", _ => Host.Navigator.AppVersion);
         NativeFunction(native, "oscpu", _ => Host.Navigator.Oscpu is { } oscpu ? oscpu : JsValue.Undefined);
-        NativeFunction(native, "language", _ => CultureInfo.CurrentUICulture.Name is { Length: > 0 } name ? name : "en-US");
+        // The languages come from Core (#1295): navigator.language is the first entry of navigator.languages.
+        NativeFunction(native, "language", _ => Host.Navigator.Languages is [var first, ..] ? first : "en-US");
+        NativeFunction(native, "languages", _ => new JsArray(Engine, [.. Host.Navigator.Languages.Select(language => (JsValue)language)]));
         NativeFunction(native, "platform", _ => Host.Navigator.Platform);
         NativeFunction(native, "domError", args => DomError(TypeConverter.ToString(args[0]), TypeConverter.ToString(args[1])).Error);
 
@@ -94,6 +96,31 @@ internal sealed partial class DomBindings
         DefineComputedStyle();
         DefineObservers();
     }
+
+    /// <summary>
+    /// The WorkerNavigator of a worker's global scope (#1295): <c>language</c> and <c>languages</c>, the creator's languages;
+    /// the other navigator values stay with the window.
+    /// </summary>
+    private void DefineWorkerNavigator()
+    {
+        var native = new JsObject(Engine);
+        NativeFunction(native, "language", _ => Host.Navigator.Languages is [var first, ..] ? first : "en-US");
+        NativeFunction(native, "languages", _ => new JsArray(Engine, [.. Host.Navigator.Languages.Select(language => (JsValue)language)]));
+        Engine.Call(Engine.Evaluate(Engine.PrepareScript(WorkerNavigatorSource, SourceUrl)), JsValue.Undefined, [native]);
+    }
+
+    private const string WorkerNavigatorSource = """
+        (function (native) {
+          let languages;
+          class WorkerNavigator {
+            get language() { return native.language(); }
+            get languages() { return languages ??= Object.freeze(native.languages()); }
+          }
+          Object.defineProperty(globalThis, 'WorkerNavigator', { value: WorkerNavigator, writable: true, configurable: true, enumerable: false });
+          const navigator = new WorkerNavigator();
+          Object.defineProperty(globalThis, 'navigator', { get() { return navigator; }, configurable: true, enumerable: true });
+        })
+        """;
 
     private void NativeFunction(ObjectInstance target, string name, Func<JsValue[], JsValue> body) =>
         target.FastSetProperty(name, new PropertyDescriptor(
@@ -455,6 +482,7 @@ internal sealed partial class DomBindings
           const history = new History();
           Object.defineProperty(globalThis, 'history', { get() { return history; }, configurable: true, enumerable: true });
 
+          let languages;
           class Navigator {
             get userAgent() { return native.userAgent(); }
             get appName() { return 'Netscape'; }
@@ -464,7 +492,7 @@ internal sealed partial class DomBindings
             get productSub() { return '20100101'; }
             get vendor() { return ''; }
             get language() { return native.language(); }
-            get languages() { return Object.freeze([native.language()]); }
+            get languages() { return languages ??= Object.freeze(native.languages()); }
             get platform() { return native.platform(); }
             get onLine() { return true; }
             get cookieEnabled() { return true; }

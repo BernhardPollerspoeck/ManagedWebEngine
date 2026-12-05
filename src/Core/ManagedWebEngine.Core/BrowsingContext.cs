@@ -87,6 +87,9 @@ internal sealed class BrowsingContext : IDisposable
         _loader.UserAgent = (url, destination) => parent is null && destination == RequestDestination.Document
             ? page.IdentityForNavigation(url).UserAgent
             : page.Identity.UserAgent;
+        _loader.AcceptLanguage = (url, destination) => parent is null && destination == RequestDestination.Document
+            ? page.AcceptLanguageForNavigation(url)
+            : page.AcceptLanguage;
         _loader.Blobs = page.BlobUrls;
         if (parent is null && page.ServiceWorkers is not null)
         {
@@ -1930,6 +1933,7 @@ internal sealed class BrowsingContext : IDisposable
         }
 
         headers.Add("User-Agent", _page.Identity.UserAgent);
+        headers.Add("Accept-Language", _page.AcceptLanguage);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
         var connection = await transport.ConnectAsync(
             new WebSocketRequest(url) { Subprotocols = protocols, Headers = headers, Proxy = _loader.Proxy }, linked.Token);
