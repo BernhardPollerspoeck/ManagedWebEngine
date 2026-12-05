@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Responsive images</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  figure { margin: 0 0 24px; }
+  figcaption { font-size: 14px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<h1>Responsive images</h1>
+
+<!-- srcset only, w descriptors: at a 1024 px viewport and DPR 1, sizes 320px picks the 320w candidate (blue, 320 by 160). -->
+<figure>
+  <img id="srcset-only" srcset="w320.png 320w, w640.png 640w, wrong.png 1280w" sizes="(max-width: 600px) 100vw, 320px" alt="srcset only">
+  <figcaption>srcset with w descriptors and sizes: a blue box, 320 by 160</figcaption>
+</figure>
+
+<!-- x descriptors: the 2x candidate is 160 px wide but laid out at 80 px; at DPR 1 the 1x one (green) shows. -->
+<figure>
+  <img id="density" src="dot-1x.png" srcset="dot-2x.png 2x" alt="x descriptors">
+  <figcaption>x descriptors: a green square, 80 by 80</figcaption>
+</figure>
+
+<!-- picture: the AVIF source is skipped, the wide PNG source matches by media, the img's own src is not used. -->
+<figure>
+  <picture>
+    <source srcset="wrong.png" type="image/avif">
+    <source srcset="wrong.png" media="(max-width: 600px)" type="image/png">
+    <source srcset="wide.png" media="(min-width: 601px)" type="image/png">
+    <img id="picture" src="wrong.png" alt="picture">
+  </picture>
+  <figcaption>picture with an AVIF source and media queries: an orange bar, 400 by 100</figcaption>
+</figure>
+
+<script>
+  window.addEventListener('load', () => {
+    for (const img of document.querySelectorAll('img')) {
+      console.log('responsive-images ' + img.id + ' ' + img.currentSrc.split('/').pop());
+    }
+  });
+</script>
+</body>
+</html>

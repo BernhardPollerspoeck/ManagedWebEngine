@@ -51,6 +51,10 @@ public sealed class WebViewCore
     private bool _navigationStarted;
     private TaskCompletionSource<bool>? _closeRequest;
 
+    // The text and case option of the last Find, for FindNext (#1297); null when no search is on.
+    private string? _findText;
+    private bool _findMatchCase;
+
     /// <param name="context">
     /// The context the core raises its events on (the wrapper's UI thread); null takes the current one when reading starts.
     /// </param>
@@ -70,6 +74,12 @@ public sealed class WebViewCore
     public event EventHandler<WebViewNavigationFailedEventArgs>? NavigationFailed;
 
     public event EventHandler<WebViewTitleChangedEventArgs>? TitleChanged;
+
+    /// <summary>
+    /// <see cref="Favicon"/> changed (#1298): the engine sent the page's icon (also again when a script changes it), or a
+    /// navigation committed and dropped the old one.
+    /// </summary>
+    public event EventHandler<WebViewFaviconChangedEventArgs>? FaviconChanged;
 
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
@@ -110,6 +120,14 @@ public sealed class WebViewCore
     /// without a handler the defaults apply (alert OK, confirm false, prompt null, beforeunload leave).
     /// </summary>
     public event EventHandler<WebViewJavaScriptDialogEventArgs>? JavaScriptDialogRequested;
+
+    /// <summary>
+    /// A navigation needs an HTTP login (#1299, Basic or Digest): the handler sets
+    /// <see cref="WebViewAuthenticationEventArgs.UserName"/> and <see cref="WebViewAuthenticationEventArgs.Password"/> or
+    /// <see cref="WebViewAuthenticationEventArgs.Cancel"/>, at once or later through a deferral; without a handler the request
+    /// is cancelled and the server's 401 page is shown.
+    /// </summary>
+    public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
@@ -158,6 +176,12 @@ public sealed class WebViewCore
     public event EventHandler? PasteRequested;
 
     /// <summary>
+    /// Find in page (#1297): the number of matches and the active one changed, after <see cref="Find"/>,
+    /// <see cref="FindNext"/>, a change of the page's text while the search is on, or a new document (no matches).
+    /// </summary>
+    public event EventHandler<WebViewFindResultEventArgs>? FindResultChanged;
+
+    /// <summary>
     /// The page offers a file for download (#1272): accept it with a target stream or path, or cancel it; without a handler
     /// the core cancels it. The page stays on its document and the history as it was.
     /// </summary>
@@ -168,6 +192,12 @@ public sealed class WebViewCore
 
     /// <summary>A download ended: completed, failed or cancelled (<see cref="WebViewDownload.State"/>).</summary>
     public event EventHandler<WebViewDownloadEventArgs>? DownloadCompleted;
+
+    /// <summary>
+    /// The person asked for a context menu on the page (#1296) and the page did not cancel it: the host shows its own menu with
+    /// what is under the pointer. "Save image as" goes through <see cref="DownloadUrl"/>.
+    /// </summary>
+    public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
 
     /// <summary>The engine's end of the channel; set it before reading starts. The host owns and disposes it.</summary>
     public IEngineConnection? Connection
@@ -187,6 +217,12 @@ public sealed class WebViewCore
     public string? Source { get; private set; }
 
     public string Title { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// The page's icon (#1298) as PNG bytes and its URL, for tabs, the address bar and bookmarks; null while the page has none.
+    /// A committed navigation resets it; storing icons across restarts is the host's business.
+    /// </summary>
+    public WebViewFavicon? Favicon { get; private set; }
 
     public bool IsLoading { get; private set; }
 
@@ -496,6 +532,12 @@ public sealed class WebViewCore
         return request.Task;
     }
 
+    /// <summary>
+    /// Saves <paramref name="url"/> (e.g. "Save image as" of the context menu, #1296): the engine fetches it for the page and
+    /// offers it as a download, which raises <see cref="DownloadRequested"/> as every other download.
+    /// </summary>
+    public void DownloadUrl(string url) => Send(new Host.DownloadUrl(_page, url));
+
     /// <summary>Scrolls the page to a vertical offset in CSS px (the person moved the scrollbar).</summary>
     public void ScrollTo(double y) => Send(new ScrollTo(_page, 0, (float)y));
 
@@ -538,6 +580,36 @@ public sealed class WebViewCore
         {
             Send(new PasteText(_page, text));
         }
+    }
+
+    /// <summary>
+    /// Searches the page's visible text for <paramref name="text"/> (#1297): every match is highlighted, the active one in its
+    /// own colour and scrolled into view; <see cref="FindResultChanged"/> reports the count. Case-insensitive unless
+    /// <see cref="FindOptions.MatchCase"/>; the same text again stays on the active match. An empty text ends the search.
+    /// </summary>
+    public void Find(string text, FindOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        options ??= new FindOptions();
+        _findText = text;
+        _findMatchCase = options.MatchCase;
+        Send(new Host.Find(_page, text, options.Forward, options.MatchCase, FindNext: false));
+    }
+
+    /// <summary>Moves to the next match of the last <see cref="Find"/> (or the previous one), wrapping around at the ends.</summary>
+    public void FindNext(bool forward = true)
+    {
+        if (_findText is { Length: > 0 } text)
+        {
+            Send(new Host.Find(_page, text, forward, _findMatchCase, FindNext: true));
+        }
+    }
+
+    /// <summary>Ends the search and its highlights; with <paramref name="keepSelection"/> the active match becomes the selection.</summary>
+    public void StopFind(bool keepSelection = false)
+    {
+        _findText = null;
+        Send(new Host.StopFind(_page, keepSelection));
     }
 
     /// <summary>
@@ -621,6 +693,7 @@ public sealed class WebViewCore
             case Host.NavigationCommitted committed when committed.Navigation == _currentNavigation:
                 _history.ReplaceCurrent(committed.Url);
                 SetSource(committed.Url);
+                SetFavicon(null);
                 NavigationCommitted?.Invoke(this, new WebViewNavigationEventArgs(committed.Url));
                 break;
 
@@ -674,6 +747,10 @@ public sealed class WebViewCore
                 SetLoading(false);
                 break;
 
+            case Host.FaviconChanged favicon:
+                SetFavicon(new WebViewFavicon(favicon.Url, favicon.Png));
+                break;
+
             case Host.TitleChanged title:
                 Title = title.Title;
                 OnStateChanged();
@@ -687,6 +764,16 @@ public sealed class WebViewCore
             case Host.CursorChanged cursor:
                 Cursor = cursor.Cursor;
                 CursorChanged?.Invoke(this, EventArgs.Empty);
+                break;
+
+            case Host.ContextMenuRequested menu:
+                ContextMenuRequested?.Invoke(this, new WebViewContextMenuRequestedEventArgs(menu.X / _view.Scale, menu.Y / _view.Scale,
+                    menu.LinkUrl, menu.LinkText, menu.MediaUrl, menu.MediaKind, menu.SelectionText, menu.IsEditable, menu.PageUrl,
+                    menu.FrameUrl, menu.NodeId));
+                break;
+
+            case FindResult found:
+                FindResultChanged?.Invoke(this, new WebViewFindResultEventArgs(found.Matches, found.ActiveMatchOrdinal, found.Final));
                 break;
 
             case CopyToClipboard copy:
@@ -865,6 +952,15 @@ public sealed class WebViewCore
                     dialogArgs.AnswerDefault();
                 }
 
+                break;
+
+            case Host.AuthenticationRequested authentication:
+                var authenticationRequest = authentication.RequestId;
+                var authenticationArgs = new WebViewAuthenticationEventArgs(authentication.Url, authentication.Origin, authentication.Realm,
+                    authentication.Scheme, authentication.IsSecure,
+                    (cancelled, user, password) => Send(new AuthenticationAnswered(_page, authenticationRequest, cancelled, user, password)));
+                AuthenticationRequested?.Invoke(this, authenticationArgs);
+                authenticationArgs.CompleteUnlessDeferred();
                 break;
 
             case CloseAllowed or CloseCancelled:
@@ -1215,6 +1311,17 @@ public sealed class WebViewCore
             IsCrashed = false;
             OnStateChanged();
         }
+    }
+
+    private void SetFavicon(WebViewFavicon? favicon)
+    {
+        if (favicon is null && Favicon is null)
+        {
+            return;
+        }
+
+        Favicon = favicon;
+        FaviconChanged?.Invoke(this, new WebViewFaviconChangedEventArgs(favicon));
     }
 
     private void SetSource(string url)

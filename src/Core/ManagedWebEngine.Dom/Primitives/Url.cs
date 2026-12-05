@@ -83,6 +83,12 @@ public sealed class Url : IEquatable<Url>
     /// <summary>Returns <see cref="Href"/>.</summary>
     public override string ToString() => Href;
 
+    /// <summary>The user name and password before the host ("user:pass"), still percent-encoded; empty if none.</summary>
+    public string UserInfo => _uri.UserInfo;
+
+    /// <summary>The URL without its user name and password (#1299: browsers never send them in the request line).</summary>
+    public Url WithoutUserInfo() => UserInfo.Length == 0 ? this : new Url(new UriBuilder(_uri) { UserName = string.Empty, Password = string.Empty }.Uri);
+
     // C0 controls and space, which the URL standard strips from both ends.
     private static readonly char[] TrimChars = Enumerable.Range(0, 0x21).Select(i => (char)i).ToArray();
 

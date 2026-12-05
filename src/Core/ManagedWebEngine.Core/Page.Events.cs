@@ -113,7 +113,12 @@ internal sealed partial class Page
         _downContext = null;
         if (input.Button == MouseButton.Right)
         {
-            FireMouse(context, target, "contextmenu", input);
+            // A contextmenu the page did not cancel opens the host's menu (#1296).
+            if (FireMouse(context, target, "contextmenu", input))
+            {
+                RequestContextMenu(context, target, input.X, input.Y);
+            }
+
             return true;
         }
 

@@ -15,5 +15,6 @@ devTools.IsInspectorOpen = true;                                                
 - Network: every request of the page while the inspector is open, in start order, with method, status, type, size and time; filter by type, "Preserve log" (otherwise a navigation clears the list), Clear; the selected request's headers, timing and response (text or image).
 - Sources: the scripts of the page and their source with line numbers (only pages loaded while the inspector is open can be debugged: reload a page that was open before); a click on a line number sets or removes a breakpoint. While the page is paused a banner shows why, the current line is marked, and the call stack and the scopes of the selected frame (expandable) are shown; Resume or Pause (F8), Step over (F10), Step into (F11), Step out (Shift+F11), pause on uncaught or all exceptions. While paused, the console evaluates on the selected frame.
 - The control sends nothing until `IsInspectorOpen` is true; setting it to false clears the highlight.
+- `Inspect(nodeId)` opens the inspector and selects a node in the tree: "Inspect" of a context menu, with the `SelectedNodeId` of the web view's `ContextMenuRequested` (#1296).
 
 License: MIT.

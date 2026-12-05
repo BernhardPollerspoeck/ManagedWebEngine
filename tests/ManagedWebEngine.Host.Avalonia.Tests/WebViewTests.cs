@@ -167,6 +167,19 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task The_context_menu_request_of_the_engine_is_forwarded_by_the_view() => Run((view, engine) =>
+    {
+        WebViewContextMenuRequestedEventArgs? requested = null;
+        view.ContextMenuRequested += (_, e) => requested = e;
+
+        engine.Deliver(new ContextMenuRequested(Page, 30, 40, "https://start.test/next", "Next", null, ContextMenuMediaKind.None, null,
+            false, "https://start.test/", "https://start.test/", 7));
+        Pump(() => requested is not null);
+
+        Assert.Equal((30d, 40d, "https://start.test/next", 7L), (requested!.X, requested.Y, requested.LinkUrl, requested.SelectedNodeId));
+    });
+
+    [Fact]
     public Task Copied_text_from_the_engine_goes_to_the_window_clipboard() => Run((view, engine) =>
     {
         var clipboard = TopLevel.GetTopLevel(view)!.Clipboard!;

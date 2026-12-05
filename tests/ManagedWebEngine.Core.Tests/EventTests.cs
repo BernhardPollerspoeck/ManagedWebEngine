@@ -125,6 +125,49 @@ public sealed class EventTests
     }
 
     [Fact]
+    public async Task Typing_replaces_the_selection_and_fires_input_Enter_fires_submit_and_leaving_the_field_fires_change()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <form id="form" action="https://elsewhere.test/send">
+              <input id="field" value="old" autofocus><input id="agree" type="checkbox">
+            </form>
+            <script>
+              const field = document.getElementById('field');
+              for (const type of ['input', 'change', 'submit', 'blur']) {
+                document.addEventListener(type, e => {
+                  console.log(type, e.target.id, e.inputType, e.data, field.value);
+                  if (type === 'submit') e.preventDefault();
+                }, true);
+              }
+              field.setSelectionRange(1, 2, 'backward');
+              console.log('range', field.selectionStart, field.selectionEnd, field.selectionDirection);
+              field.select();
+              console.log('select', field.selectionStart, field.selectionEnd);
+            </script>
+            """);
+        var loaded = session.Seen.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+
+        await session.SendAsync(new TextInput(Page, "new"));
+        await session.SendAsync(new KeyInput(Page, KeyAction.Down, "Enter", "Enter", Modifiers.None, false, 0));
+        await session.SendAsync(new KeyInput(Page, KeyAction.Down, "Tab", "Tab", Modifiers.None, false, 0));
+        await session.SendAsync(new KeyInput(Page, KeyAction.Down, " ", "Space", Modifiers.None, false, 0));
+        var seen = await session.SyncAsync();
+
+        Assert.Equal(["range 1 2 backward", "select 0 3"], loaded);
+        Assert.Equal(
+        [
+            "input field insertText new new",
+            "submit form undefined undefined new",
+            "change field undefined undefined new",
+            "blur field undefined undefined new",
+            "input agree undefined undefined new",
+            "change agree undefined undefined new",
+        ], seen.OfType<ConsoleMessage>().Select(m => m.Text));
+        // The canceled submit event stops the submission.
+        Assert.Empty(seen.OfType<FormSubmitted>());
+    }
+
+    [Fact]
     public async Task DOMContentLoaded_fires_before_load_and_window_listeners_and_body_onload_work()
     {
         await using var session = await Session.OpenAsync(Style + """

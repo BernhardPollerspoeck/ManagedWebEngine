@@ -48,6 +48,7 @@ public sealed class UrlCheckTests : IAsyncDisposable
         Assert.DoesNotContain(messages, m => m is NavigationCommitted);
         Assert.Contains(messages, m => m is TitleChanged { Title: "Deceptive site ahead" });
         Assert.Empty(_site.Served);
+        Assert.Empty(_site.IconRequests);
         Assert.Equal([Origin + "index.html"], check.Checked);
         // The warning page's red background, not the document's green.
         Assert.Equal((185, 28, 28), PixelOf(frame, 5, 5));
@@ -90,6 +91,7 @@ public sealed class UrlCheckTests : IAsyncDisposable
         Assert.Equal((NavigationError.UnsafeUrl, Origin + "bad.html"), (failed.Error, failed.Url));
         Assert.DoesNotContain(messages, m => m is NavigationCommitted);
         Assert.Equal(["index.html"], _site.Served);
+        Assert.Empty(_site.IconRequests);
         Assert.Equal([Origin + "index.html", Origin + "bad.html"], check.Checked);
 
         // Continue anyway goes on to the flagged target itself.
@@ -257,10 +259,13 @@ public sealed class UrlCheckTests : IAsyncDisposable
         }
     }
 
-    /// <summary>Serves HTML below <see cref="Origin"/> (anything else is a 404) and records what it served.</summary>
+    /// <summary>
+    /// Serves HTML below <see cref="Origin"/> (anything else is a 404) and records what it served, the icon requests apart.
+    /// </summary>
     private sealed class Site : Dictionary<string, string>, IHttpTransport
     {
         private readonly List<string> _served = [];
+        private readonly List<string> _icons = [];
         private readonly Lock _lock = new();
 
         public IReadOnlyList<string> Served
@@ -270,6 +275,18 @@ public sealed class UrlCheckTests : IAsyncDisposable
                 lock (_lock)
                 {
                     return [.. _served];
+                }
+            }
+        }
+
+        /// <summary>The icon requests (#1298): a shown page asks for /favicon.ico, the warning page never does.</summary>
+        public IReadOnlyList<string> IconRequests
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return [.. _icons];
                 }
             }
         }
@@ -288,7 +305,7 @@ public sealed class UrlCheckTests : IAsyncDisposable
             var found = TryGetValue(path, out var body);
             lock (_lock)
             {
-                _served.Add(path);
+                (path == "favicon.ico" ? _icons : _served).Add(path);
             }
 
             var headers = new HeaderList();
