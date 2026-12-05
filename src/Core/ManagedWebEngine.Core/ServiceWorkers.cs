@@ -350,14 +350,24 @@ internal sealed class ServiceWorkers : IDisposable
     /// <param name="site">The URL whose site decides the identity (#1274): the registration's scope, or the script's URL.</param>
     private ResourceLoader Loader(Url site, bool viaHttpCache = true)
     {
-        var identity = Sites.SiteOf(site) is { } name && _maskSites.Contains(name)
-            ? UserAgents.Masked(Services.UserAgent)
-            : UserAgents.Own(Services.UserAgent);
+        var masked = IsMasked(site);
+        var identity = masked ? UserAgents.Masked(Services.UserAgent) : UserAgents.Own(Services.UserAgent);
+        var acceptLanguage = UserAgents.AcceptLanguage(UserAgents.Languages(Services.UserAgent), masked);
         return new(Services.Http, Services.Cookies, viaHttpCache ? Services.HttpCache : null, Services.LoadFilesThroughHttp)
         {
             UserAgent = (_, _) => identity.UserAgent,
+            AcceptLanguage = (_, _) => acceptLanguage,
         };
     }
+
+    /// <summary>The <c>navigator</c> values of a service worker's script at <paramref name="site"/> (#1295): its identity and languages.</summary>
+    internal ScriptNavigator NavigatorFor(Url site)
+    {
+        var identity = IsMasked(site) ? UserAgents.Masked(Services.UserAgent) : UserAgents.Own(Services.UserAgent);
+        return new ScriptNavigator(identity.UserAgent, identity.AppVersion, identity.Platform, identity.Oscpu, UserAgents.Languages(Services.UserAgent));
+    }
+
+    private bool IsMasked(Url site) => Sites.SiteOf(site) is { } name && _maskSites.Contains(name);
 
     // The engine-wide mask list (#1274); replaced as a whole, read from the workers' threads.
     private volatile HashSet<string> _maskSites = new(StringComparer.Ordinal);

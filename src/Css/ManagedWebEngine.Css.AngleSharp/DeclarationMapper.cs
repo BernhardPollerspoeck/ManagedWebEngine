@@ -141,6 +141,9 @@ internal static partial class DeclarationMapper
         ["aspect-ratio"] = PropertyId.AspectRatio,
         ["object-position"] = PropertyId.ObjectPosition,
         ["text-overflow"] = PropertyId.TextOverflow,
+        ["line-clamp"] = PropertyId.LineClamp,
+        ["-webkit-line-clamp"] = PropertyId.WebkitLineClamp,
+        ["-webkit-box-orient"] = PropertyId.WebkitBoxOrient,
         ["transform"] = PropertyId.Transform,
         ["transform-origin"] = PropertyId.TransformOrigin,
         ["translate"] = PropertyId.Translate,
@@ -259,6 +262,8 @@ internal static partial class DeclarationMapper
         PropertyId.BorderBottomLeftRadius, PropertyId.BackgroundPositionX, PropertyId.BackgroundPositionY,
         PropertyId.BorderSpacing,
         PropertyId.OutlineWidth, PropertyId.OutlineOffset, PropertyId.ColumnWidth, PropertyId.ColumnRuleWidth,
+        PropertyId.ScrollPaddingTop, PropertyId.ScrollPaddingRight, PropertyId.ScrollPaddingBottom, PropertyId.ScrollPaddingLeft,
+        PropertyId.ScrollMarginTop, PropertyId.ScrollMarginRight, PropertyId.ScrollMarginBottom, PropertyId.ScrollMarginLeft,
         PropertyId.MarginBlockStart, PropertyId.MarginBlockEnd, PropertyId.MarginInlineStart, PropertyId.MarginInlineEnd,
         PropertyId.PaddingBlockStart, PropertyId.PaddingBlockEnd, PropertyId.PaddingInlineStart, PropertyId.PaddingInlineEnd,
         PropertyId.InsetBlockStart, PropertyId.InsetBlockEnd, PropertyId.InsetInlineStart, PropertyId.InsetInlineEnd,
@@ -343,7 +348,7 @@ internal static partial class DeclarationMapper
                     continue;
             }
 
-            if (AddMasking(result, name, text, property.IsImportant, baseUrl))
+            if (AddMasking(result, name, text, property.IsImportant, baseUrl) || AddScroll(result, name, text, property.IsImportant, baseUrl))
             {
                 continue;
             }
@@ -424,6 +429,21 @@ internal static partial class DeclarationMapper
             case "container":
                 result.Add(new Declaration(PropertyId.ContainerName, value, important));
                 result.Add(new Declaration(PropertyId.ContainerType, value, important));
+                break;
+            case "scroll-behavior":
+                result.Add(new Declaration(PropertyId.ScrollBehavior, value, important));
+                break;
+            case "scroll-snap-type":
+                result.Add(new Declaration(PropertyId.ScrollSnapType, value, important));
+                break;
+            case "scroll-snap-align":
+                result.Add(new Declaration(PropertyId.ScrollSnapAlign, value, important));
+                break;
+            case "scroll-snap-stop":
+                result.Add(new Declaration(PropertyId.ScrollSnapStop, value, important));
+                break;
+            case var scrollBox when ScrollBoxProperties.TryGetValue(scrollBox, out var sides):
+                result.AddRange(sides.Select(side => new Declaration(side, value, important)));
                 break;
             default:
                 if (Properties.TryGetValue(name, out var id) || AnimationProperties.TryGetValue(name, out id) || MaskProperties.TryGetValue(name, out id))
@@ -545,6 +565,23 @@ internal static partial class DeclarationMapper
                 return MapKeyword(text) is { Value: Keyword.Visible or Keyword.Hidden } visibility ? visibility : null;
             case PropertyId.FontFeatureSettings:
                 return MapFeatureSettings(text);
+            // The legacy display values of WebKit exist only with their prefix (ticket #1291).
+            case PropertyId.Display when text.StartsWith('-'):
+                return text.ToLowerInvariant() switch
+                {
+                    "-webkit-box" => new CssKeyword(Keyword.WebkitBox),
+                    "-webkit-inline-box" => new CssKeyword(Keyword.WebkitInlineBox),
+                    _ => null,
+                };
+            case PropertyId.Display when MapKeyword(text) is { Value: Keyword.WebkitBox or Keyword.WebkitInlineBox }:
+                return null;
+            case PropertyId.LineClamp or PropertyId.WebkitLineClamp:
+                // none | <integer [1,∞]> (CSS Overflow 4 §4.3, only the integer form of the shorthand).
+                return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var lines)
+                    ? lines > 0 ? new CssInteger(lines) : null
+                    : MapKeyword(text) is { Value: Keyword.None } noClamp ? noClamp : null;
+            case PropertyId.WebkitBoxOrient:
+                return MapKeyword(text) is { Value: Keyword.Vertical or Keyword.Horizontal } orient ? orient : null;
             case PropertyId.ColumnCount:
                 // A positive integer or auto (CSS Multicol 1, 3.2).
                 return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count)

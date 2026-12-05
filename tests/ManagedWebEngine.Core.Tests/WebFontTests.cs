@@ -71,9 +71,33 @@ public sealed class WebFontTests
         await ReadUntilAsync<LoadStateChanged>(connection, page, m => m.State == LoadState.Complete);
         await ReadUntilAsync<FrameReady>(connection, page);
 
-        // The WOFF2 source is not fetched (unsupported format), the TrueType one is broken: the fallback stays.
+        // Both sources are fetched and both are broken: the fallback stays.
         Assert.Equal(FontUrl, server.RequestedUrl);
         Assert.Equal("layout with Fallback", log.Last());
+    }
+
+    [Fact]
+    public async Task A_woff2_source_listed_before_a_woff_source_is_used()
+    {
+        var log = new List<string>();
+        var server = new FontServer(new byte[] { 0, 1, 0, 0 });
+        var woff2 = Fakes.Url("https://example.test/fonts/web.woff2");
+        var woff = Fakes.Url("https://example.test/fonts/web.woff");
+        await using var connection = Start(server, log, new FontFaceSource(woff2, null, "woff2"), new FontFaceSource(woff, null, "woff"));
+        var page = new PageId(1);
+
+        await connection.SendAsync(new CreatePage(page, 800, 600, 1), TestContext.Current.CancellationToken);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), "data:text/html,text"), TestContext.Current.CancellationToken);
+        var first = await ReadUntilAsync<FrameReady>(connection, page);
+        await server.Requested.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        server.Release();
+        await connection.SendAsync(new FrameAck(page, first.FrameId), TestContext.Current.CancellationToken);
+        await ReadUntilAsync<LoadStateChanged>(connection, page, m => m.State == LoadState.Complete);
+        await ReadUntilAsync<FrameReady>(connection, page);
+
+        // The WOFF2 source loads, so the WOFF source after it is never fetched.
+        Assert.Equal(woff2, server.RequestedUrl);
+        Assert.Equal("layout with Web", log.Last());
     }
 
     private static IEngineConnection Start(FontServer server, List<string> log, params FontFaceSource[] sources)

@@ -416,6 +416,24 @@ public sealed record ComputedStyle
     public AspectRatio AspectRatio { get; init; }
     public TextOverflow TextOverflow { get; init; }
 
+    /// <summary>line-clamp (CSS Overflow 4 §4.3, the integer form): the lines a block container shows; null = none.</summary>
+    public int? LineClamp { get; init; }
+
+    /// <summary>
+    /// -webkit-line-clamp: the legacy form of line-clamp; null = none. It applies only to a <see cref="Display.WebkitBox"/>
+    /// box with -webkit-box-orient: vertical (<see cref="EffectiveLineClamp"/>).
+    /// </summary>
+    public int? WebkitLineClamp { get; init; }
+
+    /// <summary>-webkit-box-orient: horizontal (initial) or vertical.</summary>
+    public BoxOrient WebkitBoxOrient { get; init; }
+
+    /// <summary>
+    /// The lines the box is clamped to: line-clamp, else -webkit-line-clamp on a display: -webkit-box or -webkit-inline-box
+    /// with -webkit-box-orient: vertical, as browsers implement it; null for no clamp.
+    /// </summary>
+    public int? EffectiveLineClamp => LineClamp ?? (Display.WebkitBox && WebkitBoxOrient == BoxOrient.Vertical ? WebkitLineClamp : null);
+
     // Shadows
 
     /// <summary>box-shadow, first shadow on top; empty = none. Colours are resolved, currentcolor against this element's color.</summary>
@@ -733,6 +751,44 @@ public sealed record ComputedStyle
     /// </summary>
     public PointerEvents PointerEvents { get; init; }
 
+    // Smooth scrolling and scroll snap (ticket #1292); none of them is inherited.
+
+    /// <summary>scroll-behavior: smooth animates the programmatic scrolls and fragment jumps of this scroll container.</summary>
+    public ScrollBehavior ScrollBehavior { get; init; }
+
+    /// <summary>The axis of scroll-snap-type; None makes the box no scroll snap container.</summary>
+    public ScrollSnapAxis ScrollSnapAxis { get; init; }
+
+    /// <summary>The strictness of scroll-snap-type: mandatory always rests on a snap position, proximity only near one.</summary>
+    public ScrollSnapStrictness ScrollSnapStrictness { get; init; }
+
+    /// <summary>scroll-snap-align on the block axis (the first value).</summary>
+    public ScrollSnapAlign ScrollSnapAlignBlock { get; init; }
+
+    /// <summary>scroll-snap-align on the inline axis (the second value, the first when there is one).</summary>
+    public ScrollSnapAlign ScrollSnapAlignInline { get; init; }
+
+    /// <summary>scroll-snap-stop: always keeps a scroll from passing over this snap area.</summary>
+    public ScrollSnapStop ScrollSnapStop { get; init; }
+
+    /// <summary>scroll-padding of a scroll container (auto is 0), percentages of the scrollport's size on that axis.</summary>
+    public LengthPercentage ScrollPaddingTop { get; init; }
+
+    public LengthPercentage ScrollPaddingRight { get; init; }
+
+    public LengthPercentage ScrollPaddingBottom { get; init; }
+
+    public LengthPercentage ScrollPaddingLeft { get; init; }
+
+    /// <summary>scroll-margin of a snap area in px: its snap area is the border box grown by it.</summary>
+    public float ScrollMarginTop { get; init; }
+
+    public float ScrollMarginRight { get; init; }
+
+    public float ScrollMarginBottom { get; init; }
+
+    public float ScrollMarginLeft { get; init; }
+
     // Containment (ticket #1242)
 
     /// <summary>Normal, or a query container with size containment on the inline axis (InlineSize) or both axes (Size).</summary>
@@ -985,7 +1041,11 @@ public readonly record struct BackgroundSize(BackgroundSizeKind Kind, LengthPerc
 
 public enum BackgroundSizeKind : byte { Auto, Cover, Contain, Explicit }
 
-public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem)
+/// <summary>
+/// The display type. WebkitBox marks display: -webkit-box and -webkit-inline-box (a flow-root block container whose
+/// -webkit-line-clamp applies).
+/// </summary>
+public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem, bool WebkitBox = false)
 {
     /// <summary>Outside = None.</summary>
     public static readonly Display None = new(DisplayOutside.None, DisplayInside.Flow, false);
@@ -1089,6 +1149,8 @@ public enum OverflowWrap : byte { Normal, BreakWord, Anywhere }
 
 public enum Direction : byte { Ltr, Rtl }
 
+public enum BoxOrient : byte { Horizontal, Vertical }
+
 public enum UnicodeBidi : byte { Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext }
 
 /// <summary>writing-mode (CSS Writing Modes 4 §3.1): horizontal-tb, or vertical lines whose blocks stack right to left (rl) or left to right (lr).</summary>
@@ -1135,6 +1197,19 @@ public enum Appearance : byte { Auto, None }
 
 /// <summary>user-select: auto and text make text selectable, none excludes it, all selects the element as a whole.</summary>
 public enum UserSelect : byte { Auto, Text, None, All }
+
+/// <summary>scroll-behavior (CSSOM View 1, §12.1).</summary>
+public enum ScrollBehavior : byte { Auto, Smooth }
+
+/// <summary>The axis of scroll-snap-type (CSS Scroll Snap 1, §5.1.1); block and inline as in horizontal-tb writing.</summary>
+public enum ScrollSnapAxis : byte { None, X, Y, Block, Inline, Both }
+
+public enum ScrollSnapStrictness : byte { Proximity, Mandatory }
+
+/// <summary>scroll-snap-align on one axis (CSS Scroll Snap 1, §6.1.1).</summary>
+public enum ScrollSnapAlign : byte { None, Start, End, Center }
+
+public enum ScrollSnapStop : byte { Normal, Always }
 
 /// <summary>pointer-events: auto is hit as painted, none is never the target of a pointer.</summary>
 public enum PointerEvents : byte { Auto, None }

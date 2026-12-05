@@ -5,12 +5,11 @@ namespace ManagedWebEngine.Text.HarfBuzz;
 
 /// <summary>
 /// WOFF 1.0 (W3C, "WOFF File Format 1.0") to an OpenType/TrueType file: the tables are inflated with zlib where they are
-/// compressed and written behind a new table directory. Metadata and private data are dropped. WOFF2 is not supported.
+/// compressed and written behind a new table directory. Metadata and private data are dropped. WOFF2 is <see cref="Woff2Decoder"/>.
 /// </summary>
 internal static class WoffDecoder
 {
     private const uint WoffSignature = 0x774F4646; // "wOFF"
-    private const uint Woff2Signature = 0x774F4632; // "wOF2"
     private const int HeaderSize = 44;
     private const int EntrySize = 20;
 
@@ -18,8 +17,6 @@ internal static class WoffDecoder
     internal const int MaxSfntSize = 64 * 1024 * 1024;
 
     public static bool IsWoff(ReadOnlySpan<byte> data) => data.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(data) == WoffSignature;
-
-    public static bool IsWoff2(ReadOnlySpan<byte> data) => data.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(data) == Woff2Signature;
 
     /// <summary>
     /// The OpenType bytes of a WOFF 1.0 file. A malformed file (truncated, tables outside the file, lengths that do not

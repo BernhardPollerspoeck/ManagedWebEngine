@@ -46,6 +46,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
         {
             // A dedicated worker's global scope (#1197): the event interfaces only, the global object is the event target.
             DefineEvents("DedicatedWorkerGlobalScope");
+            DefineWorkerNavigator();
             return;
         }
 

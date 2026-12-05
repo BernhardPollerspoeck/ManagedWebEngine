@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.RealSites\ManagedWebEngine.RealSites.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The local HTTP server: the pages, the page that never finishes loading and the closed port, no network. -->
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
+  </ItemGroup>
+</Project>

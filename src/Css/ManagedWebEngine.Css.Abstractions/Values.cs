@@ -213,6 +213,9 @@ public enum Keyword : ushort
     // multi-column layout: column-fill, break-before, break-after, break-inside (ticket #1241; auto, all, column, left
     // and right above)
     Balance, BalanceAll, Avoid, AvoidPage, AvoidColumn, Page, Recto, Verso,
+    // display: -webkit-box and -webkit-inline-box, -webkit-box-orient (ticket #1291; the display values are mapped from their
+    // prefixed names only)
+    WebkitBox, WebkitInlineBox, Horizontal, Vertical,
 
     // writing-mode and text-orientation (ticket #1294)
     HorizontalTb, VerticalRl, VerticalLr, SidewaysRl, SidewaysLr, Mixed, Upright, Sideways,

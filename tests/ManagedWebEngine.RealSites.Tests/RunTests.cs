@@ -1,0 +1,147 @@
+using System.Net;
+using System.Net.Sockets;
+using ManagedWebEngine.Contracts.Tests.Net;
+
+namespace ManagedWebEngine.RealSites.Tests;
+
+/// <summary>
+/// Whole runs against a local server, no network: both browsers where Chromium is installed, the engine alone with Chromium
+/// skipped and its reason where it is not.
+/// </summary>
+public sealed class RunTests : IDisposable
+{
+    private static readonly RunOptions Fast = new(TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(200));
+
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "mwe-real-sites-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_folder))
+        {
+            Directory.Delete(_folder, recursive: true);
+        }
+    }
+
+    private static LocalHttpServer Pages() => new(async (request, socket) =>
+    {
+        var response = request.Target switch
+        {
+            "/first.html" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "<!doctype html><title>First</title><body style=\"margin:0;background:#2a6\">"
+                + "<h1 style=\"font:32px sans-serif\">First page</h1><div style=\"height:1500px\"></div>"
+                + "<img src=\"/missing.png\"><script>console.error('first page error'); undefinedFunction();</script></body>",
+                ("Content-Type", "text/html; charset=utf-8")),
+            "/second.html" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "<!doctype html><title>Second</title><body style=\"margin:0;background:#fff\"><p>Second page</p></body>",
+                ("Content-Type", "text/html; charset=utf-8")),
+            "/hanging.html" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "<!doctype html><title>Hanging</title><body><p>Waiting for an image</p><img src=\"/never.png\"></body>",
+                ("Content-Type", "text/html; charset=utf-8")),
+            _ => null,
+        };
+        if (response is null && request.Target == "/never.png")
+        {
+            // Never answers within the test: the load event cannot come.
+            await Task.Delay(TimeSpan.FromSeconds(30));
+            return;
+        }
+
+        await socket.SendAsync(response ?? LocalHttpServer.Response("HTTP/1.1 404 Not Found", "missing"));
+    });
+
+    private static async Task<bool> ChromiumInstalledAsync()
+    {
+        var (runner, _) = await ChromiumRunner.TryStartAsync();
+        if (runner is null)
+        {
+            return false;
+        }
+
+        await runner.DisposeAsync();
+        return true;
+    }
+
+    [Fact]
+    public async Task Two_small_pages_give_a_summary_with_both_browsers_screenshots()
+    {
+        await using var server = Pages();
+        var sites = new[] { new Site("first", server.Url("/first.html")), new Site("second", server.Url("/second.html")) };
+
+        var results = await RealSiteRun.RunAsync(sites, _folder, Fast);
+
+        var chromium = await ChromiumInstalledAsync();
+        var summary = await File.ReadAllTextAsync(Path.Combine(_folder, "summary.md"), TestContext.Current.CancellationToken);
+        Assert.True(File.Exists(Path.Combine(_folder, "results.json")));
+        Assert.Contains("](first/engine.png)", summary, StringComparison.Ordinal);
+        Assert.Contains($"]({Path.GetFileName(_folder)}/first/engine.png)",
+            await File.ReadAllTextAsync(Path.Combine(_folder, "report-section.md"), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+
+        var first = results[0].Engine;
+        Assert.Equal(PageStatus.Loaded, first.Status);
+        Assert.NotNull(first.LoadSeconds);
+        Assert.Equal(200, first.HttpStatus);
+        Assert.Contains("first page error", first.ConsoleErrors);
+        Assert.Contains(first.ScriptErrors, error => error.Contains("undefinedFunction", StringComparison.Ordinal));
+        Assert.Contains(first.FailedRequests, request => request.Url.EndsWith("/missing.png", StringComparison.Ordinal) && request.Reason == "HTTP 404");
+        foreach (var site in sites)
+        {
+            Assert.True(File.Exists(Path.Combine(_folder, site.Name, "engine.png")));
+            Assert.True(File.Exists(Path.Combine(_folder, site.Name, "engine-full.png")));
+        }
+
+        // The first page is taller than the viewport: its full page is too.
+        Assert.True(new FileInfo(Path.Combine(_folder, "first", "engine-full.png")).Length
+            > new FileInfo(Path.Combine(_folder, "first", "engine.png")).Length);
+
+        if (chromium)
+        {
+            var other = results[0].Chromium;
+            Assert.Equal(PageStatus.Loaded, other.Status);
+            Assert.Contains("first page error", other.ConsoleErrors);
+            Assert.Contains(other.ScriptErrors, error => error.Contains("undefinedFunction", StringComparison.Ordinal));
+            Assert.Contains(other.FailedRequests, request => request.Url.EndsWith("/missing.png", StringComparison.Ordinal) && request.Reason == "HTTP 404");
+            Assert.True(File.Exists(Path.Combine(_folder, "second", "chromium.png")));
+            Assert.Contains("](first/chromium.png)", summary, StringComparison.Ordinal);
+            Assert.All(results, result => Assert.NotNull(result.Similarity));
+        }
+        else
+        {
+            Assert.Equal(PageStatus.NotRun, results[0].Chromium.Status);
+            Assert.Contains("Chromium: not run (", summary, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_page_that_never_loads_times_out_and_a_closed_port_is_not_reachable()
+    {
+        await using var server = Pages();
+        var closed = new TcpListener(IPAddress.Loopback, 0);
+        closed.Start();
+        var port = ((IPEndPoint)closed.LocalEndpoint).Port;
+        closed.Stop();
+        var sites = new[] { new Site("hanging", server.Url("/hanging.html")), new Site("closed", $"http://127.0.0.1:{port}/") };
+
+        var results = await RealSiteRun.RunAsync(sites, _folder, Fast);
+
+        var hanging = results[0];
+        Assert.Equal(PageStatus.TimedOut, hanging.Engine.Status);
+        Assert.Null(hanging.Engine.LoadSeconds);
+        Assert.Equal("no load event within 4 s", hanging.Engine.Reason);
+        // What was there by the timeout is still shown.
+        Assert.Equal(Path.Combine("hanging", "engine.png"), hanging.Engine.Screenshot);
+        var closedSite = results[1];
+        Assert.Equal(PageStatus.NotReachable, closedSite.Engine.Status);
+        Assert.Null(closedSite.Engine.Screenshot);
+        Assert.True(Summary.NotReachable(closedSite));
+        if (await ChromiumInstalledAsync())
+        {
+            Assert.Equal(PageStatus.TimedOut, hanging.Chromium.Status);
+            Assert.NotNull(hanging.Chromium.Screenshot);
+            Assert.Equal(PageStatus.NotReachable, closedSite.Chromium.Status);
+        }
+
+        var summary = await File.ReadAllTextAsync(Path.Combine(_folder, "summary.md"), TestContext.Current.CancellationToken);
+        Assert.Contains("| [hanging](" + sites[0].Url + ") | timed out |", summary, StringComparison.Ordinal);
+        Assert.Contains("Not reachable from either browser: 1.", summary, StringComparison.Ordinal);
+    }
+}

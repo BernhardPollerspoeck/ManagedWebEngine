@@ -32,6 +32,7 @@ gallery=(
   "effects/clip-and-mask.html|clip-and-mask.png|--width 1024 --height 100 --scale 2 --full-page"
   "transforms/3d.html|transforms-3d.png|--width 1024 --height 100 --scale 2 --full-page"
   "multicol/article.html|multicol.png|--width 1024 --height 100 --scale 2 --full-page"
+  "block-inline/line-clamp-cards.html|line-clamp.png|--width 1024 --height 100 --scale 2 --full-page"
   "writing-modes/sidebar-label.html|writing-modes.png|--width 680 --height 100 --scale 2 --full-page"
 )
 

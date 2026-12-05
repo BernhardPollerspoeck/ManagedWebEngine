@@ -53,6 +53,8 @@ internal static class RendererEngine
             Http = network.Http,
             WebSockets = network.WebSockets,
             Cookies = network.Cookies,
+            // The known HTTP credentials (#1299): the network process's, shared by every renderer of the engine.
+            HttpCredentials = network.Credentials,
             // localStorage in memory, per renderer process.
             Storage = new MemoryStorageBackend(),
             IndexedDb = new MemoryIndexedDbBackend(),

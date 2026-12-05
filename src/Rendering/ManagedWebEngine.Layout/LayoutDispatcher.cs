@@ -1,6 +1,7 @@
 using System.Globalization;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Multicol;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
@@ -57,7 +58,9 @@ public sealed class LayoutDispatcher : ILayoutContext
             ReplacedBox replaced => LayoutReplaced(replaced, space),
             ListMarkerBox marker => LayoutMarker(marker),
             _ when SizeContained(child, space) is { } contained => LayoutChild(child, contained),
-            _ => IsScrollContainer(child) ? LayoutScrollContainer(child, space) : ContextOf(child).Layout(child, space, this),
+            // line-clamp and -webkit-line-clamp (#1291): the box ends after its Nth line.
+            _ => LineClamp.Apply(child, IsScrollContainer(child) ? LayoutScrollContainer(child, space) : ContextOf(child).Layout(child, space, this),
+                space, this),
         };
     }
 

@@ -23,7 +23,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
         IsIncludingUnknownDeclarations = true,
         IsIncludingUnknownRules = false,
         IsToleratingInvalidSelectors = false,
-    }, BrowsingContext.New(Configuration.Default.WithCss().WithOnly<IDeclarationFactory>(new BackgroundDeclarationFactory(DeclarationFactory()))));
+    }, BrowsingContext.New(Configuration.Default.WithCss().WithOnly<IDeclarationFactory>(new BackgroundDeclarationFactory(new WebkitBoxDeclarationFactory(DeclarationFactory())))));
 
     private static DefaultDeclarationFactory DeclarationFactory()
     {
