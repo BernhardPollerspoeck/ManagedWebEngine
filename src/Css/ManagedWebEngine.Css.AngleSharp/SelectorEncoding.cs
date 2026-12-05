@@ -155,7 +155,8 @@ internal static partial class SelectorEncoding
 
     private static bool NeedsEncoding(string text) =>
         text.Contains(":has(", StringComparison.OrdinalIgnoreCase) || text.Contains(":lang(", StringComparison.OrdinalIgnoreCase)
-        || text.Contains(":user-", StringComparison.OrdinalIgnoreCase) || text.Contains("::placeholder", StringComparison.OrdinalIgnoreCase);
+        || text.Contains(":user-", StringComparison.OrdinalIgnoreCase) || text.Contains("::placeholder", StringComparison.OrdinalIgnoreCase)
+        || text.Contains(":state(", StringComparison.OrdinalIgnoreCase);
 
     // The length of the pseudo-class (after its colon) to encode at start, or null.
     private static int? Match(string text, int start)

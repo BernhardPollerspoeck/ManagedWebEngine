@@ -788,8 +788,9 @@ internal sealed class NetworkBindings
               const list = [];
               if (form !== undefined) {
                 if (!form || form.localName !== 'form') throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
-                for (const control of form.querySelectorAll('*')) {
-                  // A form-associated custom element (#1307): the entries of its setFormValue value, in tree order.
+                // The form's listed elements in tree order, those outside it with a form attribute included (#1307).
+                for (const control of Array.from(form.elements)) {
+                  // A form-associated custom element (#1307): the entries of its setFormValue value.
                   const custom = native.formAssociatedEntries(control);
                   if (custom !== null) {
                     for (const [n, v] of custom) list.push([n, Array.isArray(v) ? fileFromTuple(v) : v]);
