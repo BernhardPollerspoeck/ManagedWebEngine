@@ -588,7 +588,11 @@ internal sealed partial class Page
         }
         else if (Forms.IsResetButton(control) && Forms.FormOwner(control) is { } resetForm)
         {
-            Forms.Reset(resetForm);
+            // The reset event (HTML 4.10.21.4): a listener that cancels it keeps the controls as they are.
+            if (resetForm.DispatchEvent(new Event("reset") { Bubbles = true, Cancelable = true, IsTrusted = true }))
+            {
+                Forms.Reset(resetForm);
+            }
         }
     }
 
@@ -804,6 +808,22 @@ internal sealed partial class Page
     }
 
     /// <summary>
+    /// Reports a control's validity problem to the user (HTML 4.10.20.2): the message bubble at the control, which gets the focus;
+    /// the submission attempt and a script's <c>reportValidity()</c> use it.
+    /// </summary>
+    internal void ReportValidity(BrowsingContext context, Element control, string message)
+    {
+        HideValidationMessage();
+        var state = TextFields.IsTextControl(control) ? TextFields.StateOf(control)
+            : Forms.IsSelect(control) ? Forms.SelectStateOf(control)
+            : Forms.StateOf(control);
+        state.ValidationMessage = message;
+        _invalidShown = control;
+        context.Input.FocusElement(control, visible: true);
+        UpdateCaret();
+    }
+
+    /// <summary>
     /// Implicit submission (HTML 4.10.21.2): Enter in a field clicks the form's default button (nothing if it is disabled), or
     /// without one submits the form if it has at most one field that blocks implicit submission.
     /// </summary>
@@ -833,16 +853,17 @@ internal sealed partial class Page
     /// <summary>
     /// Submits <paramref name="form"/> (HTML 4.10.21.3): validates its constraints unless novalidate or formnovalidate says
     /// otherwise, fires submit (a canceled one ends it), then plans the request and hands it to the host (top level) or navigates the iframe.
+    /// <paramref name="fromSubmitMethod"/> (a script's <c>form.submit()</c>) skips the validation and the submit event.
     /// </summary>
-    internal void Submit(BrowsingContext context, Element form, Element? submitter)
+    internal void Submit(BrowsingContext context, Element form, Element? submitter, bool fromSubmitMethod = false)
     {
         if (context.Document is not { } document || context.BaseUrl is not { } baseUrl)
         {
             return;
         }
 
-        if (!form.HasAttribute("novalidate") && submitter?.HasAttribute("formnovalidate") != true
-            && Forms.FirstInvalid(form) is var (invalid, message))
+        if (!fromSubmitMethod && !form.HasAttribute("novalidate") && submitter?.HasAttribute("formnovalidate") != true
+            && Forms.InvalidControls(form) is { Count: > 0 } invalidControls)
         {
             // A submission attempt counts as user interaction for :user-valid and :user-invalid of every control (#1234).
             foreach (var control in Forms.Controls(form))
@@ -850,18 +871,28 @@ internal sealed partial class Page
                 UserChanged(control);
             }
 
-            var state = TextFields.IsTextControl(invalid) ? TextFields.StateOf(invalid)
-                : Forms.IsSelect(invalid) ? Forms.SelectStateOf(invalid)
-                : Forms.StateOf(invalid);
-            state.ValidationMessage = message;
-            _invalidShown = invalid;
-            context.Input.FocusElement(invalid, visible: true);
-            UpdateCaret();
+            // Interactive validation (HTML 4.10.20.2): an invalid event at every invalid control; the first one whose event was not
+            // canceled shows its message. The form is not submitted either way.
+            (Element Control, string Message)? report = null;
+            foreach (var (invalid, message) in invalidControls)
+            {
+                if (invalid.DispatchEvent(new Event("invalid") { Cancelable = true, IsTrusted = true }) && report is null)
+                {
+                    report = (invalid, message);
+                }
+            }
+
+            if (report is var (shown, shownMessage))
+            {
+                ReportValidity(context, shown, shownMessage);
+            }
+
             return;
         }
 
         // The submit event (HTML 4.10.21.3, step 6): a listener that cancels it stops the submission, as script-driven forms do.
-        if (!form.DispatchEvent(new Event("submit") { Bubbles = true, Cancelable = true, IsTrusted = true }) || !form.IsConnected)
+        if (!fromSubmitMethod
+            && (!form.DispatchEvent(new Event("submit") { Bubbles = true, Cancelable = true, IsTrusted = true }) || !form.IsConnected))
         {
             return;
         }

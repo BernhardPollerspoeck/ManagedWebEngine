@@ -460,6 +460,28 @@ internal sealed partial class ScriptRunner
 
     string IScriptHost.ImageCurrentSrc(Element img) => _context?.Page.Images.CurrentSource(img)?.Url.Href ?? string.Empty;
 
+    void IScriptHost.SubmitForm(Element form, Element? submitter, bool requested)
+    {
+        // A form that is not connected cannot navigate (HTML 4.10.21.3, step 1).
+        if (!_disposed && _context is not null && form.IsConnected)
+        {
+            _context.Page.Submit(_context, form, submitter, fromSubmitMethod: !requested);
+        }
+    }
+
+    void IScriptHost.ResetForm(Element form) => Forms.Reset(form);
+
+    IReadOnlyList<ScriptFormEntry> IScriptHost.FormEntryList(Element form, Element? submitter) =>
+        [.. Forms.FileEntryList(form, submitter).Select(entry => new ScriptFormEntry(entry.Name, entry.Value, entry.File))];
+
+    void IScriptHost.ReportValidity(Element control, string message)
+    {
+        if (!_disposed && _context is not null)
+        {
+            _context.Page.ReportValidity(_context, control, message);
+        }
+    }
+
     string IScriptHost.DocumentUrl => _document.Url.Href;
 
     void IScriptHost.Reload()

@@ -65,6 +65,7 @@ internal sealed class NetworkBindings
             return JsValue.Undefined;
         }));
         native.Set("inputFiles", Function("inputFiles", InputFiles));
+        native.Set("formEntries", Function("formEntries", FormEntries));
         native.Set("setInputFiles", Function("setInputFiles", SetInputFiles));
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
@@ -347,6 +348,25 @@ internal sealed class NetworkBindings
         var entries = files.Select(file => (JsValue)new JsArray(_engine,
             [file.Name, file.Type, file.LastModified, Binary(file.Bytes), file.RelativePath])).ToArray();
         return new JsArray(_engine, [stamp, new JsArray(_engine, entries)]);
+    }
+
+    /// <summary>
+    /// formEntries(form, submitter): the engine's entry list of the form (#1315) as [[name, value], ...], a file entry as
+    /// [name, value, [name, type, lastModified, bytes, relativePath]].
+    /// </summary>
+    private JsValue FormEntries(JsValue thisValue, JsValue[] args)
+    {
+        if (args.Length == 0 || args[0] is not NodeWrapper { Node: Dom.Element form })
+        {
+            return new JsArray(_engine);
+        }
+
+        var submitter = args.Length > 1 && args[1] is NodeWrapper { Node: Dom.Element element } ? element : null;
+        var entries = _host.FormEntryList(form, submitter).Select(entry => (JsValue)(entry.File is { } file
+            ? new JsArray(_engine, [entry.Name, entry.Value,
+                new JsArray(_engine, [file.Name, file.Type, file.LastModified, Binary(file.Bytes), file.RelativePath])])
+            : new JsArray(_engine, [entry.Name, entry.Value]))).ToArray();
+        return new JsArray(_engine, entries);
     }
 
     /// <summary>setInputFiles(input, [[name, type, lastModified, bytes, relativePath], ...]): the files of a FileList a script assigned.</summary>
@@ -716,30 +736,24 @@ internal sealed class NetworkBindings
             return String(value);
           }
           class FormData {
-            constructor(form = undefined) {
+            constructor(form = undefined, submitter = null) {
               const list = [];
               if (form !== undefined) {
                 if (!form || form.localName !== 'form') throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
-                for (const control of form.querySelectorAll('input, select, textarea')) {
-                  const name = control.getAttribute('name');
-                  const type = (control.getAttribute('type') || '').toLowerCase();
-                  if (!name || control.hasAttribute('disabled') || control.closest('fieldset[disabled]')) continue;
-                  if (['submit', 'button', 'reset', 'image'].includes(type)) continue;
-                  if (type === 'file') {
-                    const files = control.files;
-                    if (!files || files.length === 0) list.push([name, new File([], '', { type: 'application/octet-stream' })]);
-                    else for (const file of files) list.push([name, file]);
-                    continue;
-                  }
-                  if ((type === 'checkbox' || type === 'radio') && !control.checked) continue;
-                  if (control.localName === 'select') {
-                    for (const option of control.querySelectorAll('option')) {
-                      if (option.selected) list.push([name, option.hasAttribute('value') ? option.getAttribute('value') : option.textContent]);
-                    }
-                    continue;
-                  }
-                  const value = control.value !== undefined ? control.value : control.getAttribute('value') || '';
-                  list.push([name, (type === 'checkbox' || type === 'radio') && !control.hasAttribute('value') ? 'on' : String(value)]);
+                if (submitter !== null && submitter !== undefined) {
+                  // HTML (FormData constructor): the submitter must be a submit button of this form.
+                  const tag = submitter.localName;
+                  const isSubmit = tag === 'button' ? submitter.type === 'submit' : tag === 'input' && (submitter.type === 'submit' || submitter.type === 'image');
+                  if (!isSubmit) throw new TypeError("Failed to construct 'FormData': The specified element is not a submit button.");
+                  if (submitter.form !== form) throw new DOMException("Failed to construct 'FormData': The specified element is not owned by this form element.", 'NotFoundError');
+                }
+                // The engine's entry list (#1315), the one a submission sends: [name, value] or [name, value, [file]].
+                for (const [name, value, file] of native.formEntries(form, submitter === undefined ? null : submitter)) {
+                  if (!file) { list.push([name, value]); continue; }
+                  const [fileName, type, lastModified, bin, relativePath] = file;
+                  const entry = new File([binToBytes(bin)], fileName, { type, lastModified });
+                  S(entry).relativePath = relativePath;
+                  list.push([name, entry]);
                 }
               }
               state.set(this, { list });

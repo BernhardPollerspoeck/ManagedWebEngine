@@ -61,19 +61,8 @@ internal static class Forms
     public static List<Element> Controls(Element form) =>
         [.. Descendants(form.NodeDocument).Where(e => e.IsHtml && ListedNames.Contains(e.LocalName) && FormOwner(e) == form)];
 
-    /// <summary>The control a label labels (HTML 4.10.4): the element its for attribute names, else its first labelable descendant.</summary>
-    public static Element? LabeledControl(Element label)
-    {
-        if (label.GetAttribute("for") is { } id)
-        {
-            return FindById(label.NodeDocument, id) is { } target && IsLabelable(target) ? target : null;
-        }
-
-        return Descendants(label).FirstOrDefault(IsLabelable);
-    }
-
-    private static bool IsLabelable(Element element) => element.IsHtml
-        && (element.LocalName is "select" or "textarea" or "button" || element.LocalName == "input" && InputType(element) != "hidden");
+    /// <summary>The control a label labels (HTML 4.10.4), see <see cref="FormValidation.LabeledControl"/>.</summary>
+    public static Element? LabeledControl(Element label) => FormValidation.LabeledControl(label);
 
     /// <summary>The checkbox's or radio button's state, created on first use (checkedness from the checked attribute).</summary>
     public static FormControlState StateOf(Element control) =>
@@ -458,23 +447,24 @@ internal static class Forms
     private static string EscapeMultipartName(string name) => name.Replace("\n", "%0A").Replace("\r", "%0D").Replace("\"", "%22");
 
     /// <summary>
-    /// Statically validates the constraints of the form's controls (HTML 4.10.20.2, the subset of #1180): the first invalid
-    /// control in tree order and its message, or null if every control is valid.
+    /// Statically validates the constraints of the form's controls (HTML 4.10.20.2): every invalid control in tree order with its
+    /// message; empty if every control is valid.
     /// </summary>
-    public static (Element Control, string Message)? FirstInvalid(Element form)
+    public static List<(Element Control, string Message)> InvalidControls(Element form)
     {
+        var invalid = new List<(Element, string)>();
         foreach (var control in Controls(form))
         {
             if (ValidationMessage(control) is { } message)
             {
-                return (control, message);
+                invalid.Add((control, message));
             }
         }
 
-        return null;
+        return invalid;
     }
 
-    /// <summary>The message of the first constraint the control breaks, null if it is valid or barred from validation.</summary>
+    /// <summary>The message of the control's validity (its custom validity message first), null if it is valid or barred from validation.</summary>
     public static string? ValidationMessage(Element control)
     {
         if (IsSelect(control))

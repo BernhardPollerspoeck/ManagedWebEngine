@@ -78,6 +78,15 @@ internal sealed class NodeWrapper : TargetWrapper
 
     public DomStringMapWrapper? Dataset { get; set; }
 
+    /// <summary>form.elements and fieldset.elements (#1315), the same object on every access.</summary>
+    public HtmlCollectionWrapper? FormElements { get; set; }
+
+    /// <summary>The labels of a labelable element (#1315), the same live NodeList on every access.</summary>
+    public NodeListWrapper? Labels { get; set; }
+
+    /// <summary>The ValidityState of a form control (#1315), the same object on every access.</summary>
+    public ValidityStateWrapper? Validity { get; set; }
+
     /// <summary>The Attr objects handed out for this element, by namespace and local name, so each stays the same object.</summary>
     public Dictionary<(string? Namespace, string LocalName), AttrWrapper>? Attrs { get; set; }
 }
@@ -193,13 +202,18 @@ internal sealed class NodeListWrapper : ListWrapper
 {
     private readonly Node? _parent;
     private readonly IReadOnlyList<Node>? _items;
+    private readonly Func<IReadOnlyList<Node>>? _live;
 
     public NodeListWrapper(DomBindings bindings, ObjectInstance prototype, Node parent) : base(bindings, prototype) => _parent = parent;
 
     public NodeListWrapper(DomBindings bindings, ObjectInstance prototype, IReadOnlyList<Node> items) : base(bindings, prototype) =>
         _items = items;
 
-    public override int Length => _items?.Count ?? _parent!.ChildNodes.Count;
+    /// <summary>A live NodeList whose nodes <paramref name="live"/> computes on every access (labels, RadioNodeList).</summary>
+    public NodeListWrapper(DomBindings bindings, ObjectInstance prototype, Func<IReadOnlyList<Node>> live) : base(bindings, prototype) =>
+        _live = live;
+
+    public override int Length => _live?.Invoke().Count ?? _items?.Count ?? _parent!.ChildNodes.Count;
 
     public override JsValue? Item(int index)
     {
@@ -208,9 +222,9 @@ internal sealed class NodeListWrapper : ListWrapper
             return null;
         }
 
-        if (_items is not null)
+        if ((_live?.Invoke() ?? _items) is { } items)
         {
-            return index < _items.Count ? Bindings.Wrap(_items[index]) : null;
+            return index < items.Count ? Bindings.Wrap(items[index]) : null;
         }
 
         var child = _parent!.FirstChild;
@@ -227,7 +241,7 @@ internal sealed class NodeListWrapper : ListWrapper
 /// A live HTMLCollection: the elements under <c>root</c> (its children only, or all descendants in tree order) that pass
 /// the filter, recomputed on every access.
 /// </summary>
-internal sealed class HtmlCollectionWrapper : ListWrapper
+internal class HtmlCollectionWrapper : ListWrapper
 {
     private readonly Node _root;
     private readonly bool _childrenOnly;
@@ -266,11 +280,15 @@ internal sealed class HtmlCollectionWrapper : ListWrapper
             element.Id == key || (element.IsHtml && element.GetAttribute("name") == key));
     }
 
+    /// <summary>The node the collection is rooted at.</summary>
+    protected virtual Node Root => _root;
+
     public IEnumerable<Element> Elements()
     {
+        var root = Root;
         if (_childrenOnly)
         {
-            for (var child = _root.FirstChild; child is not null; child = child.NextSibling)
+            for (var child = root.FirstChild; child is not null; child = child.NextSibling)
             {
                 if (child is Element element && _filter(element))
                 {
@@ -281,7 +299,7 @@ internal sealed class HtmlCollectionWrapper : ListWrapper
             yield break;
         }
 
-        var node = _root.FirstChild;
+        var node = root.FirstChild;
         while (node is not null)
         {
             if (node is Element element && _filter(element))
@@ -295,14 +313,48 @@ internal sealed class HtmlCollectionWrapper : ListWrapper
                 continue;
             }
 
-            while (node is not null && node != _root && node.NextSibling is null)
+            while (node is not null && node != root && node.NextSibling is null)
             {
                 node = node.ParentNode;
             }
 
-            node = node is null || node == _root ? null : node.NextSibling;
+            node = node is null || node == root ? null : node.NextSibling;
         }
     }
+}
+
+/// <summary>
+/// form.elements (HTMLFormControlsCollection, #1315): the listed elements of the form's tree whose form owner is the form, but
+/// no image buttons, in tree order; live. A name or id is also a property of the collection, as namedItem gives it.
+/// </summary>
+internal sealed class FormControlsCollectionWrapper(DomBindings bindings, ObjectInstance prototype, Element form)
+    : HtmlCollectionWrapper(bindings, prototype, form, childrenOnly: false,
+        e => FormValidation.IsListed(e) && !(e.LocalName == "input" && FormValidation.InputType(e) == "image") && FormValidation.FormOwner(e) == form)
+{
+    protected override Node Root => form.GetRootNode();
+
+    public override JsValue Get(JsValue property, JsValue receiver)
+    {
+        var value = base.Get(property, receiver);
+        return value.IsUndefined() && property.IsString() && Bindings.FormControlsNamedItem(this, property.AsString()) is var named && !named.IsNull()
+            ? named
+            : value;
+    }
+}
+
+/// <summary>The ValidityState of a form control (#1315): its flags read on every access.</summary>
+internal sealed class ValidityStateWrapper : ObjectInstance
+{
+    public ValidityStateWrapper(DomBindings bindings, ObjectInstance prototype, Element control) : base(bindings.Engine)
+    {
+        Bindings = bindings;
+        Control = control;
+        Prototype = prototype;
+    }
+
+    public DomBindings Bindings { get; }
+
+    public Element Control { get; }
 }
 
 /// <summary>The NamedNodeMap of an element's attributes (element.attributes), live.</summary>
