@@ -2768,7 +2768,7 @@ Not done: the CDP server does not map these messages to the CDP `Debugger` domai
 ### 9.64 Shadow DOM (#1243)
 
 Shadow roots, slots, the flat tree, event retargeting and the scoping cascade (DOM standard 4.2.2, 4.8, 2.9; CSS Scoping 3).
-Out of scope: declarative shadow DOM, `::part`/`exportparts`, form-associated custom elements, custom element definitions.
+Out of scope: declarative shadow DOM, `::part`/`exportparts` (since #1306, section 9.86), form-associated custom elements, custom element definitions.
 
 | Section | Contract change | Where and how | Notes |
 |---|---|---|---|
@@ -3057,3 +3057,16 @@ address), or answers `RequestClose` with `CloseCancelled`. A page without handle
 | 4.8 Core | — | `FindInPage` searches a document's fragments as a copy reads them (inline boxes joined, white space as laid out, blocks and forced breaks separate), skipping `visibility: hidden` and inert text; `Page.Find` merges the contexts' matches in document order, scrolls the active one into view (scroll containers inside out, the viewport, the iframe in its parent; centred when off screen), searches again after a layout that changed the fragments, and ends the search on a new top document | the ticket |
 | Host.Core | — | `WebViewCore.Find(text, FindOptions)`, `FindNext(forward)`, `StopFind(keepSelection)`, `FindResultChanged` (`WebViewFindResultEventArgs`); the Avalonia, WPF and WinForms web views forward them | the ticket |
 | — | — | not in #1297: text inside form fields' values, cross-site iframes in other renderer processes, accent-insensitive matching, regex, `::search-text` | not cheap here, or out of scope |
+
+### 9.86 CSS Shadow Parts: ::part() and exportparts (#1306)
+
+`::part()` and `exportparts` (CSS Shadow Parts, now in `css/css-shadow`). Out of scope: `::theme`, declarative shadow DOM.
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 2.1 Dom | — | `Element.Part` (`ClassList` of the `part` attribute); a changed `exportparts` attribute marks the subtree style dirty | the cascade and the bindings read the part names |
+| 4.3 Css | no `::part` | `ComplexSelector.Part` (`PartSelector(Names, PseudoClasses)`, null without): the names of `::part(ident+)` and the pseudo-classes after it; a pseudo-element after it stays in `ComplexSelector.PseudoElement`. Specificity: `::part()` counts as a pseudo-element. The mapper hides `::part(...)` from AngleSharp as an encoded class (`SelectorEncoding`, as `:has()`); after it only pseudo-classes and one pseudo-element are valid, `::part()` may only end the selector | the ticket |
+| 4.3.2 Css | — | `AngleSharpStyleEngine`: an element of a shadow tree matches the `::part()` rules of its own tree (`:host::part()`), of its host's tree and, with the part names mapped through each host's `exportparts` (`a`, `a: b`), of the trees further out; `exportparts="::before: name"` exposes an element's pseudo-element as a part. Each tree further out is one cascade context further out (normal: outer wins; `!important`: inner wins). Pseudo-classes after `::part()` test the part element; structural ones, `:has()` and `:host` never match there. The inspector's matched rules include them | CSS Shadow Parts 4.1, 4.2 |
+| 3.3 Script.Jint | `DOMTokenList` only for `classList` | `element.part` is a live `DOMTokenList` of the `part` attribute (`[PutForwards=value]`) | the ticket |
+| tests | — | `PartTests` (Css: parsing, matching, exportparts over two levels, cascade, pseudo-classes, pseudo-element forwarding), `DomBindingTests.Part_is_a_live_DOMTokenList_of_the_part_attribute` (Core), reference page `web-components/themed-button` | — |
+| — | — | not in #1306: the serialisation of escaped part names in `selectorText` | follow-up |
