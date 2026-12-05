@@ -15,6 +15,8 @@ binary encoder and WAST script reader) and measured by the spec test runner of t
   function references (`call_ref`, `br_on_null`, `ref_as_non_null`, ...) and GC (`struct`, `array`, `i31`, `ref_test`,
   `ref_cast`, `br_on_cast`, `type-*`, ...).
 - `proposals/threads/` ← `proposals/threads/` (atomics and shared memories; not merged into 3.0, the proposal's own state).
+- `legacy/` ← `legacy/` (the legacy exception handling with `try`, `catch`, `catch_all`, `delegate` and `rethrow`, which
+  `try_table` replaced in 3.0; #1311).
 
 ## Left out
 
@@ -27,8 +29,7 @@ Not vendored, as the ticket's scope excludes these proposals:
   `memory_copy0`, `memory_copy1`, `memory_fill0`, `memory_grow`, `memory_init0`, `memory_size0`-`memory_size3`,
   `memory_size_import`, `memory_trap0`, `memory_trap1`, `start0`, `store0`-`store2`, `traps0` (all `.wast`).
 - relaxed SIMD: `relaxed_*.wast`, `i16x8_relaxed_q15mulr_s.wast`, `i32x4_relaxed_trunc.wast`, `i8x16_relaxed_swizzle.wast`.
-- `legacy/` (the legacy exception handling with `try`/`catch`/`delegate`, replaced by `try_table` in 3.0) and `custom/`
-  (the custom annotations proposal).
+- `custom/` (the custom annotations proposal).
 - The other proposal folders (`compact-import-section`, `custom-descriptors`, `custom-page-sizes`,
   `extended-name-section`, `wide-arithmetic`).
 - `proposals/threads/memory.wast`: it follows the rule before WebAssembly 3.0, where limits above 2^32 of a 32-bit memory
@@ -38,7 +39,7 @@ Not vendored, as the ticket's scope excludes these proposals:
 ## Updating
 
 1. Download the testsuite at the new commit (`https://codeload.github.com/WebAssembly/testsuite/tar.gz/<commit>`).
-2. Replace `core/` with the root `*.wast` files and `proposals/threads/` with that folder, then remove the files listed
+2. Replace `core/` with the root `*.wast` files, `proposals/threads/` and `legacy/` with those folders, then remove the files listed
    under "Left out" (check new files for memory64, multi-memory and relaxed SIMD: a module with two memories, an `i64`
    memory or table, a `relaxed_` instruction).
 3. Copy `LICENSE` unchanged and update the commit above.

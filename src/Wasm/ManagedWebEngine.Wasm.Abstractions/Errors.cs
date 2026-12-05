@@ -87,7 +87,7 @@ public enum WasmTrapKind
 
 /// <summary>
 /// A WebAssembly exception (WebAssembly.Exception in JS): thrown by throw or throw_ref, or by the host (for example from a
-/// host function), and caught by a try_table's catch clause whose tag is the same object as <see cref="Tag"/>, or by
+/// host function), and caught by a catch clause (try_table's, or the legacy try's) whose tag is the same object as <see cref="Tag"/>, or by
 /// catch_all. The exception object itself is the exnref value of catch_ref and catch_all_ref. Traps
 /// (<see cref="WasmRuntimeError"/>) and every other exception are never caught by WebAssembly code.
 /// </summary>

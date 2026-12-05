@@ -7,7 +7,7 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// The WebAssembly engine on an own compiler to IL: each function becomes a <see cref="DynamicMethod"/> (collected with
 /// its module) that RyuJIT compiles to machine code on its first call. WebAssembly 2.0 (MVP, bulk memory, reference
 /// types, multi-value, sign extension, non-trapping float-to-int, fixed-width SIMD on <c>Vector128</c>), exception
-/// handling (tags, throw, throw_ref, try_table, exnref; the legacy try/catch/delegate form is not compiled), tail calls,
+/// handling (tags, throw, throw_ref, try_table, exnref, and the legacy try/catch/catch_all/delegate/rethrow form), tail calls,
 /// typed function references, extended constant expressions and GC (structs and arrays are CLR objects the .NET GC
 /// manages); threads are rejected with a <see cref="WasmCompileError"/> of kind <see cref="WasmCompileErrorKind.Unsupported"/>.
 /// </summary>
