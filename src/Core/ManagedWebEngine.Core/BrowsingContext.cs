@@ -771,6 +771,9 @@ internal sealed class BrowsingContext : IDisposable
         CancellationToken cancellationToken, DocumentRequest? request = null, bool skipUrlCheck = false)
     {
         _urlWarning = null;
+        // A Refresh header belongs to the response it came with: a navigation cancelled before its document was shown must not
+        // leave it to the next document (for example the URL check's warning page).
+        _responseRefresh = null;
         try
         {
             Publish(new NavigationStarted(_page.Id, navigation, urlText));
@@ -845,6 +848,11 @@ internal sealed class BrowsingContext : IDisposable
                 StartDownload(resource, null);
                 (_currentUrl, CurrentRequest) = _shown;
                 LoadsDone |= !IsTop;
+                if (IsTop)
+                {
+                    _page.TopNavigationKeptDocument();
+                }
+
                 Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.Download, "The URL is a download."));
                 Publish(new LoadStateChanged(_page.Id, navigation, LoadState.Complete));
                 return;
@@ -919,6 +927,11 @@ internal sealed class BrowsingContext : IDisposable
         {
             // A nested context that broke counts as loaded, so the top-level Complete does not wait for it forever.
             LoadsDone = !IsTop;
+            if (IsTop)
+            {
+                _page.TopNavigationKeptDocument();
+            }
+
             _page.Publish(new EngineFault(_page.Id, $"Navigation to {urlText} failed: {exception.Message}"));
         }
     }

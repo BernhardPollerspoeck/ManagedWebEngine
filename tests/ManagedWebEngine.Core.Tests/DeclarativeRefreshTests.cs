@@ -12,7 +12,9 @@ using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
+using ManagedWebEngine.TestDoubles;
 using ManagedWebEngine.Text.Unicode;
+using ManagedWebEngine.UrlCheck;
 
 namespace ManagedWebEngine.Core.Tests;
 
@@ -171,7 +173,7 @@ public sealed class DeclarativeRefreshTests
             ["/dir/slow.js"] = new("", ContentType: "text/javascript", Gate: release.Task),
         }, waitForComplete: false);
 
-        await Task.Delay(TimeSpan.FromMilliseconds(1500), TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(1200), TestContext.Current.CancellationToken);
         await session.SettleAsync();
         Assert.Empty(session.Requested);
 
@@ -185,17 +187,64 @@ public sealed class DeclarativeRefreshTests
     }
 
     [Fact]
-    public async Task Another_navigation_that_starts_first_cancels_the_refresh()
+    public async Task Another_navigation_that_starts_first_cancels_the_refresh_before_its_document_arrives()
     {
+        var release = new TaskCompletionSource();
         await using var session = await Session.OpenAsync(new Dictionary<string, Resource>
         {
             ["/dir/page.html"] = new("""<meta http-equiv="refresh" content="1; url=next.html">"""),
-            ["/dir/other.html"] = new("<p>other</p>"),
+            // The other navigation's document is held back past the refresh's delay: the refreshing document is still shown.
+            ["/dir/other.html"] = new("<p>other</p>", Gate: release.Task),
         });
 
         await session.SendAsync(new Navigate(Page, new NavigationId(2), Dir + "other.html"));
+        await Task.Delay(TimeSpan.FromMilliseconds(1200), TestContext.Current.CancellationToken);
+        await session.SettleAsync();
+        Assert.Empty(session.Requested);
+
+        release.SetResult();
         await session.WaitForAsync(message => message is LoadStateChanged { State: LoadState.Complete } state && state.Navigation == new NavigationId(2));
-        await Task.Delay(TimeSpan.FromMilliseconds(1500), TestContext.Current.CancellationToken);
+        Assert.Empty(session.Requested);
+    }
+
+    [Fact]
+    public async Task A_refresh_to_a_download_keeps_the_page_and_its_navigation_ends_complete()
+    {
+        // "Your download starts shortly": the refresh's target is a file to save, the refreshing page stays.
+        await using var session = await Session.OpenAsync(new Dictionary<string, Resource>
+        {
+            ["/dir/page.html"] = new("""<meta http-equiv="refresh" content="0; url=file.zip">"""),
+            ["/dir/file.zip"] = new("PK", ContentType: "application/zip"),
+        });
+        Assert.Equal([new NavigationRequested(Page, Dir + "file.zip", true)], session.Requested);
+
+        await session.SendAsync(new Navigate(Page, new NavigationId(2), Dir + "file.zip"));
+        await session.WaitForAsync(message => message is NavigationFailed { Error: NavigationError.Download });
+        await session.WaitForAsync(message => message is LoadStateChanged { State: LoadState.Complete } state && state.Navigation == new NavigationId(2));
+        await session.SettleAsync();
+
+        Assert.Single(session.Requested);
+    }
+
+    [Fact]
+    public async Task The_refresh_header_of_a_cancelled_navigation_does_not_reach_the_url_warning_page_of_the_next_one()
+    {
+        var release = new TaskCompletionSource();
+        var check = new ScriptedUrlCheck().Flag(Dir + "bad.html", UrlVerdict.Phishing);
+        await using var session = await Session.OpenAsync(new Dictionary<string, Resource>
+        {
+            ["/dir/page.html"] = new("<p>start</p>"),
+            // The response with the Refresh header is cancelled while its style sheet loads.
+            ["/dir/refreshing.html"] = new("""<link rel="stylesheet" href="slow.css">""", Refresh: "0; url=/away.html"),
+            ["/dir/slow.css"] = new("", ContentType: "text/css", Gate: release.Task),
+            ["/dir/bad.html"] = new("<p>bad</p>"),
+        }, urlCheck: check);
+
+        await session.SendAsync(new Navigate(Page, new NavigationId(2), Dir + "refreshing.html"));
+        await session.WaitUntilAsync(() => session.Served.Contains("/dir/slow.css"));
+        await session.SendAsync(new Navigate(Page, new NavigationId(3), Dir + "bad.html"));
+        await session.WaitForAsync(message => message is NavigationFailed { Error: NavigationError.UnsafeUrl });
+        await session.WaitForAsync(message => message is LoadStateChanged { State: LoadState.Complete } state && state.Navigation == new NavigationId(3));
         await session.SettleAsync();
 
         Assert.Empty(session.Requested);
@@ -240,7 +289,8 @@ public sealed class DeclarativeRefreshTests
 
         public IReadOnlyCollection<string> Served => _pages.Served.ToArray();
 
-        public static async Task<Session> OpenAsync(Dictionary<string, Resource> resources, bool waitForComplete = true)
+        public static async Task<Session> OpenAsync(Dictionary<string, Resource> resources, bool waitForComplete = true,
+            IUrlCheck? urlCheck = null)
         {
             var pages = new Pages(resources);
             var services = Fakes.Services() with
@@ -260,6 +310,7 @@ public sealed class DeclarativeRefreshTests
                 Paint = new SkiaPaintBackend(),
                 Compositor = new LayerCompositor(new SkiaPaintBackend()),
                 Script = new JintScriptEngine(),
+                UrlCheck = urlCheck,
             };
             var session = new Session(InProcessEngine.Start(services), pages);
             await session.SendAsync(new CreatePage(Page, 300, 200, 1));

@@ -1306,6 +1306,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
     }
 
+    /// <summary>
+    /// Called by the top-level context when its navigation ended without a new document (a download, a failure): the shown
+    /// document reports its load states again.
+    /// </summary>
+    internal void TopNavigationKeptDocument() => _navigating = false;
+
     /// <summary>Called by a context when its new document replaced the previous one.</summary>
     internal void DocumentShown(BrowsingContext context)
     {
