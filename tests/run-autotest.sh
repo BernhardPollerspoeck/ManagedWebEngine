@@ -420,6 +420,35 @@ report="$results/report.md"
     echo
     echo "$failed_names" | sed 's/&quot;/"/g; s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g'
     echo
+    # #1286: the error, the start of the stack trace and the output of each failed test, so the report alone says where
+    # it failed (a test that waits in vain writes what it saw into its output).
+    echo "### Errors and output of the failed tests"
+    echo
+    for trx in "${trx_files[@]}"; do
+      awk -v RS='<' '
+        function text() { return substr($0, index($0, ">") + 1) }
+        function cap(value, lines, parts, n, i, out) {
+          n = split(value, parts, "\n"); out = ""
+          for (i = 1; i <= n && i <= lines; i++) out = out parts[i] "\n"
+          if (n > lines) out = out "(" n - lines " more lines in dotnet-test.log)\n"
+          return out
+        }
+        /^UnitTestResult / && / outcome="Failed"/ {
+          failed = 1; output = ""; error = ""; stack = ""
+          match($0, / testName="[^"]*"/); name = substr($0, RSTART + 11, RLENGTH - 12)
+        }
+        failed && /^TextMessages>/ { part = "output" }
+        failed && /^ErrorInfo>/ { part = "error" }
+        failed && /^Message>/ { if (part == "output") output = output text() "\n"; else if (part == "error") error = error text() "\n" }
+        failed && /^StackTrace>/ { stack = text() "\n" }
+        failed && /^\/UnitTestResult>/ {
+          printf "`%s`:\n\n```text\n%s%s", name, cap(error, 30), cap(stack, 15)
+          if (output != "") printf "Output:\n%s", cap(output, 120)
+          printf "```\n\n"
+          failed = 0; part = ""
+        }
+      ' "$trx"
+    done | sed 's/&quot;/"/g; s/&apos;/'"'"'/g; s/&lt;/</g; s/&gt;/>/g; s/&#xD;//g; s/&#xA;/\n/g; s/&amp;/\&/g'
   fi
   if [ "$build_status" -eq 0 ] && [ ${#selected_tests[@]} -eq 0 ]; then
     echo "No test project ran: the changed paths of this partial run reach none (see \"Scope\")."
