@@ -75,9 +75,9 @@ tests/update-readme-images.sh
 - **Host core:** `WebViewCore` (`ManagedWebEngine.Host.Core`, NuGet), the framework-neutral logic of a web view (connection, frames, navigation and history, zoom, scrolling, input, crash page state, accessibility mirror), so any UI framework embeds the engine with a thin wrapper; new web view features land there.
 - **Skia host:** `ManagedWebEngine.Host.Skia` (NuGet) draws a `WebViewCore`'s frame, scrollbar and crash page into an `SKCanvas`, for custom integrations.
 - **Avalonia controls:** `WebView` (navigation, history, events, zoom, screen readers, crash page; a wrapper of `WebViewCore`, reachable as `Core`) and `DevToolsView` (the F12 inspector), both as NuGet packages, plus a demo desktop app.
-- **WPF control:** `WebView` for WPF (`ManagedWebEngine.Host.Wpf`, NuGet, Windows): the same scope as the Avalonia control (page, input with IME, scrolling, zoom, history, events, crash page, screen readers through UI Automation peers), a thin wrapper of `WebViewCore`, plus a WPF sample window. The WPF inspector comes in its own ticket.
+- **WPF control:** `WebView` for WPF (`ManagedWebEngine.Host.Wpf`, NuGet, Windows): the same scope as the Avalonia control (page, input with IME, scrolling, zoom, history, events, crash page, screen readers through UI Automation peers), a thin wrapper of `WebViewCore`, plus a WPF sample window. `DevToolsView` for WPF (`ManagedWebEngine.Host.Wpf.DevTools`, NuGet, Windows): the F12 inspector with the same Elements, Console, Network and Sources tabs as the Avalonia one, a view over the DevTools core; F12 docks it below the page in the WPF sample window.
 - **WinForms control:** `WebView` (`ManagedWebEngine.Host.WinForms`, Windows: page display at the control's DPI, mouse, keyboard and IME input, scrolling, zoom, history, events, the crash page with Reload, screen readers through accessible objects; a wrapper of `WebViewCore`, reachable as `Core`) as a NuGet package, plus a WinForms sample window (`mwe-winforms-demo`). The WinForms inspector comes in its own ticket.
-- **DevTools core:** the F12 inspector's logic without a UI framework (`ManagedWebEngine.Host.DevTools.Core`, NuGet): observable models and commands of the Elements, Console, Network and Sources tabs over the host messages; `DevToolsView` is a view over it, and WPF and WinForms inspectors can build on it.
+- **DevTools core:** the F12 inspector's logic without a UI framework (`ManagedWebEngine.Host.DevTools.Core`, NuGet): observable models and commands of the Elements, Console, Network and Sources tabs over the host messages; the Avalonia and WPF `DevToolsView`s are views over it, and a WinForms inspector can build on it.
 
 ## Quick start
 
@@ -141,7 +141,7 @@ flowchart LR
     Core[Core: pipeline and event loop]
     Impl["Implementations: HttpClient, Cookies, Cache, AngleSharp, Jint, HarfBuzz, Unicode, Skia, Svg, Layout, Compositor, WebGPU (wgpu), WebGL (EGL), Storage, GStreamer, Media Foundation, Security, Accessibility, Ipc, Sandbox (Windows, Linux)"]
     HostMsg[[Host messages]]
-    Hosts["Hosts: Headless and CDP, Avalonia WebView and DevTools, WPF WebView, WinForms WebView, Demos, Web host, MCP"]
+    Hosts["Hosts: Headless and CDP, Avalonia WebView and DevTools, WPF WebView and DevTools, WinForms WebView, Demos, Web host, MCP"]
 
     Contracts --> Dom
     Core --> Contracts

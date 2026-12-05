@@ -42,7 +42,9 @@ public sealed class SampleWindowTests
         Assert.Equal("https://next.test/", engine.Sent.OfType<Navigate>().Last().Url);
         Assert.True(window.HandleShortcut(Key.F5, ModifierKeys.None));
         Assert.IsType<Reload>(engine.Sent[^1]);
-        // F12 is reserved for the inspector of the WPF DevTools ticket: its dock is empty, so nothing opens yet.
+        // F12 docks the inspector below the page (#1265; its own tests are in ManagedWebEngine.Host.Wpf.DevTools.Tests).
+        Assert.True(window.HandleShortcut(Key.F12, ModifierKeys.None));
+        Assert.Equal(Visibility.Visible, window.InspectorDock.Visibility);
         Assert.True(window.HandleShortcut(Key.F12, ModifierKeys.None));
         Assert.Equal(Visibility.Collapsed, window.InspectorDock.Visibility);
         Assert.False(window.HandleShortcut(Key.Q, ModifierKeys.None));

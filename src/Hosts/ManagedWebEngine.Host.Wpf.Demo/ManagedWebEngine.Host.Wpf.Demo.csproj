@@ -6,12 +6,13 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <OutputType>WinExe</OutputType>
     <RootNamespace>ManagedWebEngine.Host.Wpf.Demo</RootNamespace>
-    <Description>The WPF sample window of ManagedWebEngine: an address bar, back, forward, reload and zoom keys, and the engine's page in the ManagedWebEngine.Host.Wpf web view, on the same engine composition as the Avalonia demo.</Description>
+    <Description>The WPF sample window of ManagedWebEngine: an address bar, back, forward, reload and zoom keys, the engine's page in the ManagedWebEngine.Host.Wpf web view and the F12 inspector docked below it, on the same engine composition as the Avalonia demo.</Description>
     <IsPackable>false</IsPackable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Wpf.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Wpf.DevTools.Tests" />
     <!-- WPF's SDK leaves System.IO out of the implicit usings; the linked demo files need it. -->
     <Using Include="System.IO" />
   </ItemGroup>
@@ -29,6 +30,8 @@
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.Host.Wpf\ManagedWebEngine.Host.Wpf.csproj" />
+    <!-- The F12 inspector docked below the page (#1265). -->
+    <ProjectReference Include="..\ManagedWebEngine.Host.Wpf.DevTools\ManagedWebEngine.Host.Wpf.DevTools.csproj" />
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
     <!-- The out-of-process option: the client end of the process boundary, and the renderer and network programs, which land next to this one. -->
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />

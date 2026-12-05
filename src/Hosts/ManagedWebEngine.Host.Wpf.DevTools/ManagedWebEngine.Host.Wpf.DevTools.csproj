@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- WPF is Windows-only; EnableWindowsTargeting lets the Linux container build it (its tests run in the Windows CI job). -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>ManagedWebEngine.Host.Wpf.DevTools</RootNamespace>
+    <Description>The native F12 inspector of ManagedWebEngine for WPF: the DOM tree, the highlight of the hovered element in the page, the matched CSS rules, the computed style and the box model of the selected element, the console with JavaScript evaluation, the network requests of the page and the JavaScript debugger, over the host messages of an engine connection.</Description>
+    <PackageTags>browser;web-engine;devtools;inspector;wpf</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Wpf.DevTools.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's own README instead of the repository's. -->
+    <None Remove="$(MSBuildThisFileDirectory)..\..\..\README.md" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <!-- The framework-neutral inspector logic the view binds to (#1262). -->
+    <ProjectReference Include="..\ManagedWebEngine.Host.DevTools.Core\ManagedWebEngine.Host.DevTools.Core.csproj" />
+  </ItemGroup>
+</Project>
