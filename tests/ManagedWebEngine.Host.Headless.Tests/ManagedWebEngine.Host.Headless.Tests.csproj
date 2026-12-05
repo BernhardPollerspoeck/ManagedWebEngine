@@ -7,6 +7,10 @@
     <ProjectReference Include="..\ManagedWebEngine.Wasm.Text\ManagedWebEngine.Wasm.Text.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Kestrel: the Blazor tests serve the published template app (BlazorTests.cs). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Liberation Mono (SIL OFL 1.1) of the web fonts reference page: the web font of the end-to-end test. -->
     <None Include="..\reference-pages\web-fonts\LiberationMono-Regular.ttf" Link="Fonts\LiberationMono-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
