@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Text.HarfBuzz;
 /// Finds fonts by family list, weight and slant: fonts loaded through <see cref="Load"/> first, then the installed system
 /// fonts (found through Skia's font manager), then the embedded default fonts (Noto Sans regular and bold, Noto Sans Mono, Noto Sans
 /// Hebrew and Noto Sans Arabic for fallback).
-/// Font files are TrueType, OpenType or WOFF 1.0. The web fonts of a page live in <see cref="CreatePageFonts"/>.
+/// Font files are TrueType, OpenType, WOFF 1.0 or WOFF2. The web fonts of a page live in <see cref="CreatePageFonts"/>.
 /// The embedded fonts make text render where no font is installed. Thread-safe.
 /// </summary>
 public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
@@ -387,15 +387,14 @@ public sealed class HarfBuzzFontSystem : IFontSystem, IDisposable
         return new SKFontStyle(query.Weight, width, slant);
     }
 
-    /// <summary>Opens the font (a WOFF 1.0 file is decoded first); a web font takes family, weight, slant and range from its descriptor.</summary>
+    /// <summary>Opens the font (a WOFF 1.0 or WOFF2 file is decoded first); a web font takes family, weight, slant and range from its descriptor.</summary>
     private Entry Add(ReadOnlyMemory<byte> data, int collectionIndex, WebFontDescriptor? descriptor = null)
     {
-        if (WoffDecoder.IsWoff2(data.Span))
+        if (Woff2Decoder.IsWoff2(data.Span))
         {
-            throw new FontLoadException("WOFF2 font files are not supported.");
+            data = Woff2Decoder.Decode(data.Span);
         }
-
-        if (WoffDecoder.IsWoff(data.Span))
+        else if (WoffDecoder.IsWoff(data.Span))
         {
             data = WoffDecoder.Decode(data.Span);
         }

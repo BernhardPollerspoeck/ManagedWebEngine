@@ -879,7 +879,7 @@ public interface IFontSystem
 // across both, so Get answers for either.
 public interface IPageFontSystem : IFontSystem, IDisposable
 {
-    // TrueType, OpenType or WOFF 1.0 bytes under the descriptor's family, weight, slant and unicode-range.
+    // TrueType, OpenType, WOFF 1.0 or WOFF2 bytes under the descriptor's family, weight, slant and unicode-range.
     // A broken or unsupported font file throws FontLoadException.
     FontFace AddWebFont(ReadOnlyMemory<byte> fontData, WebFontDescriptor descriptor);
 
