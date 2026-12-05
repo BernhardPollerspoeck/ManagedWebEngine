@@ -89,7 +89,8 @@ internal static class DomConverter
             fallback.SetAttribute("shadowrootmode", shadow.Mode == AsDom.ShadowRootMode.Closed ? "closed" : "open");
         }
 
-        copy.AppendChild(fallback);
+        // AngleSharp also makes a template the host of a template in its content: there it goes back into the content.
+        (copy is TemplateElement outer ? outer.Content : (Node)copy).AppendChild(fallback);
         if (fallback is TemplateElement fallbackTemplate)
         {
             CopyChildren(shadow, fallbackTemplate.Content, shadowRoots);

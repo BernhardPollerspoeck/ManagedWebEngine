@@ -49,7 +49,8 @@ public sealed class DeclarativeShadowRootTests
     {
         var body = Parse("<body><div id=a><template shadowrootmode=bogus>t</template></div>"
             + "<div id=b><template shadowrootmode=open>1</template><template shadowrootmode=open>2</template></div>"
-            + "<ul><template shadowrootmode=open>u</template></ul>").Body!;
+            + "<ul><template shadowrootmode=open>u</template></ul>"
+            + "<template id=t><template shadowrootmode=open>inner</template></template>").Body!;
         var a = (Element)Kids(body)[0];
         var b = (Element)Kids(body)[1];
         var ul = (Element)Kids(body)[2];
@@ -62,6 +63,11 @@ public sealed class DeclarativeShadowRootTests
         Assert.Equal("2", second.Content.TextContent);
         Assert.Null(ul.ShadowRoot);
         Assert.Equal("u", ((TemplateElement)First(ul, "template")).Content.TextContent);
+        var outer = (TemplateElement)Kids(body)[3];
+        Assert.Empty(Kids(outer));
+        var nested = (TemplateElement)Kids(outer.Content).Single();
+        Assert.Equal("open", nested.GetAttribute("shadowrootmode"));
+        Assert.Equal("inner", nested.Content.TextContent);
     }
 
     [Fact]
