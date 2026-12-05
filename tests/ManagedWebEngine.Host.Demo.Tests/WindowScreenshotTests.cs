@@ -18,7 +18,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
 /// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
 /// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), and a finished download's line below the page
-/// (screenshots/demo/download.png).
+/// (screenshots/demo/download.png), and "Nicht sicher" at the address bar after continuing past an invalid certificate
+/// (screenshots/demo/not-secure.png, #1300).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -675,6 +676,37 @@ public sealed class WindowScreenshotTests
         <script>document.getElementById('ua').textContent = navigator.userAgent;</script>
         </body></html>
         """;
+
+    [Fact]
+    public async Task A_page_whose_invalid_certificate_was_accepted_shows_nicht_sicher_next_to_the_address_bar()
+    {
+        await using var server = await LocalTlsServer.StartAsync(LocalTlsServer.SelfSigned());
+        server.Pages["/index.html"] = ("<!DOCTYPE html><html><head><title>Router</title></head><body><h1>Router</h1>"
+            + "<p>The admin page of a router with a self-signed certificate.</p></body></html>", null);
+        var url = server.Url("/index.html");
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, url) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            window.Show();
+            RunUntil(window, () => view.Title == "Your connection is not private" && IsDone(view, 1));
+            Assert.False(window.NotSecureIndicator.IsVisible);
+
+            // "Continue to localhost (unsafe)" on the warning page: the view lets the person go on, the page loads not secure.
+            _ = view.Core.HandleAsync(new CertificateErrorContinueRequested(view.Page, url, "localhost", CertificateErrorKind.Untrusted,
+                server.Certificate.Issuer, server.Certificate.Subject, server.Certificate.NotBefore, server.Certificate.NotAfter, server.Fingerprint));
+            RunUntil(window, () => view.Title == "Router" && view.IsCertificateErrorAllowed && IsDone(view, 1));
+            Assert.True(window.NotSecureIndicator.IsVisible);
+            var file = Save(window, "not-secure.png");
+            window.Close();
+            return (File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
 
     [Fact]
     public async Task A_page_that_does_not_work_is_tested_as_firefox_in_the_split_view_and_after_confirming_the_tab_is_masked()

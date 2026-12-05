@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Ipc;
 
 namespace ManagedWebEngine.Host.Headless.Tests;
@@ -90,6 +91,72 @@ public sealed class NetworkProcessTests : IAsyncDisposable
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task A_certificate_error_warns_and_continue_loads_the_page_and_its_websocket_through_the_network_process()
+    {
+        using var timeout = Timeout();
+        await using var server = await LocalTlsServer.StartAsync(LocalTlsServer.SelfSigned());
+        server.Pages["/index.html"] = ("<body><script>var socket = new WebSocket('" + server.WebSocketUrl("/echo") + "');"
+            + "socket.onopen = () => socket.send('hi'); socket.onmessage = e => console.log('echo ' + e.data);</script></body>", null);
+        await using var network = NetworkProcess.Start(NetworkProgram);
+        await using var connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, network: network);
+        var page = new PageId(1);
+        await connection.SendAsync(new CreatePage(page, 200, 100, 1), timeout.Token);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), server.Url("/index.html")), timeout.Token);
+
+        var failed = await Until<NavigationFailed>(connection, timeout.Token, TimeSpan.FromSeconds(20));
+        Assert.Equal(NavigationError.Certificate, failed.Error);
+        Assert.Empty(server.Received);
+
+        // The host's consent: the network process adds the exception, the page and its wss: connection load.
+        await connection.SendAsync(new ContinueWithCertificateError(page, server.Url("/index.html"), "localhost", server.Fingerprint), timeout.Token);
+        Assert.True((await Until<NavigationCommitted>(connection, timeout.Token)).CertificateErrorAllowed);
+        while ((await Until<ConsoleMessage>(connection, timeout.Token)).Text != "echo hi")
+        {
+        }
+
+        Assert.Contains("/echo", server.Received);
+    }
+
+    // The next message of a type; frames are acknowledged on the way, faults fail the test.
+    private static async Task<T> Until<T>(IpcEngineConnection connection, CancellationToken cancellationToken, TimeSpan? within = null)
+        where T : EngineMessage
+    {
+        var seen = new List<string>();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(within ?? TimeSpan.FromSeconds(20));
+        try
+        {
+            return await UntilCoreAsync<T>(connection, seen, limit.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"No {typeof(T).Name}; got: {string.Join(", ", seen)}");
+        }
+    }
+
+    private static async Task<T> UntilCoreAsync<T>(IpcEngineConnection connection, List<string> seen, CancellationToken cancellationToken)
+        where T : EngineMessage
+    {
+        await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
+        {
+            seen.Add(message is ConsoleMessage line ? "console: " + line.Text : message.GetType().Name);
+            switch (message)
+            {
+                case T wanted:
+                    return wanted;
+                case EngineFault fault:
+                    Assert.Fail(fault.Message);
+                    break;
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(frame.Page, frame.FrameId), cancellationToken);
+                    break;
+            }
+        }
+
+        throw new InvalidOperationException("The engine ended.");
     }
 
     private static CancellationTokenSource Timeout()
