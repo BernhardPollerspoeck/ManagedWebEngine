@@ -45,6 +45,9 @@ public sealed class WebView : Control
     public static readonly DirectProperty<WebView, bool> IsUserAgentMaskedProperty =
         AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(IsUserAgentMasked), o => o.IsUserAgentMasked);
 
+    public static readonly DirectProperty<WebView, bool> IsCertificateErrorAllowedProperty =
+        AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(IsCertificateErrorAllowed), o => o.IsCertificateErrorAllowed);
+
     public static readonly DirectProperty<WebView, string?> MaskedSiteProperty =
         AvaloniaProperty.RegisterDirect<WebView, string?>(nameof(MaskedSite), o => o.MaskedSite);
 
@@ -62,6 +65,7 @@ public sealed class WebView : Control
     private bool _isCrashed;
     private double _zoomFactor = 1;
     private bool _isUserAgentMasked;
+    private bool _isCertificateErrorAllowed;
     private string? _maskedSite;
 
     public WebView()
@@ -110,6 +114,7 @@ public sealed class WebView : Control
         Core.NewWindowRequested += (_, e) => NewWindowRequested?.Invoke(this, e);
         Core.WindowCloseRequested += (_, e) => WindowCloseRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.CertificateErrorContinueRequested += (_, e) => CertificateErrorContinueRequested?.Invoke(this, e);
         Core.UserAgentMaskRequested += (_, e) => UserAgentMaskRequested?.Invoke(this, e);
         Core.UserAgentMaskActive += (_, e) => UserAgentMaskActive?.Invoke(this, e);
         Core.UserAgentMaskEnded += (_, e) => UserAgentMaskEnded?.Invoke(this, e);
@@ -192,6 +197,12 @@ public sealed class WebView : Control
     /// Handled, the view lets the person go on to it.
     /// </summary>
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
+
+    /// <summary>
+    /// "Continue to host (unsafe)" was clicked on the engine's certificate warning page (#1300); unless a handler sets Cancel,
+    /// the engine accepts exactly that certificate for that host until it ends and loads the page.
+    /// </summary>
+    public event EventHandler<WebViewCertificateErrorContinueRequestedEventArgs>? CertificateErrorContinueRequested;
 
     /// <summary>
     /// "Continue as Firefox" was clicked on the engine's mask warning page; unless a handler sets Cancel, the view adds the
@@ -338,6 +349,16 @@ public sealed class WebView : Control
         private set => SetAndRaise(IsUserAgentMaskedProperty, ref _isUserAgentMasked, value);
     }
 
+    /// <summary>
+    /// The page's security state (#1300): the shown document came over a connection whose invalid certificate the person
+    /// accepted on the certificate warning page, so the page is not secure.
+    /// </summary>
+    public bool IsCertificateErrorAllowed
+    {
+        get => _isCertificateErrorAllowed;
+        private set => SetAndRaise(IsCertificateErrorAllowedProperty, ref _isCertificateErrorAllowed, value);
+    }
+
     /// <summary>The site the page is masked for, while <see cref="IsUserAgentMasked"/>.</summary>
     public string? MaskedSite
     {
@@ -459,6 +480,7 @@ public sealed class WebView : Control
         SetAndRaise(ZoomFactorProperty, ref _zoomFactor, Core.ZoomFactor);
         MaskedSite = Core.MaskedSite;
         IsUserAgentMasked = Core.IsUserAgentMasked;
+        IsCertificateErrorAllowed = Core.IsCertificateErrorAllowed;
 
         var scrollbar = Core.Scrollbar;
         _scrollBar.ViewportSize = scrollbar.ViewportSize;

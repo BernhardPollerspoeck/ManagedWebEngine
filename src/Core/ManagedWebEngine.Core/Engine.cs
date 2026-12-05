@@ -148,6 +148,11 @@ internal sealed class Engine : IAsyncDisposable
                 page.ContinueToUnsafeUrl(proceed.Url);
                 break;
 
+            case ContinueWithCertificateError proceed when _pages.TryGetValue(proceed.Page, out var page):
+                // Out of process the exception travels to the network process first; the page goes on on this thread.
+                _ = page.ContinueWithCertificateErrorAsync(proceed.Url, proceed.Host, proceed.Sha256Fingerprint);
+                break;
+
             case SetUserAgentMasks masks:
                 // The list is engine-wide (the host keeps it): service workers follow it by the site of their scope.
                 _serviceWorkers?.SetUserAgentMasks(masks.Sites.Select(site => site.Site));

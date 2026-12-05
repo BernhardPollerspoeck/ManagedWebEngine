@@ -31,6 +31,9 @@ internal enum NetworkMessageKind : byte
     WebSocketSend = 14,
     WebSocketClose = 15,
 
+    // A certificate exception (#1300): host and SHA-256 fingerprint, answered with Reply once the transports accept it.
+    AllowCertificate = 16,
+
     // Network process to renderer.
     ResponseHead = 20,
     BodyChunk = 21,
@@ -284,7 +287,29 @@ internal static class NetworkWire
         writer.Write(response.StatusText);
         writer.WriteHeaders(response.Headers);
         writer.Write((byte)response.Protocol);
+        writer.Write(response.CertificateErrorAllowed);
     }
+
+    /// <summary>The refused certificate of a failure (#1300), or a false byte for none.</summary>
+    public static void WriteCertificateError(this BinaryWriter writer, CertificateError? certificate)
+    {
+        writer.Write(certificate is not null);
+        if (certificate is not null)
+        {
+            writer.Write(certificate.Host);
+            writer.Write((byte)certificate.Reason);
+            writer.Write(certificate.Issuer);
+            writer.Write(certificate.Subject);
+            writer.Write(certificate.NotBefore.UtcTicks);
+            writer.Write(certificate.NotAfter.UtcTicks);
+            writer.Write(certificate.Sha256Fingerprint);
+        }
+    }
+
+    public static CertificateError? ReadCertificateError(this BinaryReader reader) => reader.ReadBoolean()
+        ? new CertificateError(reader.ReadString(), (CertificateErrorReason)reader.ReadByte(), reader.ReadString(), reader.ReadString(),
+            new DateTimeOffset(reader.ReadInt64(), TimeSpan.Zero), new DateTimeOffset(reader.ReadInt64(), TimeSpan.Zero), reader.ReadString())
+        : null;
 
     public static HttpResponse ReadResponseHead(this BinaryReader reader, Stream body) => new()
     {
@@ -293,6 +318,7 @@ internal static class NetworkWire
         StatusText = reader.ReadString(),
         Headers = reader.ReadHeaders(),
         Protocol = (HttpProtocol)reader.ReadByte(),
+        CertificateErrorAllowed = reader.ReadBoolean(),
         Body = body,
     };
 

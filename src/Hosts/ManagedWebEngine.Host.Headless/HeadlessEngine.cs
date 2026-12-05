@@ -19,6 +19,7 @@ using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Media.GStreamer;
 using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.Cache;
+using ManagedWebEngine.Net;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script.Jint;
@@ -53,12 +54,15 @@ public static class HeadlessEngine
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var paint = new SkiaPaintBackend();
+        // The certificate exceptions of the warning page (#1300), in memory, shared by both transports.
+        var certificates = new CertificateExceptionList();
         var block = new BlockFormattingContext();
         var inline = new InlineFormattingContext();
         return InProcessEngine.Start(new EngineServices
         {
-            Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
-            WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
+            Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent, CertificateExceptions = certificates },
+            WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent, CertificateExceptions = certificates },
+            CertificateExceptions = certificates,
             UserAgent = UserAgent,
             Cookies = new InMemoryCookieStore(),
             Storage = new MemoryStorageBackend(),

@@ -35,6 +35,7 @@ public sealed class NetworkClient : IAsyncDisposable
         Cookies = new CookieStore(this);
         WebSockets = new WebSocketTransport(this);
         Cache = new HttpCache(this);
+        CertificateExceptions = new CertificateExceptionsProxy(this);
     }
 
     /// <summary>
@@ -50,6 +51,7 @@ public sealed class NetworkClient : IAsyncDisposable
         Cookies = new CookieStore(this);
         WebSockets = new WebSocketTransport(this);
         Cache = new HttpCache(this);
+        CertificateExceptions = new CertificateExceptionsProxy(this);
     }
 
     public IHttpTransport Http { get; }
@@ -60,6 +62,9 @@ public sealed class NetworkClient : IAsyncDisposable
     public IWebSocketTransport WebSockets { get; }
 
     public IHttpCache Cache { get; }
+
+    /// <summary>The certificate exceptions (#1300): kept by the network process, where the transports check the certificates.</summary>
+    public ICertificateExceptions CertificateExceptions { get; }
 
     public async ValueTask DisposeAsync()
     {
@@ -313,7 +318,7 @@ public sealed class NetworkClient : IAsyncDisposable
         protected static NetException Failure(ArraySegment<byte> payload)
         {
             using var reader = NetworkWire.Reader(payload);
-            return new NetException((NetErrorKind)reader.ReadByte(), reader.ReadString());
+            return new NetException((NetErrorKind)reader.ReadByte(), reader.ReadString()) { Certificate = reader.ReadCertificateError() };
         }
     }
 
@@ -574,6 +579,18 @@ public sealed class NetworkClient : IAsyncDisposable
 
                 base.Dispose(disposing);
             }
+        }
+    }
+
+    private sealed class CertificateExceptionsProxy(NetworkClient client) : ICertificateExceptions
+    {
+        public async Task AllowAsync(string host, string sha256Fingerprint, CancellationToken cancellationToken)
+        {
+            using var reply = await client.CallAsync(NetworkMessageKind.AllowCertificate, w =>
+            {
+                w.Write(host);
+                w.Write(sha256Fingerprint);
+            }).WaitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 

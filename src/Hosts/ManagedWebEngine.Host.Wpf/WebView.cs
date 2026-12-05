@@ -119,6 +119,7 @@ public sealed class WebView : FrameworkElement
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.CertificateErrorContinueRequested += (_, e) => CertificateErrorContinueRequested?.Invoke(this, e);
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
@@ -144,6 +145,18 @@ public sealed class WebView : FrameworkElement
     /// Handled, the view lets the person go on to it.
     /// </summary>
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
+
+    /// <summary>
+    /// "Continue to host (unsafe)" was clicked on the engine's certificate warning page (#1300); unless a handler sets Cancel,
+    /// the engine accepts exactly that certificate for that host until it ends and loads the page.
+    /// </summary>
+    public event EventHandler<WebViewCertificateErrorContinueRequestedEventArgs>? CertificateErrorContinueRequested;
+
+    /// <summary>
+    /// The page's security state (#1300): the shown document came over a connection whose invalid certificate the person
+    /// accepted on the certificate warning page, so the page is not secure.
+    /// </summary>
+    public bool IsCertificateErrorAllowed => Core.IsCertificateErrorAllowed;
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;

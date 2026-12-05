@@ -738,6 +738,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        if (context.CertificateWarning is { } certificateWarning && CertificateWarningPage.IsAction(url))
+        {
+            CertificateWarningAction(context, certificateWarning.Url, certificateWarning.Certificate, certificateWarning.CanContinue, url);
+            return;
+        }
+
         var link = LinkElement(node);
         // <a download[=name]> (#1272): same-origin, data: and blob: URLs are saved, not shown; cross-origin ones navigate.
         if (link is { } anchor && anchor.HasAttribute("download") && context.Document is { } document
@@ -1016,6 +1022,70 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             }
 
             context.ContinueToUnsafeUrl();
+        }
+    }
+
+    /// <summary>
+    /// The buttons of the certificate warning page (#1300), as the URL check's: "Continue to host (unsafe)" asks the host
+    /// (<see cref="CertificateErrorContinueRequested"/>), which answers with <see cref="ContinueWithCertificateError"/>; "Back to
+    /// safety" asks the host to leave the page in the top-level frame (<see cref="UnsafeUrlBackRequested"/>) and shows about:blank
+    /// in an iframe.
+    /// </summary>
+    private void CertificateWarningAction(BrowsingContext context, string url, CertificateError certificate, bool canContinue, string action)
+    {
+        if (action == CertificateWarningPage.ContinueAction)
+        {
+            if (canContinue)
+            {
+                Publish(new CertificateErrorContinueRequested(_id, url, certificate.Host, (CertificateErrorKind)certificate.Reason,
+                    certificate.Issuer, certificate.Subject, certificate.NotBefore, certificate.NotAfter, certificate.Sha256Fingerprint));
+            }
+        }
+        else if (!context.IsTop)
+        {
+            context.Navigate(default, "about:blank", revalidate: false);
+        }
+        else
+        {
+            Publish(new UnsafeUrlBackRequested(_id, url));
+        }
+    }
+
+    /// <summary>
+    /// The host lets the person go on although the certificate of <paramref name="host"/> is invalid (#1300): the certificate
+    /// goes on the engine's exception list, then every frame that shows the warning page for it loads its URL. Only a shown
+    /// warning page with "Continue" (no HSTS host) adds anything.
+    /// </summary>
+    public async Task ContinueWithCertificateErrorAsync(string url, string host, string fingerprint)
+    {
+        var contexts = _top.Descendants().Where(c => c.CertificateWarning is { CanContinue: true } warning && warning.Url == url
+            && string.Equals(warning.Certificate.Host, host, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(warning.Certificate.Sha256Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (contexts.Count == 0 || Services.CertificateExceptions is not { } exceptions)
+        {
+            return;
+        }
+
+        try
+        {
+            await exceptions.AllowAsync(host, fingerprint, CancellationToken.None);
+        }
+        catch (NetException exception)
+        {
+            // The network process is gone: the warning page stays.
+            Publish(new EngineFault(_id, $"The certificate exception for {host} could not be added: {exception.Message}"));
+            return;
+        }
+
+        foreach (var context in contexts)
+        {
+            if (context.IsTop)
+            {
+                _navigationStarted = Stopwatch.GetTimestamp();
+                _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
+            }
+
+            context.ContinueWithCertificateError();
         }
     }
 

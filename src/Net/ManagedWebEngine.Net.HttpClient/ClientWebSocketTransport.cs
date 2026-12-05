@@ -20,6 +20,16 @@ public sealed class ClientWebSocketTransport : IWebSocketTransport
     /// </summary>
     public string? UserAgent { get; init; }
 
+    private CertificateValidator? _validator;
+
+    /// <summary>
+    /// The engine's certificate exceptions (#1300), the same list as the HTTP transport's: a wss: server's invalid certificate
+    /// is accepted only when its host and SHA-256 fingerprint are on it. Null accepts no invalid certificate.
+    /// </summary>
+    public CertificateExceptionList? CertificateExceptions { get; init; }
+
+    private CertificateValidator Validator => LazyInitializer.EnsureInitialized(ref _validator, () => new CertificateValidator(CertificateExceptions));
+
     /// <inheritdoc/>
     public async Task<IWebSocketConnection> ConnectAsync(WebSocketRequest request, CancellationToken cancellationToken)
     {
@@ -33,6 +43,7 @@ public sealed class ClientWebSocketTransport : IWebSocketTransport
         var options = socket.Options;
         options.Proxy = request.Proxy is null ? null : new ProxyRouteWebProxy(request.Proxy);
         options.CollectHttpResponseDetails = true;
+        options.RemoteCertificateValidationCallback = Validator.Validate;
         foreach (var protocol in request.Subprotocols)
         {
             options.AddSubProtocol(protocol);
@@ -66,7 +77,7 @@ public sealed class ClientWebSocketTransport : IWebSocketTransport
 
             if (exception is WebSocketException { InnerException: { } inner } && inner is not WebSocketException)
             {
-                throw HttpClientTransport.MapException(inner, request.Url.Href);
+                throw HttpClientTransport.MapException(inner, request.Url.Href, Validator);
             }
 
             var detail = status != 0 ? $" (HTTP {status})" : string.Empty;

@@ -21,9 +21,12 @@ public static class NetworkServer
     /// one no connection can grant, and no renderer reads files through this process.
     /// </param>
     /// <param name="webSockets">The WebSocket transport of the renderers' pages; without one every WebSocket connection fails.</param>
+    /// <param name="certificateExceptions">
+    /// The certificate exceptions of the transports (#1300), which the renderers add to; without one none is kept.
+    /// </param>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
         Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null,
-        string? controlSecret = null, IWebSocketTransport? webSockets = null)
+        string? controlSecret = null, IWebSocketTransport? webSockets = null, CertificateExceptionList? certificateExceptions = null)
     {
         var grants = new FileGrants();
         ArgumentNullException.ThrowIfNull(http);
@@ -39,7 +42,7 @@ public static class NetworkServer
                 lock (connections)
                 {
                     connections.RemoveAll(c => c.IsCompleted);
-                    connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, stream, grants, controlSecret, webSockets, cancellationToken), CancellationToken.None));
+                    connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, stream, grants, controlSecret, webSockets, certificateExceptions, cancellationToken), CancellationToken.None));
                 }
             }, cancellationToken, allowedIdentity).ConfigureAwait(false);
         }
@@ -57,7 +60,8 @@ public static class NetworkServer
     }
 
     private static async Task ServeConnectionAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, Stream stream,
-        FileGrants grants, string? controlSecret, IWebSocketTransport? webSockets, CancellationToken cancellationToken)
+        FileGrants grants, string? controlSecret, IWebSocketTransport? webSockets, CertificateExceptionList? certificateExceptions,
+        CancellationToken cancellationToken)
     {
         // Set by the connection's first message only: the host's, before it hands the connection to a renderer or uses it itself.
         string? token = null;
@@ -171,7 +175,7 @@ public static class NetworkServer
                     byte[] reply;
                     try
                     {
-                        reply = Answer(cookies, cache, kind, id, payload);
+                        reply = Answer(cookies, cache, certificateExceptions, kind, id, payload);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
@@ -227,7 +231,7 @@ public static class NetworkServer
         }
         catch (NetException exception)
         {
-            await TryWrite(write, Failure(id, exception.Kind, exception.Message)).ConfigureAwait(false);
+            await TryWrite(write, Failure(id, exception.Kind, exception.Message, exception.Certificate)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException
             or InvalidOperationException or OperationCanceledException)
@@ -289,7 +293,7 @@ public static class NetworkServer
         }
         catch (NetException exception)
         {
-            await TryWrite(write, Failure(id, exception.Kind, exception.Message)).ConfigureAwait(false);
+            await TryWrite(write, Failure(id, exception.Kind, exception.Message, exception.Certificate)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException
             or InvalidOperationException or OperationCanceledException)
@@ -341,14 +345,16 @@ public static class NetworkServer
         }
     }
 
-    private static byte[] Failure(int id, NetErrorKind kind, string message) =>
+    private static byte[] Failure(int id, NetErrorKind kind, string message, CertificateError? certificate = null) =>
         NetworkWire.Message(NetworkMessageKind.Failed, id, w =>
         {
             w.Write((byte)kind);
             w.Write(message);
+            w.WriteCertificateError(certificate);
         });
 
-    private static byte[] Answer(ICookieStore cookies, IHttpCache cache, NetworkMessageKind kind, int id, ArraySegment<byte> payload)
+    private static byte[] Answer(ICookieStore cookies, IHttpCache cache, CertificateExceptionList? certificateExceptions, NetworkMessageKind kind,
+        int id, ArraySegment<byte> payload)
     {
         using var reader = NetworkWire.Reader(payload);
         switch (kind)
@@ -368,6 +374,12 @@ public static class NetworkServer
 
             case NetworkMessageKind.SetCookies:
                 cookies.SetCookies(reader.ReadUrl(), reader.ReadHeaders(), reader.ReadCookieContext());
+                return NetworkWire.Message(NetworkMessageKind.Reply, id);
+            case NetworkMessageKind.AllowCertificate:
+                // A certificate exception the person agreed to on the engine's warning page (#1300); without a list none is kept.
+                var host = reader.ReadString();
+                var fingerprint = reader.ReadString();
+                certificateExceptions?.Allow(host, fingerprint);
                 return NetworkWire.Message(NetworkMessageKind.Reply, id);
             case NetworkMessageKind.ClearCookies:
                 cookies.Clear();

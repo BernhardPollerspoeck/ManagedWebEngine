@@ -99,10 +99,13 @@ internal static class DemoEngine
     {
         var fonts = new HarfBuzzFontSystem();
         var paint = new SkiaPaintBackend();
+        // The certificate exceptions of the warning page (#1300), in memory, shared by both transports.
+        var certificates = new CertificateExceptionList();
         return new EngineServices
         {
-            Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
-            WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent },
+            Http = new HttpClientTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent, CertificateExceptions = certificates },
+            WebSockets = new ClientWebSocketTransport { UserAgent = UserAgents.Own(UserAgent).UserAgent, CertificateExceptions = certificates },
+            CertificateExceptions = certificates,
             UserAgent = UserAgent,
             Cookies = SharedCookies.Value,
             Storage = new FileStorageBackend(StorageFolder),

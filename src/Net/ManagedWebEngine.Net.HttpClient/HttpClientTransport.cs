@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Net.HttpClient;
 
@@ -19,10 +20,21 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
     /// </summary>
     public string? UserAgent { get; init; }
 
+    /// <summary>
+    /// The engine's certificate exceptions (#1300): an invalid server certificate is accepted only when its host and SHA-256
+    /// fingerprint are on this list. Null accepts no invalid certificate. Shared with the engine's WebSocket transport.
+    /// </summary>
+    public CertificateExceptionList? CertificateExceptions
+    {
+        get => _certificates.Exceptions;
+        init => _certificates.Exceptions = value;
+    }
+
     /// <summary>The time a request may take until its response headers arrive when it sets no <see cref="HttpRequest.Timeout"/>.</summary>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(100);
 
     private readonly System.Net.Http.HttpClient _client;
+    private readonly ValidatorBox _certificates = new();
     private readonly Lock _lock = new();
     private readonly Dictionary<string, System.Net.Http.HttpClient> _proxied = [];
     private bool _disposed;
@@ -33,7 +45,32 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
     }
 
     // For unit tests that replace the network with a test handler (requests without a proxy).
-    internal HttpClientTransport(HttpMessageHandler handler) => _client = CreateClient(handler);
+    internal HttpClientTransport(HttpMessageHandler handler)
+    {
+        if (handler is SocketsHttpHandler sockets)
+        {
+            UseValidator(sockets);
+        }
+
+        _client = CreateClient(handler);
+    }
+
+    // The validator is set on every handler unless a test hook set its own callback (a test certificate it trusts).
+    private void UseValidator(SocketsHttpHandler handler)
+    {
+        handler.SslOptions.RemoteCertificateValidationCallback ??= (sender, certificate, chain, errors) =>
+            _certificates.Validator.Validate(sender, certificate, chain, errors);
+    }
+
+    /// <summary>The validator behind <see cref="CertificateExceptions"/>, made once the list is set (init runs after the constructor).</summary>
+    private sealed class ValidatorBox
+    {
+        private CertificateValidator? _validator;
+
+        public CertificateExceptionList? Exceptions { get; set; }
+
+        public CertificateValidator Validator => LazyInitializer.EnsureInitialized(ref _validator, () => new CertificateValidator(Exceptions));
+    }
 
     // The test hook of tests against local TLS servers: adjusts the direct connections' handler, e.g. to trust a self-signed
     // test certificate or to connect host names to a loopback server.
@@ -85,7 +122,9 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_proxied.TryGetValue(key, out var client))
             {
-                client = CreateClient(CreateHandler(proxy));
+                var handler = CreateHandler(proxy);
+                UseValidator(handler);
+                client = CreateClient(handler);
                 _proxied.Add(key, client);
             }
 
@@ -119,6 +158,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
                 StatusText = response.ReasonPhrase ?? string.Empty,
                 Headers = MapHeaders(response),
                 Protocol = MapProtocol(response.Version),
+                CertificateErrorAllowed = request.Url.Scheme == "https" && _certificates.Validator.AllowedByException(request.Url.Host),
                 Body = new ResponseBodyStream(body, response),
             };
         }
@@ -134,7 +174,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
                 }
             }
 
-            throw MapException(exception, request.Url.Href);
+            throw MapException(exception, request.Url.Href, _certificates.Validator);
         }
     }
 
@@ -234,7 +274,7 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
         _ => HttpProtocol.Http11,
     };
 
-    internal static NetException MapException(Exception exception, string url)
+    internal static NetException MapException(Exception exception, string url, CertificateValidator? certificates = null)
     {
         var kind = exception switch
         {
@@ -244,7 +284,11 @@ public sealed class HttpClientTransport : IHttpTransport, IDisposable
             _ => FromSocket(exception) ?? NetErrorKind.Other,
         };
 
-        return new NetException(kind, $"{url}: {exception.Message}", new TransportFailure(exception));
+        // A refused certificate (#1300) names itself: the reason and the certificate, for the engine's warning page.
+        var certificate = kind == NetErrorKind.Tls && certificates is not null && Url.TryParse(url, null, out var parsed)
+            ? certificates.TakeRefused(parsed!.Host)
+            : null;
+        return new NetException(kind, $"{url}: {exception.Message}", new TransportFailure(exception)) { Certificate = certificate };
     }
 
     private static NetErrorKind FromError(HttpRequestError error, Exception exception) => error switch

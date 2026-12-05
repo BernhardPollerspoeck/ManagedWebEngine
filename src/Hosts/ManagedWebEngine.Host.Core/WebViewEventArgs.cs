@@ -47,6 +47,36 @@ public sealed class WebViewUnsafeUrlContinueRequestedEventArgs(string url, UrlTh
 }
 
 /// <summary>
+/// "Continue to <see cref="Host"/> (unsafe)" was clicked on the engine's certificate warning page for <see cref="Url"/> (#1300):
+/// the server certificate is invalid for <see cref="Reason"/>; <see cref="Issuer"/>, <see cref="Subject"/>, the validity and
+/// <see cref="Sha256Fingerprint"/> describe it. Unless a handler sets <see cref="Cancel"/>, the view lets the person go on
+/// (sends <see cref="ContinueWithCertificateError"/>): the engine accepts exactly this certificate for this host until it ends.
+/// </summary>
+public sealed class WebViewCertificateErrorContinueRequestedEventArgs(string url, string host, CertificateErrorKind reason, string issuer,
+    string subject, DateTimeOffset notBefore, DateTimeOffset notAfter, string sha256Fingerprint) : EventArgs
+{
+    public string Url { get; } = url;
+
+    public string Host { get; } = host;
+
+    public CertificateErrorKind Reason { get; } = reason;
+
+    public string Issuer { get; } = issuer;
+
+    public string Subject { get; } = subject;
+
+    public DateTimeOffset NotBefore { get; } = notBefore;
+
+    public DateTimeOffset NotAfter { get; } = notAfter;
+
+    /// <summary>The certificate's SHA-256 fingerprint, upper-case hex without separators.</summary>
+    public string Sha256Fingerprint { get; } = sha256Fingerprint;
+
+    /// <summary>Set by a handler: the person does not go on, the warning page stays.</summary>
+    public bool Cancel { get; set; }
+}
+
+/// <summary>
 /// A script of the page called <c>alert</c>, <c>confirm</c> or <c>prompt</c>, or the page asks whether to leave it
 /// (<c>beforeunload</c>, #1271). The page waits until the dialog is answered with <see cref="Accept"/> or <see cref="Dismiss"/>,
 /// at once or later (set <see cref="Handled"/> and answer after the event, e.g. when the person closed the host's dialog).

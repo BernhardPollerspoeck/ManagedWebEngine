@@ -24,6 +24,9 @@ internal sealed record LoadedResource(Url Url, int Status, string? MimeType, str
     /// render an opaque response; a script must not read it.
     /// </summary>
     public ResponseTainting Tainting { get; init; }
+
+    /// <summary>The final response came over a connection whose invalid certificate the certificate exceptions let through (#1300).</summary>
+    public bool CertificateErrorAllowed { get; init; }
 }
 
 /// <summary>The response tainting of Fetch.</summary>
@@ -294,10 +297,30 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 Origin = origin,
                 Referrer = referrer,
             };
-            var (status, statusText, responseHeaders, responseBody, open) = await FetchAsync(request, cookieContext, credentials, entry,
-                document?.Streamed is not null, cancellationToken);
+            int status;
+            string statusText;
+            HeaderList responseHeaders;
+            byte[] responseBody;
+            HttpResponse? open;
+            bool certificateErrorAllowed;
+            try
+            {
+                (status, statusText, responseHeaders, responseBody, open, certificateErrorAllowed) = await FetchAsync(request, cookieContext,
+                    credentials, entry, document?.Streamed is not null, cancellationToken);
+            }
+            catch (NetException exception) when (exception.Certificate is { } certificate && destination != RequestDestination.Document)
+            {
+                // A subresource behind an invalid certificate (#1300) fails; only documents get the warning page.
+                console?.Invoke(ConsoleLevel.Error, $"Failed to load {url.Href}: {CertificateWarningPage.ConsoleText(certificate)}", url.Href);
+                throw;
+            }
+
             await using var streamed = open;
-            hsts?.Note(url, responseHeaders);
+            // RFC 6797 8.1: a Strict-Transport-Security header over a connection with certificate errors is ignored (#1300).
+            if (!certificateErrorAllowed)
+            {
+                hsts?.Note(url, responseHeaders);
+            }
             if (cors && !Cors.Check(responseHeaders, origin!, policy!.Credentials == RequestCredentials.Include))
             {
                 throw new NetException(NetErrorKind.Other,
@@ -357,6 +380,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             return new LoadedResource(url, status, mimeType, charset, responseBody)
             {
                 Method = method, Headers = responseHeaders, StatusText = statusText, Tainting = tainting,
+                CertificateErrorAllowed = certificateErrorAllowed,
             };
         }
     }
@@ -456,7 +480,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// With <paramref name="stream"/> the network only, and the response stays open (Open, the caller disposes it) with an
     /// empty Body.
     /// </summary>
-    private async Task<(int Status, string StatusText, HeaderList Headers, byte[] Body, HttpResponse? Open)> FetchAsync(HttpRequest request,
+    private async Task<(int Status, string StatusText, HeaderList Headers, byte[] Body, HttpResponse? Open, bool CertificateErrorAllowed)> FetchAsync(HttpRequest request,
         CookieContext cookieContext, bool credentials, NetworkLog.Entry? entry, bool stream, CancellationToken cancellationToken)
     {
         if (stream)
@@ -468,7 +492,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 cookies.SetCookies(request.Url, open.Headers, cookieContext);
             }
 
-            return (open.Status, open.StatusText, open.Headers, [], open);
+            return (open.Status, open.StatusText, open.Headers, [], open, open.CertificateErrorAllowed);
         }
 
         // Only GET responses come from (and go into) the cache.
@@ -477,7 +501,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         if (cached is { IsFresh: true })
         {
             entry?.ResponseArrived();
-            return (cached.Status, cached.StatusText, cached.Headers, cached.Body, null);
+            return (cached.Status, cached.StatusText, cached.Headers, cached.Body, null, false);
         }
 
         if (cached is not null)
@@ -495,7 +519,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         if (cached is not null && response.Status == 304)
         {
             var freshened = cache!.Freshen(request, cached, response);
-            return (freshened.Status, response.StatusText, freshened.Headers, freshened.Body, null);
+            return (freshened.Status, response.StatusText, freshened.Headers, freshened.Body, null, response.CertificateErrorAllowed);
         }
 
         using var buffer = new MemoryStream();
@@ -506,7 +530,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             cache?.Store(request, response, body);
         }
 
-        return (response.Status, response.StatusText, response.Headers, body, null);
+        return (response.Status, response.StatusText, response.Headers, body, null, response.CertificateErrorAllowed);
     }
 
     // A plain GET without cookies, cache or redirects: the transport (the network process) reads the file or refuses it.

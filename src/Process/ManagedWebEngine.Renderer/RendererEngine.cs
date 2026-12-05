@@ -52,6 +52,7 @@ internal static class RendererEngine
         {
             Http = network.Http,
             WebSockets = network.WebSockets,
+            CertificateExceptions = network.CertificateExceptions,
             Cookies = network.Cookies,
             // localStorage in memory, per renderer process.
             Storage = new MemoryStorageBackend(),
