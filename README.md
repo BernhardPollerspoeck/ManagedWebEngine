@@ -153,7 +153,7 @@ Snapshot of the committed baselines as of 2026-12-04:
 | Suite | Passed | Runs in |
 |---|---|---|
 | [html5lib tree construction](tests/data/html5lib-tests) | **1704 of 1784** (95.5 %) | every run |
-| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, transforms, values, nesting, container queries, masking, multi-column; the reftests of `dom/` and `html/dom`, scripts included) | **4518 of 10702** (42.2 %) | every run |
+| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, transforms, values, nesting, container queries, masking, multi-column; the reftests of `dom/` and `html/dom`, scripts included) | **4641 of 11165** (41.6 %) | every run |
 | [WPT testharness.js](tests/data/wpt), `dom/events` (its `.any.js` and `.window.js` tests included) | **0 of 176** subtests (0.0 %) | every run |
 | [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone, BroadcastChannel, EventSource and WebAssembly (`wasm/jsapi`, `wasm/webapi`) | **0 of 5434** subtests (0.0 %) | nightly only |
 | [test262](tests/data/test262) (`language` and `built-ins`) | **44859 of 46373** (96.7 %) | nightly only |
