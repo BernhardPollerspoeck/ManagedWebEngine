@@ -275,6 +275,37 @@ public sealed class FormAssociatedCustomElementTests
         }
     }
 
+    [Fact]
+    public async Task A_label_click_and_reportValidity_focus_the_focus_delegate_of_a_delegatesFocus_element()
+    {
+        await using var server = EchoServer("""
+            <form><label class="a" style="top:0;width:120px;height:24px">Name <x-field></x-field></label></form>
+            <script>
+            customElements.define('x-field', class extends HTMLElement {
+              static formAssociated = true;
+              constructor() {
+                super();
+                this.internals = this.attachInternals();
+                const input = this.attachShadow({ mode: 'open', delegatesFocus: true }).appendChild(document.createElement('input'));
+                input.addEventListener('focus', () => console.log('inner focus'));
+                input.addEventListener('blur', () => console.log('inner blur'));
+              }
+            });
+            </script>
+            """);
+        await using var session = await Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/form"), scripts: true);
+
+        await session.ClickAsync(20, 12, 1000);
+        Assert.Contains((await session.SyncAsync()).OfType<ConsoleMessage>(), m => m.Text == "inner focus");
+        await session.ClickAsync(700, 500, 2000);
+        await session.SendAsync(new EvaluateScript(TextSelectionTests.Page, 1, """
+            const field = document.querySelector('x-field');
+            field.internals.setValidity({ valueMissing: true }, 'Fill');
+            field.internals.reportValidity();
+            """, true, false, null));
+        Assert.Contains((await session.SyncAsync()).OfType<ConsoleMessage>(), m => m.Text == "inner focus");
+    }
+
     private static LocalHttpServer EchoServer(string form) => LocalHttpServer.Respond(request => request.Target switch
     {
         "/form" => LocalHttpServer.Response("HTTP/1.1 200 OK",

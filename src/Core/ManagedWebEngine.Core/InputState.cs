@@ -133,6 +133,12 @@ internal sealed class InputState
         {
             Focus(element, visible);
         }
+        else if (element.ShadowRoot is { DelegatesFocus: true } shadow && FirstFocusable(shadow) is { } focusDelegate)
+        {
+            // A shadow host with delegatesFocus hands the focus to its focus delegate, as a click on it does: the label of a
+            // form-associated custom element, or its validation at submission (#1307).
+            Focus(focusDelegate, visible);
+        }
     }
 
     /// <summary>Moves the focus to <paramref name="element"/> (null: to the document), e.g. for autofocus.</summary>

@@ -330,10 +330,17 @@ internal sealed partial class DomBindings
         var notCanceled = target.DispatchEvent(new Event("invalid") { Cancelable = true });
         if (report && notCanceled && target.IsConnected)
         {
+            // The anchor (or the element) gets the focus; a shadow host with delegatesFocus hands it to its first focusable element.
             var focus = target.Internals.ValidationAnchor ?? target;
-            if (focus.NodeDocument.IsFocusable?.Invoke(focus) == true)
+            var document = focus.NodeDocument;
+            if (document.IsFocusable?.Invoke(focus) != true && focus.ShadowRoot is { DelegatesFocus: true } shadow)
             {
-                focus.NodeDocument.FocusRequested?.Invoke(focus);
+                focus = FormValidation.Descendants(shadow).FirstOrDefault(e => document.IsFocusable?.Invoke(e) == true) ?? focus;
+            }
+
+            if (document.IsFocusable?.Invoke(focus) == true)
+            {
+                document.FocusRequested?.Invoke(focus);
             }
         }
 
