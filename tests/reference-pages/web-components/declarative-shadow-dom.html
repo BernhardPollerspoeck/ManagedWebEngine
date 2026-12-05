@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Declarative shadow DOM: a server-rendered card component</title>
+<style>
+  body { margin: 20px; font-family: sans-serif; background: #f4f4f4; }
+  /* The document's rules do not reach into the cards' shadow trees: this would turn their titles red. */
+  h2 { color: red; }
+  .note { margin: 0; }
+</style>
+</head>
+<body>
+<!-- No script: the shadow roots come from <template shadowrootmode> while the page is parsed (server-side rendering). -->
+<server-card>
+  <template shadowrootmode="open">
+    <style>
+      :host { display: inline-block; vertical-align: top; width: 300px; margin: 0 12px 12px 0; background: white;
+              border: 2px solid #3060c0; border-radius: 8px; }
+      h2 { margin: 0; padding: 8px 12px; background: #3060c0; color: white; font-size: 18px; }
+      .body { padding: 8px 12px; }
+      ::slotted(p) { color: #303030; font-style: italic; }
+      ::slotted([slot=title]) { text-decoration: underline; }
+      footer { padding: 4px 12px 8px; color: #606060; font-size: 13px; }
+    </style>
+    <h2><slot name="title">Untitled</slot></h2>
+    <div class="body"><slot></slot></div>
+    <footer>Open shadow root from the parser</footer>
+  </template>
+  <span slot="title">Server-rendered card</span>
+  <p class="note">Default slot: light DOM text, styled by ::slotted().</p>
+</server-card>
+<server-card>
+  <template shadowrootmode="closed">
+    <style>
+      :host { display: inline-block; vertical-align: top; width: 300px; margin: 0 12px 12px 0; background: white;
+              border: 2px solid #208040; border-radius: 8px; }
+      h2 { margin: 0; padding: 8px 12px; background: #208040; color: white; font-size: 18px; }
+      .body { padding: 8px 12px; }
+    </style>
+    <h2><slot name="title">Untitled</slot></h2>
+    <div class="body"><slot></slot></div>
+  </template>
+  <p class="note">A closed root without a title: the slot's fallback shows.</p>
+</server-card>
+<div>
+  <template shadowrootmode="sideways"><p>An invalid mode stays an inert template: this text never shows.</p></template>
+  <p class="note">Below the cards: an ordinary div whose invalid template renders nothing.</p>
+</div>
+</body>
+</html>
