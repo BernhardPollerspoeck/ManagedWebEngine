@@ -1,5 +1,5 @@
 // The test browser's client: one WebSocket to the server. Text messages are JSON; every binary message is a PNG described by
-// the text message right before it ("frame" or "fullshot").
+// the text message right before it ("frame", "fullshot" or "download").
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -53,7 +53,8 @@
     if (typeof event.data !== 'string') { onBinary(event.data); return; }
     const message = JSON.parse(event.data);
     switch (message.type) {
-      case 'frame': case 'fullshot': state.pendingBinary = message; break;
+      case 'frame': case 'fullshot': case 'download': state.pendingBinary = message; break;
+      case 'download-failed': showError(`Download of ${message.name} failed: ${message.message}`); break;
       case 'navigation': onNavigation(message); break;
       case 'committed': $('address').value = message.url; break;
       case 'history': $('address').value = message.url; $('back').disabled = !message.canBack; $('forward').disabled = !message.canForward; break;
@@ -75,6 +76,8 @@
     const header = state.pendingBinary;
     state.pendingBinary = null;
     if (!header) return;
+    // A download of the page: the server collected it, this browser saves it.
+    if (header.type === 'download') { download(new Blob([blob], { type: header.mime }), header.name); return; }
     const png = new Blob([blob], { type: 'image/png' });
     if (header.type === 'fullshot') { download(png, 'whole-page.png'); $('shot-status').textContent = 'Downloaded.'; return; }
     state.lastFrame = png;

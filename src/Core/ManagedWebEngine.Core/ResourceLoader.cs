@@ -624,6 +624,9 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         ".ico" => "image/x-icon",
         ".svg" => "image/svg+xml",
         ".txt" => "text/plain",
+        // Downloads by their type (#1272).
+        ".zip" => "application/zip",
+        ".pdf" => "application/pdf",
         _ => null,
     };
 }

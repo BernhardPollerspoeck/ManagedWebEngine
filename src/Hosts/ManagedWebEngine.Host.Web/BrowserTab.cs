@@ -35,6 +35,12 @@ internal sealed class BrowserTab
     // them is a popstate, not a load.
     private readonly List<HistoryEntry> _history = [];
     private int _historyIndex = -1;
+
+    // The history before the last navigation that added an entry: back to it when the URL is a download (#1272).
+    private (long Navigation, HistoryEntry[] Entries, int Index, string Url)? _beforeNavigation;
+
+    // The downloads being collected (#1272): the server takes every download and hands it whole to the person's browser.
+    private readonly Dictionary<DownloadId, (DownloadStarted Started, MemoryStream Bytes)> _downloads = [];
     private int _lastDocument;
     private long _navigation;
     private string _url = string.Empty;
@@ -280,6 +286,7 @@ internal sealed class BrowserTab
         NavigationId navigation;
         lock (_lock)
         {
+            _beforeNavigation = addToHistory ? (_navigation + 1, [.. _history], _historyIndex, _url) : null;
             if (addToHistory)
             {
                 _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
@@ -541,6 +548,56 @@ internal sealed class BrowserTab
 
                     await SendAsync(new JsonObject { ["type"] = "committed", ["url"] = committed.Url, ["status"] = committed.HttpStatus },
                         cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case DownloadStarted started:
+                    _downloads[started.Download] = (started, new MemoryStream());
+                    await _engine.SendAsync(new AcceptDownload(_page, started.Download), cancellationToken).ConfigureAwait(false);
+                    await SendAsync(new JsonObject { ["type"] = "download-started", ["name"] = started.SuggestedFileName },
+                        cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case DownloadData data when _downloads.TryGetValue(data.Download, out var collecting):
+                    collecting.Bytes.Write(data.Chunk);
+                    break;
+
+                case DownloadFinished finished when _downloads.Remove(finished.Download, out var collected):
+                    if (finished.Failed)
+                    {
+                        await SendAsync(new JsonObject
+                        {
+                            ["type"] = "download-failed", ["name"] = collected.Started.SuggestedFileName, ["message"] = finished.Reason,
+                        }, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        // The person's browser saves it as a normal download.
+                        await SendWithBinaryAsync(new JsonObject
+                        {
+                            ["type"] = "download", ["name"] = collected.Started.SuggestedFileName, ["mime"] = collected.Started.MimeType,
+                        }, collected.Bytes.ToArray(), cancellationToken).ConfigureAwait(false);
+                    }
+
+                    break;
+
+                case NavigationFailed { Error: NavigationError.Download } download when download.Navigation.Value == current:
+                    // The page and the history stay as they were.
+                    lock (_lock)
+                    {
+                        if (_beforeNavigation is { } before && before.Navigation == current)
+                        {
+                            _history.Clear();
+                            _history.AddRange(before.Entries);
+                            _historyIndex = before.Index;
+                            _url = before.Url;
+                        }
+
+                        _beforeNavigation = null;
+                    }
+
+                    await SendHistoryLengthAsync(cancellationToken).ConfigureAwait(false);
+                    await SendHistoryAsync(cancellationToken).ConfigureAwait(false);
+                    await SendAsync(new JsonObject { ["type"] = "load", ["state"] = "complete" }, cancellationToken).ConfigureAwait(false);
                     break;
 
                 case NavigationFailed failed when failed.Navigation.Value == current:

@@ -277,4 +277,22 @@ public sealed class WebHostTests : IAsyncLifetime
         ["type"] = "pointer", ["action"] = action, ["x"] = x, ["y"] = y, ["button"] = 0, ["buttons"] = action == "down" ? 1 : 0,
         ["modifiers"] = 0,
     };
+
+    [Fact]
+    public async Task A_download_is_collected_by_the_server_and_handed_whole_to_the_browser_while_the_page_stays()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("probe.html"));
+        var start = client.Count;
+        var bytes = Enumerable.Range(0, 100_000).Select(i => (byte)i).ToArray();
+
+        await client.SendAsync(new JsonObject { ["type"] = "navigate", ["url"] = "data:application/zip;base64," + Convert.ToBase64String(bytes) });
+        var download = await client.WaitForTypeAsync("download", start);
+        var history = await client.WaitAsync(m => m.Type == "history" && m.Message["url"]!.GetValue<string>() == Page("probe.html"), start,
+            "the history back on the page");
+
+        Assert.Equal(("download", "application/zip"), (download.Message["name"]!.GetValue<string>(), download.Message["mime"]!.GetValue<string>()));
+        Assert.Equal(bytes, download.Png);
+        Assert.False(history.Message["canBack"]!.GetValue<bool>());
+    }
 }
