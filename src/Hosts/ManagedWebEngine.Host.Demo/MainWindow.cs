@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -17,6 +18,8 @@ namespace ManagedWebEngine.Host.Demo;
 /// A popup of the page (<c>window.open</c>, a <c>target=_blank</c> link, #1270) opens in a new window of its own, sized by the
 /// popup's features, and a script's <c>window.close()</c> closes the window.
 /// A download asks where to save it (the Downloads folder first) and shows a line with its progress and Cancel below the page.
+/// Ctrl+F opens the find bar below the address bar (#1297): the count of the matches ("3 von 12"), up and down (or Enter and
+/// Shift+Enter) move between them, Esc closes the bar and the highlights.
 /// </summary>
 internal sealed class MainWindow : Window
 {
@@ -56,6 +59,12 @@ internal sealed class MainWindow : Window
     private readonly Button _downloadCancel = new() { Content = "Cancel", Margin = new Thickness(4, 0) };
     private readonly Button _downloadClose = new() { Content = "✕", Margin = new Thickness(4, 0) };
     private readonly DockPanel _downloadBar = new() { IsVisible = false, Margin = new Thickness(4) };
+    private readonly TextBox _findText = new() { Width = 260, PlaceholderText = "Auf der Seite suchen", VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _findCount = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0), MinWidth = 70 };
+    private readonly Button _findPrevious = new() { Content = "▲", Width = 36 };
+    private readonly Button _findNext = new() { Content = "▼", Width = 36 };
+    private readonly Button _findClose = new() { Content = "✕", Width = 36, Margin = new Thickness(4, 0, 0, 0) };
+    private readonly DockPanel _findBar = new() { IsVisible = false, Margin = new Thickness(6, 0, 6, 6), LastChildFill = false };
     private WebViewDownload? _download;
 
     public MainWindow(IEngineConnection connection, string? startUrl)
@@ -147,7 +156,43 @@ internal sealed class MainWindow : Window
         _downloadCancel.Click += (_, _) => _download?.Cancel();
         _downloadClose.Click += (_, _) => _downloadBar.IsVisible = _download?.State is WebViewDownloadState.InProgress;
         DockPanel.SetDock(_downloadBar, Dock.Bottom);
-        content.Children.AddRange([toolbar, _loading, _errorBar, _noticeBar, _splitBar, _downloadBar, _pageArea]);
+        // The find bar below the address bar (#1297): Ctrl+F opens it, Enter and Shift+Enter move between the matches, Esc closes it.
+        foreach (var part in new Control[] { _findText, _findCount, _findPrevious, _findNext, _findClose })
+        {
+            DockPanel.SetDock(part, Dock.Left);
+        }
+
+        _findBar.Children.AddRange([_findText, _findCount, _findPrevious, _findNext, _findClose]);
+        _findText.TextChanged += (_, _) => _view.Find(_findText.Text ?? string.Empty);
+        _findText.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                _view.FindNext(forward: !e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            }
+            else if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CloseFindBar();
+            }
+        };
+        _findPrevious.Click += (_, _) => _view.FindNext(forward: false);
+        _findNext.Click += (_, _) => _view.FindNext(forward: true);
+        _findClose.Click += (_, _) => CloseFindBar();
+        _view.FindResultChanged += (_, e) => _findCount.Text = string.IsNullOrEmpty(_findText.Text) ? string.Empty
+            : $"{e.ActiveMatchOrdinal} von {e.Matches}";
+        // Ctrl+F before the page takes the key: the page surface passes every key to the page.
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control)
+            {
+                e.Handled = true;
+                OpenFindBar();
+            }
+        }, RoutingStrategies.Tunnel);
+        DockPanel.SetDock(_findBar, Dock.Top);
+        content.Children.AddRange([toolbar, _findBar, _loading, _errorBar, _noticeBar, _splitBar, _downloadBar, _pageArea]);
         // The script dialogs (#1271) lie over the whole window, so nothing else can be used while the page waits.
         var layers = new Grid();
         layers.Children.AddRange([content, _scriptDialog]);
@@ -416,6 +461,33 @@ internal sealed class MainWindow : Window
     internal ScriptDialog ScriptDialog => _scriptDialog;
 
     /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
+    /// <summary>The find bar (#1297) is open.</summary>
+    internal bool FindBarOpen => _findBar.IsVisible;
+
+    /// <summary>The count of the find bar, for example "3 von 12"; empty without a search text.</summary>
+    internal string FindCount => _findCount.Text ?? string.Empty;
+
+    /// <summary>Opens the find bar (Ctrl+F) with its text selected, so typing starts a new search.</summary>
+    internal void OpenFindBar()
+    {
+        _findBar.IsVisible = true;
+        _findText.Focus();
+        _findText.SelectAll();
+        if (!string.IsNullOrEmpty(_findText.Text))
+        {
+            _view.Find(_findText.Text);
+        }
+    }
+
+    /// <summary>Closes the find bar (Esc) and ends the search with its highlights; the page gets the focus back.</summary>
+    internal void CloseFindBar()
+    {
+        _findBar.IsVisible = false;
+        _findCount.Text = string.Empty;
+        _view.StopFind();
+        _view.Focus();
+    }
+
     internal void ToggleDevTools()
     {
         var open = !_devTools.IsInspectorOpen;

@@ -547,6 +547,28 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task Find_find_next_and_stop_find_go_to_the_engine_and_its_results_are_raised()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+        var results = new List<string>();
+        core.FindResultChanged += (_, e) => results.Add($"{e.ActiveMatchOrdinal} of {e.Matches} {e.FinalUpdate}");
+
+        // Without a search, find next has nothing to look for.
+        core.FindNext();
+        core.Find("Hello", new FindOptions { MatchCase = true });
+        core.FindNext(forward: false);
+        core.StopFind(keepSelection: true);
+        core.FindNext();
+        harness.Pump(() => harness.Engine.Sent.OfType<StopFind>().Any());
+        harness.Deliver(new FindResult(Page, 12, 3, true));
+
+        Assert.Equal<HostMessage>([new Find(Page, "Hello", true, true, false), new Find(Page, "Hello", false, true, true), new StopFind(Page, true)],
+            [.. harness.Engine.Sent.Where(message => message is Find or StopFind)]);
+        Assert.Equal(["3 of 12 True"], results);
+    }
+
+    [Fact]
     public async Task The_accessibility_mirror_fills_only_after_it_is_enabled_and_follows_changes_and_focus()
     {
         await using var harness = CoreHarness.Start();
