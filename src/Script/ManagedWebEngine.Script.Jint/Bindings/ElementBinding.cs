@@ -23,8 +23,15 @@ internal sealed partial class DomBindings
         {
             var wrapper = ThisWrapper(t);
             _ = This<Element>(t);
-            return wrapper.ClassList ??= new DomTokenListWrapper(this, _prototypes["DOMTokenList"], wrapper);
+            return wrapper.ClassList ??= new DomTokenListWrapper(this, _prototypes["DOMTokenList"], wrapper, "class");
         }, (t, value) => This<Element>(t).SetAttribute("class", TypeConverter.ToString(value)));
+        // CSS Shadow Parts 4.1 (#1306): the part attribute as a DOMTokenList; [PutForwards=value].
+        Accessor(element, "part", t =>
+        {
+            var wrapper = ThisWrapper(t);
+            _ = This<Element>(t);
+            return wrapper.Part ??= new DomTokenListWrapper(this, _prototypes["DOMTokenList"], wrapper, "part");
+        }, (t, value) => This<Element>(t).SetAttribute("part", TypeConverter.ToString(value)));
         Accessor(element, "attributes", t =>
         {
             var wrapper = ThisWrapper(t);

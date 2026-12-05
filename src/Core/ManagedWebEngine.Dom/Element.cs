@@ -58,6 +58,9 @@ public class Element : Node
     /// <summary>The split class attribute, interned tokens.</summary>
     public ClassList ClassList => _classList;
 
+    /// <summary>The split part attribute (CSS Shadow Parts 4.1): the names under which the element is a part of its shadow tree.</summary>
+    public ClassList Part => ClassList.Parse(GetAttribute("part"));
+
     public Element? FirstElementChild
     {
         get
@@ -374,6 +377,10 @@ public class Element : Node
                     affectsSubtree = true;
                     break;
                 case AttributeNames.Style:
+                    affectsSubtree = true;
+                    break;
+                // A host's exportparts forwards the parts of its shadow tree to its own tree's ::part() rules (#1306).
+                case "exportparts":
                     affectsSubtree = true;
                     break;
                 // A details element's open attribute decides which children are rendered and its summary's marker.

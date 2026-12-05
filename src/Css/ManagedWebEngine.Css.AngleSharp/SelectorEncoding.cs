@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// <summary>
 /// Hides the selectors AngleSharp.Css drops or mangles from it (#1234): <c>:has()</c> (its serialisation loses the
 /// combinators of the relative selectors), <c>:lang()</c> with several or quoted ranges, <c>:user-valid</c>,
-/// <c>:user-invalid</c> and <c>::placeholder</c> (dropped as unknown). Before AngleSharp parses a selector, each of them becomes a
+/// <c>:user-invalid</c>, <c>::placeholder</c> and <c>::part()</c> (#1306) (dropped as unknown). Before AngleSharp parses a selector, each of them becomes a
 /// class whose name carries the original text in hex (<c>._mwe_…</c>); <see cref="SelectorMapper"/> turns such a class back
 /// into the selector, and <see cref="DecodeText"/> restores the selector text for the inspector.
 /// </summary>
@@ -14,7 +14,7 @@ internal static partial class SelectorEncoding
 {
     private const string Prefix = "_mwe_";
 
-    private static readonly string[] Functional = ["has(", "lang("];
+    private static readonly string[] Functional = ["has(", "lang(", ":part("];
     private static readonly string[] Plain = ["user-valid", "user-invalid", ":placeholder"];
 
     /// <summary>The original pseudo-class or pseudo-element text a class of this encoding stands for, else null.</summary>
@@ -155,7 +155,8 @@ internal static partial class SelectorEncoding
 
     private static bool NeedsEncoding(string text) =>
         text.Contains(":has(", StringComparison.OrdinalIgnoreCase) || text.Contains(":lang(", StringComparison.OrdinalIgnoreCase)
-        || text.Contains(":user-", StringComparison.OrdinalIgnoreCase) || text.Contains("::placeholder", StringComparison.OrdinalIgnoreCase);
+        || text.Contains(":user-", StringComparison.OrdinalIgnoreCase) || text.Contains("::placeholder", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("::part(", StringComparison.OrdinalIgnoreCase);
 
     // The length of the pseudo-class (after its colon) to encode at start, or null.
     private static int? Match(string text, int start)

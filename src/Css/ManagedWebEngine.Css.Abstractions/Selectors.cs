@@ -18,6 +18,16 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
                 specificity = Add(specificity, Add(new Specificity(0, 0, 1), MaxOf(Slotted)));
             }
 
+            if (Part is not null)
+            {
+                // ::part() counts as a pseudo-element, the pseudo-classes after it as pseudo-classes (CSS Shadow Parts 4.1).
+                specificity = Add(specificity, new Specificity(0, 0, 1));
+                foreach (var pseudo in Part.PseudoClasses)
+                {
+                    specificity = Add(specificity, SpecificityOf(pseudo));
+                }
+            }
+
             return PseudoElement == PseudoElement.None ? specificity : specificity with { Types = specificity.Types + 1 };
         }
     }
@@ -36,6 +46,13 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
     /// into a slot the compounds match, if the element matches the argument.
     /// </summary>
     public SelectorList? Slotted { get; init; }
+
+    /// <summary>
+    /// <c>::part(ident+)</c> (CSS Shadow Parts 4.1), null without: the selector then matches an element in the shadow tree of
+    /// a host the compounds match whose part names (after the <c>exportparts</c> mappings along the way) include all names.
+    /// A trailing pseudo-element after it stays in <see cref="PseudoElement"/>.
+    /// </summary>
+    public PartSelector? Part { get; init; }
 
     private static Specificity SpecificityOf(IReadOnlyList<CompoundSelector> compounds)
     {
@@ -87,6 +104,12 @@ public sealed record ComplexSelector(IReadOnlyList<CompoundSelector> Compounds, 
 
     private static Specificity Add(Specificity a, Specificity b) => new(a.Ids + b.Ids, a.Classes + b.Classes, a.Types + b.Types);
 }
+
+/// <summary>
+/// The names of <c>::part()</c> and the pseudo-classes after it, which test the part element itself; structural ones
+/// (tree information) never match there.
+/// </summary>
+public sealed record PartSelector(IReadOnlyList<string> Names, IReadOnlyList<PseudoClassSelector> PseudoClasses);
 
 public sealed record CompoundSelector(IReadOnlyList<SimpleSelector> Simple);
 

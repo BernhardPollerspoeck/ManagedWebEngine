@@ -290,8 +290,174 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             slottedRules.MatchSlotted(element, slot, slotRoot.Host, matched);
         }
 
+        if (element.ContainingShadowRoot is { } partRoot)
+        {
+            MatchParts(element, partRoot, scope, context, matched);
+        }
+
         return matched;
     }
+
+    // The ::part() rules matching an element of a shadow tree (CSS Shadow Parts 4.1): :host::part() of its own tree, then
+    // the rules of each tree further out, with the part names mapped through the exportparts of each host on the way. The
+    // further out a rule's tree, the more outer its cascade context: its normal declarations win over the inner trees',
+    // its important ones lose.
+    private void MatchParts(Element element, ShadowRoot root, StyleScope scope, StyleContext context, List<MatchedRule> matched)
+    {
+        var names = PartNames(element);
+        if (names.Count == 0)
+        {
+            return;
+        }
+
+        var documentScope = scope;
+        while (documentScope.Outer is { } outer)
+        {
+            documentScope = outer;
+        }
+
+        var host = root.Host;
+        if (ShadowRulesOf(root, context.Environment) is { HasPartRules: true } own)
+        {
+            own.MatchPart(element, host, host, names, 0, matched);
+        }
+
+        for (var depth = 1; ; depth++)
+        {
+            var outerRoot = host.ContainingShadowRoot;
+            var rules = outerRoot is null ? documentScope.Rules : ShadowRulesOf(outerRoot, context.Environment);
+            if (rules is { HasPartRules: true })
+            {
+                rules.MatchPart(element, host, outerRoot?.Host, names, -depth, matched);
+            }
+
+            if (outerRoot is null)
+            {
+                return;
+            }
+
+            names = ForwardParts(names, host);
+            if (names.Count == 0)
+            {
+                return;
+            }
+
+            host = outerRoot.Host;
+        }
+    }
+
+    // The part names of an element as its own tree sees them: its part attribute, and the pseudo-elements its exportparts
+    // attribute exposes (exportparts="::before: label").
+    private static List<(PseudoElement Target, HashSet<string> Names)> PartNames(Element element)
+    {
+        var result = new List<(PseudoElement, HashSet<string>)>();
+        if (element.Part.Count > 0)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < element.Part.Count; i++)
+            {
+                names.Add(element.Part[i]);
+            }
+
+            result.Add((PseudoElement.None, names));
+        }
+
+        if (element.GetAttribute("exportparts") is { } exportParts)
+        {
+            foreach (var (inner, outer) in PartMappings(exportParts))
+            {
+                if (!inner.StartsWith("::", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                PseudoElement? target = inner[2..].ToLowerInvariant() switch
+                {
+                    "before" => PseudoElement.Before,
+                    "after" => PseudoElement.After,
+                    "placeholder" => PseudoElement.Placeholder,
+                    "marker" => PseudoElement.Marker,
+                    "selection" => PseudoElement.Selection,
+                    "backdrop" => PseudoElement.Backdrop,
+                    _ => null,
+                };
+                if (target is { } pseudo)
+                {
+                    var index = result.FindIndex(r => r.Item1 == pseudo);
+                    if (index < 0)
+                    {
+                        result.Add((pseudo, new HashSet<string>(StringComparer.Ordinal)));
+                        index = result.Count - 1;
+                    }
+
+                    result[index].Item2.Add(outer);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    // The part names one tree further out: the names the host's exportparts attribute maps the inner names to.
+    private static List<(PseudoElement Target, HashSet<string> Names)> ForwardParts(List<(PseudoElement Target, HashSet<string> Names)> names, Element host)
+    {
+        var result = new List<(PseudoElement, HashSet<string>)>();
+        if (host.GetAttribute("exportparts") is not { } exportParts)
+        {
+            return result;
+        }
+
+        var mappings = PartMappings(exportParts);
+        foreach (var (target, inner) in names)
+        {
+            var outer = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (from, to) in mappings)
+            {
+                if (inner.Contains(from))
+                {
+                    outer.Add(to);
+                }
+            }
+
+            if (outer.Count > 0)
+            {
+                result.Add((target, outer));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The mappings of an exportparts attribute (CSS Shadow Parts 4.2): a comma-separated list of <c>name</c> (kept as it is),
+    /// <c>inner: outer</c> and <c>::pseudo-element: outer</c>; an invalid entry is left out.
+    /// </summary>
+    internal static List<(string Inner, string Outer)> PartMappings(string value)
+    {
+        var result = new List<(string, string)>();
+        foreach (var entry in value.Split(','))
+        {
+            var text = entry.Trim(' ', '\t', '\n', '\r', '\f');
+            var pseudo = text.StartsWith("::", StringComparison.Ordinal);
+            var colon = text.IndexOf(':', pseudo ? 2 : 0);
+            var inner = (colon < 0 ? text : text[..colon]).Trim(' ', '\t', '\n', '\r', '\f');
+            var outer = colon < 0 ? inner : text[(colon + 1)..].Trim(' ', '\t', '\n', '\r', '\f');
+            if (pseudo ? colon < 0 || !IsPartName(inner[2..]) : !IsPartName(inner))
+            {
+                continue;
+            }
+
+            if (IsPartName(outer))
+            {
+                result.Add((inner, outer));
+            }
+        }
+
+        return result;
+    }
+
+    private static bool IsPartName(string name) =>
+        name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' || c > 0x7F);
 
     // The DOM's dirty flags are coarse (design 2.6), so the engine is conservative itself: a dirty element is recomputed
     // with its whole subtree (attribute selectors with descendant or child combinators), and every following sibling with
@@ -753,7 +919,10 @@ internal sealed record StyleContext(StyleEnvironment Environment, Element? Root)
 /// </summary>
 internal sealed record StyleScope(RuleSet Rules, RuleSet? UserAgent, ShadowRoot? Root, StyleScope? Outer)
 {
-    public ElementState SubjectStates => Rules.SubjectStates | (UserAgent?.SubjectStates ?? ElementState.None);
+    public ElementState SubjectStates => Rules.SubjectStates | Rules.PartStates | (UserAgent?.SubjectStates ?? ElementState.None) | OuterPartStates;
+
+    // The states the ::part() rules of the trees further out test on the elements of this one (#1306).
+    private ElementState OuterPartStates => Outer is { } outer ? outer.Rules.PartStates | outer.OuterPartStates : ElementState.None;
 
     public ElementState AncestorStates => Rules.AncestorStates | (UserAgent?.AncestorStates ?? ElementState.None);
 

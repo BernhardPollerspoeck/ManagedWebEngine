@@ -99,15 +99,18 @@ internal sealed partial class DomBindings
 
         var tokens = Interface("DOMTokenList", null);
         Accessor(tokens, "length", t => This<DomTokenListWrapper>(t, "DOMTokenList").Length);
-        Accessor(tokens, "value", t => This<DomTokenListWrapper>(t, "DOMTokenList").Owner.GetAttribute("class") ?? string.Empty,
-            (t, value) => This<DomTokenListWrapper>(t, "DOMTokenList").Owner.SetAttribute("class", TypeConverter.ToString(value)));
-        Method(tokens, "toString", 0, (t, _) => This<DomTokenListWrapper>(t, "DOMTokenList").Owner.GetAttribute("class") ?? string.Empty);
+        Accessor(tokens, "value", t => TokenValue(This<DomTokenListWrapper>(t, "DOMTokenList")), (t, value) =>
+        {
+            var list = This<DomTokenListWrapper>(t, "DOMTokenList");
+            list.Owner.SetAttribute(list.AttributeName, TypeConverter.ToString(value));
+        });
+        Method(tokens, "toString", 0, (t, _) => TokenValue(This<DomTokenListWrapper>(t, "DOMTokenList")));
         Method(tokens, "item", 1, (t, args) => This<DomTokenListWrapper>(t, "DOMTokenList").Item(Index(args)) ?? JsValue.Null);
         Method(tokens, "contains", 1, (t, args) =>
-            This<DomTokenListWrapper>(t, "DOMTokenList").Owner.ClassList.Contains(Text(args, 0, "contains")));
+            This<DomTokenListWrapper>(t, "DOMTokenList").Tokens.Contains(Text(args, 0, "contains")));
         Method(tokens, "add", 0, (t, args) =>
         {
-            var owner = This<DomTokenListWrapper>(t, "DOMTokenList").Owner;
+            var owner = This<DomTokenListWrapper>(t, "DOMTokenList");
             var added = ValidTokens(args);
             var list = Tokens(owner);
             list.AddRange(added.Where(token => !list.Contains(token)).Distinct());
@@ -116,7 +119,7 @@ internal sealed partial class DomBindings
         });
         Method(tokens, "remove", 0, (t, args) =>
         {
-            var owner = This<DomTokenListWrapper>(t, "DOMTokenList").Owner;
+            var owner = This<DomTokenListWrapper>(t, "DOMTokenList");
             var removed = ValidTokens(args);
             var list = Tokens(owner);
             list.RemoveAll(removed.Contains);
@@ -125,7 +128,7 @@ internal sealed partial class DomBindings
         });
         Method(tokens, "toggle", 1, (t, args) =>
         {
-            var owner = This<DomTokenListWrapper>(t, "DOMTokenList").Owner;
+            var owner = This<DomTokenListWrapper>(t, "DOMTokenList");
             var token = ValidTokens(args.Length > 0 ? [args[0]] : [JsValue.Undefined])[0];
             var hasForce = args.Length > 1 && !args[1].IsUndefined();
             var force = hasForce && TypeConverter.ToBoolean(args[1]);
@@ -153,7 +156,7 @@ internal sealed partial class DomBindings
         });
         Method(tokens, "replace", 2, (t, args) =>
         {
-            var owner = This<DomTokenListWrapper>(t, "DOMTokenList").Owner;
+            var owner = This<DomTokenListWrapper>(t, "DOMTokenList");
             var pair = ValidTokens([args.Length > 0 ? args[0] : JsValue.Undefined, args.Length > 1 ? args[1] : JsValue.Undefined]);
             var list = Tokens(owner);
             var index = list.IndexOf(pair[0]);
@@ -262,25 +265,28 @@ internal sealed partial class DomBindings
         return tokens;
     }
 
-    private static List<string> Tokens(Element element)
+    private static List<string> Tokens(DomTokenListWrapper wrapper)
     {
-        var list = new List<string>(element.ClassList.Count);
-        for (var i = 0; i < element.ClassList.Count; i++)
+        var tokens = wrapper.Tokens;
+        var list = new List<string>(tokens.Count);
+        for (var i = 0; i < tokens.Count; i++)
         {
-            list.Add(element.ClassList[i]);
+            list.Add(tokens[i]);
         }
 
         return list;
     }
 
-    /// <summary>The DOMTokenList update steps: no class attribute and no tokens leaves the element without one.</summary>
-    private static void SetTokens(Element element, List<string> tokens)
+    /// <summary>The DOMTokenList update steps: no attribute and no tokens leaves the element without one.</summary>
+    private static void SetTokens(DomTokenListWrapper wrapper, List<string> tokens)
     {
-        if (!element.HasAttribute("class") && tokens.Count == 0)
+        if (!wrapper.Owner.HasAttribute(wrapper.AttributeName) && tokens.Count == 0)
         {
             return;
         }
 
-        element.SetAttribute("class", string.Join(' ', tokens));
+        wrapper.Owner.SetAttribute(wrapper.AttributeName, string.Join(' ', tokens));
     }
+
+    private static string TokenValue(DomTokenListWrapper wrapper) => wrapper.Owner.GetAttribute(wrapper.AttributeName) ?? string.Empty;
 }

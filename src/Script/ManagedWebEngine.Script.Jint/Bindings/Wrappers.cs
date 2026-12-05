@@ -72,6 +72,8 @@ internal sealed class NodeWrapper : TargetWrapper
 
     public DomTokenListWrapper? ClassList { get; set; }
 
+    public DomTokenListWrapper? Part { get; set; }
+
     public NamedNodeMapWrapper? Attributes { get; set; }
 
     public StyleDeclarationWrapper? Style { get; set; }
@@ -337,13 +339,22 @@ internal sealed class AttrWrapper : ObjectInstance
     public Dom.Attribute Attribute { get; set; }
 }
 
-/// <summary>The DOMTokenList of an element's class attribute (classList), live.</summary>
-internal sealed class DomTokenListWrapper(DomBindings bindings, ObjectInstance prototype, NodeWrapper element) : ListWrapper(bindings, prototype)
+/// <summary>The DOMTokenList of an element's class attribute (classList) or part attribute (part, #1306), live.</summary>
+internal sealed class DomTokenListWrapper(DomBindings bindings, ObjectInstance prototype, NodeWrapper element, string attributeName) : ListWrapper(bindings, prototype)
 {
     public Element Owner => (Element)element.Node;
 
-    public override int Length => Owner.ClassList.Count;
+    /// <summary>The attribute the list reflects: class or part.</summary>
+    public string AttributeName => attributeName;
 
-    public override JsValue? Item(int index) =>
-        index >= 0 && index < Owner.ClassList.Count ? new JsString(Owner.ClassList[index]) : null;
+    /// <summary>The attribute's tokens.</summary>
+    public ClassList Tokens => attributeName == "class" ? Owner.ClassList : Owner.Part;
+
+    public override int Length => Tokens.Count;
+
+    public override JsValue? Item(int index)
+    {
+        var tokens = Tokens;
+        return index >= 0 && index < tokens.Count ? new JsString(tokens[index]) : null;
+    }
 }
