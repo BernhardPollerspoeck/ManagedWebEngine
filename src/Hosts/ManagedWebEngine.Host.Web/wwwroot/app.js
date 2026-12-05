@@ -67,6 +67,7 @@
       case 'source': $('source').textContent = message.html; break;
       case 'fault': showError('Engine fault: ' + message.message); break;
       case 'crashed': showCrash(message); break;
+      case 'pages': showPages(message); break;
       case 'fullshot-failed': $('shot-status').textContent = 'Failed: ' + message.message; break;
     }
   });
@@ -125,6 +126,21 @@
     $('crash-title').textContent = message.reason === 'unresponsive' ? 'This page is not responding' : 'This page crashed';
     $('crash-text').textContent = message.message + ' Reload starts the page again.';
     $('crash').hidden = false;
+  }
+
+  // The pages of the session (#1270): the tab's page and its popups; a popup is shown when it opens and leaves the list when
+  // it closes itself. One button per page switches to it.
+  function showPages(message) {
+    const bar = $('pages');
+    bar.hidden = message.pages.length < 2;
+    bar.replaceChildren(...message.pages.map((page, index) => {
+      const button = document.createElement('button');
+      button.textContent = page.title || page.url || (index === 0 ? 'Page' : 'Popup');
+      button.title = page.url;
+      button.className = page.page === message.shown ? 'active' : '';
+      button.onclick = () => { send({ type: 'switch', page: page.page }); canvas.focus(); };
+      return button;
+    }));
   }
 
   function showError(text) { $('error-text').textContent = text; $('error').hidden = false; }

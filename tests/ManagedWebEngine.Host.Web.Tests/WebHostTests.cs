@@ -132,6 +132,43 @@ public sealed class WebHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_popup_becomes_a_second_page_of_the_session_and_closes_itself()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        var opener = await client.NavigateAsync(Page("opener.html"));
+        PngReader.Read(opener.Png!).AssertColor(50, 50, 255, 0, 0);
+        var start = client.Count;
+
+        // A target=_blank link: a second page, shown at once, with its own frame.
+        await client.SendAsync(Pointer("down", 100, 100));
+        await client.SendAsync(Pointer("up", 100, 100));
+        var pages = await client.WaitAsync(m => m.Type == "pages" && m.Message["pages"]!.AsArray().Count == 2, start);
+        var root = pages.Message["pages"]![0]!["page"]!.GetValue<int>();
+        var popup = pages.Message["pages"]![1]!["page"]!.GetValue<int>();
+        Assert.Equal(popup, pages.Message["shown"]!.GetValue<int>());
+        var popupFrame = await client.WaitAsync(m => m.Type == "frame" && PngReader.Read(m.Png!).Pixel(50, 50) == (0, 0, 255, 255), pages.Index);
+        Assert.Equal(2, _server.PageCount);
+
+        // The switcher shows the first page again (its last frame), and the popup.
+        var before = client.Count;
+        await client.SendAsync(new JsonObject { ["type"] = "switch", ["page"] = root });
+        await client.WaitAsync(m => m.Type == "frame" && PngReader.Read(m.Png!).Pixel(50, 50) == (255, 0, 0, 255), before);
+        before = client.Count;
+        await client.SendAsync(new JsonObject { ["type"] = "switch", ["page"] = popup });
+        await client.WaitAsync(m => m.Type == "frame" && PngReader.Read(m.Png!).Pixel(50, 50) == (0, 0, 255, 255), before);
+
+        // A click makes the popup call window.close(): its page closes and the client shows the first page.
+        before = client.Count;
+        await client.SendAsync(Pointer("down", 100, 100));
+        await client.SendAsync(Pointer("up", 100, 100));
+        var closed = await client.WaitAsync(m => m.Type == "pages" && m.Message["pages"]!.AsArray().Count == 1, before);
+        Assert.Equal(root, closed.Message["shown"]!.GetValue<int>());
+        await client.WaitAsync(m => m.Type == "frame" && PngReader.Read(m.Png!).Pixel(50, 50) == (255, 0, 0, 255), closed.Index);
+        Assert.Equal(1, _server.PageCount);
+        Assert.True(popupFrame.Index > pages.Index);
+    }
+
+    [Fact]
     public async Task Push_state_follows_in_the_address_and_back_and_forward_send_popstate_without_a_load()
     {
         await using var client = await WebHostClient.ConnectAsync(_server.Port);

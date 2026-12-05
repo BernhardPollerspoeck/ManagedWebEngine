@@ -14,18 +14,26 @@ public sealed class WebViewCore
 
     public const double MaxZoomFactor = 5;
 
+    // The page ids of popups (#1270): unique in the process, far above the ids hosts pick for their own pages.
+    private static int s_lastPopupPage = 1 << 30;
+
     private readonly NavigationHistory _history = new();
     private SynchronizationContext? _context;
     private IEngineConnection? _connection;
     private PageId _page = new(1);
     private long _nextNavigation;
     private NavigationId _currentNavigation;
-    private string? _pendingUrl;
+    private (string Url, string? Method, byte[]? Body, string? ContentType)? _pendingNavigation;
+    private readonly List<WebViewCore> _popups = [];
+    private WebViewCore? _openerCore;
+    private (PageId Page, long Request)? _opener;
+    private bool _pageClosed;
     private (int Width, int Height, float Scale) _reportedViewport;
     private (double Width, double Height, double Scale) _view = (0, 0, 1);
     private float _documentHeight;
     private double? _pendingScrollRatio;
-    private CancellationTokenSource? _reading;
+    private Reader? _reading;
+    private bool _followingUserAgentMasks;
     private double _zoomFactor = 1;
     private bool _accessibilityEnabled;
     private long _nextAccessibilityRequest;
@@ -74,6 +82,18 @@ public sealed class WebViewCore
 
     /// <summary>The page left the masked site, or the site left the mask list: it sends the own identity again (#1275).</summary>
     public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskEnded;
+
+    /// <summary>
+    /// The page asks for a new window (#1270). A handler sets <see cref="WebViewNewWindowRequestedEventArgs.NewWindow"/> to the
+    /// core of a new view to open it; without one the request is declined (as blocked).
+    /// </summary>
+    public event EventHandler<WebViewNewWindowRequestedEventArgs>? NewWindowRequested;
+
+    /// <summary>
+    /// A script of the page closed its window (<c>window.close()</c>, #1270): the host closes the window that shows the view and
+    /// calls <see cref="ClosePage"/>.
+    /// </summary>
+    public event EventHandler? WindowCloseRequested;
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
@@ -229,7 +249,7 @@ public sealed class WebViewCore
                 return;
             }
 
-            if (_reading is not null)
+            if (_followingUserAgentMasks)
             {
                 _userAgentMasks.Changed -= OnUserAgentMasksChanged;
                 value.Changed += OnUserAgentMasksChanged;
@@ -273,30 +293,71 @@ public sealed class WebViewCore
     /// <summary>The last frame message shown.</summary>
     internal FrameReady? LastFrame { get; private set; }
 
-    /// <summary>Starts reading the connection's messages (the wrapper calls it when the view is shown).</summary>
+    /// <summary>
+    /// Starts reading the connection's messages (the wrapper calls it when the view is shown). A popup's core does not read:
+    /// the core that opened it passes it its page's messages.
+    /// </summary>
     public void StartReading()
     {
         _context ??= SynchronizationContext.Current;
-        if (_reading is null && _connection is { } connection)
+        // A shown view follows the mask list (#1275), also a popup's (#1270), which reads nothing itself.
+        if (!_followingUserAgentMasks && !_pageClosed && _connection is not null)
         {
-            _reading = new CancellationTokenSource();
+            _followingUserAgentMasks = true;
             _userAgentMasks.Changed += OnUserAgentMasksChanged;
             // The list may have changed while the view did not follow it.
             SendUserAgentMasks();
-            _ = ReadAsync(connection, _reading.Token);
+        }
+
+        if (_reading is null && _openerCore is null && !_pageClosed && _connection is { } connection)
+        {
+            _reading = new Reader(new CancellationTokenSource(), this);
+            _ = ReadAsync(connection, _reading);
         }
     }
 
-    /// <summary>Stops reading the connection's messages (the wrapper calls it when the view is hidden or closed).</summary>
+    /// <summary>
+    /// Stops reading the connection's messages (the wrapper calls it when the view is hidden or closed). While popups of the
+    /// view are open the reading goes on (#1270): the first popup takes it over and passes the messages on to the others, and
+    /// to this view as long as its page is open.
+    /// </summary>
     public void StopReading()
     {
-        if (_reading is not null)
+        if (_followingUserAgentMasks)
         {
+            _followingUserAgentMasks = false;
             _userAgentMasks.Changed -= OnUserAgentMasksChanged;
         }
 
-        _reading?.Cancel();
+        if (_reading is not { } reader)
+        {
+            return;
+        }
         _reading = null;
+        if (_popups.Count == 0)
+        {
+            reader.Stop.Cancel();
+            return;
+        }
+
+        var heir = _popups[0];
+        _popups.RemoveAt(0);
+        heir._openerCore = null;
+        foreach (var popup in _popups)
+        {
+            popup._openerCore = heir;
+            heir._popups.Add(popup);
+        }
+
+        _popups.Clear();
+        if (!_pageClosed)
+        {
+            _openerCore = heir;
+            heir._popups.Add(this);
+        }
+
+        reader.Root = heir;
+        heir._reading = reader;
     }
 
     /// <summary>
@@ -442,11 +503,47 @@ public sealed class WebViewCore
             Math.Max(0, node.Height * zoom));
     }
 
+    /// <summary>
+    /// Closes the view's page in the engine (<see cref="ClosePage"/>; a popup's opener sees it closed). The host calls it when
+    /// it closes the window of a popup, for example after <see cref="WindowCloseRequested"/>.
+    /// </summary>
+    public void ClosePage()
+    {
+        if (IsPageCreated && !_pageClosed)
+        {
+            Send(new Host.ClosePage(_page));
+        }
+
+        // The view stays without a page: no new page, no reading. Its own popups stay reachable: the reading goes to the first
+        // of them (StopReading), or their messages come through this view's opener from now on.
+        _pageClosed = true;
+        StopReading();
+        if (_openerCore is { } opener)
+        {
+            opener._popups.Remove(this);
+            foreach (var popup in _popups)
+            {
+                popup._openerCore = opener;
+                opener._popups.Add(popup);
+            }
+
+            _popups.Clear();
+        }
+
+        _openerCore = null;
+    }
+
     /// <summary>Handles one message of the engine (the read loop calls it on the core's synchronisation context).</summary>
     internal async Task HandleAsync(EngineMessage message)
     {
         if (message.Page != _page)
         {
+            // A popup's page (#1270): its core reads nothing itself.
+            foreach (var popup in _popups.ToArray())
+            {
+                await popup.HandleAsync(message);
+            }
+
             return;
         }
 
@@ -608,6 +705,23 @@ public sealed class WebViewCore
                 Go(traversal.Delta);
                 break;
 
+            case Host.NewWindowRequested request:
+                var windowArgs = new WebViewNewWindowRequestedEventArgs(request.Url, request.Name, request.Features, request.NoOpener,
+                    request.UserGesture);
+                NewWindowRequested?.Invoke(this, windowArgs);
+                if (windowArgs.NewWindow is not { } popup || popup == this || _connection is null)
+                {
+                    Send(new DeclineNewWindow(_page, request.RequestId));
+                    break;
+                }
+
+                popup.OpenAsPopup(this, request);
+                break;
+
+            case Host.WindowCloseRequested:
+                WindowCloseRequested?.Invoke(this, EventArgs.Empty);
+                break;
+
             case FormSubmitted form:
                 // A submitted form: a new history entry, loaded with the form's method and body (the engine resends a POST on reload).
                 _history.Push(form.Url);
@@ -642,6 +756,23 @@ public sealed class WebViewCore
                 Error?.Invoke(this, new WebViewErrorEventArgs($"The engine reported an error: {fault.Message}", null));
                 break;
         }
+    }
+
+    /// <summary>
+    /// This core becomes the popup <paramref name="opener"/> asked for: a page of its own on the opener's connection, created
+    /// with the opener and request id, navigated to the request's URL (with a form's method and body) as a new history entry.
+    /// </summary>
+    private void OpenAsPopup(WebViewCore opener, Host.NewWindowRequested request)
+    {
+        _connection = opener._connection;
+        _page = new PageId(Interlocked.Increment(ref s_lastPopupPage));
+        _openerCore = opener;
+        _opener = (opener._page, request.RequestId);
+        _context ??= opener._context;
+        opener._popups.Add(this);
+        _history.Push(request.Url);
+        OnHistoryChanged();
+        SendNavigate(request.Url, request.Method, request.Body, request.ContentType);
     }
 
     /// <summary>
@@ -698,21 +829,31 @@ public sealed class WebViewCore
         }
     }
 
-    private async Task ReadAsync(IEngineConnection connection, CancellationToken cancellationToken)
+    /// <summary>The read loop of a connection and the core it hands every message to (it moves to a popup, see <see cref="StopReading"/>).</summary>
+    private sealed class Reader(CancellationTokenSource stop, WebViewCore root)
     {
+        public CancellationTokenSource Stop { get; } = stop;
+
+        public WebViewCore Root { get; set; } = root;
+    }
+
+    private static async Task ReadAsync(IEngineConnection connection, Reader reader)
+    {
+        var cancellationToken = reader.Stop.Token;
         try
         {
             await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
             {
-                await OnContextAsync(async () =>
+                var root = reader.Root;
+                await root.OnContextAsync(async () =>
                 {
                     try
                     {
-                        await HandleAsync(message);
+                        await root.HandleAsync(message);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
-                        RaiseError($"Handling {message.GetType().Name} failed: {exception.Message}", exception);
+                        root.RaiseError($"Handling {message.GetType().Name} failed: {exception.Message}", exception);
                     }
                 });
             }
@@ -722,9 +863,10 @@ public sealed class WebViewCore
         }
         catch (Exception exception)
         {
-            await OnContextAsync(() =>
+            var root = reader.Root;
+            await root.OnContextAsync(() =>
             {
-                RaiseError($"Reading the engine's messages failed: {exception.Message}", exception);
+                root.RaiseError($"Reading the engine's messages failed: {exception.Message}", exception);
                 return Task.CompletedTask;
             });
         }
@@ -764,7 +906,7 @@ public sealed class WebViewCore
         var width = (int)Math.Ceiling(_view.Width * scale);
         var height = (int)Math.Ceiling(_view.Height * scale);
         var viewport = (width, height, (float)(scale * _zoomFactor));
-        if (_connection is null || width <= 0 || height <= 0 || viewport == _reportedViewport)
+        if (_connection is null || _pageClosed || width <= 0 || height <= 0 || viewport == _reportedViewport)
         {
             return;
         }
@@ -777,7 +919,7 @@ public sealed class WebViewCore
         }
 
         IsPageCreated = true;
-        Send(new CreatePage(_page, width, height, viewport.Item3));
+        Send(new CreatePage(_page, width, height, viewport.Item3, null, _opener?.Page, _opener?.Request));
         SendHistoryLength();
         SendUserAgentMasks();
         if (_userAgentMaskTest)
@@ -790,10 +932,10 @@ public sealed class WebViewCore
             RequestAccessibilityTree();
         }
 
-        if (_pendingUrl is { } pending)
+        if (_pendingNavigation is { } pending)
         {
-            _pendingUrl = null;
-            SendNavigate(pending);
+            _pendingNavigation = null;
+            SendNavigate(pending.Url, pending.Method, pending.Body, pending.ContentType);
         }
     }
 
@@ -802,7 +944,7 @@ public sealed class WebViewCore
         SetSource(url);
         if (!IsPageCreated)
         {
-            _pendingUrl = url;
+            _pendingNavigation = (url, method, body, contentType);
             return;
         }
 

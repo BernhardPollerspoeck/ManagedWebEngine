@@ -315,6 +315,9 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>The scripts of the current document; null while it has no realm (no scripts and no event handler attributes).</summary>
     internal ScriptRunner? Scripts => _scripts;
 
+    /// <summary>A frame's <c>window.name</c> (#1270); the top-level context's name lives in the page's window.</summary>
+    internal string Name { get; set; } = string.Empty;
+
     /// <summary>
     /// The scripts of the current document, created now if it has no realm yet (a tool evaluates in a page without
     /// scripts, or the page has init scripts); null without a document, without a script engine or with scripts off.

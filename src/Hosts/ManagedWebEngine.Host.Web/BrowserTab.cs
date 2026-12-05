@@ -43,6 +43,18 @@ internal sealed class BrowserTab
     private int _height;
     private float _scale;
     private long _nextRequest;
+    private string _title = string.Empty;
+    private (JsonObject Header, byte[] Png)? _lastFrame;
+
+    // Popups (#1270): every page of the session is a tab object on the session's socket; the first one (the root) reads the
+    // socket, keeps the list of pages and which one the client shows. Only the shown page talks to the client; a page that is
+    // switched to resends its address, history, title and last frame.
+    private readonly BrowserTab _root;
+    private readonly (PageId Page, long Request)? _opener;
+    private readonly List<BrowserTab> _pages = [];
+    private BrowserTab? _shown;
+    private (double Width, double Height, double Dpr, double Zoom)? _viewport;
+    private CancellationToken _running;
 
     public BrowserTab(IEngineConnection engine, PageId page, WebSocket socket, string startPage)
     {
@@ -50,6 +62,50 @@ internal sealed class BrowserTab
         _page = page;
         _socket = socket;
         _startPage = startPage;
+        _root = this;
+        _pages.Add(this);
+        _shown = this;
+    }
+
+    private BrowserTab(BrowserTab root, PageId page, (PageId Page, long Request) opener)
+        : this(root._engine, page, root._socket, root._startPage)
+    {
+        _root = root;
+        _opener = opener;
+        _pages.Clear();
+        _shown = null;
+    }
+
+    /// <summary>The page ids of the server for popups; the server registers each popup's page so its messages reach it.</summary>
+    public Func<PageId>? NextPage { get; init; }
+
+    public Action<PageId, BrowserTab>? Register { get; init; }
+
+    public Action<PageId>? Unregister { get; init; }
+
+    public PageId Page => _page;
+
+    /// <summary>The ids of the session's pages (the first one and its popups), in the order they opened.</summary>
+    public IReadOnlyList<PageId> Pages
+    {
+        get
+        {
+            lock (_root._lock)
+            {
+                return [.. _root._pages.Select(tab => tab._page)];
+            }
+        }
+    }
+
+    private bool IsShown
+    {
+        get
+        {
+            lock (_root._lock)
+            {
+                return _root._shown == this;
+            }
+        }
     }
 
     /// <summary>A message of the engine for this page, or its <see cref="RenderTimings"/>; kept in order for the tab.</summary>
@@ -65,6 +121,7 @@ internal sealed class BrowserTab
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
+        _running = linked.Token;
         var output = Task.Run(() => DeliverAsync(linked.Token), CancellationToken.None);
         try
         {
@@ -86,9 +143,25 @@ internal sealed class BrowserTab
         }
     }
 
-    /// <summary>Closes the page: frames still queued are released first.</summary>
+    /// <summary>Closes the page, and the session's popups with the root: frames still queued are released first.</summary>
     public async Task CloseAsync()
     {
+        if (_root == this)
+        {
+            BrowserTab[] popups;
+            lock (_lock)
+            {
+                popups = [.. _pages.Where(tab => tab != this)];
+                _pages.RemoveAll(tab => tab != this);
+            }
+
+            foreach (var popup in popups)
+            {
+                await popup.CloseAsync().ConfigureAwait(false);
+                Unregister?.Invoke(popup._page);
+            }
+        }
+
         _inbox.Writer.TryComplete();
         while (_inbox.Reader.TryRead(out var message))
         {
@@ -142,11 +215,173 @@ internal sealed class BrowserTab
 
                 if (command is not null)
                 {
-                    await HandleCommandAsync(command, cancellationToken).ConfigureAwait(false);
+                    await DispatchCommandAsync(command, cancellationToken).ConfigureAwait(false);
                 }
             }
 
             message.SetLength(0);
+        }
+    }
+
+    /// <summary>
+    /// The root's commands: the viewport goes to every page of the session, "switch" shows another page, everything else goes
+    /// to the shown page.
+    /// </summary>
+    private async Task DispatchCommandAsync(JsonObject command, CancellationToken cancellationToken)
+    {
+        switch (Text(command, "type"))
+        {
+            case "viewport":
+                _viewport = (Number(command, "width"), Number(command, "height"), Number(command, "dpr", 1), Number(command, "zoom", 1));
+                foreach (var tab in PagesOfSession())
+                {
+                    await tab.HandleCommandAsync(command, cancellationToken).ConfigureAwait(false);
+                }
+
+                break;
+
+            case "switch":
+                var page = (int)Number(command, "page");
+                BrowserTab? target;
+                lock (_lock)
+                {
+                    target = _pages.FirstOrDefault(tab => tab._page.Value == page);
+                    if (target is not null)
+                    {
+                        _shown = target;
+                    }
+                }
+
+                if (target is not null)
+                {
+                    await target.ShowAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                break;
+
+            default:
+                BrowserTab shown;
+                lock (_lock)
+                {
+                    shown = _shown ?? this;
+                }
+
+                await shown.HandleCommandAsync(command, cancellationToken).ConfigureAwait(false);
+                break;
+        }
+    }
+
+    private BrowserTab[] PagesOfSession()
+    {
+        lock (_root._lock)
+        {
+            return [.. _root._pages];
+        }
+    }
+
+    /// <summary>The client shows this page now: the list of pages, its address, history, title and last frame.</summary>
+    private async Task ShowAsync(CancellationToken cancellationToken)
+    {
+        await _root.SendPagesAsync(cancellationToken).ConfigureAwait(false);
+        await SendHistoryAsync(cancellationToken).ConfigureAwait(false);
+        string title;
+        (JsonObject Header, byte[] Png)? frame;
+        lock (_lock)
+        {
+            title = _title;
+            frame = _lastFrame;
+        }
+
+        await SendAsync(new JsonObject { ["type"] = "title", ["title"] = title }, cancellationToken).ConfigureAwait(false);
+        if (frame is { } last)
+        {
+            await SendWithBinaryAsync((JsonObject)last.Header.DeepClone(), last.Png, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The session's pages for the client's page switcher, and the shown one (root only).</summary>
+    private Task SendPagesAsync(CancellationToken cancellationToken)
+    {
+        JsonArray pages;
+        int shown;
+        lock (_lock)
+        {
+            pages = [.. _pages.Select(tab =>
+            {
+                lock (tab._lock)
+                {
+                    return (JsonNode)new JsonObject { ["page"] = tab._page.Value, ["title"] = tab._title, ["url"] = tab._url };
+                }
+            })];
+            shown = (_shown ?? this)._page.Value;
+        }
+
+        return SendToClientAsync(new JsonObject { ["type"] = "pages", ["pages"] = pages, ["shown"] = shown }, cancellationToken);
+    }
+
+    /// <summary>
+    /// A page of the session asks for a new window (#1270): a new page of the session, created with its opener, shown at once
+    /// and navigated to the URL (with a form's method and body).
+    /// </summary>
+    private async Task OpenPopupAsync(NewWindowRequested request, CancellationToken cancellationToken)
+    {
+        var root = _root;
+        if (root.NextPage is not { } next)
+        {
+            await _engine.SendAsync(new DeclineNewWindow(_page, request.RequestId), cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var popup = new BrowserTab(root, next(), (_page, request.RequestId));
+        root.Register?.Invoke(popup._page, popup);
+        lock (root._lock)
+        {
+            root._pages.Add(popup);
+            root._shown = popup;
+        }
+
+        _ = Task.Run(() => popup.DeliverAsync(root._running), CancellationToken.None);
+        if (root._viewport is { } viewport)
+        {
+            await popup.SetViewportAsync(viewport.Width, viewport.Height, viewport.Dpr, viewport.Zoom, cancellationToken).ConfigureAwait(false);
+        }
+
+        await root.SendPagesAsync(cancellationToken).ConfigureAwait(false);
+        await popup.NavigateAsync(request.Url, addToHistory: true, cancellationToken,
+            request.Method is null ? null : new FormSubmitted(popup._page, request.Url, request.Method, request.Body, request.ContentType))
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>A popup closed itself (window.close): its page closes, the client shows the root's page again.</summary>
+    private async Task ClosePopupAsync(CancellationToken cancellationToken)
+    {
+        var root = _root;
+        if (root == this)
+        {
+            // The session's first page stays: the client's tab is its window.
+            return;
+        }
+
+        bool wasShown;
+        lock (root._lock)
+        {
+            root._pages.Remove(this);
+            wasShown = root._shown == this;
+            if (wasShown)
+            {
+                root._shown = root;
+            }
+        }
+
+        await CloseAsync().ConfigureAwait(false);
+        root.Unregister?.Invoke(_page);
+        if (wasShown)
+        {
+            await root.ShowAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await root.SendPagesAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -267,7 +502,7 @@ internal sealed class BrowserTab
 
             message = _created
                 ? new Resize(_page, deviceWidth, deviceHeight, scale)
-                : new CreatePage(_page, deviceWidth, deviceHeight, scale);
+                : new CreatePage(_page, deviceWidth, deviceHeight, scale, null, _opener?.Page, _opener?.Request);
             (_created, _width, _height, _scale) = (true, deviceWidth, deviceHeight, scale);
         }
 
@@ -503,14 +738,20 @@ internal sealed class BrowserTab
                     try
                     {
                         var png = PngEncoder.Encode(_engine.Frames.GetPixels(frame.Buffer), frame.Width, frame.Height, frame.Buffer.Stride);
-                        await SendWithBinaryAsync(new JsonObject
+                        var header = new JsonObject
                         {
                             ["type"] = "frame",
                             ["id"] = frame.FrameId,
                             ["width"] = frame.Width,
                             ["height"] = frame.Height,
                             ["scale"] = frame.DeviceScale,
-                        }, png, cancellationToken).ConfigureAwait(false);
+                        };
+                        lock (_lock)
+                        {
+                            _lastFrame = ((JsonObject)header.DeepClone(), png);
+                        }
+
+                        await SendWithBinaryAsync(header, png, cancellationToken).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -559,7 +800,21 @@ internal sealed class BrowserTab
                     break;
 
                 case TitleChanged title:
+                    lock (_lock)
+                    {
+                        _title = title.Title;
+                    }
+
                     await SendAsync(new JsonObject { ["type"] = "title", ["title"] = title.Title }, cancellationToken).ConfigureAwait(false);
+                    await _root.SendPagesAsync(cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case NewWindowRequested request:
+                    await OpenPopupAsync(request, cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case WindowCloseRequested:
+                    await ClosePopupAsync(cancellationToken).ConfigureAwait(false);
                     break;
 
                 case CursorChanged cursor:
@@ -627,25 +882,36 @@ internal sealed class BrowserTab
         }
     }
 
-    private async Task SendAsync(JsonObject message, CancellationToken cancellationToken)
+    /// <summary>A message of this page for the client: sent only while the client shows the page.</summary>
+    private Task SendAsync(JsonObject message, CancellationToken cancellationToken) =>
+        IsShown ? SendToClientAsync(message, cancellationToken) : Task.CompletedTask;
+
+    private async Task SendToClientAsync(JsonObject message, CancellationToken cancellationToken)
     {
         var bytes = Encoding.UTF8.GetBytes(message.ToJsonString());
-        await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var gate = _root._sendGate;
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await _socket.SendAsync(bytes, WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            _sendGate.Release();
+            gate.Release();
         }
     }
 
-    /// <summary>A header and the binary message it describes, with nothing in between.</summary>
+    /// <summary>A header and the binary message it describes, with nothing in between; only while the client shows the page.</summary>
     private async Task SendWithBinaryAsync(JsonObject header, byte[] data, CancellationToken cancellationToken)
     {
+        if (!IsShown)
+        {
+            return;
+        }
+
         var bytes = Encoding.UTF8.GetBytes(header.ToJsonString());
-        await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var gate = _root._sendGate;
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await _socket.SendAsync(bytes, WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
@@ -653,7 +919,7 @@ internal sealed class BrowserTab
         }
         finally
         {
-            _sendGate.Release();
+            gate.Release();
         }
     }
 

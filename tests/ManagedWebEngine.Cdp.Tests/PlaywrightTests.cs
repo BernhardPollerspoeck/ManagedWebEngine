@@ -19,6 +19,20 @@ public sealed class PlaywrightTests : IAsyncLifetime
         </body></html>
         """;
 
+    private const string OpenerPage = """
+        <!DOCTYPE html>
+        <html><head><title>Opener</title></head>
+        <body style="margin:0">
+        <button id="open" style="width:160px;height:40px" onclick="window.open('popup.html', 'login')">Sign in</button>
+        </body></html>
+        """;
+
+    private const string PopupPage = """
+        <!DOCTYPE html>
+        <html><head><title>Popup</title></head>
+        <body><p id="from">none</p><script>document.getElementById('from').textContent = window.opener ? 'opener' : 'none';</script></body></html>
+        """;
+
     private readonly string _folder = Directory.CreateTempSubdirectory("mwe-playwright-").FullName;
     private Host.IEngineConnection _engine = null!;
     private CdpServer _server = null!;
@@ -26,6 +40,8 @@ public sealed class PlaywrightTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         await File.WriteAllTextAsync(Path.Combine(_folder, "button.html"), ButtonPage);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "opener.html"), OpenerPage);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "popup.html"), PopupPage);
         _engine = HeadlessEngine.Start();
         _server = await CdpServer.StartAsync(_engine, new CdpServerOptions { Port = 0, Width = 320, Height = 240 });
     }
@@ -58,5 +74,32 @@ public sealed class PlaywrightTests : IAsyncLifetime
         var screenshot = await page.ScreenshotAsync();
         var png = PngReader.Read(screenshot);
         Assert.Equal((320, 240), (png.Width, png.Height));
+    }
+
+    [Fact]
+    public async Task Playwright_sees_a_window_open_from_a_click_as_the_pages_popup()
+    {
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{_server.Port}");
+        var page = await Assert.Single(browser.Contexts).NewPageAsync();
+        await page.GotoAsync(new Uri(Path.Combine(_folder, "opener.html")).AbsoluteUri);
+
+        var popupTask = page.WaitForPopupAsync();
+        await page.ClickAsync("#open");
+        var popup = await popupTask;
+        await popup.WaitForLoadStateAsync(LoadState.Load);
+
+        Assert.Equal("Popup", await popup.TitleAsync());
+        Assert.Equal("opener", await popup.EvaluateAsync<string>("() => document.getElementById('from').textContent"));
+        Assert.EndsWith("popup.html", popup.Url, StringComparison.Ordinal);
+
+        // The popup's window.close() closes its target: Playwright reports the popup closed, the opener stays.
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        popup.Close += (_, _) => closed.TrySetResult();
+        await popup.EvaluateAsync("() => { setTimeout(() => window.close(), 0); }");
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+        Assert.True(popup.IsClosed);
+        Assert.False(page.IsClosed);
+        Assert.Equal("Opener", await page.TitleAsync());
     }
 }

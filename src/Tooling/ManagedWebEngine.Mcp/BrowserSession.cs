@@ -56,6 +56,11 @@ internal sealed class BrowserSession : IAsyncDisposable
     private string? _clickedLink;
     private FormSubmitted? _submittedForm;
     private NavigationRequested? _requestedNavigation;
+    private NewWindowRequested? _newWindow;
+
+    // A click is waiting for the engine's answer: a new window it asks for is followed (FollowNewWindowAsync); any other
+    // (a timer's window.open, a late one) is declined at once, so the page's window does not wait forever (#1270).
+    private bool _inClick;
     private int? _requestedTraversal;
     private bool _historyLengthChanged;
     private PageText? _pageText;
@@ -247,15 +252,33 @@ internal sealed class BrowserSession : IAsyncDisposable
                 lock (_lock)
                 {
                     _clickedLink = null;
+                    _newWindow = null;
+                    _inClick = true;
                 }
 
-                await _connection.SendAsync(new PerformAccessibilityAction(_page, id, AccessibilityAction.Click), cancellationToken);
-                // The engine handles messages in order, so LinkClicked, if any, comes before this answer.
-                await RequestPageTextAsync(cancellationToken);
                 string? target;
+                try
+                {
+                    await _connection.SendAsync(new PerformAccessibilityAction(_page, id, AccessibilityAction.Click), cancellationToken);
+                    // The engine handles messages in order, so LinkClicked, if any, comes before this answer.
+                    await RequestPageTextAsync(cancellationToken);
+                }
+                finally
+                {
+                    lock (_lock)
+                    {
+                        _inClick = false;
+                    }
+                }
+
                 lock (_lock)
                 {
                     target = _clickedLink;
+                }
+
+                if (await FollowNewWindowAsync(cancellationToken) is { } openedByNode)
+                {
+                    return $"Clicked {Describe(node)}. {openedByNode}";
                 }
 
                 return target is null
@@ -312,6 +335,11 @@ internal sealed class BrowserSession : IAsyncDisposable
             lock (_lock)
             {
                 form = _submittedForm;
+            }
+
+            if (clicked is null && await FollowNewWindowAsync(cancellationToken) is { } opened)
+            {
+                return $"Clicked at {where}. {opened}";
             }
 
             if (clicked is null && form is not null)
@@ -743,16 +771,59 @@ internal sealed class BrowserSession : IAsyncDisposable
 
     private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
+    /// <summary>
+    /// A click that opened a new window (#1270, a target=_blank link, window.open): the session has one page, so the window is
+    /// declined in the engine (the opener sees it closed) and the page itself goes to the window's URL as a new history entry.
+    /// Null when the click opened none.
+    /// </summary>
+    private async Task<string?> FollowNewWindowAsync(CancellationToken cancellationToken)
+    {
+        NewWindowRequested? request;
+        lock (_lock)
+        {
+            request = _newWindow;
+            _newWindow = null;
+        }
+
+        if (request is null)
+        {
+            return null;
+        }
+
+        await _connection.SendAsync(new DeclineNewWindow(_page, request.RequestId), cancellationToken);
+        var form = request.Method is { } method ? new FormSubmitted(_page, request.Url, method, request.Body, request.ContentType) : null;
+        return "It opens a new window; this browser has one page, so the page went to the new window's address instead. "
+            + await NavigateCoreAsync(request.Url, addToHistory: true, cancellationToken, form);
+    }
+
     /// <summary>Move, press and release the left button; returns the link the engine reported, if any.</summary>
     private async Task<string?> ClickPointAsync(float x, float y, CancellationToken cancellationToken)
     {
         lock (_lock)
         {
+            _newWindow = null;
             _clickedLink = null;
             _submittedForm = null;
             _requestedNavigation = null;
             _requestedTraversal = null;
+            _inClick = true;
         }
+
+        try
+        {
+            return await PressAsync(x, y, cancellationToken);
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                _inClick = false;
+            }
+        }
+    }
+
+    private async Task<string?> PressAsync(float x, float y, CancellationToken cancellationToken)
+    {
 
         var time = Environment.TickCount64;
         await _connection.SendAsync(new PointerInput(_page, PointerAction.Move, x, y, MouseButton.None, MouseButtons.None,
@@ -856,12 +927,21 @@ internal sealed class BrowserSession : IAsyncDisposable
     {
         await foreach (var message in _connection.ReadMessagesAsync(_stop.Token))
         {
+            bool decline;
             lock (_lock)
             {
                 Apply(message);
+                decline = message is NewWindowRequested request && _newWindow != request;
                 var changed = _changed;
                 _changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 changed.TrySetResult();
+            }
+
+            if (decline)
+            {
+                // A new window outside a click: this browser has one page and nobody follows it.
+                var request = (NewWindowRequested)message;
+                await _connection.SendAsync(new DeclineNewWindow(request.Page, request.RequestId), _stop.Token);
             }
 
             if (message is FrameReady frame)
@@ -921,6 +1001,10 @@ internal sealed class BrowserSession : IAsyncDisposable
 
             case FormSubmitted form:
                 _submittedForm = form;
+                break;
+
+            case NewWindowRequested request when _inClick && _newWindow is null:
+                _newWindow = request;
                 break;
 
             case NavigationRequested requested:

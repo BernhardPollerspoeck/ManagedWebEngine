@@ -61,6 +61,9 @@ internal sealed class CdpTarget
 
     public PageId Page { get; }
 
+    /// <summary>The target whose page opened this one as a popup (#1270); null for none. Target info's openerId.</summary>
+    public string? OpenerId { get; init; }
+
     /// <summary>The browser's lock, which guards the state of targets and sessions.</summary>
     public Lock Gate => _browser.Gate;
 
@@ -89,7 +92,7 @@ internal sealed class CdpTarget
     public JsonObject InfoJson()
     {
         var (url, title) = Info();
-        return new JsonObject
+        var info = new JsonObject
         {
             ["targetId"] = Id,
             ["type"] = "page",
@@ -99,6 +102,12 @@ internal sealed class CdpTarget
             ["canAccessOpener"] = false,
             ["browserContextId"] = _browser.Id,
         };
+        if (OpenerId is not null)
+        {
+            info["openerId"] = OpenerId;
+        }
+
+        return info;
     }
 
     /// <summary>The execution contexts of the current document as Runtime.executionContextCreated describes them.</summary>
@@ -521,6 +530,16 @@ internal sealed class CdpTarget
             case LinkClicked link:
                 // The engine leaves link navigation to the host; this host follows every link.
                 await StartNavigationAsync(link.Url).ConfigureAwait(false);
+                break;
+
+            case NewWindowRequested request:
+                // A popup (#1270): a new target with this one as its opener; an auto-attaching client gets a session for it,
+                // so Playwright reports it as the opener page's "popup".
+                await _browser.CreateTargetAsync(request.Url, null, null, this, request).ConfigureAwait(false);
+                break;
+
+            case WindowCloseRequested:
+                await _browser.CloseTargetAsync(Id).ConfigureAwait(false);
                 break;
 
             case FormSubmitted form:

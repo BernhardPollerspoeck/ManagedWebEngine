@@ -118,6 +118,11 @@ public static class HeadlessRenderer
                     documentHeight = size.Height;
                     break;
 
+                case NewWindowRequested request:
+                    // A render shows one page: popups are ignored (declined, so the page's window reports closed).
+                    await connection.SendAsync(new DeclineNewWindow(page, request.RequestId), cancellationToken);
+                    break;
+
                 case LoadStateChanged { State: LoadState.Complete } state when state.Navigation == navigation:
                     complete = true;
                     break;

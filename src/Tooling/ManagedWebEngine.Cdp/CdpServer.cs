@@ -161,7 +161,7 @@ public sealed class CdpServer : IAsyncDisposable
                 // As in Chrome: the whole query string is the URL, e.g. /json/new?https://example.org/.
                 var query = context.Request.QueryString.Value;
                 var url = string.IsNullOrEmpty(query) || query == "?" ? "about:blank" : Uri.UnescapeDataString(query[1..]);
-                var created = await _browser.CreateTargetAsync(url, null, null).ConfigureAwait(false);
+                var (created, _) = await _browser.CreateTargetAsync(url, null, null).ConfigureAwait(false);
                 await WriteJsonAsync(context, TargetJson(created)).ConfigureAwait(false);
                 break;
 

@@ -13,6 +13,8 @@ namespace ManagedWebEngine.Host.Demo;
 /// scrollbar). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page; F12 docks the inspector below the page and closes it again.
 /// "Seite funktioniert nicht?" next to the address bar opens the split view (#1275): the page as it is on the left, a test
 /// load with the Firefox identity on the right; "Maskiert als Firefox" shows while the page is masked and ends it.
+/// A popup of the page (<c>window.open</c>, a <c>target=_blank</c> link, #1270) opens in a new window of its own, sized by the
+/// popup's features, and a script's <c>window.close()</c> closes the window.
 /// </summary>
 internal sealed class MainWindow : Window
 {
@@ -43,13 +45,22 @@ internal sealed class MainWindow : Window
     private readonly TextBlock _notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
     private readonly Border _noticeBar;
     private WebView? _testView;
-    private int _nextTestPage = 2;
+
+    /// <summary>The toolbar's height above the page, added to a popup's requested height.</summary>
+    private const double ToolbarHeight = 48;
 
     public MainWindow(IEngineConnection connection, string? startUrl)
+        : this(new PageConnections(connection), startUrl)
+    {
+    }
+
+    /// <summary>A window on the pages of an engine; a popup's window shares its opener's (#1270).</summary>
+    private MainWindow(PageConnections pages, string? startUrl)
     {
         Title = WindowTitleFor(string.Empty);
         Width = 1100;
         Height = 800;
+        var connection = pages.Engine;
 
         foreach (var button in new[] { _back, _forward, _reload })
         {
@@ -123,7 +134,7 @@ internal sealed class MainWindow : Window
         Content = content;
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
-        _pages = new PageConnections(connection);
+        _pages = pages;
         _view.Connection = _pages.ForPage(_view.Page);
         _devTools.Connection = connection;
         _devTools.Page = _view.Page;
@@ -137,6 +148,8 @@ internal sealed class MainWindow : Window
         };
         // The web view shows the crash page with Reload; the log keeps why.
         _view.Crashed += (_, e) => DemoLog.Error($"The page's renderer is gone ({e.Reason}): {e.Message}");
+        _view.NewWindowRequested += (_, e) => e.NewWindow = OpenPopup(e.Features).WebView.Core;
+        _view.WindowCloseRequested += (_, _) => Close();
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
         {
@@ -148,6 +161,43 @@ internal sealed class MainWindow : Window
     }
 
     internal WebView WebView => _view;
+
+    /// <summary>The window of the page's last popup; null before the first.</summary>
+    internal MainWindow? LastPopup { get; private set; }
+
+    /// <summary>
+    /// A new demo window for a popup of the page: as large as the features ask (the page area; the toolbar comes on top) and
+    /// where they ask. It is shown after the web view core took it over, so it never reads the connection itself.
+    /// </summary>
+    private MainWindow OpenPopup(WindowFeatures features)
+    {
+        var popup = new MainWindow(_pages, null);
+        if (features.Width is { } width)
+        {
+            popup.Width = width;
+        }
+
+        if (features.Height is { } height)
+        {
+            popup.Height = height + ToolbarHeight;
+        }
+
+        if (features.Left is not null || features.Top is not null)
+        {
+            popup.WindowStartupLocation = WindowStartupLocation.Manual;
+            popup.Position = new PixelPoint(features.Left ?? 0, features.Top ?? 0);
+        }
+
+        // Closing the popup's window closes its page; the opener's handle reports closed.
+        popup.Closed += (_, _) => popup._view.Core.ClosePage();
+        LastPopup = popup;
+        global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            popup._devTools.Page = popup._view.Page;
+            popup.Show();
+        });
+        return popup;
+    }
 
     internal DevToolsView DevTools => _devTools;
 
@@ -169,7 +219,7 @@ internal sealed class MainWindow : Window
         }
 
         ShowNotice(null);
-        var page = new PageId(_nextTestPage++);
+        var page = _pages.NewPage();
         _testView = new WebView { Page = page, Connection = _pages.ForPage(page), UserAgentMaskTest = true };
         _testView.Error += (_, e) => DemoLog.Error($"The test side: {e.Message}", e.Exception);
         _testView.Navigate(url);

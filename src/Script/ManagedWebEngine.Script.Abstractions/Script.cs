@@ -743,6 +743,47 @@ public interface IScriptHost
     {
     }
 
+    // Windows and popups (#1270).
+
+    /// <summary>
+    /// <c>window.open(url, target, features)</c>: <paramref name="url"/> is absolute (resolved by the realm; "about:blank" for
+    /// none), <paramref name="target"/> the target name ("_blank" when none was given), <paramref name="features"/> the features
+    /// string as given. The host picks the window by the HTML rules (<c>_self</c>, <c>_parent</c>, <c>_top</c>, a named window,
+    /// else a new one), navigates it and returns it; null when no window was opened: a popup blocked for lack of transient user
+    /// activation (with a console warning), <c>noopener</c> or <c>noreferrer</c>, or a host without windows.
+    /// </summary>
+    IScriptWindow? OpenWindow(string url, string target, string features) => null;
+
+    /// <summary>
+    /// The realm's own window as other realms see it (the top-level page's window), so a message's <c>source</c> that is the
+    /// realm itself becomes its global object; null in a frame and where the host has no windows.
+    /// </summary>
+    IScriptWindow? OwnWindow => null;
+
+    /// <summary><c>window.opener</c>: the window that opened this one; null for none, after noopener or after <see cref="DisownOpener"/>.</summary>
+    IScriptWindow? Opener => null;
+
+    /// <summary><c>window.opener = null</c>: the window forgets its opener for good.</summary>
+    void DisownOpener()
+    {
+    }
+
+    /// <summary><c>window.name</c>: the name of the top-level window (a frame's own name in a frame); targets find a window by it.</summary>
+    string WindowName
+    {
+        get => string.Empty;
+        set { }
+    }
+
+    /// <summary>
+    /// Starts delivering the messages posted to this realm's window (<c>postMessage</c> of another window, or its own): the host
+    /// invokes <paramref name="onMessage"/> with the <see cref="StructuredData"/>, the sender's origin (serialized) and the
+    /// sender's window (<see cref="IScriptWindow"/>, or null) as a task of its own on this realm's thread, then a microtask checkpoint.
+    /// </summary>
+    void ListenWindowMessages(ScriptCallback onMessage)
+    {
+    }
+
     // IndexedDB (#1196).
 
     /// <summary>
@@ -771,6 +812,35 @@ public interface IScriptStorage
     void RemoveItem(string key);
 
     void Clear();
+}
+
+/// <summary>
+/// Another top-level window of the engine as a realm sees it (#1270): the WindowProxy of <c>window.open</c>,
+/// <c>window.opener</c> and a message's <c>source</c>. The host keeps one object per window and realm, so the realm can keep
+/// identity. Used on the realm's thread.
+/// </summary>
+public interface IScriptWindow
+{
+    /// <summary><c>closed</c>: the window was closed (or its popup declined by the host, or the page is gone).</summary>
+    bool Closed { get; }
+
+    /// <summary>The window's name.</summary>
+    string Name { get; }
+
+    /// <summary>The window's own opener as this realm sees it; null for none.</summary>
+    IScriptWindow? Opener { get; }
+
+    /// <summary><c>close()</c>: asks the host to close the window, if a script may close it (it was opened by a script).</summary>
+    void Close();
+
+    /// <summary><c>location.href = url</c> on the window: <paramref name="url"/> (absolute) loads in it.</summary>
+    void Navigate(string url);
+
+    /// <summary>
+    /// <c>postMessage(message, targetOrigin)</c>: delivers <paramref name="data"/> to the window's document when its origin
+    /// matches <paramref name="targetOrigin"/> (a serialized origin, or "*" for any); otherwise it is dropped.
+    /// </summary>
+    void PostMessage(StructuredData data, string targetOrigin);
 }
 
 /// <summary>A channel of <see cref="IScriptHost.OpenBroadcastChannel"/>, used on its realm's thread.</summary>

@@ -149,6 +149,14 @@ public sealed record EngineServices
     public bool SiteIsolation { get; init; }
 
     /// <summary>
+    /// Popups without opener (#1270): every new window a page asks for opens as with <c>noopener</c> (<c>window.open</c> returns
+    /// null, the new page has no <c>window.opener</c>). The renderer program turns it on: it holds one page, so a popup lives in
+    /// another process and cannot reach its opener (a relay through the host is not built). Off, the pages of the engine reach
+    /// each other.
+    /// </summary>
+    public bool PopupsWithoutOpener { get; init; }
+
+    /// <summary>
     /// How the engine names itself (#1274): the own identity on every request and in <c>navigator</c>, the masked (Firefox)
     /// identity only for the sites of a page's mask list (<see cref="SetUserAgentMasks"/>) and on the mask test page
     /// (<see cref="SetUserAgentMaskTest"/>). Default: the engine's token alone and the current Firefox release.

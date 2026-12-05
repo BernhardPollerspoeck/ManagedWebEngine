@@ -13,11 +13,19 @@ internal sealed class PageConnections(IEngineConnection engine)
     private readonly Dictionary<PageId, Channel<EngineMessage>> _pages = [];
     private readonly Lock _lock = new();
     private int _reading;
+    private PageId? _first;
+    private int _lastPage = 1;
 
     /// <summary>The engine connection behind the pages.</summary>
     public IEngineConnection Engine { get; } = engine;
 
-    /// <summary>The connection of one page: its messages only.</summary>
+    /// <summary>A page id no other page of the engine's windows uses (the split view's test sides, #1275).</summary>
+    public PageId NewPage() => new(Interlocked.Increment(ref _lastPage));
+
+    /// <summary>
+    /// The connection of one page: its messages only. The first page's connection also gets the messages of pages that have
+    /// none of their own: the popups (#1270), whose messages the first page's web view core passes on.
+    /// </summary>
     public IEngineConnection ForPage(PageId page)
     {
         lock (_lock)
@@ -26,6 +34,8 @@ internal sealed class PageConnections(IEngineConnection engine)
             {
                 _pages[page] = messages = Channel.CreateUnbounded<EngineMessage>();
             }
+
+            _first ??= page;
 
             return new PageConnection(this, messages);
         }
@@ -61,7 +71,10 @@ internal sealed class PageConnections(IEngineConnection engine)
                 Channel<EngineMessage>? messages;
                 lock (_lock)
                 {
-                    _pages.TryGetValue(message.Page, out messages);
+                    if (!_pages.TryGetValue(message.Page, out messages) && _first is { } first)
+                    {
+                        _pages.TryGetValue(first, out messages);
+                    }
                 }
 
                 messages?.Writer.TryWrite(message);

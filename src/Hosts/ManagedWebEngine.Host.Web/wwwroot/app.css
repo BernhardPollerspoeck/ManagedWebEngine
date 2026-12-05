@@ -39,3 +39,6 @@ button:disabled { color: #a1a1aa; cursor: default; }
 .timings tr.running td { color: #2563eb; }
 .source { margin: 0; font: 12px ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; }
 .zoom { display: inline-block; min-width: 56px; text-align: center; }
+.pages { display: flex; gap: 4px; padding: 4px 8px; background: #f4f4f5; border-bottom: 1px solid #d4d4d8; overflow-x: auto; }
+.pages button { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages button.active { font-weight: 600; border-color: #2563eb; }

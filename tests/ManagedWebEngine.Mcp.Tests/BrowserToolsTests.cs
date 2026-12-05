@@ -19,6 +19,8 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     private static readonly string SecondPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "second.html")).AbsoluteUri;
     private static readonly string HistoryPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "history.html")).AbsoluteUri;
     private static readonly string SelectPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "select.html")).AbsoluteUri;
+    private static readonly string PopupPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "popup.html")).AbsoluteUri;
+    private static readonly string TimerPopupPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "timer-popup.html")).AbsoluteUri;
     private static readonly string FormPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "form.html")).AbsoluteUri;
 
     private readonly CancellationTokenSource _stop = new();
@@ -124,6 +126,35 @@ public sealed class BrowserToolsTests : IAsyncLifetime
         var forward = await CallTextAsync("forward");
         Assert.Contains("same document (popstate)", forward);
         Assert.Contains("Title: pop {\"n\":1} ?pushed", await CallTextAsync("read_page"));
+    }
+
+    [Fact]
+    public async Task A_click_that_opens_a_new_window_navigates_the_page_to_it_and_says_so()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = PopupPage });
+
+        var clicked = await CallTextAsync("click", new() { ["x"] = 50, ["y"] = 50 });
+
+        Assert.Contains("opens a new window", clicked);
+        Assert.Contains("title \"Second page\"", clicked);
+        Assert.Contains("title \"Popup opener\"", await CallTextAsync("back"));
+    }
+
+    [Fact]
+    public async Task A_new_window_a_timer_asks_for_after_the_click_is_declined()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = TimerPopupPage });
+        await CallTextAsync("click", new() { ["x"] = 50, ["y"] = 50 });
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        string page;
+        while (!(page = await CallTextAsync("read_page")).Contains("Title: Declined") && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Contains("Title: Declined", page);
+        Assert.Contains("URL: " + TimerPopupPage, page);
     }
 
     [Fact]
