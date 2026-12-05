@@ -160,6 +160,32 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_generator_that_delegates_to_itself_ends()
+    {
+        // Jint 4.6.2 restarts the loop of a generator that yield*s to itself after it resumes; the temporary rewrite (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                const tree = { v: 'root', c: [{ v: 'a', c: [] }, { v: 'b', c: [{ v: 'b1', c: [] }] }] };
+                function* walk(n) { for (const x of n.c) yield* walk(x); yield n.v; }
+                function take(iterable) { const out = []; for (const v of iterable) { out.push(v); if (out.length > 8) break; } return out.join(','); }
+                console.log(take(walk(tree)));
+                const nested = function* inner(n) { for (const x of n.c) { yield* inner(x); } yield n.v; };
+                console.log(take(nested(tree)) + ' ' + String(walk).includes('for(const __mweYield'));
+                function* other() { yield* [1, 2]; return yield 3; }
+                console.log(take(other()));
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["a,b1,b,root", "a,b1,b,root true", "1,2,3", "done"], Texts(messages));
+    }
+
+    [Fact]
     public async Task Atob_and_btoa_convert_latin1_strings_with_forgiving_base64()
     {
         var site = new Site

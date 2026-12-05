@@ -15,6 +15,13 @@ namespace ManagedWebEngine.Script.Jint;
 /// <c>L op R</c> (and <c>T ? A : B</c>) becomes <c>(v=(L),v op R)</c>. Sequences, blocks and <c>for</c> loops keep their state
 /// in Jint and stay. The text keeps its lines, so reported line numbers stay right. Remove this once Jint resumes these
 /// statements itself.
+/// <para>
+/// The same family of bugs hits generators: a generator that delegates to itself with <c>yield*</c> (recursion) starts its
+/// loop again after it resumes and never ends (Blazor's walk over its logical children). Only that proven case is rewritten,
+/// as the owner decided: a statement <c>yield* g(…);</c> inside <c>function* g</c> becomes
+/// <c>for(const v of g(…))yield v;</c>. Values a caller passes with next() or throw() then no longer reach the inner
+/// generator. Remove this together with the async part once Jint delegates correctly.
+/// </para>
 /// </summary>
 internal static class AsyncResumeRewriter
 {
@@ -23,7 +30,8 @@ internal static class AsyncResumeRewriter
     /// <summary>The text Jint runs instead of <paramref name="text"/>; the same string when nothing needs rewriting or it does not parse.</summary>
     public static string Rewrite(string text, bool module)
     {
-        if (!text.Contains("async", StringComparison.Ordinal) || !text.Contains("await", StringComparison.Ordinal))
+        var awaits = text.Contains("async", StringComparison.Ordinal) && text.Contains("await", StringComparison.Ordinal);
+        if (!awaits && !text.Contains("yield", StringComparison.Ordinal))
         {
             return text;
         }
@@ -42,6 +50,7 @@ internal static class AsyncResumeRewriter
         var rewriter = new Walker(text);
         rewriter.ComputeAwaits(program);
         rewriter.Walk(program, null);
+        rewriter.WalkGenerators(program, null);
         return rewriter.Apply();
     }
 
@@ -74,6 +83,7 @@ internal static class AsyncResumeRewriter
         private readonly Dictionary<Node, bool> _awaits = new(ReferenceEqualityComparer.Instance);
         private readonly HashSet<int> _statementStarts = [];
         private readonly List<Edit> _edits = [];
+        private int _yieldVariables;
 
         /// <summary>Whether a node holds an await (or for await) outside nested functions, for every node.</summary>
         public bool ComputeAwaits(Node node)
@@ -248,6 +258,32 @@ internal static class AsyncResumeRewriter
                 {
                     Insert(conciseEnd, "}");
                 }
+            }
+        }
+
+        /// <summary>
+        /// Rewrites each statement <c>yield* g(…);</c> inside <c>function* g</c> (<paramref name="self"/>, the name of the
+        /// generator the statement belongs to) into <c>for(const v of g(…))yield v;</c>.
+        /// </summary>
+        public void WalkGenerators(Node node, string? self)
+        {
+            if (node is IFunction function)
+            {
+                self = function.Generator && function.Id is { } id ? id.Name : null;
+            }
+            else if (self is not null && node is ExpressionStatement
+                     {
+                         Expression: YieldExpression { Delegate: true, Argument: CallExpression { Callee: Identifier callee } call } yield,
+                     } && callee.Name == self)
+            {
+                var variable = "__mweYield" + ++_yieldVariables;
+                Replace(yield.Start, call.Start, $"for(const {variable} of " + Lines(yield.Start, call.Start));
+                Insert(call.End, $")yield {variable}");
+            }
+
+            foreach (var child in node.ChildNodes)
+            {
+                WalkGenerators(child, self);
             }
         }
 
