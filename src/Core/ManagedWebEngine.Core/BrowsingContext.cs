@@ -671,6 +671,35 @@ internal sealed class BrowsingContext : IDisposable
     /// <summary>The cookie context of <c>document.cookie</c> in <paramref name="document"/> (#1195).</summary>
     internal CookieContext ScriptCookies(Document document) => CookieContext.Script(IsTop ? document.Url : TopDocumentUrl ?? document.Url);
 
+    /// <summary>
+    /// Reads a file the user chose for a file input (#1273) through the engine's file access (in a sandboxed renderer the
+    /// network process, which the host granted the file): its bytes and last modification in ms since the Unix epoch (now
+    /// when unknown); null when it cannot be read. The whole file is read into memory.
+    /// </summary>
+    internal async Task<(byte[] Body, long LastModified)?> ReadChosenFileAsync(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || Document is not { } document || !Url.TryParse(new Uri(path).AbsoluteUri, null, out var url))
+        {
+            return null;
+        }
+
+        try
+        {
+            var resource = await _loader.LoadAsync(url!, RequestDestination.Other,
+                SubresourceCookies(document), CancellationToken.None, type: NetworkResourceType.Other);
+            var modified = resource.Headers.Get("Last-Modified") is { } text
+                && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal, out var time)
+                ? time.ToUnixTimeMilliseconds()
+                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            return (resource.Body, modified);
+        }
+        catch (NetException)
+        {
+            return null;
+        }
+    }
+
     private CookieContext SubresourceCookies(Document document) => CookieContext.Subresource(IsTop ? document.Url : TopDocumentUrl ?? document.Url);
 
     /// <summary>Cancels the running navigation and its outstanding loads, also those of the nested contexts.</summary>

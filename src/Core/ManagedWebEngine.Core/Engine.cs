@@ -244,6 +244,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.RunMicrotasks();
                 break;
 
+            case FilesChosen chosen when _pages.TryGetValue(chosen.Page, out var page):
+                page.FilesChosen(chosen);
+                break;
+
             case SetNetworkEnabled network when _pages.TryGetValue(network.Page, out var page):
                 page.Network.Enabled = network.Enabled;
                 break;

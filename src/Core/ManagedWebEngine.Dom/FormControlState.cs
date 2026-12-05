@@ -21,6 +21,7 @@ public sealed class FormControlState
     private bool _open;
     private int _activeOption;
     private string? _validationMessage;
+    private IReadOnlyList<SelectedFile> _files = [];
 
     internal FormControlState(Element owner, string value)
     {
@@ -146,6 +147,21 @@ public sealed class FormControlState
             {
                 _validationMessage = value;
                 Changed();
+            }
+        }
+    }
+
+    /// <summary>The files chosen for an input of type file (#1273), in the order chosen; empty when none is chosen.</summary>
+    public IReadOnlyList<SelectedFile> Files
+    {
+        get => _files;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (!ReferenceEquals(_files, value))
+            {
+                _files = value;
+                Changed(style: true);
             }
         }
     }

@@ -224,6 +224,10 @@ internal static class Forms
             {
                 StateOf(control).Checked = control.HasAttribute("checked");
             }
+            else if (control.LocalName == "input" && InputType(control) == "file" && control.FormState is { } fileState)
+            {
+                fileState.Files = [];
+            }
             else if (IsSelect(control))
             {
                 SelectStateOf(control);
@@ -252,9 +256,16 @@ internal static class Forms
     /// not a button other than the submitter, a checkbox or radio button only when checked, every selected option of a select;
     /// hidden _charset_ carries "UTF-8". Line breaks of names and values are normalised to CRLF.
     /// </summary>
-    public static List<(string Name, string Value)> EntryList(Element form, Element? submitter)
+    public static List<(string Name, string Value)> EntryList(Element form, Element? submitter) =>
+        [.. FileEntryList(form, submitter).Select(e => (e.Name, e.Value))];
+
+    /// <summary>
+    /// <see cref="EntryList"/> with the files of file inputs (#1273): an entry per chosen file whose value is the file's name,
+    /// or one without a file and an empty name when none is chosen.
+    /// </summary>
+    public static List<(string Name, string Value, SelectedFile? File)> FileEntryList(Element form, Element? submitter)
     {
-        var entries = new List<(string, string)>();
+        var entries = new List<(string, string, SelectedFile?)>();
         foreach (var control in Controls(form))
         {
             var name = control.GetAttribute("name");
@@ -268,7 +279,7 @@ internal static class Forms
             {
                 if (control == submitter)
                 {
-                    entries.Add((name, control.GetAttribute("value") ?? string.Empty));
+                    entries.Add((name, control.GetAttribute("value") ?? string.Empty, null));
                 }
 
                 continue;
@@ -278,7 +289,7 @@ internal static class Forms
             {
                 if (FormControlState.IsChecked(control))
                 {
-                    entries.Add((name, control.GetAttribute("value") ?? "on"));
+                    entries.Add((name, control.GetAttribute("value") ?? "on", null));
                 }
 
                 continue;
@@ -289,7 +300,7 @@ internal static class Forms
                 SelectStateOf(control);
                 foreach (var option in Options(control).Where(o => o.FormState!.Selected && !IsDisabled(o)))
                 {
-                    entries.Add((name, OptionValue(option)));
+                    entries.Add((name, OptionValue(option), null));
                 }
 
                 continue;
@@ -297,21 +308,32 @@ internal static class Forms
 
             if (control.LocalName == "input" && InputType(control) == "file")
             {
-                // File upload is out of scope (#1180).
+                // HTML 4.10.21.4: an empty file entry when no file is chosen, else one per file.
+                var files = control.FormState?.Files ?? [];
+                if (files.Count == 0)
+                {
+                    entries.Add((name, string.Empty, new SelectedFile(string.Empty, "application/octet-stream", 0, [])));
+                }
+
+                foreach (var file in files)
+                {
+                    entries.Add((name, file.Name, file));
+                }
+
                 continue;
             }
 
             if (control.LocalName == "input" && InputType(control) == "hidden")
             {
                 var hidden = control.GetAttribute("value") ?? string.Empty;
-                entries.Add((name, name.Equals("_charset_", StringComparison.OrdinalIgnoreCase) && hidden.Length == 0 ? "UTF-8" : hidden));
+                entries.Add((name, name.Equals("_charset_", StringComparison.OrdinalIgnoreCase) && hidden.Length == 0 ? "UTF-8" : hidden, null));
                 continue;
             }
 
-            entries.Add((name, ValueOf(control)));
+            entries.Add((name, ValueOf(control), null));
         }
 
-        return [.. entries.Select(e => (NormalizeLineBreaks(e.Item1), NormalizeLineBreaks(e.Item2)))];
+        return [.. entries.Select(e => (NormalizeLineBreaks(e.Item1), e.Item3 is null ? NormalizeLineBreaks(e.Item2) : e.Item2, e.Item3))];
     }
 
     /// <summary>The current value of a text control (its state's value, else its initial value).</summary>
@@ -350,7 +372,8 @@ internal static class Forms
             _ => "application/x-www-form-urlencoded",
         };
         var target = Attribute("target", "formtarget")?.Trim();
-        var entries = EntryList(form, submitter);
+        var fileEntries = FileEntryList(form, submitter);
+        var entries = fileEntries.Select(e => (e.Name, e.Value)).ToList();
         if (method == "GET")
         {
             var href = action!.Href;
@@ -364,7 +387,7 @@ internal static class Forms
 
         return enctype switch
         {
-            "multipart/form-data" => Multipart(entries, action!.Href, target),
+            "multipart/form-data" => Multipart(fileEntries, action!.Href, target),
             "text/plain" => new FormSubmission(action!.Href, "POST", Encoding.UTF8.GetBytes(TextPlain(entries)), "text/plain;charset=UTF-8", target),
             _ => new FormSubmission(action!.Href, "POST", Encoding.ASCII.GetBytes(UrlEncoded(entries)), "application/x-www-form-urlencoded", target),
         };
@@ -401,19 +424,34 @@ internal static class Forms
     public static string TextPlain(IEnumerable<(string Name, string Value)> entries) =>
         string.Concat(entries.Select(e => e.Name + "=" + e.Value + "\r\n"));
 
-    private static FormSubmission Multipart(List<(string Name, string Value)> entries, string action, string? target)
+    private static FormSubmission Multipart(List<(string Name, string Value, SelectedFile? File)> entries, string action, string? target)
     {
         var boundary = "----ManagedWebEngineFormBoundary" + Guid.NewGuid().ToString("N");
-        var builder = new StringBuilder();
-        foreach (var (name, value) in entries)
+        using var body = new MemoryStream();
+        void Write(string text)
         {
-            builder.Append("--").Append(boundary).Append("\r\n")
-                .Append("Content-Disposition: form-data; name=\"").Append(EscapeMultipartName(name)).Append("\"\r\n\r\n")
-                .Append(value).Append("\r\n");
+            var bytes = Encoding.UTF8.GetBytes(text);
+            body.Write(bytes, 0, bytes.Length);
         }
 
-        builder.Append("--").Append(boundary).Append("--\r\n");
-        return new FormSubmission(action, "POST", Encoding.UTF8.GetBytes(builder.ToString()), "multipart/form-data; boundary=" + boundary, target);
+        foreach (var (name, value, file) in entries)
+        {
+            Write("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + EscapeMultipartName(name) + "\"");
+            if (file is null)
+            {
+                Write("\r\n\r\n" + value + "\r\n");
+                continue;
+            }
+
+            // A file part (HTML 4.10.21.7): its name as filename, its type (application/octet-stream when unknown), its bytes.
+            Write("; filename=\"" + EscapeMultipartName(file.Name) + "\"\r\nContent-Type: "
+                + (file.Type.Length > 0 ? file.Type : "application/octet-stream") + "\r\n\r\n");
+            body.Write(file.Bytes, 0, file.Bytes.Length);
+            Write("\r\n");
+        }
+
+        Write("--" + boundary + "--\r\n");
+        return new FormSubmission(action, "POST", body.ToArray(), "multipart/form-data; boundary=" + boundary, target);
     }
 
     // HTML 4.10.21.7: LF as %0A, CR as %0D, " as %22 in the name of a multipart part.

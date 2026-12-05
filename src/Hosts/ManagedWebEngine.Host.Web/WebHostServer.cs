@@ -152,6 +152,33 @@ internal sealed class WebHostServer : IAsyncDisposable
             return;
         }
 
+        if (path.StartsWith("/upload/", StringComparison.Ordinal))
+        {
+            // The client's files for the page's open file request (#1273), multipart; only from the client page served here.
+            var uploadOrigin = context.Request.Headers.Origin.ToString();
+            if (!HttpMethods.IsPost(context.Request.Method) || !context.Request.HasFormContentType
+                || (uploadOrigin.Length > 0 && (!Uri.TryCreate(uploadOrigin, UriKind.Absolute, out var uploadUri)
+                    || !string.Equals(uploadUri.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase))))
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+
+            var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
+            var token = path["/upload/".Length..];
+            foreach (var tab in _tabs.Values)
+            {
+                if (await tab.UploadAsync(token, form.Files, context.RequestAborted).ConfigureAwait(false))
+                {
+                    context.Response.StatusCode = StatusCodes.Status204NoContent;
+                    return;
+                }
+            }
+
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
         if (!ClientFiles.TryGetValue(path, out var file))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;

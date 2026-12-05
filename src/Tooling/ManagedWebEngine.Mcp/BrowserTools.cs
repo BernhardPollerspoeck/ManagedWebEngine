@@ -56,6 +56,13 @@ internal sealed class BrowserTools(BrowserSession session)
         CancellationToken cancellationToken) =>
         session.SelectOptionAsync(@ref, values, cancellationToken);
 
+    [McpServerTool(Name = "upload"), Description("Chooses files for the file input ref from read_tree, as a user would in the file dialog: paths are local files (absolute, or relative to the server's working folder); the page's input and change handlers run. An empty list cancels the choice. A ref that is no file input, a disabled one or a missing file is an error.")]
+    public Task<string> Upload(
+        [Description("The ref of a file input from read_tree.")] int @ref,
+        [Description("The local paths of the files to choose.")] string[] paths,
+        CancellationToken cancellationToken) =>
+        session.UploadAsync(@ref, paths, cancellationToken);
+
     [McpServerTool(Name = "scroll"), Description("Scrolls the page vertically by dy CSS px (positive scrolls down), kept inside the document.")]
     public Task<string> Scroll([Description("The distance in CSS px; positive scrolls down.")] float dy, CancellationToken cancellationToken) =>
         session.ScrollAsync(dy, cancellationToken);

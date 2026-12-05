@@ -117,7 +117,14 @@ internal sealed class CdpBrowser : IAsyncDisposable
             // As in Chrome, a new blank target has its document when createTarget answers: a late commit of about:blank
             // would destroy the context of a client's first evaluation or interrupt its first navigation (#1271). A popup's
             // target (#1270) is not waited for: its commit arrives through the opener's messages.
-            await committed.ConfigureAwait(false);
+            try
+            {
+                await committed.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // An engine that does not answer: the target is there all the same.
+            }
         }
 
         return (target, committed);

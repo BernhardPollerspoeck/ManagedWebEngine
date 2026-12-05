@@ -180,6 +180,25 @@ public sealed record SelectOptions(PageId Page, long RequestId, int Node, Option
 public readonly record struct OptionChoice(string Text);
 
 /// <summary>
+/// The answer to <see cref="FilePickerRequested"/> with the same RequestId (#1273): the local paths of the files the user chose,
+/// in order; empty when the choice was cancelled (also the answer of a host without a picker). For a folder choice every file
+/// below the chosen folder. The engine reads the files through its file access (a sandboxed renderer through the network
+/// process, which the host grants exactly these files), fills the input and fires <c>input</c> and <c>change</c>; on cancel
+/// it fires <c>cancel</c> and the input keeps its files.
+/// </summary>
+public sealed record FilesChosen(PageId Page, long RequestId, ChosenFile[] Paths) : HostMessage(Page)
+{
+    public bool Equals(FilesChosen? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Paths.AsSpan().SequenceEqual(other.Paths);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Paths.Length);
+}
+
+/// <summary>A chosen file of <see cref="FilesChosen"/> by its local path; for a folder choice also its path relative to the
+/// chosen folder's parent with '/' separators (<c>webkitRelativePath</c>), else empty.</summary>
+public readonly record struct ChosenFile(string Path, string RelativePath = "");
+
+/// <summary>
 /// Evaluates an expression in the page's script realm for a tool (CDP Runtime.evaluate); answered by
 /// <see cref="ScriptEvaluated"/> with the same request id. <paramref name="AwaitPromise"/> waits for a returned promise.
 /// </summary>
@@ -542,6 +561,25 @@ public sealed record AccessibilityTree(PageId Page, long RequestId, Accessibilit
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Nodes.Length);
 }
+
+/// <summary>
+/// The user activated an input of type file (#1273: a click, Enter or Space, or a click on its label): the host shows its file
+/// dialog and answers with <see cref="FilesChosen"/> and the same RequestId (an empty list cancels). Accept holds the tokens of
+/// the input's accept attribute (lower case: MIME types such as "image/*" or "text/plain", extensions such as ".png"); Multiple
+/// allows more than one file; Directory (webkitdirectory) asks for a folder. A new request of the page replaces an unanswered one.
+/// </summary>
+public sealed record FilePickerRequested(PageId Page, long RequestId, FileAcceptToken[] Accept, bool Multiple, bool Directory)
+    : EngineMessage(Page)
+{
+    public bool Equals(FilePickerRequested? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Accept.AsSpan().SequenceEqual(other.Accept)
+        && Multiple == other.Multiple && Directory == other.Directory;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Accept.Length, Multiple, Directory);
+}
+
+/// <summary>A token of an input's accept attribute: a MIME type ("image/png"), a type with a wildcard ("image/*") or an extension (".png").</summary>
+public readonly record struct FileAcceptToken(string Value);
 
 /// <summary>
 /// The answer to <see cref="SelectOptions"/>: <paramref name="Error"/> is null when the options were chosen; otherwise the

@@ -38,6 +38,22 @@ public sealed class PlaywrightTests : IAsyncLifetime
         <html><head><title>Dialog page</title></head>
         <body><p id="status">Waiting</p>
         <button id="ask" style="width:160px;height:40px" onclick="document.getElementById('status').textContent = 'Name ' + prompt('Your name?', 'Ann')">Ask</button>
+        """;
+
+    private const string FilePage = """
+        <!DOCTYPE html>
+        <html><head><title>File page</title></head>
+        <body style="margin:0;background-color:#ffffff">
+        <input type="file" id="file" style="position:absolute;left:10px;top:10px">
+        <p id="status" style="position:absolute;top:60px">Waiting</p>
+        <script>
+          const input = document.getElementById('file');
+          input.addEventListener('change', () => {
+            const reader = new FileReader();
+            reader.onload = () => { document.getElementById('status').textContent = input.files[0].name + ':' + reader.result; };
+            reader.readAsText(input.files[0]);
+          });
+        </script>
         </body></html>
         """;
 
@@ -51,6 +67,9 @@ public sealed class PlaywrightTests : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_folder, "opener.html"), OpenerPage);
         await File.WriteAllTextAsync(Path.Combine(_folder, "popup.html"), PopupPage);
         await File.WriteAllTextAsync(Path.Combine(_folder, "dialog.html"), DialogPage);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "file.html"), FilePage);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "one.txt"), "first");
+        await File.WriteAllTextAsync(Path.Combine(_folder, "two.txt"), "second");
         _engine = HeadlessEngine.Start();
         _server = await CdpServer.StartAsync(_engine, new CdpServerOptions { Port = 0, Width = 320, Height = 240 });
     }
@@ -154,5 +173,37 @@ public sealed class PlaywrightTests : IAsyncLifetime
         Assert.Equal("hello.txt", download.SuggestedFilename);
         Assert.Equal("hello download", await File.ReadAllTextAsync(await download.PathAsync(), TestContext.Current.CancellationToken));
         Assert.Equal("Downloads", await page.TitleAsync());
+    }
+
+    [Fact]
+    public async Task Playwright_sets_input_files_directly_and_through_the_file_chooser()
+    {
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{_server.Port}");
+        var page = await Assert.Single(browser.Contexts).NewPageAsync();
+        await page.GotoAsync(new Uri(Path.Combine(_folder, "file.html")).AbsoluteUri);
+
+        await page.SetInputFilesAsync("#file", Path.Combine(_folder, "one.txt"));
+        await StatusAsync(page, "one.txt:first");
+
+        var chooser = page.WaitForFileChooserAsync();
+        await page.ClickAsync("#file");
+        var opened = await chooser;
+        Assert.False(opened.IsMultiple);
+        await opened.SetFilesAsync(Path.Combine(_folder, "two.txt"));
+        await StatusAsync(page, "two.txt:second");
+        Assert.Equal(1, await page.EvaluateAsync<int>("() => document.getElementById('file').files.length"));
+    }
+
+    // Polls the status text (the file is read in later tasks of the page).
+    private static async Task StatusAsync(IPage page, string expected)
+    {
+        var status = string.Empty;
+        for (var attempt = 0; attempt < 100 && status != expected; attempt++)
+        {
+            status = await page.EvaluateAsync<string>("() => document.getElementById('status').textContent");
+        }
+
+        Assert.Equal(expected, status);
     }
 }

@@ -366,6 +366,22 @@ public sealed class IpcEngineConnection : IEngineConnection
             }
         }
 
+        // The files the user chose for a file input (#1273): exactly these files, not their folders, before the renderer reads them.
+        if (_token is not null && message is FilesChosen { Paths: var chosen })
+        {
+            try
+            {
+                foreach (var path in chosen.Select(c => c.Path).Where(Path.IsPathFullyQualified).Distinct(StringComparer.Ordinal))
+                {
+                    await _network.GrantAsync(_token, path, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (IOException)
+            {
+                // The network process is gone for now: reading the files fails like any other request then.
+            }
+        }
+
         var json = IpcSerializer.Serialize(message);
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try

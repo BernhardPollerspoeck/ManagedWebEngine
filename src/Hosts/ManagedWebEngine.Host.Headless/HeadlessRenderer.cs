@@ -117,6 +117,10 @@ public static class HeadlessRenderer
                     await connection.SendAsync(new CancelDownload(page, download.Download), cancellationToken);
                     return new HeadlessRenderResult($"the URL is a download ({download.SuggestedFileName}, {download.MimeType}).",
                         PngWritten: false);
+                case FilePickerRequested picker:
+                    // A render has no person to choose files: the choice is cancelled (#1273).
+                    await connection.SendAsync(new FilesChosen(page, picker.RequestId, []), cancellationToken);
+                    break;
 
                 case ConsoleMessage line:
                     console?.Invoke(line);

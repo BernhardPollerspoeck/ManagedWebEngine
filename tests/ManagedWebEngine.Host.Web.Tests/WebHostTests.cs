@@ -63,6 +63,37 @@ public sealed class WebHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_file_input_asks_the_client_whose_upload_fills_it_and_a_cancel_leaves_it_empty()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("file.html"));
+
+        await client.SendAsync(Pointer("down", 30, 18));
+        await client.SendAsync(Pointer("up", 30, 18));
+        var picker = (await client.WaitForTypeAsync("filepicker")).Message;
+        Assert.Equal(".txt", picker["accept"]!.GetValue<string>());
+        Assert.False(picker["multiple"]!.GetValue<bool>());
+
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{_server.Port}") };
+        using var form = new MultipartFormDataContent { { new ByteArrayContent("uploaded text"u8.ToArray()), "files", "note.txt" } };
+        var response = await http.PostAsync(picker["upload"]!.GetValue<string>(), form, TestContext.Current.CancellationToken);
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, response.StatusCode);
+        await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "chosen note.txt uploaded text",
+            what: "the page's line for the uploaded file");
+
+        // The token is used up; a second request is cancelled by the client.
+        using var again = new MultipartFormDataContent { { new ByteArrayContent([1]), "files", "x.txt" } };
+        Assert.Equal(System.Net.HttpStatusCode.NotFound,
+            (await http.PostAsync(picker["upload"]!.GetValue<string>(), again, TestContext.Current.CancellationToken)).StatusCode);
+        var count = client.Count;
+        await client.SendAsync(Pointer("down", 30, 18));
+        await client.SendAsync(Pointer("up", 30, 18));
+        await client.WaitForTypeAsync("filepicker", count);
+        await client.SendAsync("files-cancel");
+        await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "cancelled", count, "the cancel line");
+    }
+
+    [Fact]
     public async Task A_page_scripts_console_log_arrives_as_a_console_line_with_source_and_line()
     {
         await using var client = await WebHostClient.ConnectAsync(_server.Port);

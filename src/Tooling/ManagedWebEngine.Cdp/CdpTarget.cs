@@ -431,6 +431,78 @@ internal sealed class CdpTarget
     private readonly Dictionary<DownloadId, (FileStream File, string Guid, long? Total, long Received)> _downloads = [];
 
     /// <summary>Handles one engine message of this page; runs on the browser's pump.</summary>
+    /// <summary>Page.setInterceptFileChooserDialog: a request for files waits for DOM.setFileInputFiles (#1273).</summary>
+    public bool InterceptFileChooser { get; set; }
+
+    private string[]? _filesToChoose;
+    private FilePickerRequested? _openChooser;
+
+    /// <summary>Answers the file chooser that Page.fileChooserOpened announced; false when none is open.</summary>
+    public bool AnswerFileChooser(string[] files)
+    {
+        FilePickerRequested? open;
+        lock (_browser.Gate)
+        {
+            open = _openChooser;
+            _openChooser = null;
+        }
+
+        if (open is null)
+        {
+            return false;
+        }
+
+        _ = Engine.SendAsync(new FilesChosen(Page, open.RequestId, [.. files.Select(file => new ChosenFile(file))])).AsTask();
+        return true;
+    }
+
+    /// <summary>Activates the focused file input with Enter; its request for files is answered with <paramref name="files"/>.</summary>
+    public async Task ChooseFilesAsync(string[] files)
+    {
+        lock (_browser.Gate)
+        {
+            _filesToChoose = files;
+        }
+
+        await Engine.SendAsync(new KeyInput(Page, KeyAction.Down, "Enter", "Enter", Modifiers.None, false, 0)).ConfigureAwait(false);
+        await Engine.SendAsync(new KeyInput(Page, KeyAction.Up, "Enter", "Enter", Modifiers.None, false, 0)).ConfigureAwait(false);
+    }
+
+    // A file input asked for files: the files of DOM.setFileInputFiles, else Page.fileChooserOpened while interception is on
+    // (with the focused file input as its node), else a cancel, as a browser without a person at it.
+    private async Task FilePickerAsync(FilePickerRequested picker)
+    {
+        string[]? files;
+        bool intercept;
+        lock (_browser.Gate)
+        {
+            files = _filesToChoose;
+            _filesToChoose = null;
+            intercept = InterceptFileChooser && files is null;
+            if (intercept)
+            {
+                _openChooser = picker;
+            }
+        }
+
+        if (!intercept)
+        {
+            await Engine.SendAsync(new FilesChosen(Page, picker.RequestId, [.. (files ?? []).Select(file => new ChosenFile(file))]))
+                .ConfigureAwait(false);
+            return;
+        }
+
+        // The activated input has the focus (the engine has no document.activeElement yet, :focus matches it).
+        var input = await EvaluateAsync("document.querySelector('input[type=file]:focus')", false, false, null).ConfigureAwait(false);
+        var backendNodeId = input.Result?.ObjectId is { } objectId ? AddNode(objectId) : 0;
+        _browser.EmitPageEvent(this, "Page.fileChooserOpened", new JsonObject
+        {
+            ["frameId"] = Id,
+            ["mode"] = picker.Multiple ? "selectMultiple" : "selectSingle",
+            ["backendNodeId"] = backendNodeId,
+        });
+    }
+
     public async Task HandleAsync(EngineMessage message)
     {
         switch (message)
@@ -453,6 +525,11 @@ internal sealed class CdpTarget
                 }
 
                 EmitDownloadProgress(saved.Guid, saved.Total, saved.Received, finished.Failed ? "canceled" : "completed");
+                break;
+
+            case FilePickerRequested picker:
+                // Not awaited: finding the input asks the engine, whose answer comes through this same message pump.
+                _ = FilePickerAsync(picker);
                 break;
 
             case NavigationCommitted committed:

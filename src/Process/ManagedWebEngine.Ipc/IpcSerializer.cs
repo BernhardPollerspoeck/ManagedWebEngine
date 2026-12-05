@@ -17,7 +17,7 @@ public static class IpcSerializer
         typeof(CreatePage), typeof(DeclineNewWindow), typeof(SetProxy), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
         typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
-        typeof(PerformAccessibilityAction), typeof(SelectOptions), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
+        typeof(PerformAccessibilityAction), typeof(SelectOptions), typeof(FilesChosen), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
         typeof(EvaluateScript), typeof(CallScriptFunction), typeof(GetRemoteProperties), typeof(ReleaseRemoteObjects), typeof(SetInitScripts),
@@ -33,7 +33,7 @@ public static class IpcSerializer
         typeof(PageCreated), typeof(NavigationStarted), typeof(NavigationCommitted), typeof(NavigationFailed), typeof(LoadStateChanged),
         typeof(TitleChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
         typeof(LinkClicked), typeof(NewWindowRequested), typeof(WindowCloseRequested), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
-        typeof(AccessibilityTreeChanged), typeof(OptionsSelected), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
+        typeof(AccessibilityTreeChanged), typeof(OptionsSelected), typeof(FilePickerRequested), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
         typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
         typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
@@ -125,6 +125,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(GetAccessibilityTree))]
 [JsonSerializable(typeof(PerformAccessibilityAction))]
 [JsonSerializable(typeof(SelectOptions))]
+[JsonSerializable(typeof(FilesChosen))]
 [JsonSerializable(typeof(SetInspectorEnabled))]
 [JsonSerializable(typeof(GetDomChildren))]
 [JsonSerializable(typeof(GetNodeStyles))]
@@ -197,6 +198,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(AccessibilityTree))]
 [JsonSerializable(typeof(AccessibilityTreeChanged))]
 [JsonSerializable(typeof(OptionsSelected))]
+[JsonSerializable(typeof(FilePickerRequested))]
 [JsonSerializable(typeof(EngineFault))]
 [JsonSerializable(typeof(ConsoleMessage))]
 [JsonSerializable(typeof(DomChildren))]

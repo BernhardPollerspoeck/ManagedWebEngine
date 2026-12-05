@@ -63,6 +63,7 @@
       case 'title': $('title').textContent = message.title; document.title = (message.title ? message.title + ' – ' : '') + 'Testbrowser'; break;
       case 'cursor': canvas.style.cursor = message.cursor; break;
       case 'copy': copyText(message.text); break;
+      case 'filepicker': showFilePicker(message); break;
       case 'console': addConsoleLine(message); break;
       case 'dialog': showDialog(message); break;
       case 'timings': updateTimings(message); break;
@@ -73,6 +74,35 @@
       case 'fullshot-failed': $('shot-status').textContent = 'Failed: ' + message.message; break;
     }
   });
+
+  // The page asks for files (#1273): a plain file field over the page; the chosen files are uploaded to the server, which
+  // passes them to the engine. Cancel (or an empty choice) cancels.
+  function showFilePicker(request) {
+    document.getElementById('file-picker')?.remove();
+    const box = document.createElement('div');
+    box.id = 'file-picker';
+    box.style.cssText = 'position:fixed;left:50%;top:30%;transform:translateX(-50%);z-index:1000;background:#fff;border:1px solid #889;padding:12px;font:14px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+    const label = document.createElement('div');
+    label.textContent = request.directory ? 'The page asks for a folder:' : (request.multiple ? 'The page asks for files:' : 'The page asks for a file:');
+    const input = document.createElement('input');
+    input.type = 'file';
+    if (request.accept) input.accept = request.accept;
+    input.multiple = request.multiple;
+    if (request.directory) input.webkitdirectory = true;
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    cancel.onclick = () => { box.remove(); send({ type: 'files-cancel' }); };
+    input.onchange = async () => {
+      box.remove();
+      if (input.files.length === 0) { send({ type: 'files-cancel' }); return; }
+      const form = new FormData();
+      for (const file of input.files) form.append('files', file, file.webkitRelativePath || file.name);
+      const response = await fetch(request.upload, { method: 'POST', body: form });
+      if (!response.ok) showError('Uploading the chosen files failed: HTTP ' + response.status);
+    };
+    box.append(label, input, ' ', cancel);
+    document.body.append(box);
+  }
 
   async function onBinary(blob) {
     const header = state.pendingBinary;

@@ -127,14 +127,15 @@ public static class AccessibleRoles
 
     private static string Input(Element element) => AccessibilityTreeBuilder.InputType(element) switch
     {
-        "button" or "image" or "reset" or "submit" => "button",
+        // A file input is a button that opens the file dialog, as Chrome exposes it (#1273).
+        "button" or "image" or "reset" or "submit" or "file" => "button",
         "checkbox" => "checkbox",
         "radio" => "radio",
         "range" => "slider",
         "number" => "spinbutton",
         "search" => element.HasAttribute("list") ? "combobox" : "searchbox",
         "hidden" => "none",
-        "color" or "date" or "datetime-local" or "file" or "month" or "time" or "week" => "generic",
+        "color" or "date" or "datetime-local" or "month" or "time" or "week" => "generic",
         _ => element.HasAttribute("list") ? "combobox" : "textbox",
     };
 

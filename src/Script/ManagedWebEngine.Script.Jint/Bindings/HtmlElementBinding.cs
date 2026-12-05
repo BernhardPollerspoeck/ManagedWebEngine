@@ -280,11 +280,34 @@ internal sealed partial class DomBindings
         }
 
         var type = (input.GetAttribute("type") ?? string.Empty).Trim().ToLowerInvariant();
+        if (type == "file")
+        {
+            // Value mode "filename" (#1273): the first chosen file's name behind the fake path, as in every browser.
+            return input.FormState?.Files is { Count: > 0 } files ? @"C:\fakepath\" + files[0].Name : string.Empty;
+        }
+
         return input.GetAttribute("value") ?? (type is "checkbox" or "radio" ? "on" : string.Empty);
     }
 
     private static void SetInputValue(Element input, string value)
     {
+        if ((input.GetAttribute("type") ?? string.Empty).Trim().Equals("file", StringComparison.OrdinalIgnoreCase))
+        {
+            // A script may only empty the files of a file input.
+            if (value.Length != 0)
+            {
+                throw new DomException("InvalidStateError",
+                    "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.");
+            }
+
+            if (input.FormState is { } state)
+            {
+                state.Files = [];
+            }
+
+            return;
+        }
+
         if (HasValueState(input))
         {
             input.GetOrCreateFormState(input.GetAttribute("value") ?? string.Empty).SetValue(value, value.Length);
