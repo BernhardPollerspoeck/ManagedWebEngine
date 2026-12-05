@@ -295,6 +295,39 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Img_current_src_comes_from_the_host_and_srcset_sizes_and_the_source_attributes_reflect()
+    {
+        // #1290: the host chooses the source; the bindings only reflect the attributes and ask for currentSrc.
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const picture = document.createElement('picture');
+            const source = document.createElement('source');
+            const img = document.createElement('img');
+            img.setAttribute('id', 'hero');
+            picture.appendChild(source);
+            picture.appendChild(img);
+            document.body.appendChild(picture);
+            img.srcset = 'a.png 1x, b.png 2x';
+            img.sizes = '50vw';
+            source.srcset = 'c.webp';
+            source.sizes = '100vw';
+            source.media = '(min-width: 600px)';
+            source.type = 'image/webp';
+            source.src = 'd.png';
+            console.log(img.currentSrc, img.getAttribute('srcset'), img.getAttribute('sizes'), img.srcset, img.sizes);
+            console.log(picture instanceof HTMLPictureElement, source instanceof HTMLSourceElement, source.getAttribute('srcset'),
+              source.getAttribute('sizes'), source.getAttribute('media'), source.getAttribute('type'), source.src);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.StartsWith("Log https://example.test/chosen/hero.png a.png 1x, b.png 2x 50vw a.png 1x, b.png 2x 50vw @", host.Console[0],
+            StringComparison.Ordinal);
+        Assert.StartsWith("Log true true c.webp 100vw (min-width: 600px) image/webp https://example.test/d.png @", host.Console[1],
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Window_layout_location_and_history_go_through_the_host()
     {
         var (realm, host) = CreateRealm(document: DocumentWithBody());
@@ -1726,6 +1759,8 @@ public abstract class ScriptEngineContract
         }
 
         public bool MatchMedia(string query) => query == "(min-width: 600px)";
+
+        public string ImageCurrentSrc(Element img) => "https://example.test/chosen/" + img.GetAttribute("id") + ".png";
 
         public string DocumentUrl { get; set; } = "https://example.test/dir/page.html?q=1#top";
 

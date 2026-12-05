@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Layout;
@@ -44,8 +45,9 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
     // transition parses a new markup each frame, so its old rasters must not pile up.
     private readonly Stack<ImageId> _freeInlineSvgSlots = [];
 
-    // The source each img shows (#1290): chosen from its srcset, sizes and picture, swapped once the new one has loaded.
-    private readonly Dictionary<Element, ImageSource> _sources = [];
+    // The source each img shows (#1290): chosen from its srcset, sizes and picture, swapped once the new one has loaded. Weak,
+    // so an img a script removed (or one of a navigated iframe) is not kept alive until the page navigates.
+    private readonly ConditionalWeakTable<Element, ImageSource> _sources = new();
 
     // The base URLs of the documents of nested browsing contexts (iframes), which share the page's image cache.
     private readonly Dictionary<Document, Url> _documentBases = [];
@@ -123,12 +125,12 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         }
         else
         {
-            _sources[img] = source;
+            _sources.AddOrUpdate(img, source);
         }
     }
 
     /// <summary>The source an img shows (<c>currentSrc</c>); null before its first selection.</summary>
-    public ImageSource? CurrentSource(Element img) => _sources.GetValueOrDefault(img);
+    public ImageSource? CurrentSource(Element img) => _sources.TryGetValue(img, out var source) ? source : null;
 
     public void Clear()
     {

@@ -2045,6 +2045,13 @@ internal sealed class BrowsingContext : IDisposable
             return;
         }
 
+        // Without a current request the new one becomes current at once (currentSrc names it while it loads); otherwise the
+        // shown image stays until the new one has loaded.
+        if (_page.Images.CurrentSource(img) is null)
+        {
+            _page.Images.SetSource(img, source);
+        }
+
         try
         {
             if (_page.Images.TryGetImage(source.Url, out _, out _))
