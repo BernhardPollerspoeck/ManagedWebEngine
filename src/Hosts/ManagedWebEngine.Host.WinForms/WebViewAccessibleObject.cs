@@ -7,9 +7,9 @@ namespace ManagedWebEngine.Host.WinForms;
 /// The accessible object of a <see cref="WebView"/> (MSAA, and UI Automation through WinForms' providers): its child is the
 /// page's document node, and below it the page's accessibility tree as <see cref="PageNodeAccessibleObject"/>s. It maps the
 /// core's <see cref="AccessibilityMirror"/> (the engine's tree with every change applied, the focused node included) onto
-/// WinForms' accessible objects. WinForms addresses WinEvents only to the control's direct children, so the events of the
-/// page (focus, reorder, name, state and value changes) are raised on the view's own object; a client then asks
-/// <see cref="GetFocused"/> for the page's focused node.
+/// WinForms' accessible objects. The WinEvents of the page (focus, reorder, name, state and value changes) name the node by
+/// its id as an application-defined object id, which the view resolves on WM_GETOBJECT, so a screen reader that follows the
+/// event reaches the node itself (the focused link or field), not the view; <see cref="GetFocused"/> names it as well.
 /// </summary>
 internal sealed class WebViewAccessibleObject : Control.ControlAccessibleObject
 {
@@ -99,32 +99,37 @@ internal sealed class WebViewAccessibleObject : Control.ControlAccessibleObject
             _nodes.Clear();
         }
 
-        if (e.DocumentReplaced || e.ChildrenChanged.Count > 0)
+        if (e.DocumentReplaced)
         {
-            _view.NotifyAccessibilityClients(AccessibleEvents.Reorder);
+            _view.NotifyAccessibilityClients(AccessibleEvents.Reorder, 0);
+        }
+
+        foreach (var parent in e.ChildrenChanged)
+        {
+            _view.NotifyAccessibilityClients(AccessibleEvents.Reorder, parent);
         }
 
         foreach (var (old, node) in e.Updated)
         {
             if (old.Name != node.Name)
             {
-                _view.NotifyAccessibilityClients(AccessibleEvents.NameChange);
+                _view.NotifyAccessibilityClients(AccessibleEvents.NameChange, node.Id);
             }
 
             if (old.Value != node.Value)
             {
-                _view.NotifyAccessibilityClients(AccessibleEvents.ValueChange);
+                _view.NotifyAccessibilityClients(AccessibleEvents.ValueChange, node.Id);
             }
 
             if (old.States != node.States)
             {
-                _view.NotifyAccessibilityClients(AccessibleEvents.StateChange);
+                _view.NotifyAccessibilityClients(AccessibleEvents.StateChange, node.Id);
             }
         }
 
         if (e.FocusChanged && _view.ContainsFocus)
         {
-            _view.NotifyAccessibilityClients(AccessibleEvents.Focus);
+            _view.NotifyAccessibilityClients(AccessibleEvents.Focus, Mirror.FocusedId);
         }
     }
 }

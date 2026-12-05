@@ -34,7 +34,7 @@ Every member must be used on the UI thread; the control reads the connection's m
 - Copies to and pastes from the Windows clipboard (Ctrl+C, Ctrl+V in the page).
 - Exposes the page's accessibility tree to screen readers as accessible objects (MSAA, and UI Automation through
   WinForms' providers): roles, names, descriptions, values, states, bounds, the focused node and the default actions.
-  WinForms raises WinEvents only for a control's direct children, so the page's focus and change events are raised on the
-  control, whose focused accessible object is the page's focused node.
+  The page's focus and change events name the node itself (its id as an application-defined object id, which the control
+  resolves on `WM_GETOBJECT`), so a screen reader announces the focused link or field.
 
 The F12 inspector for WinForms comes as its own package.

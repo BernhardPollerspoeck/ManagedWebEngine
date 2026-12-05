@@ -13,6 +13,7 @@ namespace ManagedWebEngine.Host.WinForms.Tests;
 /// </summary>
 public sealed class WebViewTests
 {
+    private const int WmGetObject = 0x003D;
     private const int WmKeyDown = 0x0100;
     private const int WmChar = 0x0102;
     private const int WmImeComposition = 0x010F;
@@ -82,12 +83,14 @@ public sealed class WebViewTests
     [Fact]
     public void Mouse_wheel_keys_characters_and_ime_text_reach_the_engine() => Run((view, engine) =>
     {
+        // The message is in device pixels of the control; the view hands the core DIPs (divided by DeviceScale) and the core
+        // sends device pixels again (DIPs times its scale), so the engine gets the same pixel at any DPI.
         SendMessage(view.Handle, WmLButtonDown, 1, MakeLParam(20, 30));
         var down = engine.Sent.OfType<PointerInput>().Last();
         Assert.Equal(PointerAction.Down, down.Action);
         Assert.Equal(MouseButton.Left, down.Button);
-        Assert.Equal(20f, down.X, 0.01f);
-        Assert.Equal(30f, down.Y, 0.01f);
+        Assert.Equal((float)(20 / view.DeviceScale * view.Core.Scale), down.X, 0.01f);
+        Assert.Equal((float)(30 / view.DeviceScale * view.Core.Scale), down.Y, 0.01f);
         Assert.True(view.ContainsFocus);
 
         var screen = view.PointToScreen(new Point(20, 30));
@@ -190,6 +193,11 @@ public sealed class WebViewTests
 
         view.Focus();
         Assert.Same(link, accessible.GetFocused());
+
+        // The WinEvents of the page name a node by its id as the object id: the window answers WM_GETOBJECT for it with
+        // the node's accessible object, and not for an id the page does not have.
+        Assert.NotEqual(0, SendMessage(view.Handle, WmGetObject, 0, 3));
+        Assert.Equal(0, SendMessage(view.Handle, WmGetObject, 0, 999));
 
         // An update of the engine: the field's new name, the focus moved to it.
         Deliver(view, engine, new AccessibilityTreeChanged(Page,

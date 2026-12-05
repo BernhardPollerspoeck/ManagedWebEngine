@@ -255,8 +255,26 @@ public sealed class WebView : Control
         return accessible;
     }
 
-    /// <summary>Raises a WinEvent for the control's client object (the page's accessible object).</summary>
-    internal void NotifyAccessibilityClients(AccessibleEvents accessibleEvent) => AccessibilityNotifyClients(accessibleEvent, -1);
+    /// <summary>
+    /// Raises a WinEvent for a node of the page: its object id is the node's id (positive, an application-defined MSAA object
+    /// id), so the client's AccessibleObjectFromEvent asks the window (WM_GETOBJECT) for that id and gets the node's
+    /// accessible object (<see cref="GetAccessibilityObjectById"/>). Node 0 stands for the control's client object.
+    /// </summary>
+    internal void NotifyAccessibilityClients(AccessibleEvents accessibleEvent, int node)
+    {
+        if (node > 0)
+        {
+            AccessibilityNotifyClients(accessibleEvent, node, -1);
+        }
+        else
+        {
+            AccessibilityNotifyClients(accessibleEvent, -1);
+        }
+    }
+
+    /// <summary>The accessible object of the page's node with this id (WM_GETOBJECT for a WinEvent of <see cref="NotifyAccessibilityClients"/>).</summary>
+    protected override AccessibleObject? GetAccessibilityObjectById(int objectId) =>
+        (AccessibilityObject as WebViewAccessibleObject)?.NodeObjectOf(objectId) ?? base.GetAccessibilityObjectById(objectId);
 
     protected override bool CanEnableIme => true;
 
