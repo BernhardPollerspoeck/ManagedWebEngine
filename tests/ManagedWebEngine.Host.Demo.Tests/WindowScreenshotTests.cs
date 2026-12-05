@@ -612,6 +612,44 @@ public sealed class WindowScreenshotTests
         Directory.Delete(folder, recursive: true);
     }
 
+    [Fact]
+    public async Task Printing_to_pdf_saves_the_page_where_the_person_chose_and_says_so_above_the_page()
+    {
+        var folder = Directory.CreateTempSubdirectory("mwe-demo-print-").FullName;
+        var path = Path.Combine(folder, "Start.pdf");
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            string? suggested = null;
+            window.ChoosePdfPath = name =>
+            {
+                suggested = name;
+                return Task.FromResult<string?>(path);
+            };
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+
+            // What Ctrl+P, the menu entry "Als PDF drucken…" and window.print() run.
+            var printing = window.PrintToPdfAsync();
+            RunUntil(window, () => printing.IsCompleted && window.Notice is not null);
+            Assert.Equal("Start.pdf", suggested);
+
+            var file = Save(window, "print-to-pdf.png");
+            var notice = window.Notice;
+            window.Close();
+            return (File: file, Notice: notice, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.StartsWith("Als PDF gespeichert: ", result.Notice, StringComparison.Ordinal);
+        var pdf = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        Assert.Equal("%PDF-"u8.ToArray(), pdf[..5]);
+        Directory.Delete(folder, recursive: true);
+    }
+
     private static string Save(global::Avalonia.Controls.Window window, string name)
     {
         var frame = window.CaptureRenderedFrame();
