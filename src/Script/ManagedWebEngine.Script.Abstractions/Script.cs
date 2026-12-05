@@ -273,8 +273,11 @@ public enum ScriptDialogKind { Alert, Confirm, Prompt }
 public readonly record struct ScriptDialogAnswer(bool Accepted, string? Text);
 
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>
-/// <summary>The identity values of <c>navigator</c> (<see cref="IScriptHost.Navigator"/>).</summary>
-public sealed record ScriptNavigator(string UserAgent, string AppVersion, string Platform, string? Oscpu);
+/// <summary>
+/// The identity values of <c>navigator</c> (<see cref="IScriptHost.Navigator"/>). <paramref name="Languages"/> is
+/// <c>navigator.languages</c> (<c>navigator.language</c> is its first entry, #1295).
+/// </summary>
+public sealed record ScriptNavigator(string UserAgent, string AppVersion, string Platform, string? Oscpu, IReadOnlyList<string> Languages);
 
 public interface IScriptHost
 {

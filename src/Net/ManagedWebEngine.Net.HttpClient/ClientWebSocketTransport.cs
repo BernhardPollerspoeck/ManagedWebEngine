@@ -20,6 +20,9 @@ public sealed class ClientWebSocketTransport : IWebSocketTransport
     /// </summary>
     public string? UserAgent { get; init; }
 
+    /// <summary>The Accept-Language of a handshake that names none (#1295; Core sets one itself, so this is only a fallback). Null sends none.</summary>
+    public string? AcceptLanguage { get; init; }
+
     /// <inheritdoc/>
     public async Task<IWebSocketConnection> ConnectAsync(WebSocketRequest request, CancellationToken cancellationToken)
     {
@@ -46,6 +49,11 @@ public sealed class ClientWebSocketTransport : IWebSocketTransport
         if (request.Headers.Get("User-Agent") is null && UserAgent is { } userAgent)
         {
             options.SetRequestHeader("User-Agent", userAgent);
+        }
+
+        if (request.Headers.Get("Accept-Language") is null && AcceptLanguage is { } acceptLanguage)
+        {
+            options.SetRequestHeader("Accept-Language", acceptLanguage);
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

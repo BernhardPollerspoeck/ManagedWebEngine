@@ -122,6 +122,16 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
     private string UserAgentFor(Url url, RequestDestination destination) => UserAgent?.Invoke(url, destination) ?? DefaultUserAgent;
 
+    /// <summary>
+    /// The Accept-Language of each http hop (#1295), asked like <see cref="UserAgent"/> (the hop's URL and destination), so the
+    /// languages and the format (Chrome's, Firefox's while masked) are always Core's decision. Without one every request carries
+    /// the default languages of the system's UI culture.
+    /// </summary>
+    public Func<Url, RequestDestination, string>? AcceptLanguage { get; set; }
+
+    private string AcceptLanguageFor(Url url, RequestDestination destination) =>
+        AcceptLanguage?.Invoke(url, destination) ?? UserAgents.AcceptLanguage(UserAgents.Languages(new UserAgentOptions()), false);
+
     /// <param name="cookieContext">The SameSite context: a top-level navigation or a subresource of a document.</param>
     /// <param name="request">The method and body of a document navigation; null (and for every scheme but http and https) is GET.</param>
     /// <param name="beforeRedirect">
@@ -267,6 +277,11 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
             // After the preflight check: the browser's own User-Agent is no author header (Fetch, CORS-unsafe request-header names).
             headers.Add("User-Agent", UserAgentFor(url, destination));
+            // A script's own Accept-Language of fetch and XHR wins (Fetch, "append a request Accept-Language header").
+            if (headers.Get("Accept-Language") is null)
+            {
+                headers.Add("Accept-Language", AcceptLanguageFor(url, destination));
+            }
 
             var requestCookies = credentials ? cookies.GetCookies(url, cookieContext) : [];
             if (requestCookies.Count > 0)
@@ -424,6 +439,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
         var preflightHeaders = new HeaderList();
         preflightHeaders.Add("User-Agent", UserAgentFor(url, RequestDestination.Other));
+        preflightHeaders.Add("Accept-Language", AcceptLanguageFor(url, RequestDestination.Other));
         preflightHeaders.Add("Accept", "*/*");
         preflightHeaders.Add("Access-Control-Request-Method", method);
         if (names.Count > 0)
@@ -514,6 +530,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     {
         var headers = new HeaderList();
         headers.Add("User-Agent", UserAgentFor(url, destination));
+        headers.Add("Accept-Language", AcceptLanguageFor(url, destination));
         var request = new HttpRequest(url, "GET", headers) { Destination = destination };
         await using var response = await http.SendAsync(request, cancellationToken);
         using var body = new MemoryStream();

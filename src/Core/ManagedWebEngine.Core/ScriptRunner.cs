@@ -27,6 +27,9 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     private readonly BrowsingContext? _context;
     private readonly Func<string, Task<ScriptSource?>> _loadScript;
     private readonly DedicatedWorker? _worker;
+
+    // The navigator values of a worker's global scope (#1295), those of its creator.
+    private readonly ScriptNavigator? _workerNavigator;
     private readonly List<DedicatedWorker> _workers = [];
     private readonly Document _document;
     private readonly IHtmlParser _htmlParser;
@@ -82,8 +85,9 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null,
         IScriptDebugHost? debugger = null, bool ownerIsSecure = true,
         Func<ScriptRequest, Func<int, string?, Stream, CancellationToken, Task>, CancellationToken, Task>? fetchStream = null,
-        IWasmEngine? wasm = null, bool crossOriginIsolated = false)
+        IWasmEngine? wasm = null, bool crossOriginIsolated = false, ScriptNavigator? workerNavigator = null)
     {
+        _workerNavigator = workerNavigator;
         _fetchStream = fetchStream;
         _engine = engine;
         _wasm = wasm;

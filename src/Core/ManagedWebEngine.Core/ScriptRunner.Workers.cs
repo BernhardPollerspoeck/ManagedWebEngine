@@ -18,8 +18,10 @@ internal sealed partial class ScriptRunner
         var page = SynchronizationContext.Current ?? throw new InvalidOperationException("Workers start on an engine thread.");
         var (pagePort, workerPort) = ScriptMessagePort.CreatePair();
         DedicatedWorker? worker = null;
+        // The creator's navigator values as of now, read on the page's thread (the worker's own thread must not touch the page).
+        var navigator = ((IScriptHost)this).Navigator;
         worker = new DedicatedWorker(url, options, pagePort, workerPort,
-            created => CreateWorkerRunner(created, url, page),
+            created => CreateWorkerRunner(created, url, page, navigator),
             href => OnPageThread(page, () => _loadScript(href)),
             error => page.Post(_ =>
             {
@@ -63,7 +65,7 @@ internal sealed partial class ScriptRunner
     /// The runner of a worker's global scope, on the worker's thread: its document is only the worker's URL (the realm gets
     /// no DOM); modules resolve as URLs (a worker has no import map); scripts, modules and requests go through this page.
     /// </summary>
-    private ScriptRunner CreateWorkerRunner(DedicatedWorker worker, string url, SynchronizationContext page)
+    private ScriptRunner CreateWorkerRunner(DedicatedWorker worker, string url, SynchronizationContext page, ScriptNavigator navigator)
     {
         var document = new Document(Url.TryParse(url, null, out var parsed) ? parsed! : _document.Url);
         var runner = new ScriptRunner(_engine, document, _htmlParser, _cssParser, _styleEngine, _limits,
@@ -83,7 +85,8 @@ internal sealed partial class ScriptRunner
             {
                 await (_fetchStream ?? throw new NotSupportedException("This page cannot stream responses."))(request, stream, abort);
                 return true;
-            }), wasm: _wasm, crossOriginIsolated: IsCrossOriginIsolated);
+            }), wasm: _wasm, crossOriginIsolated: IsCrossOriginIsolated,
+            workerNavigator: navigator);
         runner._workerBroadcasts = Broadcasts;
         runner._workerBlobUrls = _blobUrls;
         return runner;

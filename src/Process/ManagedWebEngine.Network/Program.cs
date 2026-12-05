@@ -57,14 +57,15 @@ if (endpoint is null)
 var controlSecret = Console.In.ReadLine();
 using var stop = new CancellationTokenSource();
 var ownUserAgent = UserAgents.Own(userAgent).UserAgent;
-using var http = new HttpClientTransport { UserAgent = ownUserAgent };
+var acceptLanguage = UserAgents.AcceptLanguage(UserAgents.Languages(userAgent), false);
+using var http = new HttpClientTransport { UserAgent = ownUserAgent, AcceptLanguage = acceptLanguage };
 // Disposed when the program ends, which writes the cookie file's pending changes.
 using var fileCookies = OpenCookies(cookieFolder);
 var serve = NetworkServer.ServeAsync(http, (ICookieStore?)fileCookies ?? new InMemoryCookieStore(), new MemoryHttpCache(), endpoint, () =>
 {
     Console.Out.WriteLine("listening");
     Console.Out.Flush();
-}, stop.Token, allowed, controlSecret is { Length: > 0 } ? controlSecret : null, new ClientWebSocketTransport { UserAgent = ownUserAgent });
+}, stop.Token, allowed, controlSecret is { Length: > 0 } ? controlSecret : null, new ClientWebSocketTransport { UserAgent = ownUserAgent, AcceptLanguage = acceptLanguage });
 
 // The host's end of standard input closes when it disposes the network process or ends in any way.
 var hostGone = Task.Run(async () =>
