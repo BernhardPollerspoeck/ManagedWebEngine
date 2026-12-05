@@ -16,6 +16,9 @@ public abstract class WebSocketTransportContract
 {
     protected abstract IWebSocketTransport CreateTransport();
 
+    /// <summary>The certificate exceptions the transports under test check (#1300), added as the engine adds them.</summary>
+    protected abstract ICertificateExceptions CertificateExceptions { get; }
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -185,6 +188,28 @@ public abstract class WebSocketTransportContract
         Assert.Empty(proxy.Connects);
     }
 
+    [Theory]
+    [InlineData("expired", CertificateErrorReason.Expired)]
+    [InlineData("other name", CertificateErrorReason.NameMismatch)]
+    [InlineData("self-signed", CertificateErrorReason.Untrusted)]
+    public async Task A_wss_server_with_an_invalid_certificate_is_refused_with_its_reason_and_connects_once_exactly_it_is_allowed(
+        string kind, CertificateErrorReason reason)
+    {
+        await using var server = await LocalTlsServer.StartAsync(HttpTransportContract.TestCertificate(kind));
+
+        var refused = await Assert.ThrowsAsync<NetException>(() => Connect(server.WebSocketUrl("/echo")));
+        Assert.Equal(NetErrorKind.Tls, refused.Kind);
+        Assert.Equal(("localhost", reason, server.Fingerprint, server.Certificate.Subject),
+            (refused.Certificate?.Host, refused.Certificate?.Reason, refused.Certificate?.Sha256Fingerprint, refused.Certificate?.Subject));
+
+        await CertificateExceptions.AllowAsync("localhost", new string('A', 64), Token);
+        await Assert.ThrowsAsync<NetException>(() => Connect(server.WebSocketUrl("/echo")));
+        await CertificateExceptions.AllowAsync("localhost", server.Fingerprint, Token);
+        await using var connection = await Connect(server.WebSocketUrl("/echo"));
+        await connection.SendAsync(WebSocketMessageType.Text, "hi"u8.ToArray(), Token);
+        Assert.Equal("hi", Encoding.UTF8.GetString((await connection.ReceiveAsync(Token)).Data.Span));
+    }
+
     private Task<IWebSocketConnection> Connect(string url, IReadOnlyList<string>? subprotocols = null) =>
         CreateTransport().ConnectAsync(new WebSocketRequest(Parse(url)) { Subprotocols = subprotocols ?? [] }, Token);
 
@@ -193,5 +218,10 @@ public abstract class WebSocketTransportContract
 
 public sealed class ClientWebSocketTransportContract : WebSocketTransportContract
 {
-    protected override IWebSocketTransport CreateTransport() => new ManagedWebEngine.Net.HttpClient.ClientWebSocketTransport();
+    private readonly CertificateExceptionList _exceptions = new();
+
+    protected override IWebSocketTransport CreateTransport() =>
+        new ManagedWebEngine.Net.HttpClient.ClientWebSocketTransport { CertificateExceptions = _exceptions };
+
+    protected override ICertificateExceptions CertificateExceptions => _exceptions;
 }

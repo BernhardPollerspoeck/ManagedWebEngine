@@ -22,7 +22,8 @@ public static class NetworkServer
     /// </param>
     /// <param name="webSockets">The WebSocket transport of the renderers' pages; without one every WebSocket connection fails.</param>
     /// <param name="certificateExceptions">
-    /// The certificate exceptions of the transports (#1300), which the renderers add to; without one none is kept.
+    /// The certificate exceptions of the transports (#1300), which only the host adds to, over its control connection; without one
+    /// none is kept.
     /// </param>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
         Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null,
@@ -127,6 +128,25 @@ public static class NetworkServer
                         continue;
                     }
 
+                    if (kind == NetworkMessageKind.AllowCertificate)
+                    {
+                        // A certificate exception the person agreed to on the engine's warning page (#1300): it applies to every
+                        // renderer, so only the host adds one, never a renderer. Without a list none is kept.
+                        if (control)
+                        {
+                            using var reader = NetworkWire.Reader(payload);
+                            var host = reader.ReadString();
+                            certificateExceptions?.Allow(host, reader.ReadString());
+                            await Write(NetworkWire.Message(NetworkMessageKind.Reply, id)).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await Write(Failure(id, NetErrorKind.Other, "Only the host adds certificate exceptions.")).ConfigureAwait(false);
+                        }
+
+                        continue;
+                    }
+
                     if (kind == NetworkMessageKind.Cancel)
                     {
                         if (requests.TryRemove(id, out var cancel))
@@ -175,7 +195,7 @@ public static class NetworkServer
                     byte[] reply;
                     try
                     {
-                        reply = Answer(cookies, cache, certificateExceptions, kind, id, payload);
+                        reply = Answer(cookies, cache, kind, id, payload);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
@@ -353,8 +373,7 @@ public static class NetworkServer
             w.WriteCertificateError(certificate);
         });
 
-    private static byte[] Answer(ICookieStore cookies, IHttpCache cache, CertificateExceptionList? certificateExceptions, NetworkMessageKind kind,
-        int id, ArraySegment<byte> payload)
+    private static byte[] Answer(ICookieStore cookies, IHttpCache cache, NetworkMessageKind kind, int id, ArraySegment<byte> payload)
     {
         using var reader = NetworkWire.Reader(payload);
         switch (kind)
@@ -374,12 +393,6 @@ public static class NetworkServer
 
             case NetworkMessageKind.SetCookies:
                 cookies.SetCookies(reader.ReadUrl(), reader.ReadHeaders(), reader.ReadCookieContext());
-                return NetworkWire.Message(NetworkMessageKind.Reply, id);
-            case NetworkMessageKind.AllowCertificate:
-                // A certificate exception the person agreed to on the engine's warning page (#1300); without a list none is kept.
-                var host = reader.ReadString();
-                var fingerprint = reader.ReadString();
-                certificateExceptions?.Allow(host, fingerprint);
                 return NetworkWire.Message(NetworkMessageKind.Reply, id);
             case NetworkMessageKind.ClearCookies:
                 cookies.Clear();

@@ -38,7 +38,9 @@ internal static class CertificateWarningPage
     public static byte[] Build(CertificateError certificate, bool canContinue)
     {
         var host = WebUtility.HtmlEncode(certificate.Host);
-        var fingerprint = string.Join(':', certificate.Sha256Fingerprint.Chunk(2).Select(pair => new string(pair)));
+        // Eight bytes per group, the groups apart by spaces: the 95 characters break into lines in a narrow window.
+        var fingerprint = string.Join(' ', certificate.Sha256Fingerprint.Chunk(16)
+            .Select(group => string.Join(':', group.Chunk(2).Select(pair => new string(pair)))));
         var proceed = canContinue
             ? $"""<p><a class="continue" href="{ContinueAction}">Continue to {host} (unsafe)</a></p>"""
             : $"<p>You cannot continue to {host}: the site asks to be visited only over a valid secure connection (HSTS).</p>";

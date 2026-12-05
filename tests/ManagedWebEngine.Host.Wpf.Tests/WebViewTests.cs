@@ -42,6 +42,29 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task The_certificate_state_is_a_bindable_property_and_the_continue_request_reaches_the_host() => Run(async (view, engine) =>
+    {
+        var requested = new List<string>();
+        view.CertificateErrorContinueRequested += (_, e) =>
+        {
+            requested.Add(e.Host);
+            e.Cancel = true;
+        };
+        engine.Deliver(new CertificateErrorContinueRequested(Page, "https://router.test/", "router.test", CertificateErrorKind.Untrusted,
+            "CN=router.test", "CN=router.test", 0, 1, "AB12"));
+        await Sta.Until(() => requested.Count == 1);
+        Assert.Empty(engine.Sent.OfType<ContinueWithCertificateError>());
+
+        var changes = 0;
+        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(WebView.IsCertificateErrorAllowedProperty, typeof(WebView))
+            .AddValueChanged(view, (_, _) => changes++);
+        view.Navigate("https://router.test/");
+        engine.Deliver(new NavigationCommitted(Page, LastNavigate(engine).Navigation, "https://router.test/", 200) { CertificateErrorAllowed = true });
+        await Sta.Until(() => view.IsCertificateErrorAllowed);
+        Assert.Equal(1, changes);
+    });
+
+    [Fact]
     public Task Back_and_forward_walk_the_history_and_a_clicked_link_navigates() => Run(async (view, engine) =>
     {
         view.Navigate("https://a.test/");

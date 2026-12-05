@@ -118,7 +118,8 @@ public sealed record EngineServices
     /// The certificate exceptions of the engine's transports (#1300): when a document's server certificate is invalid, the
     /// engine shows its certificate warning page, and once the host agrees to "Continue" it adds the certificate here (host
     /// and SHA-256 fingerprint) and loads the page. In process the same <see cref="CertificateExceptionList"/> the transports
-    /// check (which the host may fill before), out of process the network process's. Null: the warning page has no "Continue".
+    /// check (which the host may fill before); out of process the network process keeps them, and the host's end of the process
+    /// boundary adds each one there over its control connection (a renderer may not). Null: the warning page has no "Continue".
     /// </summary>
     public ICertificateExceptions? CertificateExceptions { get; init; }
 

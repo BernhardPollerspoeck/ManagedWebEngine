@@ -57,7 +57,7 @@ public sealed class CertificateErrorTests : IAsyncDisposable
         var text = await PageTextAsync();
         Assert.Contains("localhost", text.Text, StringComparison.Ordinal);
         Assert.Contains("CN=localhost, O=Test Router", text.Text, StringComparison.Ordinal);
-        Assert.Contains(string.Join(':', server.Fingerprint.Chunk(2).Select(pair => new string(pair))), text.Text, StringComparison.Ordinal);
+        Assert.Contains(string.Join(':', server.Fingerprint[..16].Chunk(2).Select(pair => new string(pair))), text.Text, StringComparison.Ordinal);
         Assert.Contains(text.Links, l => l.Text == "Continue to localhost (unsafe)");
 
         // "Back to safety" asks the host to leave the page; the engine does not navigate.
@@ -141,48 +141,6 @@ public sealed class CertificateErrorTests : IAsyncDisposable
         Assert.DoesNotContain(text.Links, l => l.Text.StartsWith("Continue", StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData("expired", CertificateErrorReason.Expired)]
-    [InlineData("not yet valid", CertificateErrorReason.NotYetValid)]
-    [InlineData("other name", CertificateErrorReason.NameMismatch)]
-    [InlineData("self-signed", CertificateErrorReason.Untrusted)]
-    public async Task The_transports_name_the_reason_and_accept_exactly_an_allowed_certificate(string kind, CertificateErrorReason reason)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var certificate = kind switch
-        {
-            "expired" => LocalTlsServer.CreateCertificate("localhost", now.AddDays(-10), now.AddDays(-1)),
-            "not yet valid" => LocalTlsServer.CreateCertificate("localhost", now.AddDays(1), now.AddDays(10)),
-            "other name" => LocalTlsServer.CreateCertificate("router.example", now.AddDays(-1), now.AddDays(1)),
-            _ => LocalTlsServer.SelfSigned(),
-        };
-        var server = await StartAsync(certificate);
-        server.Pages["/"] = ("ok", null);
-        using var http = new HttpClientTransport { CertificateExceptions = _exceptions };
-        var webSockets = new ClientWebSocketTransport { CertificateExceptions = _exceptions };
-        var token = TestContext.Current.CancellationToken;
-
-        var refused = await Assert.ThrowsAsync<NetException>(() => http.SendAsync(Get(server.Url("/")), token));
-        Assert.Equal(NetErrorKind.Tls, refused.Kind);
-        Assert.Equal(new CertificateError("localhost", reason, server.Certificate.Issuer, server.Certificate.Subject,
-            new DateTimeOffset(server.Certificate.NotBefore.ToUniversalTime()), new DateTimeOffset(server.Certificate.NotAfter.ToUniversalTime()),
-            server.Fingerprint), refused.Certificate);
-        var refusedSocket = await Assert.ThrowsAsync<NetException>(() => webSockets.ConnectAsync(new WebSocketRequest(Fakes.Url(server.WebSocketUrl("/echo"))), token));
-        Assert.Equal(reason, refusedSocket.Certificate?.Reason);
-
-        // Another host's exception and another fingerprint do not count; exactly this one does.
-        _exceptions.Allow("127.0.0.1", server.Fingerprint);
-        _exceptions.Allow("localhost", new string('A', 64));
-        await Assert.ThrowsAsync<NetException>(() => http.SendAsync(Get(server.Url("/")), token));
-        _exceptions.Allow("localhost", server.Fingerprint);
-        await using var response = await http.SendAsync(Get(server.Url("/")), token);
-        Assert.Equal(200, response.Status);
-        Assert.True(response.CertificateErrorAllowed);
-        await using var socket = await webSockets.ConnectAsync(new WebSocketRequest(Fakes.Url(server.WebSocketUrl("/echo"))), token);
-        await socket.SendAsync(WebSocketMessageType.Text, Encoding.UTF8.GetBytes("hi"), token);
-        Assert.Equal("hi", Encoding.UTF8.GetString((await socket.ReceiveAsync(token)).Data.Span));
-    }
-
     public async ValueTask DisposeAsync()
     {
         if (_messages is not null)
@@ -203,8 +161,6 @@ public sealed class CertificateErrorTests : IAsyncDisposable
 
     private static bool IsCertificateConsoleError(EngineMessage message) =>
         message is ConsoleMessage { Level: ConsoleLevel.Error } line && line.Text.Contains("(Untrusted)", StringComparison.Ordinal);
-
-    private static HttpRequest Get(string url) => new(Fakes.Url(url), "GET", new HeaderList());
 
     private async Task<LocalTlsServer> StartAsync(System.Security.Cryptography.X509Certificates.X509Certificate2 certificate)
     {

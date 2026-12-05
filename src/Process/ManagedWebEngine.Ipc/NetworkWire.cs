@@ -31,7 +31,8 @@ internal enum NetworkMessageKind : byte
     WebSocketSend = 14,
     WebSocketClose = 15,
 
-    // A certificate exception (#1300): host and SHA-256 fingerprint, answered with Reply once the transports accept it.
+    // A certificate exception (#1300), on a control connection only: host and SHA-256 fingerprint, answered with Reply once
+    // the transports accept it.
     AllowCertificate = 16,
 
     // Network process to renderer.

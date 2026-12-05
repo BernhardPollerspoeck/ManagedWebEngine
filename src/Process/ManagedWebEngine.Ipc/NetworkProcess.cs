@@ -24,9 +24,7 @@ public sealed class NetworkProcess : IAsyncDisposable
     // kept here, so a restarted network program gets them again.
     private readonly string _secret;
     private readonly Dictionary<string, HashSet<string>> _grants = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim _controlLock = new(1, 1);
-    private Stream? _control;
-    private int _nextControlId;
+    private readonly NetworkControl _control;
     private bool _disposed;
 
     private NetworkProcess(string programPath, string sessionDirectory, string endpoint, TimeSpan startTimeout, string? allowedIdentity,
@@ -41,6 +39,7 @@ public sealed class NetworkProcess : IAsyncDisposable
         Endpoint = endpoint;
         _startTimeout = startTimeout;
         _process = process;
+        _control = new NetworkControl(() => Endpoint, secret, startTimeout);
         Watch(process);
     }
 
@@ -129,6 +128,7 @@ public sealed class NetworkProcess : IAsyncDisposable
         }
 
         process.Dispose();
+        await _control.DisposeAsync().ConfigureAwait(false);
         _stop.Dispose();
         IpcEngineConnection.TryDelete(_sessionDirectory);
     }
@@ -219,62 +219,25 @@ public sealed class NetworkProcess : IAsyncDisposable
         }
     }
 
-    // Over the host's own control connection; a broken one (the program was restarted) is connected again once.
-    private async Task SendGrantsAsync(string token, string[] folders, CancellationToken cancellationToken)
-    {
-        await _controlLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+    // Over the host's own control connection.
+    private Task SendGrantsAsync(string token, string[] folders, CancellationToken cancellationToken) =>
+        _control.SendAsync([.. folders.Select(folder => (NetworkMessageKind.Grant, (Action<BinaryWriter>)(w =>
         {
-            for (var attempt = 0; ; attempt++)
-            {
-                try
-                {
-                    if (_control is null)
-                    {
-                        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                        timeout.CancelAfter(_startTimeout);
-                        _control = await IpcTransport.ConnectAsync(Endpoint, timeout.Token).ConfigureAwait(false);
-                        await _control.WriteAsync(NetworkWire.Message(NetworkMessageKind.Control, 0, w => w.Write(_secret)), cancellationToken)
-                            .ConfigureAwait(false);
-                    }
+            w.Write(token);
+            w.Write(folder);
+        })))], cancellationToken);
 
-                    foreach (var folder in folders)
-                    {
-                        var id = ++_nextControlId;
-                        await _control.WriteAsync(NetworkWire.Message(NetworkMessageKind.Grant, id, w =>
-                        {
-                            w.Write(token);
-                            w.Write(folder);
-                        }), cancellationToken).ConfigureAwait(false);
-                        if (await NetworkWire.ReadAsync(_control, cancellationToken).ConfigureAwait(false) is not (NetworkMessageKind.Reply, _, _))
-                        {
-                            throw new IOException("The network process refused the grant.");
-                        }
-                    }
-
-                    return;
-                }
-                catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or ObjectDisposedException
-                    or InvalidDataException)
-                {
-                    if (_control is not null)
-                    {
-                        await _control.DisposeAsync().ConfigureAwait(false);
-                        _control = null;
-                    }
-
-                    if (attempt > 0)
-                    {
-                        throw new IOException($"The folder could not be granted: {exception.Message}", exception);
-                    }
-                }
-            }
-        }
-        finally
+    /// <summary>
+    /// Adds a certificate exception the person agreed to (#1300): the transports of the network process accept exactly the
+    /// certificate with this SHA-256 fingerprint for this host. Only the host can add one, over its control connection; a
+    /// renderer cannot. Waits until the network program has it.
+    /// </summary>
+    internal Task AllowCertificateAsync(string host, string sha256Fingerprint, CancellationToken cancellationToken) =>
+        _control.SendAsync([(NetworkMessageKind.AllowCertificate, w =>
         {
-            _controlLock.Release();
-        }
-    }
+            w.Write(host);
+            w.Write(sha256Fingerprint);
+        })], cancellationToken);
 
     private static Process StartProgram(string programPath, string endpoint, TimeSpan timeout, string? allowedIdentity, string? cookieFolder,
         UserAgentOptions userAgent, string secret)

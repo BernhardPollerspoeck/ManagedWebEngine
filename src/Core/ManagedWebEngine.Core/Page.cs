@@ -1071,9 +1071,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         {
             await exceptions.AllowAsync(host, fingerprint, CancellationToken.None);
         }
-        catch (NetException exception)
+        catch (Exception exception)
         {
-            // The network process is gone: the warning page stays.
+            // The exception could not be added (a host's own list that throws, an engine that ends): the warning page stays, and
+            // the host hears why; nothing is lost unobserved, as the engine does not await this call.
             Publish(new EngineFault(_id, $"The certificate exception for {host} could not be added: {exception.Message}"));
             return;
         }

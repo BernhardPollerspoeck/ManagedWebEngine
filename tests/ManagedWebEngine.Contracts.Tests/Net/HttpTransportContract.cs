@@ -17,6 +17,9 @@ public abstract class HttpTransportContract
 {
     protected abstract IHttpTransport CreateTransport();
 
+    /// <summary>The certificate exceptions the transports under test check (#1300), added as the engine adds them.</summary>
+    protected abstract ICertificateExceptions CertificateExceptions { get; }
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -323,6 +326,57 @@ public abstract class HttpTransportContract
 
     private static ProxyRoute HttpProxyAt(LocalHttpServer proxy) => new(ProxyProtocol.Http, "127.0.0.1", proxy.Port);
 
+    [Theory]
+    [InlineData("expired", CertificateErrorReason.Expired)]
+    [InlineData("not yet valid", CertificateErrorReason.NotYetValid)]
+    [InlineData("other name", CertificateErrorReason.NameMismatch)]
+    [InlineData("self-signed", CertificateErrorReason.Untrusted)]
+    public async Task An_invalid_certificate_is_refused_with_its_reason_and_details_and_only_exactly_it_is_accepted_after_an_exception(
+        string kind, CertificateErrorReason reason)
+    {
+        await using var server = await LocalTlsServer.StartAsync(TestCertificate(kind));
+        server.Pages["/"] = ("ok", null);
+
+        var refused = await Assert.ThrowsAsync<NetException>(() => Get(server.Url("/")));
+        Assert.Equal(NetErrorKind.Tls, refused.Kind);
+        Assert.Equal(new CertificateError("localhost", reason, server.Certificate.Issuer, server.Certificate.Subject,
+            new DateTimeOffset(server.Certificate.NotBefore.ToUniversalTime()), new DateTimeOffset(server.Certificate.NotAfter.ToUniversalTime()),
+            server.Fingerprint), refused.Certificate);
+
+        // Another host's exception and another fingerprint do not count; exactly this one does, and the response says so.
+        await CertificateExceptions.AllowAsync("127.0.0.1", server.Fingerprint, Token);
+        await CertificateExceptions.AllowAsync("localhost", new string('A', 64), Token);
+        Assert.NotNull((await Assert.ThrowsAsync<NetException>(() => Get(server.Url("/")))).Certificate);
+        await CertificateExceptions.AllowAsync("localhost", server.Fingerprint, Token);
+        await using var response = await Get(server.Url("/"));
+        Assert.Equal(200, response.Status);
+        Assert.Equal("ok", await ReadBody(response));
+        Assert.True(response.CertificateErrorAllowed);
+    }
+
+    [Fact]
+    public async Task A_response_without_an_accepted_certificate_error_is_not_marked()
+    {
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", "plain"));
+
+        await using var response = await Get(server.Url("/"));
+
+        Assert.False(response.CertificateErrorAllowed);
+    }
+
+    /// <summary>A self-signed test certificate: expired, not yet valid, for another name, or only self-signed (all for localhost otherwise).</summary>
+    internal static System.Security.Cryptography.X509Certificates.X509Certificate2 TestCertificate(string kind)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return kind switch
+        {
+            "expired" => LocalTlsServer.CreateCertificate("localhost", now.AddDays(-10), now.AddDays(-1)),
+            "not yet valid" => LocalTlsServer.CreateCertificate("localhost", now.AddDays(1), now.AddDays(10)),
+            "other name" => LocalTlsServer.CreateCertificate("router.example", now.AddDays(-1), now.AddDays(1)),
+            _ => LocalTlsServer.SelfSigned(),
+        };
+    }
+
     private async Task<HttpResponse> Send(string url, ProxyRoute? proxy) =>
         await CreateTransport().SendAsync(
             new HttpRequest(Parse(url), "GET", new HeaderList()) { Proxy = proxy, Timeout = TimeSpan.FromSeconds(10) }, Token);
@@ -365,5 +419,9 @@ public abstract class HttpTransportContract
 
 public sealed class HttpClientTransportContract : HttpTransportContract
 {
-    protected override IHttpTransport CreateTransport() => new ManagedWebEngine.Net.HttpClient.HttpClientTransport();
+    private readonly CertificateExceptionList _exceptions = new();
+
+    protected override IHttpTransport CreateTransport() => new ManagedWebEngine.Net.HttpClient.HttpClientTransport { CertificateExceptions = _exceptions };
+
+    protected override ICertificateExceptions CertificateExceptions => _exceptions;
 }
