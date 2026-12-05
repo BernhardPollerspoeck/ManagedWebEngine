@@ -3,7 +3,7 @@ namespace ManagedWebEngine.Wasm.Text;
 /// <summary>How the text format writes an instruction's immediates.</summary>
 internal enum Imm
 {
-    None, Block, If, Loop, TryTable, Label, BrTable, Func, Local, Global, Table, Memory, MemArg, MemArgLane, Lane, Shuffle,
+    None, Block, If, Loop, TryTable, Try, Label, BrTable, Func, Local, Global, Table, Memory, MemArg, MemArgLane, Lane, Shuffle,
     I32, I64, F32, F64, V128, CallIndirect, Select, HeapType, Type, TypeField, TypeU32, TypeType, TypeData, TypeElem,
     Data, Elem, MemoryInit, MemoryCopy, TableInit, TableCopy, RefTest, RefCast, BrOnCast, Tag, Fence,
 }
@@ -34,6 +34,9 @@ internal static class Opcodes
         Op("call", 0x10, Imm.Func); Op("call_indirect", 0x11, Imm.CallIndirect); Op("return_call", 0x12, Imm.Func);
         Op("return_call_indirect", 0x13, Imm.CallIndirect); Op("call_ref", 0x14, Imm.Type); Op("return_call_ref", 0x15, Imm.Type);
         Op("drop", 0x1A); Op("select", 0x1B, Imm.Select); Op("try_table", 0x1F, Imm.TryTable);
+        // The legacy exception handling (try, catch, catch_all, delegate, rethrow), before try_table replaced it.
+        Op("try", 0x06, Imm.Try); Op("catch", 0x07, Imm.Tag); Op("rethrow", 0x09, Imm.Label); Op("delegate", 0x18, Imm.Label);
+        Op("catch_all", 0x19);
         Op("local.get", 0x20, Imm.Local); Op("local.set", 0x21, Imm.Local); Op("local.tee", 0x22, Imm.Local);
         Op("global.get", 0x23, Imm.Global); Op("global.set", 0x24, Imm.Global);
         Op("table.get", 0x25, Imm.Table); Op("table.set", 0x26, Imm.Table);

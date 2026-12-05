@@ -2,12 +2,13 @@ namespace ManagedWebEngine.Conformance.WasmSpec;
 
 /// <summary>
 /// The feature of a suite file, for the counts per feature: the suite's <c>core/</c> folder holds every merged proposal in
-/// one flat folder, so the feature comes from the file name; <c>proposals/threads/</c> is threads.
+/// one flat folder, so the feature comes from the file name; <c>proposals/threads/</c> is threads, <c>legacy/</c> the legacy
+/// exception handling (try, catch, catch_all, delegate, rethrow).
 /// </summary>
 internal static class Features
 {
     /// <summary>The features in the order of the report.</summary>
-    public static readonly string[] All = ["core", "simd", "exceptions", "threads", "gc", "tail-call"];
+    public static readonly string[] All = ["core", "simd", "exceptions", "legacy", "threads", "gc", "tail-call"];
 
     private static readonly HashSet<string> Exceptions = new(StringComparer.Ordinal) { "tag", "throw", "throw_ref", "try_table", "cast" };
 
@@ -26,6 +27,11 @@ internal static class Features
         if (path.StartsWith("proposals/threads/", StringComparison.Ordinal))
         {
             return "threads";
+        }
+
+        if (path.StartsWith("legacy/", StringComparison.Ordinal))
+        {
+            return "legacy";
         }
 
         var name = Path.GetFileNameWithoutExtension(path);
